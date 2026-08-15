@@ -35,6 +35,12 @@ pub use self::server_config::{Bind, ParseBindError, ServerConfig};
 mod solo_config;
 pub use self::solo_config::{SoloConfig, SoloMode, SoloRouting};
 
+mod tracks_config;
+pub use self::tracks_config::{Snap, TracksConfig, ZoomFocus};
+
+mod transport;
+pub use self::transport::{TransportCommand, TransportState};
+
 mod language;
 pub use self::language::{Language, ParseLanguageErr};
 
@@ -389,6 +395,108 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    // Recording tracks. Appended rather than filed beside the requests they
+    // resemble, because wire identifiers are allocated in declaration order:
+    // inserting one here would silently renumber every endpoint below it, and a
+    // browser held open across the change would go on asking for what its number
+    // used to mean.
+
+    pub type AddTrack;
+    impl Endpoint for AddTrack {
+        impl Request for AddTrackRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetTrackConfig;
+    impl Endpoint for SetTrackConfig {
+        impl Request for SetTrackConfigRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetTrackTap;
+    impl Endpoint for SetTrackTap {
+        impl Request for SetTrackTapRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetTrackArm;
+    impl Endpoint for SetTrackArm {
+        impl Request for SetTrackArmRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetTrackState;
+    impl Endpoint for SetTrackState {
+        impl Request for SetTrackStateRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type RemoveTrack;
+    impl Endpoint for RemoveTrack {
+        impl Request for RemoveTrackRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type ReorderTrack;
+    impl Endpoint for ReorderTrack {
+        impl Request for ReorderTrackRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetStripRecord;
+    impl Endpoint for SetStripRecord {
+        impl Request for SetStripRecordRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type MoveSnippet;
+    impl Endpoint for MoveSnippet {
+        impl Request for MoveSnippetRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type CutSnippet;
+    impl Endpoint for CutSnippet {
+        impl Request for CutSnippetRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type RemoveSnippet;
+    impl Endpoint for RemoveSnippet {
+        impl Request for RemoveSnippetRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetTransport;
+    impl Endpoint for SetTransport {
+        impl Request for SetTransportRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SnippetPeaks;
+    impl Endpoint for SnippetPeaks {
+        impl Request for SnippetPeaksRequest;
+        type Response<'de> = SnippetPeaksResponse;
+    }
+
+    pub type ReorderSnippet;
+    impl Endpoint for ReorderSnippet {
+        impl Request for ReorderSnippetRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type ResizeSnippet;
+    impl Endpoint for ResizeSnippet {
+        impl Request for ResizeSnippetRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type CopySnippet;
+    impl Endpoint for CopySnippet {
+        impl Request for CopySnippetRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type State;
     impl Broadcast for State {
         impl Event for StateEvent;
@@ -495,8 +603,21 @@ macro_rules! id {
                     use ::base64::Engine as _;
                     let mut bytes = [0u8; 8];
 
-                    ::base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    // **Exactly eight bytes, or it is not an identifier.**
+                    // `decode_slice` fills what it can and leaves the rest of
+                    // the buffer as it found it, which here is zeroed — so
+                    // without this a short string decodes to a perfectly valid
+                    // identifier that is not the one written down, and the empty
+                    // string decodes to zero. Both are a wrong answer where the
+                    // only useful answer is a refusal: an identifier is looked
+                    // up, and one that names the wrong thing is worse than one
+                    // that names nothing.
+                    let written = ::base64::engine::general_purpose::URL_SAFE_NO_PAD
                         .decode_slice(s.as_bytes(), &mut bytes)?;
+
+                    if written != bytes.len() {
+                        return Err(::base64::DecodeError::InvalidLength(written).into());
+                    }
 
                     Ok(Self(u64::from_be_bytes(bytes)))
                 }
@@ -566,6 +687,22 @@ id! {
     /// A fader that carries no signal of its own, only the strips assigned to
     /// it.
     pub struct DcaId;
+    /// One recording track: a place to put a take of one strip, and a place to
+    /// hear it back from.
+    pub struct TrackId;
+    /// One take: a stretch of one recording, placed on one lane.
+    pub struct SnippetId;
+    /// One recording: a file on the disk, and what it holds.
+    ///
+    /// Separate from the takes that play it, because one recording may be played
+    /// by several — a cut leaves two over one recording and a copy makes a third,
+    /// none of which touches a byte of audio.
+    ///
+    /// The identifier travels into the filename the recording is written under
+    /// (see `livemix::tracks::file`), which is safe without escaping because
+    /// every identifier here prints as URL-safe base64. That is also what keeps
+    /// two recordings started in the same millisecond apart.
+    pub struct RecordingId;
     /// One mixer of the workspace: a name, which strips it shows and how many
     /// at a time.
     ///
@@ -782,6 +919,62 @@ impl DcaTarget {
         match self {
             DcaTarget::Port { id } => ControlTarget::Port { id },
             DcaTarget::Bus { id } => ControlTarget::Bus { id },
+        }
+    }
+}
+
+/// What a recording track is bound to.
+///
+/// The same two members [`DcaTarget`] names, and a type of its own all the same,
+/// because it narrows for a different reason: a DCA is excluded from a DCA's
+/// assignments to keep one fader from riding another, where a track taps a
+/// *signal* and so names the two things that carry one. Two rules that happen to
+/// arrive at the same pair today, and nothing that would keep them there if
+/// either changed.
+///
+/// A send is deliberately not among them even though it has a tap of its own. A
+/// send is a route rather than a strip, and the four points it could be tapped
+/// at are the source port's — which is already a target here, so offering both
+/// would be two ways of naming one signal.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, tag = "type")]
+pub enum TrackTarget {
+    #[musli(Text, name = "port")]
+    Port { id: PortId },
+    #[musli(Text, name = "bus")]
+    Bus { id: BusId },
+}
+
+impl TrackTarget {
+    /// Where a track's meter and analyzer would read, which is the same strip
+    /// seen as something that carries a level.
+    #[inline]
+    pub fn sample_target(self) -> SampleTarget {
+        match self {
+            TrackTarget::Port { id } => SampleTarget::Port { id },
+            TrackTarget::Bus { id } => SampleTarget::Bus { id },
+        }
+    }
+
+    /// The chain this track's tap points sit around.
+    ///
+    /// A track's [`Insertion`] is read against the same two chains a plugin is
+    /// placed in, so resolving one to the other is asked here rather than at
+    /// each of the three walks that has to do it.
+    #[inline]
+    pub fn chain_host(self) -> ChainHost {
+        match self {
+            TrackTarget::Port { id } => ChainHost::Port { id },
+            TrackTarget::Bus { id } => ChainHost::Bus { id },
+        }
+    }
+
+    /// The strip whose own arm has to agree before this track captures.
+    #[inline]
+    pub fn control_target(self) -> ControlTarget {
+        match self {
+            TrackTarget::Port { id } => ControlTarget::Port { id },
+            TrackTarget::Bus { id } => ControlTarget::Bus { id },
         }
     }
 }
@@ -3028,6 +3221,12 @@ pub struct PortUpdatedEvent {
     /// Whether this port is a monitor: somewhere the solo cue is heard. Only an
     /// output port can be one, so an input port always reports `false`.
     pub monitor: bool,
+    /// Whether any lane tapping this strip is armed.
+    ///
+    /// **Derived, and reported rather than stored.** The button is a proxy for
+    /// the lanes; what decides whether a take is captured is the lane's own arm
+    /// and nothing else. See [`SetStripRecordRequest`].
+    pub record: bool,
 }
 
 /// One source feeding a bus has changed.
@@ -3115,6 +3314,9 @@ pub struct BusUpdatedEvent {
     /// Whether frequency-domain (spectrum) analysis is enabled for the bus.
     /// Each source feeding the bus carries its own.
     pub analyze: bool,
+    /// Whether any lane tapping this strip is armed; see
+    /// [`PortUpdatedEvent::record`].
+    pub record: bool,
 }
 
 /// Remove a bus.
@@ -3421,6 +3623,22 @@ pub struct HealthEvent {
     /// An output port took no part in the cycle because its format was not
     /// negotiated or it had no buffers yet, so its peers saw a stale block.
     pub output_inactive: u64,
+    /// A block of a recording was dropped because the buffer between the audio
+    /// thread and the disk was full: the writer has not run in the couple of
+    /// seconds that buffer holds, so there is a hole in the take.
+    ///
+    /// An xrun like any other here, and reported as one deliberately. It is the
+    /// *only* thing a slow disk is allowed to do — the process callback never
+    /// waits on one, so a recording that cannot keep up loses audio rather than
+    /// costing a cycle.
+    pub track_overruns: u64,
+    /// A block of playback was not there when the cycle wanted it, so the track
+    /// contributed silence.
+    ///
+    /// The same fault seen from the other end. Expected for a cycle or two after
+    /// a seek, which is what a seek sounds like; sustained counts mean the disk
+    /// is not keeping up with what is being played back.
+    pub track_underruns: u64,
 }
 
 impl HealthEvent {
@@ -3442,6 +3660,8 @@ impl HealthEvent {
             output_size_mismatch,
             output_stalled,
             output_inactive,
+            track_overruns,
+            track_underruns,
         } = *self;
 
         input_xruns
@@ -3450,6 +3670,8 @@ impl HealthEvent {
             .saturating_add(output_size_mismatch)
             .saturating_add(output_stalled)
             .saturating_add(output_inactive)
+            .saturating_add(track_overruns)
+            .saturating_add(track_underruns)
     }
 
     /// These counters relative to an earlier `baseline`, per counter, saturating
@@ -3474,6 +3696,10 @@ impl HealthEvent {
             output_inactive: self
                 .output_inactive
                 .saturating_sub(baseline.output_inactive),
+            track_overruns: self.track_overruns.saturating_sub(baseline.track_overruns),
+            track_underruns: self
+                .track_underruns
+                .saturating_sub(baseline.track_underruns),
         }
     }
 
@@ -3493,6 +3719,8 @@ impl HealthEvent {
             .saturating_add(other.output_size_mismatch);
         self.output_stalled = self.output_stalled.saturating_add(other.output_stalled);
         self.output_inactive = self.output_inactive.saturating_add(other.output_inactive);
+        self.track_overruns = self.track_overruns.saturating_add(other.track_overruns);
+        self.track_underruns = self.track_underruns.saturating_add(other.track_underruns);
     }
 }
 
@@ -3683,6 +3911,320 @@ pub struct SetSoloSafeRequest {
     pub target: ControlTarget,
     /// Whether the strip is solo safe.
     pub solo_safe: bool,
+}
+
+/// Arm a strip for recording, or disarm it.
+///
+/// Half of what decides whether a take is captured; the other half is the arm on
+/// each track ([`SetTrackArmRequest`]), and both have to be set. That is what
+/// lets the button on the surface mean "this channel" while the tracks window
+/// still decides which of the takes on it are wanted, without either surface
+/// having to know about the other.
+///
+/// A [`TrackTarget`] rather than a [`ControlTarget`], because a DCA carries no
+/// signal and so has nothing to arm. Its own request rather than a field of
+/// [`UpdateStateRequest`], for the reason [`SetSoloSafeRequest`] is one: arming
+/// is a setting, and a request that carries a fader is coalesced at knob rate.
+///
+/// **It is a proxy, not a flag of its own.** Arming a strip arms every lane
+/// tapping it, and makes one — named after the strip — if there are none;
+/// disarming it disarms them. What is reported back is whether any of them is
+/// armed, which is where the button's light comes from. A strip carries no
+/// record state anywhere: not in the database, not in a lock-free cell, and not
+/// in what decides whether a take is captured.
+#[derive(Debug, Encode, Decode)]
+pub struct SetStripRecordRequest {
+    /// The strip to arm or disarm.
+    pub target: TrackTarget,
+    /// Whether the lanes tapping it should be armed.
+    pub record: bool,
+}
+
+/// Add a recording track bound to one strip.
+///
+/// The server names it, as it names every other thing it creates, and also
+/// *titles* it — after the strip it taps, which is what makes arming a channel
+/// that has no track yet produce something already recognisable rather than
+/// `track1`.
+#[derive(Debug, Encode, Decode)]
+pub struct AddTrackRequest {
+    /// The strip the track taps, and plays back into.
+    pub target: TrackTarget,
+    /// Where on that strip.
+    ///
+    /// [`Insertion::Unknown`] is replaced by the server with
+    /// [`Insertion::default`], the finished signal as it leaves the strip, which
+    /// is what a track wants when nobody has said otherwise. Note that it is
+    /// *not* the point `Unknown` otherwise resolves to: the sentinel means "this
+    /// was never written", and a caller that has genuinely not chosen is asking
+    /// for the default rather than for the sentinel's own tap.
+    pub insertion: Insertion,
+}
+
+/// Rename a track, or recolour it.
+#[derive(Debug, Encode, Decode)]
+pub struct SetTrackConfigRequest {
+    /// The track to configure.
+    pub track_id: TrackId,
+    /// Which setting is being changed.
+    pub key: ConfigKey,
+    /// What to store against it.
+    pub value: ConfigValue,
+}
+
+/// Point a track at a different strip, or a different point on one.
+///
+/// All three together, because they are one question: where this track's signal
+/// comes from and goes back to. Changing the strip without the channel fold in
+/// the same breath would leave a stereo track briefly folded for a mono source.
+///
+/// Snippets already recorded are **not** moved or re-folded. What was captured
+/// was captured somewhere, and rewriting where it came from would be the one
+/// thing this feature never does to a take. They go on playing back, into
+/// wherever the track now points.
+#[derive(Debug, Encode, Decode)]
+pub struct SetTrackTapRequest {
+    /// The track to repoint.
+    pub track_id: TrackId,
+    /// The strip it now taps, or `None` to disconnect it from the one it was
+    /// on. A detached lane keeps its takes and can be pointed at something
+    /// else; see [`TrackUpdatedEvent::target`].
+    pub target: Option<TrackTarget>,
+    /// Where on that strip.
+    pub insertion: Insertion,
+    /// Which of the strip's channels reach which of the track's.
+    /// [`ChannelMap::AUTO`] is the natural fold.
+    pub channels: ChannelMap,
+}
+
+/// Arm a track, or disarm it.
+///
+/// See [`SetStripRecordRequest`] for the other half of the answer.
+#[derive(Debug, Encode, Decode)]
+pub struct SetTrackArmRequest {
+    /// The track to arm or disarm.
+    pub track_id: TrackId,
+    /// Whether the track is armed.
+    pub armed: bool,
+}
+
+/// Move a track's playback fader, or mute it.
+///
+/// The pair together for the reason [`UpdateStateRequest`] carries gain and mute
+/// together: they are one control, they are coalesced at knob rate, and a mute
+/// that arrived without the gain beside it would restate the gain from before
+/// the drag that is still in progress.
+///
+/// There is no solo. Solo is one global question with one answer
+/// ([`SoloConfig`]), and a second one across tracks would be a second thing
+/// called solo that does something else.
+#[derive(Debug, Encode, Decode)]
+pub struct SetTrackStateRequest {
+    /// The track to update.
+    pub track_id: TrackId,
+    /// A trim on playback, and the only level a lane has.
+    ///
+    /// **Muting and soloing it are the tapped strip's**, and go out as an
+    /// ordinary [`UpdateStateRequest`] against that strip. A lane plays back
+    /// into one, so what silences it and what auditions it are already built and
+    /// already the mixer's; a second mute here would be a second answer to one
+    /// question.
+    pub gain: f32,
+}
+
+/// Remove a track, and every take on it.
+///
+/// The files go too, once nothing names them. A track removed with takes still
+/// on it is the only way recorded audio is ever deleted, which is why the
+/// surface asks first.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveTrackRequest {
+    /// The track to remove.
+    pub track_id: TrackId,
+}
+
+/// Move a track within the tracks.
+#[derive(Debug, Encode, Decode)]
+pub struct ReorderTrackRequest {
+    /// The track to move.
+    pub track_id: TrackId,
+    /// Where to move the track.
+    pub delta: i32,
+}
+
+/// Slide a snippet along its lane.
+///
+/// Only along: a snippet cannot be dragged onto another track. What a take *is*
+/// includes the strip it was captured from, and a take dropped onto another
+/// lane would be a recording of one channel claiming to be a recording of
+/// another.
+#[derive(Debug, Encode, Decode)]
+pub struct MoveSnippetRequest {
+    /// The snippet to move.
+    pub snippet_id: SnippetId,
+    /// Where it now begins on the transport, in frames.
+    pub at: u64,
+    /// The lane it now sits in, or `None` to leave it where it is.
+    ///
+    /// A take dragged across lanes and one slid along its own are the same
+    /// gesture — the hand does not change grip halfway — so they are one
+    /// request rather than a move and a separate reassignment. `None` rather
+    /// than restating the lane it is already in, so that the ordinary case
+    /// cannot name the wrong one.
+    pub track_id: Option<TrackId>,
+}
+
+/// Cut a snippet in two at a point on the transport.
+///
+/// Both halves go on naming the same file, at different offsets into it: the
+/// recording is never rewritten, so a cut costs a row and nothing else, and a
+/// cut in the wrong place is undone by removing one half and sliding the other
+/// back. A cut outside the snippet does nothing rather than producing an empty
+/// half.
+///
+/// The server names the second half, as it names everything it creates.
+#[derive(Debug, Encode, Decode)]
+pub struct CutSnippetRequest {
+    /// The snippet to cut.
+    pub snippet_id: SnippetId,
+    /// Where to cut it, in frames from the start of the transport.
+    pub at: u64,
+}
+
+/// Remove a snippet.
+///
+/// The file it named goes with it, unless another snippet still names it — which
+/// is the ordinary case after a cut.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveSnippetRequest {
+    /// The snippet to remove.
+    pub snippet_id: SnippetId,
+}
+
+/// Play, stop, record or seek.
+///
+/// One endpoint for all four, because they are one control: they are mutually
+/// exclusive edges on a single playhead, and four endpoints would be four ways
+/// to arrive at a state that only one of them can be in.
+#[derive(Debug, Encode, Decode)]
+pub struct SetTransportRequest {
+    /// What to do.
+    pub command: TransportCommand,
+}
+
+/// Ask for a take's waveform, from `from` onwards.
+///
+/// Asked for rather than broadcast, and this is the one thing about a take that
+/// is. A minute of stereo audio summarises to a couple of hundred kilobytes,
+/// which is nothing beside the audio and a great deal beside every other event
+/// here — pushing it on the four updates a second a take gets while it is being
+/// recorded would be the wire carrying the same waveform over and over to say
+/// that it had grown.
+///
+/// **`from` is what makes a take being recorded affordable to watch.** The lane
+/// asks again every time the take grows, and asks only for the part it has not
+/// got: a minute of recording costs one tail of a few hundred bytes per ask
+/// rather than a summary that is a little longer every time.
+///
+/// Counted in buckets from the start of *this take*, not of the file it sits in.
+/// After a cut both halves name one recording at different offsets, so a take is
+/// only ever handed its own stretch of it — a half that drew the whole file
+/// would be drawing audio it does not play.
+/// Move a take up or down its lane's stack.
+///
+/// Where takes overlap only one can be heard, and this is what says which: the
+/// top of the stack plays, and the lane draws in the same order so that what is
+/// on top and what is heard are the same take.
+///
+/// A number of *places* rather than a place, which is the same choice a strip's
+/// own reorder makes: the surface says "raise this", the server resolves it
+/// against the lane as it currently stands, and two browsers pressing at once
+/// cannot land on a contradiction.
+#[derive(Debug, Encode, Decode)]
+pub struct ReorderSnippetRequest {
+    pub snippet_id: SnippetId,
+    /// Places to move, positive towards the top. Past either end is refused
+    /// rather than wrapped.
+    pub delta: i32,
+}
+
+/// Pull one edge of a take in or out.
+///
+/// **Both edges are one request**, because they are one edit: a take is a
+/// stretch of a recording, and moving either end of that stretch writes the same
+/// three numbers. Pulling the *left* edge moves `at` and `offset` together —
+/// the audio stays where it is and less of it is played — which is the whole
+/// reason they cannot be sent separately: a request that moved one and not the
+/// other would slide the take's audio along the timeline.
+///
+/// Bounded by the recording. A take may be pulled out to the whole of what was
+/// recorded and no further, which is the thing the `recordings` table exists to
+/// be able to answer.
+#[derive(Debug, Encode, Decode)]
+pub struct ResizeSnippetRequest {
+    pub snippet_id: SnippetId,
+    /// Where the take now begins on the transport, in frames.
+    pub at: u64,
+    /// Where in the recording it now starts.
+    pub offset: u64,
+    /// How much of the recording it now plays.
+    pub len: u64,
+}
+
+/// Copy a take.
+///
+/// **The audio is not copied.** The new take names the same recording and plays
+/// the same stretch of it; what differs is where it sits. That is the whole
+/// point of a take being separate from its recording, and it is why this is a
+/// request rather than something a client could assemble — the copy is a row the
+/// server names.
+#[derive(Debug, Encode, Decode)]
+pub struct CopySnippetRequest {
+    pub snippet_id: SnippetId,
+    /// Where the copy begins on the transport, in frames.
+    pub at: u64,
+    /// The lane the copy lands in, or `None` for the one it was copied from.
+    ///
+    /// This is what a paste aims: a take copied from one lane is very often
+    /// wanted on another, and the alternative — paste in place, then drag — is
+    /// two gestures for one intention.
+    pub track_id: Option<TrackId>,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct SnippetPeaksRequest {
+    /// The take whose waveform is wanted.
+    pub snippet_id: SnippetId,
+    /// The first bucket wanted, counted from the start of the take. `0` asks for
+    /// the whole of it, which is what a lane drawing a take for the first time
+    /// does.
+    pub from: u32,
+}
+
+/// A take's waveform, from [`SnippetPeaksRequest::from`] onwards.
+///
+/// Empty for a take the server has no audio for, which is what a lane draws as a
+/// flat block: the take is still there, still placed, and still removable.
+#[derive(Debug, Encode, Decode)]
+pub struct SnippetPeaksResponse {
+    /// How many frames each pair covers.
+    pub bucket: u32,
+    /// How many channels are interleaved in the two runs below.
+    pub channels: u8,
+    /// Which bucket the runs below start at, counted from the start of the take.
+    ///
+    /// Echoed rather than assumed. A client appends what it is handed, so the two
+    /// ends have to agree about where it goes: a reply that started somewhere
+    /// else than was asked for — because the take was re-cut in between, say —
+    /// is one to drop rather than to concatenate.
+    pub first: u32,
+    /// The lowest and the highest sample in each bucket.
+    ///
+    /// Both rather than one absolute peak mirrored: a waveform drawn from `|p|`
+    /// about the centre is symmetrical, which is a shape almost no real signal
+    /// has, and asymmetry is exactly what a look at a waveform is for.
+    pub min: Vec<f32>,
+    pub max: Vec<f32>,
 }
 
 /// A DCA, as the server now holds it.
@@ -4775,6 +5317,35 @@ pub enum StateEvent {
     /// Where this server is listening, and where else it could.
     #[musli(Text, name = "server-updated")]
     ServerUpdated(ServerEvent),
+    /// A recording track has been added or changed.
+    #[musli(Text, name = "track-updated")]
+    TrackUpdated(TrackUpdatedEvent),
+    /// One of a track's configuration values changed. Always follows the
+    /// `TrackUpdated` that introduced the track.
+    #[musli(Text, name = "track-config-updated")]
+    TrackConfigUpdated(TrackConfigUpdatedEvent),
+    /// A track has been removed, and every take on it with it.
+    #[musli(Text, name = "track-removed")]
+    TrackRemoved(TrackRemovedEvent),
+    /// Update tracks order.
+    #[musli(Text, name = "tracks-ordered")]
+    TracksOrdered(TracksOrderedEvent),
+    /// A take has been recorded, moved or cut. Never arrives before the
+    /// `TrackUpdated` for the track it sits on.
+    #[musli(Text, name = "snippet-updated")]
+    SnippetUpdated(SnippetUpdatedEvent),
+    /// A take is gone.
+    #[musli(Text, name = "snippet-removed")]
+    SnippetRemoved(SnippetRemovedEvent),
+    RecordingUpdated(RecordingUpdatedEvent),
+    RecordingRemoved(RecordingRemovedEvent),
+    /// What the playhead is doing.
+    ///
+    /// Only what it is *doing*: where it has got to rides the meter frame
+    /// instead, at sixty a second, because a playhead is something drawn against
+    /// rather than state to be agreed on. See [`SamplesBody::transport`].
+    #[musli(Text, name = "transport-updated")]
+    TransportUpdated(TransportEvent),
 }
 
 impl StateEvent {
@@ -4820,8 +5391,159 @@ impl StateEvent {
             StateEvent::GraphClockUpdated(_) => "graph-clock-updated",
             StateEvent::AutostartUpdated(_) => "autostart-updated",
             StateEvent::ServerUpdated(_) => "server-updated",
+            StateEvent::TrackUpdated(_) => "track-updated",
+            StateEvent::TrackConfigUpdated(_) => "track-config-updated",
+            StateEvent::TrackRemoved(_) => "track-removed",
+            StateEvent::TracksOrdered(_) => "tracks-ordered",
+            StateEvent::SnippetUpdated(_) => "snippet-updated",
+            StateEvent::SnippetRemoved(_) => "snippet-removed",
+            StateEvent::RecordingUpdated(_) => "recording-updated",
+            StateEvent::RecordingRemoved(_) => "recording-removed",
+            StateEvent::TransportUpdated(_) => "transport-updated",
         }
     }
+}
+
+/// A recording track, as the server now holds it.
+#[derive(Debug, Encode, Decode)]
+pub struct TrackUpdatedEvent {
+    /// The track being updated.
+    pub track_id: TrackId,
+    /// The order of the track among the lanes.
+    pub order: u32,
+    /// The strip it taps, and plays back into, or `None` for a lane with no
+    /// tap at all.
+    ///
+    /// **A lane outlives the strip it was recording.** A port unplugged or a
+    /// bus removed would otherwise take its takes with it, and those are the
+    /// one thing here that cannot be made again — so the lane is detached and
+    /// kept, ready to be pointed at something else. It records nothing and
+    /// plays nothing while it is in that state, which is the honest answer to
+    /// having nowhere to read from and nowhere to play into.
+    pub target: Option<TrackTarget>,
+    /// Where on that strip.
+    pub insertion: Insertion,
+    /// Which of the strip's channels reach which of the track's.
+    pub channels: ChannelMap,
+    /// Whether this track is armed.
+    pub armed: bool,
+    /// A trim on playback; see [`SetTrackStateRequest::gain`].
+    pub gain: f32,
+}
+
+/// One of a track's configuration values.
+#[derive(Debug, Encode, Decode)]
+pub struct TrackConfigUpdatedEvent {
+    /// The track the value belongs to.
+    pub track_id: TrackId,
+    /// Which setting it is.
+    pub key: ConfigKey,
+    /// What is stored against it.
+    pub value: ConfigValue,
+}
+
+/// A track is gone.
+#[derive(Debug, Encode, Decode)]
+pub struct TrackRemovedEvent {
+    /// The track that was removed.
+    pub track_id: TrackId,
+}
+
+/// The order of the tracks, as [`PortsOrderedEvent`] states a port's.
+#[derive(Debug, Encode, Decode)]
+pub struct TracksOrderedEvent {
+    /// Every track and where its lane sits.
+    pub orders: Vec<(TrackId, u32)>,
+}
+
+/// One take, as the server now holds it.
+///
+/// Carries the whole snippet rather than whichever field moved, for the reason
+/// [`PluginUpdatedEvent`] does: there are only a handful of fields, a cut
+/// produces one of these for each half, and a receiver applying a delta would
+/// have to know which of the two halves it already had.
+#[derive(Debug, Encode, Decode)]
+pub struct SnippetUpdatedEvent {
+    /// The snippet being updated.
+    pub snippet_id: SnippetId,
+    /// The track whose lane it sits in.
+    pub track_id: TrackId,
+    /// The recording it plays a stretch of.
+    ///
+    /// Several takes may name one: a cut leaves two and a copy makes a third.
+    /// What that recording *is* — its rate, its width, how long it is — arrives
+    /// as its own event, so a take carries the reference and not a copy.
+    pub recording_id: RecordingId,
+    /// Where it begins on the transport, in frames.
+    pub at: u64,
+    /// Where in the recording it starts, in frames. Non-zero on the second half
+    /// of a cut, and on a take whose left edge has been pulled in.
+    pub offset: u64,
+    /// How much of the recording it plays, in frames.
+    pub len: u64,
+    /// Where it sits in its lane's stack. Highest is on top, and on top is what
+    /// plays; see `ReorderSnippetRequest`.
+    pub ord: u32,
+    /// Whether the take is still being written.
+    ///
+    /// A snippet is announced the moment recording starts, so the lane draws the
+    /// take as it grows rather than appearing when it ends. While this is set,
+    /// `len` is what has been written so far and there is more coming.
+    pub recording: bool,
+}
+
+/// One recording: a file on the disk, and what it holds.
+///
+/// Its own event rather than fields on every take that names it, which is the
+/// whole point of the two being separate rows: a cut and a copy add takes and
+/// change nothing about the audio, and two takes cannot come to disagree about
+/// how long a recording is.
+#[derive(Debug, Encode, Decode)]
+pub struct RecordingUpdatedEvent {
+    pub recording_id: RecordingId,
+    /// The name within the tracks directory, never a path.
+    pub file: String,
+    /// What the file holds. A recording whose rate is not the graph's is drawn
+    /// but not played; see the `recordings` table.
+    pub rate: u32,
+    pub channels: u8,
+    /// How long it is, in frames.
+    ///
+    /// **What bounds a resize**: a take may be pulled out to the whole of its
+    /// recording and no further. While a take is being written this grows with
+    /// it, which is what lets the take being recorded grow too.
+    pub frames: u64,
+}
+
+/// A recording is gone, and so is its file.
+#[derive(Debug, Encode, Decode)]
+pub struct RecordingRemovedEvent {
+    pub recording_id: RecordingId,
+}
+
+/// A take is gone.
+#[derive(Debug, Encode, Decode)]
+pub struct SnippetRemovedEvent {
+    /// The snippet that was removed.
+    pub snippet_id: SnippetId,
+    /// The track it was on, so a receiver can find its lane without having kept
+    /// an index from snippets back to tracks.
+    pub track_id: TrackId,
+}
+
+/// What the playhead is doing.
+#[derive(Debug, Encode, Decode)]
+pub struct TransportEvent {
+    /// The transport, whole.
+    pub transport: TransportState,
+    /// Where recordings are being written, as the server resolved it.
+    ///
+    /// Reported rather than derived, for the reason `ServerEvent::bound` is: the
+    /// setting may be absent, in which case the answer depends on the platform
+    /// and the environment the server was started in, and a browser cannot know
+    /// either. It is what the settings page shows beneath the directory it can
+    /// set, and what an error about a full disk has to be able to name.
+    pub directory: String,
 }
 
 /// Output samples send.
@@ -4833,6 +5555,18 @@ pub struct SamplesBody {
     /// instance. Rides along with the meters because it is the same kind of
     /// data at the same rate, something a curve is drawn against, not state.
     pub plugins: Vec<(PluginId, PluginLevels)>,
+    /// Where the playhead is, in frames, and whether it is moving.
+    ///
+    /// Here for the same reason the plugin levels are: it is read sixty times a
+    /// second and drawn against, not agreed on. Broadcasting a position as state
+    /// would be sixty state events a second, each of which every browser would
+    /// have to decide whether to drop as its own.
+    ///
+    /// The flags ride along with it rather than only on
+    /// [`StateEvent::TransportUpdated`], because a playhead that stopped moving
+    /// and a transport that stopped are the same thing seen twice, and drawing
+    /// them from two clocks makes the button and the ruler disagree for a tick.
+    pub transport: TransportState,
 }
 
 /// A frame of frequency-domain (spectrum) magnitudes for the targets that have
@@ -4929,6 +5663,59 @@ mod tests {
         BusId, ChannelMap, DEFAULT_SPECTRUM_BANDS, DcaId, GraphLinkId, Insertion, MAX_CHANNELS,
         ParseRawIdError, PluginId, PortId, RawId, SessionId, WindowId, spectrum_band,
     };
+
+    /// **What an identifier prints as is what it parses from.**
+    ///
+    /// The two halves are written separately — `Display` encodes base64, and
+    /// `FromStr` decodes it — so nothing but this says they agree. They did not:
+    /// `decode_slice` refuses an output buffer smaller than its *estimate* of
+    /// the decoded length, and eight bytes of identifier print as eleven
+    /// characters, which it estimates at nine. Every parse failed, and the one
+    /// caller that parses an identifier out of text is the export route, so
+    /// exporting a track answered "no tracks named" whatever was asked for.
+    #[test]
+    fn an_identifier_parses_back_from_what_it_prints() {
+        for raw in [0u64, 1, 0x2a, u64::MAX, 0x0102_0304_0506_0708] {
+            let id = PortId::new(raw);
+            let text = id.to_string();
+
+            assert_eq!(
+                text.parse::<PortId>().ok(),
+                Some(id),
+                "{id} printed as {text:?} and did not parse back"
+            );
+        }
+
+        // Not merely a decode, but the decode nothing else is: a string of the
+        // right length that is not this identifier must not answer as if it
+        // were.
+        let a = PortId::new(1).to_string();
+        let b = PortId::new(2).to_string();
+        assert_ne!(a, b);
+        assert_ne!(a.parse::<PortId>().ok(), b.parse::<PortId>().ok());
+    }
+
+    /// **Anything that is not a whole identifier is refused, not rounded off.**
+    ///
+    /// `decode_slice` fills what it can and leaves the rest of the buffer alone,
+    /// so a short string used to decode into a valid identifier that was simply
+    /// not the one written down — and the empty string decoded to zero. An
+    /// identifier exists to be looked up, so one that names the wrong thing is
+    /// worse than one that names nothing: `?track=` answered as though a track
+    /// had been asked for.
+    #[test]
+    fn a_partial_identifier_is_not_an_identifier() {
+        let whole = PortId::new(0x0102_0304_0506_0708).to_string();
+
+        for text in ["", "A", "AQ", "AQI", &whole[..whole.len() - 1]] {
+            assert!(
+                text.parse::<PortId>().is_err(),
+                "{text:?} parsed as an identifier"
+            );
+        }
+
+        assert!(whole.parse::<PortId>().is_ok());
+    }
 
     #[test]
     fn a_raw_identifier_round_trips_through_its_text() {
@@ -5291,5 +6078,82 @@ mod tests {
         let map = ChannelMap::AUTO.with(1, 1, true);
         assert_eq!(ChannelMap::from_bits(map.to_bits()), map);
         assert!(ChannelMap::from_bits(0).is_auto());
+    }
+
+    /// **A colour nobody chose is left unsaid, not written out.**
+    ///
+    /// `Color::EMPTY` is `(0, 0, 0, 0)`, which renders as `#00000000` —
+    /// transparent black. So a caller that states both halves unconditionally
+    /// paints an unstyled band in an invisible colour and writes its name in
+    /// one: the text is there, laid out and selectable, and cannot be seen.
+    /// That is what the tracks window did by formatting the two properties by
+    /// hand instead of coming through here.
+    ///
+    /// Saying nothing is what lets the stylesheet's `var()` fallback decide,
+    /// which is the whole point of this type.
+    #[test]
+    fn an_unchosen_colour_is_not_written_out() {
+        use super::{Color, Style};
+
+        assert_eq!(Style::EMPTY.port_style().to_string(), "");
+
+        let half = Style::new(Color::new(0x11, 0x22, 0x33, 0xff), Color::EMPTY);
+
+        assert_eq!(
+            half.port_style().to_string(),
+            "--port-color: #112233;",
+            "the half that was chosen, and only it"
+        );
+
+        let both = Style::new(
+            Color::new(0x11, 0x22, 0x33, 0xff),
+            Color::new(0x44, 0x55, 0x66, 0xff),
+        );
+
+        assert_eq!(
+            both.port_style().to_string(),
+            "--port-color: #112233; --port-text-color: #445566;"
+        );
+    }
+
+    /// **The lane a take is moved to survives the wire.**
+    ///
+    /// Both of these grew a field after they shipped, and the encoding is
+    /// positional — so this is the assertion that a request built by a browser
+    /// arrives at the server still saying which lane it meant. Without it the
+    /// server reads a move as "slide it along the lane it is already in", which
+    /// is a take that appears to move and is back where it started after a
+    /// restart.
+    #[test]
+    fn a_snippet_request_carries_its_lane() {
+        use super::{CopySnippetRequest, MoveSnippetRequest, SnippetId, TrackId};
+
+        let track_id = TrackId::new(7);
+        let snippet_id = SnippetId::new(9);
+
+        let request = MoveSnippetRequest {
+            snippet_id,
+            at: 1_000,
+            track_id: Some(track_id),
+        };
+
+        let bytes = musli::storage::to_vec(&request).expect("encodes");
+        let back: MoveSnippetRequest = musli::storage::from_slice(&bytes).expect("decodes");
+
+        assert_eq!(back.snippet_id, snippet_id);
+        assert_eq!(back.at, 1_000);
+        assert_eq!(back.track_id, Some(track_id));
+
+        let request = CopySnippetRequest {
+            snippet_id,
+            at: 2_000,
+            track_id: None,
+        };
+
+        let bytes = musli::storage::to_vec(&request).expect("encodes");
+        let back: CopySnippetRequest = musli::storage::from_slice(&bytes).expect("decodes");
+
+        assert_eq!(back.at, 2_000);
+        assert_eq!(back.track_id, None);
     }
 }

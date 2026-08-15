@@ -61,6 +61,19 @@ pub(crate) struct InputPort {
     pub(crate) post: Scratch,
     /// Whether `post` holds this cycle's post-fader signal.
     pub(crate) post_ready: bool,
+    /// The earliest point `post` is a faithful answer for.
+    ///
+    /// There are two post-fader points and only one scratch, so which of them
+    /// `post` stands for depends on what was written into it. With a post-fader
+    /// chain, or a track playing in after one, it is the later point and a route
+    /// tapping between the fader and the chain must go on reading the block with
+    /// the fader folded in. With neither — a track playing in at `PostFader` and
+    /// nothing after it — the two points are the same signal, and that route has
+    /// to read `post` or it never hears the take at all.
+    ///
+    /// [`Insertion::tap_index`] is signal order, so this is one comparison
+    /// rather than a rule restated at each of the three readers below.
+    pub(crate) post_at: Insertion,
 }
 
 impl InputPort {
@@ -77,11 +90,21 @@ impl InputPort {
     /// from ahead of the fader means.
     #[inline]
     pub(crate) fn source_ramp(&self, insertion: Insertion) -> (f32, f32) {
-        if !insertion.is_post_fader() || (insertion.has_effects() && self.post_ready) {
+        if !insertion.is_post_fader() || self.post_serves(insertion) {
             return (1.0, 1.0);
         }
 
         self.dynamics.ramp()
+    }
+
+    /// Whether `post` is what a reader tapping at `insertion` should read.
+    ///
+    /// See [`InputPort::post_at`]: the scratch holds the signal from one of the
+    /// two post-fader points, and a reader ahead of that point would be hearing
+    /// something taken after itself.
+    #[inline]
+    fn post_serves(&self, insertion: Insertion) -> bool {
+        self.post_ready && insertion.tap_index() >= self.post_at.tap_index()
     }
 
     /// The block the solo cue reads for one channel, and the ramp to apply.
@@ -118,7 +141,7 @@ impl InputPort {
             return Some((self.source_block(insertion, channel)?, start, end));
         }
 
-        if insertion.has_effects() && self.post_ready && !self.dynamics.mute {
+        if self.post_serves(insertion) && !self.dynamics.mute {
             return Some((self.post.get(channel)?, 1.0, 1.0));
         }
 
@@ -139,7 +162,7 @@ impl InputPort {
             return self.dry.get(channel);
         }
 
-        if insertion.is_post_fader() && insertion.has_effects() && self.post_ready {
+        if insertion.is_post_fader() && self.post_serves(insertion) {
             return self.post.get(channel);
         }
 

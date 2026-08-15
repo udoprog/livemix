@@ -1,11 +1,12 @@
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
 use axum::Router;
 use axum::extract::ws::WebSocket;
 use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use musli_web::api::ChannelId;
 use musli_web::axum08;
@@ -41,7 +42,154 @@ pub(crate) struct WebState {
 }
 
 pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
-    router.route("/ws", any(handler).with_state(state))
+    router
+        .route("/ws", any(handler).with_state(state.clone()))
+        // Export is a *response*, which is the whole reason it is not a message
+        // like everything else here: a browser saves what a navigation returns,
+        // and a bounce is minutes of audio that has no business travelling down
+        // the path the faders use.
+        .route(
+            "/tracks/export",
+            axum::routing::get(export).with_state(state),
+        )
+}
+
+/// What an export was asked for: whole lanes, individual takes, or both.
+///
+/// **Parsed by hand rather than through `Query<T>`.** Axum's extractor is
+/// `serde_urlencoded`, which has no way to build a sequence out of a repeated
+/// key — `?track=a&track=b` is not a `Vec<String>` to it, it is an error — so
+/// the extractor rejected every request this route has ever been sent and the
+/// answer was always a 400. A query of two repeated keys does not need a
+/// deserializer.
+#[derive(Default)]
+struct Export {
+    /// Repeated once per lane: `?track=…&track=…`. A whole timeline, rendered.
+    tracks: Vec<api::TrackId>,
+    /// Repeated once per take: `?snippet=…`. The stretch of the recording that
+    /// take plays, and nothing else.
+    snippets: Vec<api::SnippetId>,
+}
+
+impl Export {
+    /// Read the two lists out of a raw query string.
+    ///
+    /// Anything unrecognized is skipped rather than refused: an identifier this
+    /// build cannot parse names nothing here, and a link with a stray parameter
+    /// on it is still a request for what it does name.
+    fn parse(query: Option<&str>) -> Self {
+        let mut export = Export::default();
+
+        for pair in query.unwrap_or_default().split('&') {
+            let Some((key, value)) = pair.split_once('=') else {
+                continue;
+            };
+
+            match key {
+                "track" => export.tracks.extend(value.parse::<api::TrackId>().ok()),
+                "snippet" => export.snippets.extend(value.parse::<api::SnippetId>().ok()),
+                _ => {}
+            }
+        }
+
+        export
+    }
+
+    fn is_empty(&self) -> bool {
+        self.tracks.is_empty() && self.snippets.is_empty()
+    }
+}
+
+/// Render the selected tracks and hand them back.
+///
+/// One track comes down as a WAV and several as a zip, because a single file is
+/// what somebody exporting one track wants and a folder is what somebody
+/// exporting six does. Rendered on a blocking task: it reads every take on every
+/// lane, and doing that on the runtime would stall every other socket.
+async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response {
+    use axum::http::{StatusCode, header};
+
+    let query = Export::parse(uri.query());
+
+    if query.is_empty() {
+        return (StatusCode::BAD_REQUEST, "nothing named").into_response();
+    }
+
+    let shared = state.shared.clone();
+
+    let rendered = match blocking::spawn("track-export", move || {
+        let mut rendered = Vec::new();
+
+        // Lanes first and takes after, so a mixed selection comes down in the
+        // order the window reads in rather than in the order the query happened
+        // to be built.
+        for track_id in query.tracks {
+            if let Some(file) = crate::tracks::export::render(&shared, track_id)? {
+                rendered.push(file);
+            }
+        }
+
+        for snippet_id in query.snippets {
+            if let Some(file) = crate::tracks::export::take(&shared, snippet_id)? {
+                rendered.push(file);
+            }
+        }
+
+        anyhow::Ok(rendered)
+    })
+    .await
+    {
+        Ok(Ok(rendered)) => rendered,
+        // A render that failed, and a task that panicked or was cancelled. Both
+        // are the same answer to whoever asked: there is no file.
+        Ok(Err(error)) => {
+            tracing::error!("Export failed: {error}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response();
+        }
+        Err(error) => {
+            tracing::error!("Export failed: {error}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response();
+        }
+    };
+
+    // A selection whose every track is empty is not an error, it is nothing to
+    // save. Answered as such rather than as a zip holding no entries, which
+    // downloads and then opens to nothing.
+    let Some(first) = rendered.first() else {
+        return (StatusCode::NO_CONTENT, "nothing recorded").into_response();
+    };
+
+    if rendered.len() == 1 {
+        return (
+            [
+                (header::CONTENT_TYPE, String::from("audio/wav")),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{}\"", first.name),
+                ),
+            ],
+            first.bytes.clone(),
+        )
+            .into_response();
+    }
+
+    match crate::tracks::export::zip(&rendered) {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, String::from("application/zip")),
+                (
+                    header::CONTENT_DISPOSITION,
+                    String::from("attachment; filename=\"tracks.zip\""),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(error) => {
+            tracing::error!("Export failed: {error}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response()
+        }
+    }
 }
 
 /// Where this process is listening, and what it was told to listen on.
@@ -62,6 +210,7 @@ pub async fn serve(
     autostart: Option<Arc<autostart::Autostart>>,
     launched: Option<api::Bind>,
     stopping: crate::application::Stopping,
+    serve_dir: Option<PathBuf>,
     listener: TcpListener,
 ) -> Result<()> {
     let cors = CorsLayer::new()
@@ -90,6 +239,21 @@ pub async fn serve(
     // frontend and proxies `/ws` here.
     #[cfg(feature = "bundle")]
     let router = router.fallback(axum::routing::get(crate::bundle::handler));
+
+    // `--serve` wins over the embedded copy where there is one, because the
+    // reason to pass it is that what was compiled in is not what is wanted. Said
+    // after the bundle's own fallback rather than in an `else`, so the two
+    // routes read in the order they take precedence in.
+    let router = match serve_dir {
+        Some(root) => {
+            tracing::info!(root = %root.display(), "serving frontend from disk");
+
+            router.fallback(axum::routing::get(move |uri| {
+                crate::serve_dir::handler(root.clone(), uri)
+            }))
+        }
+        None => router,
+    };
 
     let router = router.layer(cors);
 
@@ -421,6 +585,89 @@ async fn handler(
                         assigned,
                     }))?;
                 }
+                ClientEvent::TrackUpdated(track_id) => {
+                    let tracks = shared.tracks().lock();
+
+                    let Some(track) = tracks.get(&track_id) else {
+                        continue;
+                    };
+
+                    server.broadcast(track_event(track_id, track))?;
+
+                    for field in api::ConfigField::TRACK {
+                        if let Some(value) = track.config(field) {
+                            server.broadcast(track_config_event(track_id, field, value))?;
+                        }
+                    }
+                }
+                ClientEvent::TrackConfigChanged(track_id, key) => {
+                    let tracks = shared.tracks().lock();
+
+                    let Some(value) = tracks
+                        .get(&track_id)
+                        .and_then(|t| api::ConfigField::from_key(&key).and_then(|f| t.config(f)))
+                    else {
+                        continue;
+                    };
+
+                    server.broadcast(api::StateEvent::TrackConfigUpdated(
+                        api::TrackConfigUpdatedEvent {
+                            track_id,
+                            key,
+                            value,
+                        },
+                    ))?;
+                }
+                ClientEvent::TrackRemoved(track_id) => {
+                    server.broadcast(api::StateEvent::TrackRemoved(api::TrackRemovedEvent {
+                        track_id,
+                    }))?;
+                }
+                ClientEvent::TracksReordered => {
+                    let tracks = shared.tracks().lock();
+
+                    server.broadcast(api::StateEvent::TracksOrdered(api::TracksOrderedEvent {
+                        orders: tracks.values().map(|t| (t.id, t.order)).collect(),
+                    }))?;
+                }
+                ClientEvent::SnippetUpdated(snippet_id) => {
+                    let tracks = shared.tracks().lock();
+
+                    // Found by walking the lanes, which is where takes live; see
+                    // `SharedState::track_of` for why there is no index the
+                    // other way.
+                    let Some((track_id, snippet)) = tracks
+                        .values()
+                        .find_map(|t| t.snippets.get(&snippet_id).map(|s| (t.id, s)))
+                    else {
+                        continue;
+                    };
+
+                    server.broadcast(snippet_event(track_id, snippet))?;
+                }
+                ClientEvent::SnippetRemoved(track_id, snippet_id) => {
+                    server.broadcast(api::StateEvent::SnippetRemoved(
+                        api::SnippetRemovedEvent {
+                            snippet_id,
+                            track_id,
+                        },
+                    ))?;
+                }
+                ClientEvent::RecordingUpdated(recording_id) => {
+                    let Some(recording) = shared.recording(recording_id) else {
+                        continue;
+                    };
+
+                    server.broadcast(recording_event(&recording))?;
+                }
+                ClientEvent::RecordingRemoved(recording_id) => {
+                    server.broadcast(api::StateEvent::RecordingRemoved(
+                        api::RecordingRemovedEvent { recording_id },
+                    ))?;
+                }
+                ClientEvent::TransportChanged => {
+                    server.broadcast(transport_event(&shared))?;
+                }
                 ClientEvent::GraphLinkUpdated(id) => {
                     let graph_links = shared.graph_links().lock();
 
@@ -601,6 +848,24 @@ async fn handler(
                     server.broadcast(plugin_event(host, p))?;
                 }
             }
+
+            drop(plugins);
+
+            // A track's playback fader and mute are knob-rate, so they arrive
+            // here rather than as an event each. Its takes are not restated:
+            // they are not knob-rate, and this pass runs on every burst — one
+            // fader move would otherwise re-state every take in the mixer.
+            let tracks = shared.tracks().lock();
+
+            for t in tracks.values() {
+                server.broadcast(track_event(t.id, t))?;
+
+                for field in api::ConfigField::TRACK {
+                    if let Some(value) = t.config(field) {
+                        server.broadcast(track_config_event(t.id, field, value))?;
+                    }
+                }
+            }
         }
 
         Ok(())
@@ -624,6 +889,7 @@ async fn handler(
             analyze: p.analyze,
             meter: p.meter_insertion,
             monitor: p.monitor,
+            record: p.record,
         })
     }
 
@@ -765,6 +1031,71 @@ async fn handler(
             solo_safe: bus.state.solo_safe,
             meter: bus.meter_insertion,
             analyze: bus.analyze,
+            record: bus.record,
+        })
+    }
+
+    /// The wire form of a recording track's columns. Its configuration travels
+    /// separately, one event per key, exactly as a bus's does.
+    fn track_event(track_id: api::TrackId, t: &shared::Track) -> api::StateEvent {
+        api::StateEvent::TrackUpdated(api::TrackUpdatedEvent {
+            track_id,
+            order: t.order,
+            target: t.target,
+            insertion: t.insertion,
+            channels: t.channels,
+            armed: t.state.armed,
+            gain: t.state.gain,
+        })
+    }
+
+    /// The wire form of one of a track's configuration values.
+    fn track_config_event(
+        track_id: api::TrackId,
+        field: api::ConfigField,
+        value: api::ConfigValue,
+    ) -> api::StateEvent {
+        api::StateEvent::TrackConfigUpdated(api::TrackConfigUpdatedEvent {
+            track_id,
+            key: field.key(),
+            value,
+        })
+    }
+
+    /// What the playhead is doing, and where takes are written.
+    ///
+    /// The directory is reported rather than derived, for the reason
+    /// `ServerEvent::bound` is: an absent setting means whatever data directory
+    /// the platform hands out, which only the server can resolve.
+    fn transport_event(shared: &shared::SharedState<'_>) -> api::StateEvent {
+        api::StateEvent::TransportUpdated(api::TransportEvent {
+            transport: shared.transport().load(),
+            directory: shared.tracks_directory().display().to_string(),
+        })
+    }
+
+    /// The wire form of one recording.
+    fn recording_event(r: &shared::Recording) -> api::StateEvent {
+        api::StateEvent::RecordingUpdated(api::RecordingUpdatedEvent {
+            recording_id: r.id,
+            file: r.file.clone(),
+            rate: r.rate,
+            channels: r.channels,
+            frames: r.frames,
+        })
+    }
+
+    /// The wire form of one take.
+    fn snippet_event(track_id: api::TrackId, s: &shared::Snippet) -> api::StateEvent {
+        api::StateEvent::SnippetUpdated(api::SnippetUpdatedEvent {
+            snippet_id: s.id,
+            track_id,
+            recording_id: s.recording_id,
+            at: s.at,
+            offset: s.offset,
+            len: s.len,
+            ord: s.ord,
+            recording: s.recording,
         })
     }
 
@@ -1065,9 +1396,15 @@ async fn handler(
                         }
                     }
 
+                    // The playhead rides here for the reason the plugin levels
+                    // do: it is read at frame rate and drawn against, not state
+                    // to be agreed on. A position broadcast as state would be
+                    // sixty state events a second, each of which every browser
+                    // would have to decide whether to drop as its own.
                     server.broadcast(api::SamplesBody {
                         samples: samples.clone(),
                         plugins: plugin_levels.clone(),
+                        transport: client.shared().transport().load(),
                     })?;
                 }
                 _ = client.spectra_notified() => {
@@ -1762,9 +2099,257 @@ impl ws::Handler for MyHandler {
                 shared.set_graph_link_enabled(request.id, request.enabled);
                 outgoing.write(api::Empty);
             }
+            api::Request::SetStripRecord => {
+                let Some(request) = incoming.read::<api::SetStripRecordRequest>() else {
+                    return Ok(());
+                };
+
+                // Arming the strip arms every lane recording it, and makes one
+                // if there are none — all of which is `set_strip_record`'s,
+                // because it is one question about one channel and answering
+                // half of it here is how the two halves came to disagree.
+                shared.set_strip_record(request.target, request.record);
+                outgoing.write(api::Empty);
+            }
+            api::Request::AddTrack => {
+                let Some(request) = incoming.read::<api::AddTrackRequest>() else {
+                    return Ok(());
+                };
+
+                shared.add_track(request.target, request.insertion);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetTrackConfig => {
+                let Some(request) = incoming.read::<api::SetTrackConfigRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_track_config(request.track_id, request.key, request.value);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetTrackTap => {
+                let Some(request) = incoming.read::<api::SetTrackTapRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_track_tap(
+                    request.track_id,
+                    request.target,
+                    request.insertion,
+                    request.channels,
+                );
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetTrackArm => {
+                let Some(request) = incoming.read::<api::SetTrackArmRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_track_arm(request.track_id, request.armed);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetTrackState => {
+                let Some(request) = incoming.read::<api::SetTrackStateRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_track_state(request.track_id, request.gain);
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemoveTrack => {
+                let Some(request) = incoming.read::<api::RemoveTrackRequest>() else {
+                    return Ok(());
+                };
+
+                shared.remove_track(request.track_id);
+                outgoing.write(api::Empty);
+            }
+            api::Request::ReorderTrack => {
+                let Some(request) = incoming.read::<api::ReorderTrackRequest>() else {
+                    return Ok(());
+                };
+
+                shared.reorder_track(request.track_id, request.delta);
+                outgoing.write(api::Empty);
+            }
+            api::Request::MoveSnippet => {
+                let Some(request) = incoming.read::<api::MoveSnippetRequest>() else {
+                    return Ok(());
+                };
+
+                shared.move_snippet(request.snippet_id, request.at, request.track_id);
+                outgoing.write(api::Empty);
+            }
+            api::Request::CutSnippet => {
+                let Some(request) = incoming.read::<api::CutSnippetRequest>() else {
+                    return Ok(());
+                };
+
+                shared.cut_snippet(request.snippet_id, request.at);
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemoveSnippet => {
+                let Some(request) = incoming.read::<api::RemoveSnippetRequest>() else {
+                    return Ok(());
+                };
+
+                shared.remove_snippet(request.snippet_id);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetTransport => {
+                let Some(request) = incoming.read::<api::SetTransportRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_transport(request.command);
+                outgoing.write(api::Empty);
+            }
+            api::Request::ResizeSnippet => {
+                let Some(request) = incoming.read::<api::ResizeSnippetRequest>() else {
+                    return Ok(());
+                };
+
+                shared.resize_snippet(request.snippet_id, request.at, request.offset, request.len);
+                outgoing.write(api::Empty);
+            }
+            api::Request::CopySnippet => {
+                let Some(request) = incoming.read::<api::CopySnippetRequest>() else {
+                    return Ok(());
+                };
+
+                shared.copy_snippet(request.snippet_id, request.at, request.track_id);
+                outgoing.write(api::Empty);
+            }
+            api::Request::ReorderSnippet => {
+                let Some(request) = incoming.read::<api::ReorderSnippetRequest>() else {
+                    return Ok(());
+                };
+
+                shared.reorder_snippet(request.snippet_id, request.delta);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SnippetPeaks => {
+                let Some(request) = incoming.read::<api::SnippetPeaksRequest>() else {
+                    return Ok(());
+                };
+
+                let from = request.from as usize;
+
+                // A take with no placement is one that has gone since the lane
+                // asked, which answers an empty waveform rather than an error.
+                let answer = match shared.snippet_placement(request.snippet_id) {
+                    Some(placement) if placement.recording => {
+                        // Still being written, so its waveform is in shared state
+                        // rather than beside the recording — the file is written
+                        // once, when the take stops. A take being recorded has
+                        // nothing before it in its file, so `from` is already
+                        // counted from where it starts.
+                        shared.live_peaks(request.snippet_id, from)
+                    }
+                    Some(placement) if !placement.file.is_empty() => {
+                        let directory = shared.tracks_directory();
+
+                        if directory.as_os_str().is_empty() {
+                            None
+                        } else {
+                            // Read on a blocking thread, like every other file
+                            // livemix opens: a summary that has to be rebuilt
+                            // from the audio reads the whole take, and doing
+                            // that on the runtime would stall every other socket
+                            // while a lane drew itself.
+                            blocking::spawn("track-peaks", move || {
+                                let peaks =
+                                    crate::tracks::file::load_peaks(&directory, &placement.file)?;
+
+                                // Sliced to *this* take's stretch of the
+                                // recording. After a cut two takes name one
+                                // file at different offsets, and a half drawn
+                                // from the whole of it would be showing audio it
+                                // does not play.
+                                let bucket = u64::from(peaks.bucket.max(1));
+                                let start = (placement.offset / bucket) as usize;
+                                let end = start + (placement.len.div_ceil(bucket)) as usize;
+
+                                let (min, max) = peaks.slice(start + from, end);
+
+                                anyhow::Ok((
+                                    peaks.bucket,
+                                    peaks.channels,
+                                    min.to_vec(),
+                                    max.to_vec(),
+                                ))
+                            })
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                        }
+                    }
+                    _ => None,
+                };
+
+                // A take with no audio, or one that cannot be read, answers an
+                // empty waveform rather than an error: the take is still there,
+                // still placed and still removable, and a lane that refused to
+                // draw would be hiding it.
+                let (bucket, channels, min, max) = answer.unwrap_or_else(|| {
+                    (crate::tracks::file::PEAK_BUCKET, 0, Vec::new(), Vec::new())
+                });
+
+                outgoing.write(api::SnippetPeaksResponse {
+                    bucket,
+                    channels,
+                    first: request.from,
+                    min,
+                    max,
+                });
+            }
             api::Request::Unknown(_) => {}
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Export;
+
+    /// The export query is two repeated keys, and **that is the whole reason it
+    /// is parsed by hand.**
+    ///
+    /// `Query<T>` is `serde_urlencoded`, which has no way to turn a repeated key
+    /// into a sequence: `?track=a&track=b` is not a list to it. The extractor
+    /// therefore rejected the request before this route ever ran, and the answer
+    /// to every export was a 400 — which is what "it is not possible to export
+    /// tracks" was.
+    #[test]
+    fn an_export_names_every_track_and_take_asked_for() {
+        let a = api::TrackId::new(1);
+        let b = api::TrackId::new(2);
+        let s = api::SnippetId::new(3);
+
+        let query = format!("track={a}&track={b}&snippet={s}");
+        let export = Export::parse(Some(&query));
+
+        assert_eq!(export.tracks, vec![a, b]);
+        assert_eq!(export.snippets, vec![s]);
+        assert!(!export.is_empty());
+    }
+
+    /// Nothing named is nothing to save, and is answered as such rather than as
+    /// "everything" — which would make a stray link a bounce of the whole
+    /// session.
+    #[test]
+    fn an_export_naming_nothing_is_empty() {
+        assert!(Export::parse(None).is_empty());
+        assert!(Export::parse(Some("")).is_empty());
+        assert!(Export::parse(Some("track=")).is_empty());
+        assert!(Export::parse(Some("nonsense")).is_empty());
+
+        // An identifier this build cannot read names nothing, so it is skipped
+        // rather than refused: the rest of the request is still a request.
+        let id = api::TrackId::new(7);
+        let export = Export::parse(Some(&format!("track=!!!&track={id}")));
+        assert_eq!(export.tracks, vec![id]);
     }
 }

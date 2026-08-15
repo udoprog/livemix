@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
     Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
-    Rule, SessionId, Sidechain, Style,
+    RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget,
 };
 
 use crate::shared;
@@ -37,6 +37,14 @@ pub(crate) struct Config {
     /// are in chain order, pre-fader chain and post-fader chain interleaved;
     /// the insertion point on each is what separates them.
     pub(crate) plugins: BTreeMap<ChainHost, Vec<Plugin>>,
+    /// Recording tracks, each holding the takes on it.
+    pub(crate) tracks: BTreeMap<TrackId, Track>,
+    /// The recordings the takes play stretches of.
+    ///
+    /// Beside the tracks rather than inside them, because a recording belongs to
+    /// no lane in particular: after a cut two takes name one, and after a copy
+    /// those two may be on different lanes.
+    pub(crate) recordings: BTreeMap<RecordingId, Recording>,
 }
 
 impl Config {
@@ -55,6 +63,11 @@ impl Config {
             dcas: BTreeMap::new(),
             graph_links: Vec::new(),
             plugins: BTreeMap::new(),
+            // Nothing. A mixer that has recorded nothing has no tracks, and a
+            // seeded one would be a lane on screen that nobody asked for and
+            // that names a strip this default configuration does not have.
+            tracks: BTreeMap::new(),
+            recordings: BTreeMap::new(),
         };
 
         let main_bus_id = BusId::random();
@@ -453,6 +466,153 @@ impl Plugin {
             self.output,
             self.taps.clone(),
         )
+    }
+}
+
+/// A recording track as it was stored, and the takes on it.
+///
+/// The takes are held here rather than in a list of their own on [`Config`] for
+/// the reason a bus's routes are held on the bus: nothing ever wants a snippet
+/// without wanting to know which lane it is in, and a flat list would be joined
+/// back up at every reader.
+#[derive(Clone, Debug)]
+pub(crate) struct Track {
+    pub(crate) id: TrackId,
+    pub(crate) name: String,
+    pub(crate) style: Style,
+    pub(crate) order: u32,
+    /// The strip it taps, or `None` for a detached lane; see
+    /// `shared::Track::target`.
+    pub(crate) target: Option<TrackTarget>,
+    /// Where on that strip.
+    pub(crate) insertion: Insertion,
+    /// Which of the strip's channels reach which of the track's.
+    pub(crate) channels: ChannelMap,
+    /// Whether this track is armed, which is the whole of what decides whether
+    /// a take is captured.
+    pub(crate) armed: bool,
+    /// A trim on playback, and the only level a lane carries: muting and
+    /// soloing it are the tapped strip's.
+    pub(crate) gain: f32,
+    /// How tall the lane is drawn, in pixels. Zero is "never set".
+    pub(crate) height: u32,
+    /// The takes on it, in identifier order. Which comes *first on the
+    /// timeline* is `at`, and is not this order: a take recorded later can be
+    /// dragged in front of an earlier one, so the two orders are different
+    /// questions and only one of them is stored.
+    pub(crate) snippets: BTreeMap<SnippetId, Snippet>,
+}
+
+impl Track {
+    /// Apply one stored configuration value. See [`Port::set_config`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return;
+        };
+
+        match field {
+            ConfigField::Name => {
+                if let Some(name) = api::as_name(value) {
+                    self.name = name.to_owned();
+                }
+            }
+            ConfigField::Color | ConfigField::TextColor => {
+                self.style.set_config(field, value);
+            }
+            ConfigField::Height => {
+                if let ConfigValue::Int(height) = value {
+                    self.height = (*height).clamp(0, i64::from(u32::MAX)) as u32;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[inline]
+    pub(crate) fn to_shared(&self) -> shared::Track {
+        shared::Track::from_state(
+            self.id,
+            self.order,
+            self.name.clone(),
+            self.style,
+            self.target,
+            self.insertion,
+            self.channels,
+            shared::TrackState {
+                armed: self.armed,
+                gain: self.gain,
+            },
+            self.height,
+            self.snippets
+                .iter()
+                .map(|(&id, s)| (id, s.to_shared()))
+                .collect(),
+        )
+    }
+}
+
+/// One take as it was stored.
+#[derive(Clone, Debug)]
+pub(crate) struct Snippet {
+    pub(crate) id: SnippetId,
+    /// The recording it plays a stretch of; see the `snippets` table.
+    pub(crate) recording_id: RecordingId,
+    /// Where it begins on the transport, in frames.
+    pub(crate) at: u64,
+    /// The stretch of the recording it plays, in frames.
+    pub(crate) offset: u64,
+    pub(crate) len: u64,
+    /// Where it sits in its lane's stack; see the `snippets` table.
+    pub(crate) ord: u32,
+}
+
+/// One recording as it was stored.
+#[derive(Clone, Debug)]
+pub(crate) struct Recording {
+    pub(crate) id: RecordingId,
+    /// The name within the tracks directory. Never a path: see the `recordings`
+    /// table.
+    pub(crate) file: String,
+    /// What the file holds, so a take can be placed, drawn and refused without
+    /// opening it.
+    pub(crate) rate: u32,
+    pub(crate) channels: u8,
+    /// How long it is, in frames. What a resize is bounded by.
+    pub(crate) frames: u64,
+    /// When it began, in milliseconds since the epoch.
+    pub(crate) started: u64,
+}
+
+impl Recording {
+    #[inline]
+    pub(crate) fn to_shared(&self) -> shared::Recording {
+        shared::Recording {
+            id: self.id,
+            file: self.file.clone(),
+            rate: self.rate,
+            channels: self.channels,
+            frames: self.frames,
+            started: self.started,
+        }
+    }
+}
+
+impl Snippet {
+    #[inline]
+    pub(crate) fn to_shared(&self) -> shared::Snippet {
+        shared::Snippet {
+            id: self.id,
+            recording_id: self.recording_id,
+            at: self.at,
+            offset: self.offset,
+            len: self.len,
+            ord: self.ord,
+            // Nothing loaded from the database is still being written: a take
+            // that was in progress when the mixer stopped was finalized on the
+            // way out, or was cut short by a crash and is whatever reached the
+            // disk. Either way it has stopped growing.
+            recording: false,
+        }
     }
 }
 

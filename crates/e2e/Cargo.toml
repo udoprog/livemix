@@ -8,7 +8,11 @@ tracing = "0.1.41"
 tracing-subscriber = "0.3.19"
 thirtyfour = "0.37.4"
 tokio = { version = "1", features = ["full", "net"] }
-livemix = { path = "../livemix", features = ["bundle"] }
+# Deliberately *without* `bundle`. That feature embeds `crates/web/dist` through
+# `rust-embed`, which names the path in an attribute — so it is fixed at compile
+# time, shared by every run, and has to exist for this crate to compile at all.
+# The suite builds its own frontend and serves it with `--serve`; see `dist.rs`.
+livemix = { path = "../livemix" }
 anyhow = "1.0.99"
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
 

@@ -1,0 +1,77 @@
+// The transport: four buttons and a reading, drawn the same wherever it stands.
+//
+// It heads the tracks window and it sits in the status bar, and it is one
+// component rather than two because a control that looked different in the two
+// places would be saying they were two controls; see `components/transport.rs`.
+
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.transport {
+    display: flex;
+    align-items: center;
+    gap: $padding;
+}
+
+// Where the playhead is.
+//
+// Tabular figures so the digits do not shift under each other as it runs, which
+// is the one thing that makes a moving clock unreadable, and a fixed width so
+// the controls beside it do not slide as the minutes tick over.
+//
+// **It carries a background, and that is what says it belongs here.** A reading
+// standing on the window's own colour between two runs of buttons reads as a
+// caption that happens to have been put there; carrying the same ground a
+// control does, at the same height and with the same corners, it reads as part
+// of the group — which it is, since it is what the buttons either side of it are
+// moving. `$input-background-color` rather than a tint: it is a reading, so it
+// must not look pressable, and that is the ground every other inert field here
+// stands on (`.btn-input`, `.input-text`).
+.transport-clock {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+
+    padding: 0 $padding;
+    border-radius: $border-radius;
+    background-color: $input-background-color;
+
+    @include control-height;
+
+    font-variant-numeric: tabular-nums;
+    font-family: monospace;
+    // `h:mm:ss.mmm` — the whole reading, so the controls beside it do not slide
+    // as the hours tick over.
+    min-width: 11ch;
+    text-align: right;
+}
+
+// The same box when it is being typed into, so pressing it does not move
+// anything: a field that resized on the way in would make the button beside it
+// jump out from under the pointer that had just been aimed at the reading.
+input.transport-clock {
+    border: 1px solid $border-color;
+    color: $text-color;
+    font-size: inherit;
+    box-sizing: border-box;
+
+    &:focus {
+        border-color: $link-color;
+        outline: none;
+    }
+}
+
+// In the status bar the buttons are the height of the bar's own controls rather
+// than a strip's, since what they stand among is indicators rather than faders.
+// A row shares its width between its blocks, so the run is given a width to
+// share rather than each button being sized.
+.status-transport {
+    gap: $padding-sm;
+
+    // A width for the run to share between its blocks, rather than a width per
+    // button: a row divides what it is given, so this is the one number that
+    // decides how big the transport is in the bar.
+    > row {
+        width: 11rem;
+    }
+}

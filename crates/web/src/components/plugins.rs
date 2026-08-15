@@ -10,7 +10,7 @@ use api::{
 use dsp::{ParamDesc, Unit, eq, generator};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
-use web_sys::{Document, Element, EventTarget, HtmlElement, HtmlInputElement};
+use web_sys::{Document, Element, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Section};
@@ -42,16 +42,7 @@ fn selected_band_for_delete(key: &str, section: Section) -> Option<usize> {
 
 /// Whether a key press was typed into something, in which case it is text
 /// rather than a shortcut and nothing here may act on it.
-fn is_typing(target: Option<EventTarget>) -> bool {
-    let Some(element) = target.and_then(|target| target.dyn_into::<Element>().ok()) else {
-        return false;
-    };
-
-    matches!(element.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
-        || element
-            .dyn_into::<HtmlElement>()
-            .is_ok_and(|element| element.is_content_editable())
-}
+use crate::ui::is_typing;
 
 fn document() -> Option<Document> {
     web_sys::window()?.document()

@@ -50,6 +50,12 @@ pub(crate) use self::ballistics::{Attack, Release};
 mod meter;
 pub(crate) use self::meter::{LineMeter, Meter, MeterConfig, SampleSource};
 
+mod waveform;
+pub(crate) use self::waveform::Waveform;
+
+mod clear_solo;
+pub(crate) use self::clear_solo::ClearSolo;
+
 mod rta;
 pub(crate) use self::rta::Rta;
 
@@ -96,3 +102,9 @@ pub(crate) use self::color_input::ColorInput;
 
 mod session_config;
 pub(crate) use self::session_config::SessionConfig;
+
+mod tracks;
+pub(crate) use self::tracks::Tracks;
+
+mod transport;
+pub(crate) use self::transport::{TransportBar, timecode};

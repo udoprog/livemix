@@ -116,8 +116,48 @@ impl Component for ContextMenu {
         let props = ctx.props();
         let on_close = props.on_close.clone();
 
+        // **The catcher swallows the whole gesture, not only the click.**
+        //
+        // A menu is rendered inside whatever opened it, so every event that
+        // reaches the catcher goes on to bubble into that thing — and the press
+        // that dismisses a menu is exactly the press that must not do anything
+        // else. A take's menu is the case that shows it: the catcher lies over
+        // the window, so clicking anywhere to close it landed a `pointerdown` on
+        // the take underneath and started dragging it, and the ruler never saw
+        // the press at all, so the playhead could not be moved while a menu was
+        // up. Neither could the menu be closed, since the drag redrew it.
+        //
+        // Answered here rather than by moving each menu out of its opener: an
+        // overlay that lets presses through is not an overlay, and every menu in
+        // the application is built from this one.
+        let dismiss = {
+            let on_close = on_close.clone();
+
+            Callback::from(move |e: MouseEvent| {
+                e.stop_propagation();
+                on_close.emit(());
+            })
+        };
+
+        // A right-click outside a menu closes it rather than opening a second
+        // one under the first.
+        let dismiss_right = Callback::from(move |e: MouseEvent| {
+            e.prevent_default();
+            e.stop_propagation();
+            on_close.emit(());
+        });
+
+        let swallow = Callback::from(|e: PointerEvent| e.stop_propagation());
+
         let menu = html! {
-            <div class="context-catcher" onclick={Callback::from(move |_| on_close.emit(()))}>
+            <div
+                class="context-catcher"
+                onclick={dismiss}
+                oncontextmenu={dismiss_right}
+                onpointerdown={swallow.clone()}
+                onpointerup={swallow.clone()}
+                onpointermove={swallow}
+            >
                 <div
                     class={classes!("context-menu", props.class.clone())}
                     ref={self.menu.clone()}

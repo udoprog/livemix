@@ -71,6 +71,15 @@ pub struct Fake {
     triggered: bool,
     /// Per input transport-port, the sources feeding it this cycle.
     inputs: Vec<Vec<Feed>>,
+    /// Ports the graph never visits at all.
+    ///
+    /// **Not the same as a port that is fed silence**, which is the distinction
+    /// this exists to draw: a livemix input with no links is a port PipeWire
+    /// never schedules, so the mixer is not called about it and the strip is
+    /// never walked. Every rig port is delivered silence by default, so without
+    /// this there is no way to write a test about the case that is not the
+    /// default in a real graph.
+    unplugged: Vec<bool>,
     outputs: Vec<FakeOutput>,
     /// Maps an [`Acquired`] handle back to the output port it came from.
     acquired: Vec<usize>,
@@ -155,6 +164,10 @@ impl Transport for Fake {
         visit: &mut dyn FnMut(PortIndex, &mut dyn Deliveries),
     ) -> Result<()> {
         for (index, feeds) in self.inputs.iter().enumerate() {
+            if self.unplugged.get(index).copied().unwrap_or(false) {
+                continue;
+            }
+
             let mut deliveries = FakeDeliveries {
                 feeds: feeds.iter(),
             };
@@ -257,7 +270,37 @@ pub struct Rig {
     /// The last plugin attached after the rig was built, whole, so that engaging
     /// or bypassing it restates it rather than reducing it to one field.
     attached: Attached,
+    /// How many tracks the rig has handed out, so each gets its own identifier.
+    tracks: usize,
+    /// The tracks the rig is recording, held whole so that adding one restates
+    /// the set rather than replacing it — which is what the control plane does,
+    /// and what keeps the rings already claimed.
+    captures: Vec<TestCapture>,
+    playbacks: Vec<TestPlayback>,
 }
+
+/// One recording track the rig has armed, as `want` needs it restated.
+///
+/// The ring is an `Option` for the reason the real one is: it is claimed once,
+/// and a restatement after that carries `None` because the mixer already has it.
+type TestCapture = (
+    api::TrackId,
+    api::TrackTarget,
+    Insertion,
+    Arc<crate::shared::AtomicTrack>,
+    Option<crate::tracks::Producer>,
+);
+
+/// One track the rig is playing back, likewise.
+type TestPlayback = (
+    api::TrackId,
+    api::TrackTarget,
+    Insertion,
+    usize,
+    Arc<crate::shared::AtomicTrack>,
+    Option<crate::tracks::Consumer>,
+    Arc<std::sync::atomic::AtomicU64>,
+);
 
 /// Everything the rig needs to restate a plugin it attached itself.
 type Attached = Option<(
@@ -290,6 +333,125 @@ impl Rig {
     pub fn cycle(&mut self) -> Result<()> {
         self.alloc.reset();
         self.mixer.process(&self.alloc, &mut self.transport)
+    }
+
+    /// What a track on `target` taps and injects at, as [`TrackTarget`] names
+    /// it.
+    fn track_target(&self, target: Target) -> api::TrackTarget {
+        match target {
+            Target::Input(i) => api::TrackTarget::Port {
+                id: self.mixer.inputs[self.inputs[i].slot].id,
+            },
+            Target::Output(i) => api::TrackTarget::Port {
+                id: self.mixer.outputs[self.outputs[i].slot].id,
+            },
+            Target::Bus(i) => api::TrackTarget::Bus {
+                id: self.mixer.buses[self.buses[i].slot].id,
+            },
+        }
+    }
+
+    /// Arm a recording track on `target`, tapping at `at`.
+    ///
+    /// Answers the disk side's end of its ring, which is what the writer would
+    /// hold: a test reads it to see what the cycle captured. Both arms are set,
+    /// because both have to be for anything to be captured at all.
+    pub fn record(&mut self, target: Target, at: Insertion) -> crate::tracks::Consumer {
+        let track = self.track_target(target);
+        let channels = self.controls(target).channels;
+        let id = api::TrackId::new(self.tracks as u64 + 1);
+        self.tracks += 1;
+
+        let (tx, rx) =
+            crate::tracks::Ring::with_seconds(48_000, channels, crate::tracks::RING_SECONDS);
+
+        let control = crate::shared::AtomicTrack::shared(crate::shared::TrackState {
+            armed: true,
+            gain: 1.0,
+        });
+
+        self.captures.push((id, track, at, control, Some(tx)));
+        self.restate_tracks();
+        rx
+    }
+
+    /// Play a recording track back into `target` at `at`.
+    ///
+    /// Answers the disk side's end, which a test writes into to stand in for
+    /// audio read off a file.
+    pub fn play(&mut self, target: Target, at: Insertion) -> crate::tracks::Producer {
+        let track = self.track_target(target);
+        let channels = self.controls(target).channels;
+        let id = api::TrackId::new(self.tracks as u64 + 1);
+        self.tracks += 1;
+
+        let (tx, rx) =
+            crate::tracks::Ring::with_seconds(48_000, channels, crate::tracks::RING_SECONDS);
+
+        let control = crate::shared::AtomicTrack::shared(crate::shared::TrackState {
+            armed: false,
+            gain: 1.0,
+        });
+
+        self.playbacks.push((
+            id,
+            track,
+            at,
+            channels,
+            control,
+            Some(rx),
+            // The rig drives the arrangement by hand where a test needs to; see
+            // `Rig::rearrange`.
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        ));
+
+        self.restate_tracks();
+        tx
+    }
+
+    /// Hand the mixer the tracks the rig has been given, as the control plane
+    /// does.
+    fn restate_tracks(&mut self) {
+        let captures = self.captures.iter_mut().map(|c| super::WantedCapture {
+            id: c.0,
+            target: c.1,
+            insertion: c.2,
+            channels: ChannelMap::AUTO,
+            control: c.3.clone(),
+            ring: c.4.take(),
+        });
+
+        self.mixer.captures.want(captures.collect::<Vec<_>>());
+
+        let playbacks = self.playbacks.iter_mut().map(|p| super::WantedPlayback {
+            id: p.0,
+            target: p.1,
+            insertion: p.2,
+            channels: ChannelMap::AUTO,
+            control: p.4.clone(),
+            arrangement: p.6.clone(),
+            width: p.3,
+            ring: p.5.take(),
+        });
+
+        self.mixer.playbacks.want(playbacks.collect::<Vec<_>>());
+    }
+
+    /// Roll the tape, and say whether it is recording.
+    ///
+    /// A rig has no shared transport behind it, so this writes what one would
+    /// have been polled into — which is all the cycle reads.
+    pub fn set_transport(&mut self, playing: bool, recording: bool) {
+        self.mixer.transport = crate::shared::Running { playing, recording };
+    }
+
+    /// Say that the playhead has been moved.
+    ///
+    /// Only the *generation* — what a seek is, as far as the audio thread is
+    /// concerned. Where it went is the disk side's business, and a rig has no
+    /// disk side.
+    pub fn seek(&mut self) {
+        self.mixer.generation = self.mixer.generation.wrapping_add(1);
     }
 
     fn controls(&self, target: Target) -> &Controls {
@@ -669,6 +831,25 @@ impl Rig {
     }
 
     /// Feed every channel of an input port the same block.
+    /// Take a port out of the graph, as a livemix port with no links is.
+    ///
+    /// It stops being *visited* rather than being fed silence; see
+    /// `FakeTransport::unplugged` for why those are different questions.
+    pub fn unplug(&mut self, index: usize) {
+        let channels = self.inputs[index].channels;
+        let slot = self.inputs[index].slot;
+
+        for channel in 0..channels {
+            let port = slot + channel;
+
+            if self.transport.unplugged.len() <= port {
+                self.transport.unplugged.resize(port + 1, false);
+            }
+
+            self.transport.unplugged[port] = true;
+        }
+    }
+
     pub fn feed(&mut self, index: usize, samples: &[f32]) {
         for channel in 0..self.inputs[index].channels {
             let port = self.input_port(index, channel);
@@ -821,6 +1002,7 @@ impl Builder {
             cycle: 1,
             triggered: true,
             inputs: Vec::new(),
+            unplugged: Vec::new(),
             outputs: Vec::new(),
             acquired: Vec::new(),
         };
@@ -1014,6 +1196,9 @@ impl Builder {
             transport,
             builtins,
             attached: None,
+            tracks: 0,
+            captures: Vec::new(),
+            playbacks: Vec::new(),
             alloc: bumpalo::Bump::with_capacity(super::PROCESS_ARENA_BYTES),
             inputs,
             buses,
@@ -1096,6 +1281,15 @@ fn attach_input(
         spectra,
     }
 }
+/// Where the rig's output port identifiers start.
+///
+/// A real database holds both directions in one `ports` table, so no input and
+/// no output ever share a [`PortId`]. The rig numbers each side from its own
+/// ordinal, so without this an input and an output would collide — and anything
+/// keyed on a port alone, [`api::TrackTarget::Port`] and [`ChainHost::Port`]
+/// among them, would treat the two as one strip. That is not a bug in the mixer
+/// and it must not be one a test can conjure.
+const OUTPUT_ID_BASE: u64 = 0x1000;
 
 fn attach_output(
     mixer: &mut Processor,
@@ -1107,7 +1301,7 @@ fn attach_output(
     let (state, trim, polarity, balance, meter, spectra) = cells();
     let d = entry(&mut mixer.outputs, slot);
 
-    d.id = ApiPortId::new(index as u64 + 1);
+    d.id = ApiPortId::new(OUTPUT_ID_BASE + index as u64 + 1);
     d.channels.clear();
 
     for _ in 0..channels {

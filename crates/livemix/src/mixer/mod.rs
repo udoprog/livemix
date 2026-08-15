@@ -18,6 +18,8 @@
 
 mod buffers;
 mod bus;
+mod capture;
+mod playback;
 mod port;
 mod processor;
 mod sidechain;
@@ -54,6 +56,8 @@ where
 
 pub(crate) use self::buffers::{PortChannel, Scratch};
 pub(crate) use self::bus::{BusData, BusId, BusInputMix, BusOutputMix};
+pub(crate) use self::capture::{Captures, WantedCapture};
+pub(crate) use self::playback::{Playbacks, WantedPlayback};
 pub(crate) use self::port::{ChannelIndex, InputPort, OutputPort};
 pub(crate) use self::processor::Processor;
 pub(crate) use self::sidechain::Sidechains;

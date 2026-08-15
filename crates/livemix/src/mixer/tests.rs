@@ -2001,3 +2001,471 @@ fn a_bypassed_plugin_stops_delivering_its_tap() {
 
     assert_eq!(rig.published(1, 0), &vec![0.0f32; 64][..]);
 }
+
+/// A track captures what actually arrived at the point it taps.
+///
+/// The point is what the whole feature turns on: a take is heard through exactly
+/// what it was recorded through, so what it recorded has to be what that point
+/// carried and nothing else.
+#[test]
+fn a_track_captures_the_point_it_taps() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut taken = rig.record(Target::Input(0), Insertion::PreFader);
+    rig.set_transport(true, true);
+
+    let block = ramp_block(128);
+    rig.feed(0, &block);
+    rig.cycle().expect("cycle");
+
+    let mut out = vec![0.0f32; 128];
+    assert_eq!(taken.drain(&mut out), 128);
+    assert_eq!(out, block);
+}
+
+/// Nothing is captured while the tape is not rolling, however armed everything
+/// is. Arming says *what* would be recorded; the transport says *when*.
+#[test]
+fn a_stopped_transport_captures_nothing() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let taken = rig.record(Target::Input(0), Insertion::PreFader);
+
+    // Rolling, but not recording.
+    rig.set_transport(true, false);
+    rig.feed(0, &ramp_block(128));
+    rig.cycle().expect("cycle");
+
+    assert_eq!(taken.available(), 0);
+}
+
+/// A track plays back into the point it taps, so everything downstream of that
+/// point acts on it — here, the fader and the bus below an input port.
+#[test]
+fn a_track_plays_into_the_point_it_taps() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
+    rig.set_transport(true, false);
+
+    let take = ramp_block(128);
+    assert!(feed.write(&[&take], 128));
+
+    // Nothing is fed into the port, so what leaves is the take alone — which is
+    // what says it went in at the head of the strip and travelled the whole way
+    // down it.
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published(0, 0), &take[..]);
+}
+
+/// **A track never records itself.**
+///
+/// The one rule the realtime half is built around: capture reads a point before
+/// playback sums into it, so a track armed and playing on the same point picks
+/// up what arrived rather than what it just contributed. Get this wrong and the
+/// take is a feedback path with a block of delay in it.
+#[test]
+fn a_track_does_not_record_its_own_playback() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut taken = rig.record(Target::Input(0), Insertion::PreFader);
+    let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
+    rig.set_transport(true, true);
+
+    // Something on the wire, and something on the tape, at the same point.
+    let live = vec![0.25f32; 128];
+    let take = vec![0.5f32; 128];
+
+    rig.feed(0, &live);
+    assert!(feed.write(&[&take], 128));
+    rig.cycle().expect("cycle");
+
+    // What was captured is what arrived, not what arrived plus what was played.
+    let mut out = vec![0.0f32; 128];
+    assert_eq!(taken.drain(&mut out), 128);
+    assert_eq!(out, live);
+
+    // And the playback did happen: it is in what left the mixer, summed with
+    // the live signal.
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 128][..]);
+}
+
+/// **A lane records on its own arm, with no second flag to agree.**
+///
+/// The strip's record button is a proxy for the lanes tapping it — it arms them
+/// and is lit while any of them is armed — so anding the two was asking one
+/// question twice, and could only ever answer "no" when the derived half had
+/// drifted. A take that does not happen with nothing saying why.
+#[test]
+fn a_lane_records_on_its_own_arm() {
+    let mut rig = Rig::builder().input(Kind::Mono).build();
+
+    let mut taken = rig.record(Target::Input(0), Insertion::PreFader);
+    rig.set_transport(true, true);
+
+    let live = vec![0.25f32; 128];
+    rig.feed(0, &live);
+    rig.cycle().expect("cycle");
+
+    let mut out = vec![0.0f32; 128];
+    assert_eq!(taken.drain(&mut out), 128);
+    assert_eq!(out, live);
+}
+
+/// **A take plays into a port with nothing patched to it.**
+///
+/// The bug this guards is the one that made a take dragged to another lane go
+/// silent. A strip is walked because the graph delivered something to it, and a
+/// livemix input with no links is a port the graph never visits — so the lane
+/// pointed at it was skipped whole and its take was heard nowhere, however loud
+/// it was and however it was routed downstream.
+///
+/// It is not a signal that is missing. There is nothing coming in, which is
+/// silence; what was missing is the strip being *run*, and a take is a reason to
+/// run it. Note the port is `unplug`ged rather than merely unfed — every rig
+/// port is delivered silence by default, which is the case that already worked.
+#[test]
+fn a_take_plays_into_a_port_the_graph_never_visits() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
+
+    // Nothing is patched to it, which is how a channel kept for playing takes
+    // back on differs from one being recorded through.
+    rig.unplug(0);
+    rig.set_transport(true, false);
+
+    let take = vec![0.5f32; 128];
+    assert!(feed.write(&[&take], 128));
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 128][..]);
+}
+
+/// And an output port with nothing routed into it.
+///
+/// Also already the case, and for a different reason from the bus: an output is
+/// walked because the graph handed it a buffer, which has nothing to do with
+/// whether anything inside the mixer fills it. Worth an assertion because it is
+/// the one of the three hosts where "nothing is routed to it" and "the graph is
+/// not driving it" really are two different things, and only the second is
+/// beyond reach — a port the graph gives no buffer for has nowhere to put a
+/// take, whatever the mixer does.
+#[test]
+fn a_take_plays_into_an_output_nothing_is_routed_to() {
+    let mut rig = Rig::builder().output(Kind::Mono).build();
+
+    let mut feed = rig.play(Target::Output(0), Insertion::PreFader);
+    rig.set_transport(true, false);
+
+    let take = vec![0.5f32; 128];
+    assert!(feed.write(&[&take], 128));
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 128][..]);
+}
+
+/// The same for a bus nothing feeds.
+///
+/// A bus is walked whatever is on it, so this is the case that already worked —
+/// asserted so it goes on working, since the fix next door is about *when* a
+/// strip is walked and a bus is the one host that answers that differently.
+#[test]
+fn a_take_plays_into_a_bus_nothing_feeds() {
+    let mut rig = Rig::builder()
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Bus(0), Insertion::PreFader);
+    rig.set_transport(true, false);
+
+    let take = vec![0.5f32; 128];
+    assert!(feed.write(&[&take], 128));
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 128][..]);
+}
+
+/// **Two lanes tapping two strips each play into their own.**
+///
+/// The lane is what decides where a take is heard — its strip and its point on
+/// it — so this is the last link in "a take dragged to another lane plays on
+/// that lane": everything before it is about which lane's ring the audio is
+/// read into, and this is about the ring going to the right place.
+#[test]
+fn each_lane_plays_into_the_strip_it_taps() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .build();
+
+    let mut first = rig.play(Target::Input(0), Insertion::PreFader);
+    let mut second = rig.play(Target::Input(1), Insertion::PreFader);
+    rig.set_transport(true, false);
+
+    // Only the second lane has anything on it, which is the take having been
+    // moved there: what leaves the mixer has to be the second port's signal.
+    let take = vec![0.5f32; 128];
+    assert!(second.write(&[&take], 128));
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 128][..]);
+
+    // And the other way round, so the assertion above is not simply "the mixer
+    // sums everything it is given".
+    let take = vec![0.25f32; 128];
+    assert!(first.write(&[&take], 128));
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 128][..]);
+}
+
+/// A track playing past the fader is not then scaled by it.
+///
+/// The point between an input port's fader and its post-fader chain is the one
+/// place in the mixer that is never written down, so injecting there forces the
+/// faded block to be materialized. If that is missed, the take is faded twice.
+#[test]
+fn a_take_played_after_the_fader_is_not_faded_again() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PostFader);
+    rig.set_transport(true, false);
+
+    // The strip is pulled right down. Anything ahead of the fader would be
+    // silenced by it; anything after it is not.
+    rig.set_gain(Target::Input(0), 0.0);
+    settle(&mut rig);
+
+    let take = vec![0.5f32; 128];
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take], 128);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.published(0, 0), &take[..]);
+}
+
+/// **A lane with nothing to play is not starving.**
+///
+/// An xrun is audio that did not arrive in time. A ring emptied on purpose — by
+/// a seek, or by an edit to what the lane plays — has nothing in it because it
+/// was told to have nothing, and it refills on the disk's own clock. Counted,
+/// the badge lit every time the playhead was dragged, which is a fault report
+/// nobody can use.
+#[test]
+fn a_lane_waiting_for_the_disk_is_not_an_xrun() {
+    let mut rig = Rig::builder().output(Kind::Mono).build();
+
+    let mut feed = rig.play(Target::Output(0), Insertion::PreFader);
+    rig.set_transport(true, false);
+
+    // Nothing has ever been written to it, which is where every lane starts.
+    for _ in 0..8 {
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.mixer.playbacks.starved(), 0, "an empty lane is silence, not a fault");
+
+    // Once it has played something, a ring that then runs dry *is* late.
+    let take = vec![0.5f32; 128];
+    assert!(feed.write(&[&take], 128));
+    rig.cycle().expect("cycle");
+    rig.cycle().expect("cycle");
+
+    assert!(rig.mixer.playbacks.starved() > 0, "and now it is");
+}
+
+/// **A lane has no mute of its own — the strip it taps does.**
+///
+/// A lane plays back *into* a strip, so what silences it is that strip's mute,
+/// applied where the strip is walked. This is the assertion that the injection
+/// goes through it rather than around it: two mutes over one signal would be two
+/// answers to one question, and the audio thread was applying both.
+#[test]
+fn muting_the_tapped_strip_silences_what_a_lane_plays() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
+    rig.set_transport(true, false);
+    rig.set_mute(Target::Input(0), 1.0, true);
+
+    let take = vec![0.5f32; 128];
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take], 128);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 128][..]);
+}
+
+/// A block the disk side did not take is reported as an xrun, on the same window
+/// as every other fault. The mix is untouched: the callback never waits.
+#[test]
+fn a_dropped_block_is_counted_as_an_xrun() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    // Held rather than read, which is what a writer that has stopped running
+    // looks like from this end.
+    let _taken = rig.record(Target::Input(0), Insertion::PreFader);
+    rig.set_transport(true, true);
+
+    let block = ramp_block(128);
+
+    // The ring is rounded up to a power of two covering `RING_SECONDS`, so this
+    // is comfortably past whatever that rounding landed on.
+    for _ in 0..(48_000 * (crate::tracks::RING_SECONDS + 2) / 128) {
+        rig.feed(0, &block);
+        rig.cycle().expect("cycle");
+    }
+
+    assert!(
+        rig.mixer.window.track_overruns > 0,
+        "a full ring should report dropped blocks"
+    );
+
+    // And the mix carried on regardless, which is the whole point.
+    assert_eq!(rig.published(0, 0), &block[..]);
+}
+
+/// **A seek empties what was read ahead.**
+///
+/// The disk side keeps a playback ring three quarters of a second ahead of the
+/// playhead, which is what makes pressing play immediate. A seek makes every
+/// frame of that the wrong audio — so the ring has to be *emptied*, not merely
+/// left unread for a cycle: the refill from the new position queues up behind
+/// whatever is still in there, and the take then plays late by the whole
+/// read-ahead. That is what "playback is not aligned with the playhead" was.
+#[test]
+fn a_seek_throws_away_what_was_read_ahead() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
+    rig.set_transport(true, false);
+
+    // Audio for where the playhead used to be.
+    let stale = vec![0.5f32; 128];
+    assert!(feed.write(&[&stale], 128));
+    assert!(feed.write(&[&stale], 128));
+
+    rig.seek();
+
+    // The cycle a seek is adopted on plays nothing — there is nothing yet from
+    // the new position — and it is the cycle the stale audio goes in.
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 128][..]);
+
+    // And the next cycle plays nothing either, rather than the audio from
+    // before the seek that was still sitting in the ring.
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 128][..]);
+
+    // What the disk side puts in *after* the seek is what plays.
+    let fresh = vec![0.25f32; 128];
+    assert!(feed.write(&[&fresh], 128));
+
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published(0, 0), &fresh[..]);
+}
+
+/// The same, for a seek made while the transport is stopped — which is the
+/// commonest one there is: drag the playhead, then press play.
+///
+/// The generation was checked *after* the stopped early-return, so on this path
+/// the ring was never emptied at all and pressing play started with the whole
+/// read-ahead from wherever the playhead had been.
+#[test]
+fn a_seek_while_stopped_throws_away_what_was_read_ahead() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
+
+    // Stopped, and topped up against the playhead — which is what the disk side
+    // does while stopped so that play is immediate.
+    rig.set_transport(false, false);
+    assert!(feed.write(&[&vec![0.5f32; 128]], 128));
+    rig.cycle().expect("cycle");
+
+    rig.seek();
+
+    // Still stopped. This is the cycle that has to notice.
+    rig.cycle().expect("cycle");
+
+    rig.set_transport(true, false);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published(0, 0),
+        &vec![0.0f32; 128][..],
+        "pressing play after a seek must not start with the audio from before it"
+    );
+}

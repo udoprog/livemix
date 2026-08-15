@@ -142,6 +142,20 @@ impl StripTarget {
         }
     }
 
+    /// What a recording track would tap, or `None` for a strip with nothing to
+    /// record.
+    ///
+    /// The same two members [`Self::host`] answers for, and not by coincidence:
+    /// both are asking which strips have a signal of their own. A send does not
+    /// — its four points are the source port's — and a DCA carries none at all.
+    pub(crate) fn track(self) -> Option<api::TrackTarget> {
+        match self {
+            StripTarget::Port(_, id) => Some(api::TrackTarget::Port { id }),
+            StripTarget::Bus(id) => Some(api::TrackTarget::Bus { id }),
+            StripTarget::Send(..) | StripTarget::Dca(_) => None,
+        }
+    }
+
     /// The window saying where this strip is *wired*, or `None` for one with no
     /// wiring of its own to show.
     ///
@@ -225,6 +239,12 @@ pub(crate) enum Msg {
     ToggleMute,
     ToggleSolo,
     ToggleAnalyze,
+    /// Arm this strip for recording, or disarm it.
+    ///
+    /// Carries no value, like every other toggle here: a press holding `!record`
+    /// would have to be rebuilt every time the arm moved, which is the render
+    /// this component is careful to keep cheap.
+    ToggleRecord,
     /// Move where this strip's meter and analyzer read.
     SetMeter(Insertion),
     /// Open the edit window on this strip, and the window saying where it is
@@ -379,6 +399,13 @@ struct Look {
     /// can invert them. Only an input port is: polarity sits at the head of a
     /// capture strip beside the trim, and nothing else here has a head.
     polarity: Option<Polarity>,
+    /// Whether this strip is armed for recording, or `None` for one with
+    /// nothing passing through it to capture.
+    ///
+    /// A DCA is the `None`: it carries a fader and no signal, so there is
+    /// nothing to record. The button is *removed* there rather than drawn
+    /// inert, which is the rule every other control on a strip follows.
+    record: Option<bool>,
     /// Whether this strip has sources to be looked at (a bus has the sends
     /// summed into it, a DCA the strips it rides), and so carries the button
     /// that opens the mixer of them.
@@ -473,6 +500,9 @@ impl Look {
                     polarity: matches!(direction, Direction::Input).then_some(port.polarity),
                     // Only a stereo port has two sides to sit between.
                     balance: port.kind.is_stereo().then_some(port.balance),
+                    // Both directions: an output is as recordable as an input,
+                    // which is what a track on the main mix is for.
+                    record: Some(port.record),
                     sources: false,
                     // An input drawn here is one in a DCA's assignments, since
                     // the section showing them is the section the inputs would
@@ -520,6 +550,10 @@ impl Look {
                     // two sides.
                     balance: bus.kind.is_stereo().then_some(state.balance),
                     polarity: None,
+                    // A send is a route rather than a strip, and the four points
+                    // it could be tapped at are the source port's — which is
+                    // already recordable, one section over. See `TrackTarget`.
+                    record: None,
                     sources: false,
                     linked: editing.then_some(routed),
                     shown: None,
@@ -547,6 +581,7 @@ impl Look {
                     // The bus balances the finished mix across its own channels.
                     balance: bus.kind.is_stereo().then_some(bus.balance),
                     polarity: None,
+                    record: Some(bus.record),
                     sources: true,
                     // A bus is the one strip that can never appear in the
                     // inputs section, so this is where its answer to a DCA on
@@ -578,6 +613,9 @@ impl Look {
                     trim: None,
                     balance: None,
                     polarity: None,
+                    // Nothing passes through a DCA, so there is nothing to
+                    // capture.
+                    record: None,
                     sources: true,
                     linked: None,
                     shown: None,
@@ -726,6 +764,7 @@ struct Presses {
     mute: Callback<MouseEvent>,
     solo: Callback<MouseEvent>,
     analyze: Callback<MouseEvent>,
+    record: Callback<MouseEvent>,
     /// The meter's tap point: the button that opens the menu, the menu's own
     /// dismissal, and the point it reports back.
     meter: Callback<MouseEvent>,
@@ -819,6 +858,7 @@ impl Presses {
             mute: link.callback(|_: MouseEvent| Msg::ToggleMute),
             solo: link.callback(|_: MouseEvent| Msg::ToggleSolo),
             analyze: link.callback(|_: MouseEvent| Msg::ToggleAnalyze),
+            record: link.callback(|_: MouseEvent| Msg::ToggleRecord),
             meter: link.callback(|_: MouseEvent| Msg::ToggleMeter),
             close_meter: link.callback(|()| Msg::OpenMeter(false)),
             set_meter: link.callback(Msg::SetMeter),
@@ -1166,6 +1206,25 @@ impl Component for Strip {
                     StripTarget::Dca(_) => {}
                 }
 
+                false
+            }
+            Msg::ToggleRecord => {
+                let Some(look) = &self.look else {
+                    return false;
+                };
+
+                let Some(record) = look.record else {
+                    return false;
+                };
+
+                // A send and a DCA have no `TrackTarget`, which is what
+                // `look.record` being `None` already said; this is the same
+                // answer read off the target rather than off the look.
+                let Some(target) = target.track() else {
+                    return false;
+                };
+
+                self.global.set_strip_record(target, !record);
                 false
             }
             Msg::SetMeter(meter) => {
@@ -1591,6 +1650,29 @@ impl Component for Strip {
             .pressed(look.fader.solo)
             .address(ControlAddress::Strip(target, StripControl::Solo))
             .onclick(presses.solo.clone());
+
+        // Arming, beside mute and solo because it is the same kind of thing: a
+        // switch that decides what happens to this strip's signal rather than
+        // what it sounds like. Absent on a strip with nothing to capture, which
+        // is the rule every other control here follows — a button that does
+        // nothing still asks to be read.
+        let record = look.record.map(|record| {
+            Block::new("record", "record", self.l10n.text("strip-record"))
+                // The record circle, not a letter. It stands among mute and
+                // solo, which are initialled, and the argument for matching them
+                // was that a picture among two letters reads as a different kind
+                // of control — which is true, and is the point: this is the one
+                // switch here whose consequence is a file rather than a sound.
+                //
+                // It also has to be this. A control surface already draws it as
+                // a record circle (`control.rs`), and the whole claim a surface
+                // makes is that the cell and the strip's button are one control
+                // rather than two pictures of one value.
+                .icon("record-circle")
+                .pressed(record)
+                .address(ControlAddress::Strip(target, StripControl::Record))
+                .onclick(presses.record.clone())
+        });
 
         // The analyzer reads what the meter beside the fader reads, so its
         // toggle sits under them rather than up among the controls that shape
@@ -2160,7 +2242,7 @@ impl Component for Strip {
                 {row(plugins)}
                 {chain}
                 {knobs}
-                {row([mute, solo])}
+                {row([mute, solo].into_iter().chain(record))}
 
                 <readout
                     class="clickable"

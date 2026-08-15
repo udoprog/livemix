@@ -19,6 +19,18 @@
 //
 // `min-height` for anything that has to be able to grow: a control holding two
 // lines is still a control, and a fixed height would clip it.
+// The width of a button that is pressed rather than read across; see
+// `$control-min-width`. A mixin rather than the variable used directly, because
+// the touch bump goes with it — a target that is comfortable on a desk is not
+// one under a thumb, and the two numbers are one decision.
+@mixin control-min-width($property: min-width) {
+    #{$property}: $control-min-width;
+
+    @include on-mobile {
+        #{$property}: $input-height-touch;
+    }
+}
+
 @mixin control-height($property: height) {
     #{$property}: $input-height;
 

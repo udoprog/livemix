@@ -3,6 +3,9 @@ mod popover;
 mod random;
 pub(crate) use self::random::random_u64;
 
+mod keys;
+pub(crate) use self::keys::is_typing;
+
 mod portal;
 pub(crate) use self::portal::PortalHost;
 

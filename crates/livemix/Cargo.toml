@@ -6,7 +6,7 @@ publish = false
 [features]
 test-pipewire-sys = []
 timings = []
-bundle = ["dep:mime_guess"]
+bundle = []
 # Exposes the synthetic transport so `benches/`, which links this crate
 # externally, can drive a whole process cycle without a PipeWire graph.
 bench = []
@@ -34,15 +34,26 @@ tracing-subscriber = { version = "0.3.19", features = ["fmt"] }
 tokio = { version = "1.45", features = ["full", "net"] }
 axum = { version = "0.8", features = ["json", "ws", "tokio", "http1", "http2"] }
 hound = "3.5.1"
+# `storage` for the waveform sidecar beside each recording: compact and
+# positional, and only this build ever reads one back. The same choice, for the
+# same reason, as the timing history in the cache.
+musli = { version = "0.0.149", features = ["storage"] }
 slab = "0.4.11"
 parking_lot = "0.12.4"
 bittle = "0.7.0"
 tempfile = "3.20.0"
 rand = "0.10.0"
+# For the one query string livemix parses: which tracks an export was asked for.
+# Everything else it decodes is `musli` on the wire or `serde_json` in a stored
+# envelope; a query string is neither.
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 async-fuse = "1.0.0"
 rust-embed = { version = "8.7.2", default-features = false }
-mime_guess = { version = "2.0.5", default-features = false, optional = true }
+# Not behind `bundle`: `--serve` reads the same frontend off disk and needs the
+# same content types, and it is there in every build precisely because it is
+# what a browser test and a `trunk build` are pointed at.
+mime_guess = { version = "2.0.5", default-features = false }
 tower-http = { version = "0.7.0", default-features = false, features = ["cors"] }
 clap = { version = "4.5.45", features = ["derive"] }
 bumpalo = { version = "3.19.0", features = ["collections"] }

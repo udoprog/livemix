@@ -1,0 +1,265 @@
+//! The playhead, as the audio thread and the control plane share it.
+//!
+//! Split in two on purpose, because the two halves are owned by opposite ends:
+//!
+//! - **What the transport is doing** — rolling, armed, and which seek it is on —
+//!   is written by the control plane and read once per cycle, exactly as every
+//!   fader's [`AtomicState`] is.
+//! - **Where the playhead has got to** is written by the audio thread, because
+//!   it is the only thing that knows how many frames went past, and read by
+//!   everyone else.
+//!
+//! Nothing here is persisted. A stored playhead would be a mixer that comes back
+//! mid-take with nothing to say why; see [`api::TransportState`].
+//!
+//! [`AtomicState`]: super::AtomicState
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const PLAYING_BIT: u64 = 1 << 32;
+const RECORDING_BIT: u64 = 1 << 33;
+const ARMED_BIT: u64 = 1 << 34;
+
+/// The lock-free transport, shared between the audio thread and everyone else.
+#[derive(Debug, Default)]
+pub(crate) struct Transport {
+    /// `playing`, `recording` and the seek generation, packed so the three are
+    /// always read as one snapshot. A transport seen rolling with the previous
+    /// generation would be a cycle of audio played from the wrong place.
+    flags: AtomicU64,
+    /// Where a seek asked the playhead to go.
+    ///
+    /// Read only when the generation in `flags` has moved, which is what makes
+    /// the pair race-free without a lock: the writer stores this first and the
+    /// generation second with [`Ordering::Release`], and the reader loads the
+    /// generation with [`Ordering::Acquire`] before this. A generation the
+    /// reader has already seen means this is stale and is not read at all.
+    seek: AtomicU64,
+    /// Where the playhead actually is. Written by the audio thread once a cycle.
+    ///
+    /// `Relaxed` on both sides, like every meter here: only the latest value
+    /// matters, and a reader one cycle behind is a playhead drawn 1.3 ms late.
+    position: AtomicU64,
+    /// Where the current pass began.
+    ///
+    /// The control plane's, written on the edge into rolling and read on the way
+    /// out of it — which is the whole of what "return to start position on stop"
+    /// needs. Not the audio thread's business: it is a place to go back to
+    /// rather than anything about the cycle in progress.
+    mark: AtomicU64,
+}
+
+impl Transport {
+    /// Ask the transport to roll, or to stop.
+    ///
+    /// Recording implies rolling and is not checked here: the one place that
+    /// decides what a [`api::TransportCommand`] means is `SharedState`, and a
+    /// second opinion in this type would be a rule that could disagree with it.
+    pub(crate) fn set_running(&self, playing: bool, recording: bool) {
+        let mut bits = self.flags.load(Ordering::Relaxed) & !(PLAYING_BIT | RECORDING_BIT);
+
+        if playing {
+            bits |= PLAYING_BIT;
+        }
+
+        if recording {
+            bits |= RECORDING_BIT;
+        }
+
+        self.flags.store(bits, Ordering::Release);
+    }
+
+    /// Arm the transport for recording, or disarm it.
+    ///
+    /// **A mode, not a state**: it says what pressing play *will* do, and it
+    /// survives stopping, starting and seeking. That is the arrangement a desk
+    /// has — you arm, then you roll, and you stop and roll again without arming
+    /// each time — and it is why the audio thread never sees it. What reaches
+    /// the audio thread is `recording`, which is this and rolling together, and
+    /// is worked out on the control plane by `SharedState::set_transport`.
+    pub(crate) fn set_armed(&self, armed: bool) {
+        let mut bits = self.flags.load(Ordering::Relaxed) & !ARMED_BIT;
+
+        if armed {
+            bits |= ARMED_BIT;
+        }
+
+        self.flags.store(bits, Ordering::Release);
+    }
+
+    /// Note where the pass that is about to start begins.
+    pub(crate) fn mark(&self, position: u64) {
+        self.mark.store(position, Ordering::Relaxed);
+    }
+
+    /// Move the playhead, and say that it moved.
+    ///
+    /// The generation is what tells the audio thread that everything already
+    /// read ahead into a playback buffer is no longer what is wanted. Bumped by
+    /// this and by nothing else, so a transport that merely started and stopped
+    /// never throws away audio it could have kept.
+    ///
+    /// The position is stored *before* the generation, and released with it. See
+    /// [`Self::seek`].
+    pub(crate) fn seek(&self, position: u64) {
+        self.seek.store(position, Ordering::Relaxed);
+
+        let bits = self.flags.load(Ordering::Relaxed);
+        let generation = (bits as u32).wrapping_add(1);
+
+        // The flags are carried across unchanged: a seek while rolling keeps
+        // rolling, which is what dragging the playhead during playback has to
+        // do. Whether a seek *ends a take* is the control plane's answer, not
+        // this one's.
+        let bits = (bits & !0xffff_ffff) | u64::from(generation);
+        self.flags.store(bits, Ordering::Release);
+    }
+
+    /// What the transport is doing, and where it has got to.
+    ///
+    /// The position comes from the audio thread's own counter rather than from
+    /// whatever a seek last asked for, so a reader is told where the playhead
+    /// *is* rather than where it was last sent.
+    pub(crate) fn load(&self) -> api::TransportState {
+        let bits = self.flags.load(Ordering::Acquire);
+
+        api::TransportState {
+            playing: bits & PLAYING_BIT != 0,
+            recording: bits & RECORDING_BIT != 0,
+            armed: bits & ARMED_BIT != 0,
+            position: self.position.load(Ordering::Relaxed),
+            mark: self.mark.load(Ordering::Relaxed),
+            generation: bits as u32,
+        }
+    }
+
+    /// The audio thread's view: what to do, and where to jump to if a seek has
+    /// happened since it last looked.
+    ///
+    /// `Some(position)` is a seek this caller has not adopted yet. Answering it
+    /// once is the whole handshake: the caller is the only reader, so a
+    /// generation it has been told about is one it has acted on.
+    pub(crate) fn poll(&self, generation: &mut u32) -> (Running, Option<u64>) {
+        let bits = self.flags.load(Ordering::Acquire);
+
+        let running = Running {
+            playing: bits & PLAYING_BIT != 0,
+            recording: bits & RECORDING_BIT != 0,
+        };
+
+        let seen = bits as u32;
+
+        if seen == *generation {
+            return (running, None);
+        }
+
+        *generation = seen;
+        (running, Some(self.seek.load(Ordering::Relaxed)))
+    }
+
+    /// Publish where the playhead has got to. Audio thread only.
+    #[inline]
+    pub(crate) fn publish(&self, position: u64) {
+        self.position.store(position, Ordering::Relaxed);
+    }
+}
+
+/// What the transport is doing, as the audio thread reads it.
+///
+/// Without the position, which the audio thread owns, and without the
+/// generation, which [`Transport::poll`] has already resolved into an answer.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Running {
+    pub(crate) playing: bool,
+    pub(crate) recording: bool,
+}
+
+impl Running {
+    /// Whether a track armed on an armed strip is capturing right now.
+    #[inline]
+    pub(crate) fn captures(&self) -> bool {
+        self.playing && self.recording
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Running, Transport};
+
+    #[test]
+    fn a_seek_is_answered_once() {
+        let transport = Transport::default();
+
+        // Where a fresh reader starts, which is what `Processor` does.
+        let mut generation = 0;
+
+        assert_eq!(transport.poll(&mut generation).1, None, "nothing to adopt");
+
+        transport.seek(48_000);
+        assert_eq!(transport.poll(&mut generation).1, Some(48_000));
+
+        // Asked a second time it is already adopted, which is what keeps the
+        // audio thread from throwing away what it read ahead every cycle.
+        assert_eq!(transport.poll(&mut generation).1, None);
+    }
+
+    /// Two seeks to the same place are two seeks. A generation rather than a
+    /// compared position is what makes that expressible.
+    #[test]
+    fn the_same_position_twice_is_two_seeks() {
+        let transport = Transport::default();
+        let mut generation = 0;
+
+        transport.seek(1024);
+        assert_eq!(transport.poll(&mut generation).1, Some(1024));
+
+        transport.seek(1024);
+        assert_eq!(transport.poll(&mut generation).1, Some(1024));
+    }
+
+    /// A seek while rolling keeps rolling: dragging the playhead during
+    /// playback moves where it is, not whether it is moving.
+    #[test]
+    fn a_seek_leaves_the_transport_running() {
+        let transport = Transport::default();
+        transport.set_running(true, true);
+        transport.seek(96_000);
+
+        let mut generation = 0;
+        let (running, seek) = transport.poll(&mut generation);
+
+        assert_eq!(
+            running,
+            Running {
+                playing: true,
+                recording: true
+            }
+        );
+        assert_eq!(seek, Some(96_000));
+    }
+
+    /// What is reported is where the playhead *is*, not where it was sent: a
+    /// seek that the audio thread has not reached yet must not read back as
+    /// already arrived.
+    #[test]
+    fn the_reported_position_is_the_audio_threads() {
+        let transport = Transport::default();
+        transport.seek(48_000);
+        assert_eq!(transport.load().position, 0);
+
+        transport.publish(48_000);
+        assert_eq!(transport.load().position, 48_000);
+    }
+
+    #[test]
+    fn starting_and_stopping_keeps_what_was_read_ahead() {
+        let transport = Transport::default();
+        let mut generation = 0;
+
+        transport.set_running(true, false);
+        assert_eq!(transport.poll(&mut generation).1, None);
+
+        transport.set_running(false, false);
+        assert_eq!(transport.poll(&mut generation).1, None);
+    }
+}

@@ -11,7 +11,7 @@ mod stored;
 mod ui;
 mod wheel;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use api::{BusId, ConfigKey, Direction, PortId, SessionId};
@@ -30,8 +30,9 @@ use crate::ui::{
 };
 
 use self::components::{
-    Band, ClockStatus, ConfigTarget, ControlMenu, Drag, FIRST_VIEW, Feeding, Load, MeterConfig,
-    MixConfigs, MixView, MixViewId, SurfaceConfigs, SurfaceId, SurfaceView,
+    Band, ClearSolo, ClockStatus, ConfigTarget, ControlMenu, Drag, FIRST_VIEW, Feeding, Load,
+    MeterConfig, MixConfigs, MixView, MixViewId, SurfaceConfigs, SurfaceId, SurfaceView,
+    TransportBar,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -114,6 +115,11 @@ enum Changed {
     Autostart,
     Server,
     Timings,
+    /// A lane, or one of its takes. Takes ride the lane's topic for the reason a
+    /// DCA's assignments ride its own: the lane is the only thing that draws
+    /// either.
+    Track(Change<api::TrackId>),
+    Transport,
 }
 
 impl Changed {
@@ -128,6 +134,13 @@ impl Changed {
             | api::StateEvent::Started
             | api::StateEvent::SessionStated => Changed::Everything,
             api::StateEvent::PortUpdated(e) => Changed::Port(Change::One(e.port_id)),
+            // A recording is drawn only through the takes that play it, so what
+            // wakes for one is the lanes. `Change::All` because a recording
+            // names no lane: after a cut two takes play one, and a copy may put
+            // those two on different lanes.
+            api::StateEvent::RecordingUpdated(_) | api::StateEvent::RecordingRemoved(_) => {
+                Changed::Track(Change::All)
+            }
             api::StateEvent::PortRemoved(e) => Changed::Port(Change::One(e.port_id)),
             api::StateEvent::PortConfigUpdated(e) => Changed::Port(Change::One(e.port_id)),
             api::StateEvent::BusUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
@@ -166,6 +179,13 @@ impl Changed {
             api::StateEvent::TimingsUpdated(..)
             | api::StateEvent::TimingsHistory(..)
             | api::StateEvent::TimingsWindows(..) => Changed::Timings,
+            api::StateEvent::TrackUpdated(e) => Changed::Track(Change::One(e.track_id)),
+            api::StateEvent::TrackRemoved(e) => Changed::Track(Change::One(e.track_id)),
+            api::StateEvent::TrackConfigUpdated(e) => Changed::Track(Change::One(e.track_id)),
+            api::StateEvent::SnippetUpdated(e) => Changed::Track(Change::One(e.track_id)),
+            api::StateEvent::SnippetRemoved(e) => Changed::Track(Change::One(e.track_id)),
+            api::StateEvent::TracksOrdered(..) => Changed::Track(Change::All),
+            api::StateEvent::TransportUpdated(..) => Changed::Transport,
         }
     }
 
@@ -185,7 +205,11 @@ impl Changed {
                 global.autostart_changed();
                 global.server_changed();
                 global.timings_changed();
+                global.track_changed(Change::All);
+                global.transport_changed();
             }
+            Changed::Track(change) => global.track_changed(change),
+            Changed::Transport => global.transport_changed(),
             Changed::Port(change) => global.port_changed(change),
             Changed::Order => global.order_changed(),
             Changed::Bus(change) => global.bus_changed(change),
@@ -323,6 +347,10 @@ struct App {
     /// which is why the settings page draws it against
     /// `Global::server()`, what is actually in force.
     server: api::ServerConfig,
+    /// Where recordings are written, as stored. Decoded here for the reason
+    /// every other setting is: a component reading it off the incoming event
+    /// would be the one place it took effect everywhere but where it was set.
+    tracks: api::TracksConfig,
     /// What the mixer is showing. Decoded here because it is a stored setting
     /// like the others, and handed down so the surface and its toolbar are
     /// looking at one value rather than at a copy each.
@@ -388,7 +416,7 @@ impl App {
     /// somebody else's therefore have to arrive by the same door, or the surface
     /// that made one of them is the only place it never reaches.
     fn reload_configs(&mut self) -> bool {
-        let (meters, graph, solo, server) = {
+        let (meters, graph, solo, server, tracks) = {
             let configs = self.global.configs().borrow();
 
             (
@@ -407,6 +435,10 @@ impl App {
                 configs
                     .get(&api::ServerConfig::KEY)
                     .and_then(|payload| api::ServerConfig::decode(payload))
+                    .unwrap_or_default(),
+                configs
+                    .get(&api::TracksConfig::KEY)
+                    .and_then(|payload| api::TracksConfig::decode(payload))
                     .unwrap_or_default(),
             )
         };
@@ -431,6 +463,7 @@ impl App {
             || self.graph != graph
             || self.solo != solo
             || self.server != server
+            || self.tracks != tracks
             || *self.mix != mix
             || *self.surfaces != surfaces;
 
@@ -438,6 +471,7 @@ impl App {
         self.graph = graph;
         self.solo = solo;
         self.server = server;
+        self.tracks = tracks;
         self.mix = Rc::new(mix);
         self.surfaces = Rc::new(surfaces);
         changed
@@ -597,6 +631,7 @@ impl Component for App {
             graph: api::GraphConfig::default(),
             solo: api::SoloConfig::default(),
             server: api::ServerConfig::default(),
+            tracks: api::TracksConfig::default(),
             mix: Rc::new(MixConfigs::default()),
             editing: Rc::new(BTreeSet::new()),
             surfaces: Rc::new(SurfaceConfigs::default()),
@@ -789,6 +824,7 @@ impl Component for App {
                         analyze,
                         meter,
                         monitor,
+                        record,
                     }) => {
                         let mut ports = self.global.ports().borrow_mut();
 
@@ -811,6 +847,7 @@ impl Component for App {
                                     && port.balance == balance
                                     && port.monitor == monitor
                                     && port.solo_safe == solo_safe
+                                    && port.record == record
                                     && port.fader == (Fader { gain, mute, solo })
                                 {
                                     return false;
@@ -828,6 +865,7 @@ impl Component for App {
                                 port.balance = balance;
                                 port.monitor = monitor;
                                 port.solo_safe = solo_safe;
+                                port.record = record;
                                 port.fader = Fader { gain, mute, solo };
                                 moved
                             }
@@ -849,6 +887,7 @@ impl Component for App {
                                     balance,
                                     monitor,
                                     solo_safe,
+                                    record,
                                     fader: Fader { gain, mute, solo },
                                 });
 
@@ -876,6 +915,7 @@ impl Component for App {
                         solo_safe,
                         meter,
                         analyze,
+                        record,
                     }) => {
                         let mut buses = self.global.buses().borrow_mut();
 
@@ -890,6 +930,7 @@ impl Component for App {
                                     && b.meter == meter
                                     && b.analyze == analyze
                                     && b.solo_safe == solo_safe
+                                    && b.record == record
                                 {
                                     return false;
                                 }
@@ -902,6 +943,7 @@ impl Component for App {
                                 b.meter = meter;
                                 b.analyze = analyze;
                                 b.solo_safe = solo_safe;
+                                b.record = record;
                                 b.fader = Fader { gain, mute, solo };
                                 moved
                             }
@@ -917,6 +959,7 @@ impl Component for App {
                                     analyze,
                                     balance,
                                     solo_safe,
+                                    record,
                                     fader: Fader { gain, mute, solo },
                                     inputs: HashMap::new(),
                                     outputs: HashMap::new(),
@@ -1408,6 +1451,225 @@ impl Component for App {
                     api::StateEvent::ServerUpdated(server) => {
                         *self.global.server().borrow_mut() = server;
                     }
+                    api::StateEvent::TrackUpdated(api::TrackUpdatedEvent {
+                        track_id,
+                        order,
+                        target,
+                        insertion,
+                        channels,
+                        armed,
+                        gain,
+                    }) => {
+                        let mut tracks = self.global.tracks().borrow_mut();
+
+                        let moved = match tracks.entry(track_id) {
+                            Entry::Occupied(e) => {
+                                let t = e.into_mut();
+
+                                // The playback fader is restated in bulk on every
+                                // knob change anywhere, so most of what arrives
+                                // here already matches; redrawing for it would
+                                // fight whichever control is being turned. Same
+                                // guard, same reason, as `PortUpdated`.
+                                if t.order == order
+                                    && t.target == target
+                                    && t.insertion == insertion
+                                    && t.channels == channels
+                                    && t.armed == armed
+                                    && t.gain == gain
+                                {
+                                    return false;
+                                }
+
+                                let moved = t.order != order;
+
+                                t.order = order;
+                                t.target = target;
+                                t.insertion = insertion;
+                                t.channels = channels;
+                                t.armed = armed;
+                                t.gain = gain;
+                                moved
+                            }
+                            Entry::Vacant(e) => {
+                                // Name and colours follow as their own events,
+                                // and the takes as theirs.
+                                e.insert(state::Track {
+                                    id: track_id,
+                                    order,
+                                    // Name, colours and height follow as their
+                                    // own config events.
+                                    name: String::new(),
+                                    style: api::Style::default(),
+                                    height: 0,
+                                    target,
+                                    insertion,
+                                    channels,
+                                    armed,
+                                    gain,
+                                    snippets: BTreeMap::new(),
+                                });
+
+                                false
+                            }
+                        };
+
+                        // See `PortUpdated`: a lane stating a new place has to
+                        // be put in it, or the window draws it where it was.
+                        if moved {
+                            tracks.sort();
+                        }
+                    }
+                    api::StateEvent::TrackConfigUpdated(api::TrackConfigUpdatedEvent {
+                        track_id,
+                        key,
+                        value,
+                    }) => {
+                        let mut tracks = self.global.tracks().borrow_mut();
+
+                        let Some(track) = tracks.get_mut(&track_id) else {
+                            return false;
+                        };
+
+                        if !track.set_config(key, &value) {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::TrackRemoved(api::TrackRemovedEvent { track_id }) => {
+                        // The takes go with it: they are held inside the lane,
+                        // so there is nothing left over to tidy.
+                        self.global.tracks().borrow_mut().remove(&track_id);
+                    }
+                    api::StateEvent::TracksOrdered(api::TracksOrderedEvent { orders }) => {
+                        let mut tracks = self.global.tracks().borrow_mut();
+
+                        for (track_id, order) in orders {
+                            if let Some(track) = tracks.get_mut(&track_id) {
+                                track.order = order;
+                            }
+                        }
+
+                        tracks.sort();
+                    }
+                    api::StateEvent::SnippetUpdated(api::SnippetUpdatedEvent {
+                        snippet_id,
+                        track_id,
+                        recording_id,
+                        at,
+                        offset,
+                        len,
+                        ord,
+                        recording,
+                    }) => {
+                        let mut tracks = self.global.tracks().borrow_mut();
+
+                        let Some(track) = tracks.get_mut(&track_id) else {
+                            return false;
+                        };
+
+                        let snippet = state::Snippet {
+                            id: snippet_id,
+                            recording_id,
+                            at,
+                            offset,
+                            len,
+                            ord,
+                            recording,
+                        };
+
+                        // A take that is still being written restates its length
+                        // several times a second. Redrawing the whole window for
+                        // one that has not actually moved is the same waste the
+                        // fader guard above avoids.
+                        if track.snippets.get(&snippet_id) == Some(&snippet) {
+                            return false;
+                        }
+
+                        track.snippets.insert(snippet_id, snippet);
+
+                        // **A take is in one lane, so arriving in this one is
+                        // leaving every other.** A move across lanes is one
+                        // event carrying where it ended up; without this the
+                        // take is inserted here and left behind there, and the
+                        // browser that did not make the move draws it twice —
+                        // in both lanes, playing in both, until a reload.
+                        for track in tracks.values_mut() {
+                            if track.id != track_id {
+                                track.snippets.remove(&snippet_id);
+                            }
+                        }
+                    }
+                    api::StateEvent::SnippetRemoved(api::SnippetRemovedEvent {
+                        snippet_id,
+                        track_id,
+                    }) => {
+                        let mut tracks = self.global.tracks().borrow_mut();
+
+                        let Some(track) = tracks.get_mut(&track_id) else {
+                            return false;
+                        };
+
+                        if track.snippets.remove(&snippet_id).is_none() {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::RecordingUpdated(api::RecordingUpdatedEvent {
+                        recording_id,
+                        file,
+                        rate,
+                        channels,
+                        frames,
+                    }) => {
+                        let recording = state::Recording {
+                            id: recording_id,
+                            file,
+                            rate,
+                            channels,
+                            frames,
+                        };
+
+                        // A recording being written restates its length four
+                        // times a second, so a restatement that changed nothing
+                        // must not redraw — the same guard the take beside it
+                        // has, and for the same reason.
+                        let mut recordings = self.global.recordings().borrow_mut();
+
+                        if recordings.get(&recording_id) == Some(&recording) {
+                            return false;
+                        }
+
+                        recordings.insert(recording_id, recording);
+                    }
+                    api::StateEvent::RecordingRemoved(api::RecordingRemovedEvent {
+                        recording_id,
+                    }) => {
+                        if self
+                            .global
+                            .recordings()
+                            .borrow_mut()
+                            .remove(&recording_id)
+                            .is_none()
+                        {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::TransportUpdated(api::TransportEvent {
+                        transport,
+                        directory,
+                    }) => {
+                        let mut current = self.global.transport().borrow_mut();
+
+                        // The position is *not* taken from here. It arrives with
+                        // the meters sixty times a second, and this event is
+                        // rare; letting a stale one write it back would jump the
+                        // playhead backwards every time the transport was
+                        // reported.
+                        let position = current.transport.position;
+
+                        current.transport = transport;
+                        current.transport.position = position;
+                        current.directory = directory;
+                    }
                     api::StateEvent::AutostartUpdated(autostart) => {
                         *self.global.autostart().borrow_mut() = autostart;
                     }
@@ -1480,7 +1742,11 @@ impl Component for App {
                 true
             }
             Msg::OutputSamples(Ok(packet)) => {
-                let api::SamplesBody { samples, plugins } = match packet.decode_event() {
+                let api::SamplesBody {
+                    samples,
+                    plugins,
+                    transport,
+                } = match packet.decode_event() {
                     Ok(body) => body,
                     Err(error) => {
                         self.error =
@@ -1494,6 +1760,18 @@ impl Component for App {
                     borrow.replace(&samples);
                     borrow.replace_plugins(&plugins);
                 }
+
+                // The playhead rides the meter frame, so it is written straight
+                // into the model without waking the transport topic: whatever
+                // draws it is already being re-rendered at frame rate by the
+                // meters beside it, and a topic firing sixty times a second
+                // would be every listener redrawing for a number it is reading
+                // anyway.
+                //
+                // Absorbed rather than assigned, because this is the one channel
+                // that carries no attribution and so cannot be dropped by the
+                // browser that caused it; see `GlobalTransport::seeking`.
+                self.global.transport().borrow_mut().absorb(transport);
 
                 if self.ready() {
                     self.samples.bump();
@@ -1874,6 +2152,7 @@ impl Component for App {
                                     graph={self.graph}
                                     solo={self.solo}
                                     server={self.server.clone()}
+                                    tracks={self.tracks.clone()}
                                     session={self.session}
                                     {ready}
                                     onwebsocketerror={self.onwebsocketerror.clone()}
@@ -2149,6 +2428,22 @@ fn StatusBar(props: &StatusBarProps) -> Html {
 
             {dsp}
 
+            // The transport, here as well as in the tracks window. Arming a
+            // channel is a press on the mixer, so making somebody find a window
+            // before the tape would roll put a navigation between the two halves
+            // of one gesture. The same component either way; see `TransportBar`.
+            // `shortcuts` here and nowhere else: this is the copy that is always
+            // mounted, so it is the one that answers the space bar. See
+            // `transport::Props`.
+            <TransportBar ready={props.ready} class="status-transport" shortcuts={true} />
+
+            // **Only while something is soloed**, and blinking while it is; see
+            // `ClearSolo`. It stands with the readings rather than with the
+            // window buttons because that is what it is — a report that the mix
+            // is not what it looks like — and it is the one reading here that
+            // can be answered by pressing it.
+            <ClearSolo ready={props.ready} />
+
             // The windows livemix can show that nothing else opens. A strip
             // opens its own effects and its own routes, and the analyzer follows
             // what is being analyzed; these four have nowhere else to be asked
@@ -2179,6 +2474,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                 )}
                 {window_button(WindowKind::Routing(RoutingFilter::default()), "status-routing")}
                 {window_button(WindowKind::Sidechains, "status-sidechains")}
+                {window_button(WindowKind::Tracks, "status-tracks")}
                 {window_button(WindowKind::Inspector, "status-inspector")}
                 {window_button(
                     WindowKind::Graph(GraphFilter::side(Direction::Output)),

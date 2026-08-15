@@ -62,6 +62,43 @@ block {
     }
 }
 
+// One line of blocks, and the only shape a line of one ever takes.
+//
+// The blocks in it share the width between them, so a row of two gives each half
+// and a row of one gives it the lot. Every button on a strip is in one of these,
+// including the ones that stand alone, because that is what makes a strip
+// carrying two buttons exactly as tall there as a strip carrying one, and a run
+// of strips is only readable across if every strip's fader starts at the same
+// height. It was four separate rules that happened to agree.
+//
+// Here rather than under `strip`, and that is the same move `block` above
+// already made: `components::row` sits beside `Block` in `block.rs` and is what
+// *every* surface with buttons builds a line out of — the tracks window's lane
+// heads among them. Scoped to `strip`, a `<row>` anywhere else was an unknown
+// element, which is `display: inline`, so the blocks inside it laid out on one
+// line on top of each other. A shape a shared helper draws cannot be described
+// by only one of the places that draws it.
+row {
+    display: flex;
+    flex-direction: row;
+
+    > block,
+    > .rotary {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+
+    > block:not(:last-child) {
+        border-top-right-radius: 0;
+        border-bottom-right-radius: 0;
+    }
+
+    > block:not(:first-child) {
+        border-top-left-radius: 0;
+        border-bottom-left-radius: 0;
+    }
+}
+
 // What each block *is*, one line per purpose, and the shape they share is
 // `block`'s above.
 //
@@ -83,6 +120,55 @@ block.mute {
 block.solo,
 block.solo-safe {
     @include block-variant($solo-color, $hover: true);
+}
+
+// Arming, and the transport that acts on it. The one switch on a strip whose
+// consequence is a file rather than a sound, which is why it is neither of the
+// two colours above.
+block.record {
+    @include block-variant($record-color, $hover: true);
+
+    // Armed *and rolling*: a take is being written right now, as opposed to the
+    // lit-but-idle arm beside it. It pulses, because the difference between
+    // "the next pass is a take" and "this is on tape" is the one thing here you
+    // must not have to look twice to tell — and because a still brighter red
+    // would be a third shade of the same colour to learn.
+    &.capturing {
+        animation: record-pulse 1.4s ease-in-out infinite;
+    }
+}
+
+@keyframes record-pulse {
+    50% {
+        opacity: 0.45;
+    }
+}
+
+// The record circle: a ring with a disc inside it, the way a transport has
+// always drawn it, and livemix's own because no general set has one — heroicons
+// has `play-circle`, `pause-circle` and `stop-circle`, and stops there.
+//
+// Named by hand rather than generated, which is the one difference from every
+// other `.icon`: `_icons_generated.scss` is *heroicons' names*, so a glyph that
+// is not a heroicon cannot be in it. Everything else about it — the size, the
+// aspect, the tint through `--icon-color` — is `.icon`'s, because the only thing
+// that differs about a drawing is the drawing.
+.icon.record-circle {
+    mask-image: url('/static/glyphs/record-circle.svg');
+    background-color: var(--icon-color);
+}
+
+// The rest of the transport. Tinted like the plain controls: what they do is
+// obvious from the glyph, and three coloured buttons in a row would be saying
+// three times over that this window is about recording.
+block.play,
+block.stop,
+block.rewind,
+block.cut,
+block.remove,
+block.remove-snippet,
+block.export {
+    @include block-variant($text-color, $hover: true);
 }
 
 // The analyzer, where it and the meter above it read from, and whether the port

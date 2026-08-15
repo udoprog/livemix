@@ -31,14 +31,16 @@ use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
     Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
-    Rule, SessionId, Sidechain, Style,
+    RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget,
 };
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
 
 use crate::SharedClient;
-use crate::config::{Bus, BusInput, BusOutput, Config, Dca, GraphLink, Plugin, Port, Session};
+use crate::config::{
+    Bus, BusInput, BusOutput, Config, Dca, GraphLink, Plugin, Port, Session, Snippet, Track,
+};
 use crate::shared::{ClientEvent, SharedState};
 
 /// Bootstraps the bookkeeping table that records which migrations have run. Run
@@ -58,12 +60,17 @@ CREATE TABLE IF NOT EXISTS migrations (
 #[folder = "migrations"]
 struct Migrations;
 
-/// Kind discriminant for what a DCA rides, stored in `dca_targets.kind`.
+/// Kind discriminant for which strip a row names, stored in `dca_targets.kind`
+/// and in `tracks.kind`.
 ///
 /// The numbering is wider than the two values written today because it outlived
 /// the `control_targets` table it was shared with. It is left alone rather than
 /// closed up: the values are on disk, and renumbering them would silently point
 /// every stored row at the wrong kind.
+///
+/// Shared by both tables rather than numbered again for tracks, because both are
+/// answering the same question — which strip — and two numberings would be two
+/// things to keep in step for no gain.
 const TARGET_PORT: i64 = 0;
 /// A bus. Uses the `bus_id` column, with the port column left null.
 const TARGET_BUS: i64 = 2;
@@ -230,6 +237,33 @@ struct Read {
     select_bus_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM bus_plugin_settings"]
     select_bus_plugin_settings: TypedStatement<(), (PluginId, String, ConfigValue)>,
+
+    // Recording tracks. `kind` with two nullable columns is how a strip is named
+    // here, exactly as `dca_targets` names one, so it is read the same way: as
+    // the discriminant and both columns, resolved by the loader rather than by a
+    // column decoder, since a row naming neither is a row to skip and a decoder
+    // could only fail the whole query.
+    #[sql = "SELECT id, ord, kind, port_id, bus_id, insertion, channels, armed, gain FROM tracks"]
+    select_tracks: TypedStatement<
+        (),
+        (
+            TrackId,
+            i64,
+            i64,
+            Option<PortId>,
+            Option<BusId>,
+            Insertion,
+            ChannelMap,
+            i64,
+            f64,
+        ),
+    >,
+    #[sql = "SELECT track_id, key, value FROM tracks_config"]
+    select_tracks_config: TypedStatement<(), (TrackId, ConfigKey, ConfigValue)>,
+    #[sql = "SELECT id, track_id, recording_id, at, offset, len, ord FROM snippets"]
+    select_snippets: TypedStatement<(), (SnippetId, TrackId, RecordingId, i64, i64, i64, i64)>,
+    #[sql = "SELECT id, file, rate, channels, frames, started FROM recordings"]
+    select_recordings: TypedStatement<(), (RecordingId, String, i64, i64, i64, i64)>,
 }
 
 /// Read/write prepared statements. Embeds the read statements so a write guard
@@ -324,6 +358,28 @@ fn session_config_ops(s: &Session) -> impl Iterator<Item = Op> + '_ {
     .into_iter()
     .map(|(field, value)| Op::UpsertSessionConfig {
         id: s.id,
+        key: field.key(),
+        value,
+    })
+}
+
+/// Every configuration row a recording track carries. A track's width is
+/// whatever it taps, so like a bus it has no channel of its own.
+fn track_config_ops(t: &Track) -> impl Iterator<Item = Op> + '_ {
+    [
+        (ConfigField::Name, ConfigValue::Text(t.name.clone())),
+        (
+            ConfigField::Color,
+            ConfigValue::Text(t.style.color.to_string()),
+        ),
+        (
+            ConfigField::TextColor,
+            ConfigValue::Text(t.style.text_color.to_string()),
+        ),
+    ]
+    .into_iter()
+    .map(|(field, value)| Op::UpsertTrackConfig {
+        id: t.id,
         key: field.key(),
         value,
     })
@@ -566,6 +622,64 @@ struct Write {
     #[sql = "INSERT INTO bus_plugin_settings (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_bus_plugin_setting: TypedStatement<(PluginId, String, ConfigValue), ()>,
+
+    // Recording tracks. `kind` carries the same discriminants `dca_targets`
+    // does, for the same reason and read the same way.
+    #[sql = "INSERT INTO tracks (id, ord, kind, port_id, bus_id, insertion, channels, armed, gain)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET ord = excluded.ord, kind = excluded.kind,"]
+    #[sql = "port_id = excluded.port_id, bus_id = excluded.bus_id,"]
+    #[sql = "insertion = excluded.insertion, channels = excluded.channels,"]
+    #[sql = "armed = excluded.armed, gain = excluded.gain"]
+    upsert_track: TypedStatement<
+        (
+            TrackId,
+            i64,
+            i64,
+            Option<PortId>,
+            Option<BusId>,
+            Insertion,
+            ChannelMap,
+            bool,
+            f64,
+        ),
+        (),
+    >,
+    #[sql = "INSERT INTO tracks_config (track_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(track_id, key) DO UPDATE SET value = excluded.value"]
+    upsert_track_config: TypedStatement<(TrackId, ConfigKey, ConfigValue), ()>,
+    // The snippets go with it through the schema's cascade, so there is no
+    // statement that deletes them on their own. Their *files* do not, and are
+    // reaped separately; see `crate::tracks`.
+    #[sql = "DELETE FROM tracks WHERE id = ?"]
+    delete_track: TypedStatement<(TrackId,), ()>,
+    #[sql = "UPDATE tracks SET ord = ? WHERE id = ?"]
+    update_track_order: TypedStatement<(i64, TrackId), ()>,
+
+    // The recording *is* updated, unlike the file it used to name: a take may be
+    // moved between lanes and a copy names the same recording as its original,
+    // so which recording a take plays is part of what an edit writes. What it
+    // can never do is change the recording itself — a take is a stretch of one,
+    // and every edit here writes where that stretch begins and how long it is.
+    #[sql = "INSERT INTO snippets (id, track_id, recording_id, at, offset, len, ord)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET track_id = excluded.track_id,"]
+    #[sql = "recording_id = excluded.recording_id, at = excluded.at,"]
+    #[sql = "offset = excluded.offset, len = excluded.len, ord = excluded.ord"]
+    upsert_snippet: TypedStatement<(SnippetId, TrackId, RecordingId, i64, i64, i64, i64), ()>,
+    #[sql = "DELETE FROM snippets WHERE id = ?"]
+    delete_snippet: TypedStatement<(SnippetId,), ()>,
+    // The file, and what it holds. `file` *is* updated here, unlike on a take:
+    // a recording is named a moment after it is created, because the name is
+    // built from the identifier this row hands out.
+    #[sql = "INSERT INTO recordings (id, file, rate, channels, frames, started)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET file = excluded.file, rate = excluded.rate,"]
+    #[sql = "channels = excluded.channels, frames = excluded.frames,"]
+    #[sql = "started = excluded.started"]
+    upsert_recording: TypedStatement<(RecordingId, String, i64, i64, i64, i64), ()>,
+    #[sql = "DELETE FROM recordings WHERE id = ?"]
+    delete_recording: TypedStatement<(RecordingId,), ()>,
 }
 
 /// A single persisted change, produced by draining client events and applied to
@@ -739,6 +853,45 @@ enum Op {
         key: String,
         value: ConfigValue,
     },
+    /// A recording track. `target` decides which of the two nullable columns is
+    /// filled, and the discriminant beside them; the split happens in
+    /// [`apply_ops`], so no SQL is polymorphic.
+    UpsertTrack {
+        id: TrackId,
+        ord: i64,
+        /// `None` is a lane with no tap, written as kind 0 with both keys null.
+        target: Option<TrackTarget>,
+        insertion: Insertion,
+        channels: ChannelMap,
+        armed: bool,
+        gain: f64,
+    },
+    UpsertTrackConfig {
+        id: TrackId,
+        key: ConfigKey,
+        value: ConfigValue,
+    },
+    RemoveTrack(TrackId),
+    SetTrackOrder(TrackId, i64),
+    UpsertSnippet {
+        id: SnippetId,
+        track_id: TrackId,
+        recording_id: RecordingId,
+        at: i64,
+        offset: i64,
+        len: i64,
+        ord: i64,
+    },
+    RemoveSnippet(SnippetId),
+    UpsertRecording {
+        id: RecordingId,
+        file: String,
+        rate: i64,
+        channels: i64,
+        frames: i64,
+        started: i64,
+    },
+    RemoveRecording(RecordingId),
 }
 
 /// The last word on one identity: that it is there and should be written down as
@@ -796,6 +949,20 @@ enum Key {
     Chain(ChainHost),
     Plugin(ChainHost, PluginId),
     PluginSetting(ChainHost, PluginId, ConfigKey),
+    /// After [`Key::Port`] and [`Key::Bus`], because a track names one of them.
+    /// A take recorded onto a channel that was created in the same batch — which
+    /// is every take on a newly added port — is written after the port it taps.
+    Track(TrackId),
+    TrackConfig(TrackId, ConfigKey),
+    TrackOrder,
+    /// Before [`Key::Snippet`], because a take names the recording it plays.
+    ///
+    /// This is the batch the first press of record actually exercises: a track
+    /// created, a recording opened and a take started inside one flush interval,
+    /// which is three foreign keys resolved by this order and by nothing else.
+    Recording(RecordingId),
+    /// After [`Key::Track`] and [`Key::Recording`], because a take names both.
+    Snippet(SnippetId),
 }
 
 /// Everything owed to the database, coalesced.
@@ -884,6 +1051,21 @@ impl Pending {
                     // times the slider moved on the way there.
                     (Key::PluginSetting(host, plugin_id, key), Tense::Present)
                 }
+                ClientEvent::TrackUpdated(id) => (Key::Track(id), Tense::Present),
+                ClientEvent::TrackRemoved(id) => (Key::Track(id), Tense::Removed),
+                ClientEvent::TrackConfigChanged(id, key) => {
+                    (Key::TrackConfig(id, key), Tense::Present)
+                }
+                ClientEvent::TracksReordered => (Key::TrackOrder, Tense::Present),
+                // A take started, grown, moved and cut inside one interval is one
+                // row: what it *is* at the deadline is the whole of what happened
+                // to it, which is the same reason a fader is one row.
+                ClientEvent::SnippetUpdated(id) => (Key::Snippet(id), Tense::Present),
+                ClientEvent::SnippetRemoved(_, id) => (Key::Snippet(id), Tense::Removed),
+                // A recording opened, named and grown inside one interval is
+                // likewise one row.
+                ClientEvent::RecordingUpdated(id) => (Key::Recording(id), Tense::Present),
+                ClientEvent::RecordingRemoved(id) => (Key::Recording(id), Tense::Removed),
                 ClientEvent::GraphNodeUpdated(_)
                 | ClientEvent::GraphNodeRemoved(_)
                 | ClientEvent::GraphPortUpdated(_)
@@ -893,12 +1075,14 @@ impl Pending {
                 | ClientEvent::AnalyzerViewRemoved { .. }
                 | ClientEvent::SessionPresenceChanged
                 | ClientEvent::JoinSession(_)
+                | ClientEvent::TransportChanged
                 | ClientEvent::ForceQuantum(_) => {
-                    // Live-only graph state, who is looking at what, and the
-                    // command that writes the graph's quantum. What livemix
-                    // *wants* of the clock is persisted as a config row like any
-                    // other setting; the act of imposing it is not a thing to
-                    // store, and neither is who is watching.
+                    // Live-only graph state, who is looking at what, where the
+                    // playhead is, and the command that writes the graph's
+                    // quantum. What livemix *wants* of the clock is persisted as
+                    // a config row like any other setting; the act of imposing
+                    // it is not a thing to store, and neither is who is watching
+                    // or whether the tape is rolling.
                     continue;
                 }
             };
@@ -1239,6 +1423,20 @@ impl Db {
                 }))
         }));
 
+        // Tracks after the strips they tap, and each track's takes after it, for
+        // the reason `Key`'s variant order exists: a row naming another cannot go
+        // down first. A default configuration has none of these, but this is the
+        // only place that writes a whole configuration, so it states them anyway.
+        ops.extend(config.tracks.values().flat_map(|t| {
+            std::iter::once(track_op(&t.to_shared()))
+                .chain(track_config_ops(t))
+                .chain(
+                    t.snippets
+                        .values()
+                        .map(|s| snippet_op(t.id, &s.to_shared())),
+                )
+        }));
+
         let mut w = self.pool.clone().exclusive().await?;
         blocking::spawn("db-apply", move || apply_ops(&mut w, ops)).await??;
         Ok(())
@@ -1488,6 +1686,50 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 });
             }
         }
+        Key::Track(id) => {
+            let tracks = state.tracks().lock();
+
+            if let Some(t) = tracks.get(&id) {
+                ops.push(track_op(t));
+            }
+        }
+        Key::TrackConfig(id, key) => {
+            let tracks = state.tracks().lock();
+
+            if let Some(value) = tracks
+                .get(&id)
+                .and_then(|t| ConfigField::from_key(&key).and_then(|f| t.config(f)))
+            {
+                ops.push(Op::UpsertTrackConfig { id, key, value });
+            }
+        }
+        Key::TrackOrder => {
+            let tracks = state.tracks().lock();
+
+            for t in tracks.values() {
+                ops.push(Op::SetTrackOrder(t.id, t.order as i64));
+            }
+        }
+        Key::Snippet(id) => {
+            // Read back through the tracks, which is also what keeps a take
+            // whose lane has gone from being written: removing a track drops its
+            // snippets in shared state without saying so one by one, so an
+            // insert here would name a row this batch just deleted. The same
+            // hazard `Key::DcaTarget` guards against, from the other end.
+            let tracks = state.tracks().lock();
+
+            if let Some((track, snippet)) = tracks
+                .values()
+                .find_map(|t| t.snippets.get(&id).map(|s| (t, s)))
+            {
+                ops.push(snippet_op(track.id, snippet));
+            }
+        }
+        Key::Recording(id) => {
+            if let Some(recording) = state.recordings().lock().get(&id) {
+                ops.push(recording_op(recording));
+            }
+        }
     }
 }
 
@@ -1514,9 +1756,18 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
             // The settings go with it through the foreign key's cascade.
             ops.push(Op::RemovePlugin { host, id });
         }
+        Key::Track(id) => {
+            // The snippets go with it through the foreign key's cascade. Their
+            // *files* do not: nothing deletes recorded audio as a side effect of
+            // a row going, which is why reaping is a pass of its own.
+            ops.push(Op::RemoveTrack(id));
+        }
+        Key::Snippet(id) => ops.push(Op::RemoveSnippet(id)),
+        Key::Recording(id) => ops.push(Op::RemoveRecording(id)),
         // Nothing removes one of these. A session's name and colours go with the
-        // session, a port's and a bus's with the strip, an order is restated
-        // rather than dropped, and a chain is a restate and never a deletion.
+        // session, a port's and a bus's with the strip, a track's with the track,
+        // an order is restated rather than dropped, and a chain is a restate and
+        // never a deletion.
         Key::SessionConfig(..)
         | Key::PortConfig(..)
         | Key::PortOrder
@@ -1527,6 +1778,8 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
         | Key::BusInput(..)
         | Key::BusOutput(..)
         | Key::Chain(..)
+        | Key::TrackConfig(..)
+        | Key::TrackOrder
         | Key::PluginSetting(..) => {}
     }
 }
@@ -1579,6 +1832,19 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
                 channels: bo.channels,
             });
         }
+    }
+
+    drop(buses);
+
+    // A track's playback fader and mute are knob-rate like any other fader's, so
+    // they arrive by this flag rather than as an event each. Its takes are not:
+    // a snippet coalesces by key, exactly as a plugin's parameters do, and
+    // restating every take in the mixer because a fader moved would be the write
+    // amplification this pass is otherwise careful to avoid.
+    let tracks = state.tracks().lock();
+
+    for t in tracks.values() {
+        ops.push(track_op(t));
     }
 }
 
@@ -2024,6 +2290,71 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                     w.upsert_bus_plugin_setting.execute((id, key, value))?;
                 }
             },
+            Op::UpsertTrack {
+                id,
+                ord,
+                target,
+                insertion,
+                channels,
+                armed,
+                gain,
+            } => {
+                // The discriminant and the two nullable columns, split here so
+                // that no SQL is polymorphic over what a track taps. The same
+                // shape `AssignDcaTarget` takes, and the same constants.
+                // Kind 0 with both keys null is a lane with no tap, which is
+                // the same sentinel every other integer here reserves.
+                let (kind, port_id, bus_id) = match target {
+                    Some(TrackTarget::Port { id }) => (TARGET_PORT, Some(id), None::<BusId>),
+                    Some(TrackTarget::Bus { id }) => (TARGET_BUS, None::<PortId>, Some(id)),
+                    None => (0, None::<PortId>, None::<BusId>),
+                };
+
+                w.upsert_track.execute((
+                    id, ord, kind, port_id, bus_id, insertion, channels, armed, gain,
+                ))?;
+            }
+            Op::UpsertTrackConfig { id, key, value } => {
+                w.upsert_track_config.execute((id, key, value))?;
+            }
+            Op::RemoveTrack(id) => {
+                // Its configuration and its takes go with it through the
+                // schema's cascade. The recorded files do not: nothing deletes
+                // audio as a side effect of a row going.
+                w.delete_track.execute((id,))?;
+            }
+            Op::SetTrackOrder(id, ord) => {
+                w.update_track_order.execute((ord, id))?;
+            }
+            Op::UpsertSnippet {
+                id,
+                track_id,
+                recording_id,
+                at,
+                offset,
+                len,
+                ord,
+            } => {
+                w.upsert_snippet
+                    .execute((id, track_id, recording_id, at, offset, len, ord))?;
+            }
+            Op::RemoveSnippet(id) => {
+                w.delete_snippet.execute((id,))?;
+            }
+            Op::UpsertRecording {
+                id,
+                file,
+                rate,
+                channels,
+                frames,
+                started,
+            } => {
+                w.upsert_recording
+                    .execute((id, file, rate, channels, frames, started))?;
+            }
+            Op::RemoveRecording(id) => {
+                w.delete_recording.execute((id,))?;
+            }
         }
     }
 
@@ -2063,6 +2394,55 @@ fn bus_op(b: &crate::shared::Bus) -> Op {
         solo_safe: b.state.solo_safe,
         meter: b.meter_insertion,
         analyze: b.analyze,
+    }
+}
+
+/// The row for a recording track, as both the event path and the bulk re-sync
+/// write it.
+fn track_op(t: &crate::shared::Track) -> Op {
+    Op::UpsertTrack {
+        id: t.id,
+        ord: t.order as i64,
+        target: t.target,
+        insertion: t.insertion,
+        channels: t.channels,
+        armed: t.state.armed,
+        gain: t.state.gain as f64,
+    }
+}
+
+/// The row for one take.
+///
+/// `len` is whatever has been written so far, which for a take still recording
+/// is a snapshot rather than a total. That is the right thing to store: a mixer
+/// killed mid-take comes back holding as much of it as reached the disk, and
+/// `hound`'s own flush leaves the file readable to the same point.
+fn snippet_op(track_id: TrackId, s: &crate::shared::Snippet) -> Op {
+    Op::UpsertSnippet {
+        id: s.id,
+        track_id,
+        recording_id: s.recording_id,
+        at: s.at as i64,
+        offset: s.offset as i64,
+        len: s.len as i64,
+        ord: i64::from(s.ord),
+    }
+}
+
+/// The row for one recording.
+///
+/// `frames` is whatever has been written so far, which for a recording still
+/// being made is a snapshot rather than a total — the same choice a take's `len`
+/// makes, and for the same reason: a mixer killed mid-take comes back holding as
+/// much of it as reached the disk.
+fn recording_op(r: &crate::shared::Recording) -> Op {
+    Op::UpsertRecording {
+        id: r.id,
+        file: r.file.clone(),
+        rate: i64::from(r.rate),
+        channels: i64::from(r.channels),
+        frames: r.frames as i64,
+        started: r.started as i64,
     }
 }
 
@@ -2223,6 +2603,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             // patched, or a port that changed direction) is read as off rather
             // than becoming a monitor nothing can hear.
             monitor: monitor != 0 && direction == Direction::Output,
+            // Read on both directions, unlike `monitor` and `polarity`: an
         });
     }
 
@@ -2450,7 +2831,113 @@ fn load_all(r: &mut Read) -> Result<Config> {
         chain.sort_by_key(|p| (p.order, p.id));
     }
 
+    let mut tracks = BTreeMap::new();
+    let mut q = r.select_tracks.query()?;
+
+    while let Some((id, ord, kind, port_id, bus_id, insertion, channels, armed, gain)) = q.next()? {
+        // The same discriminant `dca_targets` carries, read the same way —
+        // except that here a row naming nothing is **kept**. A lane with no tap
+        // is a real state rather than a broken row: it outlives the strip it was
+        // recording, holding takes that cannot be made again, and waits to be
+        // pointed at something else. A kind this build has no variant for reads
+        // as one of those rather than failing the load, which is the same
+        // forgiveness every other sentinel here is given.
+        let target = match kind {
+            TARGET_PORT => port_id.map(|id| TrackTarget::Port { id }),
+            TARGET_BUS => bus_id.map(|id| TrackTarget::Bus { id }),
+            _ => None,
+        };
+
+        tracks.insert(
+            id,
+            Track {
+                id,
+                // Keyed rather than columned, and filled in below — which is
+                // where the lane's height comes from too.
+                name: String::new(),
+                style: Style::default(),
+                height: 0,
+                order: ord as u32,
+                target,
+                insertion,
+                channels,
+                armed: armed != 0,
+                gain: gain as f32,
+                snippets: BTreeMap::new(),
+            },
+        );
+    }
+
+    let mut q = r.select_tracks_config.query()?;
+
+    while let Some((id, key, value)) = q.next()? {
+        let Some(track) = tracks.get_mut(&id) else {
+            continue;
+        };
+
+        track.set_config(key, &value);
+    }
+
+    // The recordings before the takes, because a take names one and a take whose
+    // recording this load has skipped is a take that can never be played.
+    let mut recordings = BTreeMap::new();
+    let mut q = r.select_recordings.query()?;
+
+    while let Some((id, file, rate, channels, frames, started)) = q.next()? {
+        // A recording with no name has no file, and a negative length is a row
+        // written by something other than livemix. Neither is a reason to fail
+        // the load, and both are audio that cannot be played, so they are
+        // dropped rather than carried around as a lane full of nothing.
+        if file.is_empty() || frames < 0 {
+            tracing::warn!(?id, file, frames, "Skipping unreadable recording");
+            continue;
+        }
+
+        recordings.insert(
+            id,
+            crate::config::Recording {
+                id,
+                file,
+                rate: rate.try_into().unwrap_or(0),
+                channels: channels.try_into().unwrap_or(0),
+                frames: frames as u64,
+                started: started.max(0) as u64,
+            },
+        );
+    }
+
+    let mut q = r.select_snippets.query()?;
+
+    while let Some((id, track_id, recording_id, at, offset, len, ord)) = q.next()? {
+        // A take whose lane is gone is skipped, exactly as an orphan row is
+        // everywhere else here. The schema's cascade means there should not be
+        // one; the load does not depend on that being true.
+        let Some(track) = tracks.get_mut(&track_id) else {
+            continue;
+        };
+
+        // The same for a take whose recording is not there — which the foreign
+        // key says cannot happen, and which the load does not depend on.
+        if !recordings.contains_key(&recording_id) || len < 0 {
+            tracing::warn!(?id, ?recording_id, len, "Skipping unreadable snippet");
+            continue;
+        }
+
+        track.snippets.insert(
+            id,
+            Snippet {
+                id,
+                recording_id,
+                at: at.max(0) as u64,
+                offset: offset.max(0) as u64,
+                len: len as u64,
+                ord: ord.max(0) as u32,
+            },
+        );
+    }
+
     Ok(Config {
+        recordings,
         config: app_config,
         sessions,
         session_config,
@@ -2459,6 +2946,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         dcas,
         graph_links,
         plugins,
+        tracks,
     })
 }
 
@@ -2526,7 +3014,31 @@ fn load_taps(
 mod tests {
     use super::*;
 
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use crate::shared::Shared;
+
+    /// A database of this test's own, living only in memory.
+    ///
+    /// Shared-cache, because [`Db::open`] builds a pool of four connections and
+    /// a plain `:memory:` would hand each of them a private, empty database —
+    /// the same spelling, for the same reason, as the browser tests use. Named
+    /// from a counter so tests running side by side in this binary cannot see
+    /// each other's rows.
+    ///
+    /// **A test that closes a database and opens it again cannot use one.** Such
+    /// a database exists for exactly as long as one connection to it is open, so
+    /// dropping the last one is not a close, it is a deletion — which is the
+    /// opposite of what a test asking what survived a close is asking. Those
+    /// three (`load_initializes_and_persists_default`,
+    /// `migrations_are_recorded_and_idempotent`,
+    /// `an_empty_database_takes_only_the_base_schema`) keep a `tempdir`, and are
+    /// the only ones here that write a file.
+    fn memory_db() -> String {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        format!("file:db-test-{id}?mode=memory&cache=shared")
+    }
 
     /// Everything a batch would write, resolved as the deadline would resolve
     /// it.
@@ -2645,8 +3157,7 @@ mod tests {
     /// beside it down as well.
     #[tokio::test]
     async fn an_assignment_whose_dca_went_away_is_not_written() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
+        let db = Db::open(memory_db())?;
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
         let shared = Shared::from_config(&config)?;
@@ -2795,8 +3306,7 @@ mod tests {
     /// does not take the write connection to say so.
     #[tokio::test]
     async fn a_flush_with_nothing_pending_writes_nothing() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
+        let db = Db::open(memory_db())?;
         let config = db.load().await?;
         let shared = Shared::from_config(&config)?;
         let client = shared.notify_client();
@@ -2817,8 +3327,7 @@ mod tests {
     /// this outright rather than quietly.
     #[tokio::test]
     async fn a_port_created_and_routed_in_one_batch_writes() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
+        let db = Db::open(memory_db())?;
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
         let shared = Shared::from_config(&config)?;
@@ -2847,6 +3356,90 @@ mod tests {
         Ok(())
     }
 
+    /// **A detached lane survives a restart, still detached and still holding
+    /// its takes.**
+    ///
+    /// Kind 0 with both keys null is a lane with no tap — a real state, not a
+    /// broken row — so the load has to keep it. Skipped as malformed, a port
+    /// unplugged would quietly take its recordings with it on the next start.
+    #[tokio::test]
+    async fn a_detached_lane_and_its_takes_survive_a_restart() -> Result<()> {
+        let db = Db::open(memory_db())?;
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        state.name_recording(recording_id, "take.wav".to_string());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        state.set_track_tap(track_id, None, Insertion::PostFader, api::ChannelMap::AUTO);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let track = &reloaded.tracks[&track_id];
+
+        assert_eq!(track.target, None, "still with nothing to tap");
+        assert!(track.snippets.contains_key(&snippet_id), "and its take");
+
+        Ok(())
+    }
+
+    /// **A take dragged to another lane stays there across a restart.**
+    ///
+    /// The lane is not a column on the take's row from this side's point of
+    /// view — it is which track's map the take is in — so the write has to
+    /// resolve it at flush time rather than remembering it from the event. This
+    /// is the assertion that the two agree.
+    #[tokio::test]
+    async fn a_take_moved_between_lanes_is_written_to_the_new_one() -> Result<()> {
+        let db = Db::open(memory_db())?;
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let from = state.add_track(target, Insertion::PostFader).unwrap();
+        let to = state.add_track(target, Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(from, 0, 48_000, 2, 0).unwrap();
+        state.name_recording(recording_id, "take.wav".to_string());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        state.move_snippet(snippet_id, 1_000, Some(to));
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+
+        assert!(
+            !reloaded.tracks[&from].snippets.contains_key(&snippet_id),
+            "it left the lane it was recorded on"
+        );
+
+        let moved = reloaded.tracks[&to]
+            .snippets
+            .get(&snippet_id)
+            .expect("and arrived on the other one");
+
+        assert_eq!(moved.at, 1_000, "carrying where it was dropped");
+
+        Ok(())
+    }
+
     /// A batch is all of it or none of it.
     ///
     /// Half a batch is a snapshot of a mixer that never existed, so a failing op
@@ -2854,8 +3447,7 @@ mod tests {
     /// behind.
     #[tokio::test]
     async fn a_failed_batch_leaves_nothing_behind() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
+        let db = Db::open(memory_db())?;
         db.load().await?;
 
         let key = ConfigField::Meters.key();
@@ -2895,6 +3487,8 @@ mod tests {
 
     #[tokio::test]
     async fn load_initializes_and_persists_default() -> Result<()> {
+        // A file, because this closes the database and opens it again — see
+        // `memory_db`, which the rest of these use.
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.db");
 
@@ -2915,8 +3509,7 @@ mod tests {
 
     #[tokio::test]
     async fn json_config_roundtrips_by_key() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
+        let db = Db::open(memory_db())?;
         db.load().await?;
 
         let payload =
@@ -2946,6 +3539,8 @@ mod tests {
 
     #[tokio::test]
     async fn migrations_are_recorded_and_idempotent() -> Result<()> {
+        // A file: the whole question is what a *second* open finds, so the
+        // database has to outlive the first one closing. See `memory_db`.
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.db");
 
@@ -2985,6 +3580,8 @@ mod tests {
     /// going to, so this is now the only thing standing over what they added.
     #[tokio::test]
     async fn an_empty_database_takes_only_the_base_schema() -> Result<()> {
+        // A file: the schema is read back after the database that built it has
+        // been closed. See `memory_db`.
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.db");
 
@@ -3041,10 +3638,7 @@ mod tests {
     /// one place and in a readable order.
     #[tokio::test]
     async fn session_settings_lists_both_halves_of_a_sessions_configuration() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("config.db");
-
-        let db = Db::open(&path)?;
+        let db = Db::open(memory_db())?;
         db.load().await?;
 
         {
@@ -3144,14 +3738,13 @@ mod tests {
     /// circular.
     #[test]
     fn emptiness_is_decided_by_what_is_actually_there() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("config.db");
-
+        // One connection and nothing pooled, so a plain `:memory:` says what it
+        // means here and there is no cache to share.
         let c = OpenOptions::new()
             .read_write()
             .create()
             .no_mutex()
-            .open(&path)?;
+            .open(":memory:")?;
 
         assert!(is_empty(&c)?, "a database with nothing in it is empty");
 
@@ -3163,15 +3756,21 @@ mod tests {
 
     #[tokio::test]
     async fn layout_and_insertion_columns_default() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("config.db");
-
+        let path = memory_db();
         let db = Db::open(&path)?;
 
         // Insert rows without mentioning the insertion columns, so the schema's
         // column DEFAULT is what ends up stored.
+        //
+        // A connection of its own rather than the pool's, and `uri()` because
+        // the name is one — the pool is what holds this database up while this
+        // reaches the same one by name.
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new()
+                .read_write()
+                .no_mutex()
+                .uri()
+                .open(&path)?;
             c.execute("INSERT INTO ports (id, direction) VALUES (1, 1)")?;
             c.execute("INSERT INTO ports (id, direction) VALUES (2, 2)")?;
             c.execute("INSERT INTO buses (id) VALUES (1)")?;
@@ -3218,8 +3817,7 @@ mod tests {
 
     #[tokio::test]
     async fn port_roundtrips_through_sql() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
+        let db = Db::open(memory_db())?;
 
         {
             let mut w = db.pool.clone().exclusive().await?;
@@ -3329,8 +3927,7 @@ mod tests {
 
     #[tokio::test]
     async fn plugins_roundtrip_on_both_kinds_of_host() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
+        let db = Db::open(memory_db())?;
 
         let port_host = ChainHost::Port {
             id: PortId::new(10),
@@ -3414,8 +4011,7 @@ mod tests {
     /// with it rather than being left behind by an op that only ever writes.
     #[tokio::test]
     async fn plugin_outputs_and_taps_roundtrip() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
+        let db = Db::open(memory_db())?;
 
         let host = ChainHost::Port {
             id: PortId::new(10),
@@ -3476,18 +4072,21 @@ mod tests {
 
     #[tokio::test]
     async fn removing_a_plugin_takes_its_settings_with_it() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
+        let path = memory_db();
+        let db = Db::open(&path)?;
 
         let host = ChainHost::Port {
             id: PortId::new(10),
         };
 
+        // A connection of its own, reaching the same database by name; see
+        // `layout_and_insertion_columns_default`.
         let settings = || -> Result<i64> {
             let c = OpenOptions::new()
                 .read_write()
                 .no_mutex()
-                .open(dir.path().join("config.db"))?;
+                .uri()
+                .open(&path)?;
             let mut q = c.prepare("SELECT COUNT(*) FROM port_plugin_settings")?;
             Ok(q.next::<i64>()?.unwrap_or(0))
         };
@@ -3569,8 +4168,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_plugin_of_an_unknown_kind_is_skipped_rather_than_failing_the_load() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("config.db");
+        let path = memory_db();
         let db = Db::open(&path)?;
 
         {
@@ -3578,8 +4176,14 @@ mod tests {
             apply_ops(&mut w, vec![test_port(10)])?;
         }
 
+        // A connection of its own, reaching the same database by name; see
+        // `layout_and_insertion_columns_default`.
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new()
+                .read_write()
+                .no_mutex()
+                .uri()
+                .open(&path)?;
             c.execute(
                 "INSERT INTO port_plugins (id, port_id, kind) VALUES (7, 10, 'builtin:chorus')",
             )?;
@@ -3595,8 +4199,7 @@ mod tests {
 
     #[tokio::test]
     async fn bus_state_roundtrips() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
+        let db = Db::open(memory_db())?;
 
         {
             let mut w = db.pool.clone().exclusive().await?;
@@ -3631,8 +4234,7 @@ mod tests {
 
     #[tokio::test]
     async fn deleting_a_port_cascades_to_dependents() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
+        let db = Db::open(memory_db())?;
 
         let port = |id: u64| Op::UpsertPort {
             id: PortId::new(id),

@@ -81,3 +81,13 @@
         }
     }
 }
+
+// A value the page reports rather than sets: where livemix actually resolved
+// something to, beside the field that chooses it. Drawn as text rather than as
+// a disabled input, because a control that cannot be worked is a control that
+// asks to be tried.
+.form-reading {
+    font-family: monospace;
+    word-break: break-all;
+    opacity: 0.85;
+}

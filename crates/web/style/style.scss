@@ -26,6 +26,8 @@
 @use 'settings';
 @use 'config';
 @use 'rules';
+@use 'tracks';
+@use 'transport';
 @use 'data_table';
 
 :root {
@@ -338,6 +340,64 @@ status {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
+}
+
+// **Something is soloed, said where it cannot be missed.**
+//
+// Drawn only while it is true, so it is not furniture — and blinking, because a
+// steady lamp becomes furniture within a minute and this one exists to be
+// noticed by somebody who has forgotten they pressed anything. Solo is the one
+// control that changes what is heard from a window that may not even be open.
+//
+// The solo colour, so the lamp and the switches that lit it are recognisably
+// about the same thing; see `components/clear_solo.rs`.
+.status-solo {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+
+    padding: 0 $padding;
+    border: 0;
+    border-radius: $border-radius;
+    background-color: $solo-color;
+    color: $dark-text-color;
+    font: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+
+    @include control-height;
+
+    animation: status-solo-blink 1s steps(1, end) infinite;
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+
+    // **A hand on it stops the blinking.** Something being aimed at must hold
+    // still — a target that is disappearing every half second is one the press
+    // lands beside — and by the time the pointer is on it the message has been
+    // received.
+    &:hover,
+    &:focus-visible {
+        animation: none;
+    }
+
+    // Nothing here moves or resizes: a control that changed size on a timer
+    // would push the bar beside it about twice a second, and the row it stands
+    // in is read.
+    @media (prefers-reduced-motion: reduce) {
+        animation: none;
+    }
+}
+
+@keyframes status-solo-blink {
+    50% {
+        background-color: transparent;
+        color: $solo-color;
+        box-shadow: inset 0 0 0 1px $solo-color;
+    }
 }
 
 // The windows the status bar can open, kept together so they read as one set.

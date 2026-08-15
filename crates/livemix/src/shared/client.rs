@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 
 use api::{
     BusId, ChainHost, ConfigKey, DcaId, DcaTarget, GlobalId, GraphLinkId, MeterLevels, PluginId,
-    PortId, SampleTarget, SessionId,
+    PortId, RecordingId, SampleTarget, SessionId, SnippetId, TrackId,
 };
 use musli_web::api::{AtomicChannelId, ChannelId};
 use parking_lot::Mutex;
@@ -171,6 +171,50 @@ pub enum ClientEvent {
     /// whole chain to whoever asked *would* clobber a setting they have applied
     /// locally and not yet had confirmed.
     PluginAdded(ChainHost, PluginId),
+    /// A recording track was added or changed.
+    ///
+    /// Covers the arm and the tap alike. Not the playback fader, which is
+    /// knob-rate and rides the coalescing dirty flag like every other fader.
+    TrackUpdated(TrackId),
+    /// One of a track's configuration values changed.
+    TrackConfigChanged(TrackId, ConfigKey),
+    /// A track has been removed, and every take on it with it.
+    ///
+    /// No removal is reported for the snippets: the schema's cascade takes their
+    /// rows, and a client keys them on the track. The *files* are not implied by
+    /// this and are reaped separately; see `SharedState::snippet_files`.
+    TrackRemoved(TrackId),
+    /// Tracks have been reordered.
+    TracksReordered,
+    /// A take was started, grew, was moved, or was cut.
+    ///
+    /// One variant for all four because they are one identity being restated,
+    /// which is what persistence coalesces on: a take that is written to, slid
+    /// and cut inside one flush interval is one row either way.
+    SnippetUpdated(SnippetId),
+    /// A take is gone.
+    ///
+    /// Carries the track as well, because by the time this is drained the
+    /// snippet is no longer in any track to be looked up from, and the reader
+    /// has to know which lane to redraw. The same reason
+    /// [`ClientEvent::GraphNodeUpdated`] carries its node.
+    SnippetRemoved(TrackId, SnippetId),
+    /// A recording was started, named, or grew.
+    ///
+    /// One variant for all three for the reason the take's is one for four: it
+    /// is one identity being restated, and persistence coalesces on the
+    /// identity rather than on what happened to it.
+    RecordingUpdated(RecordingId),
+    /// A recording is gone, and so is its file.
+    ///
+    /// Only ever after the last take naming it went away; see
+    /// `tracks::store::reap`.
+    RecordingRemoved(RecordingId),
+    /// The transport started, stopped or was seeked.
+    ///
+    /// Not where the playhead *is*, which moves sixty times a second and rides
+    /// the meter frame instead. Nothing about this is persisted.
+    TransportChanged,
 }
 
 #[derive(Default)]
@@ -497,6 +541,38 @@ impl SharedClient {
         for &host in shared.plugins().lock().keys() {
             push(ClientEvent::PluginsChanged(host));
         }
+
+        // After the strips, because a track names one: a client told about a
+        // lane before the channel it taps would have nothing to draw the lane's
+        // name and colour against, and the audio backend would resolve its
+        // target to a strip it has not been given yet.
+        //
+        // The takes follow each track for the same reason, and the transport
+        // last: it is the one thing here that is nobody's row, and a client that
+        // learned the playhead was rolling before it had any lanes would draw a
+        // moving ruler over an empty window.
+        // The recordings before any of it, because a take names one: a client
+        // told about a take whose recording it has never heard of has a take it
+        // cannot draw and cannot play.
+        for &recording_id in shared.recordings().lock().keys() {
+            push(ClientEvent::RecordingUpdated(recording_id));
+        }
+
+        for track in shared.tracks().lock().values() {
+            push(ClientEvent::TrackUpdated(track.id));
+
+            for field in api::ConfigField::TRACK {
+                if track.config(field).is_some() {
+                    push(ClientEvent::TrackConfigChanged(track.id, field.key()));
+                }
+            }
+
+            for &snippet_id in track.snippets.keys() {
+                push(ClientEvent::SnippetUpdated(snippet_id));
+            }
+        }
+
+        push(ClientEvent::TransportChanged);
 
         // Analyzer requirements are live rather than persisted, but a newly
         // attached audio backend still needs the complete current set before

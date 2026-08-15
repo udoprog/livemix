@@ -1,6 +1,8 @@
 #[cfg(feature = "bundle")]
 mod bundle;
 
+mod serve_dir;
+
 mod audio_backend;
 pub(crate) use audio_backend::AudioBackend;
 
@@ -18,6 +20,9 @@ pub mod bench {
 }
 
 mod plugins;
+
+/// Recording tracks: capturing what the mixer is doing, and playing it back.
+mod tracks;
 
 /// Largest graph quantum for which realtime buffers are provisioned ahead of
 /// processing. This matches PipeWire's default `clock.quantum-limit`.

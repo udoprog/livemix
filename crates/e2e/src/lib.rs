@@ -16,6 +16,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{self, Duration};
 
+mod dist;
+
 pub mod prelude {
     pub use anyhow::{Context, Result, anyhow, bail, ensure};
     pub use thirtyfour::prelude::*;
@@ -598,7 +600,12 @@ impl Session {
 
         let port = listener.local_addr()?.port();
 
-        let mut app = livemix::Application::new(listener).without_audio();
+        // Built once per run into a directory of its own, so what is under test
+        // is the frontend built from the code under test rather than whatever
+        // was last left in `crates/web/dist`; see [`crate::dist`].
+        let mut app = livemix::Application::new(listener)
+            .without_audio()
+            .with_serve_dir(dist::dist().await?);
 
         // A file only for the persistence test, which is the one that asks what
         // was actually written down. Everything else gets a database of its own

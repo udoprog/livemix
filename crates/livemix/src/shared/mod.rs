@@ -4,9 +4,9 @@
 
 mod shared;
 pub(crate) use self::shared::{
-    AtomicMeter, AtomicPluginLevels, AtomicPolarity, AtomicSpectrum, AtomicState, AtomicValue, Bus,
-    BusInput, BusOutput, Dca, GraphLink, Health, Plugin, Port, RuntimeLink, Session, Shared,
-    SharedState, State, Timings,
+    AtomicMeter, AtomicPluginLevels, AtomicPolarity, AtomicSpectrum, AtomicState, AtomicTrack,
+    AtomicValue, Bus, BusInput, BusOutput, Dca, GraphLink, Health, Plugin, Port, Recording,
+    RuntimeLink, Session, Shared, SharedState, Snippet, State, Timings, Track, TrackState,
 };
 
 mod client;
@@ -15,3 +15,6 @@ pub(crate) use self::client::{ClientEvent, SharedClient};
 
 mod spectra;
 pub(crate) use self::spectra::SpectraFrame;
+
+mod transport;
+pub(crate) use self::transport::{Running, Transport};

@@ -55,6 +55,17 @@ struct Args {
     /// Do not show a system tray icon.
     #[clap(long)]
     no_systray: bool,
+    /// Serve the web frontend from a directory rather than from the binary.
+    ///
+    /// A `bundle` build embeds `crates/web/dist` at compile time, so seeing a
+    /// change to the frontend means relinking the server and every run shares
+    /// one directory. Point this at a `trunk build --dist <somewhere>` instead
+    /// and neither is true — which is what `crates/e2e` does, a directory per
+    /// run.
+    ///
+    /// Overrules the embedded copy where there is one.
+    #[clap(long, value_name = "DIR")]
+    serve: Option<PathBuf>,
     /// Run the audio thread at ordinary priority.
     ///
     /// Realtime scheduling is what lets a cycle meet its deadline while the rest
@@ -292,6 +303,10 @@ async fn run(args: Args) -> Result<Exit> {
 
     if args.no_realtime {
         app = app.without_realtime();
+    }
+
+    if let Some(dir) = &args.serve {
+        app = app.with_serve_dir(dir);
     }
 
     if let Some(args) = autostart_args(&args) {

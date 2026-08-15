@@ -1,0 +1,13 @@
+-- Where a take sits in its lane's stack.
+--
+-- Takes may overlap, and where two do only one can be heard. Which one was
+-- decided by the order they happened to come out of a map keyed by identifier —
+-- and an identifier is random here, so it was decided by chance and changed
+-- when the mixer restarted. This is the answer said outright: highest wins, the
+-- playback walk and the lane draw in the same order, and what is on top is what
+-- plays.
+--
+-- Zero for every take that already exists, which leaves them ordered by where
+-- they sit — the rule that was about to be inferred anyway, and the right one
+-- for a lane nobody has restacked.
+ALTER TABLE snippets ADD COLUMN ord INTEGER NOT NULL DEFAULT 0;

@@ -73,6 +73,9 @@ pub(crate) enum StripControl {
     /// not the same thing: one is a reading, this is where it is taken.
     Tap,
     Monitor,
+    /// Whether this strip is armed for recording. Only a port and a bus have
+    /// one: a send is a route rather than a strip, and a DCA carries no signal.
+    Record,
 }
 
 impl StripControl {
@@ -89,6 +92,7 @@ impl StripControl {
             StripControl::Analyze => "analyze".to_owned(),
             StripControl::Tap => "tap".to_owned(),
             StripControl::Monitor => "monitor".to_owned(),
+            StripControl::Record => "record".to_owned(),
         }
     }
 
@@ -103,6 +107,7 @@ impl StripControl {
             "analyze" => StripControl::Analyze,
             "tap" => StripControl::Tap,
             "monitor" => StripControl::Monitor,
+            "record" => StripControl::Record,
             other => {
                 let channel = other.strip_prefix("pol:")?.parse().ok()?;
                 StripControl::Polarity(channel)
@@ -352,6 +357,7 @@ impl ControlAddress {
                 | StripControl::SoloSafe
                 | StripControl::Polarity(_)
                 | StripControl::Analyze
+                | StripControl::Record
                 | StripControl::Monitor => Widget::Toggle,
             },
             ControlAddress::Param(..) => match self.unit() {
@@ -717,6 +723,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 StripControl::Solo => switch(port.fader.solo, name),
                 StripControl::SoloSafe => switch(port.solo_safe, name),
                 StripControl::Analyze => switch(port.analyze, name),
+                StripControl::Record => switch(port.record, name),
                 StripControl::Tap => tap_reading(target, port.meter, name),
                 // Trim and polarity sit at the head of a capture strip, and an
                 // output has nothing ahead of its strip to correct.
@@ -779,6 +786,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 StripControl::Solo => switch(bus.fader.solo, name),
                 StripControl::SoloSafe => switch(bus.solo_safe, name),
                 StripControl::Analyze => switch(bus.analyze, name),
+                StripControl::Record => switch(bus.record, name),
                 StripControl::Tap => tap_reading(target, bus.meter, name),
                 StripControl::Balance if bus.kind.is_stereo() => balance_reading(bus.balance, name),
                 _ => return None,
@@ -895,6 +903,13 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
                 StripTarget::Dca(_) => {}
             }
         }
+        StripControl::Record => {
+            // A send and a DCA have no `TrackTarget`, which is the same answer
+            // `read_strip` gives by not offering this control on either.
+            if let Some(track) = target.track() {
+                global.set_strip_record(track, position != 0);
+            }
+        }
         StripControl::Tap => {
             let points = tap_points(target);
 
@@ -980,6 +995,7 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
             if look.on { "lock-closed" } else { "lock-open" },
         ),
         StripControl::Analyze => glyph("analyze", l10n.text("strip-analyze"), "chart-bar"),
+        StripControl::Record => glyph("record", l10n.text("strip-record"), "record-circle"),
         StripControl::Monitor => glyph(
             "monitor",
             l10n.text("config-monitor"),
@@ -1575,6 +1591,7 @@ mod tests {
             StripControl::Balance,
             StripControl::Polarity(0),
             StripControl::Analyze,
+            StripControl::Record,
             StripControl::Tap,
             StripControl::Monitor,
         ];

@@ -135,6 +135,7 @@ pub struct Application<F = Pending<Exit>> {
     systray: Option<systray::Handle>,
     autostart: Option<Arc<autostart::Autostart>>,
     launched: Option<api::Bind>,
+    serve_dir: Option<PathBuf>,
     shutdown: F,
 }
 
@@ -154,6 +155,7 @@ impl Application {
             systray: None,
             autostart: None,
             launched: None,
+            serve_dir: None,
             shutdown: std::future::pending(),
         }
     }
@@ -196,6 +198,24 @@ impl Application {
     #[inline]
     pub fn with_autostart(mut self, autostart: autostart::Autostart) -> Self {
         self.autostart = Some(Arc::new(autostart));
+        self
+    }
+
+    /// Serve the frontend out of a directory rather than out of the binary.
+    ///
+    /// Overrules the embedded bundle where both exist, because the reason to
+    /// pass one is that what was compiled in is not what is wanted: a browser
+    /// test against a frontend built into a directory of its own, or a
+    /// stylesheet change that would otherwise mean relinking the server.
+    ///
+    /// It is a fact about how this process was started rather than a setting.
+    /// Nothing stores it and nothing reports it, for the reason `--no-systray`
+    /// is not stored either — a mixer that came back from a restart serving a
+    /// directory that has since been deleted would be a blank page with no way
+    /// to say why.
+    #[inline]
+    pub fn with_serve_dir(mut self, dir: impl AsRef<Path>) -> Self {
+        self.serve_dir = Some(dir.as_ref().to_owned());
         self
     }
 
@@ -243,6 +263,7 @@ where
             systray: self.systray,
             autostart: self.autostart,
             launched: self.launched,
+            serve_dir: self.serve_dir,
             shutdown,
         }
     }
@@ -300,6 +321,35 @@ where
             }
         }
 
+        // Where takes are written, resolved once: the stored setting if there is
+        // one, and otherwise whatever data directory this platform hands out.
+        // Resolved here rather than by a client for the reason the bound address
+        // is reported rather than derived — only the server can ask the platform
+        // — and once rather than per take, because moving it while something is
+        // recording would leave a take split across two directories.
+        {
+            let tracks_config = shared
+                .shared()
+                .config()
+                .lock()
+                .get(&api::TracksConfig::KEY)
+                .and_then(|payload| api::TracksConfig::decode(payload))
+                .unwrap_or_default();
+
+            match crate::tracks::store::resolve_directory(&tracks_config) {
+                Some(directory) => {
+                    tracing::info!("Recording into {}", directory.display());
+                    shared.shared().set_tracks_directory(directory);
+                }
+                None => {
+                    // Not fatal: a mixer with nowhere to write is a mixer that
+                    // cannot record, which is a great deal less than a mixer
+                    // that will not start.
+                    tracing::warn!("No data directory; recording is unavailable");
+                }
+            }
+        }
+
         // Asked for by a browser wanting a setting applied that is only read at
         // startup, and answered by the loop below like any other way out.
         let stopping = Stopping::new();
@@ -309,6 +359,7 @@ where
             autostart,
             self.launched,
             stopping.clone(),
+            self.serve_dir,
             self.listener
         ));
 
@@ -402,6 +453,25 @@ where
         let mut resampler = GainSampler::new(shared.clone());
         let mut spectrum_sampler = SpectrumSampler::new(shared.clone());
 
+        // The disk side of recording. An arm of its own rather than something
+        // the audio thread wakes: waking is a syscall, and the process callback
+        // does not make any. It polls the rings instead, on a clock, which is
+        // also what bounds what a crash costs.
+        let mut tracks = crate::tracks::Store::new(shared.clone());
+
+        // Recordings nothing names any more, from a run that ended badly enough
+        // to leave some. Once, at startup, rather than on a timer: a file is
+        // only orphaned by an edit, and an edit is followed by a flush.
+        if let Err(error) = tracks.reap().await {
+            tracing::warn!("Could not tidy the recordings directory: {error}");
+        }
+
+        // Whether the tape was rolling last time this was looked at, which is
+        // how the disk side learns that a take should be started. Polled beside
+        // the drain rather than driven by the event, because it is the *edge*
+        // that matters and the transport reports a state.
+        let mut was_recording = false;
+
         // Polled here rather than off the back of a websocket: the tray is what
         // is watching when nothing is connected, which is exactly when nothing
         // else is sampling the timings.
@@ -481,6 +551,39 @@ where
                     // a permit, so a wake-up that landed mid-write is not lost.
                     last_write = Some(time::Instant::now());
                 }
+                // Only the *tick* is selected on. The work it stands for is
+                // awaited in the body, exactly as the flush above is, and for a
+                // sharper reason than tidiness: `Store::work` carries the lanes
+                // out to a blocking thread and back, so a future dropped because
+                // another arm won takes the open WAV writer and the ring ends
+                // with it — and a ring end is handed out once. Selected on
+                // directly, this recorded nothing at all after the first tick,
+                // while still creating the take and the file it never wrote to.
+                _ = tracks.tick() => {
+                    // A take that could not be written is reported and the mixer
+                    // carries on: a full disk stops the recording, not the audio.
+                    if let Err(error) = tracks.work().await {
+                        tracing::error!("Recording: {error}");
+                    }
+
+                    // The rising edge of record is what starts a take. Asked
+                    // here rather than from the event, because a browser
+                    // pressing record and the transport actually rolling are the
+                    // same instant only from the transport's side.
+                    let recording = shared.shared().transport().load().captures();
+
+                    if recording && !was_recording && let Err(error) = tracks.begin().await {
+                        tracing::error!("Could not start recording: {error}");
+                    }
+
+                    // Falling edge: whatever the takes named is now what the
+                    // lanes hold, so anything left over is a file nobody names.
+                    if !recording && was_recording && let Err(error) = tracks.reap().await {
+                        tracing::warn!("Could not tidy the recordings directory: {error}");
+                    }
+
+                    was_recording = recording;
+                }
                 _ = resampler.work() => {
                 }
                 _ = spectrum_sampler.work() => {
@@ -522,6 +625,19 @@ where
                     "{AUDIO_THREAD} did not finish within {AUDIO_SHUTDOWN_TIMEOUT:?}, leaving it behind"
                 ),
             }
+        }
+
+        // After the audio thread has stopped and before the database flush, in
+        // that order and for a reason: the thread has finished writing into the
+        // rings, so what is in them now is the whole of the take; and the rows
+        // saying how long each take is are written by the flush below, so they
+        // have to be told first.
+        //
+        // A take that was running when the mixer stopped is therefore a complete
+        // file rather than one missing its last interval — which is what the
+        // periodic `flush` bounds, not what it replaces.
+        if let Err(error) = tracks.finish_all().await {
+            tracing::error!("Could not finish recording: {error}");
         }
 
         // Flush any events that arrived after the last notification, and

@@ -323,3 +323,134 @@ CREATE TABLE bus_plugin_taps (
 ) STRICT;
 
 CREATE INDEX bus_plugin_taps_to ON bus_plugin_taps (to_port);
+
+-- A recording track: one place to put a take, and one place to hear it back.
+--
+-- A track names a strip and a point on it, and that one pair answers both
+-- questions rather than two settings that could disagree: it captures what
+-- arrives at that point, and it plays back by being summed in at the same point,
+-- so a take is heard through exactly what it was recorded through and nothing
+-- more. Recording it a second time is not possible, because the capture reads
+-- ahead of the injection; see `mixer::capture`.
+--
+-- `kind` with two nullable foreign keys, exactly as `dca_targets` names a strip,
+-- and numbered the same way for the same reason: a send (1) is not a track
+-- target, because a send is a route rather than a strip and the four points it
+-- could be tapped at are the source port's, which is already nameable here.
+--
+-- **`kind` 0 is a lane with no tap at all**, which is the ordinary sentinel used
+-- everywhere else here and is a real state rather than a missing one: a lane
+-- outlives the strip it was recording, because the takes on it are the one thing
+-- in this schema that cannot be made again. A port unplugged detaches its lanes
+-- instead of taking them with it, and a detached lane records nothing and plays
+-- nothing until it is pointed at something.
+--
+-- The two foreign keys still cascade, but only as a backstop: a strip is never
+-- removed with a lane still naming it, because the detach is written in the same
+-- batch and every removal is held to the end of one (see `db::Key`).
+--
+-- **`armed` is the whole answer.** A strip's record button is a proxy for the
+-- lanes tapping it — pressing it arms them, and it is lit while any of them is
+-- armed — so it is derived from this and has no column of its own. It had one,
+-- and the two could be made to disagree: a row saying a channel was armed with
+-- no armed lane under it, which silently recorded nothing.
+CREATE TABLE tracks (
+    id INTEGER PRIMARY KEY,
+    ord INTEGER NOT NULL DEFAULT 0,
+    kind INTEGER NOT NULL DEFAULT 0,
+    port_id INTEGER REFERENCES ports (id) ON DELETE CASCADE,
+    bus_id INTEGER REFERENCES buses (id) ON DELETE CASCADE,
+    insertion INTEGER NOT NULL DEFAULT 0,
+    channels INTEGER NOT NULL DEFAULT 0,
+    armed INTEGER NOT NULL DEFAULT 0,
+    -- A trim on playback, and the only level a lane carries.
+    --
+    -- **Muting and soloing are not here.** A lane plays back *into* a strip, so
+    -- what silences it and what auditions it are that strip's mute and solo —
+    -- already built, already the mixer's, and already what the buttons on a lane
+    -- head press. A second mute on the lane would be a second answer to one
+    -- question, and the audio thread would be applying two of them.
+    gain REAL NOT NULL DEFAULT 1.0
+) STRICT;
+
+CREATE INDEX tracks_port ON tracks (port_id);
+
+CREATE INDEX tracks_bus ON tracks (bus_id);
+
+-- What a track *is*: its name and the colours it is drawn in. Keyed exactly as a
+-- port's, a bus's and a DCA's configuration is.
+CREATE TABLE tracks_config (
+    track_id INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value ANY NOT NULL,
+    PRIMARY KEY (track_id, key)
+) STRICT;
+
+-- One recording: a file on the disk, and what it holds.
+--
+-- **Separate from the takes that play it**, because one recording may be played
+-- by several. A cut leaves two takes over one recording, and copying a take
+-- makes a third — none of which touches a byte of audio. Kept as its own row so
+-- that what is true of the *file* is written down once: two takes cannot come to
+-- disagree about how long it is or how many channels it has, and a take can be
+-- resized because there is finally something that says how far there is to go.
+--
+-- `file` is a name within the tracks directory and never an absolute path: the
+-- directory is a setting, and a path stored whole would survive a change to it
+-- as a row pointing at nothing.
+--
+-- `rate` and `channels` are what the file holds, kept here so a take can be
+-- drawn, placed and refused without opening it. A rate that is not the graph's
+-- is refused rather than resampled: a take silently played at the wrong speed is
+-- worse than one that says it cannot be played.
+--
+-- `frames` is how long the recording is. **What bounds a resize**: a take may be
+-- pulled out to the whole of its recording and no further, and without this the
+-- only way to ask would be to open the file.
+--
+-- `started` is the instant the recording began, in milliseconds since the epoch.
+-- It is what the file is named after, kept here so that the name is derivable
+-- rather than the only record of when a take was made.
+CREATE TABLE recordings (
+    id INTEGER PRIMARY KEY,
+    file TEXT NOT NULL,
+    rate INTEGER NOT NULL DEFAULT 0,
+    channels INTEGER NOT NULL DEFAULT 0,
+    frames INTEGER NOT NULL DEFAULT 0,
+    started INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+-- One take: a stretch of one recording, placed on one lane.
+--
+-- Editing is deliberately non-destructive and this row is the whole of what an
+-- edit writes: moving a take writes `at`, cutting one leaves two rows over the
+-- same recording with different `offset` and `len`, resizing one writes those
+-- two, copying one writes a new row naming the same recording, and removing one
+-- deletes the row. **No recorded file is ever rewritten.** That is what makes an
+-- edit cost nothing and a crash cost nothing, and it is why a file is only
+-- removed once no take names its recording any more.
+--
+-- The recording is *not* cascaded from: a take going away must not take the
+-- audio with it, because another take may be playing the same recording — which
+-- after a cut is the ordinary case. What removes a file is `tracks::store::reap`,
+-- asking whether anything still names it.
+CREATE TABLE snippets (
+    id INTEGER PRIMARY KEY,
+    track_id INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
+    recording_id INTEGER NOT NULL REFERENCES recordings (id),
+    -- Where it sits on the transport, in frames.
+    at INTEGER NOT NULL DEFAULT 0,
+    -- The stretch of the recording it plays, in frames.
+    offset INTEGER NOT NULL DEFAULT 0,
+    len INTEGER NOT NULL DEFAULT 0,
+    -- Where this take sits in the lane's stack.
+    --
+    -- Takes may overlap, and where two do only one can be heard — so something
+    -- has to say which, and it is this rather than anything derived from where
+    -- they sit. Highest wins, and both the playback walk and the lane draw in
+    -- this order, so what is on top is what plays.
+    ord INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+CREATE INDEX snippets_track ON snippets (track_id);
+CREATE INDEX snippets_recording ON snippets (recording_id);

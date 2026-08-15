@@ -45,6 +45,18 @@ impl WidthWatch {
     /// idempotent, and the element only exists once there is something to
     /// measure.
     pub(crate) fn observe(&mut self, node: &NodeRef, narrow_below: f64, on_narrow: Callback<bool>) {
+        self.measure(
+            node,
+            Callback::from(move |width: f64| on_narrow.emit(width < narrow_below)),
+        );
+    }
+
+    /// The same, reporting how wide it is rather than whether it is narrow.
+    ///
+    /// What a caller needs when the answer is a *number* of things rather than
+    /// a layout: how many readings fit along a ruler, say, where there is no one
+    /// threshold and a bool would have to become a list of them.
+    pub(crate) fn measure(&mut self, node: &NodeRef, on_width: Callback<f64>) {
         if self.observer.is_none() {
             let node = node.clone();
 
@@ -62,7 +74,7 @@ impl WidthWatch {
                     return;
                 }
 
-                on_narrow.emit(width < narrow_below);
+                on_width.emit(width);
             });
 
             self.observer = Some(

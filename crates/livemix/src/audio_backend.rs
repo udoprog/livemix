@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
 use std::ptr;
@@ -8,7 +8,10 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the api port identifier
 // share the bare `Id` name, so the api one is aliased here.
-use api::{ChainHost, ConfigValue, GraphLinkId, Kind, PluginId, PortId as ApiPortId};
+use api::{
+    ChainHost, ChannelMap, ConfigValue, GraphLinkId, Insertion, Kind, PluginId,
+    PortId as ApiPortId, TrackId, TrackTarget,
+};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::memory::Region;
 use client::{
@@ -32,7 +35,9 @@ use crate::mixer::{
     Scratch, Transport, entry,
 };
 use crate::plugins::{ConfigKey, Inserts};
-use crate::shared::{AtomicState, ClientEvent, RuntimeLink, Timings};
+use std::sync::atomic::AtomicU64;
+
+use crate::shared::{AtomicState, AtomicTrack, ClientEvent, RuntimeLink, Timings};
 
 const WANTED_BUFFER_SAMPLES: u32 = 128;
 const WANTED_DEFAULT_RATE: u32 = 48000;
@@ -52,6 +57,36 @@ const PROCESS_LATENCY_QUANTUM: f32 = 1.0;
 /// map onto local node ports, which persistent links are being reconciled, and
 /// the per-cycle handover bookkeeping. Kept apart from [`Processor`] so the
 /// mixer core stays free of PipeWire entirely, see [`crate::mixer`].
+/// The buffers one restatement of the recording tracks reuses.
+///
+/// A struct rather than four fields on [`Bridge`] because they are one thing:
+/// they are filled, handed to the mixer, and emptied, all within
+/// [`Bridge::refresh_tracks`], and nothing else ever looks at them.
+/// What one track contributes to a pass, read out from under the tracks lock.
+///
+/// A named tuple rather than six positional fields, because it is read back
+/// apart in `refresh_tracks` and a `.4` there says nothing about which handle it
+/// is.
+type TrackHandles = (
+    TrackId,
+    TrackTarget,
+    Insertion,
+    ChannelMap,
+    Arc<AtomicTrack>,
+    Arc<AtomicU64>,
+);
+
+#[derive(Default)]
+struct TrackScratch {
+    /// What was read out from under the tracks lock, so that the handles below
+    /// can be asked for without holding it. See `refresh_tracks`.
+    read: Vec<TrackHandles>,
+    captures: Vec<crate::mixer::WantedCapture>,
+    playbacks: Vec<crate::mixer::WantedPlayback>,
+    /// Which tracks still exist, so the exchange can forget the rest.
+    live: HashSet<TrackId>,
+}
+
 struct Bridge {
     to_port: HashMap<ApiPortId, PortMapping>,
     /// Reconciles persistent graph links against the live PipeWire graph.
@@ -61,6 +96,15 @@ struct Bridge {
     /// this pass reconciles so a reconcile is one allocation rather than one per
     /// strip. Control plane only.
     dcas: Vec<Arc<AtomicState>>,
+    /// Scratch for restating the recording tracks, reused for the same reason.
+    ///
+    /// This pass runs on every reconcile rather than only when a track moved —
+    /// a track's rings are sized against the graph rate, which is not known
+    /// until the first cycle has run, and against the width of the strip it
+    /// taps, which moves without any track event to say so. Running it always
+    /// and comparing is the cheaper half of that trade only if it is not
+    /// allocating four vectors each time.
+    tracks: TrackScratch,
 }
 
 /// The local PipeWire ports backing one livemix port.
@@ -224,6 +268,7 @@ impl<'a> AudioBackend<'a> {
                 // peer would hash on the audio thread for nobody to read.
                 stats: Stats::counters_only(),
                 dcas: Vec::new(),
+                tracks: TrackScratch::default(),
             },
             inner: Processor::new(),
             shutdown_token,
@@ -608,6 +653,152 @@ impl Bridge {
         mixer.refresh_taps();
     }
 
+    /// Restate every recording track: where it taps, and which rings it uses.
+    ///
+    /// Control plane only, and the one place a ring is ever made. The width and
+    /// the rate a track's rings are built for come from the strip it taps and
+    /// from the graph, so this is also what notices that a port went stereo
+    /// under a track and rebuilds accordingly — which throws away whatever was
+    /// in flight, because audio captured at another width is not audio this
+    /// track can carry.
+    fn refresh_tracks(&mut self, mixer: &mut Processor, client: &SharedClient) {
+        let shared = client.shared();
+
+        // Whatever the graph is running. A track cannot be provisioned before
+        // the first cycle has established it, which is why this is asked every
+        // pass rather than once.
+        let rate = mixer.graph_rate;
+
+        if rate == 0 {
+            return;
+        }
+
+        let exchange = shared.exchange().clone();
+
+        // Read out whole and the lock let go before anything else is asked for.
+        // The strip handles below are behind the *ports* and *buses* mutexes,
+        // and taking one of those while holding this would be the only place in
+        // the mixer where two of them are held at once — which is how a lock
+        // order comes to exist and then to be inverted somewhere else.
+        let TrackScratch {
+            read,
+            captures,
+            playbacks,
+            live,
+        } = &mut self.tracks;
+
+        read.clear();
+        captures.clear();
+        playbacks.clear();
+        live.clear();
+
+        // Read out whole and the lock let go before anything else is asked for.
+        // The strip handles below are behind the *ports* and *buses* mutexes,
+        // and taking one of those while holding this would be the only place in
+        // the mixer where two of them are held at once — which is how a lock
+        // order comes to exist and then to be inverted somewhere else.
+        {
+            let tracks = shared.tracks().lock();
+
+            // **A lane with no tap is not a track here at all.** It has nowhere
+            // to read from and nowhere to play into, so the mixer is never told
+            // about it — which also means the audio thread never learns that
+            // being detached is a state, and every walk goes on comparing a
+            // strip against a target that is definitely there.
+            read.extend(tracks.values().filter_map(|t| {
+                Some((
+                    t.id,
+                    t.target?,
+                    t.insertion,
+                    t.channels,
+                    t.control.clone(),
+                    t.arrangement.clone(),
+                ))
+            }));
+        }
+
+        for &(id, target, insertion, channels_map, ref control, ref arrangement) in read.iter() {
+            // **A track that exists keeps its rings, whatever the graph is doing
+            // this pass.** Said before the width is asked for, and that ordering
+            // is the whole point: `live` is what `Exchange::retain` keeps, and
+            // it has to mean "this track is still a track" rather than "this
+            // track has a width right now".
+            //
+            // It meant the second thing, and the cost was a take that was
+            // created and never written to. A strip is momentarily absent from
+            // the graph on any reconfigure — a port being remapped, a bus not
+            // yet reached — so a single such pass dropped that track's ends;
+            // the pass after it provisioned a *fresh* pair and handed the audio
+            // thread the new producer, while the disk side went on holding the
+            // consumer of the old one, because it only claims when its own end
+            // is missing. Two ends of two different rings, no audio between
+            // them, and nothing anywhere to say so.
+            live.insert(id);
+
+            // How wide the strip is, which is how wide the take is.
+            //
+            // A strip that is not in this cycle's graph is restated at **the
+            // width it was last provisioned at** rather than dropped, for the
+            // same reason `live` is set above: `Captures::want` rebuilds its
+            // whole list from what it is handed, so a track missing from one
+            // pass loses its `Capture` — and the producer inside it — and the
+            // pass after that cannot get another, because a ring end is handed
+            // out once. Keeping it restated costs a comparison and a clone; it
+            // captures nothing while its strip is away, because nothing walks a
+            // strip the graph does not have.
+            //
+            // A track that has never been provisioned has no width to fall back
+            // to, and is genuinely nothing yet.
+            let channels = match track_width(&self.to_port, mixer, target) {
+                Some(channels) => channels,
+                None => match exchange.format(id) {
+                    Some(format) => format.channels,
+                    None => continue,
+                },
+            };
+
+            let format = crate::tracks::Format { rate, channels };
+
+            if exchange.format(id) != Some(format) {
+                exchange.provision(id, format);
+            }
+
+            let (capture_ring, playback_ring) = exchange.claim_audio(id);
+
+            captures.push(crate::mixer::WantedCapture {
+                id,
+                target,
+                insertion,
+                channels: channels_map,
+                control: control.clone(),
+                ring: capture_ring,
+            });
+
+            playbacks.push(crate::mixer::WantedPlayback {
+                id,
+                target,
+                insertion,
+                channels: channels_map,
+                control: control.clone(),
+                arrangement: arrangement.clone(),
+                width: usize::from(channels),
+                ring: playback_ring,
+            });
+        }
+
+        // Anything not restated above has gone, or has no strip to tap. Only the
+        // *unclaimed* ends go with it: an end already handed to the audio thread
+        // is owned by it and stays alive until `want` drops it below, which is
+        // what stops a track removed mid-cycle from pulling a buffer out from
+        // under a block being written.
+        exchange.retain(live);
+
+        // Drained rather than moved, so both vectors keep their storage for the
+        // next pass.
+        mixer.captures.want(captures.drain(..));
+        mixer.playbacks.want(playbacks.drain(..));
+    }
+
     /// Apply one plugin setting without rebuilding the host's chains.
     ///
     /// A port and a bus each own exactly one runtime chain, which keeps its DSP
@@ -685,6 +876,14 @@ impl Bridge {
         // event: several events imply the same membership, and the answer is a
         // read of shared state either way.
         let mut dcas_dirty = false;
+
+        // Adopted once, here rather than in `new`, for the reason every other
+        // lock-free cell is adopted on this pass: this is the control plane, and
+        // it is the only place the process callback's state is allowed to be
+        // reached from anything holding a lock.
+        if mixer.tape.is_none() {
+            mixer.tape = Some(client.shared().transport().clone());
+        }
 
         // Where a change came from is only of interest to the sockets, which use
         // it to recognise their own work. The backend applies everything.
@@ -1214,6 +1413,29 @@ impl Bridge {
                     // Produced by this backend from the graph model; ignore the
                     // echo.
                 }
+                // Which strip a track taps, and where on it, is what decides
+                // which points this cycle captures from and injects into — but
+                // no flag is set for it. The set is restated after the loop on
+                // every pass regardless, because the things that move it are not
+                // all track events; see `refresh_tracks`.
+                ClientEvent::TrackUpdated(_) | ClientEvent::TrackRemoved(_) => {
+                    /* restated below */
+                }
+                // A take is a file on disk and a place on the timeline. Neither
+                // is something the graph knows about: what the audio thread
+                // reads and writes are the ring buffers `crate::tracks` fills
+                // and drains, and which takes those are made of is settled
+                // there. A lane's order is a fact about the window.
+                ClientEvent::SnippetUpdated(_)
+                | ClientEvent::SnippetRemoved(..)
+                | ClientEvent::RecordingUpdated(_)
+                | ClientEvent::RecordingRemoved(_)
+                | ClientEvent::TrackConfigChanged(..)
+                | ClientEvent::TracksReordered => { /* not interested */ }
+                // Whether the tape is rolling is polled from its own lock-free
+                // cell every cycle, exactly as every fader is, so the event is
+                // only how the *other* clients hear about it.
+                ClientEvent::TransportChanged => { /* not interested */ }
             }
         }
 
@@ -1246,6 +1468,20 @@ impl Bridge {
                 bus.dynamics.set_dcas(&self.dcas);
             }
         }
+
+        // Restated on every pass rather than behind a dirty flag, and that is
+        // deliberate: a track's rings are sized against the graph rate, which is
+        // not known until the first cycle has run, and against the width of the
+        // strip it taps, which moves on a `PortUpdated` that says nothing about
+        // tracks. A flag would have to be set at every point either of those can
+        // change, including the ones nobody thinks of as touching a track.
+        //
+        // It compares rather than rebuilds — a ring is only remade when its
+        // format actually moved — and it reuses its buffers, so a pass over a
+        // mixer whose tracks have not changed is a walk and no allocation. A
+        // track that has *gone* needs no flag either: it is simply not in what
+        // the walk reads, so its rings are dropped by the same comparison.
+        self.refresh_tracks(mixer, client);
 
         // How soloing listens, restated once per pass rather than tracked by a
         // dirty flag. Two entirely separate things move it (the `solo` config
@@ -2046,4 +2282,41 @@ fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
 
     port.params.set_writable(id::Param::FORMAT);
     Ok(())
+}
+
+/// How many channels the strip a track taps carries.
+///
+/// `None` for a strip this cycle's graph does not have, which is a track whose
+/// port has been unplugged: it captures nothing and plays nothing until the port
+/// comes back, rather than recording silence at a width guessed from the last
+/// time it was there.
+///
+/// A free function rather than a method, so that the port table and the reusable
+/// buffers beside it can be borrowed apart while the tracks are restated.
+fn track_width(
+    to_port: &HashMap<ApiPortId, PortMapping>,
+    mixer: &Processor,
+    target: TrackTarget,
+) -> Option<u8> {
+    let count = match target {
+        TrackTarget::Port { id } => {
+            let mapping = to_port.get(&id)?;
+            let slot = mapping.slot()?;
+
+            match mapping.direction {
+                Direction::Input => mixer.inputs.get(slot)?.channels.len(),
+                Direction::Output => mixer.outputs.get(slot)?.channels.len(),
+            }
+        }
+        TrackTarget::Bus { id } => {
+            let bus_id = mixer.to_bus.get(&id)?;
+            mixer.buses.get(bus_id.index())?.kind.channels()
+        }
+    };
+
+    // A strip with no channels this cycle is one that is not being fed at all;
+    // a ring of zero width would be a take with no frames in it.
+    u8::try_from(count.clamp(0, api::MAX_CHANNELS))
+        .ok()
+        .filter(|&c| c > 0)
 }

@@ -110,6 +110,12 @@ $warning-color: #d9a300;
 $success-color: #87e475;
 $mute-color: #c97d7d;
 $solo-color: #c9c88f;
+// Arming for recording. A colour of its own rather than one of the two above:
+// arming is neither a question about the mix (mute) nor one about listening
+// (solo, the analyzer), and it is the one switch here whose consequence is a
+// file on a disk. Red, because that is what a record button is, and away from
+// the mute's red so the two are not confusable on the same row.
+$record-color: #e0574f;
 
 // A bus leads the group of routes feeding it, so its strip is tinted to
 // separate it from them at a glance.
@@ -161,6 +167,18 @@ $monospace-font: "Fira Code", "Fira Mono", monospace;
 // ---------------------------------------------------------------------------
 
 $input-height: 32px;
+// **The narrowest a button that is pressed rather than read may be.**
+//
+// A `block` is sized by the row it sits in, and a row given no width shrinks to
+// its icons — which leaves a line of slivers to aim at. The status bar answers
+// this by giving its one run a width to share (`.status-transport`); anywhere
+// the runs are different lengths, or appear and disappear, it has to be said per
+// button, and this is that number.
+//
+// Arrived at from the status bar's own: eleven rem shared between five buttons.
+// Wider than tall, because these are pressed rather than read across — unlike a
+// strip's, where the whole point is that a narrow column holds a fader.
+$control-min-width: 2.25rem;
 $input-height-touch: 48px;
 $levels-size: 100px;
 // The peak marker ruled across a meter. Named because the line's thickness and

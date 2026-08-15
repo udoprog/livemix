@@ -55,7 +55,7 @@ use crate::components::{
     Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, Feeding, GraphLinks, Inspector,
     MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Release, Routing, Rta, Rules,
     Section, SessionConfig, Settings, SettingsTab, SidechainsWindow, Surface, SurfaceId,
-    SurfaceView,
+    SurfaceView, Tracks,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -90,6 +90,14 @@ pub(crate) enum WindowKind {
     /// variant order is what breaks ties in the dock and the stack, and a
     /// surface is a working surface like a mixer.
     Surface(SurfaceId),
+    /// Every recording track, as lanes of takes on one ruler.
+    ///
+    /// One of it, and unaimed. A lane is not a thing you look at one of: the
+    /// whole point of a shared transport is that two takes recorded together
+    /// line up, and they can only be seen to if they are drawn against the same
+    /// ruler. Beside the working surfaces because it is one — it is read across,
+    /// and it is mixed against.
+    Tracks,
     /// The realtime analyzer.
     Rta,
     /// The plugin chains of one host: the rail of slots, the gaps between them,
@@ -769,6 +777,10 @@ impl WindowKind {
             // value is a line of text that would rather wrap than be cut.
             WindowKind::Inspector => (560.0, 720.0),
             WindowKind::Rta => (672.0, 608.0),
+            // Wide, because a lane is a stretch of time read across, and only
+            // as tall as it needs to be: lanes stack, and the ruler above them
+            // is one row however many there are.
+            WindowKind::Tracks => (1024.0, 480.0),
             // The rail alone, which is a column of slots: narrow, and as tall as
             // the chain it is holding.
             WindowKind::Plugins(_) => (272.0, 608.0),
@@ -803,6 +815,7 @@ impl WindowKind {
             WindowKind::Mix(view) => AttrValue::from(format!("mix:{view}")),
             WindowKind::Surface(id) => AttrValue::from(format!("surface:{id}")),
             WindowKind::Rta => AttrValue::Static("rta"),
+            WindowKind::Tracks => AttrValue::Static("tracks"),
             WindowKind::Sidechains => AttrValue::Static("sidechains"),
             WindowKind::Settings => AttrValue::Static("settings"),
             WindowKind::Config => AttrValue::Static("config"),
@@ -931,6 +944,9 @@ impl WindowKind {
             | WindowKind::Surface(_)
             | WindowKind::Routing(_)
             | WindowKind::Rules(_)
+            // A ruler is only readable if the whole of it is on screen at once,
+            // which is the same reason the matrices are here.
+            | WindowKind::Tracks
             | WindowKind::Sidechains => DockSide::Center,
             _ => DockSide::Right,
         }
@@ -946,6 +962,9 @@ impl WindowKind {
             WindowKind::Mix(_) => "adjustments-vertical",
             WindowKind::Surface(_) => "squares-2x2",
             WindowKind::Rta => "chart-bar",
+            // A strip of film: lanes of takes laid out along a length of time,
+            // which is exactly what the window is.
+            WindowKind::Tracks => "film",
             WindowKind::Config => "adjustments-vertical",
             // The same chip the status bar's indicator wears, which is the
             // button that opens this.
@@ -994,6 +1013,7 @@ impl WindowKind {
             WindowKind::Mix(_) => l10n.text("window-mix"),
             WindowKind::Surface(_) => l10n.text("window-surface"),
             WindowKind::Rta => l10n.text("window-rta"),
+            WindowKind::Tracks => l10n.text("window-tracks"),
             WindowKind::Sidechains => l10n.text("window-sidechains"),
             WindowKind::Settings => l10n.text("window-settings"),
             WindowKind::Config => l10n.text("window-config"),
@@ -1489,6 +1509,9 @@ enum StoredWindowKind {
     /// why no version bump is owed: rows are per window, and no *existing* row
     /// is read wrongly by the variant existing.
     Surface,
+    /// Every recording track. Unaimed, so it stores nothing beyond being open
+    /// and where it sits. No version bump for the reason `Surface` gives.
+    Tracks,
     Rta,
     PortPlugins,
     BusPlugins,
@@ -1715,6 +1738,7 @@ impl StoredWindow {
             WindowKind::Mix(view) => (StoredWindowKind::Mix, Some(view.to_string())),
             WindowKind::Surface(id) => (StoredWindowKind::Surface, Some(id.to_string())),
             WindowKind::Rta => (StoredWindowKind::Rta, None),
+            WindowKind::Tracks => (StoredWindowKind::Tracks, None),
             WindowKind::Sidechains => (StoredWindowKind::Sidechains, None),
             WindowKind::Settings => (StoredWindowKind::Settings, None),
             WindowKind::Config => (StoredWindowKind::Config, None),
@@ -1823,6 +1847,7 @@ impl StoredWindow {
                 WindowKind::Surface(self.view.as_deref().and_then(|id| id.parse().ok())?)
             }
             StoredWindowKind::Rta => WindowKind::Rta,
+            StoredWindowKind::Tracks => WindowKind::Tracks,
             StoredWindowKind::Sidechains => WindowKind::Sidechains,
             StoredWindowKind::Settings => WindowKind::Settings,
             StoredWindowKind::Config => WindowKind::Config,
@@ -2772,6 +2797,8 @@ pub(crate) struct Props {
     /// Where livemix is asked to listen, as stored. Passed through like the
     /// three above: this component draws none of it, the settings window does.
     pub(crate) server: api::ServerConfig,
+    /// Where recordings are written, as stored. Passed through like the rest.
+    pub(crate) tracks: api::TracksConfig,
     /// The session being looked through. Moving to another one is the only
     /// thing that puts the surface back to what it ships as, which is why the
     /// window manager is told which it is rather than inferring it from a layout
@@ -4250,6 +4277,9 @@ impl WindowManager {
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
+            WindowKind::Tracks => html! {
+                <Tracks ready={ctx.props().ready} />
+            },
             // Every callback below is cloned rather than made: see
             // `plugin_selects` for what building one here costs.
             WindowKind::Rta => html! {
@@ -4267,6 +4297,7 @@ impl WindowManager {
                     graph={ctx.props().graph}
                     solo={ctx.props().solo}
                     server={ctx.props().server.clone()}
+                    tracks={ctx.props().tracks.clone()}
                     session={ctx.props().session}
                     ontab={self.on_settings_tab.clone()}
                     onresetlayout={self.on_reset_layout.clone()}
@@ -7016,6 +7047,7 @@ mod tests {
             WindowKind::Settings,
             WindowKind::Routing(RoutingFilter::default()),
             WindowKind::Graph(GraphFilter::side(Direction::Input)),
+            WindowKind::Tracks,
         ] {
             assert!(!id.default_ui().floating);
         }
@@ -7037,6 +7069,8 @@ mod tests {
             WindowKind::Routing(RoutingFilter::default()),
             WindowKind::Sidechains,
             WindowKind::Rules(RulesFilter::All),
+            // A ruler is only readable if the whole of it is on screen at once.
+            WindowKind::Tracks,
         ] {
             assert_eq!(id.default_ui().dock, DockSide::Center);
         }

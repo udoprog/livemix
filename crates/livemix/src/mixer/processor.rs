@@ -1,20 +1,24 @@
 //! The realtime processing state and the four phases of a cycle.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use api::{BusId as ApiBusId, ChainHost, Direction, Insertion, SampleTarget};
+use api::{BusId as ApiBusId, ChainHost, Direction, Insertion, SampleTarget, TrackTarget};
 
 use crate::audio_math::{self as math, FlushDenormals};
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
 use crate::plugins::{Blocks, Bypass, Ctx};
-use crate::shared::Health;
+// `Transport` is the seam audio reaches the mixer through; the tape is the
+// playhead every recording track shares. Two different things, one word, so the
+// one that is not this module's own subject is aliased.
+use crate::shared::{Health, Running, Transport as SharedTransport};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
-    Acquire, Acquired, Analysis, BusData, BusId, ChannelIndex, Delivery, Format, InputPort,
-    OutputPort, PortChannel, PortIndex, Sidechains, SoloBus, Taps, Transport,
+    Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Format,
+    InputPort, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus, Taps, Transport,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -75,6 +79,24 @@ pub(crate) struct Processor {
     pub(crate) sidechains: Sidechains,
     /// Every plugin output anything asks for, and where each one is delivered.
     pub(crate) taps: Taps,
+    /// Every recording track that could capture, and where each of them taps.
+    pub(crate) captures: Captures,
+    /// Every recording track that could play, and where each of them injects.
+    pub(crate) playbacks: Playbacks,
+    /// The shared playhead, adopted on the control plane exactly as a fader's
+    /// cell is. `None` on a mixer with no shared state behind it, which is what
+    /// a test rig and a benchmark are: they have no tape.
+    pub(crate) tape: Option<Arc<SharedTransport>>,
+    /// The playhead, as of this cycle. Settled in [`Processor::advance_dynamics`]
+    /// before any audio is touched, for the reason solo is: a strip walked early
+    /// and one walked late must not disagree about whether the tape is rolling.
+    pub(crate) transport: Running,
+    /// Where the playhead is, in frames. Advanced by this thread and by nothing
+    /// else, which is why it is the authority on it.
+    pub(crate) position: u64,
+    /// Which seek `position` is on. Adopted from the shared cell, which is how a
+    /// playhead dragged on the control plane reaches here.
+    pub(crate) generation: u32,
     /// Reverse index from a transport input port to the (slot, channel) it
     /// backs.
     pub(crate) input_channels: ChannelIndex,
@@ -121,10 +143,93 @@ pub(crate) struct Processor {
     pub(crate) health: Health,
 }
 
+/// Take a copy of a port's channels at one point, for every track recording it.
+///
+/// Capture reads what arrived at a point, and [`play_channels`] sums in after
+/// it, so a track can never record itself; see [`Captures`].
+///
+/// Functions rather than closures because the two of these are interleaved with
+/// the writes that move the signal between points: a closure would pin one
+/// inferred lifetime across all four calls, and a `fn` is generic over them.
+fn capture_channels(
+    captures: &mut Captures,
+    track: TrackTarget,
+    channels: &[PortChannel],
+    duration: usize,
+    at: Insertion,
+) {
+    capture_faded(captures, track, channels, duration, at, 1.0, 1.0);
+}
+
+/// The same, with a gain still to be folded in as it is copied.
+///
+/// That gain is only ever the input fader, at the one point in the whole mixer
+/// that is never written anywhere. It is applied as a *ramp* rather than as the
+/// block's end value, because a recording is not a peak: `Analysis::tap` hands
+/// out `gain.abs()`, which is exact for an envelope and would record a polarity
+/// flip as though it were not one, and a fader move quantized to the block
+/// boundary is an audible step in something that is going to be listened to.
+fn capture_faded(
+    captures: &mut Captures,
+    track: TrackTarget,
+    channels: &[PortChannel],
+    duration: usize,
+    at: Insertion,
+    start: f32,
+    end: f32,
+) {
+    if !captures.taps(track, at) {
+        return;
+    }
+
+    let count = channels.len();
+
+    let blocks: [&[f32]; api::MAX_CHANNELS] = std::array::from_fn(|c| {
+        channels
+            .get(c)
+            .map(|c| c.buffer.as_slice())
+            .unwrap_or_default()
+    });
+
+    captures.feed(track, at, &blocks[..count], duration, start, end);
+}
+
+/// The same, out of a materialized signal.
+fn capture_scratch(
+    captures: &mut Captures,
+    track: TrackTarget,
+    scratch: &super::Scratch,
+    duration: usize,
+    at: Insertion,
+) {
+    if !captures.taps(track, at) {
+        return;
+    }
+
+    let blocks: [&[f32]; api::MAX_CHANNELS] =
+        std::array::from_fn(|c| scratch.get(c).unwrap_or_default());
+
+    captures.feed(track, at, &blocks[..scratch.len], duration, 1.0, 1.0);
+}
+
+/// Sum every track playing into a port at one point.
+fn play_channels(
+    playbacks: &Playbacks,
+    track: TrackTarget,
+    channels: &mut [PortChannel],
+    at: Insertion,
+    scale: f32,
+) {
+    for playback in playbacks.at(track, at) {
+        playback.inject_channels(channels, scale);
+    }
+}
+
 /// Walk one output port's strip: its chains, its fader, its taps and its mute.
 ///
 /// Lifted out of [`Processor::write_outputs`] because it is run twice over
 /// disjoint halves of the same list, monitors last; see that method.
+#[allow(clippy::too_many_arguments)]
 fn finish_output(
     d: &mut OutputPort,
     ctx: &Ctx,
@@ -133,6 +238,9 @@ fn finish_output(
     bypass: &mut Bypass,
     spectrum: &SpectrumConfig,
     solo: &mut SoloBus,
+    captures: &mut Captures,
+    playbacks: &Playbacks,
+    duration: usize,
 ) {
     let OutputPort {
         id,
@@ -150,7 +258,21 @@ fn finish_output(
     }
 
     let host = ChainHost::Port { id: *id };
+    let track = TrackTarget::Port { id: *id };
     let count = channels.len();
+
+    // What a track injected into a monitor is worth while the cue is in force.
+    //
+    // `SoloBus::deliver` has already dimmed this port's accumulator and summed
+    // the cue over it by the time this runs, so an injection at `PreFader` is
+    // already dimmed with the rest of the monitor's mix and needs nothing. The
+    // three later points are past that, and carry the dim themselves: everything
+    // on a monitor that is not the cue is dimmed under it, said once.
+    let dim = if *monitor && solo.cues() {
+        solo.in_place_dim()
+    } else {
+        1.0
+    };
 
     // An output port's only consumer of the signal ahead of its pre-fader chain
     // is its own tap, so unlike an input port it never has to keep a copy: the
@@ -186,6 +308,8 @@ fn finish_output(
 
     tap(analysis, channels, Insertion::PreFader);
     cue(solo, channels, Insertion::PreFader);
+    capture_channels(captures, track, channels, duration, Insertion::PreFader);
+    play_channels(playbacks, track, channels, Insertion::PreFader, 1.0);
 
     // The pre-fader chain runs over the finished mix.
     if inserts.pre.is_active() {
@@ -197,6 +321,14 @@ fn finish_output(
 
     tap(analysis, channels, Insertion::PreFaderEffects);
     cue(solo, channels, Insertion::PreFaderEffects);
+    capture_channels(
+        captures,
+        track,
+        channels,
+        duration,
+        Insertion::PreFaderEffects,
+    );
+    play_channels(playbacks, track, channels, Insertion::PreFaderEffects, dim);
 
     let (fader_start, fader_end) = dynamics.ramp();
 
@@ -217,6 +349,8 @@ fn finish_output(
 
     tap(analysis, channels, Insertion::PostFader);
     cue(solo, channels, Insertion::PostFader);
+    capture_channels(captures, track, channels, duration, Insertion::PostFader);
+    play_channels(playbacks, track, channels, Insertion::PostFader, dim);
 
     // The post-fader chain is the last thing to touch the signal, so a limiter
     // placed here governs what actually leaves.
@@ -229,6 +363,14 @@ fn finish_output(
 
     tap(analysis, channels, Insertion::PostFaderEffects);
     cue(solo, channels, Insertion::PostFaderEffects);
+    capture_channels(
+        captures,
+        track,
+        channels,
+        duration,
+        Insertion::PostFaderEffects,
+    );
+    play_channels(playbacks, track, channels, Insertion::PostFaderEffects, dim);
 
     // Mute has to be exactly silent, and a chain that was handed silence is not
     // obliged to hand silence back: an equalizer rings on past its input for as
@@ -280,6 +422,12 @@ impl Processor {
             solo: SoloBus::default(),
             sidechains: Sidechains::default(),
             taps: Taps::default(),
+            captures: Captures::default(),
+            playbacks: Playbacks::default(),
+            tape: None,
+            transport: Running::default(),
+            position: 0,
+            generation: 0,
             input_channels: ChannelIndex::default(),
             output_channels: ChannelIndex::default(),
             to_bus: HashMap::new(),
@@ -384,6 +532,36 @@ impl Processor {
         let meter_decay = self.meter_decay;
         let smoothing_alpha = self.smoothing_alpha;
         let duration = self.duration;
+
+        // Pass zero: the tape.
+        //
+        // Ahead of every fader because it decides two things the rest of the
+        // cycle reads: whether anything is capturing, and which block each
+        // playing track contributes. Both have to be one answer for the whole
+        // cycle — a strip walked early and one walked late disagreeing about
+        // whether the tape was rolling would put half a block in a take — which
+        // is exactly why solo is settled here too.
+        if let Some(tape) = &self.tape {
+            let (running, seek) = tape.poll(&mut self.generation);
+            self.transport = running;
+
+            // A seek is answered once. Adopting it here rather than at the end
+            // of the cycle is what makes the block this cycle plays the one at
+            // the new position rather than one more from the old.
+            if let Some(position) = seek {
+                self.position = position;
+            }
+        }
+
+        self.captures.poll(self.transport.captures());
+
+        self.playbacks.poll(
+            self.transport.playing,
+            self.generation,
+            duration,
+            cycle_nanos,
+            smoothing_alpha,
+        );
 
         // Destructured because the pass below reads the input ports while
         // walking the buses: whether an in-place solo leaves a send standing
@@ -562,6 +740,8 @@ impl Processor {
             solo,
             sidechains,
             taps,
+            captures,
+            playbacks,
             ..
         } = self;
 
@@ -676,6 +856,7 @@ impl Processor {
         // walked in; see [`Sidechains`].
         for d in inputs.iter_mut() {
             let InputPort {
+                id: port_id,
                 channels,
                 active,
                 trim,
@@ -688,7 +869,26 @@ impl Processor {
 
             *dry_ready = false;
             *post_ready = false;
-            *active = channels.iter().any(|c| c.active);
+
+            // **A take playing into this port is a reason to walk it**, even
+            // though the graph delivered nothing to it.
+            //
+            // A port is otherwise active because something arrived, and a
+            // livemix input with no links is one nothing ever arrives at — so a
+            // lane pointed at such a port was skipped whole, and its take was
+            // silent however loud it was and wherever downstream it was routed.
+            // It is not a signal that is missing, it is a strip nobody ran; see
+            // `Playbacks::plays_into`. The channels below are then cleared to
+            // silence, which is exactly what a port with nothing coming in
+            // carries, and the injection sums into that.
+            let delivered = channels.iter().any(|c| c.active);
+
+            // A port the graph never visited at all, which something is playing
+            // into. Asked only when nothing was delivered, so a *partially*
+            // delivered stereo port keeps answering exactly as it did.
+            let played = !delivered && playbacks.plays_into(TrackTarget::Port { id: *port_id });
+
+            *active = delivered || played;
 
             if !*active {
                 continue;
@@ -699,6 +899,15 @@ impl Processor {
             // active channel were skipped without touching their buffers.
             for c in channels.iter_mut().filter(|c| !c.active) {
                 c.begin(duration);
+
+                // **And a port nobody delivered to is silent on every channel
+                // rather than missing one**, so its channels are as usable as a
+                // delivered port's — which they have to say for themselves,
+                // since an injection only reaches a channel that is active
+                // (`Playback::inject_channels`) and routing only reads one.
+                // Marking the port and not its channels left the strip being
+                // walked and the take still going nowhere.
+                c.active = played;
             }
 
             // Trim, polarity and balance all sit at the head of the channel
@@ -744,6 +953,7 @@ impl Processor {
                 dry_ready,
                 post,
                 post_ready,
+                post_at,
                 ..
             } = d;
 
@@ -752,7 +962,26 @@ impl Processor {
             }
 
             let host = ChainHost::Port { id: *id };
+            let track = TrackTarget::Port { id: *id };
             let count = channels.len();
+
+            // Capture reads what arrived at a point and playback sums in after
+            // it, so a track can never record itself; see [`Captures`].
+            //
+            // An input port is the one host where these cannot ride the tap loop
+            // below. Its four points are visited *inline* here, and the loop
+            // runs afterwards over whatever they left — which is right for a
+            // meter, because a meter shows what the strip is carrying, playback
+            // included. A capture has to read what *reached* the point.
+            //
+            // Concretely: an injection at `PreFader` lands in the block before
+            // the `dry` copy is taken, so a capture reading `dry` afterwards
+            // would be reading its own playback back.
+
+            // Ahead of the pre-fader chain: the signal exactly as the strip
+            // received it.
+            capture_channels(captures, track, channels, duration, Insertion::PreFader);
+            play_channels(playbacks, track, channels, Insertion::PreFader, 1.0);
 
             // The pre-fader chain sits where trim and balance leave off, so a
             // tap that sits after it, and every route that injects after it,
@@ -779,16 +1008,55 @@ impl Processor {
                     .process(host, &mut blocks, sidechains, taps, &ctx, bypass, spectrum);
             }
 
+            // After the pre-fader chain, and still ahead of the fader.
+            capture_channels(
+                captures,
+                track,
+                channels,
+                duration,
+                Insertion::PreFaderEffects,
+            );
+            play_channels(playbacks, track, channels, Insertion::PreFaderEffects, 1.0);
+
+            let (fader_start, fader_end) = dynamics.ramp();
+
+            // Between the fader and the post-fader chain is the one point in the
+            // whole mixer that is never written anywhere: the fader is folded
+            // into each route's own gain when the mix runs, so there is no faded
+            // block to read. A capture there therefore applies the fader as it
+            // copies, and as a *ramp* rather than as the block's end value —
+            // `Analysis::tap` hands out `gain.abs()`, which is exact for a peak
+            // and would record a polarity flip as though it were not one, and a
+            // fader move quantized to the block boundary is an audible step in
+            // something that is going to be listened to.
+            capture_faded(
+                captures,
+                track,
+                channels,
+                duration,
+                Insertion::PostFader,
+                fader_start,
+                fader_end,
+            );
+
             // The input fader is otherwise never written into a block. It is
             // folded into each route's gain when the mix runs, so a post-fader
             // insert has nothing to process until the faded signal is
-            // materialized. That only happens when there is a chain to run over
-            // it; without one, nothing here costs anything and every route reads
+            // materialized. That only happens when there is something to do with
+            // it; without that, nothing here costs anything and every route reads
             // the block exactly as it always did.
-            if inserts.post.is_active() {
-                post.begin_overwrite(count, duration);
+            //
+            // A track *playing into* either post-fader point is the second such
+            // thing. It has to be materialized for the same reason a chain does:
+            // what is injected past the fader must not then be scaled by it, and
+            // the only way to say that is to write the faded signal down and let
+            // `post_ready` tell every route to read it instead.
+            let wants_post = inserts.post.is_active()
+                || playbacks.injects(track, Insertion::PostFader)
+                || playbacks.injects(track, Insertion::PostFaderEffects);
 
-                let (fader_start, fader_end) = dynamics.ramp();
+            if wants_post {
+                post.begin_overwrite(count, duration);
 
                 for (channel, c) in channels.iter().enumerate() {
                     let Some(out) = post.channels.get_mut(channel) else {
@@ -798,16 +1066,59 @@ impl Processor {
                     math::copy_ramp(out, &c.buffer, fader_start, fader_end);
                 }
 
-                inserts.post.process(
-                    host,
-                    &mut post.blocks(),
-                    sidechains,
-                    taps,
-                    &ctx,
-                    bypass,
-                    spectrum,
-                );
+                // Said before the injection rather than after the chain, so that
+                // everything downstream reads the block that is about to be
+                // played into rather than the one behind it.
                 *post_ready = true;
+
+                // What `post` will hold once this block is finished. A chain, or
+                // a take played in after one, puts the later point in it; with
+                // neither, the two post-fader points are the same signal and a
+                // route tapping between the fader and an absent chain has to
+                // read it, or a take played in at `PostFader` is inaudible to
+                // everything downstream.
+                *post_at = if inserts.post.is_active()
+                    || playbacks.injects(track, Insertion::PostFaderEffects)
+                {
+                    Insertion::PostFaderEffects
+                } else {
+                    Insertion::PostFader
+                };
+
+                for playback in playbacks.at(track, Insertion::PostFader) {
+                    playback.inject_scratch(post, 1.0);
+                }
+
+                if inserts.post.is_active() {
+                    inserts.post.process(
+                        host,
+                        &mut post.blocks(),
+                        sidechains,
+                        taps,
+                        &ctx,
+                        bypass,
+                        spectrum,
+                    );
+                }
+
+                capture_scratch(captures, track, post, duration, Insertion::PostFaderEffects);
+
+                for playback in playbacks.at(track, Insertion::PostFaderEffects) {
+                    playback.inject_scratch(post, 1.0);
+                }
+            } else {
+                // With nothing materialized, the two post-fader points are the
+                // same signal, so a tap at either reads the block with the fader
+                // still to be folded in — exactly what `source_block` answers.
+                capture_faded(
+                    captures,
+                    track,
+                    channels,
+                    duration,
+                    Insertion::PostFaderEffects,
+                    fader_start,
+                    fader_end,
+                );
             }
 
             // The port's own tap resolves exactly as a route's does (see
@@ -822,7 +1133,7 @@ impl Processor {
             // taps where the *plugin* sits. That is what keeps a pre-fader
             // effect's spectrum alive on a muted strip, and what stops it being
             // drawn over a signal taken after itself.
-            let (_, fader) = dynamics.ramp();
+            let fader = fader_end;
 
             for index in 0..Insertion::TAPS {
                 let at = Insertion::from_tap_index(index);
@@ -1119,12 +1430,15 @@ impl Processor {
             solo,
             sidechains,
             taps,
+            captures,
+            playbacks,
             ..
         } = self;
 
         for bus in buses.iter_mut() {
             bus.mix(
-                inputs, outputs, duration, spectrum, bypass, solo, sidechains, taps,
+                inputs, outputs, duration, spectrum, bypass, solo, sidechains, taps, captures,
+                playbacks,
             );
         }
     }
@@ -1158,6 +1472,8 @@ impl Processor {
             solo,
             sidechains,
             taps,
+            captures,
+            playbacks,
             ..
         } = self;
 
@@ -1167,7 +1483,9 @@ impl Processor {
         };
 
         for d in outputs.iter_mut().filter(|d| !d.monitor) {
-            finish_output(d, &ctx, sidechains, taps, bypass, spectrum, solo);
+            finish_output(
+                d, &ctx, sidechains, taps, bypass, spectrum, solo, captures, playbacks, duration,
+            );
         }
 
         for d in outputs.iter_mut().filter(|d| d.monitor) {
@@ -1180,7 +1498,9 @@ impl Processor {
                 solo.deliver(&mut d.channels);
             }
 
-            finish_output(d, &ctx, sidechains, taps, bypass, spectrum, solo);
+            finish_output(
+                d, &ctx, sidechains, taps, bypass, spectrum, solo, captures, playbacks, duration,
+            );
         }
 
         for Output {
@@ -1419,6 +1739,41 @@ impl Processor {
         // analysis enabled.
         time_it!(compute_spectra, self.compute_spectra(&spectrum_config));
 
+        // What the disk cost this cycle, folded in beside the faults the graph
+        // causes. Counted where they happen — a ring that would not take a block
+        // and one that had none to give are both noticed in the callback — and
+        // read here so there is one place the window is assembled.
+        //
+        // They are xruns in the same sense the others are, and deliberately not
+        // logged instead: a fault that is only a log line is one nothing on
+        // screen ever shows, and the tray, the status badge and the DSP window
+        // are all read for exactly this question.
+        self.window.track_overruns = self
+            .window
+            .track_overruns
+            .saturating_add(self.captures.dropped());
+
+        self.window.track_underruns = self
+            .window
+            .track_underruns
+            .saturating_add(self.playbacks.starved());
+
+        // The playhead moves by exactly what this cycle processed, and it moves
+        // *after* the cycle rather than before it: what was captured and what
+        // was played this block belong at the position the block started at, so
+        // a take begun on the press of record starts at the frame the press
+        // named rather than one block past it.
+        //
+        // Published unconditionally, so a seek while stopped is reported at once
+        // rather than waiting for the tape to roll.
+        if let Some(tape) = &self.tape {
+            if self.transport.playing {
+                self.position = self.position.saturating_add(duration as u64);
+            }
+
+            tape.publish(self.position);
+        }
+
         // Roughly once per second, fold the window's health into the monotonic
         // cumulative counters published to shared state (via the timings
         // channel) independently of whether debug logging is enabled. These
@@ -1442,6 +1797,8 @@ impl Processor {
                     output_size_mismatch = self.window.output_size_mismatch,
                     output_stalled = self.window.output_stalled,
                     output_inactive = self.window.output_inactive,
+                    track_overruns = self.window.track_overruns,
+                    track_underruns = self.window.track_underruns,
                     "dsp health (last ~1s)"
                 );
             }

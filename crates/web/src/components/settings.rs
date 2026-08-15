@@ -60,6 +60,12 @@ pub(crate) enum SettingsTab {
     /// Where livemix listens, which is the one setting that only takes effect
     /// when it is started again.
     Server,
+    /// Where recordings are written.
+    ///
+    /// The one thing about tracks that is a setting rather than a mix, which is
+    /// why it is here and not in the tracks window: what a lane holds is looked
+    /// at there, and where the files land is the machine's business.
+    Tracks,
     /// How the surface itself is arranged. Nothing to set, only the one thing
     /// to undo: an arrangement is made by moving windows, not by filling in a
     /// form, so the page for it is where you go to give that up.
@@ -75,10 +81,13 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Meters,
         Self::Solo,
         Self::Graph,
+        // Beside the graph: both are about what livemix does with the machine
+        // it is running on rather than with the mix.
+        Self::Tracks,
         // Beside startup rather than beside the clock: both are about how this
         // server is reached and run rather than about what it does to audio,
         // and both are settings livemix does not own alone.
@@ -97,6 +106,7 @@ impl SettingsTab {
             Self::Graph => "clock-title",
             Self::Startup => "startup-title",
             Self::Server => "server-title",
+            Self::Tracks => "tracks-title",
             Self::Layout => "layout-title",
             Self::Raw => "raw-title",
         }
@@ -114,6 +124,7 @@ impl SettingsTab {
             Self::Graph => "graph",
             Self::Startup => "startup",
             Self::Server => "server",
+            Self::Tracks => "tracks",
             Self::Layout => "layout",
             Self::Raw => "raw",
         }
@@ -128,6 +139,9 @@ impl SettingsTab {
             Self::Graph => "clock",
             Self::Startup => "power",
             Self::Server => "globe-alt",
+            // The same picture the tracks window wears, so a tab is
+            // recognizable from whatever led here.
+            Self::Tracks => "film",
             Self::Layout => "squares-2x2",
             // The same list the inspector draws, which is the other place
             // livemix shows what something is actually set to.
@@ -236,6 +250,11 @@ pub(crate) enum Msg {
     /// Give the stored address up, so that whatever the server was launched
     /// with stands again.
     ClearBind,
+    /// Write recordings here. An empty string gives the choice up, leaving the
+    /// data directory livemix picks for itself.
+    SetTracksDirectory(String),
+    SetZoomFocus(api::ZoomFocus),
+    SetReturnOnStop(bool),
     /// Ask the server to restart onto what is stored, and follow it there.
     ApplyRestart,
     /// Put the surface back the way it ships. Nothing happens here: the layout
@@ -295,6 +314,10 @@ pub(crate) struct Props {
     /// through `Global::server`, and the difference between the two is the
     /// whole of what the page has to say.
     pub(crate) server: api::ServerConfig,
+    /// Where recordings are written, as stored. What is *used* when nothing is
+    /// stored comes from the server, through `Global::transport`, for the reason
+    /// the bound address does: only the server can ask the platform.
+    pub(crate) tracks: api::TracksConfig,
     /// The session this browser is looking through, which the raw page names so
     /// that a session setting cannot be mistaken for everybody's.
     pub(crate) session: api::SessionId,
@@ -597,6 +620,38 @@ impl Component for Settings {
                 self.store_bind(ctx, |bind| bind.port = port.unwrap_or(api::Bind::RANDOM));
                 false
             }
+            Msg::SetTracksDirectory(directory) => {
+                let directory = directory.trim();
+
+                // Empty is not a path, it is the choice being given up: what
+                // livemix picks for itself stands again, which is what the
+                // placeholder in the field already says.
+                let next = api::TracksConfig {
+                    directory: (!directory.is_empty()).then(|| std::path::PathBuf::from(directory)),
+                    ..ctx.props().tracks.clone()
+                };
+
+                self.store_tracks(ctx, next);
+                true
+            }
+            Msg::SetZoomFocus(zoom_focus) => {
+                let next = api::TracksConfig {
+                    zoom_focus,
+                    ..ctx.props().tracks.clone()
+                };
+
+                self.store_tracks(ctx, next);
+                true
+            }
+            Msg::SetReturnOnStop(return_on_stop) => {
+                let next = api::TracksConfig {
+                    return_on_stop,
+                    ..ctx.props().tracks.clone()
+                };
+
+                self.store_tracks(ctx, next);
+                true
+            }
             Msg::ClearBind => {
                 self.custom_host = false;
                 self.store_server(ctx, api::ServerConfig { bind: None });
@@ -744,6 +799,7 @@ impl Component for Settings {
             SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
             SettingsTab::Server => self.server_page(ctx),
+            SettingsTab::Tracks => self.tracks_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
             SettingsTab::Raw => self.raw_page(ctx),
         };
@@ -1500,6 +1556,115 @@ impl Settings {
     ///
     /// The settings window is itself part of that arrangement, so a reset takes
     /// this page off the screen with everything else. That is the confirmation.
+    /// Where recordings are written.
+    ///
+    /// One setting and one reading, and the difference between them is the whole
+    /// of what the page has to say: what has been *chosen*, which may be
+    /// nothing, and what livemix is actually writing into, which it resolved
+    /// against this machine. A page that showed only the first would leave the
+    /// default a mystery; one that showed only the second would make a choice
+    /// look like a fact.
+    fn tracks_page(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let stored = ctx.props().tracks.directory.clone();
+
+        let value = stored
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+
+        // On change rather than on input, like the address field above and for
+        // the same reason: a path is committed once it has been typed, and
+        // storing every keystroke would write a row every other browser is
+        // watching for each letter of it.
+        let onchange = link.callback(|e: Event| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            Msg::SetTracksDirectory(input.value())
+        });
+
+        let in_use = self.global.transport().borrow().directory.clone();
+
+        html! {
+            <div class="form">
+                <span class="form-hint">{self.l10n.text("tracks-directory-hint")}</span>
+
+                {self.setting(
+                    "tracks-directory",
+                    "tracks-directory-detail",
+                    html! {
+                        <input
+                            type="text"
+                            // `.input-text`, which is what every other field on
+                            // this page is. It said `.form-control`, which is a
+                            // class no stylesheet here defines — so the field
+                            // was drawn as whatever a bare `<input>` is, beside
+                            // half a dozen that were not.
+                            class="input-text"
+                            data-test="tracks-directory"
+                            placeholder={self.l10n.text("tracks-directory-default")}
+                            {value}
+                            {onchange}
+                        />
+                    },
+                    Some(link.callback(|()| Msg::SetTracksDirectory(String::new()))),
+                )}
+
+                // What is actually being written into, which is the answer when
+                // nothing has been chosen and the confirmation when something
+                // has. Empty on a machine with no data directory at all, where
+                // recording is simply unavailable.
+                {self.field("tracks-directory-in-use", "tracks-directory-in-use-hint", html! {
+                    <span class="form-reading" data-test="tracks-directory-in-use">
+                        {if in_use.is_empty() {
+                            self.l10n.text("tracks-directory-none").to_string()
+                        } else {
+                            in_use
+                        }}
+                    </span>
+                })}
+
+                <div class="form-rule" />
+
+                // A zoom has to hold something still, and which of the two is
+                // right depends on what the hand is doing rather than on
+                // anything livemix can work out; see `api::ZoomFocus`.
+                {self.setting("tracks-zoom-focus", "tracks-zoom-focus-hint", html! {
+                    <div class="segmented-column" data-test="tracks-zoom-focus">
+                        {for api::ZoomFocus::ALL.into_iter().map(|focus| self.choice(
+                            self.l10n.text(match focus {
+                                api::ZoomFocus::Playhead => "tracks-zoom-focus-playhead",
+                                api::ZoomFocus::Pointer => "tracks-zoom-focus-pointer",
+                            }),
+                            focus == ctx.props().tracks.zoom_focus,
+                            link.callback(move |()| Msg::SetZoomFocus(focus)),
+                        ))}
+                    </div>
+                }, Some(link.callback(|()| {
+                    Msg::SetZoomFocus(api::TracksConfig::default().zoom_focus)
+                })))}
+
+                // Rehearsing a passage against editing one; see
+                // `api::TracksConfig::return_on_stop`.
+                {self.setting("tracks-return", "tracks-return-hint", html! {
+                    <div class="segmented-column" data-test="tracks-return">
+                        {self.choice(
+                            self.l10n.text("tracks-return-off"),
+                            !ctx.props().tracks.return_on_stop,
+                            link.callback(|()| Msg::SetReturnOnStop(false)),
+                        )}
+                        {self.choice(
+                            self.l10n.text("tracks-return-on"),
+                            ctx.props().tracks.return_on_stop,
+                            link.callback(|()| Msg::SetReturnOnStop(true)),
+                        )}
+                    </div>
+                }, Some(link.callback(|()| {
+                    Msg::SetReturnOnStop(api::TracksConfig::default().return_on_stop)
+                })))}
+            </div>
+        }
+    }
+
     fn layout_page(&self, ctx: &Context<Self>) -> Html {
         html! {
             <div class="form">
@@ -2113,6 +2278,23 @@ impl Settings {
 
         edit(&mut bind);
         self.store_server(ctx, api::ServerConfig { bind: Some(bind) });
+    }
+
+    /// Store the tracks settings, built from what is in the props.
+    ///
+    /// Read out of the props rather than kept here, for the reason
+    /// [`Settings::store_bind`] gives: the two things in this envelope are set
+    /// by two controls, and one edited against a stale copy of the other would
+    /// put that other back.
+    fn store_tracks(&mut self, ctx: &Context<Self>, next: api::TracksConfig) {
+        if next == ctx.props().tracks {
+            return;
+        }
+
+        if let Ok(payload) = next.encode() {
+            self.global
+                .set_config(api::TracksConfig::KEY, payload, api::TracksConfig::SCOPE);
+        }
     }
 
     /// Store where livemix should listen. Storing is emphatically not applying:

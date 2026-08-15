@@ -1,0 +1,170 @@
+//! Recording tracks: capturing what the mixer is doing, and playing it back.
+//!
+//! A track is bound to a strip and to a point on it, and that one pair answers
+//! both directions: it captures what arrives at that point, and it plays back by
+//! being summed in at the same point. A take is therefore heard through exactly
+//! what it was recorded through and nothing more, which is what makes an
+//! overdub line up with the take under it.
+//!
+//! ## The three parts, and where each of them runs
+//!
+//! | | Runs on | Does |
+//! | --- | --- | --- |
+//! | `mixer::capture` / `mixer::playback` | the audio thread | copies a block into a ring, sums a block out of one |
+//! | [`ring`] | both | carries the samples between them |
+//! | [`Store`] | a blocking task | turns rings into files and back |
+//!
+//! A take's **waveform** is accumulated by the same pass that writes its audio.
+//! While the take is being written it is published into shared state as a run of
+//! appends, so a lane can watch it grow for the cost of a tail per tick; the
+//! file beside the recording is written once, when the take stops.
+//!
+//! The audio thread never opens a file, never allocates and never waits. The
+//! disk side never touches a fader. Between them is a ring holding a couple of
+//! seconds, which is the whole budget the disk side has to be scheduled within.
+//!
+//! ## How the two ends find each other
+//!
+//! A ring cannot be cloned — that is the point of it — so the two halves have to
+//! be handed out once each, and the two sides do not run at the same time or in
+//! the same place. [`Exchange`] is that handover: the control plane makes a
+//! ring when a track needs one and leaves both ends in it, and each side claims
+//! its own the next time it looks. A side that has not claimed its end yet
+//! simply does nothing, which for capture is a take that starts a cycle late and
+//! for playback is a cycle of silence.
+
+mod ring;
+pub(crate) use self::ring::{Consumer, Producer, RING_SECONDS, Ring};
+
+pub(crate) mod file;
+
+pub(crate) mod store;
+pub(crate) use self::store::Store;
+
+pub(crate) mod export;
+
+use std::collections::HashMap;
+
+use api::TrackId;
+use parking_lot::Mutex;
+
+/// Where takes are written when nothing has been chosen.
+///
+/// Resolved here rather than in `api` because it depends on the platform and on
+/// the environment the process was started in, neither of which the browser
+/// compiling that crate can know. `None` is a machine with no data directory at
+/// all, where recording is simply not available — reported as such rather than
+/// guessed at, since a guess would be a mixer writing somewhere nobody named.
+pub(crate) fn default_directory() -> Option<std::path::PathBuf> {
+    let dirs = directories_next::ProjectDirs::from("se", "tedro", "livemix")?;
+    Some(dirs.data_dir().join(api::TracksConfig::DEFAULT_DIRECTORY))
+}
+
+/// What a track's ring was made for.
+///
+/// A ring is sized against a rate and a width, so it has to be thrown away and
+/// remade when either moves — which is what happens when a track is pointed at a
+/// different strip, or the graph renegotiates. Kept beside the ring so that
+/// deciding whether to remake one is a comparison rather than a rebuild.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Format {
+    pub(crate) rate: u32,
+    pub(crate) channels: u8,
+}
+
+/// Both ends of one track's rings, waiting to be claimed.
+///
+/// Each end is claimed once, by whichever side wants it, and a side that has
+/// already claimed finds `None` and carries on with what it has. That is what
+/// lets the audio thread and a blocking task be handed halves of the same ring
+/// without either of them waiting for the other to exist.
+#[derive(Default)]
+struct Ends {
+    /// What these rings were built for. A claim against a different format is
+    /// refused, so a stale end can never be picked up after a rebuild.
+    format: Option<Format>,
+    /// Audio thread writes, disk side reads.
+    capture_tx: Option<Producer>,
+    capture_rx: Option<Consumer>,
+    /// Disk side writes, audio thread reads.
+    playback_tx: Option<Producer>,
+    playback_rx: Option<Consumer>,
+}
+
+/// The handover between the audio thread and the disk.
+///
+/// Locked, and deliberately: it is only ever touched when a track is created,
+/// removed or repointed, which is a press rather than a cycle. The audio thread
+/// reaches it from `update_from_client`, which is its control plane, and never
+/// from `process`.
+#[derive(Default)]
+pub(crate) struct Exchange {
+    tracks: Mutex<HashMap<TrackId, Ends>>,
+}
+
+impl Exchange {
+    /// Make a pair of rings for one track, discarding whatever was there.
+    ///
+    /// Called when a track appears, or when what it taps changes shape. Anything
+    /// still in the old rings goes: it was captured at a width or a rate that is
+    /// no longer what the track is, so it is not audio this track can carry.
+    pub(crate) fn provision(&self, track_id: TrackId, format: Format) {
+        let channels = usize::from(format.channels.max(1));
+
+        let (capture_tx, capture_rx) = Ring::with_seconds(format.rate, channels, RING_SECONDS);
+        let (playback_tx, playback_rx) = Ring::with_seconds(format.rate, channels, RING_SECONDS);
+
+        self.tracks.lock().insert(
+            track_id,
+            Ends {
+                format: Some(format),
+                capture_tx: Some(capture_tx),
+                capture_rx: Some(capture_rx),
+                playback_tx: Some(playback_tx),
+                playback_rx: Some(playback_rx),
+            },
+        );
+    }
+
+    /// What a track's rings were built for, if it has any.
+    pub(crate) fn format(&self, track_id: TrackId) -> Option<Format> {
+        self.tracks.lock().get(&track_id)?.format
+    }
+
+    /// Claim the audio thread's two ends: where it writes captures, and where it
+    /// reads playback.
+    ///
+    /// `None` for either half means it has already been claimed, which is the
+    /// ordinary case on every reconcile after the first.
+    pub(crate) fn claim_audio(&self, track_id: TrackId) -> (Option<Producer>, Option<Consumer>) {
+        let mut tracks = self.tracks.lock();
+
+        let Some(ends) = tracks.get_mut(&track_id) else {
+            return (None, None);
+        };
+
+        (ends.capture_tx.take(), ends.playback_rx.take())
+    }
+
+    /// Claim the disk side's two ends: where it reads captures, and where it
+    /// writes playback.
+    pub(crate) fn claim_disk(&self, track_id: TrackId) -> (Option<Consumer>, Option<Producer>) {
+        let mut tracks = self.tracks.lock();
+
+        let Some(ends) = tracks.get_mut(&track_id) else {
+            return (None, None);
+        };
+
+        (ends.capture_rx.take(), ends.playback_tx.take())
+    }
+
+    /// Forget every track not in `keep`.
+    ///
+    /// Only what is left *unclaimed* goes with this: an end already handed out
+    /// is owned by whoever took it, and stays alive until that side drops it.
+    /// That is what stops a track removed mid-cycle from pulling a buffer out
+    /// from under the block being written into it.
+    pub(crate) fn retain(&self, keep: &std::collections::HashSet<TrackId>) {
+        self.tracks.lock().retain(|id, _| keep.contains(id));
+    }
+}

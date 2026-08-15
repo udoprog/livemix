@@ -8,8 +8,8 @@ use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
     DcaId, DcaTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels,
-    PluginId, PluginKind, PluginTap, Polarity, PortId, Rule, SampleTarget, SessionId, Sidechain,
-    Style,
+    PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId,
+    Sidechain, SnippetId, Style, TrackId, TrackTarget,
 };
 use musli_web::api::ChannelId;
 use parking_lot::{Mutex, MutexGuard};
@@ -73,6 +73,7 @@ use tokio::sync::Notify;
 use crate::config::{self, Config};
 
 use super::spectra::SpectraFrame;
+use super::transport::Transport;
 use super::{ClientEvent, ClientNotify, SharedClient, client};
 
 /// Order is a position in the host's whole chain, not within one of its two
@@ -127,7 +128,24 @@ impl Shared {
     /// Construct new shared.
     #[inline]
     pub(crate) fn from_config(config: &Config) -> Result<Self> {
-        let ports = config
+        // **A strip's arm is derived, so it is derived here too rather than
+        // read back.**
+        //
+        // The button on a strip stands for "anything on this channel is armed";
+        // it is written whenever a lane's arm moves and it is a column in the
+        // database only so that it survives a restart. That makes it a *cache*,
+        // and a cache read as though it were the answer is one that can be
+        // wrong — a row saying a channel is armed with no armed lane under it,
+        // or the reverse, with nothing on either surface saying which of the two
+        // is lying. Recomputed at load it cannot be either.
+        let armed = |target: TrackTarget| {
+            config
+                .tracks
+                .values()
+                .any(|t| t.target == Some(target) && t.armed)
+        };
+
+        let mut ports = config
             .ports
             .iter()
             .map(|p| (p.id, p.to_shared()))
@@ -162,6 +180,17 @@ impl Shared {
             }
 
             buses.insert(bus.id, bus);
+        }
+
+        // Applied once the strips exist, over both kinds together: the value is
+        // the *lanes'*, and reading it back off a column would be reading a
+        // cache that can disagree with what it caches.
+        for port in ports.values_mut() {
+            port.record = armed(TrackTarget::Port { id: port.id });
+        }
+
+        for bus in buses.values_mut() {
+            bus.record = armed(TrackTarget::Bus { id: bus.id });
         }
 
         let dcas = config
@@ -228,6 +257,28 @@ impl Shared {
                 runtime_links: Mutex::new(Vec::new()),
                 plugins: Mutex::new(plugins),
                 analyzer_views: Mutex::new(HashMap::new()),
+                tracks: Mutex::new(
+                    config
+                        .tracks
+                        .values()
+                        .map(|t| (t.id, t.to_shared()))
+                        .collect(),
+                ),
+                recordings: Mutex::new(
+                    config
+                        .recordings
+                        .values()
+                        .map(|r| (r.id, r.to_shared()))
+                        .collect(),
+                ),
+                transport: Arc::new(Transport::default()),
+                exchange: Arc::new(crate::tracks::Exchange::default()),
+                live_peaks: Mutex::new(HashMap::new()),
+                // Empty until the server resolves it, which it can only do once
+                // it has read the setting and asked the platform for its data
+                // directory. A track that tried to record before then would have
+                // nowhere to write, which is what an empty path says.
+                tracks_directory: Mutex::new(std::path::PathBuf::new()),
                 clients: Mutex::new(Slab::new()),
             }),
         })
@@ -238,6 +289,15 @@ impl Shared {
     #[inline]
     pub(crate) fn shared(&self) -> SharedState<'_> {
         SharedState::new(&self.inner, ChannelId::NONE)
+    }
+
+    /// Where the audio thread and the disk side hand each other ring buffers.
+    ///
+    /// Cloned out rather than borrowed, because the disk side holds it across
+    /// awaits and the borrow would be tied to a temporary `SharedState`.
+    #[inline]
+    pub(crate) fn exchange(&self) -> Arc<crate::tracks::Exchange> {
+        self.inner.exchange.clone()
     }
 
     /// Set up a new client.
@@ -284,7 +344,48 @@ impl<'a> SharedState<'a> {
     /// state was reached for, rather than passed down through fifty callers.
     #[inline]
     fn notify(&self, event: ClientEvent) {
+        self.restate_arrangement(&event);
         self.inner.notify(self.origin, event);
+    }
+
+    /// Republish what a lane plays, if the event is about a take.
+    ///
+    /// **Here rather than in each mutator**, because there are eight of them and
+    /// the ninth is the one that would be missed — and a missed one is not a
+    /// visible bug but audio that goes on playing the way it used to for as long
+    /// as the read-ahead lasts. Every snippet change reports itself through one
+    /// of the two notify funnels, so asking here is asking once.
+    ///
+    /// The answer is a hash, so restating it costs nothing when nothing that is
+    /// heard has changed; see [`Track::arrangement`].
+    fn restate_arrangement(&self, event: &ClientEvent) {
+        let track_id = match *event {
+            ClientEvent::SnippetUpdated(snippet_id) => {
+                let tracks = self.inner.tracks.lock();
+                Self::track_of(&tracks, snippet_id)
+            }
+            ClientEvent::SnippetRemoved(track_id, _) => Some(track_id),
+            _ => return,
+        };
+
+        let Some(track_id) = track_id else {
+            return;
+        };
+
+        self.restate_lane(track_id);
+    }
+
+    /// Publish what one lane plays.
+    pub(crate) fn restate_lane(&self, track_id: TrackId) {
+        let tracks = self.inner.tracks.lock();
+
+        let Some(track) = tracks.get(&track_id) else {
+            return;
+        };
+
+        track
+            .arrangement
+            .store(arrangement_of(&track.snippets), Ordering::Relaxed);
     }
 
     /// Report a knob-rate change (gain, mute, solo, trim, balance) to every
@@ -309,6 +410,7 @@ impl<'a> SharedState<'a> {
     /// of, and the client that asked has no other way of learning it.
     #[inline]
     fn notify_created(&self, event: ClientEvent) {
+        self.restate_arrangement(&event);
         self.inner.notify(ChannelId::NONE, event);
     }
 
@@ -405,6 +507,45 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn plugins(&self) -> &Mutex<HashMap<ChainHost, Vec<Plugin>>> {
         &self.inner.plugins
+    }
+
+    /// Get the recording tracks.
+    #[inline]
+    pub(crate) fn tracks(&self) -> &Mutex<HashMap<TrackId, Track>> {
+        &self.inner.tracks
+    }
+
+    /// The playhead every track shares.
+    #[inline]
+    pub(crate) fn transport(&self) -> &Arc<Transport> {
+        &self.inner.transport
+    }
+
+    /// Where the audio thread and the disk side hand each other ring buffers.
+    #[inline]
+    pub(crate) fn exchange(&self) -> &Arc<crate::tracks::Exchange> {
+        &self.inner.exchange
+    }
+
+    /// Where takes are written.
+    ///
+    /// Cloned rather than borrowed, because every caller is about to build a
+    /// path from it and holding the lock across a filesystem call is exactly the
+    /// thing this layer never does.
+    #[inline]
+    pub(crate) fn tracks_directory(&self) -> std::path::PathBuf {
+        self.inner.tracks_directory.lock().clone()
+    }
+
+    /// Say where takes are written, once the server has worked it out.
+    ///
+    /// Called once, before anything can record. Not a setting being applied —
+    /// that is the `tracks` config row — but the *resolution* of it, which only
+    /// the server can do because an absent setting means whatever data directory
+    /// this platform hands out.
+    #[inline]
+    pub(crate) fn set_tracks_directory(&self, directory: std::path::PathBuf) {
+        *self.inner.tracks_directory.lock() = directory;
     }
 
     /// Live analyzer requirements, keyed by the browser client and rendered
@@ -1135,6 +1276,7 @@ impl<'a> SharedState<'a> {
             }
 
             self.drop_dca_assignments(DcaTarget::Port { id: port_id });
+            self.drop_tracks(TrackTarget::Port { id: port_id });
             self.drop_chain(ChainHost::Port { id: port_id });
         }
     }
@@ -1523,6 +1665,7 @@ impl<'a> SharedState<'a> {
             drop(buses);
             self.notify(ClientEvent::BusRemoved(bus_id));
             self.drop_dca_assignments(DcaTarget::Bus { id: bus_id });
+            self.drop_tracks(TrackTarget::Bus { id: bus_id });
             self.drop_chain(ChainHost::Bus { id: bus_id });
         }
     }
@@ -1706,6 +1849,41 @@ impl<'a> SharedState<'a> {
         }
     }
 
+    /// Disconnect every lane tapping a strip that has gone.
+    ///
+    /// **Detached, not removed.** A lane holds takes, and a take is the one
+    /// thing in this model that cannot be made again — where a port, a bus and
+    /// everything on them can. Losing a port happens whenever a device is
+    /// unplugged, which is not a reason to throw a recording away, so the lane
+    /// stays and says it has no tap until it is pointed at something else.
+    ///
+    /// It records nothing and plays nothing while it is detached: the mixer is
+    /// never told about a lane with no target at all (`refresh_tracks`), which
+    /// is also why nothing on the audio side has to know that being detached is
+    /// a state.
+    ///
+    /// The strip's own record button goes out with it, because that button is
+    /// only ever "anything on this channel is armed" and there is no longer a
+    /// channel; the row goes with the strip's, and nothing here has to say so.
+    fn drop_tracks(&self, target: TrackTarget) {
+        let detached = {
+            let mut tracks = self.inner.tracks.lock();
+
+            tracks
+                .values_mut()
+                .filter(|t| t.target == Some(target))
+                .map(|t| {
+                    t.target = None;
+                    t.id
+                })
+                .collect::<Vec<_>>()
+        };
+
+        for id in detached {
+            self.notify(ClientEvent::TrackUpdated(id));
+        }
+    }
+
     /// Designate an output port as somewhere the solo cue is heard, or stop it
     /// being one.
     ///
@@ -1728,6 +1906,1334 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::PortUpdated(port_id));
+    }
+
+    /// Arm a strip for recording, or disarm it.
+    ///
+    /// Half of what decides whether a take is captured; every track pointed at
+    /// this strip carries the other half. The audio thread reads both cells and
+    /// ands them, which is what keeps the two surfaces from having to know about
+    /// each other.
+    ///
+    /// The lock-free mirror is written here and the event queued as well, unlike
+    /// a fader: arming is a press rather than a drag, so there is no burst to
+    /// coalesce, and the tracks window has to redraw which lanes would capture.
+    /// Arm or disarm every lane recording this strip.
+    ///
+    /// **The button on a strip works the lanes**, rather than being a second
+    /// switch that has to agree with them. It was the other half of an AND — the
+    /// strip armed *and* the track armed — which meant a channel could be armed
+    /// with every lane on it disarmed, and the button lit while nothing would be
+    /// captured. There is one question, "is this channel going to tape", and it
+    /// is answered where the take actually comes from.
+    ///
+    /// What the strip carries is kept as the answer to that question, which is
+    /// what the mixer draws, what the audio thread reads, and what is written
+    /// down; see [`Self::sync_strip_record`].
+    pub(crate) fn set_strip_record(&self, target: TrackTarget, record: bool) {
+        let tracks: Vec<TrackId> = self
+            .inner
+            .tracks
+            .lock()
+            .values()
+            .filter(|t| t.target == Some(target))
+            .map(|t| t.id)
+            .collect();
+
+        for track_id in tracks {
+            // Goes through the mutator so each lane is reported: the tracks
+            // window is drawing these arms too, and it hears about them the way
+            // it hears about everything else.
+            self.set_track_arm(track_id, record);
+        }
+
+        // Arming a strip with no lane makes one, which is what the button
+        // promises: the press says "record this channel", and a channel with
+        // nowhere to put a take cannot.
+        if record
+            && !self
+                .inner
+                .tracks
+                .lock()
+                .values()
+                .any(|t| t.target == Some(target))
+            && let Some(track_id) = self.add_track(target, Insertion::Unknown)
+        {
+            self.set_track_arm(track_id, true);
+        }
+
+        self.write_strip_record(target, record);
+    }
+
+    /// Write the strip's own arm and report it.
+    ///
+    /// Split out because it is reached two ways — a press on the strip, and a
+    /// lane's arm moving underneath it — and both have to write the same three
+    /// things: the field the database reads, the lock-free cell the audio thread
+    /// reads, and the event every browser reads.
+    fn write_strip_record(&self, target: TrackTarget, record: bool) {
+        let event = match target {
+            TrackTarget::Port { id } => {
+                let mut ports = self.inner.ports.lock();
+
+                let Some(port) = ports.get_mut(&id) else {
+                    return;
+                };
+
+                if port.record == record {
+                    return;
+                }
+
+                port.record = record;
+                ClientEvent::PortUpdated(id)
+            }
+            TrackTarget::Bus { id } => {
+                let mut buses = self.inner.buses.lock();
+
+                let Some(bus) = buses.get_mut(&id) else {
+                    return;
+                };
+
+                if bus.record == record {
+                    return;
+                }
+
+                bus.record = record;
+                ClientEvent::BusUpdated(id)
+            }
+        };
+
+        self.notify(event);
+    }
+
+    /// The lock-free arm of one strip, for a track bound to it to read.
+    ///
+    /// `None` is a strip that is not there, which is a track whose target has
+    /// gone: it captures nothing, which is what an absent handle has to mean at
+    /// every reader. Answering a fresh `AtomicBool` set to `false` instead would
+    /// be indistinguishable from a strip that is simply disarmed, and would keep
+    /// Add a recording track bound to one strip.
+    ///
+    /// Named after the strip it taps rather than `track1`, because a track
+    /// exists to hold a take of *that channel* and the name is the only thing on
+    /// the lane that says which. A second track on the same strip takes the
+    /// lowest number not already spoken for, exactly as a port or a bus does —
+    /// the shared name is the point, so numbering is what tells them apart.
+    ///
+    /// Answers the identifier so that a caller which created the track in order
+    /// to arm it can go on and do so. Everything else learns of it from the
+    /// unattributed report.
+    pub(crate) fn add_track(&self, target: TrackTarget, insertion: Insertion) -> Option<TrackId> {
+        // Asked for its side effect: a track may only be made on a strip that
+        // exists, and this is what says whether one does.
+        self.strip_name(target)?;
+
+        let track_id = TrackId::random();
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let order = tracks.len() as u32;
+
+            // The sentinel means "never written" rather than a point that was
+            // chosen, so a request that has not chosen gets the default for the
+            // kind of strip it is on; see [`default_insertion`].
+            let insertion = match insertion {
+                Insertion::Unknown => self.default_insertion(target),
+                insertion => insertion,
+            };
+
+            // **Unnamed.** A track with no name of its own is drawn as the thing
+            // it records, which is what a lane is for — so copying the strip's
+            // name in at creation would freeze it: rename the channel and the
+            // lane goes on saying what it used to be called, and there is no way
+            // to tell that from a lane somebody deliberately named after it.
+            // Empty means "whatever this records", and the one place that has to
+            // resolve it is the one place that draws it.
+            tracks.insert(
+                track_id,
+                Track::new(track_id, order, String::new(), Some(target), insertion),
+            );
+        }
+
+        // Unattributed, like every creation: the server named it, so the client
+        // that asked has nothing in its model to clobber and this is the only
+        // announcement the track will ever get. See `notify_created`.
+        self.notify_created(ClientEvent::TrackUpdated(track_id));
+
+        for field in ConfigField::TRACK {
+            self.notify_created(ClientEvent::TrackConfigChanged(track_id, field.key()));
+        }
+
+        Some(track_id)
+    }
+
+    /// What a strip is called, or `None` if it is not there.
+    fn strip_name(&self, target: TrackTarget) -> Option<String> {
+        match target {
+            TrackTarget::Port { id } => Some(self.inner.ports.lock().get(&id)?.name.clone()),
+            TrackTarget::Bus { id } => Some(self.inner.buses.lock().get(&id)?.name.clone()),
+        }
+    }
+
+    /// What a track is *called*: its own name, or the strip it records.
+    ///
+    /// A track is created unnamed, so this is the resolution every reader has to
+    /// make and it is made once here. The two locks are taken one after another
+    /// rather than one inside the other — the tracks lock is dropped before the
+    /// strip is asked — because holding two of them at once is how a lock order
+    /// comes to exist and then to be inverted somewhere else.
+    pub(crate) fn track_name(&self, track_id: TrackId) -> Option<String> {
+        let (name, target) = {
+            let tracks = self.inner.tracks.lock();
+            let track = tracks.get(&track_id)?;
+            (track.name.clone(), track.target)
+        };
+
+        if !name.is_empty() {
+            return Some(name);
+        }
+
+        // A lane with no tap has nothing to be named after, which is a name the
+        // surface has to supply rather than one this can.
+        self.strip_name(target?)
+    }
+
+    /// Where a new track taps, when nothing has said.
+    ///
+    /// **The point where the strip is the thing you meant to record.** On an
+    /// input and on a bus that is the head of it: an input is a microphone, and
+    /// what you want on tape is the microphone rather than the microphone as it
+    /// happens to be set in today's mix — the fader will be moved, and a take
+    /// with a fader move recorded into it cannot be un-moved. On an **output**
+    /// the opposite holds, and for the same reason: an output *is* the mix, so
+    /// the only interesting point on it is the very end, after everything that
+    /// shapes it.
+    ///
+    /// A track on a strip that is no longer there keeps the general default;
+    /// there is nothing to ask.
+    fn default_insertion(&self, target: TrackTarget) -> Insertion {
+        match target {
+            TrackTarget::Bus { .. } => Insertion::PreFader,
+            TrackTarget::Port { id } => match self.inner.ports.lock().get(&id) {
+                Some(port) if port.direction == api::Direction::Output => {
+                    Insertion::PostFaderEffects
+                }
+                Some(_) => Insertion::PreFader,
+                None => Insertion::default(),
+            },
+        }
+    }
+
+    /// Every track bound to one strip, in identifier order.
+    ///
+    /// Kept for the tests: `set_strip_record` walks the lanes itself now, so
+    /// nothing in the application asks this any more.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn tracks_on(&self, target: TrackTarget) -> Vec<TrackId> {
+        let tracks = self.inner.tracks.lock();
+
+        let mut found = tracks
+            .values()
+            .filter(|t| t.target == Some(target))
+            .map(|t| t.id)
+            .collect::<Vec<_>>();
+
+        found.sort_unstable();
+        found
+    }
+
+    /// Store one of a track's configuration values.
+    pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: ConfigValue) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if !track.set_config(key, &value) {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::TrackConfigChanged(track_id, key));
+    }
+
+    /// Point a track at a different strip, or a different point on one.
+    ///
+    /// Takes already recorded are left exactly where they are. What was captured
+    /// was captured somewhere, and rewriting a take's provenance is the one
+    /// thing this feature never does; they go on playing back into wherever the
+    /// track now points, which is what repointing a lane asks for.
+    pub(crate) fn set_track_tap(
+        &self,
+        track_id: TrackId,
+        target: Option<TrackTarget>,
+        insertion: Insertion,
+        channels: ChannelMap,
+    ) {
+        // The strip it was on, so its button can be recomputed once the lane has
+        // left it. **Both ends have to be told**: a lane repointed away from the
+        // last armed lane on a channel leaves that channel's button lit with
+        // nothing under it, which is the button saying a take will be made where
+        // none can be.
+        let was = {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if track.target == target && track.insertion == insertion && track.channels == channels
+            {
+                return;
+            }
+
+            let was = track.target;
+
+            track.target = target;
+            track.insertion = insertion;
+            track.channels = channels;
+            was
+        };
+
+        self.notify(ClientEvent::TrackUpdated(track_id));
+
+        if was != target {
+            if let Some(was) = was {
+                self.sync_strip_record(was);
+            }
+
+            if let Some(target) = target {
+                self.sync_strip_record(target);
+            }
+        }
+    }
+
+    /// Arm a track, or disarm it.
+    pub(crate) fn set_track_arm(&self, track_id: TrackId, armed: bool) {
+        let target = {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if track.state.armed == armed {
+                return;
+            }
+
+            track.state.armed = armed;
+            track.control.store(track.state);
+            track.target
+        };
+
+        self.notify(ClientEvent::TrackUpdated(track_id));
+
+        // The strip's own switch is what the mixer draws, and it stands for
+        // "anything on this channel is armed" — so arming a lane over here lights
+        // the button over there. Recomputed rather than assumed, because
+        // disarming one of two lanes on a channel must leave it lit.
+        if let Some(target) = target {
+            self.sync_strip_record(target);
+        }
+    }
+
+    /// Make the strip's record button agree with the lanes tapping it.
+    ///
+    /// The button on a strip and the arms on the lanes it feeds are one fact
+    /// asked in two places, so one of them has to be derived — and it is this
+    /// one, because a lane is where a take actually comes from. What the strip
+    /// carries is the answer, kept up to date here so that the mixer, the audio
+    /// thread and the database all read the same thing.
+    fn sync_strip_record(&self, target: TrackTarget) {
+        let armed = self
+            .inner
+            .tracks
+            .lock()
+            .values()
+            .any(|t| t.target == Some(target) && t.state.armed);
+
+        self.write_strip_record(target, armed);
+    }
+
+    /// Move a track's playback trim.
+    ///
+    /// The only level a lane has: muting and soloing it are the tapped strip's,
+    /// and go through [`Self::update_state`] like any other strip's.
+    ///
+    /// Knob-rate, so it writes the lock-free mirror and sets the coalescing
+    /// flag rather than queueing an event each: a drag is one batched write and
+    /// one re-broadcast per burst, exactly as every other fader here is.
+    pub(crate) fn set_track_state(&self, track_id: TrackId, gain: f32) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            let state = TrackState {
+                armed: track.state.armed,
+                gain,
+            };
+
+            if track.state == state {
+                return;
+            }
+
+            track.state = state;
+            track.control.store(state);
+        }
+
+        self.mark_state_dirty();
+    }
+
+    /// Remove a track, and every take on it.
+    pub(crate) fn remove_track(&self, track_id: TrackId) {
+        let Some(track) = self.inner.tracks.lock().remove(&track_id) else {
+            return;
+        };
+
+        // The snippets go with it, by the same foreign key that takes them out
+        // of the database, so no removal is reported for each: a client keys
+        // them on the track and learns they are gone from the track's own
+        // removal. What is *not* implied is the files, which nothing here
+        // deletes; see `drop_tracks`.
+        self.notify(ClientEvent::TrackRemoved(track_id));
+
+        // **A strip with no lanes left is disarmed**, because there is nothing
+        // for it to record into. The button stands for "anything on this channel
+        // is going to tape", and the last lane going means the answer is now no
+        // — a lit button over a channel that would capture nothing is the button
+        // lying about itself, and it would arm the *next* lane made there
+        // without anybody asking.
+        //
+        // Recomputed rather than assumed, exactly as arming one lane of two
+        // leaves the strip lit: this asks the same question of what is left.
+        if let Some(target) = track.target {
+            self.sync_strip_record(target);
+        }
+    }
+
+    /// Reorder the given track.
+    pub(crate) fn reorder_track(&self, track_id: TrackId, delta: i32) {
+        let Ok(delta) = isize::try_from(delta) else {
+            return;
+        };
+
+        let mut tracks = self.inner.tracks.lock();
+
+        let mut sort = tracks.values().map(|t| (t.order, t.id)).collect::<Vec<_>>();
+        sort.sort();
+
+        let Some((current, new)) = sort
+            .iter()
+            .position(|(_, id)| *id == track_id)
+            .map(|o| (o, o.saturating_add_signed(delta)))
+        else {
+            return;
+        };
+
+        let value = sort.remove(current);
+        sort.insert(new.min(sort.len()), value);
+
+        let mut changed = false;
+
+        for (new_order, &(order, id)) in sort.iter().enumerate() {
+            let new_order = new_order as u32;
+
+            if order != new_order
+                && let Some(t) = tracks.get_mut(&id)
+            {
+                t.order = new_order;
+                changed = true;
+            }
+        }
+
+        drop(tracks);
+
+        if changed {
+            self.notify(ClientEvent::TracksReordered);
+        }
+    }
+
+    /// Which track a snippet is on.
+    ///
+    /// A scan across the tracks rather than an index: snippets are held inside
+    /// the lane they belong to, because nothing ever wants one without wanting
+    /// to know which lane it is in, and a second map keyed the other way would
+    /// be a thing to keep in step for the sake of a walk over a handful of
+    /// tracks.
+    fn track_of(tracks: &HashMap<TrackId, Track>, snippet_id: SnippetId) -> Option<TrackId> {
+        tracks
+            .values()
+            .find(|t| t.snippets.contains_key(&snippet_id))
+            .map(|t| t.id)
+    }
+
+    /// Start a recording, and the take that plays it.
+    ///
+    /// **Both at once, because a recording exists to be played and a take being
+    /// written has to have something to write into.** They are separate rows so
+    /// that a cut, a copy or a resize can add and change takes without touching
+    /// the audio — but the one moment they are made is the same moment.
+    ///
+    /// Announced immediately rather than when the take finishes, so the lane
+    /// draws it as it grows. `len` is nothing yet, and `recording` says the rest
+    /// is still coming.
+    ///
+    /// The identifiers are the server's, and the recording's travels into the
+    /// filename, which is why the caller is handed both back: one is what the
+    /// writer opens, the other is what it extends.
+    pub(crate) fn begin_recording(
+        &self,
+        track_id: TrackId,
+        at: u64,
+        rate: u32,
+        channels: u8,
+        started: u64,
+    ) -> Option<(RecordingId, SnippetId)> {
+        let recording_id = RecordingId::random();
+        let snippet_id = SnippetId::random();
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+            let track = tracks.get_mut(&track_id)?;
+
+            // On top of everything already on the lane, which is what a new take
+            // is for: you punch in over a passage to replace it, so the thing
+            // just recorded is the thing that should be heard.
+            let ord = track
+                .snippets
+                .values()
+                .map(|s| s.ord)
+                .max()
+                .map(|top| top.saturating_add(1))
+                .unwrap_or(0);
+
+            track.snippets.insert(
+                snippet_id,
+                Snippet {
+                    id: snippet_id,
+                    recording_id,
+                    at,
+                    offset: 0,
+                    len: 0,
+                    ord,
+                    recording: true,
+                },
+            );
+        }
+
+        self.inner.recordings.lock().insert(
+            recording_id,
+            Recording {
+                id: recording_id,
+                // Named a moment later, once the caller has built the name from
+                // the identifier this has just handed it.
+                file: String::new(),
+                rate,
+                channels,
+                frames: 0,
+                started,
+            },
+        );
+
+        // Unattributed, like every creation: nothing on any client can be a
+        // newer edit to something that did not exist a moment ago, and the
+        // browser that pressed record has to hear about what it asked for.
+        //
+        // The recording first, because the take refers to it and a client told
+        // about a take whose recording it has never heard of would have a take
+        // it cannot draw.
+        self.notify_created(ClientEvent::RecordingUpdated(recording_id));
+        self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+        Some((recording_id, snippet_id))
+    }
+
+    /// Say which file a recording was written into.
+    ///
+    /// Separate from [`Self::begin_recording`] because the name is built from
+    /// the identifier, and the identifier is this layer's to give: the recording
+    /// has to exist before it can be named after itself.
+    pub(crate) fn name_recording(&self, recording_id: RecordingId, file: String) {
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            let Some(recording) = recordings.get_mut(&recording_id) else {
+                return;
+            };
+
+            recording.file = file;
+        }
+
+        self.notify(ClientEvent::RecordingUpdated(recording_id));
+    }
+
+    /// Say how much has been written, and whether it is still being written.
+    ///
+    /// Called as the writer flushes rather than per block: a lane redrawn per
+    /// audio cycle would be sixty-odd events a second per armed track, all
+    /// saying the same thing a little further along.
+    ///
+    /// **Both rows move together.** The recording grows because that is how much
+    /// audio there is, and the take grows because a take being written plays all
+    /// of what it has captured — they part company the moment anything is cut or
+    /// resized, and until then they are the same number said twice.
+    pub(crate) fn extend_take(
+        &self,
+        recording_id: RecordingId,
+        snippet_id: SnippetId,
+        frames: u64,
+        writing: bool,
+    ) {
+        let grew = {
+            let mut recordings = self.inner.recordings.lock();
+
+            match recordings.get_mut(&recording_id) {
+                Some(recording) if recording.frames != frames => {
+                    recording.frames = frames;
+                    true
+                }
+                _ => false,
+            }
+        };
+
+        if grew {
+            self.notify(ClientEvent::RecordingUpdated(recording_id));
+        }
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            if snippet.len == frames && snippet.recording == writing {
+                return;
+            }
+
+            snippet.len = frames;
+            snippet.recording = writing;
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// Pull one edge of a take in or out.
+    ///
+    /// **Bounded by the recording**, which is the whole reason it is a row of
+    /// its own: a take may be pulled out to the whole of what was captured and
+    /// no further, and before the split there was nothing to ask short of
+    /// opening the file.
+    ///
+    /// Both edges through one call because they are one edit. Pulling the left
+    /// edge moves `at` and `offset` *together* — the audio stays where it is and
+    /// less of it is played — and a request that moved one without the other
+    /// would slide the take's audio along the timeline, which is the one thing
+    /// this feature never does.
+    pub(crate) fn resize_snippet(&self, snippet_id: SnippetId, at: u64, offset: u64, len: u64) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            // A take still being written has no far edge yet to pull, and its
+            // near one is where the frames reaching the disk belong.
+            if snippet.recording {
+                return;
+            }
+
+            let recording_id = snippet.recording_id;
+
+            // The take's own numbers first, then clamped against the recording
+            // below — read in that order because the recording is behind a
+            // different lock and nothing here may hold two at once.
+            let (want_at, want_offset, want_len) = (at, offset, len);
+
+            drop(tracks);
+
+            let Some(frames) = self
+                .inner
+                .recordings
+                .lock()
+                .get(&recording_id)
+                .map(|r| r.frames)
+            else {
+                return;
+            };
+
+            let offset = want_offset.min(frames);
+            let len = want_len.min(frames.saturating_sub(offset));
+
+            // A take of nothing is a take you cannot get hold of again, so a
+            // drag that would close one up is refused rather than obeyed.
+            if len == 0 {
+                return;
+            }
+
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            if snippet.at == want_at && snippet.offset == offset && snippet.len == len {
+                return;
+            }
+
+            snippet.at = want_at;
+            snippet.offset = offset;
+            snippet.len = len;
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// Copy a take, leaving the audio alone.
+    ///
+    /// The copy names the same recording and plays the same stretch of it; all
+    /// that differs is where it sits. **Nothing is written to the disk**, which
+    /// is what the two rows are for: a copy is a row, exactly as a cut is a
+    /// second row and a resize is three numbers.
+    ///
+    /// On the lane it came from, because that is where its recording was
+    /// captured — a take is a stretch of a particular channel's audio, and a
+    /// copy of it on another lane would be that lane playing back something it
+    /// never recorded. It lands where it is asked to, which the surface makes
+    /// the playhead.
+    pub(crate) fn copy_snippet(
+        &self,
+        snippet_id: SnippetId,
+        at: u64,
+        to: Option<TrackId>,
+    ) -> Option<SnippetId> {
+        let copy_id = SnippetId::random();
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+            let track_id = Self::track_of(&tracks, snippet_id)?;
+
+            // Where it lands, which is the lane it came from unless a paste
+            // aimed somewhere. A lane that has gone since the copy was taken
+            // falls back the same way, so a paste is never simply swallowed.
+            let to = to.filter(|to| tracks.contains_key(to)).unwrap_or(track_id);
+
+            let snippet = tracks.get(&track_id)?.snippets.get(&snippet_id)?;
+
+            // A take still being written is still moving, so a copy of it would
+            // be a copy of a moment rather than of a take.
+            if snippet.recording {
+                return None;
+            }
+
+            let copy = Snippet {
+                id: copy_id,
+                recording_id: snippet.recording_id,
+                at,
+                offset: snippet.offset,
+                len: snippet.len,
+                // On top of the one it came from, which is where a copy dropped
+                // over something is expected to be: you copy a passage in *over*
+                // what is there.
+                ord: snippet.ord.saturating_add(1),
+                recording: false,
+            };
+
+            tracks.get_mut(&to)?.snippets.insert(copy_id, copy);
+        }
+
+        // Unattributed, like every creation: the server named it, so the browser
+        // that asked has nothing in its model to clobber and this is the only
+        // announcement the copy will ever get.
+        self.notify_created(ClientEvent::SnippetUpdated(copy_id));
+        Some(copy_id)
+    }
+
+    /// Slide a take along its lane, and across to another.
+    ///
+    /// `to` is where it should end up, or `None` to leave it where it is. A take
+    /// carries nothing about the lane it is in beyond sitting in it, so crossing
+    /// is a removal and an insertion and no rewriting of anything: the recording
+    /// it plays, the stretch of it and where it sits in the stack all mean the
+    /// same in either lane.
+    pub(crate) fn move_snippet(&self, snippet_id: SnippetId, at: u64, to: Option<TrackId>) {
+        // The lane it came from, when it turns out to have left one.
+        let mut crossed = None;
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            // A lane that is not there is not a refusal to move: the take is
+            // slid along the one it is in, which is the rest of the gesture and
+            // the half that is never in doubt.
+            let to = to.filter(|to| tracks.contains_key(to)).unwrap_or(track_id);
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            // A take still being written cannot be moved: where it started is
+            // where the frames reaching the disk belong, and sliding it would
+            // put the rest of the take somewhere its beginning is not. Nor can
+            // it change lanes — the ring feeding it is the *lane's*.
+            if snippet.recording || (snippet.at == at && to == track_id) {
+                return;
+            }
+
+            snippet.at = at;
+
+            if to != track_id {
+                let Some(snippet) = tracks
+                    .get_mut(&track_id)
+                    .and_then(|t| t.snippets.remove(&snippet_id))
+                else {
+                    return;
+                };
+
+                let Some(track) = tracks.get_mut(&to) else {
+                    return;
+                };
+
+                track.snippets.insert(snippet_id, snippet);
+                crossed = Some(track_id);
+            }
+        }
+
+        // **The lane it left, said here because nothing else can say it.**
+        //
+        // `restate_arrangement` resolves a take's lane by looking it up, so for
+        // a move it can only ever answer the lane the take is *now* in — and
+        // the one it came from is the one holding audio it no longer has, read
+        // ahead and still on its way to the speakers. Left unsaid, a take
+        // dragged to another lane went on being heard from the old one for as
+        // long as the read-ahead lasted, at the old strip's tap point.
+        if let Some(from) = crossed {
+            self.restate_lane(from);
+        }
+
+        // One event, carrying the lane it is in now. Everything downstream keys
+        // a take by its own identifier and reads the lane off the event, so a
+        // second event for the lane it has left would be saying the same move
+        // twice — see the apply arm in the frontend, which is what makes a take
+        // arriving in one lane leave every other.
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// Cut a take in two at a point on the transport.
+    ///
+    /// Both halves go on naming the same file at different offsets: nothing is
+    /// rewritten, so a cut costs one row. A cut outside the take, or exactly at
+    /// either edge, does nothing rather than producing an empty half.
+    pub(crate) fn cut_snippet(&self, snippet_id: SnippetId, at: u64) -> Option<SnippetId> {
+        let tail_id = SnippetId::random();
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+            let track_id = Self::track_of(&tracks, snippet_id)?;
+            let track = tracks.get_mut(&track_id)?;
+            let snippet = track.snippets.get_mut(&snippet_id)?;
+
+            // A take still being written has no end yet to cut before.
+            if snippet.recording {
+                return None;
+            }
+
+            // Half-open, so `at == snippet.at` is not a cut: it would leave the
+            // head empty. `covers` is the same rule playback reads by, asked
+            // once so a cut cannot land where nothing plays.
+            if !snippet.covers(at) || at == snippet.at {
+                return None;
+            }
+
+            let head = at - snippet.at;
+
+            // Both halves name the same recording, at different offsets into
+            // it. **Nothing is written, copied or trimmed**: a cut is two rows
+            // where there was one, and the audio is untouched — which is what
+            // makes it free, and undoable by hand.
+            let tail = Snippet {
+                id: tail_id,
+                recording_id: snippet.recording_id,
+                at,
+                offset: snippet.offset.saturating_add(head),
+                len: snippet.len.saturating_sub(head),
+                // The half that was cut off keeps the stack position of the
+                // take it came from: a cut divides a take, it does not restack
+                // the lane.
+                ord: snippet.ord,
+                recording: false,
+            };
+
+            snippet.len = head;
+            track.snippets.insert(tail_id, tail);
+        }
+
+        // The head is an ordinary edit and is attributed; the tail is a creation
+        // and is not, for the reason every creation is unattributed. The browser
+        // that cut needs to be told what the new half is called, and it cannot
+        // have a newer opinion about something that did not exist.
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+        self.notify_created(ClientEvent::SnippetUpdated(tail_id));
+        Some(tail_id)
+    }
+
+    /// Remove a take.
+    pub(crate) fn remove_snippet(&self, snippet_id: SnippetId) {
+        let track_id = {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            // A take still being written is not something to remove out from
+            // under the writer. Stopping the transport is how a take ends.
+            match track.snippets.get(&snippet_id) {
+                Some(snippet) if snippet.recording => return,
+                Some(_) => {}
+                None => return,
+            }
+
+            track.snippets.remove(&snippet_id);
+            track_id
+        };
+
+        self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
+    }
+
+    /// Append what a take being written has added to its waveform.
+    ///
+    /// A run of appends rather than a summary restated, which is what makes a
+    /// long take affordable to watch: the writer remembers how much it has
+    /// published, so a tick costs the buckets that closed during it rather than
+    /// a copy of everything so far.
+    pub(crate) fn extend_peaks(
+        &self,
+        snippet_id: SnippetId,
+        bucket: u32,
+        channels: u8,
+        min: &[f32],
+        max: &[f32],
+    ) {
+        if min.is_empty() {
+            return;
+        }
+
+        let mut live = self.inner.live_peaks.lock();
+
+        let peaks = live
+            .entry(snippet_id)
+            .or_insert_with(|| crate::tracks::file::Peaks {
+                bucket,
+                channels,
+                min: Vec::new(),
+                max: Vec::new(),
+            });
+
+        peaks.min.extend_from_slice(min);
+        peaks.max.extend_from_slice(max);
+    }
+
+    /// A stretch of the waveform of a take that is still being written.
+    ///
+    /// `None` for a take that is finished, or was never recorded by this run:
+    /// its summary is beside the recording, and that is where it is read from.
+    /// Answers only the buckets from `from` onwards, so watching a take grow
+    /// costs a tail rather than a copy.
+    pub(crate) fn live_peaks(
+        &self,
+        snippet_id: SnippetId,
+        from: usize,
+    ) -> Option<(u32, u8, Vec<f32>, Vec<f32>)> {
+        let live = self.inner.live_peaks.lock();
+        let peaks = live.get(&snippet_id)?;
+        let (min, max) = peaks.slice(from, peaks.len());
+
+        Some((peaks.bucket, peaks.channels, min.to_vec(), max.to_vec()))
+    }
+
+    /// Forget a take's live waveform, which the file beside it now holds.
+    #[inline]
+    pub(crate) fn forget_live_peaks(&self, snippet_id: SnippetId) {
+        self.inner.live_peaks.lock().remove(&snippet_id);
+    }
+
+    /// Where a take sits in the recording it names, and whether it is still
+    /// being written.
+    ///
+    /// The three things a waveform request needs together, read under one lock:
+    /// which file, which stretch of it this take plays, and whether to look in
+    /// the file at all. After a cut two takes name one recording at different
+    /// offsets, so the stretch is what keeps each of them drawn from its own
+    /// audio.
+    pub(crate) fn snippet_placement(&self, snippet_id: SnippetId) -> Option<Placement> {
+        let (recording_id, offset, len, writing) = {
+            let tracks = self.inner.tracks.lock();
+            let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id))?;
+
+            (
+                snippet.recording_id,
+                snippet.offset,
+                snippet.len,
+                snippet.recording,
+            )
+        };
+
+        // The file is the *recording's*, asked after the lock above is dropped:
+        // the two are separate rows precisely so that this is the only thing
+        // that knows the name.
+        let file = self
+            .inner
+            .recordings
+            .lock()
+            .get(&recording_id)?
+            .file
+            .clone();
+
+        Some(Placement {
+            file,
+            offset,
+            len,
+            recording: writing,
+        })
+    }
+
+    /// Everything an export needs about one take: what to call it, and which
+    /// stretch of which recording it is.
+    ///
+    /// The name is the *lane's*, numbered by where the take sits on it, because
+    /// that is what identifies a take to whoever asked for it — the file on disk
+    /// is named after the instant it started and a random identifier, which is
+    /// right for a directory listing and useless in a downloads folder.
+    ///
+    /// `None` for a take still being written: what it plays is still moving, so
+    /// a copy of it is a copy of a moment rather than of a take.
+    pub(crate) fn snippet_export(
+        &self,
+        snippet_id: SnippetId,
+    ) -> Option<(String, String, u64, u64, u32, u8)> {
+        let (track_id, index, recording_id, offset, len) = {
+            let tracks = self.inner.tracks.lock();
+
+            let (track, snippet) = tracks
+                .values()
+                .find_map(|t| t.snippets.get(&snippet_id).map(|s| (t, s)))?;
+
+            if snippet.recording {
+                return None;
+            }
+
+            // Which take on the lane this is, counted in the order they sit
+            // rather than by identifier: a lane's takes are a `BTreeMap` keyed
+            // by id, so the number a listing shows has to come from the
+            // timeline.
+            let mut ordered = track.snippets.values().collect::<Vec<_>>();
+            ordered.sort_by_key(|s| (s.at, s.id));
+
+            let index = ordered
+                .iter()
+                .position(|s| s.id == snippet_id)
+                .unwrap_or_default();
+
+            (
+                track.id,
+                index,
+                snippet.recording_id,
+                snippet.offset,
+                snippet.len,
+            )
+        };
+
+        // Both asked after the lock above is dropped; see [`Self::track_name`].
+        let name = self.track_name(track_id)?;
+
+        let (file, rate, channels) = {
+            let recordings = self.inner.recordings.lock();
+            let recording = recordings.get(&recording_id)?;
+            (recording.file.clone(), recording.rate, recording.channels)
+        };
+
+        Some((
+            format!("{name} {}", index + 1),
+            file,
+            offset,
+            len,
+            rate,
+            channels,
+        ))
+    }
+
+    /// Move a take up or down its lane's stack.
+    ///
+    /// `delta` is a number of places, so the surface says "raise this" and not
+    /// "put this at four" — which is the same reason a strip's reorder is a step
+    /// rather than an index, and the same reason it cannot go wrong when two
+    /// browsers press it at once.
+    ///
+    /// The whole lane is renumbered from zero afterwards, so the stack stays a
+    /// run with no gaps however many moves and removals it has been through. A
+    /// take that would go past either end simply stays where it is.
+    pub(crate) fn reorder_snippet(&self, snippet_id: SnippetId, delta: i32) {
+        let track_id = {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks
+                .values_mut()
+                .find(|t| t.snippets.contains_key(&snippet_id))
+            else {
+                return;
+            };
+
+            // The stack as it stands, which is the order the lane draws and the
+            // order playback walks. Ties broken by where the takes sit, so a
+            // lane nobody has restacked reads the way it looks.
+            let mut order: Vec<SnippetId> = track.snippets.values().map(|s| s.id).collect();
+            order.sort_by_key(|id| {
+                track
+                    .snippets
+                    .get(id)
+                    .map(|s| (s.ord, s.at, s.id))
+                    .unwrap_or_default()
+            });
+
+            let Some(from) = order.iter().position(|id| *id == snippet_id) else {
+                return;
+            };
+
+            let to = (from as i64 + i64::from(delta)).clamp(0, order.len() as i64 - 1) as usize;
+
+            if to == from {
+                return;
+            }
+
+            let moved = order.remove(from);
+            order.insert(to, moved);
+
+            for (ord, id) in order.into_iter().enumerate() {
+                if let Some(snippet) = track.snippets.get_mut(&id) {
+                    snippet.ord = ord as u32;
+                }
+            }
+
+            track.id
+        };
+
+        // Every take on the lane may have moved, so the lane is restated rather
+        // than the one take that was pressed.
+        self.notify(ClientEvent::TrackUpdated(track_id));
+    }
+
+    /// Whether any file under the tracks directory is still named by a take.
+    ///
+    /// What decides that a recording can be deleted, asked in one place so that
+    /// every path which drops a snippet — a cut whose half was removed, a track
+    /// removed, a strip unplugged — arrives at the same answer. A file is kept
+    /// while anything names it, which after a cut is two things.
+    pub(crate) fn snippet_files(&self) -> std::collections::HashSet<String> {
+        // Which recordings are still played by something. Read first and the
+        // lock let go, so the two are never held at once.
+        let named: std::collections::HashSet<RecordingId> = {
+            let tracks = self.inner.tracks.lock();
+
+            tracks
+                .values()
+                .flat_map(|t| t.snippets.values())
+                .map(|s| s.recording_id)
+                .collect()
+        };
+
+        self.inner
+            .recordings
+            .lock()
+            .values()
+            .filter(|r| named.contains(&r.id))
+            .map(|r| r.file.clone())
+            .collect()
+    }
+
+    /// Every recording no take names any more, with the file each one is.
+    ///
+    /// **What a reap actually removes.** A file going is a recording going, and
+    /// a recording is a row: leaving it behind would be a row naming a file that
+    /// is not there, which is exactly the state the two-table split exists to
+    /// make impossible.
+    pub(crate) fn orphaned_recordings(&self) -> Vec<(RecordingId, String)> {
+        let named: std::collections::HashSet<RecordingId> = {
+            let tracks = self.inner.tracks.lock();
+
+            tracks
+                .values()
+                .flat_map(|t| t.snippets.values())
+                .map(|s| s.recording_id)
+                .collect()
+        };
+
+        self.inner
+            .recordings
+            .lock()
+            .values()
+            .filter(|r| !named.contains(&r.id) && !r.file.is_empty())
+            .map(|r| (r.id, r.file.clone()))
+            .collect()
+    }
+
+    /// Forget a recording, once nothing names it and its file has gone.
+    pub(crate) fn remove_recording(&self, recording_id: RecordingId) {
+        if self.inner.recordings.lock().remove(&recording_id).is_none() {
+            return;
+        }
+
+        self.notify(ClientEvent::RecordingRemoved(recording_id));
+    }
+
+    /// What a recording is: its file, and what that file holds.
+    pub(crate) fn recording(&self, recording_id: RecordingId) -> Option<Recording> {
+        self.inner.recordings.lock().get(&recording_id).cloned()
+    }
+
+    /// Every recording, for a bulk re-sync and for persistence.
+    pub(crate) fn recordings(&self) -> &Mutex<HashMap<RecordingId, Recording>> {
+        &self.inner.recordings
+    }
+
+    /// The tracks settings, as stored.
+    ///
+    /// Decoded on the spot rather than kept, which is what every reader of a
+    /// config row here does: there is one copy of the payload and no second one
+    /// to go stale. It is read on a press of stop, which is a thing a hand does.
+    fn tracks_config(&self) -> api::TracksConfig {
+        self.inner
+            .config
+            .lock()
+            .get(&api::TracksConfig::KEY)
+            .and_then(|payload| api::TracksConfig::decode(payload))
+            .unwrap_or_default()
+    }
+
+    /// Play, stop, record or seek.
+    ///
+    /// What a command *means* is decided here and nowhere else: the lock-free
+    /// cell takes flags, and a second opinion about which flags a press implies
+    /// would be a rule that could disagree with this one.
+    pub(crate) fn set_transport(&self, command: api::TransportCommand) {
+        let transport = &self.inner.transport;
+        let before = transport.load();
+
+        match command {
+            api::TransportCommand::Play => {
+                // Where this pass began, kept so that stopping can come back to
+                // it. Noted only on the edge into rolling: pressing play while
+                // already rolling is not a new pass, and taking the mark again
+                // would move the place you are trying to get back to.
+                if !before.playing {
+                    transport.mark(before.position);
+                }
+
+                // Rolling records when the transport is armed, which is what
+                // makes arming a mode: one press starts the pass, and whether
+                // that pass is a take was decided beforehand.
+                transport.set_running(true, before.armed);
+            }
+            api::TransportCommand::Stop => {
+                // The arm is deliberately left alone. Stopping ends the take;
+                // it does not un-decide that the next pass is one, which is the
+                // whole of what "arm once and work" means.
+                transport.set_running(false, false);
+
+                // **Return to start position on stop**, which is what makes
+                // rehearsing a passage one press rather than two: without it
+                // every pass ends where the last one left off and the beginning
+                // has to be found again by hand. A setting, because the other
+                // reading — stopping to *find* a moment — is what somebody
+                // editing wants; see `api::TracksConfig::return_on_stop`.
+                //
+                // After the stop rather than before it, so the take that was
+                // being recorded is ended by the stop and not by the seek: a
+                // seek ends a take too, and the two orders differ in which of
+                // them the recording is attributed to.
+                if before.playing && self.tracks_config().return_on_stop {
+                    transport.seek(transport.load().mark);
+                }
+            }
+            api::TransportCommand::Record => {
+                let armed = !before.armed;
+                transport.set_armed(armed);
+
+                // Armed while already rolling is a punch-in and starts capturing
+                // at once; disarmed while rolling ends the take and keeps
+                // rolling, which is how a punch-*out* is spelled. Neither starts
+                // or stops the playhead: that is the other button.
+                if before.playing {
+                    transport.set_running(true, armed);
+                }
+            }
+            api::TransportCommand::Seek { position } => {
+                // A seek ends any take in progress: the frames either side of it
+                // are not contiguous, and one file cannot hold both. Dropping
+                // out of record rather than refusing the seek, because the
+                // gesture is unambiguous and refusing it would be a playhead
+                // that will not move for a reason nothing on screen states.
+                if before.recording {
+                    transport.set_running(before.playing, false);
+                }
+
+                transport.seek(position);
+
+                // **Moving the playhead is choosing where the pass begins**, so
+                // it is also what stopping comes back to. Left where it was,
+                // "return on stop" took you back to the start of the pass
+                // *before* the one you had just aimed: the playhead moved, and
+                // the one setting that is about where the playhead goes did not
+                // notice.
+                //
+                // Unconditional rather than only while stopped. A seek during a
+                // pass is aiming the pass — it is how you drop back and go again
+                // — and coming back afterwards to somewhere the hand has since
+                // moved away from is the mark answering a question nobody asked.
+                transport.mark(position);
+            }
+        }
+
+        let after = transport.load();
+
+        if before != after {
+            self.notify(ClientEvent::TransportChanged);
+        }
     }
 
     /// Exempt a strip from an in-place solo, or stop exempting it.
@@ -2582,6 +4088,46 @@ pub(super) struct Inner {
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
     // Non-persistent analyzer requirements, one settings map per rendered view.
     analyzer_views: Mutex<HashMap<(usize, u32), AnalyzerView>>,
+    // Recording tracks, each holding the takes on it. Global rather than
+    // session-scoped, like every other part of the model except a view: everyone
+    // connected is looking at the same tape.
+    tracks: Mutex<HashMap<TrackId, Track>>,
+    // The recordings on the disk, and what each of them holds.
+    //
+    // Apart from the takes that play them, because one recording may be played
+    // by several: a cut leaves two takes over one recording and a copy makes a
+    // third, and neither touches a byte of audio. Keeping them apart is also the
+    // only thing that can say how *long* a recording is, which is what a take
+    // being resized is bounded by.
+    recordings: Mutex<HashMap<RecordingId, Recording>>,
+    // The playhead every track shares. Not a mutex and not persisted: see
+    // `shared::transport`.
+    //
+    // An `Arc` because the audio thread holds a handle on it and polls it once
+    // per cycle, exactly as it holds one on every fader's `AtomicState`.
+    transport: Arc<Transport>,
+    // Where the audio thread and the disk side hand each other the ring buffers
+    // a track records and plays through. Here rather than owned by either,
+    // because neither exists when the other needs its half; see
+    // `tracks::Exchange`.
+    exchange: Arc<crate::tracks::Exchange>,
+    // The waveform of every take *currently being written*, as it accumulates.
+    //
+    // Live rather than persisted, and held apart from the take's own row for the
+    // reason the timings are held apart from the mix: it is a reading that grows
+    // several times a second, and a client asks for the part of it it has not
+    // got. Once a take finishes this is dropped and its summary is read from the
+    // file beside the recording instead, which is where it lives from then on.
+    //
+    // The alternative was to keep rewriting that file as the take grew, which is
+    // quadratic in the length of the take — and pointless, since a summary is
+    // rebuildable from the audio and so a crash mid-take loses nothing.
+    live_peaks: Mutex<HashMap<SnippetId, crate::tracks::file::Peaks>>,
+    // Where takes are written, as the server resolved it. Fixed for the life of
+    // the process once the setting has been read, which is why it is a plain
+    // path and not a cell: changing where recordings go while some are being
+    // written would leave a take split across two directories.
+    tracks_directory: Mutex<std::path::PathBuf>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<client::Inner>>>,
 }
@@ -2864,8 +4410,11 @@ pub struct Bus {
     pub(crate) inputs: HashMap<PortId, BusInput>,
     /// The destinations the mix is delivered to, keyed by output port.
     pub(crate) outputs: HashMap<PortId, BusOutput>,
+    /// Whether this strip is armed for recording. See [`Port::record`].
+    pub(crate) record: bool,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
+    /// Lock-free mirror of `record` read by the audio backend. See
     /// Lock-free mirror of `balance` read by the audio backend.
     pub(crate) balance_control: Arc<AtomicValue>,
     /// Lock-free meter level written by the audio backend.
@@ -2959,6 +4508,9 @@ impl Bus {
             balance,
             meter_insertion,
             analyze,
+            // Derived from the lanes tapping this strip, never given: see
+            // `Bus::record` and `SharedState::sync_strip_record`.
+            record: false,
             inputs: HashMap::new(),
             outputs: HashMap::new(),
             control: AtomicState::shared(state),
@@ -3062,6 +4614,361 @@ impl Dca {
 
         Some(ConfigValue::Text(value))
     }
+}
+
+/// The three things about a track the audio thread has to know, together.
+///
+/// Together because they are read as one snapshot from one atomic, exactly as
+/// [`State`] is: a gain that arrived without the mute beside it would be a track
+/// briefly playing at the level it was about to be muted from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TrackState {
+    /// Whether this track is armed, which is the whole of what decides whether
+    /// a take is captured.
+    pub(crate) armed: bool,
+    /// A trim on playback, and the only level a lane carries.
+    ///
+    /// **Muting and soloing are the tapped strip's.** A lane plays back *into*
+    /// one, so what silences it and what auditions it are that strip's own
+    /// controls — which is what the buttons on a lane head press. A mute here
+    /// would be a second answer to one question, applied twice.
+    pub(crate) gain: f32,
+}
+
+impl Default for TrackState {
+    /// A track that has just been created: audible at unity, and not armed.
+    ///
+    /// Not armed even though creating one is almost always something a press on
+    /// the record button did, because arming is the strip's answer and this is
+    /// the track's: a new track that armed itself would start capturing the
+    /// moment the transport rolled, which is not what adding a lane asks for.
+    #[inline]
+    fn default() -> Self {
+        Self {
+            armed: false,
+            gain: 1.0,
+        }
+    }
+}
+
+/// What a lane plays, as one number.
+///
+/// Every field a take is *heard* by, and deliberately nothing else: a name, a
+/// colour or a lane's height changing is not a reason to throw away audio that
+/// has already been read.
+///
+/// **A take still being written is not in it.** It contributes nothing to
+/// playback until it is finished — `Store::play` skips it for exactly that
+/// reason — so a recording lane restating its length four times a second must
+/// not read as the arrangement moving under it. That exclusion is what lets
+/// this be recomputed on every snippet event rather than at the handful of call
+/// sites somebody would otherwise have to remember.
+fn arrangement_of(snippets: &BTreeMap<SnippetId, Snippet>) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+
+    for snippet in snippets.values() {
+        if snippet.recording {
+            continue;
+        }
+
+        snippet.id.hash(&mut hasher);
+        snippet.recording_id.hash(&mut hasher);
+        snippet.at.hash(&mut hasher);
+        snippet.offset.hash(&mut hasher);
+        snippet.len.hash(&mut hasher);
+        snippet.ord.hash(&mut hasher);
+    }
+
+    hasher.finish()
+}
+
+/// One recording track: somewhere to put a take of one strip, and somewhere to
+/// hear it back from.
+#[derive(Debug, Clone)]
+pub struct Track {
+    pub(crate) id: TrackId,
+    pub(crate) order: u32,
+    pub(crate) name: String,
+    pub(crate) style: Style,
+    /// The strip it taps, and plays back into, or `None` for a lane with no
+    /// tap at all.
+    ///
+    /// **A lane outlives the strip it was recording.** Removing a port or a bus
+    /// detaches every lane on it rather than taking them with it, because the
+    /// takes on a lane are the one thing here that cannot be made again. A
+    /// detached lane records nothing and plays nothing — the mixer never hears
+    /// about it at all, since `refresh_tracks` has no strip to point it at —
+    /// and it is waiting to be pointed at something else.
+    pub(crate) target: Option<TrackTarget>,
+    /// Where on that strip. The same point answers both directions, which is
+    /// what makes a take play back through exactly what it was recorded
+    /// through.
+    pub(crate) insertion: Insertion,
+    /// Which of the strip's channels reach which of the track's.
+    pub(crate) channels: ChannelMap,
+    /// Arm, playback gain and mute.
+    pub(crate) state: TrackState,
+    /// How tall the lane is drawn, in pixels. Zero is "never set", and takes
+    /// whatever the window ships with.
+    pub(crate) height: u32,
+    /// The takes on it.
+    pub(crate) snippets: BTreeMap<SnippetId, Snippet>,
+    /// Lock-free mirror of `state` read by the audio backend.
+    pub(crate) control: Arc<AtomicTrack>,
+    /// **What this lane plays, as one number.**
+    ///
+    /// Both halves of playback read ahead: the disk side fills a ring seconds
+    /// before the playhead reaches it, and the audio thread drains it. So an
+    /// edit to a lane is an edit to audio that has *already been read* — a take
+    /// moved, cut, resized or restacked went on playing the way it used to for
+    /// as long as the read-ahead lasted, and the take it became was heard
+    /// partly, late, or on the lane it had left.
+    ///
+    /// A seek was the only thing that invalidated any of this
+    /// (`TransportState::generation`), and this is the same mechanism for the
+    /// other reason the audio ahead of the playhead stops being what is wanted.
+    /// Both sides hold their own copy and compare, and neither has to be told.
+    ///
+    /// It is a *hash of the arrangement* rather than a counter, which is what
+    /// makes it safe to restate on every snippet event: a take being recorded
+    /// says so four times a second and none of those change what the lane
+    /// plays, because a take still being written is not part of it. So the
+    /// number only moves when the audio does, and nothing has to remember which
+    /// mutators are the interesting ones. See [`SharedState::restate_lane`].
+    pub(crate) arrangement: Arc<AtomicU64>,
+}
+
+impl Track {
+    /// A track that has just been created, taking the default state.
+    #[inline]
+    pub(crate) fn new(
+        id: TrackId,
+        order: u32,
+        name: String,
+        target: Option<TrackTarget>,
+        insertion: Insertion,
+    ) -> Self {
+        Self::from_state(
+            id,
+            order,
+            name,
+            Style::default(),
+            target,
+            insertion,
+            ChannelMap::AUTO,
+            TrackState::default(),
+            // Never set, so the lane takes whatever the window ships with.
+            0,
+            BTreeMap::new(),
+        )
+    }
+
+    // Every argument is a column of the row this is built from; see
+    // [`Port::from_state`].
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub(crate) fn from_state(
+        id: TrackId,
+        order: u32,
+        name: String,
+        style: Style,
+        target: Option<TrackTarget>,
+        insertion: Insertion,
+        channels: ChannelMap,
+        state: TrackState,
+        height: u32,
+        snippets: BTreeMap<SnippetId, Snippet>,
+    ) -> Self {
+        Self {
+            id,
+            order,
+            name,
+            style,
+            target,
+            insertion,
+            channels,
+            state,
+            height,
+            control: AtomicTrack::shared(state),
+            // Seeded from what the lane actually holds, so a mixer that has just
+            // loaded is not one edit behind itself.
+            arrangement: Arc::new(AtomicU64::new(arrangement_of(&snippets))),
+            snippets,
+        }
+    }
+
+    /// Store one configuration value, reporting whether it changed anything.
+    /// See [`Bus::set_config`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return false;
+        };
+
+        match field {
+            ConfigField::Name => match api::as_name(value) {
+                Some(name) if name != self.name => {
+                    self.name = name.to_owned();
+                    true
+                }
+                _ => false,
+            },
+            ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
+            // How tall the lane is drawn. Zero is "never set", which is the lane
+            // taking whatever height the window ships with — a stored zero and
+            // an absent row have to mean the same thing, or a lane collapses to
+            // nothing the first time somebody drags it to the top.
+            ConfigField::Height => match value {
+                ConfigValue::Int(height) => {
+                    let height = (*height).clamp(0, i64::from(u32::MAX)) as u32;
+
+                    if height == self.height {
+                        return false;
+                    }
+
+                    self.height = height;
+                    true
+                }
+                _ => false,
+            },
+            // A track's width is whatever it taps, so it has no channel of its
+            // own to set.
+            _ => false,
+        }
+    }
+
+    /// This track's configuration, as it would be stored.
+    pub(crate) fn config(&self, field: ConfigField) -> Option<ConfigValue> {
+        // Not text, unlike the three beside it: a height is a number, and the
+        // table's `value` is `ANY` precisely so that what a row *is* depends on
+        // its key. Never written at all when nothing has been set.
+        if let ConfigField::Height = field {
+            return (self.height > 0).then(|| ConfigValue::Int(i64::from(self.height)));
+        }
+
+        let value = match field {
+            ConfigField::Name => self.name.clone(),
+            ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
+            _ => return None,
+        };
+
+        Some(ConfigValue::Text(value))
+    }
+
+    /// Where this track's takes end on the transport, in frames.
+    ///
+    /// What an export renders up to, and what the ruler is drawn to. Zero for a
+    /// track that has recorded nothing, which is not the same as a track whose
+    /// only take sits at zero and is empty — but nothing asks the two apart.
+    pub(crate) fn end(&self) -> u64 {
+        self.snippets
+            .values()
+            .map(|s| s.at.saturating_add(s.len))
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// One take, or one piece of one.
+///
+/// See the `snippets` table for why an edit never rewrites the file this names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snippet {
+    pub(crate) id: SnippetId,
+    /// The recording it plays a stretch of.
+    ///
+    /// A reference rather than a copy of the file's name, rate and width, which
+    /// is the whole of what separating the two rows buys: several takes may name
+    /// one recording — a cut leaves two and a copy makes a third — and they
+    /// cannot come to disagree about what it holds.
+    pub(crate) recording_id: RecordingId,
+    /// Where it begins on the transport, in frames.
+    pub(crate) at: u64,
+    /// The stretch of the recording it plays, in frames.
+    pub(crate) offset: u64,
+    pub(crate) len: u64,
+    /// Where this take sits in its lane's stack.
+    ///
+    /// **Highest is on top, and on top is what plays.** Takes may overlap, and
+    /// where two do only one can be heard, so something has to say which — and
+    /// it is this rather than anything derived from where they sit. Both the
+    /// playback walk and the lane draw in this order, which is what makes what
+    /// is on top and what is heard the same take rather than two answers that
+    /// agree by luck.
+    pub(crate) ord: u32,
+    /// Whether the take is still being written.
+    ///
+    /// Live state rather than a column: a snippet that was being recorded when
+    /// the mixer stopped is, by the time anything reads it back, simply a
+    /// snippet. Nothing persists it, and a load reads every take as finished.
+    pub(crate) recording: bool,
+}
+
+/// One recording: a file on the disk, and what it holds.
+///
+/// **Never rewritten.** Every edit a take can be given — moved, cut, resized,
+/// copied, removed — writes the take's row and leaves the audio exactly as it
+/// was captured. A file goes only when no take names its recording any more,
+/// which is `tracks::store::reap`.
+#[derive(Debug, Clone)]
+pub struct Recording {
+    pub(crate) id: RecordingId,
+    /// The name within the tracks directory, never a path: the directory is a
+    /// setting, and a path stored whole would survive a change to it as a row
+    /// pointing at nothing.
+    pub(crate) file: String,
+    /// What the file holds. A rate that is not the graph's is refused rather
+    /// than resampled.
+    pub(crate) rate: u32,
+    pub(crate) channels: u8,
+    /// How long it is, in frames.
+    ///
+    /// **What bounds a resize.** A take may be pulled out to the whole of its
+    /// recording and no further, and before this existed there was nothing to
+    /// ask short of opening the file on every drag. While a take is being
+    /// written this grows with it.
+    pub(crate) frames: u64,
+    /// When the recording began, in milliseconds since the epoch.
+    ///
+    /// What the file is named after, kept so the name is derivable rather than
+    /// being the only record of when a take was made.
+    pub(crate) started: u64,
+}
+
+impl Snippet {
+    /// Where this take ends on the transport, in frames.
+    #[inline]
+    pub(crate) fn end(&self) -> u64 {
+        self.at.saturating_add(self.len)
+    }
+
+    /// Whether this take covers `position` on the transport.
+    ///
+    /// Half-open, so two halves of a cut cover the whole of what one did with
+    /// no frame belonging to both and none to neither.
+    #[inline]
+    pub(crate) fn covers(&self, position: u64) -> bool {
+        position >= self.at && position < self.end()
+    }
+}
+
+/// Where a take sits in the recording it names.
+///
+/// See [`SharedState::snippet_placement`], which is the only thing that answers
+/// one: three fields that have to be read together, because a stretch of a file
+/// means nothing without the file and neither means anything if the take is
+/// still being written into it.
+pub(crate) struct Placement {
+    /// The recording it plays, within the tracks directory.
+    pub(crate) file: String,
+    /// Where in that recording it starts, in frames.
+    pub(crate) offset: u64,
+    /// How much of it this take plays, in frames.
+    pub(crate) len: u64,
+    /// Whether the recording is still being written, in which case its waveform
+    /// is in shared state rather than on disk.
+    pub(crate) recording: bool,
 }
 
 /// One instantiated plugin in a chain.
@@ -3383,6 +5290,64 @@ impl AtomicState {
     }
 }
 
+const ARMED_BIT: u64 = 1 << 32;
+
+
+/// A lock-free mirror of a [`TrackState`].
+///
+/// [`AtomicState`]'s shape and read the same way, once per cycle, for the same
+/// reason: dragging a track's playback fader must not contend on the `tracks`
+/// mutex or wake the backend, and only the latest value matters because the
+/// smoother interpolates towards it.
+///
+/// A cell of its own rather than an [`AtomicState`] with two of its bits unused,
+/// because a track's switches are not a strip's: it has no solo (there is one
+/// solo, and it is the mixer's), and `armed` is a question no fader asks. Sharing
+/// the type would mean every reader deciding which two of the four bits meant
+/// anything here.
+#[derive(Debug)]
+pub struct AtomicTrack {
+    bits: AtomicU64,
+}
+
+impl AtomicTrack {
+    #[inline]
+    fn pack(state: TrackState) -> u64 {
+        let mut bits = u64::from(state.gain.to_bits());
+
+        if state.armed {
+            bits |= ARMED_BIT;
+        }
+
+        bits
+    }
+
+    /// Create a new shared mirror seeded with `state`.
+    #[inline]
+    pub(crate) fn shared(state: TrackState) -> Arc<Self> {
+        Arc::new(Self {
+            bits: AtomicU64::new(Self::pack(state)),
+        })
+    }
+
+    /// Store the latest state.
+    #[inline]
+    pub(crate) fn store(&self, state: TrackState) {
+        self.bits.store(Self::pack(state), Ordering::Relaxed);
+    }
+
+    /// Load the latest state.
+    #[inline]
+    pub(crate) fn load(&self) -> TrackState {
+        let bits = self.bits.load(Ordering::Relaxed);
+
+        TrackState {
+            gain: f32::from_bits(bits as u32),
+            armed: bits & ARMED_BIT != 0,
+        }
+    }
+}
+
 /// A lock-free mirror of an input port's trim.
 ///
 /// Trim is published exactly like an [`AtomicState`], and for the same reason:
@@ -3696,8 +5661,20 @@ pub struct Port {
     /// into it, so it is the one property of a port that changes what a *different*
     /// strip's routing does. Only an output port can be one.
     pub(crate) monitor: bool,
+    /// Whether this strip is armed for recording.
+    ///
+    /// Half of what decides whether a take is captured; the other half is the
+    /// arm on each track pointed at this port, and both have to be set. That
+    /// division is what lets the button on the surface mean "this channel" while
+    /// the tracks window still decides which of the takes on it are wanted.
+    pub(crate) record: bool,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
+    /// Lock-free mirror of `record` read by the audio backend.
+    ///
+    /// A cell of its own rather than a bit of [`State`], for the reason `trim`
+    /// has one: `State` is shared by ports, buses, sends and DCAs, and a DCA
+    /// carries no signal to arm. It is also folded differently — a DCA's mute
     /// Lock-free mirror of `trim` read by the audio backend.
     pub(crate) trim_control: Arc<AtomicValue>,
     /// Lock-free mirror of `polarity` read by the audio backend.
@@ -3780,6 +5757,9 @@ impl Port {
             analyze,
             meter_insertion,
             monitor,
+            // Derived from the lanes tapping this strip, never given; see
+            // `Port::record` and `SharedState::sync_strip_record`.
+            record: false,
             control: AtomicState::shared(state),
             trim_control: AtomicValue::shared(trim),
             polarity_control: AtomicPolarity::shared(polarity),
@@ -4004,6 +5984,339 @@ mod tests {
 
     use super::{AtomicMeter, AtomicState, Plugin, State};
     use crate::plugins::ConfigKey;
+
+    /// **The button on a strip works the lanes recording it.**
+    ///
+    /// One question — is this channel going to tape — asked in one place. It was
+    /// the other half of an AND, which meant a channel could be armed with every
+    /// lane on it disarmed: the button lit, and nothing captured.
+    #[test]
+    fn arming_a_strip_arms_the_lanes_on_it() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+
+        // Arming a channel with no lane makes one, which is what the button
+        // promises: a channel with nowhere to put a take cannot record.
+        state.set_strip_record(target, true);
+
+        let tracks = state.tracks_on(target);
+        assert_eq!(tracks.len(), 1, "a lane was made for it");
+
+        let armed = |id| {
+            state
+                .tracks()
+                .lock()
+                .get(&id)
+                .map(|t| t.state.armed)
+                .unwrap()
+        };
+
+        assert!(armed(tracks[0]));
+
+        // A second lane on the same channel, armed by the same press.
+        let second = state.add_track(target, Insertion::PostFader).unwrap();
+        state.set_strip_record(target, true);
+        assert!(armed(second));
+
+        state.set_strip_record(target, false);
+        assert!(!armed(tracks[0]));
+        assert!(!armed(second));
+    }
+
+    /// The strip's own switch is the answer to "is anything here armed", and is
+    /// recomputed from the lanes rather than set beside them.
+    ///
+    /// So arming a lane in the tracks window lights the button on the mixer, and
+    /// disarming *one* of two leaves it lit.
+    #[test]
+    fn a_strip_is_lit_while_any_lane_on_it_is_armed() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+
+        let lit = || state.buses().lock().get(&bus_id).map(|b| b.record).unwrap();
+
+        let first = state.add_track(target, Insertion::PostFader).unwrap();
+        let second = state.add_track(target, Insertion::PostFader).unwrap();
+
+        assert!(!lit(), "nothing armed yet");
+
+        state.set_track_arm(first, true);
+        assert!(lit(), "arming a lane lights the channel");
+
+        state.set_track_arm(second, true);
+        state.set_track_arm(first, false);
+        assert!(lit(), "one of two still armed");
+
+        state.set_track_arm(second, false);
+        assert!(!lit(), "and out again when the last one goes");
+    }
+
+    /// **Removing the last lane on a channel disarms it**, because there is
+    /// nothing left for it to record into.
+    ///
+    /// A lit button over a channel that would capture nothing is the button
+    /// lying about itself — and it would arm the next lane made there without
+    /// anybody asking.
+    #[test]
+    fn removing_the_last_lane_disarms_the_strip() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+
+        let lit = || state.buses().lock().get(&bus_id).map(|b| b.record).unwrap();
+
+        state.set_strip_record(target, true);
+        let tracks = state.tracks_on(target);
+        assert!(lit());
+
+        // A second lane, so the first removal is not the last.
+        let second = state.add_track(target, Insertion::PostFader).unwrap();
+        state.set_track_arm(second, true);
+
+        state.remove_track(tracks[0]);
+        assert!(lit(), "one lane left, still armed");
+
+        state.remove_track(second);
+        assert!(!lit(), "nothing left to record into");
+    }
+
+    /// **Arming the transport is a mode.** It survives stopping, which is what
+    /// makes "arm once and work" possible: a second pass needs one press, not
+    /// two.
+    #[test]
+    fn the_transport_arm_survives_a_stop() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let t = || state.transport().load();
+
+        state.set_transport(api::TransportCommand::Record);
+        assert!(t().armed, "armed");
+        assert!(!t().playing, "and not rolling: arming is not a start");
+
+        state.set_transport(api::TransportCommand::Play);
+        assert!(t().playing && t().recording, "rolling, and recording");
+
+        state.set_transport(api::TransportCommand::Stop);
+        assert!(!t().playing && !t().recording);
+        assert!(t().armed, "the arm is still set");
+
+        // Which is the point: one press rolls a second take.
+        state.set_transport(api::TransportCommand::Play);
+        assert!(t().recording);
+    }
+
+    /// Arming *while already rolling* is a punch-in, and disarming is a punch
+    /// out. Neither moves the playhead.
+    #[test]
+    fn arming_while_rolling_punches_in_and_out() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let t = || state.transport().load();
+
+        state.set_transport(api::TransportCommand::Play);
+        assert!(t().playing && !t().recording);
+
+        state.set_transport(api::TransportCommand::Record);
+        assert!(t().playing, "still rolling");
+        assert!(t().recording, "and now capturing");
+
+        state.set_transport(api::TransportCommand::Record);
+        assert!(t().playing, "still rolling");
+        assert!(!t().recording, "punched out");
+    }
+
+    /// **Retapping a lane tells the strip it left, not only the one it joins.**
+    ///
+    /// The button on a strip means "anything on this channel is armed". Moving
+    /// the last armed lane off a channel therefore has to put that button out —
+    /// left lit it promises a take will be made where none can be, and there is
+    /// nothing left on the channel to press it again.
+    #[test]
+    fn retapping_a_lane_disarms_the_strip_it_left() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let bus = api::TrackTarget::Bus { id: bus_id };
+
+        state.add_port(api::Direction::Input, api::Kind::Mono);
+        let port_id = *state.ports().lock().keys().next().unwrap();
+        let port = api::TrackTarget::Port { id: port_id };
+
+        let lit = |target| match target {
+            api::TrackTarget::Bus { id } => state.buses().lock().get(&id).map(|b| b.record),
+            api::TrackTarget::Port { id } => state.ports().lock().get(&id).map(|p| p.record),
+        };
+
+        // Armed through the strip, which is the press on the mixer.
+        state.set_strip_record(bus, true);
+        assert_eq!(lit(bus), Some(true));
+
+        let track_id = *state.tracks().lock().keys().next().unwrap();
+
+        state.set_track_tap(track_id, Some(port), Insertion::PostFader, ChannelMap::AUTO);
+
+        assert_eq!(lit(bus), Some(false), "the channel it left goes out");
+        assert_eq!(lit(port), Some(true), "and the one it joined lights up");
+    }
+
+    /// A lane pointed at nothing arms nothing.
+    #[test]
+    fn disconnecting_a_lane_disarms_the_strip_it_was_on() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let bus = api::TrackTarget::Bus { id: bus_id };
+
+        state.set_strip_record(bus, true);
+        let track_id = *state.tracks().lock().keys().next().unwrap();
+
+        state.set_track_tap(track_id, None, Insertion::PostFader, ChannelMap::AUTO);
+
+        assert!(!state.buses().lock().get(&bus_id).unwrap().record);
+
+        assert_eq!(
+            state.tracks().lock().get(&track_id).map(|t| t.target),
+            Some(None),
+            "and the lane is still there, holding whatever is on it"
+        );
+    }
+
+    /// **A strip going away detaches its lanes rather than taking them with
+    /// it.**
+    ///
+    /// A take is the one thing here that cannot be made again, and unplugging a
+    /// device is not a reason to throw a recording away. The lane survives with
+    /// no tap, keeping its takes, waiting to be pointed somewhere.
+    #[test]
+    fn removing_a_strip_detaches_its_lanes_and_keeps_their_takes() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono);
+        let port_id = *state.ports().lock().keys().next().unwrap();
+        let target = api::TrackTarget::Port { id: port_id };
+
+        let track_id = state.add_track(target, Insertion::PreFader).unwrap();
+        let (_, snippet_id) = state.begin_recording(track_id, 0, 48_000, 1, 0).unwrap();
+
+        state.remove_port(port_id);
+
+        let tracks = state.tracks().lock();
+        let track = tracks.get(&track_id).expect("the lane outlived the port");
+
+        assert_eq!(track.target, None, "with nothing to tap");
+        assert!(track.snippets.contains_key(&snippet_id), "and its take");
+    }
+
+    /// **A strip's arm is worked out from its lanes at load, never read back.**
+    ///
+    /// It is a column only so it survives a restart, which makes it a cache —
+    /// and a cache read as the answer is one that can be wrong. A row saying a
+    /// channel is armed with no armed lane under it, or the reverse, is a mixer
+    /// whose two surfaces disagree with nothing to say which is lying.
+    #[test]
+    fn a_strips_arm_is_derived_from_its_lanes_at_load() {
+        let config = crate::config::Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        assert!(
+            !state.buses().lock().get(&bus_id).unwrap().record,
+            "no lane on it, so nothing is armed however the row read"
+        );
+    }
+
+    /// **A take dragged across lanes leaves the one it was in.**
+    ///
+    /// The lane is not a field on a take — it is which map the take is in — so
+    /// crossing is a removal and an insertion, and getting only half of that
+    /// right is a take that plays in both lanes at once.
+    #[test]
+    fn a_take_moved_across_lanes_is_in_exactly_one() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+
+        let from = state.add_track(target, Insertion::PostFader).unwrap();
+        let to = state.add_track(target, Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(from, 0, 48_000, 2, 0).unwrap();
+
+        let lane = || super::SharedState::track_of(&state.tracks().lock(), snippet_id);
+
+        // A take still being written cannot travel: the ring feeding it belongs
+        // to the lane it started in.
+        state.move_snippet(snippet_id, 100, Some(to));
+        assert_eq!(lane(), Some(from), "still open");
+
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        state.move_snippet(snippet_id, 100, Some(to));
+        assert_eq!(lane(), Some(to));
+
+        let tracks = state.tracks().lock();
+        assert!(!tracks[&from].snippets.contains_key(&snippet_id), "left");
+        assert_eq!(tracks[&to].snippets[&snippet_id].at, 100, "and slid too");
+    }
+
+    /// A paste aimed at a lane lands there, and one aimed at a lane that has
+    /// gone falls back to the lane the take was copied from rather than being
+    /// swallowed.
+    #[test]
+    fn a_copy_lands_in_the_lane_it_is_aimed_at() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+
+        let from = state.add_track(target, Insertion::PostFader).unwrap();
+        let to = state.add_track(target, Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(from, 0, 48_000, 2, 0).unwrap();
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        let lane = |id| super::SharedState::track_of(&state.tracks().lock(), id);
+
+        let aimed = state.copy_snippet(snippet_id, 500, Some(to)).unwrap();
+        assert_eq!(lane(aimed), Some(to));
+
+        let gone = state
+            .copy_snippet(snippet_id, 900, Some(api::TrackId::random()))
+            .unwrap();
+
+        assert_eq!(
+            lane(gone),
+            Some(from),
+            "a lane that is not there is not a reason to lose the paste"
+        );
+    }
 
     #[test]
     fn plugin_setting_reports_only_real_value_changes() {

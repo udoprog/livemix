@@ -141,6 +141,16 @@ fields! {
     // a reason to restate every other surface the session has. A new word rather
     // than a reuse: nothing else here means a grid of borrowed controls.
     Surface = "surface",
+    // Where recorded audio is kept. Global rather than session-scoped: every
+    // session is looking at the same tape, and where it is written is the
+    // machine's business. Plural because it names the whole store rather than
+    // one track, which is what keeps it apart from the `name`/`color` rows a
+    // single track carries in `tracks_config`.
+    Tracks = "tracks",
+    // How tall a lane is drawn, in pixels. A track's own rather than a session's
+    // for the reason every other row in `tracks_config` is: the tape is shared,
+    // so a lane made tall enough to read is tall for whoever is looking at it.
+    Height = "height",
 }
 
 /// A field name no [`ConfigField`] answers to.
@@ -197,6 +207,18 @@ impl ConfigField {
         ConfigField::Name,
         ConfigField::Color,
         ConfigField::TextColor,
+    ];
+
+    /// The configuration a recording track carries: what it is called, and the
+    /// colours its lane is drawn in.
+    ///
+    /// No channel, for the reason a bus has none: a track's width is the width
+    /// of whatever it taps, so it is read off the strip rather than set here.
+    pub const TRACK: [ConfigField; 4] = [
+        ConfigField::Name,
+        ConfigField::Color,
+        ConfigField::TextColor,
+        ConfigField::Height,
     ];
 
     /// This field on its own, as a key.

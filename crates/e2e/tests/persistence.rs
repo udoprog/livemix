@@ -52,11 +52,21 @@ async fn an_arrangement_reaches_the_database_while_livemix_is_running() -> Resul
         // the row would be there either way.
         let deadline = Instant::now() + REACHES_DISK;
 
-        let rows = loop {
+        // Both rows, and waited for together. Opening a window writes the marker
+        // *and* a `window[0x…]` row of its own — which is what keeps moving one
+        // window from rewriting the arrangement of all of them — and they are two
+        // keys, coalesced separately. The rate limit can therefore fall between
+        // them, so either arriving says nothing about the other, and asserting on
+        // one after waiting for the other is a test that fails whenever the two
+        // land in different batches.
+        loop {
             let rows = livemix::session_settings(&db, api::SessionId::DEFAULT).await?;
 
-            if rows.iter().any(|(key, _)| key.matches("layout")) {
-                break rows;
+            let marker = rows.iter().any(|(key, _)| key.matches("layout"));
+            let window = rows.iter().any(|(key, _)| api::window_of(key).is_some());
+
+            if marker && window {
+                break;
             }
 
             ensure!(
@@ -65,14 +75,7 @@ async fn an_arrangement_reaches_the_database_while_livemix_is_running() -> Resul
             );
 
             time::sleep(Duration::from_millis(100)).await;
-        };
-
-        // The window is its own row beside the marker, which is what keeps
-        // moving one window from rewriting the arrangement of all of them.
-        ensure!(
-            rows.iter().any(|(key, _)| api::window_of(key).is_some()),
-            "the window that was opened has a row of its own: {rows:?}"
-        );
+        }
 
         Ok(())
     })

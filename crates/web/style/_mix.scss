@@ -159,34 +159,8 @@ strip {
     }
 }
 
-// One line of a strip, and the only shape a line of one ever takes.
-//
-// The blocks in it share the width between them, so a row of two gives each
-// half and a row of one gives it the lot. Every button on a strip is in one of
-// these, including the ones that stand alone, because that is what makes a
-// strip carrying two buttons exactly as tall there as a strip carrying one,
-// and a run of strips is only readable across if every strip's fader starts at
-// the same height. This was four separate rules that happened to agree.
-strip > row {
-    display: flex;
-    flex-direction: row;
-
-    > block,
-    > .rotary {
-        flex: 1 1 0;
-        min-width: 0;
-    }
-
-    > block:not(:last-child) {
-        border-top-right-radius: 0;
-        border-bottom-right-radius: 0;
-    }
-
-    > block:not(:first-child) {
-        border-top-left-radius: 0;
-        border-bottom-left-radius: 0;
-    }
-}
+// A row is `components::row`'s, and it is styled beside `block` in
+// `_controls.scss` for the reason given there.
 
 groups {
     display: flex;
