@@ -274,6 +274,16 @@ impl Room {
     }
 }
 
+/// What is being placed, which decides what it may land on.
+///
+/// The one difference between the two: the playhead is something a take lands
+/// on, and nothing lands on itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Landing {
+    Take,
+    Playhead,
+}
+
 /// How far a selection may travel, given where its earliest take starts.
 ///
 /// The whole of the rule: the *delta* is clamped, once, so every take moves by
@@ -383,9 +393,12 @@ pub(crate) enum Msg {
     /// Open the menu that says what a drag lands on, or close it.
     SnapMenu(bool),
     /// What a drag lands on.
-    SetSnap(api::Snap),
-    /// How far apart the grid lines are, in seconds.
+    /// Turn landing on and off.
+    ToggleSnap,
+    /// How far apart the grid lines are, in seconds. Zero is no grid.
     SetGrid(f64),
+    /// A grid of beats instead of seconds, or `None` to go back to seconds.
+    SetTempo(Option<api::Tempo>),
     /// An edge of a take was taken hold of, with the pointer here.
     PressEdge {
         snippet: SnippetId,
@@ -418,8 +431,8 @@ pub(crate) enum Msg {
     /// Put it past the last take there is.
     SeekEnd,
     /// The playhead was taken hold of, dragged, and let go.
-    GrabPlayhead(f64),
-    DragPlayhead(f64, bool),
+    GrabPlayhead(f64, bool),
+    DragPlayhead(f64, bool, bool),
     DropPlayhead,
     /// The pointer left the timeline, so there is nowhere it would land.
     LeftTimeline,
@@ -518,6 +531,7 @@ pub(crate) enum Msg {
     PanBy(f64),
     /// The pointer moved while a press was held.
     Moved {
+        shifted: bool,
         at: f64,
         y: f64,
         /// Whether a button is still down.
@@ -606,6 +620,15 @@ pub(crate) struct Tracks {
     /// ruler without running into each other.
     width: WidthWatch,
     ruler_width: f64,
+    /// Whether shift is down, which suspends landing for as long as it is.
+    ///
+    /// **A modifier rather than a mode**, which is what makes it worth having
+    /// beside the toggle: snapping is right almost always and wrong exactly
+    /// once — when a take has to go *just* off the grid — and reaching for a
+    /// button to say so, then reaching back, is two gestures around the one that
+    /// mattered. Read from every pointer event over the window, so it is true
+    /// for as long as the key is held and no longer.
+    shifted: bool,
     /// A lane name part-typed.
     ///
     /// **Held because this window redraws on every meter frame.** A field whose
@@ -787,6 +810,7 @@ impl Component for Tracks {
             lanes: NodeRef::default(),
             width: WidthWatch::new(),
             ruler_width: 0.0,
+            shifted: false,
             drafts: HashMap::new(),
             hovering: None,
             grabbing: false,
@@ -1324,25 +1348,31 @@ impl Component for Tracks {
                 self.snap_open = open;
                 true
             }
-            Msg::SetSnap(snap) => {
+            Msg::ToggleSnap => {
                 let mut next = self.global.tracks_config();
-
-                if next.snap == snap {
-                    return false;
-                }
-
-                next.snap = snap;
+                next.snap = !next.snap;
                 self.store_tracks(next);
                 true
             }
             Msg::SetGrid(grid) => {
                 let mut next = self.global.tracks_config();
 
-                if next.grid() == grid {
+                // **A spacing gives the tempo up.** A grid is one set of lines,
+                // and two answers to how far apart they are is a grid that has
+                // to be asked twice; see `api::TracksConfig::tempo`.
+                next.grid = Some(grid);
+                next.tempo = None;
+                self.store_tracks(next);
+                true
+            }
+            Msg::SetTempo(tempo) => {
+                let mut next = self.global.tracks_config();
+
+                if next.tempo == tempo {
                     return false;
                 }
 
-                next.grid = Some(grid);
+                next.tempo = tempo;
                 self.store_tracks(next);
                 true
             }
@@ -1513,7 +1543,9 @@ impl Component for Tracks {
                 self.menu = snippet;
                 true
             }
-            Msg::DragPlayhead(at, held) => {
+            Msg::DragPlayhead(at, held, shifted) => {
+                self.shifted = shifted;
+
                 // The hand let go somewhere off the page — over the browser's
                 // own furniture, or outside the window — so the release was
                 // delivered to the desktop. Finish as if it had let go here.
@@ -1523,7 +1555,8 @@ impl Component for Tracks {
 
                 self.hover_playhead(at)
             }
-            Msg::GrabPlayhead(at) => {
+            Msg::GrabPlayhead(at, shifted) => {
+                self.shifted = shifted;
                 self.grabbing = true;
                 self.hover_playhead(at);
                 true
@@ -1597,7 +1630,14 @@ impl Component for Tracks {
                 self.start = start;
                 true
             }
-            Msg::Moved { at, y, held } => {
+            Msg::Moved {
+                at,
+                y,
+                held,
+                shifted,
+            } => {
+                self.shifted = shifted;
+
                 // The hand let go somewhere off the page; finish the gesture as
                 // if it had let go here. Nothing is in progress most of the time
                 // — a pointer merely crossing the lanes reports this too — so it
@@ -1693,10 +1733,9 @@ impl Component for Tracks {
                             was_at
                         };
 
-                        let delta = self
-                            .snap_point(edge.saturating_add_signed(to as i64 - grab as i64))
-                            as i64
-                            - edge as i64;
+                        let want = edge.saturating_add_signed(to as i64 - grab as i64);
+                        let landed = self.snap_point(want, Landing::Take).unwrap_or(want);
+                        let delta = landed as i64 - edge as i64;
 
                         let (at, offset, len) = resized(right, delta, was_at, was_offset, was_len);
 
@@ -1954,6 +1993,8 @@ impl Component for Tracks {
                 y: down_of(&lanes_ref, &e)?,
                 // Whether anything is still held down. See `Msg::Moved`.
                 held: e.buttons() != 0,
+                // Whether landing is suspended; see `Tracks::shifted`.
+                shifted: e.shift_key(),
             })
         });
 
@@ -2166,7 +2207,7 @@ impl Tracks {
     fn ruler_grid(&self, count: usize) -> Option<f64> {
         let config = self.global.tracks_config();
 
-        if !config.snap.grid() {
+        if !config.has_grid() {
             return None;
         }
 
@@ -2277,12 +2318,6 @@ impl Tracks {
     fn aimed(&self, drag: Drag) -> i64 {
         let raw = drag.to as i64 - drag.from as i64;
 
-        let snap = self.global.tracks_config().snap;
-
-        if matches!(snap, api::Snap::Off) {
-            return raw;
-        }
-
         let Some((at, len)) = self.global.snippet_span(drag.snippet) else {
             return raw;
         };
@@ -2290,46 +2325,104 @@ impl Tracks {
         let start = at.saturating_add_signed(raw);
         let end = start.saturating_add(len);
 
-        if snap.playhead() {
-            let playhead = self.global.transport().borrow().transport.position;
-            let near = (self.span * SNAP_NEAR * self.rate()) as u64;
+        // **Whichever edge is closer.** A take is dropped *against* something
+        // from either side: butting the end of one up to where the next begins
+        // is the same gesture as starting one there, and a drag that only ever
+        // landed by its head could not do it.
+        let head = self.snap_point(start, Landing::Take);
+        let tail = self.snap_point(end, Landing::Take);
 
-            // Whichever edge is closer, so a take can be dropped *against* the
-            // playhead from either side — butting the end of one take up to
-            // where the next thing starts is the same gesture as starting one
-            // there.
-            let head = playhead.abs_diff(start);
-            let tail = playhead.abs_diff(end);
+        match (head, tail) {
+            (Some(head), Some(tail)) => {
+                if head.abs_diff(start) <= tail.abs_diff(end) {
+                    raw + (head as i64 - start as i64)
+                } else {
+                    raw + (tail as i64 - end as i64)
+                }
+            }
+            (Some(head), None) => raw + (head as i64 - start as i64),
+            (None, Some(tail)) => raw + (tail as i64 - end as i64),
+            (None, None) => raw,
+        }
+    }
 
-            if head <= near && head <= tail {
-                return raw + (playhead as i64 - start as i64);
+    /// The nearest thing `frame` would land on, if snapping is on and anything
+    /// is near enough.
+    ///
+    /// **One switch, and everything worth landing on.** The playhead, the edges
+    /// of other takes, and the grid where there is one: a timeline with nothing
+    /// to land on is one where two takes meant to start together never quite do,
+    /// and a timeline that only lands on a grid is one you cannot put a take
+    /// exactly where you are listening or exactly where the last one ended.
+    ///
+    /// The grid is the fallback rather than a candidate, because it is
+    /// *everywhere*: offered alongside the others it would always be within
+    /// half a division and would win most of the time, which is the grid getting
+    /// in the way of the two placements that are never arbitrary.
+    fn snap_point(&self, frame: u64, landing: Landing) -> Option<u64> {
+        let config = self.global.tracks_config();
+
+        // Held down, nothing sticks — for this event and no longer; see
+        // `Tracks::shifted`.
+        if !config.snap || self.shifted {
+            return None;
+        }
+
+        let near = (self.span * SNAP_NEAR * self.rate()) as u64;
+        let mut best: Option<u64> = None;
+
+        let mut offer = |candidate: u64| {
+            if candidate.abs_diff(frame) > near {
+                return;
             }
 
-            if tail <= near {
-                return raw + (playhead as i64 - end as i64);
+            if best.is_none_or(|best| candidate.abs_diff(frame) < best.abs_diff(frame)) {
+                best = Some(candidate);
+            }
+        };
+
+        // The playhead, unless it is the playhead being placed: a thing snapping
+        // to itself says nothing.
+        if matches!(landing, Landing::Take) {
+            offer(self.global.transport().borrow().transport.position);
+        }
+
+        // Every other take's edges. **Not the ones being moved**, which for a
+        // multiple drag is all of them: a selection snapping to its own members
+        // would hold it wherever it started.
+        {
+            let tracks = self.global.tracks().borrow();
+
+            for snippet in tracks.values().flat_map(|t| t.snippets.values()) {
+                if self.selected.contains(&snippet.id) {
+                    continue;
+                }
+
+                offer(snippet.at);
+                offer(snippet.at.saturating_add(snippet.len));
             }
         }
 
-        if snap.grid() {
-            let grid = self.global.tracks_config().grid() * self.rate();
-
-            if grid >= 1.0 {
-                let landed = ((start as f64 / grid).round() * grid).max(0.0) as u64;
-                return raw + (landed as i64 - start as i64);
-            }
+        if best.is_some() {
+            return best;
         }
 
-        raw
+        // The grid, which is everywhere there is one.
+        let grid = config.has_grid().then(|| config.grid() * self.rate())?;
+
+        (grid >= 1.0).then(|| ((frame as f64 / grid).round() * grid).max(0.0) as u64)
     }
 
     /// Note where a drag on the playhead has reached.
     ///
     ///
-    /// **Grid snapping is about where things land, and the playhead lands
-    /// too.** Grid only: the other thing a take snaps to is the playhead, and a
-    /// playhead snapping to itself says nothing.
+    /// **The playhead lands on things too**, on everything a take does except
+    /// itself — the edges of takes, and the grid. Putting the playhead exactly
+    /// at the start of a take is one of the two or three things anybody does
+    /// with it.
     fn hover_playhead(&mut self, at: f64) -> bool {
-        let position = Some(self.snap_grid(self.frames_of(at)));
+        let frame = self.frames_of(at);
+        let position = Some(self.snap_point(frame, Landing::Playhead).unwrap_or(frame));
 
         // Only on a change, so a pointer crossing the window costs a render per
         // place it could land on rather than one per event — which with a grid
@@ -2340,60 +2433,6 @@ impl Tracks {
 
         self.hovering = position;
         true
-    }
-
-    /// Where one point lands on the grid, if a grid is in force.
-    ///
-    /// The half of [`Tracks::snap_point`] that is about the grid alone. What a
-    /// take also snaps to is the playhead, which is meaningless for the playhead
-    /// itself.
-    fn snap_grid(&self, frame: u64) -> u64 {
-        let config = self.global.tracks_config();
-
-        if !config.snap.grid() {
-            return frame;
-        }
-
-        let grid = config.grid() * self.rate();
-
-        if grid < 1.0 {
-            return frame;
-        }
-
-        ((frame as f64 / grid).round() * grid).max(0.0) as u64
-    }
-
-    /// Where one point lands, once snapping has had its say.
-    ///
-    /// The half of [`Tracks::snapped`] that is about a *place* rather than a
-    /// gesture, so that a move and a resize land on the same things. A move asks
-    /// this of whichever of a take's two ends is nearer; a resize asks it of the
-    /// one being dragged.
-    fn snap_point(&self, frame: u64) -> u64 {
-        let snap = self.global.tracks_config().snap;
-
-        if matches!(snap, api::Snap::Off) {
-            return frame;
-        }
-
-        if snap.playhead() {
-            let playhead = self.global.transport().borrow().transport.position;
-            let near = (self.span * SNAP_NEAR * self.rate()) as u64;
-
-            if playhead.abs_diff(frame) <= near {
-                return playhead;
-            }
-        }
-
-        if snap.grid() {
-            let grid = self.global.tracks_config().grid() * self.rate();
-
-            if grid >= 1.0 {
-                return ((frame as f64 / grid).round() * grid).max(0.0) as u64;
-            }
-        }
-
-        frame
     }
 
     /// Move the view so that `focus` seconds sits `at` across it.
@@ -2478,11 +2517,19 @@ impl Tracks {
         // where they belong together.
         let config = self.global.tracks_config();
 
+        // **Whether things stick**, which is what a hand wants to know mid-drag
+        // — not which of three modes it is in. Everything worth landing on is
+        // behind this one switch; see `Tracks::snap_point`.
         let snap = Block::new("snap", "snap", self.l10n.text("tracks-snap"))
+            .icon("cursor-arrow-rays")
+            .pressed(config.snap)
+            .onclick(link.callback(|_: MouseEvent| Msg::ToggleSnap));
+
+        // How far apart the lines are, which is a setting about the *ruler*
+        // rather than about a gesture. Lit while there are any.
+        let grid = Block::new("snap", "grid", self.l10n.text("tracks-grid"))
             .icon("view-columns")
-            // Lit while a drag lands on anything, which is the one thing about
-            // this worth knowing without opening it.
-            .pressed(!matches!(config.snap, api::Snap::Off))
+            .pressed(config.has_grid())
             .anchor(self.snap_anchor.clone())
             .onclick(link.callback(|_: MouseEvent| Msg::SnapMenu(true)));
 
@@ -2512,7 +2559,7 @@ impl Tracks {
                 <TransportBar ready={ctx.props().ready} />
                 {edits}
                 {row([export])}
-                {row([snap])}
+                {row([snap, grid])}
                 {self.snap_menu(ctx)}
                 <section class="tracks-zoom">{zoom}</section>
                 {self.picker(ctx)}
@@ -2644,7 +2691,7 @@ impl Tracks {
     fn grid_marks(&self) -> Html {
         let config = self.global.tracks_config();
 
-        if !config.snap.grid() {
+        if !config.has_grid() {
             return Html::default();
         }
 
@@ -2660,13 +2707,29 @@ impl Tracks {
         let first = (self.start / grid).ceil();
         let lines = (count.ceil() as usize) + 1;
 
+        // **Where the bars are**, on a grid that has any. A grid of even seconds
+        // has none: every line is the same kind of line, and marking one out
+        // would be inventing a downbeat nobody played. A musical grid's most
+        // important line is the one at the top of each bar, and a player should
+        // not have to count beats to find it.
+        //
+        // Counted from zero rather than from the left edge, so the first beat of
+        // a bar is the first beat of *that* bar however the view is scrolled.
+        let bar = config.bar();
+
         (0..lines)
             .map(|n| {
-                let at = (first + n as f64) * grid;
+                let line = first + n as f64;
+                let at = line * grid;
                 let x = (at - self.start) / self.span * 100.0;
 
+                let downbeat = bar.is_some_and(|bar| (line as i64).rem_euclid(bar as i64) == 0);
+
                 html! {
-                    <span class="tracks-grid" style={format!("left: {x:.4}%")} />
+                    <span
+                        class={classes!("tracks-grid", downbeat.then_some("bar"))}
+                        style={format!("left: {x:.4}%")}
+                    />
                 }
             })
             .collect()
@@ -3175,7 +3238,8 @@ impl Tracks {
                     let _ = ruler.set_pointer_capture(e.pointer_id());
                 }
 
-                fraction_of(&ruler, &e).map(Msg::GrabPlayhead)
+                let shifted = e.shift_key();
+                fraction_of(&ruler, &e).map(move |at| Msg::GrabPlayhead(at, shifted))
             })
         };
 
@@ -3192,7 +3256,8 @@ impl Tracks {
                 // desktop. The first move back carries the answer, which is why
                 // it is asked here rather than watched for on the window.
                 let held = e.buttons() != 0;
-                fraction_of(&ruler, &e).map(move |at| Msg::DragPlayhead(at, held))
+                let shifted = e.shift_key();
+                fraction_of(&ruler, &e).map(move |at| Msg::DragPlayhead(at, held, shifted))
             })
         };
 
@@ -3930,12 +3995,13 @@ impl Tracks {
         }
     }
 
-    /// What a drag lands on, and how far apart the grid lines are.
+    /// How far apart the grid lines are, and whether there are any.
     ///
-    /// One menu for both, because they are one question in two halves: whether
-    /// to land on anything, and on what. The resolutions only appear while the
-    /// answer to the first is the grid — a list of spacings for a grid that is
-    /// not in force is a control that does nothing.
+    /// **Only the grid.** Whether a drag lands on things at all is a toggle
+    /// beside this rather than an entry in it: it is what a hand asks mid-drag,
+    /// and a question you answer by opening a menu is one you answer by not
+    /// bothering. What is *in* here is a setting about the ruler, and that is
+    /// the one thing this used to be mixed up with.
     fn snap_menu(&self, ctx: &Context<Self>) -> Html {
         if !self.snap_open {
             return Html::default();
@@ -3944,77 +4010,127 @@ impl Tracks {
         let link = ctx.link();
         let config = self.global.tracks_config();
 
-        let modes = api::Snap::ALL
-            .into_iter()
-            .map(|snap| {
-                let onclick = link.callback(move |_: MouseEvent| Msg::SetSnap(snap));
+        let current = config.grid();
 
-                let label = self.l10n.text(match snap {
-                    api::Snap::Grid => "tracks-snap-grid",
-                    api::Snap::Playhead => "tracks-snap-playhead",
-                    api::Snap::Off => "tracks-snap-off",
-                });
+        let stops = std::iter::once(html! {
+            // **No grid at all**, which is an ordinary way to work: you land
+            // on the playhead and on other takes instead. A choice rather
+            // than an absence, which is why it sits among the spacings and
+            // not somewhere else.
+            <button
+                type="button"
+                class={classes!("menu-option", (!config.has_grid()).then_some("active"))}
+                data-test="grid-off"
+                onclick={link.callback(|_: MouseEvent| Msg::SetGrid(0.0))}
+            >
+                {self.l10n.text("tracks-grid-off")}
+            </button>
+        })
+        .chain(api::TracksConfig::GRIDS.into_iter().map(|grid| {
+            let onclick = link.callback(move |_: MouseEvent| Msg::SetGrid(grid));
 
-                html! {
-                    <button
-                        key={label.as_ref()}
-                        type="button"
-                        class={classes!("form-toggle", (snap == config.snap).then_some("active"))}
-                        {onclick}
-                    >
-                        {label}
-                    </button>
-                }
-            })
-            .collect::<Html>();
+            // Whole seconds as seconds and anything under one as a fraction
+            // of a second, which is how the numbers are actually said.
+            let label = if grid >= 1.0 {
+                format!("{grid:.0}s")
+            } else {
+                format!("{:.0}ms", grid * 1000.0)
+            };
 
-        let grid = config.snap.grid().then(|| {
-            let current = config.grid();
-
-            let stops = api::TracksConfig::GRIDS
-                .into_iter()
-                .map(|grid| {
-                    let onclick = link.callback(move |_: MouseEvent| Msg::SetGrid(grid));
-
-                    // Whole seconds as seconds and anything under one as a
-                    // fraction of a second, which is how the numbers are
-                    // actually said.
-                    let label = if grid >= 1.0 {
-                        format!("{grid:.0}s")
-                    } else {
-                        format!("{:.0}ms", grid * 1000.0)
-                    };
-
-                    html! {
-                        <button
-                            key={label.clone()}
-                            type="button"
-                            class={classes!("menu-option", (grid == current).then_some("active"))}
-                            {onclick}
-                        >
-                            {label}
-                        </button>
-                    }
-                })
-                .collect::<Html>();
+            let on = config.has_grid() && config.bar().is_none() && grid == current;
 
             html! {
-                <>
-                    <span class="form-hint">{self.l10n.text("tracks-grid")}</span>
-                    <div class="menu-list">{stops}</div>
-                </>
+                <button
+                    key={label.clone()}
+                    type="button"
+                    class={classes!("menu-option", on.then_some("active"))}
+                    {onclick}
+                >
+                    {label}
+                </button>
             }
-        });
+        }))
+        .collect::<Html>();
+
+        // **A grid of beats, which is a different question about the same
+        // lines.** Even seconds say where things are; beats say where they
+        // *belong*, and a take placed against a bar line is placed musically
+        // rather than to the clock.
+        //
+        // It overrides the spacings above rather than sitting beside them: a
+        // grid is one set of lines, and two answers to how far apart they are is
+        // a grid that has to be asked twice. Pressing a spacing gives the tempo
+        // up, and pressing this takes it back.
+        let tempo = config.tempo.unwrap_or_default();
+        let musical = config.tempo.is_some();
+
+        let set = |change: fn(&mut api::Tempo, f64)| {
+            link.batch_callback(move |e: InputEvent| {
+                let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
+                let value = input.value().parse::<f64>().ok()?;
+
+                let mut next = tempo;
+                change(&mut next, value);
+                Some(Msg::SetTempo(Some(next)))
+            })
+        };
 
         html! {
             <ContextMenu
                 icon="view-columns"
-                prompt={self.l10n.text("tracks-snap")}
+                prompt={self.l10n.text("tracks-grid")}
                 anchor={self.snap_anchor.clone()}
                 on_close={link.callback(|()| Msg::SnapMenu(false))}
             >
-                <div class="segmented-column">{modes}</div>
-                {grid}
+                <div class="menu-list">{stops}</div>
+
+                <div class="lane-field">
+                    <span class="lane-item-label">{self.l10n.text("tracks-tempo")}</span>
+
+                    <div class="tracks-tempo">
+                        <button
+                            type="button"
+                            class={classes!("menu-option", musical.then_some("active"))}
+                            data-test="grid-tempo"
+                            onclick={link.callback(move |_: MouseEvent| {
+                                Msg::SetTempo(musical.then_some(tempo).xor(Some(tempo)))
+                            })}
+                        >
+                            {self.l10n.text("tracks-tempo-use")}
+                        </button>
+
+                        <input
+                            type="number"
+                            class="input-text input-short"
+                            data-test="grid-bpm"
+                            min={api::Tempo::MIN_BPM.to_string()}
+                            max={api::Tempo::MAX_BPM.to_string()}
+                            value={format!("{:.0}", tempo.bpm)}
+                            oninput={set(|t, v| t.bpm = v)}
+                        />
+
+                        // The signature, read as it is written: how many of what.
+                        <input
+                            type="number"
+                            class="input-text input-narrow"
+                            data-test="grid-beats"
+                            min="1"
+                            max={api::Tempo::MAX_BEATS.to_string()}
+                            value={tempo.beats.to_string()}
+                            oninput={set(|t, v| t.beats = v.max(1.0) as u32)}
+                        />
+                        <span class="tracks-tempo-over">{"/"}</span>
+                        <input
+                            type="number"
+                            class="input-text input-narrow"
+                            data-test="grid-unit"
+                            min="1"
+                            max="32"
+                            value={tempo.unit.to_string()}
+                            oninput={set(|t, v| t.unit = v.max(1.0) as u32)}
+                        />
+                    </div>
+                </div>
             </ContextMenu>
         }
     }

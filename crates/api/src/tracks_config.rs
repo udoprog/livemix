@@ -43,9 +43,9 @@ struct Stored {
     /// Whether stopping puts the playhead back where the pass began.
     #[serde(default, skip_serializing_if = "is_default")]
     return_on_stop: bool,
-    /// What a drag lands on.
+    /// Whether a drag lands on things.
     #[serde(default, skip_serializing_if = "is_default")]
-    snap: Snap,
+    snap: bool,
     /// How far apart the grid lines are, in seconds. Absent is livemix's own
     /// answer, which is [`TracksConfig::DEFAULT_GRID`].
     #[serde(default, skip_serializing_if = "is_default")]
@@ -56,45 +56,67 @@ struct Stored {
     /// what it was.
     #[serde(default, skip_serializing_if = "is_default")]
     head_width: Option<u32>,
+    /// A tempo and a time signature, where the grid is musical.
+    #[serde(default, skip_serializing_if = "is_default")]
+    tempo: Option<Tempo>,
 }
 
-/// What a take being dragged lands on.
+/// A tempo and a time signature, for a grid measured in beats.
 ///
-/// A timeline with nothing to land on is one where two takes meant to start
-/// together never quite do, and a timeline that only lands on a grid is one you
-/// cannot put a take exactly where you are listening. So there are two things
-/// worth landing on and this says which of them are in force.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// **Bars are what a musical grid is for.** A grid of even seconds says where
+/// things are; a grid of beats says where they *belong*, and the line that
+/// matters most is the one at the top of each bar — which is why a bar is drawn
+/// differently from the beats inside it rather than being left to be counted.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Snap {
-    /// The grid, and the playhead when a drag comes near it.
-    #[default]
-    Grid,
-    /// The playhead only. For placing a take against something you have just
-    /// heard rather than against a division of the clock.
-    Playhead,
-    /// Nothing: a take lands exactly where it was dropped.
-    Off,
+pub struct Tempo {
+    /// Beats per minute.
+    pub bpm: f64,
+    /// How many beats to the bar: the upper number of the signature.
+    pub beats: u32,
+    /// Which note gets the beat: the lower number. Four is a crotchet, eight a
+    /// quaver.
+    pub unit: u32,
 }
 
-impl Snap {
-    /// Every one of them, for a picker to draw.
-    pub const ALL: [Snap; 3] = [Snap::Grid, Snap::Playhead, Snap::Off];
-
-    /// Whether the grid is one of the things a drag lands on.
+impl Default for Tempo {
+    /// Four four at a hundred and twenty, which is what a metronome does when
+    /// nobody has said otherwise.
     #[inline]
-    pub fn grid(self) -> bool {
-        matches!(self, Snap::Grid)
+    fn default() -> Self {
+        Self {
+            bpm: 120.0,
+            beats: 4,
+            unit: 4,
+        }
+    }
+}
+
+impl Tempo {
+    /// The slowest and fastest worth offering, and the widest bar.
+    ///
+    /// Bounded because these are divided by: a tempo of zero is a grid line
+    /// every no seconds, which is every point on the timeline.
+    pub const MIN_BPM: f64 = 20.0;
+    pub const MAX_BPM: f64 = 400.0;
+    pub const MAX_BEATS: u32 = 32;
+
+    /// How long one beat is, in seconds.
+    ///
+    /// The unit matters: at 120 in 6/8 the beat is a quaver, which is half what
+    /// it is in 6/4 at the same tempo. Taking the lower number as read is how a
+    /// grid comes out at twice the spacing somebody asked for.
+    pub fn beat(&self) -> f64 {
+        let bpm = self.bpm.clamp(Self::MIN_BPM, Self::MAX_BPM);
+        let unit = self.unit.max(1) as f64;
+
+        60.0 / bpm * (4.0 / unit)
     }
 
-    /// Whether the playhead is.
-    ///
-    /// True for the grid as well, because a grid you cannot override by putting
-    /// something exactly where you are listening is a grid that gets in the way
-    /// of the one placement that is never arbitrary.
+    /// How many beats to the bar, bounded.
     #[inline]
-    pub fn playhead(self) -> bool {
-        matches!(self, Snap::Grid | Snap::Playhead)
+    pub fn beats(&self) -> u32 {
+        self.beats.clamp(1, Self::MAX_BEATS)
     }
 }
 
@@ -142,13 +164,31 @@ pub struct TracksConfig {
     pub directory: Option<PathBuf>,
     /// What a zoom on the timeline holds still.
     pub zoom_focus: ZoomFocus,
-    /// What a drag lands on.
-    pub snap: Snap,
+    /// Whether a drag lands on things, rather than exactly where it was let go.
+    ///
+    /// **One switch, and what it turns on is everything worth landing on**: the
+    /// playhead, the edges of other takes, and the grid where there is one. It
+    /// was a choice between them, which asked the wrong question — the grid is a
+    /// setting about the *ruler*, and which of three modes you are in is not
+    /// something a hand thinks about mid-drag. What it wants to know is whether
+    /// things stick.
+    pub snap: bool,
     /// How far apart the grid lines are, in seconds.
     ///
     /// `None` is livemix's own answer rather than any particular number, exactly
-    /// as an unset directory is: see [`TracksConfig::grid`], which resolves it.
+    /// as an unset directory is; `Some(0.0)` is **no grid at all**, which is a
+    /// choice somebody made rather than an absence. See [`TracksConfig::grid`],
+    /// which resolves the first, and [`TracksConfig::has_grid`], which answers
+    /// the second.
     pub grid: Option<f64>,
+    /// A tempo and a time signature, where the grid is musical rather than
+    /// clock time.
+    ///
+    /// **It overrides the spacing above** rather than sitting beside it: a grid
+    /// is one set of lines, and two answers to how far apart they are is a grid
+    /// that has to be asked twice. Choosing a spacing gives up the tempo and
+    /// choosing a tempo gives up the spacing, which is what the menu does.
+    pub tempo: Option<Tempo>,
     /// Whether stopping puts the playhead back where the pass began.
     ///
     /// What every desk and every sequencer calls **return to start position on
@@ -230,15 +270,41 @@ impl TracksConfig {
     /// How far apart the grid lines actually are.
     ///
     /// Resolved here so that "nothing chosen" and "one second" are one answer
-    /// rather than a question every reader has to remember to ask. A stored
-    /// value that is not a positive number is livemix's own as well: a grid of
-    /// zero would be every point on the timeline, which is no grid at all said
-    /// expensively.
+    /// rather than a question every reader has to remember to ask. Ask
+    /// [`TracksConfig::has_grid`] whether there is one at all: this answers what
+    /// it would be, which for a mixer with the grid turned off is still the
+    /// number it would come back to.
     pub fn grid(&self) -> f64 {
+        // A tempo says how far apart the lines are in beats, which is the same
+        // question answered in the other unit; see `TracksConfig::tempo`.
+        if let Some(tempo) = &self.tempo {
+            return tempo.beat();
+        }
+
         match self.grid {
-            Some(grid) if grid > 0.0 => grid,
+            Some(grid) if grid > 0.0 && grid.is_finite() => grid,
             _ => Self::DEFAULT_GRID,
         }
+    }
+
+    /// How many grid lines make a bar, where the grid is musical.
+    ///
+    /// `None` for a grid of clock time, which has no bars: every line is the
+    /// same kind of line, and marking one of them out would be inventing a
+    /// downbeat nobody played.
+    #[inline]
+    pub fn bar(&self) -> Option<u32> {
+        self.tempo.as_ref().map(Tempo::beats)
+    }
+
+    /// Whether there is a grid at all.
+    ///
+    /// **Zero is a choice, not an absence.** `None` is "nobody has said", which
+    /// resolves to livemix's own answer; `Some(0.0)` is somebody having said
+    /// *no grid*, and a timeline with no lines on it is a perfectly ordinary way
+    /// to work — you land on the playhead and on other takes instead.
+    pub fn has_grid(&self) -> bool {
+        self.tempo.is_some() || !matches!(self.grid, Some(grid) if grid <= 0.0 || grid.is_nan())
     }
 
     /// Read the settings back, or `None` if the payload is not a version this
@@ -257,6 +323,7 @@ impl TracksConfig {
             snap: stored.snap,
             grid: stored.grid,
             head_width: stored.head_width,
+            tempo: stored.tempo,
         })
     }
 
@@ -269,6 +336,7 @@ impl TracksConfig {
             snap: self.snap,
             grid: self.grid,
             head_width: self.head_width,
+            tempo: self.tempo,
         })
     }
 }
@@ -277,7 +345,7 @@ impl TracksConfig {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Snap, TracksConfig, VERSION, ZoomFocus};
+    use super::{Tempo, TracksConfig, VERSION, ZoomFocus};
 
     #[test]
     fn a_chosen_directory_survives_the_round_trip() {
@@ -285,9 +353,14 @@ mod tests {
             directory: Some(PathBuf::from("/srv/takes")),
             zoom_focus: ZoomFocus::Pointer,
             return_on_stop: true,
-            snap: Snap::Off,
+            snap: true,
             grid: Some(0.25),
             head_width: Some(320),
+            tempo: Some(Tempo {
+                bpm: 96.0,
+                beats: 6,
+                unit: 8,
+            }),
         };
 
         let payload = config.encode().unwrap();
@@ -320,9 +393,10 @@ mod tests {
                 directory: None,
                 zoom_focus: ZoomFocus::Playhead,
                 return_on_stop: false,
-                snap: Snap::Grid,
+                snap: false,
                 grid: None,
                 head_width: None,
+                tempo: None,
             })
         );
     }

@@ -196,6 +196,23 @@
 // feel. Faint, and under the takes: it is what they are placed against rather
 // than something over them, and a grid competing with a waveform for attention
 // would be the wrong way round.
+// A tempo and a time signature, read as they are written: how fast, then how
+// many of what.
+.tracks-tempo {
+    display: flex;
+    align-items: center;
+    gap: $padding-sm;
+
+    > .input-text {
+        text-align: center;
+    }
+}
+
+// The bar in a signature, which is the one part of it that is not a number.
+.tracks-tempo-over {
+    color: $hint-color;
+}
+
 .tracks-grid {
     position: absolute;
     top: 0;
@@ -204,6 +221,19 @@
     background: $border-color;
     opacity: 0.5;
     pointer-events: none;
+
+    // **The top of a bar**, on a musical grid. It is the line everything else on
+    // the grid is counted from, and a player looking for the downbeat should not
+    // have to count beats to it.
+    //
+    // Brighter rather than thicker or a different colour: the bars and the beats
+    // are the same kind of line and one is simply more important, which is what
+    // a difference of weight says and what a difference of hue would not. A grid
+    // of clock time has no bars at all — see `Tracks::grid_marks`.
+    &.bar {
+        background: $hint-color;
+        opacity: 0.75;
+    }
 }
 
 // A sweep in progress.
@@ -650,7 +680,6 @@ span.tracks-name {
     top: calc(var(--take-top) + #{$padding * 0.5});
     height: calc(var(--take-height) - #{$padding});
     box-sizing: border-box;
-    border-radius: $border-radius;
     background: color.scale($primary-color, $lightness: -30%);
     border: 1px solid color.scale($primary-color, $lightness: 10%);
     cursor: grab;

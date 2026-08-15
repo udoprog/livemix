@@ -36,7 +36,7 @@ mod solo_config;
 pub use self::solo_config::{SoloConfig, SoloMode, SoloRouting};
 
 mod tracks_config;
-pub use self::tracks_config::{Snap, TracksConfig, ZoomFocus};
+pub use self::tracks_config::{Tempo, TracksConfig, ZoomFocus};
 
 mod transport;
 pub use self::transport::{TransportCommand, TransportState};
