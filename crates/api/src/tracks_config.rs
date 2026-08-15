@@ -118,6 +118,35 @@ impl Tempo {
     pub fn beats(&self) -> u32 {
         self.beats.clamp(1, Self::MAX_BEATS)
     }
+
+    /// Which bar and beat a moment falls on, **counted from one**.
+    ///
+    /// From one because that is how music is counted: the downbeat of the first
+    /// bar is *one one*, not zero zero, and a ruler that said otherwise would be
+    /// the one thing on screen disagreeing with the person reading it.
+    ///
+    /// Rounded to the nearest beat rather than truncated. Every line this labels
+    /// is a whole number of beats from the start by construction, and the
+    /// arithmetic that put it there is floating point — so a downbeat arriving
+    /// as 3.9999 would otherwise be printed as the beat before it.
+    pub fn at(&self, seconds: f64) -> (u64, u64) {
+        let beat = self.beat();
+
+        if beat <= 0.0 || beat.is_nan() || !seconds.is_finite() {
+            return (1, 1);
+        }
+
+        let beats = (seconds / beat).round().max(0.0) as u64;
+        let per = u64::from(self.beats());
+
+        (beats / per + 1, beats % per + 1)
+    }
+
+    /// A moment as a musician would write it: the bar, then the beat in it.
+    pub fn label(&self, seconds: f64) -> String {
+        let (bar, beat) = self.at(seconds);
+        format!("{bar}.{beat}")
+    }
 }
 
 /// What a zoom on the tracks timeline keeps where it is.
@@ -346,6 +375,50 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{Tempo, TracksConfig, VERSION, ZoomFocus};
+
+    /// **Bars and beats are counted from one**, which is how music is counted:
+    /// the downbeat of the first bar is *one one*, and a ruler saying otherwise
+    /// would be the one thing on screen disagreeing with the person reading it.
+    #[test]
+    fn a_moment_is_read_as_a_bar_and_a_beat() {
+        // Four four at 120: half a second to the beat, two seconds to the bar.
+        let tempo = Tempo {
+            bpm: 120.0,
+            beats: 4,
+            unit: 4,
+        };
+
+        assert_eq!(tempo.beat(), 0.5);
+        assert_eq!(tempo.at(0.0), (1, 1), "the start is one one, never zero");
+        assert_eq!(tempo.at(0.5), (1, 2));
+        assert_eq!(tempo.at(1.5), (1, 4));
+        assert_eq!(tempo.at(2.0), (2, 1), "and the next bar begins");
+        assert_eq!(tempo.at(9.0), (5, 3));
+        assert_eq!(tempo.label(9.0), "5.3");
+
+        // **The unit is honoured.** At the same tempo in 6/8 the beat is a
+        // quaver, which is half what it is in 6/4 — taking the lower number as
+        // read is how a grid comes out at twice the spacing somebody asked for.
+        let eight = Tempo {
+            bpm: 120.0,
+            beats: 6,
+            unit: 8,
+        };
+
+        assert_eq!(eight.beat(), 0.25);
+        assert_eq!(eight.at(1.5), (2, 1), "six quavers to the bar");
+
+        // Rounded rather than truncated: every line this labels is a whole
+        // number of beats from the start, and the arithmetic that put it there
+        // is floating point, so a downbeat arriving a hair under would otherwise
+        // print as the beat before it.
+        assert_eq!(tempo.at(2.0 - 1e-9), (2, 1));
+
+        // Nonsense in, something readable out: a ruler with no numbers on it is
+        // worse than one showing the start.
+        assert_eq!(tempo.at(f64::NAN), (1, 1));
+        assert_eq!(tempo.at(-5.0), (1, 1));
+    }
 
     #[test]
     fn a_chosen_directory_survives_the_round_trip() {

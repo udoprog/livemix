@@ -121,6 +121,14 @@
     padding-left: 2px;
     pointer-events: none;
     white-space: nowrap;
+
+    // A downbeat, on a musical grid. The same fact the brighter line under it
+    // carries, said where the numbers are: bars can then be counted across the
+    // ruler without reading every one of them.
+    &.bar {
+        color: $text-color;
+        border-left-color: $hint-color;
+    }
 }
 
 // Where the playhead is.

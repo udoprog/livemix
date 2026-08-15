@@ -2168,7 +2168,7 @@ impl Tracks {
 
         html! {
             <span class="tracks-ghost" style={format!("left: {at:.4}%")}>
-                <span class="tracks-ghost-at">{timecode(seconds)}</span>
+                <span class="tracks-ghost-at">{self.reading(seconds)}</span>
             </span>
         }
     }
@@ -2637,6 +2637,24 @@ impl Tracks {
             LANE_HEIGHT
         } else {
             height.clamp(MIN_LANE_HEIGHT, MAX_LANE_HEIGHT)
+        }
+    }
+
+    /// A moment as the window is currently reading time.
+    ///
+    /// **A musical grid is read musically.** With a tempo in force the lines are
+    /// bars and beats, and a ruler that answered in seconds beside them would be
+    /// the one thing on screen that had not been told: what a hand is placing
+    /// against is bar five beat three, and having to convert that from `0:09.230`
+    /// is the conversion the tempo was set to avoid.
+    ///
+    /// Everywhere else — the transport's own clock, a take's detail line — stays
+    /// in clock time, because those say how long something *is* rather than
+    /// where it falls.
+    fn reading(&self, seconds: f64) -> String {
+        match self.global.tracks_config().tempo {
+            Some(tempo) => tempo.label(seconds),
+            None => timecode(seconds),
         }
     }
 
@@ -3326,9 +3344,24 @@ impl Tracks {
                         let seconds = (first + n as f64) * step;
                         let at = (seconds - self.start) / self.span * 100.0;
 
+                        // On a musical grid this is a bar and a beat rather than
+                        // a clock; see `Tracks::reading`. A reading on a
+                        // *downbeat* is set apart, so the bars can be counted
+                        // across the ruler without reading every number — the
+                        // same fact the brighter line beneath it carries, said
+                        // where the numbers are.
+                        let downbeat = self
+                            .global
+                            .tracks_config()
+                            .bar()
+                            .is_some_and(|bar| ((first as i64 + n as i64) % bar as i64) == 0);
+
                         html! {
-                            <span class="tracks-tick" style={format!("left: {at:.4}%")}>
-                                {timecode(seconds)}
+                            <span
+                                class={classes!("tracks-tick", downbeat.then_some("bar"))}
+                                style={format!("left: {at:.4}%")}
+                            >
+                                {self.reading(seconds)}
                             </span>
                         }
                     })
