@@ -130,6 +130,18 @@ pub(crate) enum Picking {
     Feed(TrackId),
 }
 
+/// Which of a lane's two points a menu is asking about.
+///
+/// A lane has two, and they are the same four choices about two different
+/// things: where a take is captured from, and where it is summed back in. One
+/// picker answers both, told which by this, because a second copy of four
+/// buttons would be four buttons to keep in step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Point {
+    Tap,
+    Feed,
+}
+
 /// A take being dragged, and where it would land.
 ///
 /// Both halves in one value, like a strip drag and unlike an effect drag: what
@@ -671,6 +683,9 @@ pub(crate) enum Msg {
     Editing(TrackId, String),
     Rename(TrackId),
     Revert(TrackId),
+    /// Give a lane's own name up, so it goes back to being called after whatever
+    /// it records.
+    ResetName(TrackId),
     /// Move a lane up or down the column.
     Reorder(TrackId, i32),
     /// Make a lane on this strip.
@@ -702,7 +717,7 @@ pub(crate) enum Msg {
     /// questions: one is where a lane is pointed and the other where on it, and
     /// a menu answering both meant every repoint asking you to confirm a point
     /// you had not come to change.
-    PointAt(Option<TrackId>),
+    PointAt(Option<Aimed<(TrackId, Point)>>),
     /// Press a take. `extend` is whether the hand was holding a modifier, which
     /// is what makes it a second selection rather than a replacement.
     /// Press the background: nothing is selected.
@@ -903,8 +918,9 @@ pub(crate) struct Tracks {
     /// What the strip picker positions itself against. One ref for adding and
     /// for repointing, since only one of them is ever up.
     anchor: NodeRef,
-    /// Which lane has its tap-point menu open.
-    pointing: Option<TrackId>,
+    /// Which lane has a point menu open, which of its two points it is about,
+    /// and where the press that opened it landed.
+    pointing: Option<Aimed<(TrackId, Point)>>,
     /// Which lane has its own menu open — the one a right-click on a head
     /// opens, carrying everything the head may have given up for height — and
     /// where the press that opened it landed.
@@ -925,7 +941,7 @@ pub(crate) struct Tracks {
     ///
     /// Takes have none: what a take's menu is placed against is the pointer that
     /// asked for it, so there is nothing to measure; see [`Aimed`].
-    anchors: RefCell<HashMap<TrackId, (NodeRef, NodeRef, NodeRef)>>,
+    anchors: RefCell<HashMap<TrackId, (NodeRef, NodeRef)>>,
     /// The ruler, which every reading along the timeline is measured against.
     ///
     /// Measured directly rather than off the event, because `client_x` is
@@ -1118,7 +1134,7 @@ impl Component for Tracks {
                         self.picking = None;
                     }
 
-                    if self.pointing.is_some_and(|id| tracks.get(&id).is_none()) {
+                    if self.pointing.is_some_and(|p| tracks.get(&p.at.0).is_none()) {
                         self.pointing = None;
                     }
 
@@ -1278,6 +1294,19 @@ impl Component for Tracks {
                 true
             }
             Msg::Revert(track_id) => self.drafts.remove(&track_id).is_some(),
+            Msg::ResetName(track_id) => {
+                // The draft goes too, or the field puts back what was being
+                // typed the next time it is left.
+                self.drafts.remove(&track_id);
+
+                self.global.set_track_config(
+                    track_id,
+                    api::ConfigField::Name.key(),
+                    api::ConfigValue::Text(String::new()),
+                );
+
+                true
+            }
             Msg::Reorder(track_id, delta) => {
                 self.global.reorder_track(track_id, delta);
                 false
@@ -1397,12 +1426,12 @@ impl Component for Tracks {
                 self.picking = picking;
                 true
             }
-            Msg::PointAt(track_id) => {
-                if self.pointing == track_id {
+            Msg::PointAt(aimed) => {
+                if self.pointing == aimed {
                     return false;
                 }
 
-                self.pointing = track_id;
+                self.pointing = aimed;
                 true
             }
             Msg::ClearSelection => {
@@ -2920,11 +2949,11 @@ impl Tracks {
     ///
     /// Made on first ask and kept, so a ref is attached to its element on every
     /// render rather than only while a menu is open; see [`Tracks::anchors`].
-    fn lane_anchors(&self, track_id: TrackId) -> (NodeRef, NodeRef, NodeRef) {
+    fn lane_anchors(&self, track_id: TrackId) -> (NodeRef, NodeRef) {
         self.anchors
             .borrow_mut()
             .entry(track_id)
-            .or_insert_with(|| (NodeRef::default(), NodeRef::default(), NodeRef::default()))
+            .or_insert_with(|| (NodeRef::default(), NodeRef::default()))
             .clone()
     }
 
@@ -2937,17 +2966,9 @@ impl Tracks {
     /// that case, since on such a lane the only way to ask is the head's own
     /// menu.
     fn lane_source_anchor(&self, track_id: TrackId) -> NodeRef {
-        let (source, _, head) = self.lane_anchors(track_id);
+        let (source, head) = self.lane_anchors(track_id);
 
         if source.get().is_some() { source } else { head }
-    }
-
-    /// Where a lane's tap-point menu places itself; see
-    /// [`Tracks::lane_source_anchor`].
-    fn lane_tap_anchor(&self, track_id: TrackId) -> NodeRef {
-        let (_, tap, head) = self.lane_anchors(track_id);
-
-        if tap.get().is_some() { tap } else { head }
     }
 
     /// How tall a lane is drawn.
@@ -3757,31 +3778,73 @@ impl Tracks {
     /// questions: one is about where a lane is pointed and the other about where
     /// on it, and a menu answering both meant every repoint asking you to
     /// confirm a point you had not come to change.
+    /// One of a lane's two points, as the button that opens the menu about it.
+    ///
+    /// The strip's own tap glyph, tinted as `meter-tap` is, because it is the
+    /// same picture answering the same question: the fader, the star for that
+    /// side's effects, and a caret marking which of the four points is read. A
+    /// lane tapping `PostFader` and a meter tapping `PostFader` are one fact
+    /// about one strip, and drawing them differently would be saying they are
+    /// two. The menu it opens is the same one for the same reason.
+    fn point_button(
+        &self,
+        ctx: &Context<Self>,
+        track_id: TrackId,
+        point: Point,
+        insertion: Insertion,
+    ) -> Block {
+        let title = match point {
+            Point::Tap => "tracks-tap",
+            Point::Feed => "tracks-feed-at",
+        };
+
+        Block::new("meter-tap", "lane-menu-point", self.l10n.text(title))
+            .body(tap_glyph(insertion))
+            .active(self.pointing.is_some_and(|p| p.at == (track_id, point)))
+            .onclick(ctx.link().callback(move |e: MouseEvent| {
+                Msg::PointAt(Some(Aimed::of((track_id, point), &e)))
+            }))
+    }
+
     fn point_picker(&self, ctx: &Context<Self>) -> Html {
-        let Some(track_id) = self.pointing else {
+        let Some(aimed) = self.pointing else {
             return Html::default();
         };
 
+        let (track_id, point) = aimed.at;
         let link = ctx.link();
 
+        // Which of the lane's two points this is about. A lane with no feed of
+        // its own is heard at its tap, so that is the point the feed's button
+        // shows and the one this opens on — the honest answer to "where is it
+        // summed in", which is what the button was pressed to change.
         let current = self
             .global
             .tracks()
             .borrow()
             .get(&track_id)
-            .map(|t| t.insertion)
+            .map(|t| match point {
+                Point::Tap => t.insertion,
+                Point::Feed => t.feed.map(|f| f.insertion).unwrap_or(t.insertion),
+            })
             .unwrap_or_default();
 
-        let on_change = link.callback(move |at| Msg::RetapPoint(track_id, at));
+        let on_change = link.callback(move |at| match point {
+            Point::Tap => Msg::RetapPoint(track_id, at),
+            Point::Feed => Msg::FeedPoint(track_id, at),
+        });
 
         html! {
             <ContextMenu
-                // The point it taps *now*, drawn with the same glyph the button
+                // The point it is at *now*, drawn with the same glyph the button
                 // that opened this is wearing — and the same one the button that
                 // would move it there wears.
                 glyph={tap_glyph(current)}
-                prompt={self.l10n.text("tracks-tap-prompt")}
-                anchor={self.lane_tap_anchor(track_id)}
+                prompt={self.l10n.text(match point {
+                    Point::Tap => "tracks-tap-prompt",
+                    Point::Feed => "tracks-feed-prompt-at",
+                })}
+                at={aimed.point()}
                 on_close={link.callback(|()| Msg::PointAt(None))}
             >
                 {insertion_toggle(current, on_change)}
@@ -4007,25 +4070,19 @@ impl Tracks {
                 .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id)))
         });
 
-        // **Where on the strip this lane taps** — and only that. Which strip is
-        // the line above's, because that is the line that names it: each control
-        // opens the menu about the thing it draws.
+        // **Where on the strip a lane taps is not on the head.** It is a setting
+        // rather than something worked: a lane is pointed once when it is made
+        // and almost never after, where mute, solo and arm are pressed while
+        // mixing. A button permanently on every head for it is one more thing to
+        // read past on every one of them, and heads are read down a column.
         //
-        // The strip's own tap glyph, tinted as `meter-tap` is, because it is the
-        // same picture answering the same question: the fader, the star for that
-        // side's effects, and a caret marking which of the four points is read.
-        // A lane tapping `PostFader` and a meter tapping `PostFader` are one
-        // fact about one strip, and drawing them differently would be saying
-        // they are two. The menu it opens is the same one for the same reason.
+        // It is in the lane's own menu, beside the strip it names, which is also
+        // the one place the two halves of "what is tapped, and where" can be read
+        // as the one question they are; see [`Tracks::lane_menu`].
+        //
         // This lane's own anchors, attached on every render whether a menu is
         // open or not; see [`Tracks::anchors`].
-        let (source_anchor, tap_anchor, head_anchor) = self.lane_anchors(track_id);
-
-        let tap = Block::new("meter-tap", "tap", self.l10n.text("tracks-tap"))
-            .body(tap_glyph(track.insertion))
-            .active(self.pointing == Some(track_id))
-            .anchor(tap_anchor)
-            .onclick(link.callback(move |_: MouseEvent| Msg::PointAt(Some(track_id))));
+        let (source_anchor, head_anchor) = self.lane_anchors(track_id);
 
         // A knob rather than a fader, and it takes a row like the strip's trim
         // and balance do. `.thumb` is the *fader*: it is `writing-mode:
@@ -4259,7 +4316,7 @@ impl Tracks {
                             // they are on the surface should not have to learn
                             // it again over here. The tap point follows, being
                             // the one thing only a lane has.
-                            {row(mute.into_iter().chain(solo).chain([arm, tap]))}
+                            {row(mute.into_iter().chain(solo).chain([arm]))}
                             <Rotary
                                 name={self.l10n.text("tracks-gain")}
                                 label={self.l10n.text("tracks-gain-label")}
@@ -4812,23 +4869,30 @@ impl Tracks {
         let track_id = track.id;
         let fader = self.strip_fader(track_id).map(|(_, fader)| fader);
 
-        // **One item is one button, with its words inside it.**
-        //
-        // The same `Block` the head wears — same element, same tint, same
-        // pressed state, same minimum width — carrying the glyph *and* what it
-        // does. A tile with a caption floating beside it is two things where
-        // there is one, and only half of it looks pressable; and the glyph
-        // beside the words is how you learn which button on the head this is.
-        // A lane's items say the same thing twice — the words on the button are
-        // what it does, and hovering one has nothing more to add. See
-        // [`Tracks::menu_item`], which the take's menu uses the other way round.
-        let item = |purpose, test, label: String, glyph: Html, pressed, onclick| {
-            menu_item(purpose, test, label.clone(), label, glyph, pressed, onclick)
-        };
-
         let icon = |name: &'static str| html! { <span class={classes!("icon", name)} /> };
 
-        let on_point = link.callback(move |at| Msg::RetapPoint(track_id, at));
+        // **The head's own three, and literally the head's own three.** Same
+        // element, same tint, same pressed state, same order — so what is learned
+        // here is where to press on the head afterwards, which is the whole
+        // reason a lane too short for buttons still has this menu.
+        let mute = fader.map(|fader| {
+            Block::new("mute", "lane-menu-mute", self.l10n.text("strip-mute"))
+                .body(html! { { self.l10n.text("strip-mute-label") } })
+                .pressed(fader.mute)
+                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleMute(track_id)))
+        });
+
+        let solo = fader.map(|fader| {
+            Block::new("solo", "lane-menu-solo", self.l10n.text("strip-solo"))
+                .body(html! { { self.l10n.text("strip-solo-label") } })
+                .pressed(fader.solo)
+                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id)))
+        });
+
+        let arm = Block::new("record", "lane-menu-arm", self.l10n.text("tracks-arm"))
+            .icon("record-circle")
+            .pressed(track.armed)
+            .onclick(link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)));
 
         let ongain = link.callback(move |knob: i32| {
             let gain = gain::to_gain(knob.max(0) as u32, gain::FADER_STEPS);
@@ -4861,12 +4925,12 @@ impl Tracks {
                 // too short to hold a field this is the only place it can be:
                 // see `Room::stacked`, where the head shows the name as a line
                 // of text rather than as a control it has no room for.
-                <label class="lane-field">
-                    <span class="lane-item-label">{self.l10n.text("tracks-name")}</span>
+                <div class="segmented">
                     <input
                         type="text"
                         class="input-text"
                         data-test="lane-menu-name"
+                        title={self.l10n.text("tracks-name")}
                         value={
                             self.drafts
                                 .get(&track_id)
@@ -4881,45 +4945,31 @@ impl Tracks {
                             Some(Msg::Editing(track_id, input.value()))
                         })}
                     />
-                </label>
-                // **Three sections, because there are three questions here**, and
-                // the same idiom the strip picker uses for its own three: a
-                // heading and then the things under it. In one run they were nine
-                // items of four different kinds — what the signal is doing, what
-                // is being recorded, where the lane sits in the column — and the
-                // only way to find one was to read all of them.
-                <span class="form-hint">{self.l10n.text("tracks-menu-signal")}</span>
-                <div class="menu-list">
-                    // The same three, in the same order the head and the mixer
-                    // draw them; see the head's own row.
-                    if let Some(fader) = fader {
-                        {item(
-                            "mute",
-                            "lane-menu-mute",
-                            self.l10n.text("strip-mute").to_string(),
-                            html! {
-                                <span class="lane-item-glyph">
-                                    {self.l10n.text("strip-mute-label")}
-                                </span>
-                            },
-                            Some(fader.mute),
-                            link.callback(move |_: MouseEvent| Msg::ToggleMute(track_id)),
-                        )}
-                        {item(
-                            "solo",
-                            "lane-menu-solo",
-                            self.l10n.text("strip-solo").to_string(),
-                            html! {
-                                <span class="lane-item-glyph">
-                                    {self.l10n.text("strip-solo-label")}
-                                </span>
-                            },
-                            Some(fader.solo),
-                            link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id)),
-                        )}
+                    // **The way back to no name**, joined to the field like every
+                    // other cleared value here (`components::color_input`).
+                    // Offered only when there is one to clear: a lane with no
+                    // name of its own is *already* showing what it records, which
+                    // is what the placeholder says, and a button that would put
+                    // it back to what it is showing is a button that does nothing.
+                    if !track.name.is_empty() {
+                        <span
+                            class="btn"
+                            data-test="lane-menu-name-reset"
+                            title={self.l10n.text("tracks-name-reset")}
+                            onclick={link.callback(move |_: MouseEvent| Msg::ResetName(track_id))}
+                        >
+                            <span class="icon backspace" />
+                        </span>
                     }
                 </div>
-                // The fader only when it is not on the head: it is the one item
+                // **The same three, collapsed into the row the head draws them
+                // in** — mute, solo, arm, in the mixer's own order. As a column
+                // of captioned items they were three lines saying what three
+                // glyphs say, and the shape of them was the one thing that did
+                // *not* match the head they teach you to press.
+                {row(mute.into_iter().chain(solo).chain([arm]))}
+
+                // The fader only when it is not on the head: it is the one thing
                 // here that is a *control* rather than an act, and two of them
                 // live at once would be two places showing one number.
                 if !room.stacked {
@@ -4938,42 +4988,38 @@ impl Tracks {
                     </div>
                 }
 
-                <span class="form-hint">{self.l10n.text("tracks-menu-recording")}</span>
-                <div class="menu-list">
-                    {item(
-                        "record",
-                        "lane-menu-arm",
-                        self.l10n.text("tracks-arm").to_string(),
-                        icon("record-circle"),
-                        Some(track.armed),
-                        link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)),
-                    )}
+                // **Which strip, and where on it, as one group.** They are two
+                // halves of one sentence — *this channel, after its effects* —
+                // and reading them as one is the whole reason they are joined:
+                // apart, the point sat under a heading of its own as four
+                // full-width buttons, which is four lines to say a thing the
+                // glyph beside the name says.
+                //
+                // The point is a button rather than the four laid out, for the
+                // same reason it is a button on a strip: it is a setting, asked
+                // rarely, and the menu behind it is already the one the meter and
+                // the analyzer are pointed with.
+                <span class="form-hint">{self.l10n.text("tracks-menu-tap")}</span>
+                {row([
                     // **Which strip this lane records, as a button like the rest
                     // of them.** It carried a purpose no stylesheet had a variant
                     // for, so it had no ground, no hover and no pressed state —
                     // which is a `block` drawn as bare markup, and read as a
                     // caption floating among the buttons rather than as one of
                     // them. The same gap `snap` and `reorder` had.
-                    {item(
-                        "source",
-                        "lane-menu-source",
-                        self.source_name(track),
-                        icon("arrow-right-circle"),
-                        None,
-                        link.callback(move |_: MouseEvent| {
+                    Block::new("source", "lane-menu-source", self.l10n.text("tracks-source-prompt"))
+                        .extra("lane-item")
+                        .body(html! {
+                            <>
+                                {icon("arrow-right-circle")}
+                                <span class="lane-item-label">{self.source_name(track)}</span>
+                            </>
+                        })
+                        .onclick(link.callback(move |_: MouseEvent| {
                             Msg::Pick(Some(Picking::Strip(track_id)))
-                        }),
-                    )}
-                </div>
-                // The tap point in full rather than as a way into another menu:
-                // `insertion_toggle` is four buttons, which is smaller than the
-                // sentence it would take to say that a submenu exists — and it
-                // is the same control the meter and the analyzer are pointed
-                // with, so it is already known.
-                <div class="lane-field">
-                    <span class="lane-item-label">{self.l10n.text("tracks-tap")}</span>
-                    {insertion_toggle(track.insertion, on_point)}
-                </div>
+                        })),
+                    self.point_button(ctx, track_id, Point::Tap, track.insertion),
+                ])}
 
                 // **Where the lane is *heard*, which is a different question
                 // from where it records.** They are the same place until
@@ -4982,63 +5028,61 @@ impl Tracks {
                 // one thing a tap cannot express: summing every lane into one
                 // aux bus rather than riding ten faders.
                 //
-                // Its own section rather than a row in the one above, because
-                // the two are opposite directions through the same lane, and a
-                // menu that put them side by side would be inviting you to read
-                // the second as more of the first.
+                // Its own group rather than more of the one above, because the
+                // two are opposite directions through the same lane; drawn to the
+                // same shape, because they are the same pair of questions.
                 <span class="form-hint">{self.l10n.text("tracks-menu-feed")}</span>
-                <div class="menu-list">
-                    {item(
-                        "source",
-                        "lane-menu-feed",
-                        self.feed_name(track),
-                        icon("arrow-right-circle"),
-                        None,
-                        link.callback(move |_: MouseEvent| {
+                {row([
+                    Block::new("source", "lane-menu-feed", self.l10n.text("tracks-feed-prompt"))
+                        .extra("lane-item")
+                        .body(html! {
+                            <>
+                                {icon("arrow-right-circle")}
+                                <span class="lane-item-label">{self.feed_name(track)}</span>
+                            </>
+                        })
+                        .onclick(link.callback(move |_: MouseEvent| {
                             Msg::Pick(Some(Picking::Feed(track_id)))
-                        }),
-                    )}
-                </div>
-                // Only for a lane that has a feed of its own. One heard where it
-                // is recorded is pointed by the tap's control above, and a second
-                // one here would be two places showing one number.
-                if let Some(feed) = track.feed {
-                    <div class="lane-field">
-                        <span class="lane-item-label">{self.l10n.text("tracks-feed-at")}</span>
-                        {insertion_toggle(
-                            feed.insertion,
-                            link.callback(move |at| Msg::FeedPoint(track_id, at)),
-                        )}
-                    </div>
-                }
+                        })),
+                    // A lane with no feed of its own is heard at its tap, so that
+                    // is the point this shows: the honest answer to where it is
+                    // summed in, rather than a blank standing for "the same as
+                    // the one above".
+                    self.point_button(
+                        ctx,
+                        track_id,
+                        Point::Feed,
+                        track.feed.map(|f| f.insertion).unwrap_or(track.insertion),
+                    ),
+                ])}
 
+                // **What is done to the lane itself**, as one group. The two
+                // arrows carry no words: what they do is the picture, and *up*
+                // and *down* written beside a chevron pointing up and a chevron
+                // pointing down is the same thing said twice at four times the
+                // width. The bin keeps its words, because a picture is not enough
+                // warning for the one control here that cannot be undone by
+                // pressing it again.
                 <span class="form-hint">{self.l10n.text("tracks-menu-lane")}</span>
-                <div class="menu-list">
-                    {item(
-                        "reorder",
-                        "lane-menu-up",
-                        self.l10n.text("tracks-move-up").to_string(),
-                        icon("chevron-up"),
-                        None,
-                        link.callback(move |_: MouseEvent| Msg::Reorder(track_id, -1)),
-                    )}
-                    {item(
-                        "reorder",
-                        "lane-menu-down",
-                        self.l10n.text("tracks-move-down").to_string(),
-                        icon("chevron-down"),
-                        None,
-                        link.callback(move |_: MouseEvent| Msg::Reorder(track_id, 1)),
-                    )}
-                    {item(
-                        "remove",
-                        "lane-menu-remove",
-                        self.l10n.text("tracks-remove-track").to_string(),
-                        icon("trash"),
-                        None,
-                        link.callback(move |_: MouseEvent| Msg::Remove(track_id)),
-                    )}
-                </div>
+                {row([
+                    Block::new("reorder", "lane-menu-up", self.l10n.text("tracks-move-up"))
+                        .icon("chevron-up")
+                        .onclick(link.callback(move |_: MouseEvent| Msg::Reorder(track_id, -1))),
+                    Block::new("reorder", "lane-menu-down", self.l10n.text("tracks-move-down"))
+                        .icon("chevron-down")
+                        .onclick(link.callback(move |_: MouseEvent| Msg::Reorder(track_id, 1))),
+                    Block::new("remove", "lane-menu-remove", self.l10n.text("tracks-remove-track"))
+                        .extra("lane-item")
+                        .body(html! {
+                            <>
+                                {icon("trash")}
+                                <span class="lane-item-label">
+                                    {self.l10n.text("tracks-remove-track-label")}
+                                </span>
+                            </>
+                        })
+                        .onclick(link.callback(move |_: MouseEvent| Msg::Remove(track_id))),
+                ])}
             </ContextMenu>
         }
     }

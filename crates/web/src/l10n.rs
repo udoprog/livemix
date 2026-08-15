@@ -255,6 +255,74 @@ mod tests {
         }
     }
 
+    /// **And every key the code asks for exists.**
+    ///
+    /// The test above walks the *file*, which says nothing about whether
+    /// anything asks for a key that is not in it — and a missing key renders as
+    /// its own name, so the surface reads `tracks-name` where a sentence should
+    /// be and nothing anywhere says so. That is exactly how `tracks-name` came
+    /// to be shipped missing.
+    ///
+    /// Only the keys written as literals, which is nearly all of them: one
+    /// reached through a `match` or a helper returning `&'static str` is not
+    /// visible here, and those are the ones the file test covers from the other
+    /// end. Reading the sources at test time rather than embedding them, because
+    /// what is being checked is *every* call site and there is no list of the
+    /// files to embed that would not itself go stale.
+    #[test]
+    fn every_key_the_code_asks_for_exists() {
+        fn used(dir: &std::path::Path, into: &mut Vec<(String, String)>) {
+            let entries = std::fs::read_dir(dir).expect("the crate's own sources");
+
+            for entry in entries.flatten() {
+                let path = entry.path();
+
+                if path.is_dir() {
+                    used(&path, into);
+                    continue;
+                }
+
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+
+                let source = std::fs::read_to_string(&path).expect("a source file");
+                let where_ = path.display().to_string();
+
+                for call in ["l10n.text(\"", "l10n.msg(\""] {
+                    for (at, _) in source.match_indices(call) {
+                        let rest = &source[at + call.len()..];
+
+                        let Some(end) = rest.find('"') else {
+                            continue;
+                        };
+
+                        into.push((rest[..end].to_owned(), where_.clone()));
+                    }
+                }
+            }
+        }
+
+        let l10n = L10n::new(Locale::EN_US);
+        let mut asked = Vec::new();
+        used(std::path::Path::new("src"), &mut asked);
+
+        assert!(
+            asked.len() > 100,
+            "the scan found {} keys, which means it stopped working rather than \
+             that the application stopped asking for any",
+            asked.len(),
+        );
+
+        for (key, at) in asked {
+            assert_ne!(
+                l10n.text(&key),
+                key,
+                "{at} asks for {key}, which is missing"
+            );
+        }
+    }
+
     #[test]
     fn placeables_are_interpolated() {
         let l10n = L10n::new(Locale::EN_US);

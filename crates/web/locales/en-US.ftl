@@ -514,6 +514,9 @@ tracks-rewind = Back to the start
 tracks-cut = Cut the selected take at the playhead
 tracks-remove = Remove the selected take
 tracks-remove-track = Remove this track and every take on it
+tracks-remove-track-label = Remove
+tracks-name = What this track is called. Left empty it is named after whatever it records
+tracks-name-reset = Give the name up, so the track is called after whatever it records
 tracks-export = Export the selected tracks, rendered whole
 tracks-export-takes = Export the selected takes on their own
 tracks-raise = Bring the selected takes forward — where takes overlap, the one in front is the one you hear
@@ -542,8 +545,7 @@ tracks-take-users =
     }
 
 # The sections of a track's own menu, and of a take's.
-tracks-menu-signal = Signal
-tracks-menu-recording = Recording
+tracks-menu-tap = Records
 tracks-menu-lane = This track
 tracks-menu-playhead = Playhead
 tracks-menu-stack = Stack
@@ -553,7 +555,8 @@ tracks-menu-feed = Playback
 # same until you say otherwise, which is what the first of these says.
 tracks-feed-tap = Back where it is recorded
 tracks-feed-prompt = Which channel this track plays into
-tracks-feed-at = Where it plays in
+tracks-feed-prompt-at = Play back at
+tracks-feed-at = Where on that channel it plays in
 
 # A take that cannot be played where its lane is heard, and the two ways out.
 tracks-take-mismatch = Recorded with { $take } channels, played into { $name } with { $feed }
