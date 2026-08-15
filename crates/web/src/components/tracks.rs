@@ -2152,6 +2152,42 @@ impl Tracks {
         }
     }
 
+    /// How far apart the ruler's readings are when they follow the grid.
+    ///
+    /// `None` where there is no grid in force, or where following it would put
+    /// the readings somewhere useless — a grid so fine that a whole screen of it
+    /// is a solid row of numbers, or so coarse that none of it is on screen.
+    /// Then the ruler falls back to dividing the view evenly, which is what it
+    /// has always done.
+    ///
+    /// Where the grid is finer than there is room for, the step is a *multiple*
+    /// of it: every reading still lands on a line, there are simply fewer of
+    /// them than there are lines.
+    fn ruler_grid(&self, count: usize) -> Option<f64> {
+        let config = self.global.tracks_config();
+
+        if !config.snap.grid() {
+            return None;
+        }
+
+        let grid = config.grid();
+
+        // Guarded against a grid of nothing rather than trusted: the step below
+        // divides by it, and a zero or a NaN would put every reading in the same
+        // place or in none.
+        if !grid.is_finite() || grid <= 0.0 || self.span <= 0.0 {
+            return None;
+        }
+
+        // How many lines a reading has to span for them all to fit.
+        let per = (self.span / grid / count as f64).ceil().max(1.0);
+        let step = grid * per;
+
+        // A step wider than the view puts no reading on screen at all, which is
+        // a ruler with nothing on it.
+        (step <= self.span).then_some(step)
+    }
+
     /// The graph's sample rate, or a fallback.
     ///
     /// Everything on this window is measured in frames, and the only thing that
@@ -3176,18 +3212,48 @@ impl Tracks {
         // narrow one is a row of overlapping numbers. See `ruler_ticks`.
         let count = ruler_ticks(self.ruler_width);
 
-        let ticks = (0..=count)
-            .map(|n| {
-                let at = n as f64 / count as f64;
-                let seconds = self.start + at * self.span;
+        // **On the grid where there is one.** A ruler whose numbers fall between
+        // the lines a take lands on is one you have to read twice to place
+        // anything: the lines say where things go and the numbers say what time
+        // it is, and if they disagree neither answers the question. Every reading
+        // is on a line, and where there are more lines than readings it is every
+        // second, fourth, fifth line — whatever divides them into the room there
+        // is.
+        let ticks = match self.ruler_grid(count) {
+            Some(step) => {
+                // From the first line at or after the left edge, so the numbers
+                // stay put as the view is panned rather than being counted from
+                // it — the same thing `grid_marks` does with the lines they sit
+                // on, so the two cannot drift apart.
+                let first = (self.start / step).ceil();
+                let lines = (self.span / step).ceil() as usize + 1;
 
-                html! {
-                    <span class="tracks-tick" style={format!("left: {:.4}%", at * 100.0)}>
-                        {timecode(seconds)}
-                    </span>
-                }
-            })
-            .collect::<Html>();
+                (0..lines)
+                    .map(|n| {
+                        let seconds = (first + n as f64) * step;
+                        let at = (seconds - self.start) / self.span * 100.0;
+
+                        html! {
+                            <span class="tracks-tick" style={format!("left: {at:.4}%")}>
+                                {timecode(seconds)}
+                            </span>
+                        }
+                    })
+                    .collect::<Html>()
+            }
+            None => (0..=count)
+                .map(|n| {
+                    let at = n as f64 / count as f64;
+                    let seconds = self.start + at * self.span;
+
+                    html! {
+                        <span class="tracks-tick" style={format!("left: {:.4}%", at * 100.0)}>
+                            {timecode(seconds)}
+                        </span>
+                    }
+                })
+                .collect::<Html>(),
+        };
 
         html! {
             <section
@@ -4661,6 +4727,50 @@ mod tests {
         let (a, o, l) = resized(true, -9_000, at, offset, len);
         assert_eq!((a, o), (1_000, 500), "the near edge never moves");
         assert_eq!(l, 1, "and a take is never pulled inside out");
+    }
+
+    /// **Every reading is on a grid line, and there are never more than fit.**
+    ///
+    /// A ruler whose numbers fall between the lines a take lands on is one you
+    /// have to read twice to place anything. Where the grid is finer than there
+    /// is room for, the step is a *multiple* of it — fewer readings than lines,
+    /// but every reading still on one.
+    #[test]
+    fn ruler_readings_land_on_grid_lines() {
+        /// The step the ruler would use, as `Tracks::ruler_grid` computes it.
+        fn step(grid: f64, span: f64, count: usize) -> Option<f64> {
+            let per = (span / grid / count as f64).ceil().max(1.0);
+            let step = grid * per;
+            (step <= span).then_some(step)
+        }
+
+        // A one-second grid over ten seconds, with room for ten readings: every
+        // line gets one.
+        assert_eq!(step(1.0, 10.0, 10), Some(1.0));
+
+        // The same grid over a minute: one every six lines, and still a whole
+        // number of them.
+        let s = step(1.0, 60.0, 10).unwrap();
+        assert_eq!(s, 6.0);
+        assert!((s / 1.0).fract() < 1e-9, "a whole number of grid lines");
+
+        // A quarter-second grid over ten seconds is forty lines, so one reading
+        // every fourth of them — ten readings, which is exactly the room there
+        // is.
+        let s = step(0.25, 10.0, 10).unwrap();
+        assert_eq!(s, 1.0);
+        assert!((s / 0.25 - 4.0).abs() < 1e-9);
+
+        // Never more readings than there is room for.
+        for (grid, span) in [(0.1, 10.0), (0.25, 3.0), (1.0, 3_600.0), (5.0, 12.0)] {
+            let s = step(grid, span, 10).unwrap();
+            assert!(span / s <= 10.0 + 1e-9, "{grid} over {span} gave {s}");
+            assert!((s / grid).fract() < 1e-9, "and is a whole number of lines");
+        }
+
+        // A grid coarser than the view puts nothing on screen, so the ruler
+        // divides the view evenly instead.
+        assert_eq!(step(30.0, 10.0, 10), None);
     }
 
     /// **A ruler shows as many readings as fit and no more.**
