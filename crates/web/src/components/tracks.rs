@@ -274,6 +274,16 @@ impl Room {
     }
 }
 
+/// How far a selection may travel, given where its earliest take starts.
+///
+/// The whole of the rule: the *delta* is clamped, once, so every take moves by
+/// the same amount or none of them does. Its own function because the invariant
+/// is worth asserting — what a multiple drag moves is the arrangement, so the
+/// distances between takes have to survive it.
+fn held_delta(delta: i64, earliest: u64) -> i64 {
+    delta.max(-(earliest as i64))
+}
+
 /// Where a take's edge lands, as the three numbers that say so.
 ///
 /// **Pulling an edge moves that edge and nothing else.** The far edge changes
@@ -1760,14 +1770,12 @@ impl Component for Tracks {
                 // One delta applied to every selected take, rather than every
                 // take landing where the pointer is: what a multiple drag moves
                 // is the *arrangement*, so two takes a bar apart have to still
-                // be a bar apart when they land. Signed, because a drag runs
-                // both ways, and saturating at zero because the transport has no
-                // negative time — a selection dragged past the start piles up
-                // there rather than being refused, which is what every take
-                // being clamped independently means.
+                // be a bar apart when they land.
                 //
-                // Snapped, which is the same one delta having been allowed to
-                // land on something; see `Tracks::snapped`.
+                // Held at the start by the earliest take in the selection, and
+                // snapped: both are the same one delta being told what it may be
+                // rather than each take deciding for itself. See
+                // `Tracks::held` and `Tracks::aimed`.
                 let delta = self.snapped(drag);
 
                 // The other axis, worked out the same way; see
@@ -2204,6 +2212,33 @@ impl Tracks {
     /// frames, so that a snap feels the same distance at every zoom: it is a
     /// gesture aimed with a pointer, and the pointer is working in pixels.
     fn snapped(&self, drag: Drag) -> i64 {
+        self.held(self.aimed(drag))
+    }
+
+    /// **How far the selection may travel, which is as far as its earliest take
+    /// may.**
+    ///
+    /// The transport has no negative time, so something has to give when a
+    /// selection is dragged past the start — and it must be the *delta*, once,
+    /// rather than each take saturating at zero on its own. Saturating per take
+    /// let the rest go on sliding after the leftmost had stopped, which closes
+    /// the gaps between them: the arrangement being destroyed by the gesture
+    /// that is meant to move it. Two takes a bar apart have to still be a bar
+    /// apart when they land, in both axes; see `Tracks::lane_delta`, which is
+    /// this rule on the other one.
+    fn held(&self, delta: i64) -> i64 {
+        let earliest = self
+            .selected
+            .iter()
+            .filter_map(|id| self.global.snippet_at(*id))
+            .min()
+            .unwrap_or(0);
+
+        held_delta(delta, earliest)
+    }
+
+    /// Where a drag has reached, once snapping has had its say.
+    fn aimed(&self, drag: Drag) -> i64 {
         let raw = drag.to as i64 - drag.from as i64;
 
         let snap = self.global.tracks_config().snap;
@@ -4543,6 +4578,49 @@ mod tests {
         assert_eq!(timecode(61.25), "0:01:01.250");
         assert_eq!(timecode(600.0), "0:10:00.000");
         assert_eq!(timecode(3661.5), "1:01:01.500");
+    }
+
+    /// **A selection dragged past the start stops as one.**
+    ///
+    /// The transport has no negative time, so something gives — and it is the
+    /// delta rather than each take. Saturating per take let the rest go on
+    /// sliding after the leftmost had stopped, which closes the gaps between
+    /// them: the arrangement destroyed by the gesture that moves it.
+    #[test]
+    fn a_selection_dragged_past_the_start_keeps_its_shape() {
+        use super::held_delta;
+
+        // Three takes a bar apart, the earliest at 1000.
+        let takes = [1_000u64, 2_000, 3_000];
+        let earliest = 1_000;
+
+        // Dragged 400 back: nothing is in the way.
+        let delta = held_delta(-400, earliest);
+        assert_eq!(delta, -400);
+
+        let moved: Vec<u64> = takes
+            .iter()
+            .map(|&at| at.saturating_add_signed(delta))
+            .collect();
+        assert_eq!(moved, vec![600, 1_600, 2_600]);
+
+        // Dragged 5000 back, which is further than the earliest can go. It stops
+        // at zero, and so does everything with it.
+        let delta = held_delta(-5_000, earliest);
+        assert_eq!(delta, -1_000, "as far as the earliest take may travel");
+
+        let moved: Vec<u64> = takes
+            .iter()
+            .map(|&at| at.saturating_add_signed(delta))
+            .collect();
+        assert_eq!(moved, vec![0, 1_000, 2_000]);
+
+        // The distances are what had to survive, and they did.
+        assert_eq!(moved[1] - moved[0], takes[1] - takes[0]);
+        assert_eq!(moved[2] - moved[1], takes[2] - takes[1]);
+
+        // Forward is never held: there is no far end to run out of.
+        assert_eq!(held_delta(9_000, earliest), 9_000);
     }
 
     /// **Pulling an edge moves that edge and nothing else.**
