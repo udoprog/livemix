@@ -44,7 +44,26 @@ pub(crate) struct Props {
     /// the exact element it wants the popover anchored to, measured directly, so
     /// positioning never depends on event targets (unreliable under Yew's
     /// delegated dispatch) or DOM selectors.
+    ///
+    /// Ignored when [`Self::at`] is given, which is the answer for a menu that
+    /// was asked for by pointing rather than by pressing a button.
+    #[prop_or_default]
     pub(crate) anchor: NodeRef,
+    /// Where the pointer was, in viewport coordinates, for a menu opened by a
+    /// right-click rather than by a button.
+    ///
+    /// **A menu asked for by pointing opens where the pointer is**, which is the
+    /// only place it is certain to be both visible and near what was aimed at.
+    /// Anchored to the thing it is about instead, it opens against that thing's
+    /// *layout* box — and a take on a scrolled timeline has a box running far off
+    /// the side of the window, so the menu was placed against an edge nowhere
+    /// near the screen and clamped into a corner, or off it.
+    ///
+    /// Drawn as a zero-size marker here rather than as a second way of placing a
+    /// popover, so [`popover::place`] stays the one function that keeps every
+    /// popover in the application on screen.
+    #[prop_or_default]
+    pub(crate) at: Option<(f64, f64)>,
     /// Invoked when the backdrop is clicked, so the host can close the menu.
     pub(crate) on_close: Callback<()>,
     /// Popover content.
@@ -54,10 +73,19 @@ pub(crate) struct Props {
 pub(crate) struct ContextMenu {
     /// The popover element, measured after render to clamp it on-screen.
     menu: NodeRef,
-    /// The popover's `(width, height)` at its last placement. Compared after each
-    /// render to decide whether to re-place: positioning is driven entirely by
-    /// the body's own size, so a change here is the only thing that can shift it.
-    placed: Option<(f64, f64)>,
+    /// The zero-size marker standing where the pointer was, for a menu opened by
+    /// pointing; see [`Props::at`].
+    pointer: NodeRef,
+    /// What the last placement was worked out from: the popover's own
+    /// `(width, height)`, and where the anchor was.
+    ///
+    /// Compared after each render to decide whether to re-place. The popover's
+    /// *position* is deliberately not in it — that is what `place` itself writes,
+    /// so comparing it would be a re-place feedback loop — but the anchor's is,
+    /// since nothing here moves that and a menu whose subject has moved under it
+    /// is a menu pointing at the wrong thing. It is also what lets one menu be
+    /// re-aimed at a new point without being torn down and built again.
+    placed: Option<(f64, f64, f64, f64)>,
     errors: ErrorSink,
     portal: PortalHost,
 }
@@ -79,6 +107,7 @@ impl Component for ContextMenu {
 
         Self {
             menu: NodeRef::default(),
+            pointer: NodeRef::default(),
             placed: None,
             errors,
             portal,
@@ -90,22 +119,29 @@ impl Component for ContextMenu {
             return;
         };
 
-        let Some(anchor) = ctx.props().anchor.cast::<HtmlElement>() else {
+        // The marker where the pointer was, when there is one: a menu asked for
+        // by pointing is placed against the point rather than against whatever it
+        // is about; see [`Props::at`].
+        let anchor = self
+            .pointer
+            .cast::<HtmlElement>()
+            .or_else(|| ctx.props().anchor.cast::<HtmlElement>());
+
+        let Some(anchor) = anchor else {
             return;
         };
 
         let rect = menu.get_bounding_client_rect();
-        let size = (rect.width(), rect.height());
+        let from = anchor.get_bounding_client_rect();
+        let placed = (rect.width(), rect.height(), from.left(), from.top());
 
-        // Re-place only when the body's size changes: on open, or when its
-        // content grows/shrinks. Position is what `place` itself writes, so
-        // comparing size (not position) avoids a re-place feedback loop while
-        // still catching every reshape.
-        if self.placed == Some(size) {
+        // Re-place when the body reshapes or the anchor moves, and not otherwise;
+        // see [`Self::placed`].
+        if self.placed == Some(placed) {
             return;
         }
 
-        self.placed = Some(size);
+        self.placed = Some(placed);
 
         if let Err(e) = popover::place(&anchor, &menu) {
             self.errors.emit(e);
@@ -139,10 +175,16 @@ impl Component for ContextMenu {
             })
         };
 
-        // A right-click outside a menu closes it rather than opening a second
-        // one under the first.
+        // **A second right-click is the browser's.** The press that opened this
+        // suppressed the browser's own menu; the next one closes this and is then
+        // let through, so the way to reach the page's own menu over anything at
+        // all is to ask twice. That is the rule `components::control_menu` states
+        // for controls, and it is here so it holds for every menu in the
+        // application rather than for the one that thought of it.
+        //
+        // `stop_propagation` all the same: the press must not reach whatever this
+        // menu was opened from, which would answer it by opening itself again.
         let dismiss_right = Callback::from(move |e: MouseEvent| {
-            e.prevent_default();
             e.stop_propagation();
             on_close.emit(());
         });
@@ -150,6 +192,19 @@ impl Component for ContextMenu {
         let swallow = Callback::from(|e: PointerEvent| e.stop_propagation());
 
         let menu = html! {
+            <>
+            // A zero-size marker where the pointer was, so a menu asked for by
+            // pointing is still placed by the one function that places every
+            // popover in the application and clamps it to the viewport the same
+            // way. `popover::place` measures an element, and this is the smallest
+            // honest one.
+            if let Some((x, y)) = props.at {
+                <span
+                    ref={self.pointer.clone()}
+                    class="context-anchor"
+                    style={format!("left: {x}px; top: {y}px;")} />
+            }
+
             <div
                 class="context-catcher"
                 onclick={dismiss}
@@ -192,6 +247,7 @@ impl Component for ContextMenu {
                     { for props.children.iter() }
                 </div>
             </div>
+            </>
         };
 
         self.portal.draw(menu)

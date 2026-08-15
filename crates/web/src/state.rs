@@ -417,6 +417,16 @@ pub(crate) struct Snippet {
     pub(crate) recording: bool,
 }
 
+/// Where a take lands in its lane's run when it is pushed `delta` places.
+///
+/// Its own function because two places have to agree about it exactly: the edit
+/// ([`Global::reorder_snippet`]) and the surface's preview of the edit, which is
+/// drawn while a drag is still deciding what to send. A preview that clamped
+/// differently from the edit is a take that jumps the moment it is let go.
+pub(crate) fn reordered(from: usize, len: usize, delta: i32) -> usize {
+    (from as i64 + i64::from(delta)).clamp(0, len as i64 - 1) as usize
+}
+
 /// A stretch of a take's waveform, as it came off the wire.
 ///
 /// Separate from [`Peaks`] because it is a *piece*: what makes it usable is
@@ -3526,6 +3536,9 @@ impl Global {
     /// re-broadcast is attributed and dropped by whoever asked, so this is the
     /// only announcement the press gets on the surface that made it.
     ///
+    /// See [`reordered`] for the one line the surface has to agree with while a
+    /// drag is still deciding what to send.
+    ///
     /// The whole lane is renumbered, which is what the server does too — the two
     /// arithmetics have to agree or the take jumps back a round trip later.
     pub(crate) fn reorder_snippet(&self, snippet_id: SnippetId, delta: i32) {
@@ -3544,8 +3557,7 @@ impl Global {
                 });
 
                 if let Some(from) = order.iter().position(|id| *id == snippet_id) {
-                    let to =
-                        (from as i64 + i64::from(delta)).clamp(0, order.len() as i64 - 1) as usize;
+                    let to = reordered(from, order.len(), delta);
 
                     if to != from {
                         let moved = order.remove(from);

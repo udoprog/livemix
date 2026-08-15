@@ -530,6 +530,11 @@ tracks-move-down = Move this track down
 tracks-source-missing = Channel unavailable
 tracks-take-detail = { $track } at { $at }, { $len } long
 
+# The sections of a track's own menu.
+tracks-menu-signal = Signal
+tracks-menu-recording = Recording
+tracks-menu-lane = This track
+
 # The settings page: where recordings are written.
 tracks-title = Tracks
 tracks-directory-hint = Where recordings are written. Takes are raw 32-bit float WAV at whatever rate the graph is running, one file each, named after the moment they started.

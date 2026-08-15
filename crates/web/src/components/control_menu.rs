@@ -71,8 +71,6 @@ pub(crate) struct ControlMenu {
     _global_handle: ContextHandle<crate::Global>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// The zero-size element the menu is placed against. See [`Self::view`].
-    pointer: NodeRef,
     aim: Option<Aim>,
     /// Whether the menu is up, as the listener sees it. Shared because the
     /// listener must answer that question while the event is still live; see
@@ -121,7 +119,6 @@ impl Component for ControlMenu {
             _global_handle,
             l10n,
             _l10n_handle,
-            pointer: NodeRef::default(),
             aim: None,
             open: std::rc::Rc::new(std::cell::Cell::new(false)),
             listener: None,
@@ -385,17 +382,8 @@ impl ControlMenu {
 
         html! {
             <>
-            // A zero-size marker at the pointer, so the menu is placed by the
-            // one function that places every popover in the application and
-            // clamps it to the viewport the same way. `popover::place` measures
-            // an element, and this is the smallest honest one.
-            <span
-                ref={&self.pointer}
-                class="context-anchor"
-                style={format!("left: {}px; top: {}px;", aim.x, aim.y)} />
-
             // Keyed by the address: the popover re-places itself only when its
-            // measured size changes, so a menu moved to a new anchor at the same
+            // measured size changes, so a menu moved to a new point at the same
             // size would otherwise stay where it was.
             <ContextMenu
                 key={address.to_token()}
@@ -403,7 +391,7 @@ impl ControlMenu {
                 class="control-menu"
                 prompt={self.l10n.text("control-menu")}
                 label={label}
-                anchor={self.pointer.clone()}
+                at={(aim.x, aim.y)}
                 on_close={link.callback(|()| Msg::Close)}
             >
                 <div class="control-menu-group" data-test="control-menu">

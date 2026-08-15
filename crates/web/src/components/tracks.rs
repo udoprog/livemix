@@ -42,7 +42,9 @@ use crate::components::{
 };
 use crate::gain;
 use crate::l10n::{L10n, args};
-use crate::state::{ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Snippet, Track};
+use crate::state::{
+    ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Snippet, Track, reordered,
+};
 use crate::ui::{ContextMenu, WidthWatch, is_typing};
 
 /// How much of the timeline is on screen, in seconds, before anything is
@@ -152,6 +154,49 @@ struct Drag {
     /// bar apart do. See `Tracks::lane_delta`.
     from_lane: usize,
     to_lane: usize,
+    /// How far the hand has pushed the take through its lane's stack, in the
+    /// places [`api::ReorderSnippetRequest`] counts — so the drop is the same
+    /// edit the raise and lower items in the take's menu make, and the preview is
+    /// that edit applied.
+    ///
+    /// **Only within one lane, and only for one take.** Across lanes the vertical
+    /// axis is already answering which lane, and it cannot answer two questions
+    /// at once; with several takes picked up, a place in one lane's stack is not
+    /// a thing the gesture can be aiming at. Both cases leave it at zero, which
+    /// is a drag that reorders nothing.
+    restack: i32,
+}
+
+/// A menu that was asked for by pointing: what it is about, and where the
+/// pointer was.
+///
+/// **A menu opened by a right-click opens at the pointer**, which is the one
+/// place it is certain to be on screen and next to what was aimed at. Placed
+/// against the thing it is about instead, a take's menu is placed against that
+/// take's *layout* box — and a take on a panned timeline has a box running off
+/// the side of the window, so the menu was clamped into a corner or off the
+/// screen entirely. See `ui::context_menu::Props::at`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Aimed<T> {
+    at: T,
+    x: f64,
+    y: f64,
+}
+
+impl<T> Aimed<T> {
+    /// What the menu says it is about, whether or not it is this one.
+    fn of(at: T, e: &MouseEvent) -> Self {
+        Self {
+            at,
+            x: f64::from(e.client_x()),
+            y: f64::from(e.client_y()),
+        }
+    }
+
+    /// Where to place it.
+    fn point(&self) -> (f64, f64) {
+        (self.x, self.y)
+    }
 }
 
 /// A sweep across the timeline, selecting whatever it covers.
@@ -284,6 +329,84 @@ enum Landing {
     Playhead,
 }
 
+/// Whether a summary asked about `asked` still describes a take playing `len`
+/// frames from `offset`.
+///
+/// **A waveform belongs to a stretch, not to a take**, so what is held is only
+/// good for the `offset` and `len` it was asked with — and a cut changes both,
+/// on both halves.
+///
+/// But **a take that has merely grown is not stale**, and that distinction is the
+/// whole of this. A take being recorded restates its length four times a second;
+/// treating every change as a new stretch threw the waveform away and asked for
+/// the whole of it again on every tick, which is quadratic work on the wire and
+/// in the browser over a lengthening take. Longer is the ordinary case, and is
+/// answered by asking for the tail rather than for the lot.
+fn describes(asked: (u64, u64), offset: u64, len: u64) -> bool {
+    let (asked_offset, asked_len) = asked;
+    asked_offset == offset && len >= asked_len
+}
+
+/// Which bucket to ask from, or `None` when a take is drawn as far as it goes.
+///
+/// The only thing that stops the asking, so it has to be right in both
+/// directions: a take that is fully drawn must not be asked about again, and one
+/// still being recorded must be. `fresh` says the stretch this copy holds is not
+/// the one the take now plays (or that it holds none), which is asked about from
+/// the beginning so that the reply *replaces* rather than being glued to the end
+/// of a summary of something else.
+fn missing(fresh: bool, have: usize, bucket: u32, len: u64) -> Option<u32> {
+    if fresh {
+        return Some(0);
+    }
+
+    // A bucket of zero is a take nothing is known about yet — not even how wide
+    // a column is — which is asked about precisely so that it becomes known. It
+    // holds nothing either, so this is the whole of it.
+    if bucket == 0 {
+        return Some(0);
+    }
+
+    ((have as u64) * u64::from(bucket) < len).then_some(have as u32)
+}
+
+/// How far to push a take through its lane's run so that `want` of the takes it
+/// is drawn over end up above it.
+///
+/// `column` is where those takes stand in the run, lowest first, and `from` is
+/// where the take itself stands. A place in the run is an index, and the run is
+/// what [`api::ReorderSnippetRequest`] counts along, so both directions come out
+/// as the same subtraction.
+///
+/// Its own function because the rule is the whole of the gesture and is easy to
+/// get out by one: landing a take *on* the one it was aimed past rather than
+/// above it is a drag that looks like it did nothing.
+fn pushed_to(column: &[usize], from: usize, want: usize) -> i32 {
+    if column.is_empty() {
+        return 0;
+    }
+
+    // How many of them are above it now. The run counts upwards to the top of
+    // the stack, so those are the ones standing later in it.
+    let above = column.iter().filter(|&&index| index > from).count();
+
+    if want == above {
+        return 0;
+    }
+
+    // Going up, it has to end up above the take that should be the lowest of
+    // those left above it; going down, below the lowest of those that should be
+    // above it. Counted from the top of the column either way, since that is the
+    // end `want` is measured from.
+    let target = if want < above {
+        column[column.len() - 1 - want]
+    } else {
+        column[column.len() - want]
+    };
+
+    target as i32 - from as i32
+}
+
 /// How far a selection may travel, given where its earliest take starts.
 ///
 /// The whole of the rule: the *delta* is clamped, once, so every take moves by
@@ -334,14 +457,14 @@ fn resized(right: bool, delta: i64, at: u64, offset: u64, len: u64) -> (u64, u64
 /// sit, then identity, highest first), so row 0 holds the take that is heard.
 /// The rows are packed rather than one per take: a lane of takes that do not
 /// overlap is one row tall however many there are.
-fn stack(mut ordered: Vec<&Snippet>) -> (Vec<(&Snippet, usize)>, usize) {
-    ordered.sort_by_key(|s| std::cmp::Reverse((s.ord, s.at, s.id)));
+fn stack(mut ordered: Vec<Placed<'_>>) -> (Vec<(Placed<'_>, usize)>, usize) {
+    ordered.sort_by_key(|p| std::cmp::Reverse((p.ord, p.at, p.snippet.id)));
 
     let mut rows: Vec<Vec<(u64, u64)>> = Vec::new();
     let mut placed = Vec::with_capacity(ordered.len());
 
-    for snippet in ordered {
-        let span = (snippet.at, snippet.at.saturating_add(snippet.len));
+    for take in ordered {
+        let span = take.span();
 
         let row = rows
             .iter()
@@ -352,11 +475,55 @@ fn stack(mut ordered: Vec<&Snippet>) -> (Vec<(&Snippet, usize)>, usize) {
             });
 
         rows[row].push(span);
-        placed.push((snippet, row));
+        placed.push((take, row));
     }
 
     let stacked = rows.len().max(1);
     (placed, stacked)
+}
+
+/// One take as the surface is about to draw it.
+///
+/// **Where a take is, and where it stands, with the gesture in force** — not as
+/// the model holds them. A drag moves nothing until it is dropped, so a stack
+/// packed from the stored values is a stack of where things *were*: a take
+/// carried on top of another was drawn straight over it, both claiming the same
+/// row, and the one thing the gesture is asking — which of them ends up on top —
+/// was the one thing not on screen.
+#[derive(Clone, Copy)]
+struct Placed<'a> {
+    snippet: &'a Snippet,
+    /// Where it begins on the transport, the drag's snapped delta included.
+    at: u64,
+    /// Where it stands in its lane's run, the drag's push through the stack
+    /// included; see [`Tracks::arranged`].
+    ord: u32,
+}
+
+/// A take exactly as the model holds it, for the walks no gesture is steering.
+fn placed_at(snippet: &Snippet) -> Placed<'_> {
+    Placed {
+        snippet,
+        at: snippet.at,
+        ord: snippet.ord,
+    }
+}
+
+impl Placed<'_> {
+    /// The stretch of the transport it covers, which is what decides whether two
+    /// takes can share a row.
+    #[inline]
+    fn span(&self) -> (u64, u64) {
+        (self.at, self.at.saturating_add(self.snippet.len))
+    }
+
+    /// Whether two takes are drawn over the same stretch, and so cannot share a
+    /// row — which is also exactly the set a vertical drag can reorder against.
+    #[inline]
+    fn overlaps(&self, other: (u64, u64)) -> bool {
+        let (from, to) = self.span();
+        from < other.1 && to > other.0
+    }
 }
 
 /// How many readings a ruler that wide has room for.
@@ -420,10 +587,10 @@ pub(crate) enum Msg {
     Copy,
     /// Put what was copied down at the playhead.
     Paste,
-    /// Open a take's menu, or close whichever is open.
-    MenuFor(Option<SnippetId>),
-    /// Open a lane's own menu, or close whichever is open.
-    LaneMenu(Option<TrackId>),
+    /// Open a take's menu where the pointer is, or close whichever is open.
+    MenuFor(Option<Aimed<SnippetId>>),
+    /// Open a lane's own menu where the pointer is, or close whichever is open.
+    LaneMenu(Option<Aimed<TrackId>>),
     /// Put the playhead at a take's start, or at its end.
     PlayheadTo(u64),
     /// Put it past the last take there is.
@@ -660,8 +827,8 @@ pub(crate) struct Tracks {
     /// Whether the snap menu is up, and what it positions itself against.
     snap_open: bool,
     snap_anchor: NodeRef,
-    /// Which take has its menu open.
-    menu: Option<SnippetId>,
+    /// Which take has its menu open, and where the press that opened it landed.
+    menu: Option<Aimed<SnippetId>>,
     /// The heads' shared width while it is being dragged: where the grab
     /// started and how wide they were then, and what the drag has reached.
     ///
@@ -685,10 +852,10 @@ pub(crate) struct Tracks {
     /// Which lane has its tap-point menu open.
     pointing: Option<TrackId>,
     /// Which lane has its own menu open — the one a right-click on a head
-    /// opens, carrying everything the head may have given up for height.
-    menu_lane: Option<TrackId>,
-    /// **A ref per lane and per take, rather than one for whichever menu is
-    /// open.**
+    /// opens, carrying everything the head may have given up for height — and
+    /// where the press that opened it landed.
+    menu_lane: Option<Aimed<TrackId>>,
+    /// **A ref per lane, rather than one for whichever menu is open.**
     ///
     /// One shared ref cannot work, and it fails two ways at once. Handed to
     /// every lane it is overwritten by each in turn, so a menu opens against
@@ -701,8 +868,10 @@ pub(crate) struct Tracks {
     /// A ref that is always attached to the thing it names has neither problem.
     /// Kept in a map rather than on a lane, because a lane is drawn from the
     /// model rather than being a component with state of its own.
+    ///
+    /// Takes have none: what a take's menu is placed against is the pointer that
+    /// asked for it, so there is nothing to measure; see [`Aimed`].
     anchors: RefCell<HashMap<TrackId, (NodeRef, NodeRef, NodeRef)>>,
-    take_anchors: RefCell<HashMap<SnippetId, NodeRef>>,
     /// The ruler, which every reading along the timeline is measured against.
     ///
     /// Measured directly rather than off the event, because `client_x` is
@@ -799,7 +968,6 @@ impl Component for Tracks {
             anchor: NodeRef::default(),
             pointing: None,
             anchors: RefCell::new(HashMap::new()),
-            take_anchors: RefCell::new(HashMap::new()),
             ruler: NodeRef::default(),
             clipboard: Vec::new(),
             track: None,
@@ -864,6 +1032,7 @@ impl Component for Tracks {
                 // was drawn from a session that has ended.
                 self.asking.clear();
                 self.peaks.clear();
+                self.drawn.clear();
 
                 // Asked for again outright rather than left to the next change,
                 // for the reason `rendered` gives: the state arriving after a
@@ -908,7 +1077,7 @@ impl Component for Tracks {
                         self.track = None;
                     }
 
-                    if self.menu_lane.is_some_and(|id| tracks.get(&id).is_none()) {
+                    if self.menu_lane.is_some_and(|m| tracks.get(&m.at).is_none()) {
                         self.menu_lane = None;
                     }
 
@@ -916,20 +1085,26 @@ impl Component for Tracks {
                         tracks.values().any(|t| t.snippets.contains_key(snippet))
                     };
 
-                    if self.menu.as_ref().is_some_and(|id| !alive(id)) {
+                    if self.menu.as_ref().is_some_and(|m| !alive(&m.at)) {
                         self.menu = None;
                     }
 
                     self.selected.retain(alive);
                     self.clipboard.retain(|(id, _, _)| alive(id));
 
-                    // The anchors of things that are gone, which would otherwise
-                    // be one entry per lane and take ever made.
+                    // The anchors of lanes that are gone, which would otherwise
+                    // be one entry per lane ever made.
                     self.anchors
                         .borrow_mut()
                         .retain(|id, _| tracks.get(id).is_some());
 
-                    self.take_anchors.borrow_mut().retain(|id, _| alive(id));
+                    // And the waveform of a take that has gone, which is by far
+                    // the largest of these: a summary is tens of kilobytes, and
+                    // it is no longer thrown away by a resize, so nothing else
+                    // would ever take it off this window.
+                    self.peaks.retain(|id, _| alive(id));
+                    self.drawn.retain(|id, _| alive(id));
+                    self.asking.retain(alive);
                 }
 
                 // The one place a waveform is asked for. A take appearing wants
@@ -1521,20 +1696,20 @@ impl Component for Tracks {
 
                 false
             }
-            Msg::LaneMenu(track_id) => {
-                if self.menu_lane == track_id {
+            Msg::LaneMenu(aimed) => {
+                if self.menu_lane == aimed {
                     return false;
                 }
 
-                self.menu_lane = track_id;
+                self.menu_lane = aimed;
                 true
             }
-            Msg::MenuFor(snippet) => {
-                if self.menu == snippet {
+            Msg::MenuFor(aimed) => {
+                if self.menu == aimed {
                     return false;
                 }
 
-                self.menu = snippet;
+                self.menu = aimed;
                 true
             }
             Msg::DragPlayhead(at, held, shifted) => {
@@ -1660,28 +1835,49 @@ impl Component for Tracks {
                         // about where the hand is going.
                         let over = self.lane_at(y);
 
-                        let drag = self.drag.get_or_insert(Drag {
+                        let was = *self.drag.get_or_insert(Drag {
                             snippet,
                             from,
                             to: from,
                             from_lane: lane,
                             to_lane: lane,
+                            restack: 0,
                         });
 
-                        let to_lane = over.unwrap_or(drag.to_lane);
+                        // **Where it lands is settled before where it stands
+                        // in the stack**, and the two are separate passes for a
+                        // reason: the column a take can be pushed through is the
+                        // takes it is drawn *over*, which is a fact about where
+                        // the drag has carried it. Measured against the previous
+                        // pointer event's position, a take is aimed into the
+                        // stack it was over one frame ago.
+                        let mut drag = Drag {
+                            to,
+                            to_lane: over.unwrap_or(was.to_lane),
+                            restack: 0,
+                            ..was
+                        };
+
+                        self.drag = Some(drag);
+
+                        // **Down the column picks a lane; within one, a row.**
+                        // The same axis answering both, in that order — which is
+                        // the order it has to be, since a row only means anything
+                        // once it is known which lane's stack it is a row of.
+                        //
+                        // Worked out from where the pointer is rather than
+                        // accumulated as it crosses rows, so it is the same
+                        // answer wherever the hand arrived from and a drag pulled
+                        // back the way it came puts everything back.
+                        drag.restack = self.pushed(drag, y);
+                        self.drag = Some(drag);
 
                         // Only on a change, so a drag costs a render per place
                         // aimed at rather than one per pointer event — the rule
-                        // `MixView::drag` already follows. Both axes, since a
+                        // `MixView::drag` already follows. Every axis, since a
                         // drag straight down the column moves no frames at all
                         // and would otherwise redraw nothing.
-                        if drag.to == to && drag.to_lane == to_lane {
-                            return false;
-                        }
-
-                        drag.to = to;
-                        drag.to_lane = to_lane;
-                        true
+                        drag != was
                     }
                     Some(Gesture::Sweep {
                         at: from,
@@ -1816,6 +2012,15 @@ impl Component for Tracks {
                 // per take.
                 let lanes = self.lane_delta(drag);
 
+                // **The push through the stack, which is the whole of a drag
+                // straight up or down.** Sent first, so the take is still where
+                // this was worked out against — `reorder_snippet` counts places
+                // in the lane it is *in*, and a move that has already carried it
+                // somewhere else is a place counted in the wrong column.
+                if drag.restack != 0 {
+                    self.global.reorder_snippet(drag.snippet, drag.restack);
+                }
+
                 if delta == 0 && lanes == 0 {
                     return true;
                 }
@@ -1859,6 +2064,13 @@ impl Component for Tracks {
             Msg::Peaks(snippet_id, tail) => {
                 self.asking.remove(&snippet_id);
 
+                // Whether this reply moved anything on at all. An empty one is
+                // the answer for a take the server has no more audio for, and it
+                // is what stops the chain below being a request loop: a take
+                // claiming more length than its recording has would otherwise ask
+                // for the same missing tail as fast as the wire could carry it.
+                let carried = !tail.min.is_empty();
+
                 // `make_mut` is what publishes the change: a summary that grows
                 // moves to a new address, which is precisely what `Waveform`
                 // compares. The copy costs a memcpy of a few tens of kilobytes
@@ -1867,21 +2079,47 @@ impl Component for Tracks {
                 // take on screen.
                 let peaks = Rc::make_mut(self.peaks.entry(snippet_id).or_default());
 
-                if !peaks.absorb(
+                // A tail that does not begin where this copy leaves off belongs
+                // somewhere else, and is dropped rather than glued on: a summary
+                // silently concatenated at the wrong place is a waveform that
+                // stops matching the audio.
+                let taken = peaks.absorb(
                     tail.first,
                     tail.bucket,
                     tail.channels,
                     tail.origin,
                     &tail.min,
                     &tail.max,
-                ) {
-                    // The take was re-cut while this was in flight, so the tail
-                    // belongs somewhere else. Dropped rather than glued on; the
-                    // next update asks again from where this copy stands.
-                    return false;
+                );
+
+                // Nothing here knows what to ask for next, since the copy and the
+                // answer disagree about where this take's summary even starts. So
+                // the stretch is given up and the whole of it asked for again,
+                // which is the one ask that cannot be refused — and which is
+                // therefore also what stops this retrying for ever.
+                if !taken {
+                    self.drawn.remove(&snippet_id);
                 }
 
-                true
+                // **An answer is where the next question comes from.** A reply
+                // only ever carries the piece that was asked for, and by the time
+                // it lands the take may want more than that — it was resized
+                // while this was in flight, and `want_peaks` declined to ask
+                // again because this was still out. Waiting for the next model
+                // change to notice means waiting for something unrelated to
+                // happen, which in practice meant dragging the take: an edge
+                // pulled in and then back out left the waveform stopping short at
+                // the old edge until it was moved or the page reloaded.
+                //
+                // Both conditions are strictly progressing, so this terminates: a
+                // tail that carried buckets brings the summary nearer a length it
+                // cannot exceed, and a missing stretch is filled in by the one ask
+                // that then records it.
+                if carried || !self.drawn.contains_key(&snippet_id) {
+                    self.want_peaks(ctx);
+                }
+
+                taken
             }
             Msg::Seek(at) => {
                 let position = self.frames_of(at);
@@ -2467,30 +2705,13 @@ impl Tracks {
                 .icon("trash")
                 .onclick(link.callback(|_: MouseEvent| Msg::RemoveSnippet));
 
-            // Which of two overlapping takes is heard. Acting on all of the
-            // selection: raising three takes at once is raising each of them,
-            // which is what a selection means everywhere else here.
-            //
-            // **Dimmed when there is nowhere to go**, which for a lane holding
-            // one take is always — and a lane holding one take is most lanes. A
-            // button that is drawn as pressable and does nothing is one you
-            // press twice to find out it did nothing the first time.
-            let raise = Block::new("reorder", "raise-take", self.l10n.text("tracks-raise"))
-                .icon("chevron-double-up")
-                .unavailable(!self.can_restack(1))
-                .onclick(link.callback(|_: MouseEvent| Msg::Restack(1)));
-
-            let lower = Block::new("reorder", "lower-take", self.l10n.text("tracks-lower"))
-                .icon("chevron-double-down")
-                .unavailable(!self.can_restack(-1))
-                .onclick(link.callback(|_: MouseEvent| Msg::Restack(-1)));
-
-            html! {
-                <>
-                    {row([cut, remove])}
-                    {row([raise, lower])}
-                </>
-            }
+            // **Which of two overlapping takes is heard is not here.** It is a
+            // question about one take's place among the ones it is drawn over,
+            // which is answered by dragging it there — and, for the same reason
+            // every other thing that can be said to one take is, from its own
+            // menu. On the bar it was two buttons that did nothing on most lanes,
+            // because most lanes hold nothing to be on top of.
+            html! { {row([cut, remove])} }
         });
 
         // **Both ways of saving, side by side.** One writes the lanes as they
@@ -2623,15 +2844,6 @@ impl Tracks {
         let (_, tap, head) = self.lane_anchors(track_id);
 
         if tap.get().is_some() { tap } else { head }
-    }
-
-    /// The anchor one take's own menu is placed against.
-    fn take_anchor(&self, snippet_id: SnippetId) -> NodeRef {
-        self.take_anchors
-            .borrow_mut()
-            .entry(snippet_id)
-            .or_default()
-            .clone()
     }
 
     /// How tall a lane is drawn.
@@ -2951,6 +3163,181 @@ impl Tracks {
         )
     }
 
+    /// Every take that lands in one lane, where it lands, and which row it is
+    /// drawn in — the gesture in force.
+    ///
+    /// **The one place the surface works out what a drag is doing**, read by the
+    /// lane that draws it and by the pointer that is steering it. Two answers to
+    /// that, arrived at separately, is a preview of an edit other than the one the
+    /// drop would make — which is the whole failure this window exists to avoid.
+    ///
+    /// The drag reaches it three ways: a take carried into another lane is here
+    /// rather than where the model still has it, a take carried along the
+    /// transport is packed at where it would land rather than where it sits, and a
+    /// take pushed through the stack is renumbered exactly as
+    /// [`Global::reorder_snippet`] would renumber it.
+    fn arranged<'a>(
+        &self,
+        tracks: &'a ById<TrackId, Track>,
+        track: &'a Track,
+        lane: usize,
+    ) -> (Vec<(Placed<'a>, usize)>, usize) {
+        let drag = self.drag;
+
+        // Only while a drag is actually crossing, because the walk that answers
+        // it reads every lane rather than this one.
+        let crossing = drag.map(|d| self.lane_delta(d)).unwrap_or(0);
+        let moved = drag.map(|d| self.snapped(d)).unwrap_or(0);
+
+        let mut here = Vec::new();
+
+        let mut push = |index: usize, snippet: &'a Snippet| {
+            // A take still being written never travels — where it started is
+            // where the frames reaching the disk belong — so it stays in its lane
+            // whatever the selection does, and stays where it is on the transport.
+            let carried = self.selected.contains(&snippet.id) && !snippet.recording;
+
+            let lands = if carried {
+                index.saturating_add_signed(crossing)
+            } else {
+                index
+            };
+
+            if lands != lane {
+                return;
+            }
+
+            let at = if carried {
+                snippet.at.saturating_add_signed(moved)
+            } else {
+                snippet.at
+            };
+
+            here.push(Placed {
+                snippet,
+                at,
+                ord: snippet.ord,
+            });
+        };
+
+        if crossing == 0 {
+            for snippet in track.snippets.values() {
+                push(lane, snippet);
+            }
+        } else {
+            for (index, other) in tracks.values().enumerate() {
+                for snippet in other.snippets.values() {
+                    push(index, snippet);
+                }
+            }
+        }
+
+        // The push through the stack, applied to the ords this packing is about
+        // to sort by. Done here rather than by moving rows about afterwards
+        // because it is the *edit* — what the drop sends is this same number, so
+        // what is drawn cannot be a different arrangement from what lands.
+        if let Some(drag) = drag.filter(|d| d.restack != 0) {
+            let mut run = here.iter().map(|p| p.snippet.id).collect::<Vec<_>>();
+            run.sort_by_key(|id| {
+                here.iter()
+                    .find(|p| p.snippet.id == *id)
+                    .map(|p| (p.ord, p.at, p.snippet.id))
+                    .unwrap_or_default()
+            });
+
+            if let Some(from) = run.iter().position(|id| *id == drag.snippet) {
+                let moved = run.remove(from);
+                run.insert(reordered(from, run.len() + 1, drag.restack), moved);
+
+                for (ord, id) in run.into_iter().enumerate() {
+                    if let Some(p) = here.iter_mut().find(|p| p.snippet.id == id) {
+                        p.ord = ord as u32;
+                    }
+                }
+            }
+        }
+
+        stack(here)
+    }
+
+    /// How far a drag is pushing its take through the stack of the lane it is
+    /// over, in the places [`api::ReorderSnippetRequest`] counts.
+    ///
+    /// **Which takes it can be pushed past is decided by the takes it covers**,
+    /// and by nothing else. Two takes that do not overlap share a row whatever
+    /// their order, so a push measured against the lane's whole run would spend
+    /// itself moving the take past things it is not drawn near — the same press
+    /// doing nothing visible twice and then jumping two places on the third. The
+    /// takes it is drawn over are exactly the ones it cannot share a row with,
+    /// which is exactly the column a hand is aiming within.
+    ///
+    /// Answered against the *undragged* run, so it is a function of where the
+    /// pointer is rather than of how it got there: the same place always gives
+    /// the same answer, and pulling back the way you came undoes it.
+    fn pushed(&self, drag: Drag, y: f64) -> i32 {
+        // Across lanes the vertical axis is already saying which lane, and with
+        // several takes picked up a place in one lane's stack is not something
+        // the gesture can be aiming at; see [`Drag::restack`].
+        if drag.to_lane != drag.from_lane || self.selected.len() > 1 {
+            return 0;
+        }
+
+        let tracks = self.global.tracks().borrow();
+
+        let Some(track) = tracks.values().nth(drag.to_lane) else {
+            return 0;
+        };
+
+        // Where the lane the pointer is over begins, measured the way every
+        // other reading down this column is; see [`Tracks::lane_at`].
+        let mut top = self
+            .ruler
+            .cast::<web_sys::Element>()
+            .map(|ruler| ruler.get_bounding_client_rect().height())
+            .unwrap_or_default();
+
+        for other in tracks.values().take(drag.to_lane) {
+            top += f64::from(self.lane_height(other.id));
+        }
+
+        let height = f64::from(self.lane_height(track.id));
+
+        // The run as it stands, lowest first — which is what a place in it is
+        // counted along, and the reverse of the order the rows are drawn in.
+        let mut run = track.snippets.values().map(placed_at).collect::<Vec<_>>();
+        run.sort_by_key(|p| (p.ord, p.at, p.snippet.id));
+
+        let Some(from) = run.iter().position(|p| p.snippet.id == drag.snippet) else {
+            return 0;
+        };
+
+        // Where it would land, so the column it is aiming into is the one it
+        // would actually be drawn in rather than the one it came from.
+        let span = Placed {
+            at: run[from].at.saturating_add_signed(self.snapped(drag)),
+            ..run[from]
+        }
+        .span();
+
+        // The takes it covers there, lowest in the run first. Its own place among
+        // them is how many of them are above it.
+        let column = run
+            .iter()
+            .enumerate()
+            .filter(|(index, p)| *index != from && p.overlaps(span))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+
+        // Which row of the lane's stack the pointer is in, and so how many of
+        // that column the hand is asking to have above this take. Clamped to the
+        // column rather than to the lane's rows: the rows a take shares with
+        // nothing are not places this take can be put.
+        let (_, stacked) = self.arranged(&tracks, track, drag.to_lane);
+        let row = ((y - top) / height * stacked as f64).floor().max(0.0) as usize;
+
+        pushed_to(&column, from, row.min(column.len()))
+    }
+
     fn swept(&self, band: Band) -> HashSet<SnippetId> {
         let (from_at, to_at, from_y, to_y) = band.bounds();
 
@@ -2983,11 +3370,13 @@ impl Tracks {
             // whether or not the hand had gone anywhere near it, which on a lane
             // holding several passes of the same bar is every one of them.
             //
-            // Against the same packing the lane draws from; see `stack`.
-            let (placed, stacked) = stack(track.snippets.values().collect());
+            // Against the same packing the lane draws from; see `stack`. Nothing
+            // is being dragged while a band is being drawn, so the takes are
+            // where the model has them.
+            let (placed, stacked) = stack(track.snippets.values().map(placed_at).collect());
             let row_height = height / stacked as f64;
 
-            for (snippet, row) in placed {
+            for (take, row) in placed {
                 let row_top = lane_top + row as f64 * row_height;
                 let row_bottom = row_top + row_height;
 
@@ -2995,8 +3384,8 @@ impl Tracks {
                     continue;
                 }
 
-                if snippet.at < to_at && snippet.at + snippet.len > from_at {
-                    swept.insert(snippet.id);
+                if take.overlaps((from_at, to_at)) {
+                    swept.insert(take.snippet.id);
                 }
             }
         }
@@ -3592,41 +3981,11 @@ impl Tracks {
         // where the drop would put it. Drawn in the lane it left instead, a
         // cross-lane drag looked exactly like one that was going nowhere, right
         // up until the take vanished from under the pointer.
-        //
-        // Only while a drag is actually crossing, because the walk that answers
-        // it reads every lane rather than this one.
-        let crossing = self.drag.map(|d| self.lane_delta(d)).unwrap_or(0);
-
-        let ordered = if crossing == 0 {
-            track.snippets.values().collect::<Vec<_>>()
-        } else {
-            let mut here = Vec::new();
-
-            for (index, other) in tracks.values().enumerate() {
-                for snippet in other.snippets.values() {
-                    // A take still being written never travels — where it
-                    // started is where the frames reaching the disk belong — so
-                    // it stays in its lane whatever the selection does.
-                    let lands = if self.selected.contains(&snippet.id) && !snippet.recording {
-                        index.saturating_add_signed(crossing)
-                    } else {
-                        index
-                    };
-
-                    if lands == lane {
-                        here.push(snippet);
-                    }
-                }
-            }
-
-            here
-        };
-
-        let (placed, stacked) = stack(ordered);
+        let (placed, stacked) = self.arranged(tracks, track, lane);
 
         let takes = placed
             .into_iter()
-            .map(|(snippet, row)| self.take(ctx, track, snippet, row, stacked))
+            .map(|(take, row)| self.take(ctx, track, take, row, stacked))
             .collect::<Html>();
 
         html! {
@@ -3650,7 +4009,7 @@ impl Tracks {
                     oncontextmenu={link.callback(move |e: MouseEvent| {
                         e.prevent_default();
                         e.stop_propagation();
-                        Msg::LaneMenu(Some(track_id))
+                        Msg::LaneMenu(Some(Aimed::of(track_id, &e)))
                     })}
                     // **A press on the head never reaches the lanes.** It is not
                     // a gesture across the timeline, so it must not begin a
@@ -3867,34 +4226,20 @@ impl Tracks {
         &self,
         ctx: &Context<Self>,
         track: &Track,
-        snippet: &Snippet,
+        take: Placed<'_>,
         row: usize,
         stacked: usize,
     ) -> Html {
         let link = ctx.link();
+        let Placed { snippet, at, .. } = take;
         let snippet_id = snippet.id;
 
         let selected = self.selected.contains(&snippet_id);
 
-        // A take being dragged is drawn where it would land rather than where it
-        // is: nothing moves until the drop, so this is the only thing on screen
-        // saying where that would be.
-        //
-        // *Every* selected take moves, by the one delta the drag has travelled,
-        // because that is what the drop will do — a ghost that showed only the
-        // take under the pointer would be the surface understating the edit it
-        // is about to make.
-        let at = match self.drag {
-            Some(drag) if selected => {
-                // The *snapped* delta, so what is drawn under the hand is where
-                // the drop will actually put it. Drawn raw and dropped snapped,
-                // every take would jump on release — which is the surface
-                // lying about the edit right up until it is made.
-                snippet.at.saturating_add_signed(self.snapped(drag))
-            }
-            _ => snippet.at,
-        };
-
+        // Where it is *drawn* is where the drop would put it, which is what
+        // `Placed::at` already carries — the snapped delta included, so nothing
+        // jumps on release, and worked out by the same pass that packed the rows
+        // so the two cannot disagree. See [`Tracks::arranged`].
         let left = self.percent_of(at);
         let width = (self.percent_of(at + snippet.len) - left).max(0.2);
 
@@ -3999,16 +4344,17 @@ impl Tracks {
         let oncontextmenu = link.callback(move |e: MouseEvent| {
             e.prevent_default();
             e.stop_propagation();
-            Msg::MenuFor(Some(snippet_id))
+            Msg::MenuFor(Some(Aimed::of(snippet_id, &e)))
         });
 
-        // Its own anchor, attached on every render rather than only while its
-        // menu is open; see [`Tracks::anchors`].
-        let take_anchor = self.take_anchor(snippet_id);
-
+        // **No anchor.** Its menu opens where the pointer is, so there is nothing
+        // to measure — which is just as well, because what a take's box measures
+        // as is not where it is seen: `percent_of` is unclamped, so a take
+        // reaching past the view has a box running far off the side of the
+        // window, and a menu placed against that came up in the corner or off the
+        // screen. See [`Aimed`].
         html! {
             <section
-                ref={take_anchor}
                 {class}
                 // Its row's share of the lane, top to bottom. A lane with one
                 // row is the whole height, which is every lane whose takes do
@@ -4302,13 +4648,12 @@ impl Tracks {
     /// tile is a `<block>` rather than a button of its own, so the whole row is
     /// the press and the picture inside it is exactly the picture on the head.
     fn lane_menu(&self, ctx: &Context<Self>, track: &Track, room: Room) -> Html {
-        if self.menu_lane != Some(track.id) {
+        let Some(aimed) = self.menu_lane.filter(|m| m.at == track.id) else {
             return Html::default();
-        }
+        };
 
         let link = ctx.link();
         let track_id = track.id;
-        let (_, _, head) = self.lane_anchors(track_id);
         let fader = self.strip_fader(track_id).map(|(_, fader)| fader);
 
         // **One item is one button, with its words inside it.**
@@ -4368,7 +4713,7 @@ impl Tracks {
             <ContextMenu
                 icon="adjustments-horizontal"
                 prompt={self.lane_name(track)}
-                anchor={head}
+                at={aimed.point()}
                 on_close={link.callback(|()| Msg::LaneMenu(None))}
             >
                 // The name is typed here as well as on the head, and on a lane
@@ -4396,6 +4741,13 @@ impl Tracks {
                         })}
                     />
                 </label>
+                // **Three sections, because there are three questions here**, and
+                // the same idiom the strip picker uses for its own three: a
+                // heading and then the things under it. In one run they were nine
+                // items of four different kinds — what the signal is doing, what
+                // is being recorded, where the lane sits in the column — and the
+                // only way to find one was to read all of them.
+                <span class="form-hint">{self.l10n.text("tracks-menu-signal")}</span>
                 <div class="menu-list">
                     // The same three, in the same order the head and the mixer
                     // draw them; see the head's own row.
@@ -4425,6 +4777,28 @@ impl Tracks {
                             link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id)),
                         )}
                     }
+                </div>
+                // The fader only when it is not on the head: it is the one item
+                // here that is a *control* rather than an act, and two of them
+                // live at once would be two places showing one number.
+                if !room.stacked {
+                    <div class="lane-field">
+                        <span class="lane-item-label">{self.l10n.text("tracks-gain")}</span>
+                        <Rotary
+                            name={self.l10n.text("tracks-gain")}
+                            label={self.l10n.text("tracks-gain-label")}
+                            readout={Readout::Gain}
+                            value={gain::from_gain(track.gain, gain::FADER_STEPS) as i32}
+                            min={0}
+                            max={gain::FADER_MAX as i32}
+                            detent={gain::UNARY as i32}
+                            step={10}
+                            onchange={ongain} />
+                    </div>
+                }
+
+                <span class="form-hint">{self.l10n.text("tracks-menu-recording")}</span>
+                <div class="menu-list">
                     {item(
                         "record",
                         "lane-menu-arm",
@@ -4433,6 +4807,12 @@ impl Tracks {
                         Some(track.armed),
                         link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)),
                     )}
+                    // **Which strip this lane records, as a button like the rest
+                    // of them.** It carried a purpose no stylesheet had a variant
+                    // for, so it had no ground, no hover and no pressed state —
+                    // which is a `block` drawn as bare markup, and read as a
+                    // caption floating among the buttons rather than as one of
+                    // them. The same gap `snap` and `reorder` had.
                     {item(
                         "source",
                         "lane-menu-source",
@@ -4443,6 +4823,19 @@ impl Tracks {
                             Msg::Pick(Some(Picking::Strip(track_id)))
                         }),
                     )}
+                </div>
+                // The tap point in full rather than as a way into another menu:
+                // `insertion_toggle` is four buttons, which is smaller than the
+                // sentence it would take to say that a submenu exists — and it
+                // is the same control the meter and the analyzer are pointed
+                // with, so it is already known.
+                <div class="lane-field">
+                    <span class="lane-item-label">{self.l10n.text("tracks-tap")}</span>
+                    {insertion_toggle(track.insertion, on_point)}
+                </div>
+
+                <span class="form-hint">{self.l10n.text("tracks-menu-lane")}</span>
+                <div class="menu-list">
                     {item(
                         "reorder",
                         "lane-menu-up",
@@ -4468,41 +4861,14 @@ impl Tracks {
                         link.callback(move |_: MouseEvent| Msg::Remove(track_id)),
                     )}
                 </div>
-                // The tap point in full rather than as a way into another menu:
-                // `insertion_toggle` is four buttons, which is smaller than the
-                // sentence it would take to say that a submenu exists — and it
-                // is the same control the meter and the analyzer are pointed
-                // with, so it is already known.
-                <div class="lane-field">
-                    <span class="lane-item-label">{self.l10n.text("tracks-tap")}</span>
-                    {insertion_toggle(track.insertion, on_point)}
-                </div>
-                // The fader only when it is not on the head: it is the one item
-                // here that is a *control* rather than an act, and two of them
-                // live at once would be two places showing one number.
-                if !room.stacked {
-                    <div class="lane-field">
-                        <span class="lane-item-label">{self.l10n.text("tracks-gain")}</span>
-                        <Rotary
-                            name={self.l10n.text("tracks-gain")}
-                            label={self.l10n.text("tracks-gain-label")}
-                            readout={Readout::Gain}
-                            value={gain::from_gain(track.gain, gain::FADER_STEPS) as i32}
-                            min={0}
-                            max={gain::FADER_MAX as i32}
-                            detent={gain::UNARY as i32}
-                            step={10}
-                            onchange={ongain} />
-                    </div>
-                }
             </ContextMenu>
         }
     }
 
     fn take_menu(&self, ctx: &Context<Self>, snippet: &Snippet) -> Html {
-        if self.menu != Some(snippet.id) {
+        let Some(aimed) = self.menu.filter(|m| m.at == snippet.id) else {
             return Html::default();
-        }
+        };
 
         let link = ctx.link();
         let start = snippet.at;
@@ -4512,7 +4878,7 @@ impl Tracks {
             <ContextMenu
                 icon="map-pin"
                 prompt={self.l10n.text("tracks-take-menu")}
-                anchor={self.take_anchor(snippet.id)}
+                at={aimed.point()}
                 on_close={link.callback(|()| Msg::MenuFor(None))}
             >
                 <div class="menu-list">
@@ -4533,6 +4899,38 @@ impl Tracks {
                         {self.l10n.text("tracks-playhead-to-end")}
                     </button>
                 </div>
+                // **Where this take sits among the ones it is drawn over.** The
+                // gesture is to drag it there, which is what a hand reaches for
+                // and what says on the way what the result will be; this is the
+                // same edit for a hand that would rather press something, and it
+                // is here rather than in the bar because it is a thing said to
+                // one take.
+                //
+                // Absent, not dimmed, when there is nothing to be on top of —
+                // which for a lane holding one take is always, and a lane holding
+                // one take is most lanes.
+                if self.can_restack(1) || self.can_restack(-1) {
+                    <div class="menu-list">
+                        <button
+                            type="button"
+                            class="menu-option"
+                            data-test="raise-take"
+                            disabled={!self.can_restack(1)}
+                            onclick={link.callback(|_: MouseEvent| Msg::Restack(1))}
+                        >
+                            {self.l10n.text("tracks-raise")}
+                        </button>
+                        <button
+                            type="button"
+                            class="menu-option"
+                            data-test="lower-take"
+                            disabled={!self.can_restack(-1)}
+                            onclick={link.callback(|_: MouseEvent| Msg::Restack(-1))}
+                        >
+                            {self.l10n.text("tracks-lower")}
+                        </button>
+                    </div>
+                }
             </ContextMenu>
         }
     }
@@ -4549,33 +4947,13 @@ impl Tracks {
     /// another request on the wire for a tail the one already out is about to
     /// bring back.
     fn want_peaks(&mut self, ctx: &Context<Self>) {
-        // **A waveform belongs to a stretch, not to a take**, so what is held is
-        // only good for the `offset` and `len` it was asked with — and a cut
-        // changes both, on both halves.
-        //
-        // But **a take that has merely grown is not stale**, and that
-        // distinction is the whole of this. A take being recorded restates its
-        // length four times a second; treating every change as a new stretch
-        // threw the waveform away and asked for the whole of it again on every
-        // tick, which is both the flicker — the take drawn as a flat block for
-        // as long as the answer was in flight — and, four times a second over a
-        // lengthening take, quadratic work on the wire and in the browser.
-        //
-        // So: a different `offset` is a different stretch, and a *shorter* take
-        // is one that has been cut or trimmed. Longer is the ordinary case and
-        // is answered by asking for the tail, which is what the walk below
-        // already does.
-        // **Not while an edge is being dragged.** A resize from the left moves
-        // `offset` on every pointer event, so this would throw the summary away
-        // and ask again dozens of times across one gesture — and between the
-        // ask and the answer a take is drawn as the flat bar that stands for
-        // "no summary yet". That is what the waveform flickering into a solid
-        // block was, and with only a flat bar on screen a take being cut into
-        // on its left is indistinguishable from one sliding to the right.
-        //
-        // What is drawn during the drag is the old summary stretched to the new
-        // box: approximate for the length of the gesture, exact the moment it
-        // ends, and never absent.
+        // **Nothing is asked about the take under the hand.** A resize from the
+        // left moves `offset` on every pointer event, so this would give the
+        // stretch up and ask again dozens of times across one gesture. What is
+        // drawn meanwhile is the summary already held, placed against the take's
+        // own offset — which is exact for whatever it covers, since a summary
+        // says where in the recording it begins; see [`describes`] and
+        // [`missing`] for the two rules this walks.
         let dragging = match self.pressed {
             Some(Gesture::Edge { snippet, .. }) => Some(snippet),
             _ => None,
@@ -4591,20 +4969,25 @@ impl Tracks {
                 .filter(|s| {
                     self.drawn
                         .get(&s.id)
-                        .is_some_and(|(offset, len)| *offset != s.offset || s.len < *len)
+                        .is_some_and(|&asked| !describes(asked, s.offset, s.len))
                 })
                 .map(|s| s.id)
                 .collect::<Vec<_>>();
 
+            // **Forgetting what was asked, never what is held.** Dropping the
+            // stretch is what makes the walk below start again from the
+            // beginning; dropping the *summary* as well is what made a take flash
+            // to a flat bar for one round trip the instant an edge was let go,
+            // which is the moment a hand is looking straight at it.
+            //
+            // It does not have to go, because a summary says where it belongs:
+            // `origin` is a place in the recording, so what is held goes on being
+            // drawn exactly against whatever the take now plays. A take cut into
+            // draws past its own edge and is clipped there; one pulled longer
+            // draws as far as it goes and is completed when the answer lands.
+            // Both are right as far as they are drawn, which a flat bar is not.
             for snippet_id in stale {
-                self.peaks.remove(&snippet_id);
                 self.drawn.remove(&snippet_id);
-
-                // Anything in flight was asked for the stretch that has just
-                // gone, so its answer is no longer this take's. Forgotten here,
-                // and dropped when it arrives, because the ask below is the one
-                // that matters now.
-                self.asking.remove(&snippet_id);
             }
         }
 
@@ -4615,32 +4998,31 @@ impl Tracks {
 
             for track in tracks.values() {
                 for snippet in track.snippets.values() {
+                    // **One ask in flight per take, and no exceptions.** A
+                    // request that is still out is answered in order, so the way
+                    // to ask about a stretch that has since changed is to wait
+                    // for it and ask then — which is what `Msg::Peaks` does. A
+                    // second request fired over the top of the first was two
+                    // answers racing for one summary.
                     if self.asking.contains(&snippet.id) || Some(snippet.id) == dragging {
                         continue;
                     }
 
-                    // How much of it this copy already holds, which is where the
-                    // ask starts. Zero asks for the whole of it, which is what a
-                    // take drawn for the first time does.
                     let held = self.peaks.get(&snippet.id);
-                    let have = held.map(|p| p.len()).unwrap_or(0);
                     let bucket = held.map(|p| p.bucket).unwrap_or(0);
+                    let have = held.map(|p| p.len()).unwrap_or(0);
 
-                    // Whether there is anything left to have. This is the only
-                    // thing that stops the asking, so it has to be right in both
-                    // directions: a take that is fully drawn must not be asked
-                    // about again, and one still being recorded must be.
-                    //
-                    // A bucket of zero is a take nothing is known about yet —
-                    // not even how wide a column is — which is asked about
-                    // precisely so that it becomes known.
-                    let more = bucket == 0 || (have as u64) * u64::from(bucket) < snippet.len;
+                    // A take whose stretch has gone — cut into above, or never
+                    // asked about at all — starts again from the beginning, so
+                    // the reply replaces what is on screen rather than being
+                    // glued to the end of a summary of something else.
+                    let fresh = !self.drawn.contains_key(&snippet.id);
 
-                    if !more {
+                    let Some(from) = missing(fresh, have, bucket, snippet.len) else {
                         continue;
-                    }
+                    };
 
-                    wanted.push((snippet.id, have as u32, (snippet.offset, snippet.len)));
+                    wanted.push((snippet.id, from, (snippet.offset, snippet.len)));
                 }
             }
         }
@@ -4868,6 +5250,57 @@ mod tests {
         assert_eq!(timecode(3661.5), "1:01:01.500");
     }
 
+    /// A summary is only good for the stretch it was asked about, and a take
+    /// that has merely *grown* is still playing that stretch.
+    ///
+    /// The distinction is the difference between a waveform that grows with a
+    /// recording and one thrown away and re-fetched whole four times a second.
+    #[test]
+    fn a_summary_survives_a_take_growing_and_nothing_else() {
+        use super::describes;
+
+        // The take it was asked about, unchanged.
+        assert!(describes((100, 500), 100, 500));
+
+        // Still being recorded, or pulled longer by its right edge: the same
+        // stretch with more after it.
+        assert!(describes((100, 500), 100, 900));
+
+        // Cut into from the right, so what is held runs past the take's end.
+        assert!(!describes((100, 500), 100, 300));
+
+        // Either edge pulled from the left moves `offset`, which is a different
+        // stretch of the recording however long it now is.
+        assert!(!describes((100, 500), 150, 450));
+        assert!(!describes((100, 500), 50, 550));
+    }
+
+    /// What is left to ask for, which is the only thing that stops the asking.
+    #[test]
+    fn a_take_is_asked_about_until_it_is_whole() {
+        use super::missing;
+
+        // Never asked about, or holding a stretch the take no longer plays: the
+        // whole of it, so the answer replaces rather than appends.
+        assert_eq!(missing(true, 0, 0, 4_000), Some(0));
+        assert_eq!(missing(true, 40, 100, 4_000), Some(0));
+
+        // Nothing is known about it yet, not even how wide a column is.
+        assert_eq!(missing(false, 0, 0, 4_000), Some(0));
+
+        // Drawn the whole way, which must not be asked about again — this is
+        // what stops `Msg::Peaks` chaining for ever.
+        assert_eq!(missing(false, 40, 100, 4_000), None);
+
+        // A take being recorded, or one pulled longer: the tail alone, from
+        // where this copy leaves off.
+        assert_eq!(missing(false, 40, 100, 9_000), Some(40));
+
+        // A take shorter than the summary already covers wants nothing. It is
+        // reached by a cut, which is a *fresh* stretch and asked for above.
+        assert_eq!(missing(false, 40, 100, 1_000), None);
+    }
+
     /// **A selection dragged past the start stops as one.**
     ///
     /// The transport has no negative time, so something gives — and it is the
@@ -5034,7 +5467,7 @@ mod tests {
     fn takes_that_overlap_get_a_row_each() {
         use api::{RecordingId, SnippetId};
 
-        use super::stack;
+        use super::{placed_at, stack};
         use crate::state::Snippet;
 
         let take = |id: u64, at: u64, len: u64, ord: u32| Snippet {
@@ -5051,7 +5484,7 @@ mod tests {
         let a = take(1, 0, 100, 0);
         let b = take(2, 100, 100, 0);
         let c = take(3, 200, 100, 0);
-        let (placed, stacked) = stack(vec![&a, &b, &c]);
+        let (placed, stacked) = stack(vec![placed_at(&a), placed_at(&b), placed_at(&c)]);
 
         assert_eq!(stacked, 1, "nothing overlaps, so nothing has to stack");
         assert!(placed.iter().all(|&(_, row)| row == 0));
@@ -5059,14 +5492,14 @@ mod tests {
         // Two over one stretch: two rows, and the higher `ord` is on top.
         let under = take(1, 0, 100, 0);
         let over = take(2, 50, 100, 1);
-        let (placed, stacked) = stack(vec![&under, &over]);
+        let (placed, stacked) = stack(vec![placed_at(&under), placed_at(&over)]);
 
         assert_eq!(stacked, 2);
 
         let row = |id: u64| {
             placed
                 .iter()
-                .find(|(s, _)| s.id == SnippetId::new(id))
+                .find(|(p, _)| p.snippet.id == SnippetId::new(id))
                 .map(|&(_, row)| row)
         };
 
@@ -5076,9 +5509,42 @@ mod tests {
         // A third that clears both goes back in row 0 rather than growing the
         // stack: the rows are packed.
         let clear = take(3, 400, 100, 0);
-        let (_, stacked) = stack(vec![&under, &over, &clear]);
+        let (_, stacked) = stack(vec![placed_at(&under), placed_at(&over), placed_at(&clear)]);
 
         assert_eq!(stacked, 2, "packed, not one row per take");
+    }
+
+    /// **A take dragged up or down its stack lands where the hand aimed it.**
+    ///
+    /// The run counts upwards to the top of the stack, and only the takes this
+    /// one is drawn *over* are places it can be put — so the push is measured
+    /// against those and skips whatever else happens to stand between them.
+    #[test]
+    fn a_take_is_pushed_past_the_takes_it_covers() {
+        use super::pushed_to;
+
+        // Two takes over the same stretch, this one under the other, with an
+        // unrelated take standing between them in the run — dragged to the top,
+        // it has to clear the one it covers rather than moving one place.
+        assert_eq!(pushed_to(&[7], 5, 0), 2);
+
+        // And back down again, which has to be exactly the other way: a gesture
+        // pulled back the way it came puts everything back.
+        assert_eq!(pushed_to(&[3], 5, 1), -2);
+
+        // Where it already is.
+        assert_eq!(pushed_to(&[7], 5, 1), 0);
+        assert_eq!(pushed_to(&[3], 5, 0), 0);
+
+        // Three deep: one above and one below, aimed at each of the three places
+        // in turn.
+        assert_eq!(pushed_to(&[2, 8], 5, 0), 3, "above both");
+        assert_eq!(pushed_to(&[2, 8], 5, 1), 0, "between them, where it is");
+        assert_eq!(pushed_to(&[2, 8], 5, 2), -3, "below both");
+
+        // A take covering nothing has nowhere to be put, whatever the hand does.
+        assert_eq!(pushed_to(&[], 5, 0), 0);
+        assert_eq!(pushed_to(&[], 5, 3), 0);
     }
 
     /// **End is where the material stops, not where the view does.**

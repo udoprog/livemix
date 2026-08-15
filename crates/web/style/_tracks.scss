@@ -315,6 +315,32 @@
         cursor: revert;
     }
 
+    // **A control on a head is its own width, and wraps rather than stretching.**
+    //
+    // A `row` shares its width between its blocks (`flex: 1 1 0`), which is right
+    // on a strip — a run of strips is read across, so every fader has to start at
+    // the same height and every button has to be the same size as the one beside
+    // it. A head is not read across: it is a column of controls beside a lane, and
+    // the heads are as wide as a hand has dragged the seam. Sharing there meant
+    // three buttons on a wide head each a third of it, so what a press aimed at
+    // moved every time the seam did.
+    //
+    // So they take the width every button that is *pressed* rather than read
+    // across takes, keep to the left, and go to the next line when the head is too
+    // narrow for the run — which is also the one arrangement that never clips a
+    // control the head is still offering. The seam between two of them falls at
+    // the line break, which is what a wrapped run of joined buttons looks like
+    // everywhere.
+    row {
+        flex-wrap: wrap;
+        justify-content: flex-start;
+
+        > block {
+            flex: 0 0 auto;
+            @include control-min-width;
+        }
+    }
+
     // A lane dragged short enough that one row will not fit under another. The
     // name takes what the two buttons leave, which is the one arrangement that
     // keeps a name, an arm and a mute readable at a couple of centimetres —
@@ -330,17 +356,11 @@
         }
 
         // The run keeps its own width rather than sharing the head's, since the
-        // name beside it takes whatever is left — and its buttons are the same
-        // width as every other button that is pressed rather than read across,
-        // which is what stopped them collapsing to their glyphs here. A row
-        // given no width shrinks to its content, and a `block` in one has
-        // `flex-basis: 0`.
+        // name beside it takes whatever is left. What each button in it is wide
+        // is the head's rule above, which every control on a head follows at
+        // every height.
         .tracks-buttons {
             flex: 0 0 auto;
-
-            row > block {
-                @include control-min-width;
-            }
         }
     }
 }
@@ -458,10 +478,14 @@ span.tracks-name {
 .tracks-controls {
     display: flex;
     align-items: center;
+    // The knob goes under the buttons rather than off the side of a head too
+    // narrow to hold both; see the `row` rule in `.tracks-head`.
+    flex-wrap: wrap;
+    justify-content: flex-start;
     gap: $padding-sm;
 
     > row {
-        flex: 1 1 auto;
+        flex: 0 1 auto;
         min-width: 0;
     }
 

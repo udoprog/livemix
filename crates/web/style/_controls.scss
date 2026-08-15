@@ -204,6 +204,15 @@ block.sources {
     @include block-variant($bus-color, $hover: true);
 }
 
+// Which strip a recording lane taps. Tinted like the plain controls, because
+// what it opens is a list of channels rather than anything about the mix — and
+// tinted *at all* because a purpose with no variant is a `block` with no ground,
+// no hover and no pressed state, which reads as a caption floating among the
+// buttons rather than as one of them. That is what this was.
+block.source {
+    @include block-variant($text-color, $hover: true);
+}
+
 // Polarity, one button per channel at the head of the strip. Tinted like the
 // plain controls rather than given a colour of its own, because the glyph is
 // already the state: a circle with a line through it against one with a level
