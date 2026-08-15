@@ -4243,19 +4243,21 @@ pub struct SnippetPeaksResponse {
     /// else than was asked for — because the take was re-cut in between, say —
     /// is one to drop rather than to concatenate.
     pub first: u32,
-    /// How far the first bucket sits from the take's start, in frames.
+    /// Which frame *of the recording* the first bucket below begins at.
     ///
-    /// **Negative, and never more than a bucket.** A summary is stored per
-    /// bucket over the whole recording, and a take plays an arbitrary stretch of
-    /// one — so the bucket the take starts inside began a little *before* it, by
-    /// `offset % bucket` frames. Drawn as though it began exactly at the take,
-    /// the whole waveform sits that far to the right of the audio it is
-    /// summarising.
+    /// **Absolute, so the answer says what it is an answer about.** A client
+    /// places a summary against the take's own `offset`, and the two are only
+    /// the same thing if the take has not moved since it asked — which after a
+    /// resize is exactly what it has done. Reported as a place in the recording,
+    /// the arithmetic is one subtraction that cannot be stale: whatever the take
+    /// now plays, this says where the drawing starts relative to it.
     ///
-    /// Zero until a take's near edge is pulled, since a take starts at a
-    /// recording's start until something moves it — which is why this only ever
-    /// showed up after a resize from the left.
-    pub skew: i64,
+    /// It is also not simply the take's `offset`. A summary is stored per bucket
+    /// over the whole recording, so the bucket a take starts inside began a
+    /// little before the take did — up to `offset % bucket` frames — and drawing
+    /// from the take's start puts the whole waveform that far to the right of
+    /// the audio it summarises.
+    pub origin: u64,
     /// The lowest and the highest sample in each bucket.
     ///
     /// Both rather than one absolute peak mirrored: a waveform drawn from `|p|`

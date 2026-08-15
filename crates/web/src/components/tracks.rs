@@ -432,7 +432,10 @@ pub(crate) enum Msg {
     SetGain(TrackId, f32),
     Remove(TrackId),
     /// Rename a lane, as it is typed.
-    Rename(TrackId, String),
+    /// A lane's name as it is being typed, and as it is committed or given up.
+    Editing(TrackId, String),
+    Rename(TrackId),
+    Revert(TrackId),
     /// Move a lane up or down the column.
     Reorder(TrackId, i32),
     /// Make a lane on this strip.
@@ -593,6 +596,18 @@ pub(crate) struct Tracks {
     /// ruler without running into each other.
     width: WidthWatch,
     ruler_width: f64,
+    /// A lane name part-typed.
+    ///
+    /// **Held because this window redraws on every meter frame.** A field whose
+    /// value comes straight from the model is given that value back sixty times
+    /// a second, so each keystroke was overwritten before the next could be
+    /// made: the name could not be edited at all. The draft is what is in the
+    /// field, and the model is what it is a draft *of*; see `components::rules`,
+    /// which holds one for the same reason.
+    ///
+    /// Always a value and never an absent one — a redraw arriving mid-word must
+    /// give the field back exactly what is in it, or the caret jumps.
+    drafts: HashMap<TrackId, String>,
     /// Where a click would put the playhead: under the pointer, snapped.
     ///
     /// **Shown while the pointer is over the ruler, not only while dragging.**
@@ -762,6 +777,7 @@ impl Component for Tracks {
             lanes: NodeRef::default(),
             width: WidthWatch::new(),
             ruler_width: 0.0,
+            drafts: HashMap::new(),
             hovering: None,
             grabbing: false,
             snap_open: false,
@@ -977,15 +993,30 @@ impl Component for Tracks {
                 self.global.remove_track(track_id);
                 false
             }
-            Msg::Rename(track_id, name) => {
+            Msg::Editing(track_id, name) => {
+                self.drafts.insert(track_id, name);
+
+                // **Not redrawn.** The field already holds what was typed, and
+                // giving it back on the very keystroke that produced it is how a
+                // caret ends up somewhere other than where the hand left it.
+                // Everything else that draws the name reads the model, which has
+                // not moved.
+                false
+            }
+            Msg::Rename(track_id) => {
+                let Some(name) = self.drafts.remove(&track_id) else {
+                    return false;
+                };
+
                 self.global.set_track_config(
                     track_id,
                     api::ConfigField::Name.key(),
                     api::ConfigValue::Text(name),
                 );
 
-                false
+                true
             }
+            Msg::Revert(track_id) => self.drafts.remove(&track_id).is_some(),
             Msg::Reorder(track_id, delta) => {
                 self.global.reorder_track(track_id, delta);
                 false
@@ -1799,7 +1830,7 @@ impl Component for Tracks {
                     tail.first,
                     tail.bucket,
                     tail.channels,
-                    tail.skew,
+                    tail.origin,
                     &tail.min,
                     &tail.max,
                 ) {
@@ -3240,9 +3271,24 @@ impl Tracks {
         // On change rather than on input, like every other name field here: a
         // name is committed once it has been typed, and storing every keystroke
         // would write a row every other browser is watching for each letter.
-        let onrename = link.batch_callback(move |e: Event| {
+        // Typed into a draft, committed when the field is left or Enter is
+        // pressed. See `Tracks::drafts` for why the value cannot come straight
+        // from the model.
+        let oninput = link.batch_callback(move |e: InputEvent| {
             let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
-            Some(Msg::Rename(track_id, input.value()))
+            Some(Msg::Editing(track_id, input.value()))
+        });
+
+        let onblur = link.callback(move |_: FocusEvent| Msg::Rename(track_id));
+
+        let onrename = link.batch_callback(move |e: KeyboardEvent| {
+            match e.key().to_ascii_lowercase().as_str() {
+                "enter" => Some(Msg::Rename(track_id)),
+                // The way out of a half-typed name, as it is everywhere else
+                // here.
+                "escape" => Some(Msg::Revert(track_id)),
+                _ => None,
+            }
         });
 
         // **Only the head's own surface aims the lane, never a control on it.**
@@ -3410,9 +3456,16 @@ impl Tracks {
                                 type="text"
                                 class="tracks-name"
                                 data-test="lane-name"
-                                value={self.lane_name(track)}
+                                value={
+                                    self.drafts
+                                        .get(&track_id)
+                                        .cloned()
+                                        .unwrap_or_else(|| track.name.clone())
+                                }
                                 placeholder={self.source_name(track)}
-                                onchange={onrename}
+                                {oninput}
+                                {onblur}
+                                onkeydown={onrename}
                             />
                         } else {
                             <span class="tracks-name" data-test="lane-name">
@@ -3742,17 +3795,20 @@ impl Tracks {
                 <Waveform
                     peaks={self.peaks.get(&snippet_id).cloned()}
                     // Where the held summary's first bucket sits, relative to
-                    // this take's start. Two things move it, and they add: the
-                    // bucket the take starts inside began before the take did
-                    // (`Peaks::skew`), and an edge dragged since the summary was
-                    // asked for has moved the take out from under it.
+                    // this take's start.
+                    //
+                    // **Against what the answer says it is about, never against
+                    // what was asked for.** The summary describes a stretch of
+                    // the recording, and the take may have been resized since it
+                    // was asked — during a drag, deliberately, and after one
+                    // because the answer and the edit cross on the wire. Placed
+                    // by what was asked, the drawing was right while dragging
+                    // and wrong the moment it was dropped, and stayed wrong
+                    // until the page was reloaded.
                     from={
-                        let drawn = self.drawn.get(&snippet_id).map_or(0, |&(offset, _)| {
-                            offset as i64 - snippet.offset as i64
-                        });
-
-                        let skew = self.peaks.get(&snippet_id).map_or(0, |p| p.skew);
-                        drawn + skew
+                        self.peaks.get(&snippet_id).map_or(0, |p| {
+                            p.origin as i64 - snippet.offset as i64
+                        })
                     }
                     len={snippet.len} />
                 {self.take_menu(ctx, snippet)}
@@ -3970,9 +4026,19 @@ impl Tracks {
             Msg::SetGain(track_id, gain)
         });
 
-        let onrename = link.batch_callback(move |e: Event| {
-            let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
-            Some(Msg::Rename(track_id, input.value()))
+        // Typed into a draft, committed when the field is left or Enter is
+        // pressed. See `Tracks::drafts` for why the value cannot come straight
+        // from the model.
+        let onblur = link.callback(move |_: FocusEvent| Msg::Rename(track_id));
+
+        let onrename = link.batch_callback(move |e: KeyboardEvent| {
+            match e.key().to_ascii_lowercase().as_str() {
+                "enter" => Some(Msg::Rename(track_id)),
+                // The way out of a half-typed name, as it is everywhere else
+                // here.
+                "escape" => Some(Msg::Revert(track_id)),
+                _ => None,
+            }
         });
 
         html! {
@@ -3992,9 +4058,19 @@ impl Tracks {
                         type="text"
                         class="input-text"
                         data-test="lane-menu-name"
-                        value={track.name.clone()}
+                        value={
+                            self.drafts
+                                .get(&track_id)
+                                .cloned()
+                                .unwrap_or_else(|| track.name.clone())
+                        }
                         placeholder={self.source_name(track)}
-                        onchange={onrename}
+                        {onblur}
+                        onkeydown={onrename}
+                        oninput={link.batch_callback(move |e: InputEvent| {
+                            let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
+                            Some(Msg::Editing(track_id, input.value()))
+                        })}
                     />
                 </label>
                 <div class="menu-list">

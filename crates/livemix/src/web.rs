@@ -2262,10 +2262,14 @@ impl ws::Handler for MyHandler {
                         // nothing before it in its file, so `from` is already
                         // counted from where it starts.
                         // A take being written starts at the beginning of its
-                        // own recording, so its buckets line up with it exactly.
-                        shared
-                            .live_peaks(request.snippet_id, from)
-                            .map(|(bucket, channels, min, max)| (bucket, channels, 0, min, max))
+                        // own recording, so the bucket it begins at is the one
+                        // it was asked from.
+                        shared.live_peaks(request.snippet_id, from).map(
+                            |(bucket, channels, min, max)| {
+                                let origin = from as u64 * u64::from(bucket.max(1));
+                                (bucket, channels, origin, min, max)
+                            },
+                        )
                     }
                     Some(placement) if !placement.file.is_empty() => {
                         let directory = shared.tracks_directory();
@@ -2293,20 +2297,22 @@ impl ws::Handler for MyHandler {
 
                                 let (min, max) = peaks.slice(start + from, end);
 
-                                // Where the first bucket handed back actually
-                                // begins, relative to the take's start. The
-                                // division above is a *truncation*: the bucket a
-                                // take starts inside began up to a bucket before
-                                // it did, and a client that drew from the take's
-                                // start would put the whole waveform that far to
-                                // the right of the audio it summarises. Only
-                                // ever non-zero once a near edge has been pulled.
-                                let skew = (start as u64 * bucket) as i64 - placement.offset as i64;
+                                // Which frame of the recording the first bucket
+                                // handed back begins at. Absolute rather than
+                                // relative to the take, so what comes back says
+                                // what it is an answer about: a take resized
+                                // since it asked would otherwise have this
+                                // placed against an offset it no longer has.
+                                //
+                                // Note the division above is a *truncation*: the
+                                // bucket a take starts inside began up to a
+                                // bucket before the take did.
+                                let origin = (start + from) as u64 * bucket;
 
                                 anyhow::Ok((
                                     peaks.bucket,
                                     peaks.channels,
-                                    skew,
+                                    origin,
                                     min.to_vec(),
                                     max.to_vec(),
                                 ))
@@ -2323,7 +2329,7 @@ impl ws::Handler for MyHandler {
                 // empty waveform rather than an error: the take is still there,
                 // still placed and still removable, and a lane that refused to
                 // draw would be hiding it.
-                let (bucket, channels, skew, min, max) = answer.unwrap_or_else(|| {
+                let (bucket, channels, origin, min, max) = answer.unwrap_or_else(|| {
                     (
                         crate::tracks::file::PEAK_BUCKET,
                         0,
@@ -2337,7 +2343,7 @@ impl ws::Handler for MyHandler {
                     bucket,
                     channels,
                     first: request.from,
-                    skew,
+                    origin,
                     min,
                     max,
                 });

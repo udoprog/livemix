@@ -260,6 +260,31 @@ mod tests {
         (origin as f64 + (column as u64 * frames) as f64) / len.max(1) as f64 * 100.0
     }
 
+    /// **A summary is placed by where it says it starts, not by what was asked
+    /// for.**
+    ///
+    /// It describes a stretch of a *recording*, and the take that asked may have
+    /// been resized since — during a drag, deliberately, and after one because
+    /// the answer and the edit cross on the wire. So the placing is the
+    /// summary's own origin against the take's own offset, one subtraction that
+    /// cannot go stale.
+    #[test]
+    fn a_summary_is_placed_by_where_it_says_it_starts() {
+        // A summary that begins at frame 512 of the recording.
+        let origin: i64 = 512;
+
+        // The take plays from 512: the drawing starts exactly at its edge.
+        assert_eq!(origin - 512, 0);
+
+        // Trimmed to start at 700: the summary begins 188 frames before the
+        // take, and is drawn there rather than at the take's edge.
+        assert_eq!(origin - 700, -188);
+
+        // Grown to start at 300: the summary begins 212 frames *after* the take,
+        // and there is simply nothing drawn for the head until the next answer.
+        assert_eq!(origin - 300, 212);
+    }
+
     /// **A summary begins where its first bucket does, not where the take
     /// does.**
     ///

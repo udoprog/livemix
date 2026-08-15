@@ -427,9 +427,9 @@ pub(crate) struct PeaksTail {
     pub(crate) first: usize,
     pub(crate) bucket: u32,
     pub(crate) channels: u8,
-    /// How far the first bucket sits from the take's start, in frames; see
-    /// `api::SnippetPeaksResponse::skew`.
-    pub(crate) skew: i64,
+    /// Which frame of the recording the first bucket begins at; see
+    /// `api::SnippetPeaksResponse::origin`.
+    pub(crate) origin: u64,
     pub(crate) min: Vec<f32>,
     pub(crate) max: Vec<f32>,
 }
@@ -445,14 +445,14 @@ pub(crate) struct Peaks {
     pub(crate) bucket: u32,
     /// How many channels are interleaved in the two runs below.
     pub(crate) channels: u8,
-    /// How far the first bucket sits from the take's start, in frames.
+    /// Which frame *of the recording* the first bucket begins at.
     ///
-    /// Never more than a bucket, and always at or before it: the bucket a take
-    /// starts inside began before the take did. Drawn from the take's start
-    /// instead, the whole waveform sits that far to the right of the audio it
-    /// summarises — which is only ever visible once a near edge has been pulled,
-    /// since a take starts at its recording's start until something moves it.
-    pub(crate) skew: i64,
+    /// **What makes the drawing placeable at all.** A summary is only ever
+    /// about a stretch of a recording, and the take that asked for it may have
+    /// been resized since — so where it goes is this against the take's own
+    /// `offset`, and never against what was asked for. That is one subtraction
+    /// that cannot go stale.
+    pub(crate) origin: u64,
     pub(crate) min: Vec<f32>,
     pub(crate) max: Vec<f32>,
 }
@@ -480,14 +480,14 @@ impl Peaks {
         first: usize,
         bucket: u32,
         channels: u8,
-        skew: i64,
+        origin: u64,
         min: &[f32],
         max: &[f32],
     ) -> bool {
         if first == 0 {
             self.bucket = bucket;
             self.channels = channels;
-            self.skew = skew;
+            self.origin = origin;
             self.min.clear();
             self.max.clear();
         } else if first != self.len() || channels != self.channels {
@@ -3663,7 +3663,7 @@ impl Global {
                                 first: response.first as usize,
                                 bucket: response.bucket,
                                 channels: response.channels,
-                                skew: response.skew,
+                                origin: response.origin,
                                 min: response.min,
                                 max: response.max,
                             }),
