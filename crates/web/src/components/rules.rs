@@ -275,18 +275,43 @@ impl Component for Rules {
                 RulesFilter::Link(_) => only.is_some_and(|(_, port, _)| p.id == port),
             })
             .flat_map(|p| {
-                p.channels().map(move |channel| {
+                // **Past the port's own width, as far as its rules reach.**
+                //
+                // A rule names a port and a channel, and narrowing a port keeps
+                // the rules for the channels it lost — which is what makes
+                // changing a topology and changing it back non-destructive. Left
+                // at the current width, those rules were drawn nowhere at all:
+                // still stored, still about to take effect the moment the port
+                // widened again, and invisible in the one window that is about
+                // rules.
+                let present = p.channels().len();
+
+                let named = graph_links
+                    .values()
+                    .filter(|gl| gl.port == p.id)
+                    .map(|gl| gl.channel as usize + 1)
+                    .max()
+                    .unwrap_or(0);
+
+                (0..present.max(named)).map(move |channel| {
+                    let label = if channel < present {
+                        p.channel_label(channel)
+                    } else {
+                        p.absent_channel_label(channel)
+                    };
+
                     (
                         p.id,
                         channel as u32,
-                        p.channel_label(channel),
+                        label,
                         p.direction,
                         p.style,
+                        channel < present,
                     )
                 })
             })
             .filter(|&(_, channel, ..)| only.is_none_or(|(_, _, on)| channel == on))
-            .map(|(port, channel, label, direction, style)| {
+            .map(|(port, channel, label, direction, style, present)| {
                 self.section(
                     ctx,
                     port,
@@ -294,6 +319,7 @@ impl Component for Rules {
                     &label,
                     direction,
                     style,
+                    present,
                     &graph_links,
                     only.map(|(id, ..)| id),
                 )
@@ -359,6 +385,8 @@ impl Rules {
         label: &str,
         direction: Direction,
         style: Style,
+        // Whether the port still has this channel; see the caller.
+        present: bool,
         graph_links: &BTreeMap<GraphLinkId, GraphLink>,
         only: Option<GraphLinkId>,
     ) -> Html {
@@ -387,7 +415,7 @@ impl Rules {
         let arrow = WindowKind::Graph(GraphFilter::side(direction)).icon();
 
         html! {
-            <div class="rows rules-section">
+            <div class={classes!("rows", "rules-section", (!present).then_some("absent"))}>
                 <div class="columns columns-center">
                     <Channel
                         class="rules-port"
@@ -409,7 +437,23 @@ impl Rules {
                         })}
                     </span>
 
-                    if only.is_none() {
+                    // **A channel the port no longer has.** Its rules are kept
+                    // — that is what makes narrowing a port and widening it
+                    // again non-destructive — and they take effect the moment it
+                    // comes back. Said outright, because a section that looked
+                    // like every other one would be a rule that reads as in
+                    // force and is not.
+                    if !present {
+                        <span class="rules-absent" data-test="rules-absent">
+                            {self.l10n.text("rules-channel-absent")}
+                        </span>
+                    }
+
+                    // Nothing is added to a channel that is not there: the
+                    // rule would be written for a press that cannot be made
+                    // sense of yet, and the channel has to come back before
+                    // anything on it can.
+                    if only.is_none() && present {
                         <button class="btn btn-primary" title={self.l10n.text("rules-add-hint")} onclick={onadd}>
                             <span class="icon plus" />
                             <span>{self.l10n.text("rules-add")}</span>
@@ -417,7 +461,7 @@ impl Rules {
                     }
                 </div>
 
-                if rows.is_empty() {
+                if rows.is_empty() && present {
                     <span class="form-hint">{self.l10n.text("rules-none")}</span>
                 } else {
                     {for rows}

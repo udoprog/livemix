@@ -634,6 +634,19 @@ impl Port {
         format!("{} {side}", self.name)
     }
 
+    /// The label for a channel this port does not have.
+    ///
+    /// A rule names a port *and a channel*, and rules are deliberately kept when
+    /// a port is narrowed — that is what makes changing a topology and changing
+    /// it back non-destructive. So there are rules to draw for channels that are
+    /// not there, and [`Port::channel_label`] cannot name them: it answers from
+    /// the port's *current* width, which for a narrowed port is the bare name
+    /// with no side on it at all.
+    pub(crate) fn absent_channel_label(&self, channel: usize) -> String {
+        let side = if channel == 0 { "L" } else { "R" };
+        format!("{} {side}", self.name)
+    }
+
     /// The label one channel wears where the port is already named beside it:
     /// the side alone, since the name is standing over the pair.
     ///

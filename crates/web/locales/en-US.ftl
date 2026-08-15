@@ -620,6 +620,7 @@ rules-hint = A link says what to connect to as a rule over the properties a Pipe
 rules-add = Add rule
 rules-add-hint = Add a rule to this channel. It starts matching nothing until you write one.
 rules-none = Nothing is wired to this channel.
+rules-channel-absent = This channel is not on the port right now. These rules are kept, and take effect again if it comes back.
 rules-no-port = This port is no longer here. Open a links window and press the rules button to pick another.
 rules-empty = Write a rule, for example: node.name = "Scarlett 2i2" and port.name ~ "^capture_"
 rules-enabled-hint = Whether this rule is wired. Turned off, the rule is kept but nothing is connected.

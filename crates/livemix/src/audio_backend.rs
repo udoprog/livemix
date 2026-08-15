@@ -1059,6 +1059,25 @@ impl Bridge {
                     }
 
                     self.to_port.insert(id, mapping);
+
+                    // **A port that has changed width has different channels to
+                    // link.** A rule names a port *and a channel*, so widening
+                    // one from mono back to stereo brings a channel back that
+                    // rules were already written for — and nothing else would
+                    // ever ask them again. The rules were kept, which is what
+                    // makes changing a topology and changing it back
+                    // non-destructive; this is what makes it take effect.
+                    //
+                    // Narrowing needs it just as much, from the other end: the
+                    // links for a channel that has gone have to come down, and
+                    // the reconcile is what takes them down.
+                    //
+                    // Set unconditionally rather than only on a change of width.
+                    // The reconcile is a comparison against what is already
+                    // there, so a pass that finds nothing to do costs a walk of
+                    // the desired links and touches nothing.
+                    self.graph.dirty = true;
+
                     // A port that has only just appeared has a chain waiting
                     // for it in shared state with no event of its own, so every
                     // port update re-adopts one. Rebuilding reuses slots by
