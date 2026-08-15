@@ -40,7 +40,7 @@ use tokio::time::{self, Interval, MissedTickBehavior};
 
 use crate::shared::Shared;
 
-use super::Format;
+use super::Formats;
 use super::file::{self, PeakWriter};
 use super::{Consumer, Producer};
 
@@ -90,7 +90,9 @@ struct Recording {
 
 /// One track's disk state.
 struct Lane {
-    format: Format,
+    /// What its two rings were built for; see [`Formats`]. The two are only the
+    /// same width while the lane is heard where it is recorded.
+    formats: Formats,
     /// Where captured audio arrives. `None` until the ring has been claimed.
     capture: Option<Consumer>,
     /// Where audio to be played is put.
@@ -145,6 +147,11 @@ struct Scratchpad {
     samples: Vec<f32>,
     /// The same, de-interleaved on the way into a playback ring.
     planar: [Vec<f32>; MAX_CHANNELS],
+    /// A take read at its *own* width, on its way to being folded into the
+    /// lane's. Only touched by a take that does not fit, which is the uncommon
+    /// case — but kept here rather than made per take, since it is a buffer and
+    /// this side never allocates in steady state.
+    folding: Vec<f32>,
     /// What each lane needs read this tick, copied out from under the tracks
     /// lock; see [`play`].
     plan: HashMap<TrackId, LanePlan>,
@@ -324,7 +331,7 @@ impl Store {
         });
 
         for &track_id in &live {
-            let Some(format) = exchange.format(track_id) else {
+            let Some(formats) = exchange.formats(track_id) else {
                 continue;
             };
 
@@ -334,7 +341,7 @@ impl Store {
             if self
                 .lanes
                 .get(&track_id)
-                .is_some_and(|l| l.format != format)
+                .is_some_and(|l| l.formats != formats)
                 && let Some(mut old) = self.lanes.remove(&track_id)
                 && let Some(recording) = old.recording.take()
             {
@@ -342,7 +349,7 @@ impl Store {
             }
 
             let lane = self.lanes.entry(track_id).or_insert_with(|| Lane {
-                format,
+                formats,
                 capture: None,
                 playback: None,
                 recording: None,
@@ -423,11 +430,11 @@ fn capture(
         let Lane {
             capture,
             recording,
-            format,
+            formats,
             ..
         } = lane;
 
-        let width = usize::from(format.channels.max(1));
+        let width = usize::from(formats.capture.channels.max(1));
         let available = capture.as_ref().map_or(0, |ring| ring.available());
 
         // A lane armed with no take yet: the press of record made takes for
@@ -446,8 +453,8 @@ fn capture(
                 track_id,
                 at,
                 started,
-                format.rate,
-                format.channels,
+                formats.capture.rate,
+                formats.capture.channels,
             );
         }
 
@@ -630,8 +637,10 @@ fn begin(shared: &Shared, directory: &Path, lanes: &mut HashMap<TrackId, Lane>) 
             .values()
             .filter(|t| t.state.armed)
             .filter_map(|t| {
-                let format = shared.exchange().format(t.id)?;
-                Some((t.id, format.channels, format.rate))
+                // The *capture* width: a take is what arrived at the tap, and
+                // where the lane is heard has nothing to say about it.
+                let formats = shared.exchange().formats(t.id)?;
+                Some((t.id, formats.capture.channels, formats.capture.rate))
             })
             .collect()
     };
@@ -716,6 +725,8 @@ struct LanePlan {
     mute: bool,
     /// What the lane plays, as the audio thread reads it too.
     arrangement: u64,
+    /// What it does with a take that is not as wide as where it feeds.
+    fold: api::Fold,
     takes: Vec<TakePlan>,
 }
 
@@ -728,6 +739,10 @@ struct TakePlan {
     offset: u64,
     len: u64,
     rate: u32,
+    /// How wide the recording is. **What decides whether the take fits**, and it
+    /// is the recording's rather than the take's: a take is a stretch of one and
+    /// has no width of its own.
+    channels: u8,
     /// Where it sits in the lane's stack; see `shared::Snippet::ord`.
     ord: u32,
 }
@@ -759,11 +774,11 @@ fn play(
     // rather than carrying its file, so this is where the two are put back
     // together — and it is read out from under its own lock before the tracks
     // lock is taken, because nothing on this side may hold either across a read.
-    let recordings: HashMap<api::RecordingId, (String, u32)> = state
+    let recordings: HashMap<api::RecordingId, (String, u32, u8)> = state
         .recordings()
         .lock()
         .values()
-        .map(|r| (r.id, (r.file.clone(), r.rate)))
+        .map(|r| (r.id, (r.file.clone(), r.rate, r.channels)))
         .collect();
 
     {
@@ -781,6 +796,7 @@ fn play(
             let entry = scratch.plan.entry(track.id).or_default();
 
             entry.arrangement = track.arrangement.load(Ordering::Relaxed);
+            entry.fold = track.fold;
             entry.takes.clear();
 
             entry.takes.extend(
@@ -795,7 +811,7 @@ fn play(
                     // nothing, which is what an absent row has to mean: the
                     // alternative is a take pointed at a file nobody can name.
                     .filter_map(|s| {
-                        let (file, rate) = recordings.get(&s.recording_id)?;
+                        let (file, rate, channels) = recordings.get(&s.recording_id)?;
 
                         Some(TakePlan {
                             id: s.id,
@@ -804,6 +820,7 @@ fn play(
                             offset: s.offset,
                             len: s.len,
                             rate: *rate,
+                            channels: *channels,
                             ord: s.ord,
                         })
                     }),
@@ -831,6 +848,7 @@ fn play(
     let Scratchpad {
         samples,
         planar,
+        folding,
         plan,
         ..
     } = scratch;
@@ -844,7 +862,7 @@ fn play(
             continue;
         };
 
-        let channels = usize::from(lane.format.channels.max(1));
+        let channels = usize::from(lane.formats.playback.channels.max(1));
 
         // A seek makes everything already read ahead the wrong audio, and so
         // does an edit to what the lane plays: a take that has moved, been cut,
@@ -877,7 +895,8 @@ fn play(
             continue;
         }
 
-        let wanted = ((lane.format.rate as f32 * READAHEAD) as usize * channels).max(channels);
+        let wanted =
+            ((lane.formats.playback.rate as f32 * READAHEAD) as usize * channels).max(channels);
         let room = ring.free().min(wanted);
 
         if room < channels {
@@ -893,7 +912,20 @@ fn play(
         for snippet in &track.takes {
             // Refused rather than played at the wrong speed, which is what the
             // lane draws it as.
-            if snippet.rate != lane.format.rate {
+            if snippet.rate != lane.formats.playback.rate {
+                continue;
+            }
+
+            // **A take that is not as wide as where the lane feeds is folded, or
+            // refused.** Reading it as it stands is not a mix of it: the file is
+            // interleaved, so a stereo take read into a mono stride comes out
+            // garbled and at half speed, and a mono take into a stereo one at
+            // double. Refusing is the default, and it is the same answer a take
+            // at the wrong sample rate already gets — silence with a reason on
+            // the surface beats audio that is quietly wrong.
+            let width = usize::from(snippet.channels.max(1));
+
+            if width != channels && track.fold == api::Fold::Refuse {
                 continue;
             }
 
@@ -931,10 +963,20 @@ fn play(
 
             let offset = snippet.offset + (from - snippet.at);
 
-            if let Some(out) = samples.get_mut(into..into + len)
-                && let Err(error) = file::read_frames(&mut reader, offset, out)
-            {
-                tracing::warn!(?error, "Could not read a take");
+            if let Some(out) = samples.get_mut(into..into + len) {
+                let read = if width == channels {
+                    file::read_frames(&mut reader, offset, out)
+                } else {
+                    // Through a buffer at the *file's* width, because that is
+                    // the stride the samples are actually in, and folded from
+                    // there into the lane's. Reused across takes and ticks like
+                    // everything else on this path.
+                    file::fold_frames(&mut reader, offset, out, channels, folding)
+                };
+
+                if let Err(error) = read {
+                    tracing::warn!(?error, "Could not read a take");
+                }
             }
 
             lane.reader = Some((snippet.id, reader));
@@ -1058,8 +1100,22 @@ mod tests {
     use crate::config::Config;
     use crate::shared::Shared;
 
-    use super::super::{Format, RING_SECONDS, Ring};
+    use super::super::{Format, Formats, RING_SECONDS, Ring};
     use super::Store;
+
+    /// A lane tapping and feeding one stereo strip, which is what the control
+    /// plane provisions for a track nobody has repointed.
+    fn stereo() -> Formats {
+        let format = Format {
+            rate: 48_000,
+            channels: 2,
+        };
+
+        Formats {
+            capture: format,
+            playback: format,
+        }
+    }
 
     /// Everything a recording test needs: a mixer with a bus to tap, a place to
     /// write, and the audio thread's end of one track's ring.
@@ -1114,13 +1170,7 @@ mod tests {
                 .expect("a track on the default bus");
 
             // What the control plane does on the first pass that sees a track.
-            self.shared.exchange().provision(
-                track_id,
-                Format {
-                    rate: 48_000,
-                    channels: 2,
-                },
-            );
+            self.shared.exchange().provision(track_id, stereo());
 
             let (producer, consumer) = self.shared.exchange().claim_audio(track_id);
 
@@ -1260,12 +1310,7 @@ mod tests {
 
         // What the control plane does on the first pass that sees this track,
         // and what the audio thread would then claim.
-        let format = Format {
-            rate: 48_000,
-            channels: 2,
-        };
-
-        shared.exchange().provision(track_id, format);
+        shared.exchange().provision(track_id, stereo());
 
         let (mut producer, _) = shared.exchange().claim_audio(track_id);
         let producer = producer.as_mut().expect("the audio side's end");
@@ -1355,13 +1400,7 @@ mod tests {
         state.set_track_arm(track_id, true);
         state.set_strip_record(target, true);
 
-        shared.exchange().provision(
-            track_id,
-            Format {
-                rate: 48_000,
-                channels: 2,
-            },
-        );
+        shared.exchange().provision(track_id, stereo());
 
         state.transport().set_running(true, true);
 
@@ -1415,12 +1454,7 @@ mod tests {
         state.set_track_arm(track_id, true);
         state.set_strip_record(target, true);
 
-        let format = Format {
-            rate: 48_000,
-            channels: 2,
-        };
-
-        shared.exchange().provision(track_id, format);
+        shared.exchange().provision(track_id, stereo());
         let (mut producer, _) = shared.exchange().claim_audio(track_id);
         let producer = producer.as_mut().expect("the audio side's end");
 
@@ -1443,7 +1477,9 @@ mod tests {
 
             assert_eq!(
                 producer.free(),
-                Ring::with_seconds(format.rate, 2, RING_SECONDS).0.free(),
+                Ring::with_seconds(stereo().capture.rate, 2, RING_SECONDS)
+                    .0
+                    .free(),
                 "the ring is empty again after a tick"
             );
         }
@@ -1704,6 +1740,84 @@ mod tests {
             !Rig::heard(&mut from_first),
             "and the lane it left plays nothing"
         );
+
+        Ok(())
+    }
+
+    /// **A take that does not fit where the lane is heard is refused, and
+    /// folded once it is told to fold.**
+    ///
+    /// The bug: a stereo take read into a mono lane is not a mix of it. The file
+    /// is interleaved, so left and right land alternately down one channel and
+    /// it plays garbled and at half speed — which is what feeding a lane into a
+    /// channel of the wrong width used to do without a word anywhere.
+    ///
+    /// Both halves matter and are asserted together, because refusing is only
+    /// the right default if there *is* a way through: silence with nothing to be
+    /// done about it would be a feature that had taken something away.
+    #[tokio::test]
+    async fn a_take_wider_than_its_lane_is_refused_until_it_is_folded() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, mut into, mut out) = rig.lane()?;
+        let mut rig = rig;
+
+        // A stereo take, recorded as every take on this lane is.
+        rig.shared.shared().set_track_arm(track_id, true);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        Rig::feed_with(&mut into, 4_800, 0.5);
+        rig.at(4_800);
+        rig.store.work().await?;
+
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        // And now heard through something mono, which is what pointing a lane's
+        // feed at a mono channel does — and what repointing its tap has always
+        // been able to do.
+        rig.shared.exchange().provision(
+            track_id,
+            Formats {
+                capture: Format {
+                    rate: 48_000,
+                    channels: 2,
+                },
+                playback: Format {
+                    rate: 48_000,
+                    channels: 1,
+                },
+            },
+        );
+
+        let (_, mono) = rig.shared.exchange().claim_audio(track_id);
+        let mut out_mono = mono.expect("the audio side's playback end for the new ring");
+
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+
+        assert!(
+            !Rig::heard(&mut out_mono),
+            "a take twice the width of its lane is not played at all"
+        );
+
+        // Told what to do about it, the same take is heard.
+        rig.shared
+            .shared()
+            .set_track_fold(track_id, api::Fold::Natural);
+
+        rig.seek(0);
+        rig.store.work().await?;
+
+        assert!(
+            Rig::heard(&mut out_mono),
+            "and is summed down once the lane has been told to fold"
+        );
+
+        // The ring the old width was read into is not part of this at all; it
+        // went with the rings when they were remade.
+        assert!(!Rig::heard(&mut out));
 
         Ok(())
     }

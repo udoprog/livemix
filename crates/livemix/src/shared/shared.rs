@@ -1873,9 +1873,21 @@ impl<'a> SharedState<'a> {
 
             tracks
                 .values_mut()
-                .filter(|t| t.target == Some(target))
+                .filter(|t| t.target == Some(target) || t.feed.is_some_and(|f| f.target == target))
                 .map(|t| {
-                    t.target = None;
+                    if t.target == Some(target) {
+                        t.target = None;
+                    }
+
+                    // **A feed that has gone falls back rather than detaching.**
+                    // The lane still knows where it records from, and a strip
+                    // being unplugged is no reason to make it forget — so it goes
+                    // back to being heard where it is recorded, which is what
+                    // every lane does until it is told otherwise.
+                    if t.feed.is_some_and(|f| f.target == target) {
+                        t.feed = None;
+                    }
+
                     t.id
                 })
                 .collect::<Vec<_>>()
@@ -2223,6 +2235,48 @@ impl<'a> SharedState<'a> {
                 self.sync_strip_record(target);
             }
         }
+    }
+
+    /// Point a track's playback somewhere other than the strip it taps.
+    ///
+    /// Nothing about what it *records* moves, which is the whole of what a feed
+    /// is: the tap is untouched, so a take still comes off the channel it always
+    /// did and only where it is heard has changed.
+    pub(crate) fn set_track_feed(&self, track_id: TrackId, feed: Option<api::TrackFeed>) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if track.feed == feed {
+                return;
+            }
+
+            track.feed = feed;
+        }
+
+        self.notify(ClientEvent::TrackUpdated(track_id));
+    }
+
+    /// Say what a track does with a take that does not fit where it feeds.
+    pub(crate) fn set_track_fold(&self, track_id: TrackId, fold: api::Fold) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if track.fold == fold {
+                return;
+            }
+
+            track.fold = fold;
+        }
+
+        self.notify(ClientEvent::TrackUpdated(track_id));
     }
 
     /// Arm a track, or disarm it.
@@ -5160,6 +5214,8 @@ pub(crate) struct StoredTrack {
     target: Option<TrackTarget>,
     insertion: Insertion,
     channels: ChannelMap,
+    feed: Option<api::TrackFeed>,
+    fold: api::Fold,
     armed: bool,
     gain: f32,
     height: u32,
@@ -5188,6 +5244,8 @@ impl StoredTrack {
             target: track.target,
             insertion: track.insertion,
             channels: track.channels,
+            feed: track.feed,
+            fold: track.fold,
             armed: track.state.armed,
             gain: track.state.gain,
             height: track.height,
@@ -5204,6 +5262,8 @@ impl StoredTrack {
             self.target,
             self.insertion,
             self.channels,
+            self.feed,
+            self.fold,
             TrackState {
                 armed: self.armed,
                 gain: self.gain,
@@ -5300,6 +5360,16 @@ pub struct Track {
     pub(crate) insertion: Insertion,
     /// Which of the strip's channels reach which of the track's.
     pub(crate) channels: ChannelMap,
+    /// Where it plays back, or `None` for its own tap.
+    ///
+    /// **The tap answers where a take comes from; this answers where it goes.**
+    /// They are the same place until somebody says otherwise, which is what
+    /// makes a take heard through exactly what it was recorded through. See
+    /// [`api::TrackFeed`] for why a lane needs to be able to say otherwise, and
+    /// [`Track::feeds`] for the one place the fallback is resolved.
+    pub(crate) feed: Option<api::TrackFeed>,
+    /// What it does with a take that does not fit where it feeds.
+    pub(crate) fold: api::Fold,
     /// Arm, playback gain and mute.
     pub(crate) state: TrackState,
     /// How tall the lane is drawn, in pixels. Zero is "never set", and takes
@@ -5350,6 +5420,9 @@ impl Track {
             target,
             insertion,
             ChannelMap::AUTO,
+            // Heard where it is recorded, until somebody says otherwise.
+            None,
+            api::Fold::default(),
             TrackState::default(),
             // Never set, so the lane takes whatever the window ships with.
             0,
@@ -5369,6 +5442,8 @@ impl Track {
         target: Option<TrackTarget>,
         insertion: Insertion,
         channels: ChannelMap,
+        feed: Option<api::TrackFeed>,
+        fold: api::Fold,
         state: TrackState,
         height: u32,
         snippets: BTreeMap<SnippetId, Snippet>,
@@ -5381,6 +5456,8 @@ impl Track {
             target,
             insertion,
             channels,
+            feed,
+            fold,
             state,
             height,
             control: AtomicTrack::shared(state),
@@ -5446,6 +5523,20 @@ impl Track {
         };
 
         Some(ConfigValue::Text(value))
+    }
+
+    /// Where this lane's playback is summed in: its feed, or its tap.
+    ///
+    /// **One question with one answer, asked in one place.** Every reader of it
+    /// — the audio backend provisioning a ring, the disk side folding a take,
+    /// the browser drawing a lane — has to agree, and a fallback spelled out at
+    /// each of them is one of them eventually spelling it differently.
+    #[inline]
+    pub(crate) fn feeds(&self) -> Option<(TrackTarget, Insertion)> {
+        match self.feed {
+            Some(feed) => Some((feed.target, feed.insertion)),
+            None => Some((self.target?, self.insertion)),
+        }
     }
 
     /// Where this track's takes end on the transport, in frames.
@@ -6817,6 +6908,74 @@ mod tests {
 
         assert_eq!(track.target, None, "with nothing to tap");
         assert!(track.snippets.contains_key(&snippet_id), "and its take");
+    }
+
+    /// **A strip going away takes the feed pointed at it and nothing else.**
+    ///
+    /// Detaching is what happens to a lane's *tap*, because a lane with nowhere
+    /// to record from records nothing and there is nothing else it could mean. A
+    /// feed is not that: the lane still knows where it records from, so losing
+    /// the strip it was being heard through puts it back to being heard where it
+    /// is recorded — which is where every lane is heard until it is told
+    /// otherwise. Detaching it instead would be a device unplugged in one room
+    /// silently disconnecting a channel in another.
+    #[test]
+    fn a_strip_going_away_takes_the_feed_and_leaves_the_tap() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono);
+        state.add_port(api::Direction::Output, api::Kind::Stereo);
+
+        let mut ports = state.ports().lock().keys().copied().collect::<Vec<_>>();
+        ports.sort();
+        let (tap, feed) = (ports[0], ports[1]);
+
+        let target = api::TrackTarget::Port { id: tap };
+        let track_id = state.add_track(Some(target), Insertion::PreFader).unwrap();
+
+        state.set_track_feed(
+            track_id,
+            Some(api::TrackFeed {
+                target: api::TrackTarget::Port { id: feed },
+                insertion: Insertion::PostFaderEffects,
+            }),
+        );
+
+        state.remove_port(feed);
+
+        {
+            let tracks = state.tracks().lock();
+            let track = tracks.get(&track_id).expect("the lane is still here");
+
+            assert_eq!(track.target, Some(target), "still recording what it did");
+            assert_eq!(track.feed, None, "and heard where it is recorded again");
+            assert_eq!(
+                track.feeds(),
+                Some((target, Insertion::PreFader)),
+                "which is the tap, at the tap's own point"
+            );
+        }
+
+        // And the other way round: losing the *tap* leaves the lane with nothing
+        // to record from, which is the detach that has always happened.
+        state.set_track_feed(
+            track_id,
+            Some(api::TrackFeed {
+                target,
+                insertion: Insertion::PostFader,
+            }),
+        );
+
+        state.remove_port(tap);
+
+        let tracks = state.tracks().lock();
+        let track = tracks.get(&track_id).expect("the lane outlived the port");
+
+        assert_eq!(track.target, None, "with nothing to tap");
+        assert_eq!(track.feed, None, "and nothing to be heard through");
+        assert_eq!(track.feeds(), None, "so nowhere to play at all");
     }
 
     /// **A strip's arm is worked out from its lanes at load, never read back.**

@@ -354,6 +354,29 @@ CREATE INDEX bus_plugin_taps_to ON bus_plugin_taps (to_port);
 -- armed — so it is derived from this and has no column of its own. It had one,
 -- and the two could be made to disagree: a row saying a channel was armed with
 -- no armed lane under it, which silently recorded nothing.
+-- **`feed_*` is where the lane plays back, when that is not where it taps.**
+-- Unset (`feed_kind` 0) means it plays into its own tap, which is what makes a
+-- take heard through exactly what it was recorded through and is what every lane
+-- does until it is told otherwise. Set, it *replaces* the tap as a destination
+-- rather than adding to it, so there is one answer to where a lane is heard.
+--
+-- It exists for the one thing a tap cannot express: summing every lane into one
+-- aux bus. Without it the only place a take can be heard is the channel it came
+-- off, so a rough monitor mix of ten lanes is ten faders to ride.
+--
+-- These two keys are `SET NULL` rather than `CASCADE`, unlike the tap's above,
+-- and the difference is the point: a lane whose *tap* goes away is detached and
+-- kept, and a lane whose *feed* goes away simply falls back to its tap. Neither
+-- is a reason to delete a lane, and a cascade here would be exactly that. A null
+-- key with a `feed_kind` that names a table reads as no feed, which is the same
+-- forgiveness the loader applies to every other orphaned reference.
+--
+-- **`fold` is what a take that does not fit does.** A recording has the width of
+-- whatever was tapped when it was made, and where a lane feeds has a width of
+-- its own; the two are the same until something is repointed or a take is copied
+-- across. `0` refuses, which is the sentinel and the safe answer: reading a
+-- stereo file into a mono lane does not mix it down, it interleaves into the
+-- wrong stride and comes out garbled at half speed.
 CREATE TABLE tracks (
     id INTEGER PRIMARY KEY,
     ord INTEGER NOT NULL DEFAULT 0,
@@ -362,6 +385,11 @@ CREATE TABLE tracks (
     bus_id INTEGER REFERENCES buses (id) ON DELETE CASCADE,
     insertion INTEGER NOT NULL DEFAULT 0,
     channels INTEGER NOT NULL DEFAULT 0,
+    feed_kind INTEGER NOT NULL DEFAULT 0,
+    feed_port_id INTEGER REFERENCES ports (id) ON DELETE SET NULL,
+    feed_bus_id INTEGER REFERENCES buses (id) ON DELETE SET NULL,
+    feed_insertion INTEGER NOT NULL DEFAULT 0,
+    fold INTEGER NOT NULL DEFAULT 0,
     armed INTEGER NOT NULL DEFAULT 0,
     -- A trim on playback, and the only level a lane carries.
     --
@@ -376,6 +404,10 @@ CREATE TABLE tracks (
 CREATE INDEX tracks_port ON tracks (port_id);
 
 CREATE INDEX tracks_bus ON tracks (bus_id);
+
+CREATE INDEX tracks_feed_port ON tracks (feed_port_id);
+
+CREATE INDEX tracks_feed_bus ON tracks (feed_bus_id);
 
 -- What a track *is*: its name and the colours it is drawn in. Keyed exactly as a
 -- port's, a bus's and a DCA's configuration is.

@@ -72,6 +72,24 @@ pub(crate) struct Format {
     pub(crate) channels: u8,
 }
 
+/// What a track's two rings are built for.
+///
+/// **Two, because the two ends of a lane need not be the same strip.** A lane
+/// captures at its tap and plays back at its feed, and a feed pointed elsewhere
+/// is a channel layout of its own — so a mono channel recorded into a stereo aux
+/// is one ring a sample per frame wide and one two samples per frame wide. One
+/// format for both was the same number said twice, and it stopped being true the
+/// moment a feed could point anywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Formats {
+    /// What the tap hands the disk, which is the width of the strip tapped.
+    pub(crate) capture: Format,
+    /// What the disk hands the feed, which is the width of the strip fed. A take
+    /// narrower or wider than this is folded into it, or refused; see
+    /// `api::Fold`.
+    pub(crate) playback: Format,
+}
+
 /// Both ends of one track's rings, waiting to be claimed.
 ///
 /// Each end is claimed once, by whichever side wants it, and a side that has
@@ -82,7 +100,7 @@ pub(crate) struct Format {
 struct Ends {
     /// What these rings were built for. A claim against a different format is
     /// refused, so a stale end can never be picked up after a rebuild.
-    format: Option<Format>,
+    formats: Option<Formats>,
     /// Audio thread writes, disk side reads.
     capture_tx: Option<Producer>,
     capture_rx: Option<Consumer>,
@@ -108,16 +126,22 @@ impl Exchange {
     /// Called when a track appears, or when what it taps changes shape. Anything
     /// still in the old rings goes: it was captured at a width or a rate that is
     /// no longer what the track is, so it is not audio this track can carry.
-    pub(crate) fn provision(&self, track_id: TrackId, format: Format) {
-        let channels = usize::from(format.channels.max(1));
+    pub(crate) fn provision(&self, track_id: TrackId, formats: Formats) {
+        let ring = |format: Format| {
+            Ring::with_seconds(
+                format.rate,
+                usize::from(format.channels.max(1)),
+                RING_SECONDS,
+            )
+        };
 
-        let (capture_tx, capture_rx) = Ring::with_seconds(format.rate, channels, RING_SECONDS);
-        let (playback_tx, playback_rx) = Ring::with_seconds(format.rate, channels, RING_SECONDS);
+        let (capture_tx, capture_rx) = ring(formats.capture);
+        let (playback_tx, playback_rx) = ring(formats.playback);
 
         self.tracks.lock().insert(
             track_id,
             Ends {
-                format: Some(format),
+                formats: Some(formats),
                 capture_tx: Some(capture_tx),
                 capture_rx: Some(capture_rx),
                 playback_tx: Some(playback_tx),
@@ -127,8 +151,8 @@ impl Exchange {
     }
 
     /// What a track's rings were built for, if it has any.
-    pub(crate) fn format(&self, track_id: TrackId) -> Option<Format> {
-        self.tracks.lock().get(&track_id)?.format
+    pub(crate) fn formats(&self, track_id: TrackId) -> Option<Formats> {
+        self.tracks.lock().get(&track_id)?.formats
     }
 
     /// Claim the audio thread's two ends: where it writes captures, and where it

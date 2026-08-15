@@ -1048,6 +1048,8 @@ async fn handler(
             target: t.target,
             insertion: t.insertion,
             channels: t.channels,
+            feed: t.feed,
+            fold: t.fold,
             armed: t.state.armed,
             gain: t.state.gain,
         })
@@ -2142,6 +2144,22 @@ impl ws::Handler for MyHandler {
                     request.insertion,
                     request.channels,
                 );
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetTrackFeed => {
+                let Some(request) = incoming.read::<api::SetTrackFeedRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_track_feed(request.track_id, request.feed);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetTrackFold => {
+                let Some(request) = incoming.read::<api::SetTrackFoldRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_track_fold(request.track_id, request.fold);
                 outgoing.write(api::Empty);
             }
             api::Request::SetTrackArm => {

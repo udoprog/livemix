@@ -359,6 +359,86 @@ pub(crate) fn read_frames(
     Ok(read / channels)
 }
 
+/// The same, for a take that is not as wide as where it is going.
+///
+/// **The stride is the file's, and the destination's is something else.**
+/// [`read_frames`] fills `out` sample for sample, which is exactly right while
+/// the two agree and is nonsense when they do not: a stereo file read into a
+/// mono stride is left and right alternating down one channel, which comes out
+/// garbled and at half speed. So the samples are read at the width they are
+/// actually in, through `scratch`, and folded from there.
+///
+/// The fold is the natural one, which is what [`api::ChannelMap::AUTO`] means
+/// everywhere else here: narrowing sums the extra channels in, widening repeats
+/// what there is. Summing rather than averaging, because that is what every
+/// other place two signals meet in this mixer does, and a pair of channels
+/// carrying the same material is the case a downmix is usually reaching for.
+///
+/// `scratch` is the caller's so that a lane playing a mismatched take does not
+/// allocate once per take per tick; it is resized here and its contents are not
+/// read on the way in.
+pub(crate) fn fold_frames(
+    reader: &mut hound::WavReader<BufReader<File>>,
+    offset: u64,
+    out: &mut [f32],
+    channels: usize,
+    scratch: &mut Vec<f32>,
+) -> Result<usize> {
+    let width = usize::from(reader.spec().channels.max(1));
+    let channels = channels.max(1);
+    let frames = out.len() / channels;
+
+    scratch.clear();
+    scratch.resize(frames * width, 0.0);
+
+    let read = read_frames(reader, offset, scratch)?;
+    let read = read.min(frames);
+
+    fold_block(
+        &scratch[..read * width],
+        &mut out[..read * channels],
+        width,
+        channels,
+    );
+
+    Ok(read)
+}
+
+/// Fold interleaved frames from one width to another.
+///
+/// Its own function because it is arithmetic with two directions and an
+/// off-by-one in either is a channel silently dropped — and because a fold that
+/// is wrong is audible as *something*, which is the hardest kind of bug to
+/// notice. Every source channel lands somewhere and every destination is
+/// written, whatever the two widths are.
+fn fold_block(from: &[f32], out: &mut [f32], width: usize, channels: usize) {
+    let width = width.max(1);
+    let channels = channels.max(1);
+
+    for (frame, into) in out.chunks_exact_mut(channels).enumerate() {
+        let Some(from) = from.get(frame * width..frame * width + width) else {
+            return;
+        };
+
+        if width >= channels {
+            // Narrowing: every source channel lands on one destination, which
+            // for the ordinary stereo-into-mono case is both summed into one.
+            into.fill(0.0);
+
+            for (index, sample) in from.iter().enumerate() {
+                into[index % channels] += *sample;
+            }
+        } else {
+            // Widening: each destination takes the source channel that comes
+            // round to it, which for mono into stereo is the one channel on both
+            // sides.
+            for (index, sample) in into.iter_mut().enumerate() {
+                *sample = from[index % width];
+            }
+        }
+    }
+}
+
 /// Rebuild a take's summary by reading its audio.
 ///
 /// The fallback for a summary that is missing or will not decode. Slow — it
@@ -445,6 +525,35 @@ mod tests {
     use api::RecordingId;
 
     use super::{PeakWriter, Peaks, civil_from_days, stem};
+
+    /// **A take that does not fit is folded, not restrided.**
+    ///
+    /// The bug this exists for: a stereo file read into a mono buffer sample for
+    /// sample is left and right alternating down one channel, which plays
+    /// garbled and at half speed. Asserted on the arithmetic rather than through
+    /// a file, since what can go wrong here is the fold and not the reading.
+    #[test]
+    fn a_take_is_folded_into_the_width_it_is_played_at() {
+        // Two frames of stereo, summed into one channel each.
+        let from = [1.0f32, 2.0, 3.0, 4.0];
+        let mut out = [0.0f32; 2];
+        super::fold_block(&from, &mut out, 2, 1);
+        assert_eq!(out, [3.0, 7.0], "both channels land on the one there is");
+
+        // And the other way: one channel on both sides rather than one side.
+        let from = [1.0f32, 2.0];
+        let mut out = [0.0f32; 4];
+        super::fold_block(&from, &mut out, 1, 2);
+        assert_eq!(out, [1.0, 1.0, 2.0, 2.0]);
+
+        // A width that divides unevenly still lands every source channel
+        // somewhere and leaves no destination unwritten, which is the whole of
+        // what the fold owes a layout nobody planned for.
+        let from = [1.0f32, 2.0, 3.0];
+        let mut out = [0.0f32; 2];
+        super::fold_block(&from, &mut out, 3, 2);
+        assert_eq!(out, [4.0, 2.0]);
+    }
 
     #[test]
     fn a_stem_sorts_by_when_the_take_started() {

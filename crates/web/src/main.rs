@@ -1457,6 +1457,8 @@ impl Component for App {
                         target,
                         insertion,
                         channels,
+                        feed,
+                        fold,
                         armed,
                         gain,
                     }) => {
@@ -1475,6 +1477,8 @@ impl Component for App {
                                     && t.target == target
                                     && t.insertion == insertion
                                     && t.channels == channels
+                                    && t.feed == feed
+                                    && t.fold == fold
                                     && t.armed == armed
                                     && t.gain == gain
                                 {
@@ -1487,6 +1491,8 @@ impl Component for App {
                                 t.target = target;
                                 t.insertion = insertion;
                                 t.channels = channels;
+                                t.feed = feed;
+                                t.fold = fold;
                                 t.armed = armed;
                                 t.gain = gain;
                                 moved
@@ -1505,6 +1511,8 @@ impl Component for App {
                                     target,
                                     insertion,
                                     channels,
+                                    feed,
+                                    fold,
                                     armed,
                                     gain,
                                     snippets: BTreeMap::new(),

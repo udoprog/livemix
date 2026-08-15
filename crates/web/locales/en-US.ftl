@@ -517,7 +517,9 @@ tracks-remove-track = Remove this track and every take on it
 tracks-export = Export the selected tracks, rendered whole
 tracks-export-takes = Export the selected takes on their own
 tracks-raise = Bring the selected takes forward — where takes overlap, the one in front is the one you hear
+tracks-raise-label = Forward
 tracks-lower = Send the selected takes back
+tracks-lower-label = Back
 tracks-arm = Arm this track
 tracks-add = Add a track
 tracks-add-label = Track
@@ -530,10 +532,37 @@ tracks-move-down = Move this track down
 tracks-source-missing = Channel unavailable
 tracks-take-detail = { $track } at { $at }, { $len } long
 
-# The sections of a track's own menu.
+# How many takes play the recording under this one. One is a take with the file
+# to itself; more means a cut or a copy left several over it, and removing this
+# one leaves the audio where it is.
+tracks-take-users =
+    { $count ->
+        [one] the only take on it
+       *[other] { $count } takes on it
+    }
+
+# The sections of a track's own menu, and of a take's.
 tracks-menu-signal = Signal
 tracks-menu-recording = Recording
 tracks-menu-lane = This track
+tracks-menu-playhead = Playhead
+tracks-menu-stack = Stack
+tracks-menu-feed = Playback
+
+# Where a lane is heard, as opposed to where it records from. The two are the
+# same until you say otherwise, which is what the first of these says.
+tracks-feed-tap = Back where it is recorded
+tracks-feed-prompt = Which channel this track plays into
+tracks-feed-at = Where it plays in
+
+# A take that cannot be played where its lane is heard, and the two ways out.
+tracks-take-mismatch = Recorded with { $take } channels, played into { $name } with { $feed }
+tracks-fold-refuse = Leave it silent. A take read into the wrong number of channels is not a mix of it — the samples are interleaved, so it comes out garbled and at the wrong speed
+tracks-fold-refuse-label = Don't play
+tracks-fold-down = Sum the extra channels together, so all of the take is heard through the narrower channel
+tracks-fold-down-label = Sum down
+tracks-fold-up = Repeat the take across the wider channel, so it is heard on all of it
+tracks-fold-up-label = Spread across
 
 # The settings page: where recordings are written.
 tracks-title = Tracks
@@ -688,8 +717,10 @@ tracks-tempo-use = Use a tempo
 tracks-tempo-bpm = Tempo
 tracks-tempo-meter = Time signature
 tracks-take-menu = This take
-tracks-playhead-to-start = Playhead to its start
-tracks-playhead-to-end = Playhead to its end
+tracks-playhead-to-start = Put the playhead where this take begins
+tracks-playhead-to-start-label = Start
+tracks-playhead-to-end = Put the playhead where this take ends
+tracks-playhead-to-end-label = End
 transport-clock-hint = Where the playhead is. Click to type a time and go there.
 tracks-source-prompt = Which channel this track records
 tracks-source-inputs = Inputs

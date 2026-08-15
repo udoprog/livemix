@@ -123,6 +123,11 @@ pub(crate) enum Picking {
     Add,
     /// Which strip this lane records.
     Strip(TrackId),
+    /// Which strip this lane is *heard* through, which is a different question
+    /// with the same list of answers — and one more, since a lane may be heard
+    /// where it is recorded and that is what every lane does until it is told
+    /// otherwise. See [`api::TrackFeed`].
+    Feed(TrackId),
 }
 
 /// A take being dragged, and where it would land.
@@ -368,6 +373,48 @@ fn missing(fresh: bool, have: usize, bucket: u32, len: u64) -> Option<u32> {
     }
 
     ((have as u64) * u64::from(bucket) < len).then_some(have as u32)
+}
+
+/// One item of a menu: the button a head wears, carrying its glyph and a word
+/// for what it does.
+///
+/// **The same `block` as everywhere else**, so what is learned in a menu is where
+/// to press outside it — same element, same tint, same pressed state, same
+/// minimum width. A tile with a caption floating beside it is two things where
+/// there is one, and only half of it looks pressable.
+///
+/// `title` and `label` are deliberately two arguments. The label is what fits on
+/// a button — a couple of words, read at a glance beside its picture — and the
+/// title is the sentence saying what pressing it will actually do, which is what
+/// a hover is for. A menu of sentences is a wall to read; a menu of two-word
+/// buttons with nothing behind them is a guess.
+fn menu_item(
+    purpose: &'static str,
+    test: &'static str,
+    title: String,
+    label: String,
+    glyph: Html,
+    pressed: Option<bool>,
+    onclick: Callback<MouseEvent>,
+) -> Html {
+    let mut block = Block::new(purpose, test, title).extra("lane-item");
+
+    // Only the ones that *are* switches say so. An item that does something once
+    // is not a control that is off, and marking it as one is the button lying
+    // about itself to whatever is reading the page aloud.
+    if let Some(pressed) = pressed {
+        block = block.pressed(pressed);
+    }
+
+    block
+        .body(html! {
+            <>
+                {glyph}
+                <span class="lane-item-label">{label}</span>
+            </>
+        })
+        .onclick(onclick)
+        .render()
 }
 
 /// How far to push a take through its lane's run so that `want` of the takes it
@@ -630,6 +677,13 @@ pub(crate) enum Msg {
     AddOn(TrackTarget),
     /// Point a lane at another strip, keeping where on it it taps.
     RetapStrip(TrackId, TrackTarget),
+    /// Point a lane's playback at a strip, or `None` to hear it where it is
+    /// recorded.
+    Feed(TrackId, Option<TrackTarget>),
+    /// Move where on that strip it is summed in.
+    FeedPoint(TrackId, Insertion),
+    /// Say what a lane does with a take that does not fit where it feeds.
+    SetFold(TrackId, api::Fold),
     /// Move where on its strip a lane taps, keeping the strip.
     ///
     /// Two messages rather than one carrying both, because they are two
@@ -1059,7 +1113,7 @@ impl Component for Tracks {
 
                     if self.picking.is_some_and(|p| match p {
                         Picking::Add => false,
-                        Picking::Strip(id) => tracks.get(&id).is_none(),
+                        Picking::Strip(id) | Picking::Feed(id) => tracks.get(&id).is_none(),
                     }) {
                         self.picking = None;
                     }
@@ -1259,6 +1313,56 @@ impl Component for Tracks {
                     .set_track_tap(track_id, Some(target), insertion, ChannelMap::AUTO);
 
                 self.picking = None;
+                true
+            }
+            Msg::Feed(track_id, target) => {
+                // Where on the new strip: whatever the feed already said, or the
+                // tap's own point for a lane being given a feed for the first
+                // time. The point a take was recorded at is the honest starting
+                // guess for where to hear it.
+                let at = self
+                    .global
+                    .tracks()
+                    .borrow()
+                    .get(&track_id)
+                    .map(|t| t.feed.map(|f| f.insertion).unwrap_or(t.insertion));
+
+                let Some(insertion) = at else {
+                    return false;
+                };
+
+                self.global.set_track_feed(
+                    track_id,
+                    target.map(|target| api::TrackFeed { target, insertion }),
+                );
+
+                self.picking = None;
+                true
+            }
+            Msg::FeedPoint(track_id, insertion) => {
+                let target = self
+                    .global
+                    .tracks()
+                    .borrow()
+                    .get(&track_id)
+                    .and_then(|t| t.feed)
+                    .map(|f| f.target);
+
+                // Only a lane that *has* a feed has a point on one to move. A
+                // lane heard where it is recorded is pointed with the tap's own
+                // control, which is the one above this in the menu.
+                let Some(target) = target else {
+                    return false;
+                };
+
+                self.global
+                    .set_track_feed(track_id, Some(api::TrackFeed { target, insertion }));
+
+                true
+            }
+            Msg::SetFold(track_id, fold) => {
+                self.global.set_track_fold(track_id, fold);
+                self.menu = None;
                 true
             }
             Msg::RetapPoint(track_id, insertion) => {
@@ -3484,6 +3588,13 @@ impl Tracks {
                 .borrow()
                 .get(&track_id)
                 .and_then(|t| t.target),
+            Picking::Feed(track_id) => self
+                .global
+                .tracks()
+                .borrow()
+                .get(&track_id)
+                .and_then(|t| t.feed)
+                .map(|f| f.target),
         };
 
         // **Three sections, because there are three kinds of thing here.**
@@ -3499,8 +3610,14 @@ impl Tracks {
         // same state a lane is left in when its strip goes away. Repointing an
         // existing lane at nothing is the *disconnect* on its own menu, which is
         // a different sentence about a lane that already exists.
-        let detached = matches!(picking, Picking::Add).then(|| {
-            html! {
+        //
+        // A *feed* has its own version of the same row, and it says something
+        // else: not "nowhere" but "back where it is recorded", which is where
+        // every lane is heard until it is told otherwise. It is marked as the
+        // answer while it is the answer, unlike this one, because it is a real
+        // choice among the others rather than the absence of one.
+        let detached = match picking {
+            Picking::Add => Some(html! {
                 <div class="menu-list">
                     <button
                         type="button"
@@ -3511,8 +3628,24 @@ impl Tracks {
                         {self.l10n.text("tracks-source-none")}
                     </button>
                 </div>
-            }
-        });
+            }),
+            Picking::Feed(track_id) => Some(html! {
+                <div class="menu-list">
+                    <button
+                        type="button"
+                        class={classes!(
+                            "menu-option",
+                            current.is_none().then_some("active"),
+                        )}
+                        data-test="track-feed-tap"
+                        onclick={link.callback(move |_: MouseEvent| Msg::Feed(track_id, None))}
+                    >
+                        {self.l10n.text("tracks-feed-tap")}
+                    </button>
+                </div>
+            }),
+            Picking::Strip(_) => None,
+        };
 
         let section = |heading: AttrValue, strips: Vec<(TrackTarget, String)>| -> Html {
             if strips.is_empty() {
@@ -3528,6 +3661,7 @@ impl Tracks {
                         // *which strip*, and a press that quietly moved the tap
                         // point as well would be a second answer nobody gave.
                         Picking::Strip(track_id) => Msg::RetapStrip(track_id, target),
+                        Picking::Feed(track_id) => Msg::Feed(track_id, Some(target)),
                     });
 
                     html! {
@@ -3589,10 +3723,16 @@ impl Tracks {
                 prompt={self.l10n.text(match picking {
                     Picking::Add => "tracks-add",
                     Picking::Strip(_) => "tracks-source-prompt",
+                    Picking::Feed(_) => "tracks-feed-prompt",
                 })}
                 anchor={match picking {
                     Picking::Add => self.anchor.clone(),
-                    Picking::Strip(track_id) => self.lane_source_anchor(track_id),
+                    // The feed is only ever asked for from the lane's own menu,
+                    // which is placed at the pointer and has no anchor to hand
+                    // this on from; the head is where the press came from.
+                    Picking::Strip(track_id) | Picking::Feed(track_id) => {
+                        self.lane_source_anchor(track_id)
+                    }
                 }}
                 on_close={link.callback(|()| Msg::Pick(None))}
             >
@@ -4259,11 +4399,18 @@ impl Tracks {
             .as_ref()
             .is_some_and(|r| graph != 0 && r.rate != 0 && r.rate != graph);
 
+        // **And a take that does not fit where the lane is heard**, which is the
+        // other way a take is drawn and not played. Told apart from the rate,
+        // because they are different faults with different answers: nothing can
+        // be done about a rate, and a width has a fold.
+        let fits = self.fits(track, snippet);
+
         let class = classes!(
             "tracks-take",
             selected.then_some("selected"),
             snippet.recording.then_some("recording"),
             stale.then_some("stale"),
+            (!fits).then_some("mismatched"),
         );
 
         let recording = snippet.recording;
@@ -4329,7 +4476,7 @@ impl Tracks {
             })
         });
 
-        let title = self.l10n.msg(
+        let mut title = self.l10n.msg(
             "tracks-take-detail",
             &args([
                 ("track", track.name.clone()),
@@ -4337,6 +4484,15 @@ impl Tracks {
                 ("len", timecode(snippet.len as f64 / self.rate())),
             ]),
         );
+
+        // **Why it is red, on the thing that is red.** A take drawn in the
+        // danger colour and silent is a fault the surface has reported and not
+        // explained; the two widths are what the reader needs and neither of
+        // them is anywhere else on screen.
+        if !fits && let Some(reason) = self.mismatch(track, snippet) {
+            title.push_str(" — ");
+            title.push_str(&reason);
+        }
 
         // The menu that puts the playhead against this take. A right-click,
         // because it is asking about the thing under the pointer and that is
@@ -4399,7 +4555,7 @@ impl Tracks {
                         })
                     }
                     len={snippet.len} />
-                {self.take_menu(ctx, snippet)}
+                {self.take_menu(ctx, track, snippet)}
                 // **The two edges, pulled to play more or less of the
                 // recording.** Nothing is written and nothing is trimmed: a
                 // resize is three numbers on the take's row, which is the whole
@@ -4663,26 +4819,11 @@ impl Tracks {
         // does. A tile with a caption floating beside it is two things where
         // there is one, and only half of it looks pressable; and the glyph
         // beside the words is how you learn which button on the head this is.
-        let item = |purpose, test, label: String, glyph: Html, pressed: Option<bool>, onclick| {
-            let mut block = Block::new(purpose, test, label.clone()).extra("lane-item");
-
-            // Only the two that *are* switches say so. An item that does
-            // something once is not a control that is off, and marking it as
-            // one is the button lying about itself to whatever is reading the
-            // page aloud.
-            if let Some(pressed) = pressed {
-                block = block.pressed(pressed);
-            }
-
-            block
-                .body(html! {
-                    <>
-                        {glyph}
-                        <span class="lane-item-label">{label}</span>
-                    </>
-                })
-                .onclick(onclick)
-                .render()
+        // A lane's items say the same thing twice — the words on the button are
+        // what it does, and hovering one has nothing more to add. See
+        // [`Tracks::menu_item`], which the take's menu uses the other way round.
+        let item = |purpose, test, label: String, glyph: Html, pressed, onclick| {
+            menu_item(purpose, test, label.clone(), label, glyph, pressed, onclick)
         };
 
         let icon = |name: &'static str| html! { <span class={classes!("icon", name)} /> };
@@ -4834,6 +4975,43 @@ impl Tracks {
                     {insertion_toggle(track.insertion, on_point)}
                 </div>
 
+                // **Where the lane is *heard*, which is a different question
+                // from where it records.** They are the same place until
+                // somebody says otherwise — a take heard through exactly what it
+                // was recorded through — and the reason to say otherwise is the
+                // one thing a tap cannot express: summing every lane into one
+                // aux bus rather than riding ten faders.
+                //
+                // Its own section rather than a row in the one above, because
+                // the two are opposite directions through the same lane, and a
+                // menu that put them side by side would be inviting you to read
+                // the second as more of the first.
+                <span class="form-hint">{self.l10n.text("tracks-menu-feed")}</span>
+                <div class="menu-list">
+                    {item(
+                        "source",
+                        "lane-menu-feed",
+                        self.feed_name(track),
+                        icon("arrow-right-circle"),
+                        None,
+                        link.callback(move |_: MouseEvent| {
+                            Msg::Pick(Some(Picking::Feed(track_id)))
+                        }),
+                    )}
+                </div>
+                // Only for a lane that has a feed of its own. One heard where it
+                // is recorded is pointed by the tap's control above, and a second
+                // one here would be two places showing one number.
+                if let Some(feed) = track.feed {
+                    <div class="lane-field">
+                        <span class="lane-item-label">{self.l10n.text("tracks-feed-at")}</span>
+                        {insertion_toggle(
+                            feed.insertion,
+                            link.callback(move |at| Msg::FeedPoint(track_id, at)),
+                        )}
+                    </div>
+                }
+
                 <span class="form-hint">{self.l10n.text("tracks-menu-lane")}</span>
                 <div class="menu-list">
                     {item(
@@ -4865,7 +5043,7 @@ impl Tracks {
         }
     }
 
-    fn take_menu(&self, ctx: &Context<Self>, snippet: &Snippet) -> Html {
+    fn take_menu(&self, ctx: &Context<Self>, track: &Track, snippet: &Snippet) -> Html {
         let Some(aimed) = self.menu.filter(|m| m.at == snippet.id) else {
             return Html::default();
         };
@@ -4873,6 +5051,53 @@ impl Tracks {
         let link = ctx.link();
         let start = snippet.at;
         let end = snippet.at.saturating_add(snippet.len);
+        let icon = |name: &'static str| html! { <span class={classes!("icon", name)} /> };
+
+        // The widths that do not agree, if they do not. Which way the fold would
+        // go falls out of them, so the menu below can name the one case this is
+        // rather than offering both and asking.
+        let track_id = track.id;
+        let fold = track.fold;
+        let widths = self.widths(track, snippet);
+        let mismatch = widths.and_then(|_| self.mismatch(track, snippet));
+
+        // Named for the case rather than for the setting. Which way it goes is
+        // decided by the two widths, so a menu offering "fold" and "spread"
+        // would be handing you the arithmetic back.
+        let (fold_title, fold_label, fold_icon) = if widths.is_some_and(|(t, f)| t > f) {
+            (
+                "tracks-fold-down",
+                "tracks-fold-down-label",
+                "arrows-pointing-in",
+            )
+        } else {
+            (
+                "tracks-fold-up",
+                "tracks-fold-up-label",
+                "arrows-pointing-out",
+            )
+        };
+
+        // **Which recording this take plays, and how many takes play it.**
+        //
+        // A take is a *stretch* of a recording rather than a copy of one, so one
+        // file can be under several: a cut leaves two takes over one recording
+        // and a copy makes a third, none of which touches a byte of audio. That
+        // is invisible on the surface and it is exactly what you need to know
+        // before removing one — a take with company is a row going away, and the
+        // last take on a recording takes the audio with it (`tracks::store::reap`).
+        let recordings = self.global.recordings();
+        let recordings = recordings.borrow();
+        let recording = recordings.get(&snippet.recording_id);
+
+        let takes = self
+            .global
+            .tracks()
+            .borrow()
+            .values()
+            .flat_map(|t| t.snippets.values())
+            .filter(|s| s.recording_id == snippet.recording_id)
+            .count();
 
         html! {
             <ContextMenu
@@ -4881,23 +5106,83 @@ impl Tracks {
                 at={aimed.point()}
                 on_close={link.callback(|()| Msg::MenuFor(None))}
             >
+                // Named rather than pressable: it is what this take *is*, and
+                // there is nothing to do to a recording from here. The count
+                // stands beside it because the two are one fact — a name that is
+                // shared is a different thing from a name that is not.
+                if let Some(recording) = recording {
+                    <span class="form-hint" data-test="take-recording">
+                        {recording.file.clone()}
+                        {" · "}
+                        {self.l10n.msg(
+                            "tracks-take-users",
+                            &args([("count", takes.to_string())]),
+                        )}
+                    </span>
+                }
+
+                // **What is wrong with it, and the two ways out.** First,
+                // because a take that will not play is what you opened this to
+                // find out about — and because the strategies are the only
+                // things here that are not about a take that is working.
+                //
+                // Named for the case rather than for the setting: which way the
+                // fold goes is decided by the two widths, so a menu offering
+                // "fold" and "spread" would be asking you to work out which one
+                // this is. It says the one it is.
+                if let Some(mismatch) = mismatch {
+                    <span class="form-hint" data-test="take-mismatch">{mismatch}</span>
+                    <div class="menu-list">
+                        {menu_item(
+                            "remove",
+                            "take-refuse",
+                            self.l10n.text("tracks-fold-refuse").to_string(),
+                            self.l10n.text("tracks-fold-refuse-label").to_string(),
+                            icon("no-symbol"),
+                            Some(fold == api::Fold::Refuse),
+                            link.callback(move |_: MouseEvent| {
+                                Msg::SetFold(track_id, api::Fold::Refuse)
+                            }),
+                        )}
+                        {menu_item(
+                            "source",
+                            "take-fold",
+                            self.l10n.text(fold_title).to_string(),
+                            self.l10n.text(fold_label).to_string(),
+                            icon(fold_icon),
+                            Some(fold == api::Fold::Natural),
+                            link.callback(move |_: MouseEvent| {
+                                Msg::SetFold(track_id, api::Fold::Natural)
+                            }),
+                        )}
+                    </div>
+                }
+
+                // **The same buttons a lane's menu wears**, and for the same
+                // reason: a glyph and a word or two, with the sentence saying
+                // what it does behind the hover where a sentence belongs. As
+                // rows of prose these were a wall to read for two acts and a
+                // reorder, and nothing on them said which was which at a glance.
+                <span class="form-hint">{self.l10n.text("tracks-menu-playhead")}</span>
                 <div class="menu-list">
-                    <button
-                        type="button"
-                        class="menu-option"
-                        data-test="playhead-to-start"
-                        onclick={link.callback(move |_: MouseEvent| Msg::PlayheadTo(start))}
-                    >
-                        {self.l10n.text("tracks-playhead-to-start")}
-                    </button>
-                    <button
-                        type="button"
-                        class="menu-option"
-                        data-test="playhead-to-end"
-                        onclick={link.callback(move |_: MouseEvent| Msg::PlayheadTo(end))}
-                    >
-                        {self.l10n.text("tracks-playhead-to-end")}
-                    </button>
+                    {menu_item(
+                        "play",
+                        "playhead-to-start",
+                        self.l10n.text("tracks-playhead-to-start").to_string(),
+                        self.l10n.text("tracks-playhead-to-start-label").to_string(),
+                        icon("playhead-start"),
+                        None,
+                        link.callback(move |_: MouseEvent| Msg::PlayheadTo(start)),
+                    )}
+                    {menu_item(
+                        "play",
+                        "playhead-to-end",
+                        self.l10n.text("tracks-playhead-to-end").to_string(),
+                        self.l10n.text("tracks-playhead-to-end-label").to_string(),
+                        icon("playhead-end"),
+                        None,
+                        link.callback(move |_: MouseEvent| Msg::PlayheadTo(end)),
+                    )}
                 </div>
                 // **Where this take sits among the ones it is drawn over.** The
                 // gesture is to drag it there, which is what a hand reaches for
@@ -4910,25 +5195,26 @@ impl Tracks {
                 // which for a lane holding one take is always, and a lane holding
                 // one take is most lanes.
                 if self.can_restack(1) || self.can_restack(-1) {
+                    <span class="form-hint">{self.l10n.text("tracks-menu-stack")}</span>
                     <div class="menu-list">
-                        <button
-                            type="button"
-                            class="menu-option"
-                            data-test="raise-take"
-                            disabled={!self.can_restack(1)}
-                            onclick={link.callback(|_: MouseEvent| Msg::Restack(1))}
-                        >
-                            {self.l10n.text("tracks-raise")}
-                        </button>
-                        <button
-                            type="button"
-                            class="menu-option"
-                            data-test="lower-take"
-                            disabled={!self.can_restack(-1)}
-                            onclick={link.callback(|_: MouseEvent| Msg::Restack(-1))}
-                        >
-                            {self.l10n.text("tracks-lower")}
-                        </button>
+                        {menu_item(
+                            "reorder",
+                            "raise-take",
+                            self.l10n.text("tracks-raise").to_string(),
+                            self.l10n.text("tracks-raise-label").to_string(),
+                            icon("chevron-double-up"),
+                            None,
+                            link.callback(|_: MouseEvent| Msg::Restack(1)),
+                        )}
+                        {menu_item(
+                            "reorder",
+                            "lower-take",
+                            self.l10n.text("tracks-lower").to_string(),
+                            self.l10n.text("tracks-lower-label").to_string(),
+                            icon("chevron-double-down"),
+                            None,
+                            link.callback(|_: MouseEvent| Msg::Restack(-1)),
+                        )}
                     </div>
                 }
             </ContextMenu>
@@ -5083,6 +5369,89 @@ impl Tracks {
             return self.l10n.text("tracks-source-none").to_string();
         };
 
+        self.strip_name(target)
+    }
+
+    /// How wide the strip a lane is heard through is, if this copy knows.
+    ///
+    /// The *feed*, which is the tap until somebody says otherwise; see
+    /// [`state::Track::feeds`]. `None` for a lane pointed nowhere, or at a strip
+    /// this browser has not been told about — neither of which is a mismatch, and
+    /// drawing one red would be the surface reporting a fault it cannot see.
+    fn feed_width(&self, track: &Track) -> Option<usize> {
+        let (target, _) = track.feeds()?;
+
+        match target {
+            TrackTarget::Port { id } => self
+                .global
+                .ports()
+                .borrow()
+                .get(&id)
+                .map(|p| p.kind.channels()),
+            TrackTarget::Bus { id } => self
+                .global
+                .buses()
+                .borrow()
+                .get(&id)
+                .map(|b| b.kind.channels()),
+        }
+    }
+
+    /// The recording's width and the feed's, when the two do not agree.
+    ///
+    /// **One rule, asked in one place**, because three surfaces read it — the
+    /// class that paints a take red, the sentence that says why, and the menu
+    /// that offers the fold. A take drawn red whose menu offers nothing, or a
+    /// menu offering a fold for a take that fits, are each the surface
+    /// disagreeing with itself.
+    ///
+    /// `None` for a lane pointed nowhere, or at a strip this browser has not
+    /// been told about, or for a take whose recording it has not been told
+    /// about: none of those is a mismatch, and reporting a fault this copy
+    /// cannot see is worse than reporting none.
+    fn widths(&self, track: &Track, snippet: &Snippet) -> Option<(usize, usize)> {
+        let feed = self.feed_width(track)?.max(1);
+
+        let recordings = self.global.recordings();
+        let recordings = recordings.borrow();
+        let take = usize::from(recordings.get(&snippet.recording_id)?.channels.max(1));
+
+        (take != feed).then_some((take, feed))
+    }
+
+    /// Whether a take can be played where its lane is heard.
+    fn fits(&self, track: &Track, snippet: &Snippet) -> bool {
+        track.fold != api::Fold::Refuse || self.widths(track, snippet).is_none()
+    }
+
+    /// The two widths that do not agree, said as a sentence.
+    fn mismatch(&self, track: &Track, snippet: &Snippet) -> Option<String> {
+        let (take, feed) = self.widths(track, snippet)?;
+
+        Some(self.l10n.msg(
+            "tracks-take-mismatch",
+            &args([
+                ("take", take.to_string()),
+                ("feed", feed.to_string()),
+                ("name", self.feed_name(track)),
+            ]),
+        ))
+    }
+
+    /// What the lane is heard through, as a word.
+    ///
+    /// A lane with no feed of its own says so rather than repeating the tap's
+    /// name: they are the same strip either way, and the button has to be able
+    /// to say which of the two facts you are looking at.
+    fn feed_name(&self, track: &Track) -> String {
+        match track.feed {
+            Some(feed) => self.strip_name(feed.target),
+            None => self.l10n.text("tracks-feed-tap").to_string(),
+        }
+    }
+
+    /// What one strip is called.
+    fn strip_name(&self, target: TrackTarget) -> String {
         match target {
             TrackTarget::Port { id } => self
                 .global

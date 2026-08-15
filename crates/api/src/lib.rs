@@ -503,6 +503,18 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetTrackFeed;
+    impl Endpoint for SetTrackFeed {
+        impl Request for SetTrackFeedRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetTrackFold;
+    impl Endpoint for SetTrackFold {
+        impl Request for SetTrackFoldRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type State;
     impl Broadcast for State {
         impl Event for StateEvent;
@@ -1944,6 +1956,87 @@ impl ::sqll::BindValue for Insertion {
 
         value.bind_value(stmt, index)
     }
+}
+
+/// What a lane does with a take that does not fit where the lane feeds.
+///
+/// A take is a stretch of a recording, and a recording has a width of its own —
+/// the width of whatever was tapped when it was made. Where a lane feeds is a
+/// strip with a width of its own too, and the two are only the same until
+/// something is repointed or a take is copied across.
+///
+/// **Refusing is the default**, and it is the same answer a take at the wrong
+/// sample rate already gets: silence with a reason on the surface beats audio
+/// that is quietly wrong. Reading a stereo file into a mono lane does not
+/// produce a mono mix of it — the frames are interleaved, so it comes out
+/// garbled and at half speed — which is exactly what a refusal is worth having.
+///
+/// Serialized to the database as an integer via [`sqll::ty::Integer`]: `Refuse`
+/// is `0`, which is also the "never written" sentinel every other stored enum
+/// here reserves, and the safe behaviour a defaulted row falls back to.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Fold {
+    /// Not played at all, and drawn as refused.
+    #[musli(Text, name = "refuse")]
+    #[default]
+    Refuse,
+    /// Summed down or spread across, whichever the two widths call for — the
+    /// natural fold, which is what [`ChannelMap::AUTO`] means everywhere else.
+    #[musli(Text, name = "natural")]
+    Natural,
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for Fold {
+    type Type = ::sqll::ty::Integer;
+
+    #[inline]
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
+        let value = i64::from_column(stmt, index)?;
+
+        Ok(match value {
+            1 => Fold::Natural,
+            // Anything else — the sentinel, and any future or corrupt
+            // discriminant — is the refusal, which is the safe answer.
+            _ => Fold::Refuse,
+        })
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for Fold {
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        let value: i64 = match self {
+            Fold::Refuse => 0,
+            Fold::Natural => 1,
+        };
+
+        value.bind_value(stmt, index)
+    }
+}
+
+/// Where a lane plays back, when that is not where it taps.
+///
+/// **A lane taps one place and feeds another.** The tap is where a take is
+/// captured from, and by default it is also where the take is heard — which is
+/// what makes a take play back through exactly what it was recorded through. A
+/// feed overrides the second half of that and nothing of the first: what is
+/// recorded is unchanged, and where it is heard moves.
+///
+/// It exists for the case a lane cannot otherwise express: summing every lane
+/// into one aux bus. Without it, the only place a take can be heard is the
+/// channel it came off, so a rough monitor mix of ten lanes is ten strips to
+/// ride rather than one.
+///
+/// It *replaces* the tap as a destination rather than adding to it, so there is
+/// one answer to where a lane is heard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct TrackFeed {
+    /// The strip it plays into.
+    pub target: TrackTarget,
+    /// Where on that strip, read exactly as the tap's own point is.
+    pub insertion: Insertion,
 }
 
 /// The channel layout of a port or a bus: mono (one channel) or stereo (two).
@@ -4004,6 +4097,28 @@ pub struct SetTrackTapRequest {
     pub channels: ChannelMap,
 }
 
+/// Point a track's playback somewhere other than the strip it taps.
+///
+/// `None` puts it back: a lane with no feed plays into its own tap, which is
+/// what makes a take heard through exactly what it was recorded through and is
+/// what every lane does until it is told otherwise.
+#[derive(Debug, Encode, Decode)]
+pub struct SetTrackFeedRequest {
+    /// The track to repoint.
+    pub track_id: TrackId,
+    /// Where its playback is summed in, or `None` for its own tap.
+    pub feed: Option<TrackFeed>,
+}
+
+/// Say what a track does with a take that does not fit where it feeds.
+#[derive(Debug, Encode, Decode)]
+pub struct SetTrackFoldRequest {
+    /// The track to set it on.
+    pub track_id: TrackId,
+    /// What to do with a take whose recording is a different width.
+    pub fold: Fold,
+}
+
 /// Arm a track, or disarm it.
 ///
 /// See [`SetStripRecordRequest`] for the other half of the answer.
@@ -5465,10 +5580,31 @@ pub struct TrackUpdatedEvent {
     pub insertion: Insertion,
     /// Which of the strip's channels reach which of the track's.
     pub channels: ChannelMap,
+    /// Where its playback is summed in, or `None` for its own tap; see
+    /// [`TrackFeed`].
+    pub feed: Option<TrackFeed>,
+    /// What it does with a take that does not fit where it feeds.
+    pub fold: Fold,
     /// Whether this track is armed.
     pub armed: bool,
     /// A trim on playback; see [`SetTrackStateRequest::gain`].
     pub gain: f32,
+}
+
+impl TrackUpdatedEvent {
+    /// Where this lane's playback is summed in: its feed, or its tap.
+    ///
+    /// **One question with one answer, asked in one place.** Both ends of the
+    /// wire resolve it through this rather than each spelling out the fallback,
+    /// because a client that read the tap where the server read the feed would
+    /// be drawing a lane pointed somewhere it is not heard.
+    #[inline]
+    pub fn feeds(&self) -> Option<(TrackTarget, Insertion)> {
+        match self.feed {
+            Some(feed) => Some((feed.target, feed.insertion)),
+            None => Some((self.target?, self.insertion)),
+        }
+    }
 }
 
 /// One of a track's configuration values.

@@ -75,6 +75,34 @@ const TARGET_PORT: i64 = 0;
 /// A bus. Uses the `bus_id` column, with the port column left null.
 const TARGET_BUS: i64 = 2;
 
+/// One strip a row names, as the discriminant and the two nullable keys.
+///
+/// **Which is not simply the discriminant**, because `TARGET_PORT` is zero: a
+/// row naming nothing and a row naming a port carry the same kind, and what
+/// tells them apart is that both keys are null. Written once because a track now
+/// names two strips — where it taps and where it feeds — and two copies of that
+/// subtlety is one of them eventually reading a lane with no feed as a lane
+/// feeding port zero.
+fn track_target(target: Option<TrackTarget>) -> (i64, Option<PortId>, Option<BusId>) {
+    match target {
+        Some(TrackTarget::Port { id }) => (TARGET_PORT, Some(id), None),
+        Some(TrackTarget::Bus { id }) => (TARGET_BUS, None, Some(id)),
+        None => (0, None, None),
+    }
+}
+
+/// The other way round, and the same subtlety: the key decides, not the kind.
+///
+/// A kind this build has no variant for reads as naming nothing rather than
+/// failing the load, which is the forgiveness every other sentinel here is given.
+fn read_target(kind: i64, port_id: Option<PortId>, bus_id: Option<BusId>) -> Option<TrackTarget> {
+    match kind {
+        TARGET_PORT => port_id.map(|id| TrackTarget::Port { id }),
+        TARGET_BUS => bus_id.map(|id| TrackTarget::Bus { id }),
+        _ => None,
+    }
+}
+
 /// Everything one session is set to, read straight out of a database file.
 ///
 /// The way in from outside this crate, and deliberately the only one: it opens
@@ -243,7 +271,11 @@ struct Read {
     // the discriminant and both columns, resolved by the loader rather than by a
     // column decoder, since a row naming neither is a row to skip and a decoder
     // could only fail the whole query.
-    #[sql = "SELECT id, ord, kind, port_id, bus_id, insertion, channels, armed, gain FROM tracks"]
+    // The feed's three columns are read exactly the same way and for the same
+    // reason: a lane whose feed names neither table has no feed, which is the
+    // ordinary state and not an error.
+    #[sql = "SELECT id, ord, kind, port_id, bus_id, insertion, channels,"]
+    #[sql = "feed_kind, feed_port_id, feed_bus_id, feed_insertion, fold, armed, gain FROM tracks"]
     select_tracks: TypedStatement<
         (),
         (
@@ -254,6 +286,11 @@ struct Read {
             Option<BusId>,
             Insertion,
             ChannelMap,
+            i64,
+            Option<PortId>,
+            Option<BusId>,
+            Insertion,
+            api::Fold,
             i64,
             f64,
         ),
@@ -625,12 +662,15 @@ struct Write {
 
     // Recording tracks. `kind` carries the same discriminants `dca_targets`
     // does, for the same reason and read the same way.
-    #[sql = "INSERT INTO tracks (id, ord, kind, port_id, bus_id, insertion, channels, armed, gain)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO tracks (id, ord, kind, port_id, bus_id, insertion, channels,"]
+    #[sql = "feed_kind, feed_port_id, feed_bus_id, feed_insertion, fold, armed, gain)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET ord = excluded.ord, kind = excluded.kind,"]
     #[sql = "port_id = excluded.port_id, bus_id = excluded.bus_id,"]
     #[sql = "insertion = excluded.insertion, channels = excluded.channels,"]
-    #[sql = "armed = excluded.armed, gain = excluded.gain"]
+    #[sql = "feed_kind = excluded.feed_kind, feed_port_id = excluded.feed_port_id,"]
+    #[sql = "feed_bus_id = excluded.feed_bus_id, feed_insertion = excluded.feed_insertion,"]
+    #[sql = "fold = excluded.fold, armed = excluded.armed, gain = excluded.gain"]
     upsert_track: TypedStatement<
         (
             TrackId,
@@ -640,6 +680,11 @@ struct Write {
             Option<BusId>,
             Insertion,
             ChannelMap,
+            i64,
+            Option<PortId>,
+            Option<BusId>,
+            Insertion,
+            api::Fold,
             bool,
             f64,
         ),
@@ -863,6 +908,9 @@ enum Op {
         target: Option<TrackTarget>,
         insertion: Insertion,
         channels: ChannelMap,
+        /// `None` is a lane heard where it is recorded, written the same way.
+        feed: Option<api::TrackFeed>,
+        fold: api::Fold,
         armed: bool,
         gain: f64,
     },
@@ -2326,6 +2374,8 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 target,
                 insertion,
                 channels,
+                feed,
+                fold,
                 armed,
                 gain,
             } => {
@@ -2334,14 +2384,30 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 // shape `AssignDcaTarget` takes, and the same constants.
                 // Kind 0 with both keys null is a lane with no tap, which is
                 // the same sentinel every other integer here reserves.
-                let (kind, port_id, bus_id) = match target {
-                    Some(TrackTarget::Port { id }) => (TARGET_PORT, Some(id), None::<BusId>),
-                    Some(TrackTarget::Bus { id }) => (TARGET_BUS, None::<PortId>, Some(id)),
-                    None => (0, None::<PortId>, None::<BusId>),
-                };
+                let (kind, port_id, bus_id) = track_target(target);
+
+                // And the feed, written exactly the same way: kind 0 with both
+                // keys null is a lane heard where it is recorded.
+                let (feed_kind, feed_port_id, feed_bus_id) =
+                    track_target(feed.map(|f: api::TrackFeed| f.target));
+
+                let feed_insertion = feed.map(|f| f.insertion).unwrap_or_default();
 
                 w.upsert_track.execute((
-                    id, ord, kind, port_id, bus_id, insertion, channels, armed, gain,
+                    id,
+                    ord,
+                    kind,
+                    port_id,
+                    bus_id,
+                    insertion,
+                    channels,
+                    feed_kind,
+                    feed_port_id,
+                    feed_bus_id,
+                    feed_insertion,
+                    fold,
+                    armed,
+                    gain,
                 ))?;
             }
             Op::UpsertTrackConfig { id, key, value } => {
@@ -2436,6 +2502,8 @@ fn track_op(t: &crate::shared::Track) -> Op {
         target: t.target,
         insertion: t.insertion,
         channels: t.channels,
+        feed: t.feed,
+        fold: t.fold,
         armed: t.state.armed,
         gain: t.state.gain as f64,
     }
@@ -2864,7 +2932,23 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut tracks = BTreeMap::new();
     let mut q = r.select_tracks.query()?;
 
-    while let Some((id, ord, kind, port_id, bus_id, insertion, channels, armed, gain)) = q.next()? {
+    while let Some((
+        id,
+        ord,
+        kind,
+        port_id,
+        bus_id,
+        insertion,
+        channels,
+        feed_kind,
+        feed_port_id,
+        feed_bus_id,
+        feed_insertion,
+        fold,
+        armed,
+        gain,
+    )) = q.next()?
+    {
         // The same discriminant `dca_targets` carries, read the same way —
         // except that here a row naming nothing is **kept**. A lane with no tap
         // is a real state rather than a broken row: it outlives the strip it was
@@ -2872,11 +2956,15 @@ fn load_all(r: &mut Read) -> Result<Config> {
         // pointed at something else. A kind this build has no variant for reads
         // as one of those rather than failing the load, which is the same
         // forgiveness every other sentinel here is given.
-        let target = match kind {
-            TARGET_PORT => port_id.map(|id| TrackTarget::Port { id }),
-            TARGET_BUS => bus_id.map(|id| TrackTarget::Bus { id }),
-            _ => None,
-        };
+        let target = read_target(kind, port_id, bus_id);
+
+        // And the feed, which has one more way of being absent and is none the
+        // worse for it: a lane with no feed is heard where it is recorded, and so
+        // is one whose feed named a strip that has since gone.
+        let feed = read_target(feed_kind, feed_port_id, feed_bus_id).map(|target| api::TrackFeed {
+            target,
+            insertion: feed_insertion,
+        });
 
         tracks.insert(
             id,
@@ -2891,6 +2979,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 target,
                 insertion,
                 channels,
+                feed,
+                fold,
                 armed: armed != 0,
                 gain: gain as f32,
                 snippets: BTreeMap::new(),
@@ -3386,6 +3476,75 @@ mod tests {
         Ok(())
     }
 
+    /// **Where a lane taps and where it feeds are two answers, and both are
+    /// written down.**
+    ///
+    /// They share a shape and nearly share a name, which is exactly why this is
+    /// worth pinning: `TARGET_PORT` is zero, so a lane with no feed and a lane
+    /// feeding port zero are the same discriminant, and what tells them apart is
+    /// that the keys are null. Read wrongly, every lane ever made comes back
+    /// pointed at whichever port happens to be first.
+    #[tokio::test]
+    async fn a_lane_stores_its_tap_and_its_feed_apart() -> Result<()> {
+        let db = Db::open(memory_db())?;
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        state.add_port(Direction::Input, Kind::Mono);
+        let port_id = *state.ports().lock().keys().next().unwrap();
+
+        // Tapping a port and heard through a bus, which is the whole point of a
+        // feed: a lane summed into an aux rather than back into the channel it
+        // came off.
+        let tap = api::TrackTarget::Port { id: port_id };
+        let track_id = state.add_track(Some(tap), Insertion::PreFader).unwrap();
+
+        state.set_track_feed(
+            track_id,
+            Some(api::TrackFeed {
+                target: api::TrackTarget::Bus { id: bus_id },
+                insertion: Insertion::PostFaderEffects,
+            }),
+        );
+
+        state.set_track_fold(track_id, api::Fold::Natural);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let track = &db.load().await?.tracks[&track_id];
+
+        assert_eq!(track.target, Some(tap), "the tap is where it was");
+        assert_eq!(track.insertion, Insertion::PreFader);
+        assert_eq!(
+            track.feed,
+            Some(api::TrackFeed {
+                target: api::TrackTarget::Bus { id: bus_id },
+                insertion: Insertion::PostFaderEffects,
+            }),
+        );
+        assert_eq!(track.fold, api::Fold::Natural);
+
+        // And back to being heard where it is recorded, which has to be
+        // distinguishable from feeding whatever names discriminant zero.
+        state.set_track_feed(track_id, None);
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let track = &db.load().await?.tracks[&track_id];
+
+        assert_eq!(track.target, Some(tap), "the tap is still where it was");
+        assert_eq!(
+            track.feed, None,
+            "and the feed is gone rather than port zero"
+        );
+
+        Ok(())
+    }
+
     /// **The history survives a restart, cursor and all.**
     ///
     /// Stored as one cache row rather than a table, which is what makes the
@@ -3719,6 +3878,27 @@ mod tests {
             Some(1),
             "the base schema declares graph_links.rules"
         );
+
+        // Where a lane plays back and what it does with a take that does not fit
+        // there. Five columns rather than one, and asked for by name: a base
+        // schema missing any of them opens perfectly well and then fails the
+        // first time a lane is written, which is every lane.
+        for column in [
+            "feed_kind",
+            "feed_port_id",
+            "feed_bus_id",
+            "feed_insertion",
+            "fold",
+        ] {
+            let mut q =
+                c.prepare("SELECT count(*) FROM pragma_table_info('tracks') WHERE name = ?")?;
+            q.bind(column)?;
+            assert_eq!(
+                q.next::<i64>()?,
+                Some(1),
+                "the base schema declares tracks.{column}"
+            );
+        }
 
         let mut q =
             c.prepare("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?")?;

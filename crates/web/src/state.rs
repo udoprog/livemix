@@ -351,6 +351,10 @@ pub(crate) struct Track {
     pub(crate) insertion: Insertion,
     /// Which of the strip's channels reach which of the track's.
     pub(crate) channels: ChannelMap,
+    /// Where it plays back, or `None` for its own tap; see [`Track::feeds`].
+    pub(crate) feed: Option<api::TrackFeed>,
+    /// What it does with a take that does not fit where it feeds.
+    pub(crate) fold: api::Fold,
     /// Whether this track is armed. Captures only while the strip it taps is
     /// armed as well; see [`Port::record`].
     pub(crate) armed: bool,
@@ -388,6 +392,19 @@ impl Track {
                 _ => false,
             },
             _ => false,
+        }
+    }
+
+    /// Where this lane's playback is summed in: its feed, or its tap.
+    ///
+    /// The same question `shared::Track::feeds` answers on the server, and it
+    /// has to be answered the same way: a browser reading the tap where the
+    /// server reads the feed draws a lane pointed somewhere it is not heard.
+    #[inline]
+    pub(crate) fn feeds(&self) -> Option<(TrackTarget, Insertion)> {
+        match self.feed {
+            Some(feed) => Some((feed.target, feed.insertion)),
+            None => Some((self.target?, self.insertion)),
         }
     }
 }
@@ -3241,6 +3258,46 @@ impl Global {
                 insertion,
                 channels,
             },
+        );
+    }
+
+    /// Point a track's playback somewhere other than the strip it taps.
+    ///
+    /// Apply, emit, send, in that order, like every mutator here: the server's
+    /// own report is attributed and dropped by this browser, so this is the only
+    /// announcement the press gets on the surface that made it.
+    pub(crate) fn set_track_feed(&self, track_id: TrackId, feed: Option<api::TrackFeed>) {
+        let changed = self
+            .tracks()
+            .borrow_mut()
+            .get_mut(&track_id)
+            .is_some_and(|t| set(&mut t.feed, Some(feed)));
+
+        if changed {
+            self.track_changed(Change::One(track_id));
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetTrackFeedRequest { track_id, feed },
+        );
+    }
+
+    /// Say what a track does with a take that does not fit where it feeds.
+    pub(crate) fn set_track_fold(&self, track_id: TrackId, fold: api::Fold) {
+        let changed = self
+            .tracks()
+            .borrow_mut()
+            .get_mut(&track_id)
+            .is_some_and(|t| set(&mut t.fold, Some(fold)));
+
+        if changed {
+            self.track_changed(Change::One(track_id));
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetTrackFoldRequest { track_id, fold },
         );
     }
 

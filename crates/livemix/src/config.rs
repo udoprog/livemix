@@ -488,6 +488,10 @@ pub(crate) struct Track {
     pub(crate) insertion: Insertion,
     /// Which of the strip's channels reach which of the track's.
     pub(crate) channels: ChannelMap,
+    /// Where it plays back, or `None` for its own tap; see `api::TrackFeed`.
+    pub(crate) feed: Option<api::TrackFeed>,
+    /// What it does with a take that does not fit where it feeds.
+    pub(crate) fold: api::Fold,
     /// Whether this track is armed, which is the whole of what decides whether
     /// a take is captured.
     pub(crate) armed: bool,
@@ -538,6 +542,8 @@ impl Track {
             self.target,
             self.insertion,
             self.channels,
+            self.feed,
+            self.fold,
             shared::TrackState {
                 armed: self.armed,
                 gain: self.gain,

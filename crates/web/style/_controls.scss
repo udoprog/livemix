@@ -158,6 +158,22 @@ block.record {
     background-color: var(--icon-color);
 }
 
+// Putting the playhead at a take's start, and at its end. Livemix's own for the
+// same reason the record circle is: heroicons has arrows and it has chevrons,
+// but nothing that says *a position* being moved to an edge — and the shape that
+// does is the one every transport has used for it, a bar with a triangle running
+// at it. Which side the bar is on is the whole of the difference, which is what
+// makes the pair readable as a pair.
+.icon.playhead-start {
+    mask-image: url('/static/glyphs/playhead-start.svg');
+    background-color: var(--icon-color);
+}
+
+.icon.playhead-end {
+    mask-image: url('/static/glyphs/playhead-end.svg');
+    background-color: var(--icon-color);
+}
+
 // The rest of the transport. Tinted like the plain controls: what they do is
 // obvious from the glyph, and three coloured buttons in a row would be saying
 // three times over that this window is about recording.

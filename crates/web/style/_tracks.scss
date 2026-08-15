@@ -790,6 +790,24 @@ span.tracks-name {
             rgba(0, 0, 0, 0.35) 8px
         );
     }
+
+    // Recorded at a width the lane is not heard at. Also drawn and also silent,
+    // but in the danger colour rather than merely hatched, because unlike a rate
+    // this is a fault with something to be done about it: the take's own menu
+    // offers the fold, and the border is what sends you there.
+    //
+    // The hatch as well, so the two faults read as the same *kind* of thing —
+    // a take that is there and will not play — and the colour is what says which.
+    &.mismatched {
+        border-color: $danger-color;
+        background-image: repeating-linear-gradient(
+            45deg,
+            transparent,
+            transparent 4px,
+            color.change($danger-color, $alpha: 0.35) 4px,
+            color.change($danger-color, $alpha: 0.35) 8px
+        );
+    }
 }
 
 // An edge of a take, as something to take hold of.

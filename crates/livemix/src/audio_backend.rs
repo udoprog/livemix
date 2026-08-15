@@ -64,14 +64,19 @@ const PROCESS_LATENCY_QUANTUM: f32 = 1.0;
 /// [`Bridge::refresh_tracks`], and nothing else ever looks at them.
 /// What one track contributes to a pass, read out from under the tracks lock.
 ///
-/// A named tuple rather than six positional fields, because it is read back
+/// A named tuple rather than seven positional fields, because it is read back
 /// apart in `refresh_tracks` and a `.4` there says nothing about which handle it
 /// is.
+///
+/// The tap is an `Option` and the feed is not, which is the two halves of a lane
+/// said exactly: a lane may have nothing to record from, and one with nothing to
+/// play into is not a track here at all. See `shared::Track::feeds`.
 type TrackHandles = (
     TrackId,
-    TrackTarget,
+    Option<TrackTarget>,
     Insertion,
     ChannelMap,
+    (TrackTarget, Insertion),
     Arc<AtomicTrack>,
     Arc<AtomicU64>,
 );
@@ -705,19 +710,33 @@ impl Bridge {
             // about it — which also means the audio thread never learns that
             // being detached is a state, and every walk goes on comparing a
             // strip against a target that is definitely there.
+            // **A lane with no tap *and* no feed is not a track here at all.** It
+            // has nowhere to read from and nowhere to play into, so the mixer is
+            // never told about it — which also means the audio thread never
+            // learns that being detached is a state, and every walk goes on
+            // comparing a strip against a target that is definitely there.
+            //
+            // A lane with a feed and no tap is still a track: it records nothing
+            // and plays into the strip it was pointed at, which is a perfectly
+            // ordinary thing to want of a lane holding takes recorded elsewhere.
             read.extend(tracks.values().filter_map(|t| {
+                let feeds = t.feeds()?;
+
                 Some((
                     t.id,
-                    t.target?,
+                    t.target,
                     t.insertion,
                     t.channels,
+                    feeds,
                     t.control.clone(),
                     t.arrangement.clone(),
                 ))
             }));
         }
 
-        for &(id, target, insertion, channels_map, ref control, ref arrangement) in read.iter() {
+        for &(id, target, insertion, channels_map, feeds, ref control, ref arrangement) in
+            read.iter()
+        {
             // **A track that exists keeps its rings, whatever the graph is doing
             // this pass.** Said before the width is asked for, and that ordering
             // is the whole point: `live` is what `Exchange::retain` keeps, and
@@ -749,39 +768,68 @@ impl Bridge {
             //
             // A track that has never been provisioned has no width to fall back
             // to, and is genuinely nothing yet.
-            let channels = match track_width(&self.to_port, mixer, target) {
+            let (feed_target, feed_insertion) = feeds;
+            let held = exchange.formats(id);
+
+            // **Two widths, because the two ends of a lane need not be the same
+            // strip**: it captures at its tap and plays into its feed, and a feed
+            // pointed elsewhere has a layout of its own. A lane with no tap has
+            // no capture width and takes the feed's, which costs a ring nothing
+            // ever writes to and keeps the pair one shape.
+            let capture = match target.and_then(|t| track_width(&self.to_port, mixer, t)) {
                 Some(channels) => channels,
-                None => match exchange.format(id) {
-                    Some(format) => format.channels,
+                None => match held {
+                    Some(formats) => formats.capture.channels,
+                    None => 0,
+                },
+            };
+
+            let playback = match track_width(&self.to_port, mixer, feed_target) {
+                Some(channels) => channels,
+                None => match held {
+                    Some(formats) => formats.playback.channels,
                     None => continue,
                 },
             };
 
-            let format = crate::tracks::Format { rate, channels };
+            let formats = crate::tracks::Formats {
+                capture: crate::tracks::Format {
+                    rate,
+                    channels: if capture == 0 { playback } else { capture },
+                },
+                playback: crate::tracks::Format {
+                    rate,
+                    channels: playback,
+                },
+            };
 
-            if exchange.format(id) != Some(format) {
-                exchange.provision(id, format);
+            if held != Some(formats) {
+                exchange.provision(id, formats);
             }
 
             let (capture_ring, playback_ring) = exchange.claim_audio(id);
 
-            captures.push(crate::mixer::WantedCapture {
-                id,
-                target,
-                insertion,
-                channels: channels_map,
-                control: control.clone(),
-                ring: capture_ring,
-            });
+            // A lane with no tap captures nothing, and is simply not offered to
+            // the capture side; a ring with no writer is what it already was.
+            if let Some(target) = target {
+                captures.push(crate::mixer::WantedCapture {
+                    id,
+                    target,
+                    insertion,
+                    channels: channels_map,
+                    control: control.clone(),
+                    ring: capture_ring,
+                });
+            }
 
             playbacks.push(crate::mixer::WantedPlayback {
                 id,
-                target,
-                insertion,
+                target: feed_target,
+                insertion: feed_insertion,
                 channels: channels_map,
                 control: control.clone(),
                 arrangement: arrangement.clone(),
-                width: usize::from(channels),
+                width: usize::from(formats.playback.channels),
                 ring: playback_ring,
             });
         }
