@@ -2309,7 +2309,11 @@ fn a_lane_waiting_for_the_disk_is_not_an_xrun() {
         rig.cycle().expect("cycle");
     }
 
-    assert_eq!(rig.mixer.playbacks.starved(), 0, "an empty lane is silence, not a fault");
+    assert_eq!(
+        rig.mixer.playbacks.starved(),
+        0,
+        "an empty lane is silence, not a fault"
+    );
 
     // Once it has played something, a ring that then runs dry *is* late.
     let take = vec![0.5f32; 128];

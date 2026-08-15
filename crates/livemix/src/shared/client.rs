@@ -199,6 +199,13 @@ pub enum ClientEvent {
     /// has to know which lane to redraw. The same reason
     /// [`ClientEvent::GraphNodeUpdated`] carries its node.
     SnippetRemoved(TrackId, SnippetId),
+    /// The history of take edits moved.
+    ///
+    /// **For persistence and nobody else.** A browser cannot act on the history
+    /// — it can only ask it to step, and what a step does arrives as the
+    /// ordinary events for whatever it changed — so this wakes the writer and is
+    /// dropped by every other observer.
+    HistoryChanged,
     /// A recording was started, named, or grew.
     ///
     /// One variant for all three for the reason the take's is one for four: it

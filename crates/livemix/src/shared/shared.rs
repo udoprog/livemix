@@ -11,6 +11,7 @@ use api::{
     PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId,
     Sidechain, SnippetId, Style, TrackId, TrackTarget,
 };
+use musli::{Decode, Encode};
 use musli_web::api::ChannelId;
 use parking_lot::{Mutex, MutexGuard};
 use slab::Slab;
@@ -264,6 +265,7 @@ impl Shared {
                         .map(|t| (t.id, t.to_shared()))
                         .collect(),
                 ),
+                undo: Mutex::new(History::default()),
                 recordings: Mutex::new(
                     config
                         .recordings
@@ -2297,6 +2299,15 @@ impl<'a> SharedState<'a> {
             return;
         };
 
+        // **The whole lane, takes and all.** This is the most expensive press in
+        // the application — every recording on the lane stops being named and
+        // becomes reapable — so it is the one that most needs a way back. The
+        // step holds the lane whole, which is also what keeps its files on the
+        // disk; see `Undo` and `SharedState::snippet_files`.
+        self.remember(Undo::RestoreTrack {
+            track: Box::new(StoredTrack::of(&track)),
+        });
+
         // The snippets go with it, by the same foreign key that takes them out
         // of the database, so no removal is reported for each: a client keys
         // them on the track and learns they are gone from the track's own
@@ -2544,6 +2555,8 @@ impl<'a> SharedState<'a> {
     /// would slide the take's audio along the timeline, which is the one thing
     /// this feature never does.
     pub(crate) fn resize_snippet(&self, snippet_id: SnippetId, at: u64, offset: u64, len: u64) {
+        let step = self.placed(snippet_id);
+
         {
             let mut tracks = self.inner.tracks.lock();
 
@@ -2610,6 +2623,10 @@ impl<'a> SharedState<'a> {
             snippet.len = len;
         }
 
+        if let Some(step) = step {
+            self.remember(step);
+        }
+
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
     }
 
@@ -2666,11 +2683,302 @@ impl<'a> SharedState<'a> {
             tracks.get_mut(&to)?.snippets.insert(copy_id, copy);
         }
 
+        self.remember(Undo::DropSnippet {
+            snippet_id: copy_id,
+        });
+
         // Unattributed, like every creation: the server named it, so the browser
         // that asked has nothing in its model to clobber and this is the only
         // announcement the copy will ever get.
         self.notify_created(ClientEvent::SnippetUpdated(copy_id));
         Some(copy_id)
+    }
+
+    /// The history, encoded for the `cache` row it is stored in.
+    ///
+    /// `musli::storage` for the reason the timings row uses it: compact,
+    /// positional, and only this build ever reads it back. Positional means an
+    /// older build's bytes will not survive a field being added to a step — and
+    /// that is fine, and is what the load does with it: a history that cannot be
+    /// read is a history to discard, never a startup to abort.
+    pub(crate) fn history_blob(&self) -> Result<Vec<u8>> {
+        Ok(musli::storage::to_vec(&*self.inner.undo.lock())?)
+    }
+
+    /// Put a stored history back.
+    pub(crate) fn restore_history(&self, history: History) {
+        *self.inner.undo.lock() = history;
+    }
+
+    /// Say the history moved, so it is written down.
+    ///
+    /// Its own key rather than a queued event, for the reason knob-rate changes
+    /// have one: a burst of edits moves it many times and what is stored is the
+    /// whole of it either way, so one write per flush is the whole cost. It is
+    /// reported to nobody — a browser cannot act on the history, only ask it to
+    /// step — so this wakes persistence and nothing else.
+    #[inline]
+    fn mark_history_dirty(&self) {
+        self.notify(ClientEvent::HistoryChanged);
+    }
+
+    /// Remember one step, and give up whatever was ahead.
+    ///
+    /// Pushed *before* the edit, because what it holds is what was there. The
+    /// forward stack goes because a new edit is a different future: keeping it
+    /// would offer to redo something that no longer follows from where the model
+    /// now is. The oldest step is dropped when the history is full, and with it
+    /// whatever hold it had on a recording; see [`Undo`].
+    fn remember(&self, step: Undo) {
+        {
+            let mut undo = self.inner.undo.lock();
+
+            // Everything ahead of the cursor goes, because a new edit is a
+            // different future: keeping it would offer to redo something that no
+            // longer follows from where the model now is.
+            let at = undo.at;
+            undo.steps.truncate(at);
+            undo.steps.push(step);
+
+            if undo.steps.len() > UNDO_DEPTH {
+                undo.steps.remove(0);
+            }
+
+            undo.at = undo.steps.len();
+        }
+
+        self.mark_history_dirty();
+    }
+
+    /// What a take is now, as the step that would put it back.
+    fn placed(&self, snippet_id: SnippetId) -> Option<Undo> {
+        let tracks = self.inner.tracks.lock();
+        let track_id = Self::track_of(&tracks, snippet_id)?;
+        let snippet = tracks.get(&track_id)?.snippets.get(&snippet_id)?;
+
+        Some(Undo::PlaceSnippet {
+            track_id,
+            snippet_id,
+            at: snippet.at,
+            offset: snippet.offset,
+            len: snippet.len,
+            ord: snippet.ord,
+        })
+    }
+
+    /// Take one step back, if there is one.
+    ///
+    /// **Everything it does is reported unattributed.** A client cannot work out
+    /// what a step will do — that is the whole point of the server holding the
+    /// history — so it has nothing in its model to clobber and this is the only
+    /// announcement it will get. The same rule, and the same reason, as a
+    /// creation; see [`Self::notify_created`].
+    pub(crate) fn undo(&self) -> bool {
+        let Some((index, step)) = ({
+            let undo = self.inner.undo.lock();
+
+            undo.can_undo().then(|| {
+                let index = undo.at - 1;
+                (index, undo.steps[index].clone())
+            })
+        }) else {
+            return false;
+        };
+
+        // **Crossing a step replaces it with its own inverse**, which is what
+        // makes redo the same list read the other way. A step whose subject has
+        // gone leaves the cursor where it is: there is nothing to go back to,
+        // and moving past it would strand every step behind it.
+        let Some(back) = self.apply_undo(step) else {
+            return false;
+        };
+
+        {
+            let mut undo = self.inner.undo.lock();
+            undo.steps[index] = back;
+            undo.at = index;
+        }
+
+        self.mark_history_dirty();
+        true
+    }
+
+    /// Take one step forward, if one was given up.
+    pub(crate) fn redo(&self) -> bool {
+        let Some((index, step)) = ({
+            let undo = self.inner.undo.lock();
+            undo.can_redo()
+                .then(|| (undo.at, undo.steps[undo.at].clone()))
+        }) else {
+            return false;
+        };
+
+        let Some(back) = self.apply_undo(step) else {
+            return false;
+        };
+
+        // Written straight into the list rather than through `remember`, which
+        // would discard the very steps this is walking towards.
+        {
+            let mut undo = self.inner.undo.lock();
+            undo.steps[index] = back;
+            undo.at = index + 1;
+        }
+
+        self.mark_history_dirty();
+        true
+    }
+
+    /// Apply one step, and answer the step that would put *that* back.
+    ///
+    /// **Every step has an inverse of the same shape**, which is what makes redo
+    /// the same machinery read the other way rather than a second history. A
+    /// step whose subject has gone answers `None`: there is nothing to go back
+    /// to, and offering to redo it would be offering to undo something that did
+    /// not happen.
+    fn apply_undo(&self, step: Undo) -> Option<Undo> {
+        match step {
+            Undo::Batch(steps) => {
+                // In reverse, because they were remembered in the order they
+                // happened: undoing a cut has to put the first half back before
+                // the second half is taken away, or the lane momentarily holds
+                // neither.
+                let mut back = Vec::with_capacity(steps.len());
+
+                for step in steps.into_iter().rev() {
+                    back.extend(self.apply_undo(step));
+                }
+
+                // Reversed again so the inverse reads in the order *it*
+                // happened, and the same rule applies to it.
+                back.reverse();
+                Some(Undo::Batch(back))
+            }
+            Undo::RestoreSnippet { track_id, snippet } => {
+                let snippet_id = snippet.id;
+
+                {
+                    let mut tracks = self.inner.tracks.lock();
+
+                    // The lane may have gone since. Restoring a take onto
+                    // nothing is not possible, and neither is inventing a lane
+                    // for it: what came back would be a lane nobody made,
+                    // tapping whatever the old one did.
+                    let track = tracks.get_mut(&track_id)?;
+                    track.snippets.insert(snippet_id, *snippet);
+                }
+
+                self.restate_lane(track_id);
+                self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+                Some(Undo::DropSnippet { snippet_id })
+            }
+            Undo::PlaceSnippet {
+                track_id,
+                snippet_id,
+                at,
+                offset,
+                len,
+                ord,
+            } => {
+                let back = self.placed(snippet_id)?;
+
+                let from = {
+                    let mut tracks = self.inner.tracks.lock();
+                    let from = Self::track_of(&tracks, snippet_id)?;
+
+                    let mut snippet = tracks.get_mut(&from)?.snippets.remove(&snippet_id)?;
+
+                    snippet.at = at;
+                    snippet.offset = offset;
+                    snippet.len = len;
+                    snippet.ord = ord;
+
+                    // Back onto the lane it was on, which for a take that was
+                    // dragged across lanes is not the one it is on now. A lane
+                    // that has gone leaves it where it is rather than losing it.
+                    let onto = if tracks.contains_key(&track_id) {
+                        track_id
+                    } else {
+                        from
+                    };
+
+                    if let Some(track) = tracks.get_mut(&onto) {
+                        track.snippets.insert(snippet_id, snippet);
+                    }
+
+                    from
+                };
+
+                self.restate_lane(from);
+                self.restate_lane(track_id);
+                self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+                Some(back)
+            }
+            Undo::DropSnippet { snippet_id } => {
+                let (track_id, snippet) = {
+                    let mut tracks = self.inner.tracks.lock();
+                    let track_id = Self::track_of(&tracks, snippet_id)?;
+                    let snippet = tracks.get_mut(&track_id)?.snippets.remove(&snippet_id)?;
+                    (track_id, snippet)
+                };
+
+                self.restate_lane(track_id);
+                self.notify_created(ClientEvent::SnippetRemoved(track_id, snippet_id));
+
+                Some(Undo::RestoreSnippet {
+                    track_id,
+                    snippet: Box::new(snippet),
+                })
+            }
+            Undo::RestoreTrack { track } => {
+                let track_id = track.id;
+                let target = track.target;
+
+                self.inner
+                    .tracks
+                    .lock()
+                    .insert(track_id, track.into_track());
+                self.restate_lane(track_id);
+                self.notify_created(ClientEvent::TrackUpdated(track_id));
+
+                for field in ConfigField::TRACK {
+                    self.notify_created(ClientEvent::TrackConfigChanged(track_id, field.key()));
+                }
+
+                // Every take on it came back too, and each is its own row.
+                let snippets = self
+                    .inner
+                    .tracks
+                    .lock()
+                    .get(&track_id)
+                    .map(|t| t.snippets.keys().copied().collect::<Vec<_>>())
+                    .unwrap_or_default();
+
+                for snippet_id in snippets {
+                    self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+                }
+
+                if let Some(target) = target {
+                    self.sync_strip_record(target);
+                }
+
+                Some(Undo::DropTrack { track_id })
+            }
+            Undo::DropTrack { track_id } => {
+                let track = self.inner.tracks.lock().remove(&track_id)?;
+                let target = track.target;
+
+                self.notify_created(ClientEvent::TrackRemoved(track_id));
+
+                if let Some(target) = target {
+                    self.sync_strip_record(target);
+                }
+
+                Some(Undo::RestoreTrack {
+                    track: Box::new(StoredTrack::of(&track)),
+                })
+            }
+        }
     }
 
     /// Slide a take along its lane, and across to another.
@@ -2681,6 +2989,8 @@ impl<'a> SharedState<'a> {
     /// it plays, the stretch of it and where it sits in the stack all mean the
     /// same in either lane.
     pub(crate) fn move_snippet(&self, snippet_id: SnippetId, at: u64, to: Option<TrackId>) {
+        let step = self.placed(snippet_id);
+
         // The lane it came from, when it turns out to have left one.
         let mut crossed = None;
 
@@ -2742,6 +3052,12 @@ impl<'a> SharedState<'a> {
             self.restate_lane(from);
         }
 
+        // Remembered here rather than before the edit, so a press that changed
+        // nothing does not cost a step: everything above returns early.
+        if let Some(step) = step {
+            self.remember(step);
+        }
+
         // One event, carrying the lane it is in now. Everything downstream keys
         // a take by its own identifier and reads the lane off the event, so a
         // second event for the lane it has left would be saying the same move
@@ -2757,6 +3073,7 @@ impl<'a> SharedState<'a> {
     /// either edge, does nothing rather than producing an empty half.
     pub(crate) fn cut_snippet(&self, snippet_id: SnippetId, at: u64) -> Option<SnippetId> {
         let tail_id = SnippetId::random();
+        let step = self.placed(snippet_id);
 
         {
             let mut tracks = self.inner.tracks.lock();
@@ -2803,6 +3120,18 @@ impl<'a> SharedState<'a> {
         // and is not, for the reason every creation is unattributed. The browser
         // that cut needs to be told what the new half is called, and it cannot
         // have a newer opinion about something that did not exist.
+        // **One step, not two.** A cut is one press, so undoing it is one press:
+        // the half that was shortened goes back to its full length and the half
+        // that was made goes away, in that order. A step is a gesture.
+        if let Some(step) = step {
+            self.remember(Undo::Batch(vec![
+                step,
+                Undo::DropSnippet {
+                    snippet_id: tail_id,
+                },
+            ]));
+        }
+
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
         self.notify_created(ClientEvent::SnippetUpdated(tail_id));
         Some(tail_id)
@@ -2810,7 +3139,7 @@ impl<'a> SharedState<'a> {
 
     /// Remove a take.
     pub(crate) fn remove_snippet(&self, snippet_id: SnippetId) {
-        let track_id = {
+        let (track_id, removed) = {
             let mut tracks = self.inner.tracks.lock();
 
             let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
@@ -2829,9 +3158,21 @@ impl<'a> SharedState<'a> {
                 None => return,
             }
 
-            track.snippets.remove(&snippet_id);
-            track_id
+            let Some(removed) = track.snippets.remove(&snippet_id) else {
+                return;
+            };
+
+            (track_id, removed)
         };
+
+        // **The step that matters most.** A take removed is a recording that
+        // nothing names, and a recording nothing names is deleted — so this is
+        // what stands between a press aimed at the wrong thing and the only copy
+        // of a performance; see `Undo`.
+        self.remember(Undo::RestoreSnippet {
+            track_id,
+            snippet: Box::new(removed),
+        });
 
         self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
     }
@@ -3009,6 +3350,8 @@ impl<'a> SharedState<'a> {
     /// run with no gaps however many moves and removals it has been through. A
     /// take that would go past either end simply stays where it is.
     pub(crate) fn reorder_snippet(&self, snippet_id: SnippetId, delta: i32) {
+        let step = self.placed(snippet_id);
+
         let track_id = {
             let mut tracks = self.inner.tracks.lock();
 
@@ -3053,6 +3396,33 @@ impl<'a> SharedState<'a> {
             track.id
         };
 
+        // The whole lane's stacking, since restacking one take renumbers all of
+        // them: a step that restored only the one pressed would put it back
+        // among numbers that had moved under it.
+        if let Some(step) = step {
+            let mut steps = vec![step];
+
+            steps.extend(
+                self.inner
+                    .tracks
+                    .lock()
+                    .get(&track_id)
+                    .into_iter()
+                    .flat_map(|t| t.snippets.values())
+                    .filter(|s| s.id != snippet_id)
+                    .map(|s| Undo::PlaceSnippet {
+                        track_id,
+                        snippet_id: s.id,
+                        at: s.at,
+                        offset: s.offset,
+                        len: s.len,
+                        ord: s.ord,
+                    }),
+            );
+
+            self.remember(Undo::Batch(steps));
+        }
+
         // Every take on the lane may have moved, so the lane is restated rather
         // than the one take that was pressed.
         self.notify(ClientEvent::TrackUpdated(track_id));
@@ -3067,7 +3437,7 @@ impl<'a> SharedState<'a> {
     pub(crate) fn snippet_files(&self) -> std::collections::HashSet<String> {
         // Which recordings are still played by something. Read first and the
         // lock let go, so the two are never held at once.
-        let named: std::collections::HashSet<RecordingId> = {
+        let mut named: std::collections::HashSet<RecordingId> = {
             let tracks = self.inner.tracks.lock();
 
             tracks
@@ -3076,6 +3446,13 @@ impl<'a> SharedState<'a> {
                 .map(|s| s.recording_id)
                 .collect()
         };
+
+        // **And whatever the history can still bring back.** A removed take is
+        // one step from returning, and a reaper that only looked at what is on
+        // the lanes would delete the audio between the press and the undo — so
+        // undo would restore a row naming a file that was no longer there. Both
+        // directions, since a take that has been undone can be redone.
+        self.inner.undo.lock().recordings(&mut named);
 
         self.inner
             .recordings
@@ -3093,7 +3470,7 @@ impl<'a> SharedState<'a> {
     /// is not there, which is exactly the state the two-table split exists to
     /// make impossible.
     pub(crate) fn orphaned_recordings(&self) -> Vec<(RecordingId, String)> {
-        let named: std::collections::HashSet<RecordingId> = {
+        let mut named: std::collections::HashSet<RecordingId> = {
             let tracks = self.inner.tracks.lock();
 
             tracks
@@ -3102,6 +3479,13 @@ impl<'a> SharedState<'a> {
                 .map(|s| s.recording_id)
                 .collect()
         };
+
+        // **And whatever the history can still bring back.** A removed take is
+        // one step from returning, and a reaper that only looked at what is on
+        // the lanes would delete the audio between the press and the undo — so
+        // undo would restore a row naming a file that was no longer there. Both
+        // directions, since a take that has been undone can be redone.
+        self.inner.undo.lock().recordings(&mut named);
 
         self.inner
             .recordings
@@ -4099,6 +4483,8 @@ pub(super) struct Inner {
     // third, and neither touches a byte of audio. Keeping them apart is also the
     // only thing that can say how *long* a recording is, which is what a take
     // being resized is bounded by.
+    /// Steps back and forward over take edits; see [`Undo`].
+    undo: Mutex<History>,
     recordings: Mutex<HashMap<RecordingId, Recording>>,
     // The playhead every track shares. Not a mutex and not persisted: see
     // `shared::transport`.
@@ -4684,6 +5070,201 @@ fn arrangement_of(snippets: &BTreeMap<SnippetId, Snippet>) -> u64 {
     hasher.finish()
 }
 
+/// One step through the history of take edits.
+///
+/// **What the model was, expressed as the edit that puts it back.** Takes are
+/// rows over files that are never rewritten, so stepping either way is always a
+/// matter of restoring numbers — which is what makes a history here cheap enough
+/// to keep and exact rather than approximate.
+///
+/// It lives on the server rather than in a browser, and that is not a
+/// convenience. A recording nothing names is deleted (`tracks::store::reap`), so
+/// a history held in a browser could offer to bring back a take whose audio had
+/// already gone — and it would be the *only* copy, since nothing here rewrites a
+/// file. Held here, the history is one more thing that names a recording, so the
+/// reaper leaves it alone for exactly as long as it can still be brought back.
+/// It is also then everyone's: a take removed on one screen is undone from any.
+#[derive(Debug, Clone, Encode, Decode)]
+#[musli(Text, tag = "type")]
+pub(crate) enum Undo {
+    /// Put a take back on the lane it was on, exactly as it was.
+    RestoreSnippet {
+        track_id: TrackId,
+        snippet: Box<Snippet>,
+    },
+    /// Put a take back where it was, and on the lane it was on.
+    ///
+    /// One variant for moving, resizing, cutting and restacking, because all
+    /// four of them are the same four numbers written differently — and a step
+    /// that restated only the numbers the edit had touched would be one that had
+    /// to be right about which those were.
+    PlaceSnippet {
+        track_id: TrackId,
+        snippet_id: SnippetId,
+        at: u64,
+        offset: u64,
+        len: u64,
+        ord: u32,
+    },
+    /// Take back a take that was created — the second half of a cut, a copy, a
+    /// paste.
+    DropSnippet { snippet_id: SnippetId },
+    /// Put a lane back, with everything that was on it.
+    RestoreTrack { track: Box<StoredTrack> },
+    /// Take back a lane that was put back.
+    DropTrack { track_id: TrackId },
+    /// Several of the above as one step.
+    ///
+    /// What makes a cut one press to undo rather than two, and a paste of six
+    /// takes one rather than six: a step is a *gesture*, not a row.
+    Batch(Vec<Undo>),
+}
+
+/// How far back and forward the history goes.
+///
+/// Bounded because each step may be the only thing keeping a recording on the
+/// disk, and an unbounded history is a disk that never gets any emptier. Deep
+/// enough that the mistake this exists for — a take removed by a press aimed at
+/// something else — is always still in it.
+const UNDO_DEPTH: usize = 64;
+
+/// A lane as a step holds it: plain data, and everything needed to build it
+/// back.
+///
+/// Not [`Track`] itself, which carries the lock-free cells the audio thread
+/// reads — those are handles rather than values, and a step that held one would
+/// be a step that could not be written down. This is the same list of fields
+/// `Track::from_state` takes, which is what makes restoring one the same
+/// construction the load does.
+#[derive(Debug, Clone, Encode, Decode)]
+pub(crate) struct StoredTrack {
+    id: TrackId,
+    order: u32,
+    name: String,
+    /// The colour pair, as bytes rather than as a `Style`: a step is written
+    /// down, and the wire types it is built from are not all storable in the
+    /// encoding the history is kept in.
+    color: [u8; 4],
+    text_color: [u8; 4],
+    target: Option<TrackTarget>,
+    insertion: Insertion,
+    channels: ChannelMap,
+    armed: bool,
+    gain: f32,
+    height: u32,
+    snippets: Vec<Snippet>,
+}
+
+/// A colour as four bytes, and back.
+#[inline]
+fn colour_bytes(color: api::Color) -> [u8; 4] {
+    [color.red(), color.green(), color.blue(), color.alpha()]
+}
+
+#[inline]
+fn colour_of([r, g, b, a]: [u8; 4]) -> api::Color {
+    api::Color::new(r, g, b, a)
+}
+
+impl StoredTrack {
+    fn of(track: &Track) -> Self {
+        Self {
+            id: track.id,
+            order: track.order,
+            name: track.name.clone(),
+            color: colour_bytes(track.style.color),
+            text_color: colour_bytes(track.style.text_color),
+            target: track.target,
+            insertion: track.insertion,
+            channels: track.channels,
+            armed: track.state.armed,
+            gain: track.state.gain,
+            height: track.height,
+            snippets: track.snippets.values().cloned().collect(),
+        }
+    }
+
+    fn into_track(self) -> Track {
+        Track::from_state(
+            self.id,
+            self.order,
+            self.name,
+            Style::new(colour_of(self.color), colour_of(self.text_color)),
+            self.target,
+            self.insertion,
+            self.channels,
+            TrackState {
+                armed: self.armed,
+                gain: self.gain,
+            },
+            self.height,
+            self.snippets.into_iter().map(|s| (s.id, s)).collect(),
+        )
+    }
+}
+
+/// Where the history has got to.
+///
+/// **One list and a cursor, not two stacks.** Every entry is the step that
+/// crosses one edit, and which *way* it crosses depends on which side of the
+/// cursor it is on: behind it, it undoes; ahead of it, it redoes. Crossing an
+/// entry replaces it with its own inverse, so the list is always the same length
+/// and the cursor is the whole of "where you are".
+///
+/// That is also the form it is stored in — a run of steps and one number — which
+/// is what lets a redo survive a restart. Two stacks would have to be written as
+/// two lists and read back as a division nothing recorded.
+#[derive(Debug, Default, Encode, Decode)]
+pub(crate) struct History {
+    steps: Vec<Undo>,
+    /// How many steps are behind the cursor.
+    at: usize,
+}
+
+impl History {
+    /// Every recording the history could still bring back.
+    ///
+    /// **Both sides of the cursor**, because a take that has been undone is one
+    /// a redo can restore, and a reaper that only looked backwards would delete
+    /// the audio of a take you had just taken away and could still ask for
+    /// again.
+    fn recordings(&self, into: &mut std::collections::HashSet<RecordingId>) {
+        fn walk(step: &Undo, into: &mut std::collections::HashSet<RecordingId>) {
+            match step {
+                Undo::RestoreSnippet { snippet, .. } => {
+                    into.insert(snippet.recording_id);
+                }
+                Undo::Batch(steps) => {
+                    for step in steps {
+                        walk(step, into);
+                    }
+                }
+                Undo::RestoreTrack { track } => {
+                    for snippet in &track.snippets {
+                        into.insert(snippet.recording_id);
+                    }
+                }
+                Undo::PlaceSnippet { .. } | Undo::DropSnippet { .. } | Undo::DropTrack { .. } => {}
+            }
+        }
+
+        for step in &self.steps {
+            walk(step, into);
+        }
+    }
+
+    /// Whether there is a step either way.
+    #[inline]
+    fn can_undo(&self) -> bool {
+        self.at > 0
+    }
+
+    #[inline]
+    fn can_redo(&self) -> bool {
+        self.at < self.steps.len()
+    }
+}
+
 /// One recording track: somewhere to put a take of one strip, and somewhere to
 /// hear it back from.
 #[derive(Debug, Clone)]
@@ -4873,7 +5454,7 @@ impl Track {
 /// One take, or one piece of one.
 ///
 /// See the `snippets` table for why an edit never rewrites the file this names.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct Snippet {
     pub(crate) id: SnippetId,
     /// The recording it plays a stretch of.
@@ -5291,7 +5872,6 @@ impl AtomicState {
 }
 
 const ARMED_BIT: u64 = 1 << 32;
-
 
 /// A lock-free mirror of a [`TrackState`].
 ///
@@ -6246,6 +6826,214 @@ mod tests {
             !state.buses().lock().get(&bus_id).unwrap().record,
             "no lane on it, so nothing is armed however the row read"
         );
+    }
+
+    /// **A removed take comes back, whole.**
+    ///
+    /// The press this exists for. A take is a row over a file nothing rewrites,
+    /// so undoing its removal is putting the numbers back — and the history is
+    /// what keeps the file on the disk in the meantime; see
+    /// `a_history_holds_a_recording_on_the_disk`.
+    #[test]
+    fn undo_brings_a_removed_take_back() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 1_000, 48_000, 2, 0)
+            .unwrap();
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        let take = |state: &super::SharedState<'_>| {
+            state
+                .tracks()
+                .lock()
+                .get(&track_id)
+                .and_then(|t| t.snippets.get(&snippet_id).cloned())
+        };
+
+        let was = take(&state).expect("a take");
+
+        state.remove_snippet(snippet_id);
+        assert!(take(&state).is_none(), "gone");
+
+        assert!(state.undo(), "and there was a step to take");
+
+        let back = take(&state).expect("back");
+        assert_eq!(back.at, was.at);
+        assert_eq!(back.offset, was.offset);
+        assert_eq!(back.len, was.len);
+        assert_eq!(back.recording_id, was.recording_id);
+
+        // And forward again, because a redo is the same list read the other way.
+        assert!(state.redo());
+        assert!(take(&state).is_none(), "removed again");
+    }
+
+    /// **A step is a gesture.** Moving a take is one press, so one press takes
+    /// it back — and back to the lane it was on, not only the place.
+    #[test]
+    fn undo_puts_a_moved_take_back_where_and_where_it_was() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let first = state.add_track(target, Insertion::PostFader).unwrap();
+        let second = state.add_track(target, Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(first, 500, 48_000, 2, 0).unwrap();
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        let lane = || super::SharedState::track_of(&state.tracks().lock(), snippet_id);
+        let at = || {
+            state
+                .tracks()
+                .lock()
+                .values()
+                .find_map(|t| t.snippets.get(&snippet_id).map(|s| s.at))
+        };
+
+        state.move_snippet(snippet_id, 9_000, Some(second));
+        assert_eq!(lane(), Some(second));
+        assert_eq!(at(), Some(9_000));
+
+        assert!(state.undo());
+        assert_eq!(lane(), Some(first), "back on the lane it was on");
+        assert_eq!(at(), Some(500), "and where it was");
+
+        assert!(state.redo());
+        assert_eq!(lane(), Some(second));
+        assert_eq!(at(), Some(9_000));
+    }
+
+    /// **A cut is one step, not two.**
+    #[test]
+    fn undo_takes_a_cut_back_in_one_press() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        let takes = || state.tracks().lock().get(&track_id).unwrap().snippets.len();
+
+        assert_eq!(takes(), 1);
+        state.cut_snippet(snippet_id, 2_000).expect("a cut");
+        assert_eq!(takes(), 2, "two halves over one recording");
+
+        assert!(state.undo());
+        assert_eq!(takes(), 1, "one press puts both back");
+
+        let whole = state.tracks().lock().get(&track_id).unwrap().snippets[&snippet_id].clone();
+        assert_eq!(whole.len, 4_800, "at its full length");
+    }
+
+    /// **A removed lane comes back with everything on it.**
+    ///
+    /// The most expensive press there is: every recording on the lane stops
+    /// being named, and a recording nothing names is deleted.
+    #[test]
+    fn undo_brings_a_removed_lane_back_with_its_takes() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(target, Insertion::PreFader).unwrap();
+        state.set_track_config(
+            track_id,
+            "name".parse().unwrap(),
+            api::ConfigValue::Text("Vocal".into()),
+        );
+
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        state.remove_track(track_id);
+        assert!(state.tracks().lock().get(&track_id).is_none());
+
+        assert!(state.undo());
+
+        let tracks = state.tracks().lock();
+        let track = tracks.get(&track_id).expect("the lane came back");
+
+        assert_eq!(track.name, "Vocal", "with what it was called");
+        assert_eq!(track.target, Some(target), "and what it taps");
+        assert_eq!(track.insertion, Insertion::PreFader);
+        assert!(track.snippets.contains_key(&snippet_id), "and its takes");
+    }
+
+    /// **The history holds a recording on the disk.**
+    ///
+    /// A removed take is one press from returning, so its audio must not be
+    /// reaped in between — otherwise undo restores a row naming a file that is
+    /// no longer there, and nothing here rewrites a file, so it was the only
+    /// copy. Both sides of the cursor, since an undone take can be redone.
+    #[test]
+    fn a_history_holds_a_recording_on_the_disk() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        state.name_recording(recording_id, "take.wav".to_string());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        assert!(state.snippet_files().contains("take.wav"), "on a lane");
+
+        state.remove_snippet(snippet_id);
+
+        assert!(
+            state.snippet_files().contains("take.wav"),
+            "and still, because a step can bring it back"
+        );
+
+        // Undone, so the take is on the lane again and the step ahead of the
+        // cursor is the one that would remove it. Named either way.
+        assert!(state.undo());
+        assert!(state.snippet_files().contains("take.wav"));
+    }
+
+    /// A new edit gives up whatever was ahead: a redo after it would be redoing
+    /// something that no longer follows from where the model is.
+    #[test]
+    fn an_edit_discards_the_steps_ahead_of_it() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        state.move_snippet(snippet_id, 1_000, None);
+        assert!(state.undo(), "back to zero");
+        assert!(state.redo(), "and forward again");
+        assert!(state.undo(), "back once more");
+
+        // A different edit from here.
+        state.move_snippet(snippet_id, 7_000, None);
+        assert!(!state.redo(), "nothing to go forward to");
     }
 
     /// **A take dragged across lanes leaves the one it was in.**

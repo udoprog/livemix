@@ -963,6 +963,13 @@ enum Key {
     Recording(RecordingId),
     /// After [`Key::Track`] and [`Key::Recording`], because a take names both.
     Snippet(SnippetId),
+    /// The history of take edits, written whole.
+    ///
+    /// Last, and it does not matter: it is one cache row holding an encoded run
+    /// of steps, and it references nothing. Whole rather than per step because
+    /// what moves is as often the *cursor* as the list, and a history stored as
+    /// rows plus a separate cursor is two things that can be written apart.
+    History,
 }
 
 /// Everything owed to the database, coalesced.
@@ -1062,6 +1069,9 @@ impl Pending {
                 // to it, which is the same reason a fader is one row.
                 ClientEvent::SnippetUpdated(id) => (Key::Snippet(id), Tense::Present),
                 ClientEvent::SnippetRemoved(_, id) => (Key::Snippet(id), Tense::Removed),
+                // Coalesced by key like everything else, so a burst of edits is
+                // one write of the whole history rather than one per step.
+                ClientEvent::HistoryChanged => (Key::History, Tense::Present),
                 // A recording opened, named and grown inside one interval is
                 // likewise one row.
                 ClientEvent::RecordingUpdated(id) => (Key::Recording(id), Tense::Present),
@@ -1710,6 +1720,22 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 ops.push(Op::SetTrackOrder(t.id, t.order as i64));
             }
         }
+        Key::History => {
+            // Encoded here rather than carried on the event, which is the rule
+            // every key follows: the value is read back at the deadline, so a
+            // burst of edits costs one encoding rather than one per step.
+            //
+            // A history that will not encode is dropped with a line in the log,
+            // exactly as the timings cache is: it is a convenience, and a
+            // convenience that fails must not take a flush down with it.
+            match state.history_blob() {
+                Ok(bytes) => ops.push(Op::UpsertCache {
+                    key: api::ConfigField::History.key(),
+                    value: ConfigValue::Blob(bytes),
+                }),
+                Err(error) => tracing::error!("Failed to encode the edit history: {error}"),
+            }
+        }
         Key::Snippet(id) => {
             // Read back through the tracks, which is also what keeps a take
             // whose lane has gone from being written: removing a track drops its
@@ -1752,6 +1778,10 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
             assigned: false,
         }),
         Key::GraphLink(id) => ops.push(Op::RemoveGraphLink(id)),
+        // The history is never *removed*, only restated: it is one row that
+        // exists from the first edit onward, and an empty one is still the
+        // answer to "what can be undone".
+        Key::History => {}
         Key::Plugin(host, id) => {
             // The settings go with it through the foreign key's cascade.
             ops.push(Op::RemovePlugin { host, id });
@@ -3352,6 +3382,70 @@ mod tests {
             reloaded.buses[&bus_id].inputs.contains_key(&port_id),
             "and so was the row naming it"
         );
+
+        Ok(())
+    }
+
+    /// **The history survives a restart, cursor and all.**
+    ///
+    /// Stored as one cache row rather than a table, which is what makes the
+    /// *forward* half persist: a run of steps and one number is one thing, where
+    /// rows plus a cursor kept elsewhere would be two that can be written apart.
+    #[tokio::test]
+    async fn the_edit_history_and_its_cursor_survive_a_restart() -> Result<()> {
+        let db = Db::open(memory_db())?;
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        state.name_recording(recording_id, "take.wav".to_string());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        // Two edits, then one step back — so there is something in both
+        // directions to come back to.
+        state.move_snippet(snippet_id, 1_000, None);
+        state.move_snippet(snippet_id, 2_000, None);
+        assert!(state.undo());
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        // A fresh mixer over the same database, as a restart is.
+        let reloaded = db.load().await?;
+        let restarted = Shared::from_config(&reloaded)?;
+        let state = restarted.shared();
+
+        let blob = db
+            .load_cache(api::ConfigField::History)
+            .await?
+            .expect("a stored history");
+
+        let history = musli::storage::from_slice(blob.as_blob().expect("a blob"))?;
+        state.restore_history(history);
+
+        let at = || {
+            state
+                .tracks()
+                .lock()
+                .values()
+                .find_map(|t| t.snippets.get(&snippet_id).map(|s| s.at))
+        };
+
+        assert_eq!(at(), Some(1_000), "where the cursor had left it");
+
+        // Forward, which is the half a two-stack history could not have stored.
+        assert!(state.redo(), "the step ahead came back too");
+        assert_eq!(at(), Some(2_000));
+
+        assert!(state.undo());
+        assert!(state.undo());
+        assert_eq!(at(), Some(0), "and all the way back");
 
         Ok(())
     }

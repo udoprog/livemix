@@ -319,6 +319,24 @@ where
                 Ok(None) => {}
                 Err(error) => tracing::warn!("Failed to read cached timing history: {error}"),
             }
+
+            // The edit history, on the same terms and for the same reasons. A
+            // history that will not decode is discarded rather than fought over:
+            // what it costs is the ability to undo edits made before this start,
+            // which is exactly what a cache losing its row is meant to cost.
+            match db.load_cache(api::ConfigField::History).await {
+                Ok(Some(value)) => match value.as_blob() {
+                    Some(bytes) => match musli::storage::from_slice(bytes) {
+                        Ok(history) => shared.shared().restore_history(history),
+                        Err(error) => {
+                            tracing::warn!("Discarding unreadable edit history: {error}");
+                        }
+                    },
+                    None => tracing::warn!("Cached edit history was not a blob, discarding"),
+                },
+                Ok(None) => {}
+                Err(error) => tracing::warn!("Failed to read cached edit history: {error}"),
+            }
         }
 
         // Where takes are written, resolved once: the stored setting if there is

@@ -108,6 +108,13 @@ fields! {
     // is, so the key is a closed set that compares as integers and a stored row
     // this build has no name for is skipped at load rather than carried around.
     Timings = "timings",
+    // The history of take edits: a run of steps and where the cursor is. A cache
+    // rather than configuration, and it fits that definition exactly — nobody
+    // chose it, and losing the row costs a restart its undo and nothing else.
+    // Here rather than in a table of its own because it is written *whole*: what
+    // moves is as often the cursor as the list, so rows would be one thing
+    // stored as two that can be written apart.
+    History = "history",
 
     // The application-level settings, one row of `config` or `session_config`
     // each. These are keys rather than fields *within* a key: what livemix
@@ -174,7 +181,7 @@ impl ConfigField {
     /// key and on nothing else: [`ConfigField::Timings`] is a blob, and a key
     /// added later says here what it is. Listing them is what lets a load skip a
     /// row whose key this build does not know rather than guessing at its type.
-    pub const CACHE: [ConfigField; 1] = [ConfigField::Timings];
+    pub const CACHE: [ConfigField; 2] = [ConfigField::Timings, ConfigField::History];
 
     /// The configuration a port carries, in the order a dialog lays it out.
     pub const PORT: [ConfigField; 4] = [

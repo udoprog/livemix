@@ -3160,11 +3160,7 @@ impl Global {
         insertion: Insertion,
         channels: ChannelMap,
     ) {
-        let was = self
-            .tracks()
-            .borrow()
-            .get(&track_id)
-            .and_then(|t| t.target);
+        let was = self.tracks().borrow().get(&track_id).and_then(|t| t.target);
 
         let changed = self
             .tracks()
@@ -3210,11 +3206,7 @@ impl Global {
 
     /// Arm a track, or disarm it.
     pub(crate) fn set_track_arm(&self, track_id: TrackId, armed: bool) {
-        let target = self
-            .tracks()
-            .borrow()
-            .get(&track_id)
-            .and_then(|t| t.target);
+        let target = self.tracks().borrow().get(&track_id).and_then(|t| t.target);
 
         let changed = self
             .tracks()
@@ -3309,11 +3301,7 @@ impl Global {
         // screen after the press that removed it is the button that does
         // nothing, and this one is worse than most because it is the press that
         // deletes recordings.
-        let target = self
-            .tracks()
-            .borrow()
-            .get(&track_id)
-            .and_then(|t| t.target);
+        let target = self.tracks().borrow().get(&track_id).and_then(|t| t.target);
 
         if self.tracks().borrow_mut().remove(&track_id).is_some() {
             self.track_changed(Change::One(track_id));
@@ -3463,6 +3451,17 @@ impl Global {
     /// exception every creation makes, and it is safe for the same reason:
     /// nothing here can be a newer opinion about something that does not exist
     /// yet. See `SharedState::notify_created`.
+    /// Step back through the history of take edits, or forward.
+    ///
+    /// **Nothing is applied here**, unlike every other mutator on this type. A
+    /// client cannot work out what a step will do — the history is the server's
+    /// precisely so that a removed take's audio is held on the disk for as long
+    /// as it could still come back — so there is nothing to apply, and what the
+    /// step turns out to be arrives unattributed, like a creation.
+    pub(crate) fn undo(&self, redo: bool) {
+        self.send(Message::UpdatingMix, api::UndoRequest { redo });
+    }
+
     pub(crate) fn copy_snippet(&self, snippet_id: SnippetId, at: u64, to: Option<TrackId>) {
         self.send(
             Message::UpdatingMix,

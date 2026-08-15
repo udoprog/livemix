@@ -497,6 +497,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type Undo;
+    impl Endpoint for Undo {
+        impl Request for UndoRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type State;
     impl Broadcast for State {
         impl Event for StateEvent;
@@ -4189,6 +4195,24 @@ pub struct CopySnippetRequest {
     /// wanted on another, and the alternative — paste in place, then drag — is
     /// two gestures for one intention.
     pub track_id: Option<TrackId>,
+}
+
+/// Step back or forward through the history of take edits.
+///
+/// **The history is the server's**, so this carries nothing but a direction: a
+/// client cannot work out what a step will do, which is exactly why it is not
+/// held in one. Whatever the step turns out to be is reported *unattributed*,
+/// like a creation — the browser that pressed has nothing in its model to
+/// clobber and this is the only announcement it will get.
+///
+/// It covers takes: moving, resizing, cutting, copying and removing one, and
+/// removing a lane with everything on it. Those are the edits that can lose
+/// audio, and the reason the history holds a recording on the disk for as long
+/// as a step could still bring it back. See `shared::Undo`.
+#[derive(Debug, Encode, Decode)]
+pub struct UndoRequest {
+    /// `true` steps forward instead of back.
+    pub redo: bool,
 }
 
 #[derive(Debug, Encode, Decode)]

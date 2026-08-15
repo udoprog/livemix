@@ -358,6 +358,8 @@ pub(crate) enum Msg {
     ToggleSolo(TrackId),
     /// Aim the lane a paste lands in.
     SelectTrack(TrackId),
+    /// Step back through the history of take edits, or forward.
+    Undo(bool),
     /// Hold the selected takes, to be pasted later.
     Copy,
     /// Put what was copied down at the playhead.
@@ -1225,6 +1227,10 @@ impl Component for Tracks {
                 self.track = Some(track_id);
                 true
             }
+            Msg::Undo(redo) => {
+                self.global.undo(redo);
+                false
+            }
             Msg::Copy => {
                 // Where each take sits *relative to the earliest of them*,
                 // worked out now rather than at the paste: what is being copied
@@ -1744,6 +1750,25 @@ impl Component for Tracks {
             // own gesture. What is different here is only that the audio is
             // never copied — which is a fact about the model rather than about
             // the keystroke, and is exactly why a copy is free.
+            // **Undo and redo, which is what stands between a press aimed at
+            // the wrong thing and the only copy of a performance.** The history
+            // is the server's, so this only asks; see `Global::undo`.
+            //
+            // Shift-Z as well as Y, because both are redo depending on which
+            // application taught you: Y is the Windows convention and shift-Z
+            // is everywhere else, and neither means anything else here.
+            "z" | "Z" if (e.ctrl_key() || e.meta_key()) && !e.shift_key() => {
+                e.prevent_default();
+                Some(Msg::Undo(false))
+            }
+            "y" | "Y" if e.ctrl_key() || e.meta_key() => {
+                e.prevent_default();
+                Some(Msg::Undo(true))
+            }
+            "z" | "Z" if (e.ctrl_key() || e.meta_key()) && e.shift_key() => {
+                e.prevent_default();
+                Some(Msg::Undo(true))
+            }
             "c" | "C" if e.ctrl_key() || e.meta_key() => {
                 e.prevent_default();
                 Some(Msg::Copy)
@@ -2754,7 +2779,6 @@ impl Tracks {
                 .pressed(fader.solo)
                 .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id)))
         });
-
 
         // **Where on the strip this lane taps** — and only that. Which strip is
         // the line above's, because that is the line that names it: each control

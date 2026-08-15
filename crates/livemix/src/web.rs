@@ -645,6 +645,10 @@ async fn handler(
 
                     server.broadcast(snippet_event(track_id, snippet))?;
                 }
+                // The history is persistence's alone. What a step *did* arrives
+                // as the ordinary events for whatever it changed, so a browser
+                // has already been told everything it can act on.
+                ClientEvent::HistoryChanged => {}
                 ClientEvent::SnippetRemoved(track_id, snippet_id) => {
                     server.broadcast(api::StateEvent::SnippetRemoved(
                         api::SnippetRemovedEvent {
@@ -2210,6 +2214,19 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.resize_snippet(request.snippet_id, request.at, request.offset, request.len);
+                outgoing.write(api::Empty);
+            }
+            api::Request::Undo => {
+                let Some(request) = incoming.read::<api::UndoRequest>() else {
+                    return Ok(());
+                };
+
+                if request.redo {
+                    shared.redo();
+                } else {
+                    shared.undo();
+                }
+
                 outgoing.write(api::Empty);
             }
             api::Request::CopySnippet => {

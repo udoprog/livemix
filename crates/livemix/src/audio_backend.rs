@@ -1428,6 +1428,7 @@ impl Bridge {
                 // there. A lane's order is a fact about the window.
                 ClientEvent::SnippetUpdated(_)
                 | ClientEvent::SnippetRemoved(..)
+                | ClientEvent::HistoryChanged
                 | ClientEvent::RecordingUpdated(_)
                 | ClientEvent::RecordingRemoved(_)
                 | ClientEvent::TrackConfigChanged(..)
