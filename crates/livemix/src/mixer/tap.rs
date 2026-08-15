@@ -189,6 +189,16 @@ impl Taps {
         self.filled.resize(self.wanted.len(), false);
     }
 
+    /// Every output port a tap is aimed at.
+    ///
+    /// Control plane only, and asked for one reason: a tap is a way for audio to
+    /// reach a port that nothing is routed into, so it is one of the answers to
+    /// whether that port has to be walked at all. See
+    /// [`super::Processor::refresh_feeds`].
+    pub(crate) fn destinations(&self) -> impl Iterator<Item = ApiPortId> + '_ {
+        self.routes.iter().map(|route| route.port)
+    }
+
     /// The blocks one plugin's outputs render into this cycle.
     ///
     /// Every buffer handed out is zeroed and marked as holding this cycle's

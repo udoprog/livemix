@@ -1,18 +1,13 @@
 @use 'variables' as *;
 
-// The edit window has only these two pieces of its own. Everything else in it is
+// The edit window has only this one piece of its own. Everything else in it is
 // the shared form grid, which is the point: what a strip *is* is a list of
 // fields, and it was only ever a dialog because there was nowhere to put it.
-
-// What kind of thing is being edited. The titlebar names the window, which is
-// one window whatever it is pointed at; this names what it is pointed at now,
-// and is the string the window carried as its title when it was a dialog.
 //
-// It is held off the form under it by the column that holds the two, rather than
-// by a margin hanging under the heading itself.
-.config-heading {
-    color: $heading-color;
-}
+// There was a heading here too, naming what the window was pointed at — the
+// string it carried as its title back when it was a dialog. The titlebar is
+// named after that now, so the heading was the name a hand's breadth below
+// itself.
 
 // Open with nothing to show: the layout puts the window back before anything has
 // been pressed, and whatever it was aimed at may since have been removed. It

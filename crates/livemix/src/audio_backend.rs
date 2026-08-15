@@ -1541,6 +1541,10 @@ impl Bridge {
             }
         }
 
+        // After the chains have been attached above, since a plugin tap is one
+        // of the three things that can reach an output port.
+        mixer.refresh_feeds();
+
         // This also covers ports, buses, or links attached after the analyzer
         // view that requested them.
         mixer.sync_analyzer_requests();

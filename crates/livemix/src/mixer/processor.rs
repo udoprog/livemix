@@ -251,6 +251,10 @@ fn finish_output(
         balance,
         analysis,
         inserts,
+        // Answered by `acquire_outputs`, which is what `ready` below already
+        // carries; named rather than elided so a field added later has to be
+        // considered here.
+        fed: _,
     } = d;
 
     if !*ready {
@@ -923,6 +927,27 @@ impl Processor {
             // overwhelmingly common case, which costs nothing to skip. A sign is
             // one more factor in a multiply that was happening anyway; there is
             // no branch per channel and no second pass over the block.
+            //
+            // **The head of the strip is part of the strip**, so the first of
+            // the four points is taken here rather than in the walk below: a
+            // take played in at `PreFader` goes through trim, polarity and
+            // balance, and one recorded there holds none of them. That is the
+            // same symmetry the other three points already have — a take is
+            // heard through exactly what it was recorded through — said one
+            // stage earlier, and it is what `PreFader` on an input port has
+            // always claimed to mean: the signal as the strip received it.
+            //
+            // With these two lines in the walk below, this pass had already run
+            // by the time either was reached. A take came off the disk with the
+            // trim baked into it and was played back past the knob that set it,
+            // so trim and balance did nothing to a lane parked on the channel
+            // and a trim set wrongly during a take could never be taken back off
+            // it.
+            let track = TrackTarget::Port { id: *port_id };
+
+            capture_channels(captures, track, channels, duration, Insertion::PreFader);
+            play_channels(playbacks, track, channels, Insertion::PreFader, 1.0);
+
             let (trim_start, trim_end) = trim.ramp();
             let count = channels.len();
 
@@ -977,11 +1002,11 @@ impl Processor {
             // Concretely: an injection at `PreFader` lands in the block before
             // the `dry` copy is taken, so a capture reading `dry` afterwards
             // would be reading its own playback back.
-
-            // Ahead of the pre-fader chain: the signal exactly as the strip
-            // received it.
-            capture_channels(captures, track, channels, duration, Insertion::PreFader);
-            play_channels(playbacks, track, channels, Insertion::PreFader, 1.0);
+            //
+            // Three of the four points are here. `PreFader` is the exception and
+            // is taken in the head-of-strip pass above, ahead of trim, polarity
+            // and balance, so that all three act on a take played in there; see
+            // that pass.
 
             // The pre-fader chain sits where trim and balance leave off, so a
             // tap that sits after it, and every route that injects after it,
@@ -1264,6 +1289,60 @@ impl Processor {
         self.taps.want(rendered, routes);
     }
 
+    /// Re-establish which output ports anything can reach.
+    ///
+    /// **A port nobody outside has linked is still a port.** An output takes
+    /// part in the cycle because a buffer was acquired for it — which is to say
+    /// because something out in the graph is reading it — and a livemix output
+    /// with no links is one nothing ever reads. So it was skipped whole: the
+    /// buses routed into it summed into nothing, its chains never ran, and its
+    /// meter sat at the bottom while the mix reached it perfectly well. What
+    /// that looked like from the surface is an output receiving nothing, and it
+    /// is the reason an effect could not be set up on a channel before it was
+    /// patched — which is the order anyone actually works in.
+    ///
+    /// The one output that genuinely has nothing to do is the one nothing can
+    /// reach: no bus routed in, no plugin tap aimed at it, and no lane playing
+    /// into it. That is a fact about the control plane's own lists, so it is
+    /// settled here rather than asked by a process callback that would have to
+    /// walk every bus before it knew whether to zero a buffer.
+    ///
+    /// Restated on every pass rather than behind a dirty flag, for the reason
+    /// `refresh_tracks` is: three unrelated things move it — a bus route, a
+    /// plugin tap, a lane's target — and a flag would have to be set at every
+    /// point any of them can change.
+    pub(crate) fn refresh_feeds(&mut self) {
+        let Processor {
+            outputs,
+            buses,
+            taps,
+            playbacks,
+            ..
+        } = self;
+
+        for d in outputs.iter_mut() {
+            d.fed = playbacks.points_at(TrackTarget::Port { id: d.id });
+        }
+
+        // Both sides are keyed on port slot, so a destination is a direct index
+        // rather than a search; see [`BusData`].
+        for bus in buses.iter() {
+            for &slot in bus.output_slots.iter() {
+                if let Some(d) = outputs.get_mut(slot) {
+                    d.fed = true;
+                }
+            }
+        }
+
+        // A tap names its destination by api identifier, since it is aimed at a
+        // port rather than at whatever slot that port happens to occupy.
+        for port in taps.destinations() {
+            for d in outputs.iter_mut().filter(|d| d.id == port) {
+                d.fed = true;
+            }
+        }
+    }
+
     /// Phase 3½: sum every rendered plugin tap into the output port it names.
     ///
     /// Between the bus mix and the output pass, which is the only window in
@@ -1281,11 +1360,16 @@ impl Processor {
     }
 
     /// Phase 2: acquire a PipeWire buffer for every output port that is
-    /// instantly ready, and zero its mix accumulator.
+    /// instantly ready, and zero the mix accumulator of every port that takes
+    /// part in this cycle.
     ///
-    /// An output with no free buffer right now takes no part in this cycle.
-    /// There is nothing to wait for inside a realtime cycle, so it is counted as
-    /// an xrun and skipped; the routing phase leaves it alone.
+    /// The two are not the same set, and that is the point. An output with no
+    /// free buffer right now has nothing to publish into: there is nothing to
+    /// wait for inside a realtime cycle, so it is counted as an xrun and its
+    /// channel sits the cycle out. An output nobody outside has *linked* has
+    /// nothing to publish to at all, and is still mixed into, metered and run
+    /// through its chains, because the accumulator is livemix's own; see
+    /// [`Self::refresh_feeds`].
     pub(crate) fn acquire_outputs(
         &mut self,
         alloc: &bumpalo::Bump,
@@ -1390,18 +1474,33 @@ impl Processor {
             });
         }
 
-        // A port takes part in the cycle as soon as any of its channels
-        // acquired a buffer; routing then skips the channels that did not.
+        // A port takes part in the cycle if a buffer was acquired for any of its
+        // channels — something out in the graph is reading it — **or** if
+        // anything inside livemix can reach it, which is the whole of what
+        // `fed` says. Only a port with neither is left out, and that one is
+        // provably silent: nothing routed in, nothing to publish to.
         for d in outputs.iter_mut() {
-            d.ready = d.channels.iter().any(|c| c.active);
+            d.ready = d.fed || d.channels.iter().any(|c| c.active);
 
-            if d.ready {
-                // Plugins process the port as a whole, so a missing side of a
-                // partially ready stereo output must still be presented as
-                // silence. Fully inactive ports avoid the clear altogether.
-                for c in d.channels.iter_mut().filter(|c| !c.active) {
-                    c.begin(duration);
-                }
+            if !d.ready {
+                continue;
+            }
+
+            // Plugins process the port as a whole, so a missing side of a
+            // partially ready stereo output must still be presented as silence,
+            // and a port with no buffers at all needs every channel made.
+            for c in d.channels.iter_mut().filter(|c| !c.active) {
+                c.begin(duration);
+
+                // **A channel is active because it has a block, not because it
+                // has somewhere to publish one.** Where the block goes is the
+                // `acquired` list, which is untouched by this — so an unlinked
+                // port accumulates, is metered and runs its chains, and simply
+                // has nothing to hand back at the end. Left inactive, every
+                // route and every tap aimed at it skipped it channel by channel
+                // (`BusData::mix`, `Taps::deliver`) and the strip was walked
+                // over silence it had zeroed itself.
+                c.active = true;
             }
         }
 

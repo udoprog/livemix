@@ -43,7 +43,7 @@ use crate::components::{
 use crate::gain;
 use crate::l10n::{L10n, args};
 use crate::state::{ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Snippet, Track};
-use crate::ui::{ContextMenu, WidthWatch};
+use crate::ui::{ContextMenu, WidthWatch, is_typing};
 
 /// How much of the timeline is on screen, in seconds, before anything is
 /// zoomed.
@@ -2002,63 +2002,78 @@ impl Component for Tracks {
         //
         // On the lanes rather than on the document, and `tabindex` so they can
         // hold focus: a key handler on the window would delete a take while the
-        // hand was in the name field of a lane, or in another window entirely.
-        let onkeydown = link.batch_callback(|e: KeyboardEvent| match e.key().as_str() {
-            "Delete" | "Backspace" => {
-                // Stopped, or the browser treats Backspace as "go back" on the
-                // page that is the whole application.
-                e.prevent_default();
-                Some(Msg::RemoveSnippet)
+        // hand was in another window entirely.
+        //
+        // **That is not enough on its own, and it never could be.** Every lane
+        // head is *inside* the lanes, so a press in the field a lane's name is
+        // typed into bubbles to here — which took backspace and delete off the
+        // hand that was typing and spent them on the selected take instead. A
+        // name could be added to and never shortened. Narrowing the listener to
+        // this window cannot narrow it to outside the fields within it, so it is
+        // asked the same question every unaimed shortcut here is asked; see
+        // [`is_typing`].
+        let onkeydown = link.batch_callback(|e: KeyboardEvent| {
+            if is_typing(e.target()) {
+                return None;
             }
-            // Which of two overlapping takes is heard, from the keyboard. Up is
-            // forward, because forward is up in the stack and up on screen: the
-            // take drawn at the top of a lane is the one that plays.
-            //
-            // Stopped, or the column scrolls under the very takes being
-            // restacked.
-            // **Home and End are the ends of the tape**, which is what they mean
-            // in every other timeline there is: the start of the transport, and
-            // the far edge of the last take on it. End is asked of the takes
-            // rather than of the view, because what a hand wants after a pass is
-            // where the material stops, not where the window happens to be
-            // scrolled to — those are only the same thing by accident.
-            //
-            // Stopped, or the lanes scroll to their own ends instead.
-            "Home" => {
-                e.prevent_default();
-                Some(Msg::Seek(0.0))
+
+            match e.key().as_str() {
+                "Delete" | "Backspace" => {
+                    // Stopped, or the browser treats Backspace as "go back" on the
+                    // page that is the whole application.
+                    e.prevent_default();
+                    Some(Msg::RemoveSnippet)
+                }
+                // Which of two overlapping takes is heard, from the keyboard. Up is
+                // forward, because forward is up in the stack and up on screen: the
+                // take drawn at the top of a lane is the one that plays.
+                //
+                // Stopped, or the column scrolls under the very takes being
+                // restacked.
+                // **Home and End are the ends of the tape**, which is what they mean
+                // in every other timeline there is: the start of the transport, and
+                // the far edge of the last take on it. End is asked of the takes
+                // rather than of the view, because what a hand wants after a pass is
+                // where the material stops, not where the window happens to be
+                // scrolled to — those are only the same thing by accident.
+                //
+                // Stopped, or the lanes scroll to their own ends instead.
+                "Home" => {
+                    e.prevent_default();
+                    Some(Msg::Seek(0.0))
+                }
+                "End" => {
+                    e.prevent_default();
+                    Some(Msg::SeekEnd)
+                }
+                "ArrowUp" => {
+                    e.prevent_default();
+                    Some(Msg::Restack(1))
+                }
+                "ArrowDown" => {
+                    e.prevent_default();
+                    Some(Msg::Restack(-1))
+                }
+                // The platform's own copy and paste, because this is the platform's
+                // own gesture. What is different here is only that the audio is
+                // never copied — which is a fact about the model rather than about
+                // the keystroke, and is exactly why a copy is free.
+                // Undo and redo are **not** here. What they undo is a take, but the
+                // mistake they exist for is a press aimed at the wrong thing — which
+                // very often means the wrong window is in front. They answer from
+                // anywhere, on the always-mounted transport; see
+                // `components::transport`.
+                "c" | "C" if e.ctrl_key() || e.meta_key() => {
+                    e.prevent_default();
+                    Some(Msg::Copy)
+                }
+                "v" | "V" if e.ctrl_key() || e.meta_key() => {
+                    e.prevent_default();
+                    Some(Msg::Paste)
+                }
+                "Escape" => Some(Msg::ClearSelection),
+                _ => None,
             }
-            "End" => {
-                e.prevent_default();
-                Some(Msg::SeekEnd)
-            }
-            "ArrowUp" => {
-                e.prevent_default();
-                Some(Msg::Restack(1))
-            }
-            "ArrowDown" => {
-                e.prevent_default();
-                Some(Msg::Restack(-1))
-            }
-            // The platform's own copy and paste, because this is the platform's
-            // own gesture. What is different here is only that the audio is
-            // never copied — which is a fact about the model rather than about
-            // the keystroke, and is exactly why a copy is free.
-            // Undo and redo are **not** here. What they undo is a take, but the
-            // mistake they exist for is a press aimed at the wrong thing — which
-            // very often means the wrong window is in front. They answer from
-            // anywhere, on the always-mounted transport; see
-            // `components::transport`.
-            "c" | "C" if e.ctrl_key() || e.meta_key() => {
-                e.prevent_default();
-                Some(Msg::Copy)
-            }
-            "v" | "V" if e.ctrl_key() || e.meta_key() => {
-                e.prevent_default();
-                Some(Msg::Paste)
-            }
-            "Escape" => Some(Msg::ClearSelection),
-            _ => None,
         });
 
         html! {

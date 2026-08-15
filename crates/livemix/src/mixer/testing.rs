@@ -121,6 +121,13 @@ impl Fake {
         }
     }
 
+    /// Whether anything out in the graph is reading this port.
+    pub fn set_peers(&mut self, port: usize, has_peers: bool) {
+        if let Some(o) = self.outputs.get_mut(port) {
+            o.has_peers = has_peers;
+        }
+    }
+
     pub fn set_stalled(&mut self, port: usize, stalled: u32) {
         if let Some(o) = self.outputs.get_mut(port) {
             o.stalled = stalled;
@@ -435,6 +442,11 @@ impl Rig {
         });
 
         self.mixer.playbacks.want(playbacks.collect::<Vec<_>>());
+
+        // A lane is one of the three things that can reach an output port, so
+        // restating the lanes restates that too, exactly as the control plane
+        // does after `refresh_tracks`.
+        self.mixer.refresh_feeds();
     }
 
     /// Roll the tape, and say whether it is recording.
@@ -619,6 +631,7 @@ impl Rig {
         inserts.attach(&chain);
         self.mixer.refresh_sidechains();
         self.mixer.refresh_taps();
+        self.mixer.refresh_feeds();
     }
 
     /// Ask for this target to be analysed at `insertion`, as a rendered view
@@ -850,6 +863,21 @@ impl Rig {
         }
     }
 
+    /// Take an output port out of the graph, as a livemix output with no links
+    /// is: nobody reads it, so no buffers were ever negotiated for it.
+    ///
+    /// The output-side counterpart of [`Rig::unplug`], and it says the same
+    /// thing from the other end. What it must *not* do is stop the port being
+    /// mixed into; see [`super::Processor::refresh_feeds`].
+    pub fn unlink(&mut self, index: usize) {
+        for channel in 0..self.outputs[index].channels {
+            let port = self.output_port(index, channel);
+            self.transport
+                .set_availability(port, Availability::Unnegotiated);
+            self.transport.set_peers(port, false);
+        }
+    }
+
     pub fn feed(&mut self, index: usize, samples: &[f32]) {
         for channel in 0..self.inputs[index].channels {
             let port = self.input_port(index, channel);
@@ -860,6 +888,15 @@ impl Rig {
     /// The block last published for one channel of an output port.
     pub fn published(&self, index: usize, channel: usize) -> &[f32] {
         self.transport.published(self.output_port(index, channel))
+    }
+
+    /// Whether an output port took part in the last cycle: mixed into, metered,
+    /// and its chains run.
+    ///
+    /// Deliberately not the same question as whether anything was published to
+    /// it; see [`super::OutputPort::ready`].
+    pub fn walked(&self, index: usize) -> bool {
+        self.mixer.outputs[self.outputs[index].slot].ready
     }
 }
 
@@ -1190,6 +1227,11 @@ impl Builder {
 
             inserts.attach(&chain);
         }
+
+        // Last, once every route and every chain the topology declared is in
+        // place; the control plane asks it at the same point for the same
+        // reason.
+        mixer.refresh_feeds();
 
         Rig {
             mixer,

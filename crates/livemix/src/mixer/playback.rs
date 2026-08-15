@@ -421,6 +421,20 @@ impl Playbacks {
     pub(crate) fn plays_into(&self, target: TrackTarget) -> bool {
         self.tracks.iter().any(|p| p.ready && p.target == target)
     }
+
+    /// Whether any lane is *pointed* at `target`, whether or not it has audio to
+    /// play this cycle.
+    ///
+    /// The control-plane question beside [`Playbacks::plays_into`]'s per-cycle
+    /// one, and deliberately a different answer: a lane with the transport
+    /// stopped, or one whose ring has just been emptied by a seek, is playing
+    /// nothing right now and is still a reason to keep the strip it plays into
+    /// in the cycle. Asked once per reconcile; see
+    /// [`super::Processor::refresh_feeds`].
+    #[inline]
+    pub(crate) fn points_at(&self, target: TrackTarget) -> bool {
+        self.tracks.iter().any(|p| p.target == target)
+    }
 }
 
 /// One track's playback, as the control plane declares it.

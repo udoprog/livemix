@@ -22,9 +22,14 @@ pub(crate) struct PortChannel {
     /// This cycle's block of exactly `duration` samples: for an input, summed
     /// from every mix that delivered; for an output, the mix accumulator.
     pub(crate) buffer: Vec<f32>,
-    /// Whether this channel takes part in the cycle: for an input, that the
-    /// block above is usable; for an output, that a PipeWire buffer was
-    /// acquired for it.
+    /// Whether this channel takes part in the cycle, which for both directions
+    /// is the same thing: that the block above is this cycle's and can be read
+    /// or summed into.
+    ///
+    /// For an output it is deliberately *not* whether a PipeWire buffer was
+    /// acquired. That is the cycle's `acquired` list, and it is all an unlinked
+    /// port lacks — the accumulator here is livemix's own memory, so a port with
+    /// nowhere to publish still mixes, meters and runs its chains.
     pub(crate) active: bool,
 }
 

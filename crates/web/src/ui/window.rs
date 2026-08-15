@@ -4710,11 +4710,21 @@ impl WindowManager {
     /// What the strip the edit window is aimed at is called.
     fn config_name(&self, target: ConfigTarget) -> Option<String> {
         match target {
-            // A route is named after its source, exactly as its strip is: the
-            // controls on it are the send's, but the thing you picked is the
-            // port feeding the bus.
-            ConfigTarget::Port(port_id) | ConfigTarget::BusInput(_, port_id) => {
+            ConfigTarget::Port(port_id) => {
                 Some(self.global.ports().borrow().get(&port_id)?.name.clone())
+            }
+            // A route is named after *both* ends, unlike its strip, which is
+            // named after its source: the send is the pairing, and the window
+            // used to say so in a heading of its own beneath this one. With that
+            // gone, the pair has to be here or it is nowhere.
+            ConfigTarget::BusInput(bus_id, port_id) => {
+                let from = self.global.ports().borrow().get(&port_id)?.name.clone();
+                let to = self.global.buses().borrow().get(&bus_id)?.name.clone();
+
+                Some(self.l10n.msg(
+                    "config-route-name",
+                    &args([("from", from.as_str()), ("to", to.as_str())]),
+                ))
             }
             ConfigTarget::Bus(bus_id) => {
                 Some(self.global.buses().borrow().get(&bus_id)?.name.clone())

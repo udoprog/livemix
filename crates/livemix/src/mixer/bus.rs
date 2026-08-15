@@ -424,9 +424,12 @@ impl BusData {
                 continue;
             };
 
-            // An output that was not instantly ready takes no part in the cycle;
-            // the bus has still been mixed and metered, which is what keeps its
-            // meter honest when a sink is busy.
+            // An output that takes no part in this cycle — its buffer was busy,
+            // or nothing can reach it at all — is skipped; the bus has still
+            // been mixed and metered, which is what keeps its meter honest when
+            // a sink is busy. Being routed into is itself a reason to walk an
+            // output, so this is a sink that stalled rather than one nobody
+            // linked; see [`OutputPort::ready`].
             if !output.ready {
                 continue;
             }

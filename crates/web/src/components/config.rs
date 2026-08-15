@@ -252,7 +252,6 @@ impl Component for Config {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let Current {
-            title,
             meter,
             meter_effects,
             insertion,
@@ -543,23 +542,19 @@ impl Component for Config {
         });
 
         html! {
-            // A column, so the heading is held off the form by the same gap
-            // everything else on a page is spaced by rather than by a margin of
-            // its own hanging under it.
-            <div class="rows">
-                // What kind of thing is being edited. The titlebar says the
-                // window is the editor; this says what it is currently aimed at,
-                // which used to be the dialog's own title.
-                <h5 class="config-heading">{title}</h5>
-                <div class="form">
-                    {identity_fields}
-                    {meter_field}
-                    {trim_field}
-                    {insertion_field}
-                    {solo_safe_field}
-                    {rides_field}
-                    {dcas_field}
-                </div>
+            // **No heading.** The titlebar is already named after the strip this
+            // window is aimed at (`WindowManager::window_title`), so one here
+            // was the same name a hand's breadth below itself — and the name
+            // field in the form below is a third copy of it, the one you can
+            // actually change.
+            <div class="form">
+                {identity_fields}
+                {meter_field}
+                {trim_field}
+                {insertion_field}
+                {solo_safe_field}
+                {rides_field}
+                {dcas_field}
             </div>
         }
     }
@@ -730,8 +725,11 @@ impl Config {
 }
 
 /// The settings the dialog shows for whatever it was opened on.
+///
+/// **Not what it is called.** That is the window's title, and the window manager
+/// asks it (`WindowManager::window_title`); a heading here saying the same thing
+/// a hand's breadth below the titlebar is the name read twice.
 struct Current {
-    title: AttrValue,
     /// Where the target's meter taps, or `None` for a target with no signal to
     /// meter. Only a DCA has none.
     meter: Option<Insertion>,
@@ -746,7 +744,7 @@ struct Current {
 }
 
 impl Config {
-    /// Look up the dialog title and the target's current settings.
+    /// Look up the target's current settings.
     fn current(&self, ctx: &Context<Self>) -> Current {
         match ctx.props().target {
             ConfigTarget::Port(port_id) => {
@@ -754,7 +752,6 @@ impl Config {
 
                 let Some(p) = ports.get(&port_id) else {
                     return Current {
-                        title: AttrValue::from(self.l10n.text("config-noun-port-heading")),
                         meter: Some(Insertion::PostFaderEffects),
                         meter_effects: true,
                         insertion: None,
@@ -763,7 +760,6 @@ impl Config {
                 };
 
                 Current {
-                    title: AttrValue::from(p.name.clone()),
                     meter: Some(p.meter),
                     meter_effects: true,
                     insertion: None,
@@ -772,21 +768,9 @@ impl Config {
             }
             ConfigTarget::BusInput(bus_id, from_port) => {
                 let buses = self.global.buses().borrow();
-                let ports = self.global.ports().borrow();
-
-                let bus = buses.get(&bus_id);
-                let bi = bus.and_then(|b| b.inputs.get(&from_port));
-
-                let title = match (
-                    ports.get(&from_port).map(|p| p.name.clone()),
-                    bus.map(|b| b.name.clone()),
-                ) {
-                    (Some(from), Some(to)) => AttrValue::from(format!("{from} to {to}")),
-                    _ => AttrValue::from(self.l10n.text("config-noun-route-heading")),
-                };
+                let bi = buses.get(&bus_id).and_then(|b| b.inputs.get(&from_port));
 
                 Current {
-                    title,
                     meter: Some(bi.map(|l| l.meter).unwrap_or_default()),
                     meter_effects: false,
                     insertion: Some(bi.map(|l| l.insertion).unwrap_or_default()),
@@ -798,35 +782,20 @@ impl Config {
                 let b = buses.get(&bus_id);
 
                 Current {
-                    title: b
-                        .map(|b| AttrValue::from(b.name.clone()))
-                        .unwrap_or_else(|| {
-                            AttrValue::from(self.l10n.text("config-noun-bus-heading"))
-                        }),
                     meter: Some(b.map(|b| b.meter).unwrap_or_default()),
                     meter_effects: true,
                     insertion: None,
                     trim: None,
                 }
             }
-            ConfigTarget::Dca(dca_id) => {
-                let dcas = self.global.dcas().borrow();
-                let d = dcas.get(&dca_id);
-
-                Current {
-                    title: d
-                        .map(|d| AttrValue::from(d.name.clone()))
-                        .unwrap_or_else(|| {
-                            AttrValue::from(self.l10n.text("config-noun-dca-heading"))
-                        }),
-                    // Nothing passes a DCA, so there is nothing to meter, no
-                    // trim to correct on the way in, and no route to place.
-                    meter: None,
-                    meter_effects: false,
-                    insertion: None,
-                    trim: None,
-                }
-            }
+            ConfigTarget::Dca(..) => Current {
+                // Nothing passes a DCA, so there is nothing to meter, no trim to
+                // correct on the way in, and no route to place.
+                meter: None,
+                meter_effects: false,
+                insertion: None,
+                trim: None,
+            },
         }
     }
 }

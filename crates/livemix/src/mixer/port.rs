@@ -194,9 +194,25 @@ pub(crate) struct OutputPort {
     /// mixes sum into each channel's accumulator, which is then faded, metered
     /// and copied into the PipeWire buffer acquired for this cycle.
     pub(crate) channels: Vec<PortChannel>,
-    /// Whether any channel acquired a PipeWire buffer for this cycle. An output
-    /// that was not instantly ready takes no part in the cycle.
+    /// Whether this port takes part in the cycle: its accumulators exist, every
+    /// route and tap aimed at it sums into them, and its strip is walked.
+    ///
+    /// **Not the same question as whether there is a buffer to publish.** That
+    /// is the `acquired` list `write_outputs` hands back to PipeWire, and it is
+    /// the only thing an unlinked port is missing. Gating the walk on it too
+    /// meant a port nothing outside had linked was never mixed into, never
+    /// metered and never ran its chains — so an output routed and working read
+    /// as an output receiving nothing, and an effect could not be set up on one
+    /// before it was patched. See [`OutputPort::fed`] for what still keeps a
+    /// port out.
     pub(crate) ready: bool,
+    /// Whether anything can reach this port at all: a bus is routed into it, a
+    /// plugin tap is aimed at it, or a lane plays into it.
+    ///
+    /// The one thing that is *provably* silent is a port with none of those and
+    /// nobody outside reading it, and that is the only port left out of the
+    /// cycle. Control plane only; see [`super::Processor::refresh_feeds`].
+    pub(crate) fed: bool,
     /// Whether this port is somewhere the solo cue is heard. While anything is
     /// soloed, this port carries the cue instead of whatever was mixed into it.
     pub(crate) monitor: bool,
@@ -213,6 +229,7 @@ impl OutputPort {
         self.id = ApiPortId::EMPTY;
         self.channels.clear();
         self.ready = false;
+        self.fed = false;
         self.monitor = false;
         self.dynamics = Dynamics::default();
         self.analysis.clear();

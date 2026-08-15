@@ -464,6 +464,134 @@ fn an_unnegotiated_output_is_not_an_xrun() {
     assert_eq!(rig.mixer.window.output_inactive, 1);
 }
 
+/// An output nobody outside has linked is still an output. The bus routed into
+/// it reaches it, its strip is walked, and its meter says what it is carrying —
+/// the only thing missing is the publish, because there is nobody to publish to.
+///
+/// It read as an output receiving nothing, which is also why an effect could not
+/// be set up on a channel before it was patched.
+#[test]
+fn an_unlinked_output_is_still_mixed_into() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.unlink(0);
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.meter(Target::Output(0)).left > 0.0,
+        "an unlinked output must still meter what is routed into it"
+    );
+
+    let out = rig.output_port(0, 0);
+    assert_eq!(rig.transport.publishes(out), 0);
+    // Nobody is re-reading a stale block, so sitting the publish out is idle
+    // rather than unhealthy.
+    assert_eq!(rig.mixer.window.output_inactive, 0);
+    assert_eq!(rig.mixer.window.output_xruns, 0);
+}
+
+/// The one output left out of the cycle is the one that is provably silent:
+/// nothing routed into it, nothing tapped at it, no lane playing into it, and
+/// nobody outside reading it.
+#[test]
+fn an_output_nothing_can_reach_is_left_out() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.unlink(0);
+    rig.unlink(1);
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.cycle().expect("cycle");
+
+    assert!(rig.walked(0), "the bus reaches this one");
+    assert!(
+        !rig.walked(1),
+        "nothing can reach this one, so there is nothing for it to do"
+    );
+}
+
+/// A lane parked on an unlinked output is a reason to walk it, exactly as it is
+/// on an input port: the take is the data source, and it arrives inside livemix
+/// rather than over a link.
+#[test]
+fn a_lane_keeps_an_unlinked_output_in_the_cycle() {
+    let mut rig = Rig::builder().duration(64).output(Kind::Mono).build();
+
+    rig.unlink(0);
+    rig.cycle().expect("cycle");
+
+    assert!(!rig.walked(0));
+
+    let _lane = rig.play(Target::Output(0), Insertion::PreFader);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.walked(0),
+        "a lane pointed at an output must keep it in the cycle"
+    );
+}
+
+/// A plugin tap is the third of the three things that can reach an output, so it
+/// keeps an unlinked one in the cycle exactly as a bus route and a lane do.
+///
+/// This is the case the whole change is *for*: a reverb's wet output pointed at
+/// a pair of speakers that have not been patched yet. The routing is made first
+/// and the cable second, which is the order anyone works in.
+#[test]
+fn a_tap_keeps_an_unlinked_output_in_the_cycle() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    // Output 1 is fed by nothing at all except the tap below, and nobody outside
+    // reads it either.
+    rig.unlink(1);
+    rig.cycle().expect("cycle");
+    assert!(!rig.walked(1));
+
+    // Fully wet, so the tap of the dry output is plainly the tap rather than
+    // whatever the main path happens to carry.
+    rig.tap_builtin(
+        Target::Input(0),
+        PluginKind::Reverb,
+        plugin_settings(&[("mix", 100.0)]),
+        dsp::OUTPUT_MAIN as u8,
+        [(dsp::OUTPUT_DRY as u8, 1, ChannelMap::AUTO)],
+    );
+
+    rig.feed(0, &ramp_block(64));
+    settle(&mut rig);
+
+    assert!(rig.walked(1));
+    assert!(
+        rig.meter(Target::Output(1)).left > 0.0,
+        "a tap must reach an output nobody has linked"
+    );
+}
+
 /// A cycle the node was not triggered for is not ours to run: nothing is read,
 /// nothing is acquired, nothing is published.
 #[test]
@@ -2074,6 +2202,105 @@ fn a_track_plays_into_the_point_it_taps() {
     // down it.
     rig.cycle().expect("cycle");
     assert_eq!(rig.published(0, 0), &take[..]);
+}
+
+/// **The head of the strip is on the strip.** Trim, polarity and balance all
+/// act on a take played in at `PreFader`, exactly as they act on what arrives
+/// over a link — it is the one insertion point ahead of the three of them.
+///
+/// That is what makes the trim knob usable on a lane parked on a channel at all,
+/// and what lets a trim set wrongly during a take be taken back off it
+/// afterwards. It was the other way round: the head-of-strip pass ran before the
+/// walk that injects, so a take was played in past every knob at the top of the
+/// channel.
+#[test]
+fn the_head_of_the_strip_rides_a_pre_fader_take() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
+    rig.set_transport(true, false);
+    rig.set_trim(Target::Input(0), 0.5);
+    rig.set_polarity(Target::Input(0), 0, true);
+
+    let take = vec![0.5f32; 128];
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take], 128);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.published(0, 0), &vec![-0.25f32; 128][..]);
+}
+
+/// The other half of the same rule: a take recorded at `PreFader` holds none of
+/// the head of the strip, because that is what it will be played back through.
+///
+/// Recording it *with* the trim in it and playing it back *through* the trim is
+/// the trim applied twice, which is why these two are one change and not two.
+#[test]
+fn a_pre_fader_take_is_recorded_ahead_of_the_head_of_the_strip() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut taken = rig.record(Target::Input(0), Insertion::PreFader);
+    let block = ramp_block(128);
+    rig.feed(0, &block);
+    rig.set_trim(Target::Input(0), 0.5);
+    settle(&mut rig);
+
+    // Only now, so that everything drained below was captured with the trim
+    // fully in force rather than partway through its ramp.
+    rig.set_transport(true, true);
+    rig.cycle().expect("cycle");
+
+    let mut out = vec![0.0f32; 128];
+    assert_eq!(taken.drain(&mut out), 128);
+    assert_eq!(out, block);
+
+    // And the trim is still doing its job on the way past, so this is the tap
+    // point having moved rather than the trim having stopped working.
+    let trimmed = block.iter().map(|s| s * 0.5).collect::<Vec<_>>();
+    assert_eq!(rig.published(0, 0), &trimmed[..]);
+}
+
+/// Balance is the head of the strip too, so a stereo take played in at
+/// `PreFader` is placed by it.
+#[test]
+fn balance_places_a_pre_fader_take() {
+    let mut rig = Rig::builder()
+        .input(Kind::Stereo)
+        .bus(Kind::Stereo)
+        .output(Kind::Stereo)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
+    rig.set_transport(true, false);
+
+    // Hard left: the right channel is pulled out from under the take.
+    rig.set_balance(Target::Input(0), -1.0);
+
+    let take = vec![0.5f32; 128];
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take, &take], 128);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 128][..]);
+    assert_eq!(rig.published(0, 1), &vec![0.0f32; 128][..]);
 }
 
 /// **A track never records itself.**

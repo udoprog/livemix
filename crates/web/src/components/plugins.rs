@@ -1121,11 +1121,22 @@ impl Plugins {
             }
         };
 
-        html! {
-            <div class="plugin-editor" data-test="plugin-editor">
+        // **Only where it says something the titlebar does not.** In a chain
+        // window the editor is one panel beside a rail of slots, so this is what
+        // says which of them is open. In an effect window the effect *is* the
+        // window, and the titlebar is already named after it — a heading there
+        // is the name printed twice, a line apart.
+        let head = matches!(ctx.props().mode, PluginsMode::Chain).then(|| {
+            html! {
                 <header class="plugin-editor-head">
                     <h5>{plugin.kind.label()}</h5>
                 </header>
+            }
+        });
+
+        html! {
+            <div class="plugin-editor" data-test="plugin-editor">
+                {head}
                 {self.chain_output(ctx, plugin)}
                 {body}
             </div>

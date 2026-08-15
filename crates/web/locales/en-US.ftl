@@ -415,12 +415,9 @@ rta-hover = Hover a band for levels
 ## Strip settings window (config.rs)
 
 config-noun-port = port
-config-noun-port-heading = Port
 config-noun-bus = bus
-config-noun-bus-heading = Bus
 config-noun-dca = DCA
-config-noun-dca-heading = DCA
-config-noun-route-heading = Route
+config-route-name = { $from } to { $to }
 config-empty = Press the cog on a strip to edit it here.
 config-name = Name
 config-layout = Layout
