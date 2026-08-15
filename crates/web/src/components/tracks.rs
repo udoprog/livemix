@@ -274,6 +274,34 @@ impl Room {
     }
 }
 
+/// Where a take's edge lands, as the three numbers that say so.
+///
+/// **Pulling an edge moves that edge and nothing else.** The far edge changes
+/// only how much of the recording is played; the near edge moves `at` and
+/// `offset` *together*, which is the whole of what pulling a left edge means —
+/// the audio stays where it is on the timeline and less of it is played. Moving
+/// one without the other slides the take's audio along, and moving `at` alone
+/// slides the take.
+///
+/// Its own function because it is arithmetic with an invariant worth asserting:
+/// the edge that is not being dragged does not move.
+fn resized(right: bool, delta: i64, at: u64, offset: u64, len: u64) -> (u64, u64, u64) {
+    if right {
+        // Never shorter than a frame, so a take cannot be pulled inside out.
+        return (at, offset, len.saturating_add_signed(delta).max(1));
+    }
+
+    // Clamped so the take never turns inside out, and so that pulling further
+    // left than there is recording simply stops.
+    let delta = delta.max(-(offset as i64)).min(len as i64 - 1);
+
+    (
+        at.saturating_add_signed(delta),
+        offset.saturating_add_signed(delta),
+        len.saturating_add_signed(-delta),
+    )
+}
+
 /// Pack a lane's takes into rows, so two that overlap are both visible.
 ///
 /// **One arithmetic, used twice.** The lane draws from it and the rubber band
@@ -358,8 +386,15 @@ pub(crate) enum Msg {
     ToggleSolo(TrackId),
     /// Aim the lane a paste lands in.
     SelectTrack(TrackId),
+    /// The seam between the heads and the timelines was taken hold of, dragged,
+    /// and let go.
+    GrabHead(i32),
+    DragHead(i32),
+    DropHead,
     /// Step back through the history of take edits, or forward.
     Undo(bool),
+    /// Make a lane with no tap at all.
+    AddDetached,
     /// Hold the selected takes, to be pasted later.
     Copy,
     /// Put what was copied down at the playhead.
@@ -372,6 +407,12 @@ pub(crate) enum Msg {
     PlayheadTo(u64),
     /// Put it past the last take there is.
     SeekEnd,
+    /// The playhead was taken hold of, dragged, and let go.
+    GrabPlayhead(f64),
+    DragPlayhead(f64, bool),
+    DropPlayhead,
+    /// The pointer left the timeline, so there is nowhere it would land.
+    LeftTimeline,
     /// How wide the ruler is now.
     RulerWidth(f64),
     /// Step the zoom one stop, which is what the wheel does over the timeline.
@@ -552,11 +593,37 @@ pub(crate) struct Tracks {
     /// ruler without running into each other.
     width: WidthWatch,
     ruler_width: f64,
+    /// Where a click would put the playhead: under the pointer, snapped.
+    ///
+    /// **Shown while the pointer is over the ruler, not only while dragging.**
+    /// Where a press will land is worth knowing *before* pressing, and with
+    /// snapping in force it is not simply where the pointer is. Cleared when the
+    /// pointer leaves, so nothing is left pointing at where a hand used to be.
+    ///
+    /// The ruler and nowhere else: the lanes are where takes are aimed at, and a
+    /// playhead ghost tracking the pointer across them would be a second thing
+    /// following the hand while it is trying to place a first.
+    hovering: Option<u64>,
+    /// Whether a press on the ruler started a drag.
+    ///
+    /// Apart from `hovering`, because the two answer different questions: one is
+    /// where the pointer is, which is true whenever it is over the window, and
+    /// the other is whether letting go should move anything. Together they are
+    /// what lets the ghost be drawn on a hover that must not move the playhead.
+    grabbing: bool,
     /// Whether the snap menu is up, and what it positions itself against.
     snap_open: bool,
     snap_anchor: NodeRef,
     /// Which take has its menu open.
     menu: Option<SnippetId>,
+    /// The heads' shared width while it is being dragged: where the grab
+    /// started and how wide they were then, and what the drag has reached.
+    ///
+    /// Held rather than written through for the reason a lane's height is: a
+    /// drag is one stored row at the end of it rather than one per pointer
+    /// event.
+    head_sizing: Option<(i32, u32)>,
+    head_drag: Option<u32>,
     /// The lane being resized: which, where the grab started, and what it was
     /// tall then.
     ///
@@ -695,9 +762,13 @@ impl Component for Tracks {
             lanes: NodeRef::default(),
             width: WidthWatch::new(),
             ruler_width: 0.0,
+            hovering: None,
+            grabbing: false,
             snap_open: false,
             snap_anchor: NodeRef::default(),
             menu: None,
+            head_sizing: None,
+            head_drag: None,
             sizing: None,
             peaks: HashMap::new(),
             asking: HashSet::new(),
@@ -919,10 +990,15 @@ impl Component for Tracks {
                 self.global.reorder_track(track_id, delta);
                 false
             }
+            Msg::AddDetached => {
+                self.global.add_track(None, Insertion::Unknown);
+                self.picking = None;
+                true
+            }
             Msg::AddOn(target) => {
                 // The point is livemix's own default, which a lane can be moved
                 // off afterwards: see `Tracks::picker`.
-                self.global.add_track(target, Insertion::Unknown);
+                self.global.add_track(Some(target), Insertion::Unknown);
                 self.picking = None;
                 true
             }
@@ -1011,6 +1087,52 @@ impl Component for Tracks {
                 }
 
                 false
+            }
+            // **The heads are one column, so one handle moves all of them.**
+            // Unlike a lane's height, which is that lane's: a run of lanes can
+            // only be read across if every name, arm and fader starts at the
+            // same place, which is the same reason the takes share one ruler.
+            Msg::GrabHead(x) => {
+                self.head_sizing = Some((x, self.head_width()));
+                false
+            }
+            Msg::DragHead(x) => {
+                let Some((from, width)) = self.head_sizing else {
+                    return false;
+                };
+
+                // Against where the grab started rather than the last event, so
+                // a gesture the browser coalesced does not lose the frames it
+                // merged.
+                let next = (i64::from(width) + i64::from(x - from)).clamp(
+                    i64::from(api::TracksConfig::MIN_HEAD_WIDTH),
+                    i64::from(api::TracksConfig::MAX_HEAD_WIDTH),
+                ) as u32;
+
+                if self.head_drag == Some(next) {
+                    return false;
+                }
+
+                // Held here rather than written through, so the column follows
+                // the hand and the row is written once on release — the same
+                // trade a lane's height makes, and the same reason a fader is
+                // coalesced.
+                self.head_drag = Some(next);
+                true
+            }
+            Msg::DropHead => {
+                let Some(_) = self.head_sizing.take() else {
+                    return false;
+                };
+
+                let Some(width) = self.head_drag.take() else {
+                    return true;
+                };
+
+                let mut next = self.global.tracks_config();
+                next.head_width = Some(width);
+                self.store_tracks(next);
+                true
             }
             Msg::GrabLane(track_id, y) => {
                 let height = self.lane_height(track_id);
@@ -1202,6 +1324,20 @@ impl Component for Tracks {
                     return false;
                 };
 
+                // **A press on an edge selects the take, exactly as a press on
+                // its middle does.**
+                //
+                // A take narrow enough is *entirely* edge — the two grab regions
+                // are a fixed few pixels each and meet in the middle — so
+                // without this there is no way to select a short take at all,
+                // and no way to remove one. The resize still only happens if the
+                // pointer goes anywhere, so the two gestures do not compete:
+                // pressing selects, dragging resizes.
+                if !self.selected.contains(&snippet) {
+                    self.selected.clear();
+                    self.selected.insert(snippet);
+                }
+
                 self.pressed = Some(Gesture::Edge {
                     snippet,
                     right,
@@ -1211,7 +1347,8 @@ impl Component for Tracks {
                     len,
                 });
 
-                false
+                // The selection above is what has to be drawn.
+                true
             }
             Msg::SelectTrack(track_id) => {
                 // Set rather than toggled. Every control on a head is inside the
@@ -1333,6 +1470,45 @@ impl Component for Tracks {
                 }
 
                 self.menu = snippet;
+                true
+            }
+            Msg::DragPlayhead(at, held) => {
+                // The hand let go somewhere off the page — over the browser's
+                // own furniture, or outside the window — so the release was
+                // delivered to the desktop. Finish as if it had let go here.
+                if self.grabbing && !held {
+                    return Component::update(self, ctx, Msg::DropPlayhead);
+                }
+
+                self.hover_playhead(at)
+            }
+            Msg::GrabPlayhead(at) => {
+                self.grabbing = true;
+                self.hover_playhead(at);
+                true
+            }
+            Msg::DropPlayhead => {
+                // **Only a press moves it.** The ghost follows the pointer over
+                // the whole window, and letting go somewhere it was merely
+                // passing over must not be a seek.
+                if !std::mem::take(&mut self.grabbing) {
+                    return false;
+                }
+
+                let Some(position) = self.hovering else {
+                    return false;
+                };
+
+                self.global
+                    .set_transport(TransportCommand::Seek { position });
+
+                true
+            }
+            Msg::LeftTimeline => {
+                if self.hovering.take().is_none() {
+                    return false;
+                }
+
                 true
             }
             Msg::SeekEnd => {
@@ -1461,41 +1637,36 @@ impl Component for Tracks {
                     }) => {
                         // How far the hand has gone, measured from the grab —
                         // never accumulated, so a coalesced move loses nothing.
-                        let delta = to as i64 - grab as i64;
-
-                        let (at, offset, len) = if right {
-                            // The far edge. Where the take starts and what it
-                            // starts from are untouched; only how much of the
-                            // recording it plays changes.
-                            (
-                                was_at,
-                                was_offset,
-                                was_len.saturating_add_signed(delta).max(1),
-                            )
+                        //
+                        // **Snapped at the edge being dragged**, which is the
+                        // whole of what snapping means for a resize: a move
+                        // aims a whole take and lands whichever of its two ends
+                        // is nearer, where a resize aims one end and the other
+                        // is not going anywhere. Without it a take could be
+                        // butted up against the playhead by dragging it there
+                        // and not by pulling its edge there, which is the same
+                        // gesture aimed two ways.
+                        let edge = if right {
+                            was_at.saturating_add(was_len)
                         } else {
-                            // The near edge. `at` and `offset` move *together*,
-                            // which is the whole of what pulling a left edge
-                            // means: the audio stays where it is on the timeline
-                            // and less of it is played. Moving one without the
-                            // other would slide the take's audio along.
-                            //
-                            // Clamped so the take never turns inside out, and so
-                            // that pulling further left than there is recording
-                            // simply stops.
-                            let delta = delta.max(-(was_offset as i64)).min(was_len as i64 - 1);
-
-                            (
-                                was_at.saturating_add_signed(delta),
-                                was_offset.saturating_add_signed(delta),
-                                was_len.saturating_add_signed(-delta),
-                            )
+                            was_at
                         };
+
+                        let delta = self
+                            .snap_point(edge.saturating_add_signed(to as i64 - grab as i64))
+                            as i64
+                            - edge as i64;
+
+                        let (at, offset, len) = resized(right, delta, was_at, was_offset, was_len);
 
                         // Applied straight to the model rather than through a
                         // ghost, because a resize has no ghost to draw: what the
                         // edge is being dragged to *is* where the take now ends,
                         // and the bounds are the same ones the drop will use.
-                        self.global.resize_snippet(snippet, at, offset, len);
+                        //
+                        // **Locally only.** The wire hears once, when the edge
+                        // is let go; see `Global::resize_snippet`.
+                        self.global.resize_snippet(snippet, at, offset, len, false);
                         true
                     }
                     Some(Gesture::Pan { from, start }) => {
@@ -1519,6 +1690,23 @@ impl Component for Tracks {
             Msg::Released => {
                 let pressed = self.pressed.take();
                 let band = self.band.take();
+
+                // **The one request a resize makes.** The take has been
+                // following the pointer in the local model all along, so what
+                // is sent is simply where it ended up — one edit on the wire,
+                // and one step in the edit history, for one gesture.
+                if let Some(Gesture::Edge { snippet, .. }) = pressed {
+                    if let Some((at, offset, len)) = self.stretch(snippet) {
+                        self.global.resize_snippet(snippet, at, offset, len, true);
+                    }
+
+                    // The summary was held through the drag rather than asked
+                    // for on every frame of it; this is where it is put right.
+                    // `pressed` has already been taken, so the guard that held
+                    // it is no longer in force.
+                    self.want_peaks(ctx);
+                    return true;
+                }
 
                 // A press on the background that never moved is a click, and a
                 // click on nothing clears the selection — the takes and the
@@ -1607,7 +1795,14 @@ impl Component for Tracks {
                 // take on screen.
                 let peaks = Rc::make_mut(self.peaks.entry(snippet_id).or_default());
 
-                if !peaks.absorb(tail.first, tail.bucket, tail.channels, &tail.min, &tail.max) {
+                if !peaks.absorb(
+                    tail.first,
+                    tail.bucket,
+                    tail.channels,
+                    tail.skew,
+                    &tail.min,
+                    &tail.max,
+                ) {
                     // The take was re-cut while this was in flight, so the tail
                     // belongs somewhere else. Dropped rather than glued on; the
                     // next update asks again from where this copy stands.
@@ -1661,6 +1856,31 @@ impl Component for Tracks {
             let lanes_ref = lanes_ref.clone();
 
             link.batch_callback(move |e: PointerEvent| {
+                // **A press on a control is not a gesture across the lanes.**
+                //
+                // Everything in this window is inside the lanes, and a press on
+                // them takes pointer capture to run a rubber band — after which
+                // the click that follows is delivered to the lanes rather than
+                // to whatever was pressed. So a control anywhere in here could
+                // be aimed at, held down, and never heard from; it happened to
+                // the ruler, to every button on a lane head, and to the button
+                // that adds a lane, each of which had to remember to stop its
+                // own press.
+                //
+                // Asked once, here, so the next control added does not have to
+                // know. Controls stop their own presses as well where they have
+                // another reason to — a lane head must not begin a rubber band
+                // either — but nothing depends on their remembering to.
+                if let Some(target) = e.target_dyn_into::<web_sys::Element>()
+                    && target
+                        .closest("button, input, select, textarea, rotary, [contenteditable]")
+                        .ok()
+                        .flatten()
+                        .is_some()
+                {
+                    return None;
+                }
+
                 // The middle button pans. Taken before anything else looks at
                 // the press, and `prevent_default` because the alternative is
                 // the browser's own middle-drag autoscroll — which is a second
@@ -1791,6 +2011,7 @@ impl Component for Tracks {
                 <section
                     ref={self.lanes.clone()}
                     class="tracks-lanes"
+                    style={format!("--head-width: {}px", self.head_width())}
                     tabindex="0"
                     {onpointerdown}
                     {onpointermove}
@@ -1800,6 +2021,33 @@ impl Component for Tracks {
                 >
                     {self.ruler(ctx)}
                     {lanes}
+                    // **Where the next lane will be**, drawn as the space it
+                    // would take rather than as a button somewhere else.
+                    //
+                    // It stands at the foot of the column of heads, in the
+                    // column of heads, because that is the answer to "and then
+                    // what" — a button up in the bar says a lane will appear
+                    // and leaves you to find out where. A ghost rather than a
+                    // solid control since it is not a lane yet, and it is its
+                    // own grid row so nothing about the lanes above it moves.
+                    <button
+                        ref={self.anchor.clone()}
+                        type="button"
+                        class="tracks-add"
+                        data-test="add-track"
+                        title={self.l10n.text("tracks-add")}
+                        // **The press stops here.** It is inside the lanes, and
+                        // a press on those takes pointer capture to run a rubber
+                        // band — after which the click that follows is delivered
+                        // to the lanes rather than to whatever was pressed, so
+                        // this button was aimed at, held down, and never heard
+                        // from. The same reason the ruler and every lane head
+                        // stop theirs.
+                        onpointerdown={|e: PointerEvent| e.stop_propagation()}
+                        onclick={link.callback(|_: MouseEvent| Msg::Pick(Some(Picking::Add)))}
+                    >
+                        <span class="icon plus" />
+                    </button>
                     {self.band_mark()}
                 </section>
             </section>
@@ -1832,6 +2080,36 @@ impl Tracks {
 
         html! {
             <span class="tracks-playhead" style={format!("left: {at:.4}%")} />
+        }
+    }
+
+    /// Where a drag would put the playhead.
+    ///
+    /// **A ghost, and the real playhead is left where playback is.** Dragging
+    /// the head itself says *this is where you are*, which is the one thing it
+    /// is not: it is where you are asking to go, and nothing has gone there yet.
+    /// The two are only the same once it is let go.
+    ///
+    /// It carries its own reading rather than borrowing the transport's, for the
+    /// same reason: the clock over the transport says where the tape is, and a
+    /// clock that ran ahead to wherever a hand was hovering would be the same
+    /// lie one line further away from the mark.
+    fn ghost_mark(&self) -> Html {
+        let Some(position) = self.hovering else {
+            return Html::default();
+        };
+
+        let seconds = position as f64 / self.rate();
+        let at = (seconds - self.start) / self.span * 100.0;
+
+        if !(0.0..=100.0).contains(&at) {
+            return Html::default();
+        }
+
+        html! {
+            <span class="tracks-ghost" style={format!("left: {at:.4}%")}>
+                <span class="tracks-ghost-at">{timecode(seconds)}</span>
+            </span>
         }
     }
 
@@ -1942,6 +2220,80 @@ impl Tracks {
         raw
     }
 
+    /// Note where a drag on the playhead has reached.
+    ///
+    ///
+    /// **Grid snapping is about where things land, and the playhead lands
+    /// too.** Grid only: the other thing a take snaps to is the playhead, and a
+    /// playhead snapping to itself says nothing.
+    fn hover_playhead(&mut self, at: f64) -> bool {
+        let position = Some(self.snap_grid(self.frames_of(at)));
+
+        // Only on a change, so a pointer crossing the window costs a render per
+        // place it could land on rather than one per event — which with a grid
+        // in force is a great many fewer.
+        if self.hovering == position {
+            return false;
+        }
+
+        self.hovering = position;
+        true
+    }
+
+    /// Where one point lands on the grid, if a grid is in force.
+    ///
+    /// The half of [`Tracks::snap_point`] that is about the grid alone. What a
+    /// take also snaps to is the playhead, which is meaningless for the playhead
+    /// itself.
+    fn snap_grid(&self, frame: u64) -> u64 {
+        let config = self.global.tracks_config();
+
+        if !config.snap.grid() {
+            return frame;
+        }
+
+        let grid = config.grid() * self.rate();
+
+        if grid < 1.0 {
+            return frame;
+        }
+
+        ((frame as f64 / grid).round() * grid).max(0.0) as u64
+    }
+
+    /// Where one point lands, once snapping has had its say.
+    ///
+    /// The half of [`Tracks::snapped`] that is about a *place* rather than a
+    /// gesture, so that a move and a resize land on the same things. A move asks
+    /// this of whichever of a take's two ends is nearer; a resize asks it of the
+    /// one being dragged.
+    fn snap_point(&self, frame: u64) -> u64 {
+        let snap = self.global.tracks_config().snap;
+
+        if matches!(snap, api::Snap::Off) {
+            return frame;
+        }
+
+        if snap.playhead() {
+            let playhead = self.global.transport().borrow().transport.position;
+            let near = (self.span * SNAP_NEAR * self.rate()) as u64;
+
+            if playhead.abs_diff(frame) <= near {
+                return playhead;
+            }
+        }
+
+        if snap.grid() {
+            let grid = self.global.tracks_config().grid() * self.rate();
+
+            if grid >= 1.0 {
+                return ((frame as f64 / grid).round() * grid).max(0.0) as u64;
+            }
+        }
+
+        frame
+    }
+
     /// Move the view so that `focus` seconds sits `at` across it.
     ///
     /// What makes a zoom land somewhere rather than snapping back to the start:
@@ -2043,22 +2395,6 @@ impl Tracks {
         // so in words as well as a glyph, which is the other half of being the
         // primary action: a bare `+` among a row of transport glyphs is one more
         // symbol to work out.
-        let add = html! {
-            <button
-                // Its own ref, and nothing else's — the lanes have theirs; see
-                // [`Tracks::anchors`].
-                ref={self.anchor.clone()}
-                type="button"
-                class="btn btn-primary"
-                data-test="add-track"
-                title={self.l10n.text("tracks-add")}
-                onclick={link.callback(|_: MouseEvent| Msg::Pick(Some(Picking::Add)))}
-            >
-                <span class="icon plus" />
-                {self.l10n.text("tracks-add-label")}
-            </button>
-        };
-
         // How much is on screen, as a reading rather than a row of places you
         // are allowed to stand. The zoom is continuous — the wheel moves it by a
         // proportion per notch — so there are no stops to draw, and what is
@@ -2074,7 +2410,6 @@ impl Tracks {
                 <TransportBar ready={ctx.props().ready} />
                 {edits}
                 {row([export])}
-                {add}
                 {row([snap])}
                 {self.snap_menu(ctx)}
                 <section class="tracks-zoom">{zoom}</section>
@@ -2157,6 +2492,22 @@ impl Tracks {
         } else {
             height.clamp(MIN_LANE_HEIGHT, MAX_LANE_HEIGHT)
         }
+    }
+
+    /// Where a take begins and what stretch of its recording it plays.
+    fn stretch(&self, snippet_id: SnippetId) -> Option<(u64, u64, u64)> {
+        let tracks = self.global.tracks().borrow();
+
+        tracks
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .map(|s| (s.at, s.offset, s.len))
+    }
+
+    /// How wide a lane's head is, drag included.
+    fn head_width(&self) -> u32 {
+        self.head_drag
+            .unwrap_or_else(|| self.global.tracks_config().head_width())
     }
 
     /// Write the tracks settings back.
@@ -2528,6 +2879,26 @@ impl Tracks {
         // else in the application; this is the same division said in a menu.
         let ports = self.global.ports().borrow();
 
+        // **A lane with nothing to tap**, offered only when adding one: it is a
+        // place to put takes that is pointed at something later, and it is the
+        // same state a lane is left in when its strip goes away. Repointing an
+        // existing lane at nothing is the *disconnect* on its own menu, which is
+        // a different sentence about a lane that already exists.
+        let detached = matches!(picking, Picking::Add).then(|| {
+            html! {
+                <div class="menu-list">
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="track-pick-none"
+                        onclick={link.callback(|_: MouseEvent| Msg::AddDetached)}
+                    >
+                        {self.l10n.text("tracks-source-none")}
+                    </button>
+                </div>
+            }
+        });
+
         let section = |heading: AttrValue, strips: Vec<(TrackTarget, String)>| -> Html {
             if strips.is_empty() {
                 return Html::default();
@@ -2610,6 +2981,7 @@ impl Tracks {
                 }}
                 on_close={link.callback(|()| Msg::Pick(None))}
             >
+                {detached}
                 {inputs}
                 {outputs}
                 {buses}
@@ -2679,9 +3051,52 @@ impl Tracks {
         // press on the ruler is aiming the playhead rather than sweeping takes,
         // so it has no business also starting a selection across the lanes
         // below it.
-        let onpointerdown = link.batch_callback(move |e: PointerEvent| {
+        // **The playhead is dragged, not only placed.**
+        //
+        // A press puts it somewhere, and holding on lets you see where it will
+        // land before letting go — which is what the reading over the transport
+        // is for. Nothing is sent until the release, so no other browser watches
+        // the playhead follow a hand that has not decided yet; see
+        // `Global::hold_playhead`.
+        let onpointerdown = {
+            let ruler = ruler.clone();
+
+            link.batch_callback(move |e: PointerEvent| {
+                e.stop_propagation();
+
+                // **Captured on the ruler, not on what was pressed.** What is
+                // under the pointer here is a tick or the playhead's own mark,
+                // and those are redrawn as the view moves — a capture held by an
+                // element that is then replaced is a capture that is gone, along
+                // with the release that would have ended the drag.
+                if let Some(ruler) = ruler.cast::<web_sys::Element>() {
+                    let _ = ruler.set_pointer_capture(e.pointer_id());
+                }
+
+                fraction_of(&ruler, &e).map(Msg::GrabPlayhead)
+            })
+        };
+
+        let onpointermove = {
+            let ruler = ruler.clone();
+
+            link.batch_callback(move |e: PointerEvent| {
+                e.stop_propagation();
+
+                // Whether anything is still held down. A press can end where
+                // this page never hears about it — off the edge of the window,
+                // or over the browser's own furniture — and then the release
+                // that would have let the playhead go is delivered to the
+                // desktop. The first move back carries the answer, which is why
+                // it is asked here rather than watched for on the window.
+                let held = e.buttons() != 0;
+                fraction_of(&ruler, &e).map(move |at| Msg::DragPlayhead(at, held))
+            })
+        };
+
+        let onpointerup = link.callback(|e: PointerEvent| {
             e.stop_propagation();
-            fraction_of(&ruler, &e).map(Msg::Seek)
+            Msg::DropPlayhead
         });
 
         let onwheel = self.zoom_wheel(ctx);
@@ -2709,9 +3124,19 @@ impl Tracks {
             .collect::<Html>();
 
         html! {
-            <section ref={self.ruler.clone()} class="tracks-ruler" {onpointerdown} {onwheel}>
+            <section
+                ref={self.ruler.clone()}
+                class="tracks-ruler"
+                {onpointerdown}
+                {onpointermove}
+                {onpointerup}
+                onpointercancel={link.callback(|_: PointerEvent| Msg::DropPlayhead)}
+                onpointerleave={link.callback(|_: PointerEvent| Msg::LeftTimeline)}
+                {onwheel}
+            >
                 {ticks}
                 {self.playhead_mark()}
+                {self.ghost_mark()}
             </section>
         }
     }
@@ -3068,6 +3493,33 @@ impl Tracks {
                         </div>
                     }
                     {self.lane_menu(ctx, track, room)}
+                    // **The seam between the heads and the timelines.** One
+                    // handle per lane because that is where the seam is, and
+                    // they all move the same number: the heads are a grid
+                    // column, and a run of lanes can only be read across if
+                    // every name and fader starts in the same place.
+                    <span
+                        class="tracks-head-grip"
+                        data-test="head-grip"
+                        onpointerdown={link.callback(move |e: PointerEvent| {
+                            e.stop_propagation();
+
+                            if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
+                                let _ = target.set_pointer_capture(e.pointer_id());
+                            }
+
+                            Msg::GrabHead(e.client_x())
+                        })}
+                        onpointermove={link.callback(|e: PointerEvent| {
+                            e.stop_propagation();
+                            Msg::DragHead(e.client_x())
+                        })}
+                        onpointerup={link.callback(|e: PointerEvent| {
+                            e.stop_propagation();
+                            Msg::DropHead
+                        })}
+                        onpointercancel={link.callback(|_: PointerEvent| Msg::DropHead)}
+                    />
                 </section>
                 // No pointer handlers of its own: the press, the move and the
                 // release are one gesture and they are the *lanes'*, so that a
@@ -3079,6 +3531,7 @@ impl Tracks {
                     {self.grid_marks()}
                     {takes}
                     {self.playhead_mark()}
+                    {self.ghost_mark()}
                     // The handle that makes a lane taller, along its bottom
                     // edge. Its own pointer handlers, and they stop the press
                     // from reaching the lanes underneath: a grab on the seam is
@@ -3286,7 +3739,22 @@ impl Tracks {
                 {oncontextmenu}
                 {title}
             >
-                <Waveform peaks={self.peaks.get(&snippet_id).cloned()} len={snippet.len} />
+                <Waveform
+                    peaks={self.peaks.get(&snippet_id).cloned()}
+                    // Where the held summary's first bucket sits, relative to
+                    // this take's start. Two things move it, and they add: the
+                    // bucket the take starts inside began before the take did
+                    // (`Peaks::skew`), and an edge dragged since the summary was
+                    // asked for has moved the take out from under it.
+                    from={
+                        let drawn = self.drawn.get(&snippet_id).map_or(0, |&(offset, _)| {
+                            offset as i64 - snippet.offset as i64
+                        });
+
+                        let skew = self.peaks.get(&snippet_id).map_or(0, |p| p.skew);
+                        drawn + skew
+                    }
+                    len={snippet.len} />
                 {self.take_menu(ctx, snippet)}
                 // **The two edges, pulled to play more or less of the
                 // recording.** Nothing is written and nothing is trimmed: a
@@ -3698,12 +4166,29 @@ impl Tracks {
         // is one that has been cut or trimmed. Longer is the ordinary case and
         // is answered by asking for the tail, which is what the walk below
         // already does.
+        // **Not while an edge is being dragged.** A resize from the left moves
+        // `offset` on every pointer event, so this would throw the summary away
+        // and ask again dozens of times across one gesture — and between the
+        // ask and the answer a take is drawn as the flat bar that stands for
+        // "no summary yet". That is what the waveform flickering into a solid
+        // block was, and with only a flat bar on screen a take being cut into
+        // on its left is indistinguishable from one sliding to the right.
+        //
+        // What is drawn during the drag is the old summary stretched to the new
+        // box: approximate for the length of the gesture, exact the moment it
+        // ends, and never absent.
+        let dragging = match self.pressed {
+            Some(Gesture::Edge { snippet, .. }) => Some(snippet),
+            _ => None,
+        };
+
         {
             let tracks = self.global.tracks().borrow();
 
             let stale = tracks
                 .values()
                 .flat_map(|t| t.snippets.values())
+                .filter(|s| Some(s.id) != dragging)
                 .filter(|s| {
                     self.drawn
                         .get(&s.id)
@@ -3731,7 +4216,7 @@ impl Tracks {
 
             for track in tracks.values() {
                 for snippet in track.snippets.values() {
-                    if self.asking.contains(&snippet.id) {
+                    if self.asking.contains(&snippet.id) || Some(snippet.id) == dragging {
                         continue;
                     }
 
@@ -3982,6 +4467,46 @@ mod tests {
         assert_eq!(timecode(61.25), "0:01:01.250");
         assert_eq!(timecode(600.0), "0:10:00.000");
         assert_eq!(timecode(3661.5), "1:01:01.500");
+    }
+
+    /// **Pulling an edge moves that edge and nothing else.**
+    ///
+    /// The invariant a resize is read by: the end you are not holding stays
+    /// where it is. A left edge that moved the take instead of cutting into it
+    /// would keep its length, which is what this rules out.
+    #[test]
+    fn resizing_moves_only_the_edge_being_pulled() {
+        use super::resized;
+
+        // A take at 1000, playing 500..1500 of its recording.
+        let (at, offset, len) = (1_000u64, 500u64, 1_000u64);
+
+        // The left edge, pulled right: less is played, and the *right* edge
+        // stays exactly where it was.
+        let (a, o, l) = resized(false, 200, at, offset, len);
+        assert_eq!(a, 1_200, "the take now begins later");
+        assert_eq!(o, 700, "further into the recording, by the same amount");
+        assert_eq!(l, 800, "and is shorter, which is the whole point");
+        assert_eq!(a + l, at + len, "the far edge did not move");
+
+        // The left edge, pulled left: more is played, from earlier.
+        let (a, o, l) = resized(false, -300, at, offset, len);
+        assert_eq!((a, o, l), (700, 200, 1_300));
+        assert_eq!(a + l, at + len, "and still the far edge did not move");
+
+        // Further left than the recording goes simply stops.
+        let (a, o, l) = resized(false, -9_000, at, offset, len);
+        assert_eq!(o, 0, "at the start of the recording");
+        assert_eq!(a, 500, "and the take begins where that puts it");
+        assert_eq!(a + l, at + len);
+
+        // The right edge, which touches neither of the other two numbers.
+        let (a, o, l) = resized(true, 400, at, offset, len);
+        assert_eq!((a, o, l), (1_000, 500, 1_400));
+
+        let (a, o, l) = resized(true, -9_000, at, offset, len);
+        assert_eq!((a, o), (1_000, 500), "the near edge never moves");
+        assert_eq!(l, 1, "and a take is never pulled inside out");
     }
 
     /// **A ruler shows as many readings as fit and no more.**

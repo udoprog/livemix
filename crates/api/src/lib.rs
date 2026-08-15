@@ -3954,8 +3954,9 @@ pub struct SetStripRecordRequest {
 /// `track1`.
 #[derive(Debug, Encode, Decode)]
 pub struct AddTrackRequest {
-    /// The strip the track taps, and plays back into.
-    pub target: TrackTarget,
+    /// The strip the track taps, or `None` for a lane with no tap at all —
+    /// somewhere to put takes that is pointed at something later.
+    pub target: Option<TrackTarget>,
     /// Where on that strip.
     ///
     /// [`Insertion::Unknown`] is replaced by the server with
@@ -4242,6 +4243,19 @@ pub struct SnippetPeaksResponse {
     /// else than was asked for — because the take was re-cut in between, say —
     /// is one to drop rather than to concatenate.
     pub first: u32,
+    /// How far the first bucket sits from the take's start, in frames.
+    ///
+    /// **Negative, and never more than a bucket.** A summary is stored per
+    /// bucket over the whole recording, and a take plays an arbitrary stretch of
+    /// one — so the bucket the take starts inside began a little *before* it, by
+    /// `offset % bucket` frames. Drawn as though it began exactly at the take,
+    /// the whole waveform sits that far to the right of the audio it is
+    /// summarising.
+    ///
+    /// Zero until a take's near edge is pulled, since a take starts at a
+    /// recording's start until something moves it — which is why this only ever
+    /// showed up after a resize from the left.
+    pub skew: i64,
     /// The lowest and the highest sample in each bucket.
     ///
     /// Both rather than one absolute peak mirrored: a waveform drawn from `|p|`

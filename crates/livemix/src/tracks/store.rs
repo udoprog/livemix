@@ -1110,7 +1110,7 @@ mod tests {
             let state = self.shared.shared();
 
             let track_id = state
-                .add_track(self.target, Insertion::PostFader)
+                .add_track(Some(self.target), Insertion::PostFader)
                 .expect("a track on the default bus");
 
             // What the control plane does on the first pass that sees a track.
@@ -1252,7 +1252,7 @@ mod tests {
         let target = TrackTarget::Bus { id: bus_id };
 
         let track_id = state
-            .add_track(target, Insertion::PostFader)
+            .add_track(Some(target), Insertion::PostFader)
             .expect("a track on the default bus");
 
         state.set_track_arm(track_id, true);
@@ -1349,7 +1349,7 @@ mod tests {
         let target = TrackTarget::Bus { id: bus_id };
 
         let track_id = state
-            .add_track(target, Insertion::PostFader)
+            .add_track(Some(target), Insertion::PostFader)
             .expect("a track on the default bus");
 
         state.set_track_arm(track_id, true);
@@ -1409,7 +1409,7 @@ mod tests {
         let target = TrackTarget::Bus { id: bus_id };
 
         let track_id = state
-            .add_track(target, Insertion::PostFader)
+            .add_track(Some(target), Insertion::PostFader)
             .expect("a track on the default bus");
 
         state.set_track_arm(track_id, true);

@@ -2114,6 +2114,113 @@ fn a_track_does_not_record_its_own_playback() {
     assert_eq!(rig.published(0, 0), &vec![0.75f32; 128][..]);
 }
 
+/// **A take played in past the fader is heard downstream, chain or no chain.**
+///
+/// The point between an input port's fader and its post-fader chain is the one
+/// place in the mixer that is never written anywhere, so injecting *after* it
+/// has to materialize the faded block and say that everything downstream should
+/// read that instead. With a chain present the chain does the materializing; the
+/// case that is easy to get wrong is a strip with no post-fader effects at all,
+/// where nothing else would have written it down.
+#[test]
+fn a_take_played_in_after_the_effects_is_heard_with_no_effects_there() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        // The point a send actually defaults to (`Insertion::default`), which
+        // the rig's own `route` does not use: it taps `PostFader`, and a take
+        // played in *after* that is correctly not heard by it.
+        .route_at(0, 0, Insertion::PostFaderEffects)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PostFaderEffects);
+    rig.set_transport(true, false);
+
+    let take = vec![0.5f32; 128];
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take], 128);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.published(0, 0), &take[..]);
+}
+
+/// The same on an output port, which is where it matters most: a track on one
+/// *defaults* to this point, so a take that is inaudible here is inaudible in
+/// the ordinary case rather than an unusual one.
+#[test]
+fn a_take_played_in_after_an_outputs_effects_is_heard() {
+    let mut rig = Rig::builder().output(Kind::Mono).build();
+
+    let mut feed = rig.play(Target::Output(0), Insertion::PostFaderEffects);
+    rig.set_transport(true, false);
+
+    let take = vec![0.5f32; 128];
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take], 128);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.published(0, 0), &take[..]);
+}
+
+/// And on a bus, whose four points are all materialized.
+#[test]
+fn a_take_played_in_after_a_buss_effects_is_heard() {
+    let mut rig = Rig::builder()
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Bus(0), Insertion::PostFaderEffects);
+    rig.set_transport(true, false);
+
+    let take = vec![0.5f32; 128];
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take], 128);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.published(0, 0), &take[..]);
+}
+
+/// **A route hears a take played in at or before its own tap, and not after.**
+///
+/// The boundary the three above sit on, pinned so it stays deliberate: a send
+/// tapping the middle of a strip does not hear something injected at the end of
+/// it. That is the same rule a post-fader *chain* follows — a route reading
+/// between the fader and the chain reads the block without it — and it is why a
+/// take played in at the end of a strip is silent through a send that was moved
+/// off the point sends default to.
+#[test]
+fn a_route_does_not_hear_a_take_played_in_past_its_own_tap() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route_at(0, 0, Insertion::PostFader)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PostFaderEffects);
+    rig.set_transport(true, false);
+
+    let take = vec![0.5f32; 128];
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take], 128);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 128][..]);
+}
+
 /// **A lane records on its own arm, with no second flag to agree.**
 ///
 /// The strip's record button is a proxy for the lanes tapping it — it arms them

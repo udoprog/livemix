@@ -60,6 +60,20 @@ pub(crate) struct WaveformProps {
     /// [`PartialEq`] below is asked. A counter kept beside it would be a second
     /// answer to that question, and therefore a second thing to keep in step.
     pub(crate) peaks: Option<Rc<Peaks>>,
+    /// Where the summary's first bucket sits, in frames from the take's start.
+    ///
+    /// **Almost always zero, and the exception is what a resize is.** A summary
+    /// describes the stretch of the recording it was asked for, and pulling an
+    /// edge changes which stretch the take plays — so between the drag and the
+    /// next ask, what is held covers a *different* window from the one being
+    /// drawn. Placed at zero regardless, the audio appeared to slide along with
+    /// the box instead of the box revealing a later part of it, which is a take
+    /// moving rather than a take being cut into.
+    ///
+    /// Signed, because pulling an edge outward puts the summary's start *after*
+    /// the take's: there is simply nothing drawn for the head until the answer
+    /// arrives.
+    pub(crate) from: i64,
     /// How long the take is, in frames.
     ///
     /// What the summary is placed against, rather than being stretched to fill
@@ -73,7 +87,7 @@ pub(crate) struct WaveformProps {
 impl PartialEq for WaveformProps {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        if self.len != other.len {
+        if self.len != other.len || self.from != other.from {
             return false;
         }
 
@@ -147,6 +161,9 @@ impl Component for Waveform {
         // not been summarised yet.
         let frames = u64::from(peaks.bucket.max(1)) * per as u64;
         let len = ctx.props().len.max(1) as f64;
+        // Named apart from the bucket range below, which has a `from` of its
+        // own meaning something else entirely.
+        let origin = ctx.props().from as f64;
 
         // **One band per channel.** The summary has always been per channel;
         // what it was drawn with folded them into the louder of the two, so a
@@ -195,7 +212,7 @@ impl Component for Waveform {
                         }
                     }
 
-                    let x = ((column as u64 * frames) as f64 / len * 100.0) as f32;
+                    let x = ((origin + (column as u64 * frames) as f64) / len * 100.0) as f32;
 
                     // Clamped to the band: a take recorded past full scale is
                     // drawn at the edge rather than outside it, and outside it
@@ -236,6 +253,72 @@ mod tests {
     fn drawn_at(index: usize, buckets: usize, bucket: u64) -> u64 {
         let per = per_column(buckets);
         (index / per * per) as u64 * bucket
+    }
+
+    /// Where a column is drawn, as a share of the take's box.
+    fn column_x(column: usize, origin: i64, frames: u64, len: u64) -> f64 {
+        (origin as f64 + (column as u64 * frames) as f64) / len.max(1) as f64 * 100.0
+    }
+
+    /// **A summary begins where its first bucket does, not where the take
+    /// does.**
+    ///
+    /// The two are the same only while a take plays its recording from the
+    /// start. Pull the near edge and the take begins mid-bucket, so the bucket
+    /// it starts inside began before it did — by up to a whole bucket. Drawn
+    /// from the take's start regardless, the waveform sits that far to the right
+    /// of the audio it summarises, which is the misalignment a left resize
+    /// leaves behind and which no amount of re-asking corrects, because the
+    /// answer is right and the placing was not.
+    #[test]
+    fn a_summary_begins_where_its_first_bucket_does() {
+        const FRAMES: u64 = 512;
+
+        // A take whose near edge has been pulled to frame 700 of its recording:
+        // the bucket it starts in began at 512, which is 188 frames before it.
+        let skew = -188;
+
+        // So the first column is drawn 188 frames *before* the take starts, and
+        // what is at the take's own start is the audio 188 frames into the
+        // summary — which is where it actually is.
+        let x = column_x(0, skew, FRAMES, 1_000);
+        assert!((x / 100.0 * 1_000.0 + 188.0).abs() < 1e-6);
+
+        // Aligned takes are unaffected, which is every take until one is
+        // trimmed.
+        assert_eq!(column_x(0, 0, FRAMES, 1_000), 0.0);
+    }
+
+    /// **A resize reveals the summary, it does not carry it.**
+    ///
+    /// A summary describes the stretch it was asked for, and pulling an edge
+    /// changes which stretch the take plays — so until the next ask, what is
+    /// held covers a different window from the one being drawn. Placed at zero
+    /// regardless, the audio slid along with the box in whichever direction the
+    /// edge went, which reads as the take moving rather than being cut into.
+    #[test]
+    fn a_summary_keeps_its_place_as_an_edge_is_pulled() {
+        const FRAMES: u64 = 512;
+
+        // A take playing 1000 frames, whose summary covers exactly that.
+        let x = column_x(1, 0, FRAMES, 1_000);
+
+        // Its left edge pulled *in* by 200: the take is shorter and starts 200
+        // frames further into the same summary, so what was at 512 is now at
+        // 312 of an 800-frame box — the same audio, in the same place on screen.
+        let trimmed = column_x(1, -200, FRAMES, 800);
+        assert!((x / 100.0 * 1_000.0 - 512.0).abs() < 1e-6);
+        assert!((trimmed / 100.0 * 800.0 - 312.0).abs() < 1e-6);
+
+        // And pulled *out* by 200: the summary now starts 200 frames after the
+        // take does, and there is simply nothing drawn for the head.
+        let grown = column_x(0, 200, FRAMES, 1_200);
+        assert!((grown / 100.0 * 1_200.0 - 200.0).abs() < 1e-6);
+
+        // The far edge moves neither: the summary still starts where the take
+        // does, so every column keeps the frame it stood at.
+        let far = column_x(1, 0, FRAMES, 1_400);
+        assert!((far / 100.0 * 1_400.0 - 512.0).abs() < 1e-6);
     }
 
     #[test]

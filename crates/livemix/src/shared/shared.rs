@@ -1959,7 +1959,7 @@ impl<'a> SharedState<'a> {
                 .lock()
                 .values()
                 .any(|t| t.target == Some(target))
-            && let Some(track_id) = self.add_track(target, Insertion::Unknown)
+            && let Some(track_id) = self.add_track(Some(target), Insertion::Unknown)
         {
             self.set_track_arm(track_id, true);
         }
@@ -2025,10 +2025,18 @@ impl<'a> SharedState<'a> {
     /// Answers the identifier so that a caller which created the track in order
     /// to arm it can go on and do so. Everything else learns of it from the
     /// unattributed report.
-    pub(crate) fn add_track(&self, target: TrackTarget, insertion: Insertion) -> Option<TrackId> {
-        // Asked for its side effect: a track may only be made on a strip that
-        // exists, and this is what says whether one does.
-        self.strip_name(target)?;
+    pub(crate) fn add_track(
+        &self,
+        target: Option<TrackTarget>,
+        insertion: Insertion,
+    ) -> Option<TrackId> {
+        // A lane may be made with no tap at all — somewhere to put takes that
+        // is pointed at something later, which is the same state a lane is left
+        // in when its strip goes away. A lane *on* a strip may only be made on
+        // one that exists, and this is what says whether it does.
+        if let Some(target) = target {
+            self.strip_name(target)?;
+        }
 
         let track_id = TrackId::random();
 
@@ -2040,9 +2048,12 @@ impl<'a> SharedState<'a> {
             // The sentinel means "never written" rather than a point that was
             // chosen, so a request that has not chosen gets the default for the
             // kind of strip it is on; see [`default_insertion`].
-            let insertion = match insertion {
-                Insertion::Unknown => self.default_insertion(target),
-                insertion => insertion,
+            let insertion = match (insertion, target) {
+                (Insertion::Unknown, Some(target)) => self.default_insertion(target),
+                // A lane with nothing to tap has no strip to take a default
+                // from; it gets one when it is pointed at something.
+                (Insertion::Unknown, None) => Insertion::default(),
+                (insertion, _) => insertion,
             };
 
             // **Unnamed.** A track with no name of its own is drawn as the thing
@@ -2054,7 +2065,7 @@ impl<'a> SharedState<'a> {
             // resolve it is the one place that draws it.
             tracks.insert(
                 track_id,
-                Track::new(track_id, order, String::new(), Some(target), insertion),
+                Track::new(track_id, order, String::new(), target, insertion),
             );
         }
 
@@ -6598,7 +6609,7 @@ mod tests {
         assert!(armed(tracks[0]));
 
         // A second lane on the same channel, armed by the same press.
-        let second = state.add_track(target, Insertion::PostFader).unwrap();
+        let second = state.add_track(Some(target), Insertion::PostFader).unwrap();
         state.set_strip_record(target, true);
         assert!(armed(second));
 
@@ -6623,8 +6634,8 @@ mod tests {
 
         let lit = || state.buses().lock().get(&bus_id).map(|b| b.record).unwrap();
 
-        let first = state.add_track(target, Insertion::PostFader).unwrap();
-        let second = state.add_track(target, Insertion::PostFader).unwrap();
+        let first = state.add_track(Some(target), Insertion::PostFader).unwrap();
+        let second = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         assert!(!lit(), "nothing armed yet");
 
@@ -6661,7 +6672,7 @@ mod tests {
         assert!(lit());
 
         // A second lane, so the first removal is not the last.
-        let second = state.add_track(target, Insertion::PostFader).unwrap();
+        let second = state.add_track(Some(target), Insertion::PostFader).unwrap();
         state.set_track_arm(second, true);
 
         state.remove_track(tracks[0]);
@@ -6796,7 +6807,7 @@ mod tests {
         let port_id = *state.ports().lock().keys().next().unwrap();
         let target = api::TrackTarget::Port { id: port_id };
 
-        let track_id = state.add_track(target, Insertion::PreFader).unwrap();
+        let track_id = state.add_track(Some(target), Insertion::PreFader).unwrap();
         let (_, snippet_id) = state.begin_recording(track_id, 0, 48_000, 1, 0).unwrap();
 
         state.remove_port(port_id);
@@ -6842,7 +6853,7 @@ mod tests {
 
         let bus_id = *config.buses.keys().next().unwrap();
         let target = api::TrackTarget::Bus { id: bus_id };
-        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         let (recording_id, snippet_id) = state
             .begin_recording(track_id, 1_000, 48_000, 2, 0)
@@ -6885,8 +6896,8 @@ mod tests {
 
         let bus_id = *config.buses.keys().next().unwrap();
         let target = api::TrackTarget::Bus { id: bus_id };
-        let first = state.add_track(target, Insertion::PostFader).unwrap();
-        let second = state.add_track(target, Insertion::PostFader).unwrap();
+        let first = state.add_track(Some(target), Insertion::PostFader).unwrap();
+        let second = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         let (recording_id, snippet_id) = state.begin_recording(first, 500, 48_000, 2, 0).unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);
@@ -6922,7 +6933,7 @@ mod tests {
 
         let bus_id = *config.buses.keys().next().unwrap();
         let target = api::TrackTarget::Bus { id: bus_id };
-        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);
@@ -6952,7 +6963,7 @@ mod tests {
 
         let bus_id = *config.buses.keys().next().unwrap();
         let target = api::TrackTarget::Bus { id: bus_id };
-        let track_id = state.add_track(target, Insertion::PreFader).unwrap();
+        let track_id = state.add_track(Some(target), Insertion::PreFader).unwrap();
         state.set_track_config(
             track_id,
             "name".parse().unwrap(),
@@ -6990,7 +7001,7 @@ mod tests {
 
         let bus_id = *config.buses.keys().next().unwrap();
         let target = api::TrackTarget::Bus { id: bus_id };
-        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
         state.name_recording(recording_id, "take.wav".to_string());
@@ -7021,7 +7032,7 @@ mod tests {
 
         let bus_id = *config.buses.keys().next().unwrap();
         let target = api::TrackTarget::Bus { id: bus_id };
-        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);
@@ -7050,8 +7061,8 @@ mod tests {
         let bus_id = *config.buses.keys().next().unwrap();
         let target = api::TrackTarget::Bus { id: bus_id };
 
-        let from = state.add_track(target, Insertion::PostFader).unwrap();
-        let to = state.add_track(target, Insertion::PostFader).unwrap();
+        let from = state.add_track(Some(target), Insertion::PostFader).unwrap();
+        let to = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         let (recording_id, snippet_id) = state.begin_recording(from, 0, 48_000, 2, 0).unwrap();
 
@@ -7084,8 +7095,8 @@ mod tests {
         let bus_id = *config.buses.keys().next().unwrap();
         let target = api::TrackTarget::Bus { id: bus_id };
 
-        let from = state.add_track(target, Insertion::PostFader).unwrap();
-        let to = state.add_track(target, Insertion::PostFader).unwrap();
+        let from = state.add_track(Some(target), Insertion::PostFader).unwrap();
+        let to = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         let (recording_id, snippet_id) = state.begin_recording(from, 0, 48_000, 2, 0).unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);

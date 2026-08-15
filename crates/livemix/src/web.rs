@@ -2261,7 +2261,11 @@ impl ws::Handler for MyHandler {
                         // once, when the take stops. A take being recorded has
                         // nothing before it in its file, so `from` is already
                         // counted from where it starts.
-                        shared.live_peaks(request.snippet_id, from)
+                        // A take being written starts at the beginning of its
+                        // own recording, so its buckets line up with it exactly.
+                        shared
+                            .live_peaks(request.snippet_id, from)
+                            .map(|(bucket, channels, min, max)| (bucket, channels, 0, min, max))
                     }
                     Some(placement) if !placement.file.is_empty() => {
                         let directory = shared.tracks_directory();
@@ -2289,9 +2293,20 @@ impl ws::Handler for MyHandler {
 
                                 let (min, max) = peaks.slice(start + from, end);
 
+                                // Where the first bucket handed back actually
+                                // begins, relative to the take's start. The
+                                // division above is a *truncation*: the bucket a
+                                // take starts inside began up to a bucket before
+                                // it did, and a client that drew from the take's
+                                // start would put the whole waveform that far to
+                                // the right of the audio it summarises. Only
+                                // ever non-zero once a near edge has been pulled.
+                                let skew = (start as u64 * bucket) as i64 - placement.offset as i64;
+
                                 anyhow::Ok((
                                     peaks.bucket,
                                     peaks.channels,
+                                    skew,
                                     min.to_vec(),
                                     max.to_vec(),
                                 ))
@@ -2308,14 +2323,21 @@ impl ws::Handler for MyHandler {
                 // empty waveform rather than an error: the take is still there,
                 // still placed and still removable, and a lane that refused to
                 // draw would be hiding it.
-                let (bucket, channels, min, max) = answer.unwrap_or_else(|| {
-                    (crate::tracks::file::PEAK_BUCKET, 0, Vec::new(), Vec::new())
+                let (bucket, channels, skew, min, max) = answer.unwrap_or_else(|| {
+                    (
+                        crate::tracks::file::PEAK_BUCKET,
+                        0,
+                        0,
+                        Vec::new(),
+                        Vec::new(),
+                    )
                 });
 
                 outgoing.write(api::SnippetPeaksResponse {
                     bucket,
                     channels,
                     first: request.from,
+                    skew,
                     min,
                     max,
                 });

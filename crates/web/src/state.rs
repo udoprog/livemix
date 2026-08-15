@@ -427,6 +427,9 @@ pub(crate) struct PeaksTail {
     pub(crate) first: usize,
     pub(crate) bucket: u32,
     pub(crate) channels: u8,
+    /// How far the first bucket sits from the take's start, in frames; see
+    /// `api::SnippetPeaksResponse::skew`.
+    pub(crate) skew: i64,
     pub(crate) min: Vec<f32>,
     pub(crate) max: Vec<f32>,
 }
@@ -442,6 +445,14 @@ pub(crate) struct Peaks {
     pub(crate) bucket: u32,
     /// How many channels are interleaved in the two runs below.
     pub(crate) channels: u8,
+    /// How far the first bucket sits from the take's start, in frames.
+    ///
+    /// Never more than a bucket, and always at or before it: the bucket a take
+    /// starts inside began before the take did. Drawn from the take's start
+    /// instead, the whole waveform sits that far to the right of the audio it
+    /// summarises — which is only ever visible once a near edge has been pulled,
+    /// since a take starts at its recording's start until something moves it.
+    pub(crate) skew: i64,
     pub(crate) min: Vec<f32>,
     pub(crate) max: Vec<f32>,
 }
@@ -469,12 +480,14 @@ impl Peaks {
         first: usize,
         bucket: u32,
         channels: u8,
+        skew: i64,
         min: &[f32],
         max: &[f32],
     ) -> bool {
         if first == 0 {
             self.bucket = bucket;
             self.channels = channels;
+            self.skew = skew;
             self.min.clear();
             self.max.clear();
         } else if first != self.len() || channels != self.channels {
@@ -3110,14 +3123,18 @@ impl Global {
         );
     }
 
-    /// Add a recording track bound to one strip.
+    /// Add a recording track, bound to one strip or to nothing.
+    ///
+    /// `None` makes a lane with no tap: somewhere to put takes that is pointed
+    /// at something later, which is the same state a lane is left in when its
+    /// strip goes away.
     ///
     /// Send only: the server names it *and* titles it after the strip, so there
     /// is nothing this copy can put in its model until it is told. That report
     /// comes back unattributed, which is the one case a client hears about its
     /// own request.
     #[inline]
-    pub(crate) fn add_track(&self, target: TrackTarget, insertion: Insertion) {
+    pub(crate) fn add_track(&self, target: Option<TrackTarget>, insertion: Insertion) {
         self.send(
             Message::UpdatingMix,
             api::AddTrackRequest { target, insertion },
@@ -3397,7 +3414,14 @@ impl Global {
     /// the surface draws from until the report comes back, so a client that
     /// allowed a drag past the end of the recording would show a take longer
     /// than the audio and then watch it snap back.
-    pub(crate) fn resize_snippet(&self, snippet_id: SnippetId, at: u64, offset: u64, len: u64) {
+    pub(crate) fn resize_snippet(
+        &self,
+        snippet_id: SnippetId,
+        at: u64,
+        offset: u64,
+        len: u64,
+        send: bool,
+    ) {
         let Some(recording) = self.recording_of(snippet_id) else {
             return;
         };
@@ -3432,15 +3456,25 @@ impl Global {
             }
         }
 
-        self.send(
-            Message::UpdatingMix,
-            api::ResizeSnippetRequest {
-                snippet_id,
-                at,
-                offset,
-                len,
-            },
-        );
+        // **Sent only when asked to**, unlike every other mutator here.
+        //
+        // A resize is a *drag*: pulling an edge across a bar is dozens of
+        // pointer events, and sending each one puts dozens of requests on the
+        // wire for one gesture — and, worse, dozens of steps in the edit
+        // history, so undoing a resize would take as many presses as the hand
+        // made moves. The surface follows the pointer from the local model
+        // above; the wire hears once, when the edge is let go.
+        if send {
+            self.send(
+                Message::UpdatingMix,
+                api::ResizeSnippetRequest {
+                    snippet_id,
+                    at,
+                    offset,
+                    len,
+                },
+            );
+        }
     }
 
     /// Copy a take, leaving the audio alone.
@@ -3616,6 +3650,7 @@ impl Global {
                                 first: response.first as usize,
                                 bucket: response.bucket,
                                 channels: response.channels,
+                                skew: response.skew,
                                 min: response.min,
                                 max: response.max,
                             }),

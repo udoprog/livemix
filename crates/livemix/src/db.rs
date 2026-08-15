@@ -3401,7 +3401,7 @@ mod tests {
         let state = client.shared();
 
         let target = api::TrackTarget::Bus { id: bus_id };
-        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
         state.name_recording(recording_id, "take.wav".to_string());
@@ -3466,7 +3466,7 @@ mod tests {
         let state = client.shared();
 
         let target = api::TrackTarget::Bus { id: bus_id };
-        let track_id = state.add_track(target, Insertion::PostFader).unwrap();
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
         state.name_recording(recording_id, "take.wav".to_string());
@@ -3502,8 +3502,8 @@ mod tests {
         let state = client.shared();
 
         let target = api::TrackTarget::Bus { id: bus_id };
-        let from = state.add_track(target, Insertion::PostFader).unwrap();
-        let to = state.add_track(target, Insertion::PostFader).unwrap();
+        let from = state.add_track(Some(target), Insertion::PostFader).unwrap();
+        let to = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         let (recording_id, snippet_id) = state.begin_recording(from, 0, 48_000, 2, 0).unwrap();
         state.name_recording(recording_id, "take.wav".to_string());

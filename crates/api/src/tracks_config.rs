@@ -50,6 +50,12 @@ struct Stored {
     /// answer, which is [`TracksConfig::DEFAULT_GRID`].
     #[serde(default, skip_serializing_if = "is_default")]
     grid: Option<f64>,
+    /// How wide a lane's head is. Absent is livemix's own answer, and adding it
+    /// costs no version bump for the reason every optional field here does not:
+    /// a payload from before it reads as one nobody has set, which is exactly
+    /// what it was.
+    #[serde(default, skip_serializing_if = "is_default")]
+    head_width: Option<u32>,
 }
 
 /// What a take being dragged lands on.
@@ -155,6 +161,17 @@ pub struct TracksConfig {
     /// stopped it — is what makes stopping a way of *finding* a moment, and that
     /// is what somebody editing rather than rehearsing wants.
     pub return_on_stop: bool,
+    /// How wide a lane's head is, in pixels, or `None` for the default.
+    ///
+    /// One number for the whole window rather than one per lane: the heads are a
+    /// grid column, and a column of lanes can only be read across if every
+    /// fader, arm and name starts at the same place. That is the same reason the
+    /// takes are drawn against one ruler.
+    ///
+    /// A setting rather than interaction state, because how much room a name
+    /// needs depends on what the channels are called — and on a desk with long
+    /// names it is a decision you make once.
+    pub head_width: Option<u32>,
 }
 
 impl TracksConfig {
@@ -164,6 +181,29 @@ impl TracksConfig {
     /// Where a mixer keeps its recordings is the machine's business, not one
     /// viewer's: every session is looking at the same tape.
     pub const SCOPE: ConfigScope = ConfigScope::Global;
+
+    /// How wide a lane's head is when nothing has said.
+    ///
+    /// Room for the name, the line under it saying what it records, and a row of
+    /// four buttons beside the playback trim — which is what a head holds, and
+    /// what the narrower default used to clip.
+    pub const HEAD_WIDTH: u32 = 256;
+
+    /// The narrowest and widest it may be dragged.
+    ///
+    /// The lower bound is what the button row needs before it starts squeezing
+    /// its blocks below a comfortable target; the upper is where a head stops
+    /// being a label for the timeline and starts being most of the window.
+    pub const MIN_HEAD_WIDTH: u32 = 160;
+    pub const MAX_HEAD_WIDTH: u32 = 480;
+
+    /// How wide a head is, resolved.
+    #[inline]
+    pub fn head_width(&self) -> u32 {
+        self.head_width
+            .unwrap_or(Self::HEAD_WIDTH)
+            .clamp(Self::MIN_HEAD_WIDTH, Self::MAX_HEAD_WIDTH)
+    }
 
     /// The directory name livemix appends to whatever data directory the
     /// platform hands it, when nothing has been set.
@@ -216,6 +256,7 @@ impl TracksConfig {
             return_on_stop: stored.return_on_stop,
             snap: stored.snap,
             grid: stored.grid,
+            head_width: stored.head_width,
         })
     }
 
@@ -227,6 +268,7 @@ impl TracksConfig {
             return_on_stop: self.return_on_stop,
             snap: self.snap,
             grid: self.grid,
+            head_width: self.head_width,
         })
     }
 }
@@ -245,6 +287,7 @@ mod tests {
             return_on_stop: true,
             snap: Snap::Off,
             grid: Some(0.25),
+            head_width: Some(320),
         };
 
         let payload = config.encode().unwrap();
@@ -279,6 +322,7 @@ mod tests {
                 return_on_stop: false,
                 snap: Snap::Grid,
                 grid: None,
+                head_width: None,
             })
         );
     }
