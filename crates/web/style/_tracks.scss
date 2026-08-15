@@ -190,22 +190,33 @@
     display: none;
 }
 
-// One line of the grid a take lands on.
+// A tempo and a time signature: how fast, and how many of what.
 //
-// Drawn because a grid you land on and cannot see is one you have to discover by
-// feel. Faint, and under the takes: it is what they are placed against rather
-// than something over them, and a grid competing with a waveform for attention
-// would be the wrong way round.
-// A tempo and a time signature, read as they are written: how fast, then how
-// many of what.
+// A form rather than a row of options, because that is what it is — the section
+// above says *whether* to use a tempo, and this says what it is. Each field
+// carries its own label, so neither number has to be guessed at from its width.
 .tracks-tempo {
     display: flex;
-    align-items: center;
-    gap: $padding-sm;
+    align-items: flex-end;
+    gap: $padding;
+    padding: $padding-sm $padding;
 
-    > .input-text {
+    .input-text {
         text-align: center;
     }
+}
+
+.tracks-tempo-field {
+    display: flex;
+    flex-direction: column;
+    gap: $text-gap-sm;
+}
+
+// The two halves of the signature, joined: they are one reading.
+.tracks-tempo-meter {
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
 }
 
 // The bar in a signature, which is the one part of it that is not a number.
@@ -213,6 +224,12 @@
     color: $hint-color;
 }
 
+// One line of the grid a take lands on.
+//
+// Drawn because a grid you land on and cannot see is one you have to discover by
+// feel. Faint, and under the takes: it is what they are placed against rather
+// than something over them, and a grid competing with a waveform for attention
+// would be the wrong way round.
 .tracks-grid {
     position: absolute;
     top: 0;

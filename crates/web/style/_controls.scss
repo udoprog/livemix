@@ -167,7 +167,13 @@ block.rewind,
 block.cut,
 block.remove,
 block.remove-snippet,
-block.export {
+block.export,
+// Moving something among its neighbours: a take up or down its lane's stack, a
+// lane up or down the column. The same tint, because the glyph already says what
+// it does and a colour would be saying it twice — and *some* tint, because a
+// purpose with none is a `block` with no ground at all, which among other things
+// leaves a joined pair of them with nothing to look joined.
+block.reorder {
     @include block-variant($text-color, $hover: true);
 }
 
@@ -178,6 +184,16 @@ block.export {
 block.analyze,
 block.meter-tap,
 block.monitor {
+    @include block-variant($primary-color, $hover: true);
+}
+
+// Whether a drag lands on things, and how far apart the grid lines are.
+//
+// The same tint, because they are the same kind of question: about the surface
+// and how it is worked on, never about the signal. A purpose with no variant at
+// all is a `block` with no ground, no hover and no lit state — which is what
+// these were, and which reads as markup rather than as a button.
+block.snap {
     @include block-variant($primary-color, $hover: true);
 }
 

@@ -414,8 +414,6 @@ pub(crate) enum Msg {
     GrabHead(i32),
     DragHead(i32),
     DropHead,
-    /// Step back through the history of take edits, or forward.
-    Undo(bool),
     /// Make a lane with no tap at all.
     AddDetached,
     /// Hold the selected takes, to be pasted later.
@@ -1435,10 +1433,6 @@ impl Component for Tracks {
                 self.track = Some(track_id);
                 true
             }
-            Msg::Undo(redo) => {
-                self.global.undo(redo);
-                false
-            }
             Msg::Copy => {
                 // Where each take sits *relative to the earliest of them*,
                 // worked out now rather than at the paste: what is being copied
@@ -2050,25 +2044,11 @@ impl Component for Tracks {
             // own gesture. What is different here is only that the audio is
             // never copied — which is a fact about the model rather than about
             // the keystroke, and is exactly why a copy is free.
-            // **Undo and redo, which is what stands between a press aimed at
-            // the wrong thing and the only copy of a performance.** The history
-            // is the server's, so this only asks; see `Global::undo`.
-            //
-            // Shift-Z as well as Y, because both are redo depending on which
-            // application taught you: Y is the Windows convention and shift-Z
-            // is everywhere else, and neither means anything else here.
-            "z" | "Z" if (e.ctrl_key() || e.meta_key()) && !e.shift_key() => {
-                e.prevent_default();
-                Some(Msg::Undo(false))
-            }
-            "y" | "Y" if e.ctrl_key() || e.meta_key() => {
-                e.prevent_default();
-                Some(Msg::Undo(true))
-            }
-            "z" | "Z" if (e.ctrl_key() || e.meta_key()) && e.shift_key() => {
-                e.prevent_default();
-                Some(Msg::Undo(true))
-            }
+            // Undo and redo are **not** here. What they undo is a take, but the
+            // mistake they exist for is a press aimed at the wrong thing — which
+            // very often means the wrong window is in front. They answer from
+            // anywhere, on the always-mounted transport; see
+            // `components::transport`.
             "c" | "C" if e.ctrl_key() || e.meta_key() => {
                 e.prevent_default();
                 Some(Msg::Copy)
@@ -2472,41 +2452,58 @@ impl Tracks {
                 .icon("trash")
                 .onclick(link.callback(|_: MouseEvent| Msg::RemoveSnippet));
 
-            // Saving the takes themselves, which only means anything while some
-            // are picked out. Beside the two other things that act on a
-            // selection rather than beside the lane export, because what it acts
-            // on is what they act on.
-            let takes = Block::new(
-                "export",
-                "export-takes",
-                self.l10n.text("tracks-export-takes"),
-            )
-            .icon("arrow-down-on-square")
-            .onclick(link.callback(|_: MouseEvent| Msg::Export(true)));
-
-            // Which of two overlapping takes is heard. Beside the other things
-            // that act on a selection, and acting on all of it: raising three
-            // takes at once is raising each of them, which is what a selection
-            // means everywhere else here.
+            // Which of two overlapping takes is heard. Acting on all of the
+            // selection: raising three takes at once is raising each of them,
+            // which is what a selection means everywhere else here.
+            //
+            // **Dimmed when there is nowhere to go**, which for a lane holding
+            // one take is always — and a lane holding one take is most lanes. A
+            // button that is drawn as pressable and does nothing is one you
+            // press twice to find out it did nothing the first time.
             let raise = Block::new("reorder", "raise-take", self.l10n.text("tracks-raise"))
                 .icon("chevron-double-up")
+                .unavailable(!self.can_restack(1))
                 .onclick(link.callback(|_: MouseEvent| Msg::Restack(1)));
 
             let lower = Block::new("reorder", "lower-take", self.l10n.text("tracks-lower"))
                 .icon("chevron-double-down")
+                .unavailable(!self.can_restack(-1))
                 .onclick(link.callback(|_: MouseEvent| Msg::Restack(-1)));
 
             html! {
                 <>
-                    {row([cut, remove, takes])}
+                    {row([cut, remove])}
                     {row([raise, lower])}
                 </>
             }
         });
 
-        let export = Block::new("export", "export", self.l10n.text("tracks-export"))
-            .icon("arrow-down-tray")
-            .onclick(link.callback(|_: MouseEvent| Msg::Export(false)));
+        // **Both ways of saving, side by side.** One writes the lanes as they
+        // would be heard and the other writes the takes that were picked out —
+        // the same act at two scopes, and a hand looking for either is looking
+        // in the same place. Apart, the one that acts on a selection sat among
+        // the cut and the bin and read as an edit.
+        //
+        // The takes button only appears while something is picked, which is the
+        // rule every control here follows: one that cannot act is removed rather
+        // than drawn inert.
+        let takes = (!self.selected.is_empty()).then(|| {
+            Block::new(
+                "export",
+                "export-takes",
+                self.l10n.text("tracks-export-takes"),
+            )
+            .icon("arrow-down-on-square")
+            .onclick(link.callback(|_: MouseEvent| Msg::Export(true)))
+        });
+
+        let export = row([
+            Block::new("export", "export", self.l10n.text("tracks-export"))
+                .icon("arrow-down-tray")
+                .onclick(link.callback(|_: MouseEvent| Msg::Export(false))),
+        ]
+        .into_iter()
+        .chain(takes));
 
         // What a drag lands on, and how far apart the lines are — one button
         // opening one menu, rather than two runs of stops laid out across the
@@ -2558,7 +2555,7 @@ impl Tracks {
             <section class="tracks-transport">
                 <TransportBar ready={ctx.props().ready} />
                 {edits}
-                {row([export])}
+                {export}
                 {row([snap, grid])}
                 {self.snap_menu(ctx)}
                 <section class="tracks-zoom">{zoom}</section>
@@ -2641,6 +2638,37 @@ impl Tracks {
         } else {
             height.clamp(MIN_LANE_HEIGHT, MAX_LANE_HEIGHT)
         }
+    }
+
+    /// Whether anything selected has somewhere to go in the stack.
+    ///
+    /// **A lane holding one take is a lane where this does nothing**, and that
+    /// is most lanes — so the answer is worth asking rather than leaving the
+    /// buttons live and letting a press find out. True if *any* of the selection
+    /// can move, because the press acts on all of it and one take that can go is
+    /// a press that does something.
+    fn can_restack(&self, delta: i32) -> bool {
+        let tracks = self.global.tracks().borrow();
+
+        tracks.values().any(|track| {
+            // Where each take stands in this lane's run, in the order the audio
+            // side walks them. A take can go up while something is above it and
+            // down while something is below.
+            let mut order = track.snippets.values().collect::<Vec<_>>();
+            order.sort_by_key(|s| (s.ord, s.at, s.id));
+
+            order.iter().enumerate().any(|(index, snippet)| {
+                if !self.selected.contains(&snippet.id) {
+                    return false;
+                }
+
+                if delta > 0 {
+                    index + 1 < order.len()
+                } else {
+                    index > 0
+                }
+            })
+        })
     }
 
     /// Where a take begins and what stretch of its recording it plays.
@@ -4012,45 +4040,60 @@ impl Tracks {
 
         let current = config.grid();
 
-        let stops = std::iter::once(html! {
-            // **No grid at all**, which is an ordinary way to work: you land
-            // on the playhead and on other takes instead. A choice rather
-            // than an absence, which is why it sits among the spacings and
-            // not somewhere else.
-            <button
-                type="button"
-                class={classes!("menu-option", (!config.has_grid()).then_some("active"))}
-                data-test="grid-off"
-                onclick={link.callback(|_: MouseEvent| Msg::SetGrid(0.0))}
-            >
-                {self.l10n.text("tracks-grid-off")}
-            </button>
-        })
-        .chain(api::TracksConfig::GRIDS.into_iter().map(|grid| {
-            let onclick = link.callback(move |_: MouseEvent| Msg::SetGrid(grid));
+        // **Three sections, because there are three answers.** No grid, a grid
+        // of clock time, and a grid of beats — and they are not variations of
+        // one setting, they are different things to place against. Run together
+        // as one list, a row of spacings and a row of number fields read as one
+        // form with no idea which half is in force.
+        //
+        // The same shape the strip picker uses for inputs, outputs and buses:
+        // a heading, then what is under it; see `Tracks::picker`.
+        let none = html! {
+            <>
+                <span class="form-hint">{self.l10n.text("tracks-grid-none-hint")}</span>
+                <div class="menu-list">
+                    // A choice rather than an absence: a timeline with no lines
+                    // is an ordinary way to work, since you land on the playhead
+                    // and on other takes instead.
+                    <button
+                        type="button"
+                        class={classes!("menu-option", (!config.has_grid()).then_some("active"))}
+                        data-test="grid-off"
+                        onclick={link.callback(|_: MouseEvent| Msg::SetGrid(0.0))}
+                    >
+                        {self.l10n.text("tracks-grid-off")}
+                    </button>
+                </div>
+            </>
+        };
 
-            // Whole seconds as seconds and anything under one as a fraction
-            // of a second, which is how the numbers are actually said.
-            let label = if grid >= 1.0 {
-                format!("{grid:.0}s")
-            } else {
-                format!("{:.0}ms", grid * 1000.0)
-            };
+        let stops = api::TracksConfig::GRIDS
+            .into_iter()
+            .map(|grid| {
+                let onclick = link.callback(move |_: MouseEvent| Msg::SetGrid(grid));
 
-            let on = config.has_grid() && config.bar().is_none() && grid == current;
+                // Whole seconds as seconds and anything under one as a fraction
+                // of a second, which is how the numbers are actually said.
+                let label = if grid >= 1.0 {
+                    format!("{grid:.0}s")
+                } else {
+                    format!("{:.0}ms", grid * 1000.0)
+                };
 
-            html! {
-                <button
-                    key={label.clone()}
-                    type="button"
-                    class={classes!("menu-option", on.then_some("active"))}
-                    {onclick}
-                >
-                    {label}
-                </button>
-            }
-        }))
-        .collect::<Html>();
+                let on = config.has_grid() && config.bar().is_none() && grid == current;
+
+                html! {
+                    <button
+                        key={label.clone()}
+                        type="button"
+                        class={classes!("menu-option", on.then_some("active"))}
+                        {onclick}
+                    >
+                        {label}
+                    </button>
+                }
+            })
+            .collect::<Html>();
 
         // **A grid of beats, which is a different question about the same
         // lines.** Even seconds say where things are; beats say where they
@@ -4082,23 +4125,32 @@ impl Tracks {
                 anchor={self.snap_anchor.clone()}
                 on_close={link.callback(|()| Msg::SnapMenu(false))}
             >
+                {none}
+
+                <span class="form-hint">{self.l10n.text("tracks-grid-seconds")}</span>
                 <div class="menu-list">{stops}</div>
 
-                <div class="lane-field">
-                    <span class="lane-item-label">{self.l10n.text("tracks-tempo")}</span>
+                <span class="form-hint">{self.l10n.text("tracks-grid-beats")}</span>
+                <div class="menu-list">
+                    // Turning it on is a press like every other answer here, so
+                    // it reads as one of them rather than as a switch beside
+                    // them. What it *is* — how fast, and how many of what — is
+                    // the row beneath, which is a form and is drawn as one.
+                    <button
+                        type="button"
+                        class={classes!("menu-option", musical.then_some("active"))}
+                        data-test="grid-tempo"
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::SetTempo((!musical).then_some(tempo))
+                        })}
+                    >
+                        {self.l10n.text("tracks-tempo-use")}
+                    </button>
+                </div>
 
-                    <div class="tracks-tempo">
-                        <button
-                            type="button"
-                            class={classes!("menu-option", musical.then_some("active"))}
-                            data-test="grid-tempo"
-                            onclick={link.callback(move |_: MouseEvent| {
-                                Msg::SetTempo(musical.then_some(tempo).xor(Some(tempo)))
-                            })}
-                        >
-                            {self.l10n.text("tracks-tempo-use")}
-                        </button>
-
+                <div class="tracks-tempo">
+                    <label class="tracks-tempo-field">
+                        <span class="form-hint">{self.l10n.text("tracks-tempo-bpm")}</span>
                         <input
                             type="number"
                             class="input-text input-short"
@@ -4108,28 +4160,34 @@ impl Tracks {
                             value={format!("{:.0}", tempo.bpm)}
                             oninput={set(|t, v| t.bpm = v)}
                         />
+                    </label>
 
-                        // The signature, read as it is written: how many of what.
-                        <input
-                            type="number"
-                            class="input-text input-narrow"
-                            data-test="grid-beats"
-                            min="1"
-                            max={api::Tempo::MAX_BEATS.to_string()}
-                            value={tempo.beats.to_string()}
-                            oninput={set(|t, v| t.beats = v.max(1.0) as u32)}
-                        />
-                        <span class="tracks-tempo-over">{"/"}</span>
-                        <input
-                            type="number"
-                            class="input-text input-narrow"
-                            data-test="grid-unit"
-                            min="1"
-                            max="32"
-                            value={tempo.unit.to_string()}
-                            oninput={set(|t, v| t.unit = v.max(1.0) as u32)}
-                        />
-                    </div>
+                    // The signature, read as it is written: how many of what.
+                    <label class="tracks-tempo-field">
+                        <span class="form-hint">{self.l10n.text("tracks-tempo-meter")}</span>
+
+                        <span class="tracks-tempo-meter">
+                            <input
+                                type="number"
+                                class="input-text input-narrow"
+                                data-test="grid-beats"
+                                min="1"
+                                max={api::Tempo::MAX_BEATS.to_string()}
+                                value={tempo.beats.to_string()}
+                                oninput={set(|t, v| t.beats = v.max(1.0) as u32)}
+                            />
+                            <span class="tracks-tempo-over">{"/"}</span>
+                            <input
+                                type="number"
+                                class="input-text input-narrow"
+                                data-test="grid-unit"
+                                min="1"
+                                max="32"
+                                value={tempo.unit.to_string()}
+                                oninput={set(|t, v| t.unit = v.max(1.0) as u32)}
+                            />
+                        </span>
+                    </label>
                 </div>
             </ContextMenu>
         }

@@ -319,10 +319,37 @@ impl Component for TransportBar {
                     return false;
                 }
 
-                // A modifier means the press is aimed at the browser or the
-                // desktop rather than at the mixer — Ctrl-R is a reload, and
+                // **Undo and redo, from anywhere.**
+                //
+                // Here rather than on the tracks window, which is where they
+                // began: what they undo is a take, but the mistake they exist
+                // for is a press aimed at the wrong thing — and a press aimed at
+                // the wrong thing very often lands on a *different window*. A
+                // shortcut you have to first go and click the right panel to use
+                // is one that is not there when it is needed.
+                //
+                // This bar is the copy that is always mounted, which is why it
+                // already answers the space bar; see `Props::shortcuts`.
+                //
+                // Shift-Z as well as Y, because both are redo depending on which
+                // application taught you: Y is the Windows convention and
+                // shift-Z is everywhere else.
+                if event.ctrl_key() || event.meta_key() {
+                    let redo = match event.code().as_str() {
+                        "KeyZ" => event.shift_key(),
+                        "KeyY" => true,
+                        _ => return false,
+                    };
+
+                    event.prevent_default();
+                    self.global.undo(redo);
+                    return false;
+                }
+
+                // Any other modifier means the press is aimed at the browser or
+                // the desktop rather than at the mixer — Ctrl-R is a reload, and
                 // reloading is a thing people do here.
-                if event.ctrl_key() || event.meta_key() || event.alt_key() {
+                if event.alt_key() {
                     return false;
                 }
 
