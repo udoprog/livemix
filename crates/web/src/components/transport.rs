@@ -371,6 +371,21 @@ impl Component for TransportBar {
                     // does not start the transport, exactly as the button does
                     // not.
                     "KeyR" => TransportCommand::Record,
+                    // **The two ends of the tape.** Home is the start, which is
+                    // a number; End is wherever the last take stops, which is a
+                    // question about the model — and it is the *material* rather
+                    // than the view, so it means the same thing whatever the
+                    // timeline happens to be zoomed to.
+                    //
+                    // Here rather than on the tracks window, for the reason undo
+                    // is: they are about where the tape is, and where the tape is
+                    // is what the always-mounted bar in the status bar shows. A
+                    // shortcut you have to click the right panel to use is one
+                    // that is not there when it is wanted.
+                    "Home" => TransportCommand::Seek { position: 0 },
+                    "End" => TransportCommand::Seek {
+                        position: self.last_take(),
+                    },
                     _ => return false,
                 };
 
@@ -488,6 +503,27 @@ impl Component for TransportBar {
 }
 
 impl TransportBar {
+    /// Where the last take on any lane ends, in frames.
+    ///
+    /// **The end of the material, not the end of the view.** What End means is
+    /// "the far end of what has been recorded", so it is asked of the takes and
+    /// not of the timeline — a lane zoomed to five seconds and one zoomed to an
+    /// hour answer the same.
+    ///
+    /// Zero when there is nothing on any lane, which is the same place Home is:
+    /// an empty session has one end, and jumping to it from itself is a press
+    /// that does nothing rather than one that goes somewhere invented.
+    fn last_take(&self) -> u64 {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .flat_map(|track| track.snippets.values())
+            .map(|snippet| snippet.at.saturating_add(snippet.len))
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Where the playhead is: a reading, and a field once it is pressed.
     ///
     /// **Both, in one place, because they are one control.** A time you can read

@@ -320,3 +320,65 @@ async fn a_take_names_the_file_it_plays_and_who_else_plays_it() -> Result<()> {
 
     Ok(())
 }
+
+/// The playhead's reading, wherever a transport bar is drawn.
+const CLOCK: &str = "[data-test='transport-clock']";
+
+/// Home and End, as global keys.
+const HOME: &str = "\u{e011}";
+const END: &str = "\u{e010}";
+
+/// Wait until **every** transport reading says `expected`.
+///
+/// There is more than one on screen — the status bar's and the tracks window's
+/// head are the same component in two places — and they are drawn from one
+/// model, so a test that accepted either would be one that could not see them
+/// disagree. Which is exactly the failure this is here for.
+async fn clock_reads(driver: &e2e::TestDriver, expected: &str) -> Result<()> {
+    driver
+        .wait_until(format!("every clock to read {expected}"), async || {
+            let texts = driver.find_all_texts(CLOCK).await?;
+            Ok(!texts.is_empty() && texts.iter().all(|t| t == expected))
+        })
+        .await
+}
+
+/// **Home and End move the playhead to the two ends of the tape**, from
+/// anywhere: they are about where the tape is, and the bar that says where the
+/// tape is is always mounted.
+///
+/// End is the far end of the *material* rather than of the view, so it means the
+/// same thing whatever the timeline is zoomed to — which is why it is asked of
+/// the takes and not of the ruler.
+///
+/// The reading is asserted rather than the model, because the two disagreeing is
+/// the bug that came with this: the seek generation moved on the server before
+/// the position did, so a browser watching the generation settled on a frame
+/// that still said where the playhead had been. It jumped, snapped back, and
+/// jumped again.
+#[tokio::test]
+#[tracing::instrument]
+async fn home_and_end_move_the_playhead_to_the_ends_of_the_tape() -> Result<()> {
+    e2e::run(async |driver, session| {
+        import_take(driver, session).await?;
+
+        // A second of audio at 44.1 kHz, and the graph is not running, so the
+        // reading is against the fallback of 48 kHz: 44100 frames is 0.91875
+        // seconds, which is 919 milliseconds rounded.
+        let body = driver.find_one_by("body").await?;
+        body.send_keys(END).await?;
+
+        clock_reads(driver, "0:00:00.919").await?;
+
+        // And back to the start, which is where Home always is.
+        let body = driver.find_one_by("body").await?;
+        body.send_keys(HOME).await?;
+
+        clock_reads(driver, "0:00:00.000").await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
