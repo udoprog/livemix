@@ -271,16 +271,12 @@ clock-wanted-hint-no-rate = Applied once the graph reports the rate it is runnin
 clock-auto = Auto
 clock-auto-hint = Take whatever quantum the graph negotiates. Applying this releases the graph, and enforcing it keeps the graph released.
 clock-enforce = Enforce while running
-clock-enforce-off = Off
-clock-enforce-on = On
 clock-enforce-hint = Apply the buffer size on startup, and again whenever anything else moves the graph off it, including releasing the graph again if the size is Auto. With this off, the size is only applied when you ask for it: with Apply once below, or by picking a size from the toolbar.
 clock-apply = Apply once
 clock-apply-hint = Set the graph to this buffer size now, and leave whatever changes it afterwards alone. With Auto this releases the graph, so it negotiates its own size again.
 clock-global-hint = The quantum belongs to the whole PipeWire graph: every application sharing it runs the same number of frames per cycle. Forcing one is not undone when livemix exits: pick Auto and apply to hand the graph back.
 clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it.
 clock-realtime = Realtime audio thread
-clock-realtime-off = Off
-clock-realtime-on = On
 clock-realtime-hint = Ask the system to let livemix's audio thread interrupt other work so that a cycle meets its deadline even while the machine is busy. Turn it off to give up that guarantee in exchange for staying out of everything else's way, which is worth doing where the audio matters less than what the machine is otherwise doing. Whether it can be granted at all depends on how the system is set up.
 clock-realtime-state = Scheduling
 clock-realtime-normal = Ordinary priority
@@ -293,8 +289,6 @@ clock-realtime-denied-hint = Nothing on this system would grant realtime schedul
 
 startup-title = Startup
 startup-enabled = Start when you log in
-startup-off = Off
-startup-on = On
 startup-enabled-hint = Installs livemix into your desktop's startup applications, launching it with the same address and database this server is using. Turning it off removes the entry again.
 startup-hint = This setting belongs to your desktop rather than to livemix, so your session's own startup settings can change it too; whichever of the two you use, this shows what is actually installed.
 startup-unsupported = livemix cannot install itself to start with the session on this system, so this can only be set up by hand.
@@ -349,20 +343,16 @@ solo-mode-auto = Automatic
 solo-mode-cue = Monitors
 solo-mode-in-place = In place
 solo-mode-in-force = Automatic is currently working { $mode }.
-solo-exclusive = Pressing solo
+solo-exclusive = Exclusive solo
 solo-exclusive-hint = Whether a new solo joins the ones already up or cancels them. Adding lets two channels be held against each other; one at a time is quicker for walking a desk looking for something.
-solo-exclusive-add = Adds to the rest
-solo-exclusive-one = Cancels the rest
 solo-dim = Everything else
 solo-dim-hint = How far the material you did not solo drops. One setting for both ways of listening, because it is one question: on a monitor it is how far that monitor's own mix falls under the cue, in place it is how far every strip that is neither soloed nor solo safe falls. All the way down is what both did before this could be set.
 solo-level = Cue level
 solo-level-hint = How loud the cue is handed to a monitor. A cue summed from several soloed strips sits well above one summed from a single quiet channel, and this is the trim for that. Nothing to do with the setting above, which is about everything you did not solo.
 solo-tap = Heard from
 solo-tap-hint = Which point on a soloed strip the monitor hears. Pre-fader is the classic PFL: the strip as it arrived, wherever its fader happens to be sitting, which is what makes solo a way of finding a signal. Post-fader is AFL: the strip as it is being mixed.
-solo-mute = A muted strip
+solo-mute = Solo ignores mute
 solo-mute-hint = Whether soloing a strip you have muted still lets you hear it. Muting a channel and then soloing it to find out what is on it is the ordinary way to identify one, so the cue ignores the mute by default. Following it instead is the reading that a muted channel should be inaudible everywhere. Only a post-fader tap is affected either way: mute rides in the fader a pre-fader cue sits ahead of.
-solo-mute-ignore = Is still heard
-solo-mute-follow = Stays silent
 solo-monitors = Monitors
 solo-monitors-hint = The output ports the cue is heard on. Set on the port itself, from its own strip: press the cog and turn on Monitor.
 solo-no-monitors = No output port is a monitor. Press the cog on an output strip and turn on Monitor, or leave solo working in place.
@@ -581,10 +571,8 @@ tracks-zoom-focus-hint = What stays where it is when the timeline is zoomed. Eve
 tracks-zoom-focus-playhead = The playhead
 tracks-zoom-focus-pointer = The pointer
 tracks-return-toggle = On stop, go back to where the pass began
-tracks-return = On stop
+tracks-return = Return on stop
 tracks-return-hint = Where the playhead goes when you stop. Back to where the pass began is what you want when rehearsing the same passage; leaving it where it stopped is what you want when you are stopping in order to find a moment.
-tracks-return-off = Leave it where it stopped
-tracks-return-on = Back to where it started
 status-inspector = Show what the graph publishes: every node, its ports, and their properties
 sidechains-keys = What feeds a plugin
 sidechains-taps = Where a plugin's outputs go
@@ -691,6 +679,13 @@ toggle-disconnected = Click to connect
 toolbar-error = Error
 dismiss = Dismiss
 settings-reset-hint = Double-click to restore the default
+
+# The two states of every on/off setting, wherever one is drawn. One pair rather
+# than a pair per page: what "on" means is the row's own label and its hint, and
+# a setting that spelled its two states out in sentences was a page read as
+# prose.
+settings-on = On
+settings-off = Off
 
 ## Errors (error.rs Message)
 

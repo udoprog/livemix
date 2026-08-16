@@ -30,6 +30,7 @@ use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::Switch;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::MeterConfig;
@@ -945,20 +946,16 @@ impl Settings {
                 <>
                     <div class="form-rule" />
 
-                    {self.setting("clock-realtime", "clock-realtime-hint", html! {
-                        <div class="segmented-column">
-                            {self.choice(
-                                self.l10n.text("clock-realtime-off"),
-                                !asking,
-                                link.callback(|()| Msg::SetRealtime(Some(false))),
-                            )}
-                            {self.choice(
-                                self.l10n.text("clock-realtime-on"),
-                                asking,
-                                link.callback(|()| Msg::SetRealtime(Some(true))),
-                            )}
-                        </div>
-                    }, Some(link.callback(|()| Msg::SetRealtime(GraphConfig::default().realtime))))}
+                    {self.setting(
+                        "clock-realtime",
+                        "clock-realtime-hint",
+                        self.switch(
+                            "clock-realtime",
+                            asking,
+                            link.callback(|on| Msg::SetRealtime(Some(on))),
+                        ),
+                        Some(link.callback(|()| Msg::SetRealtime(GraphConfig::default().realtime))),
+                    )}
 
                     // What was actually granted, which is not what was asked for
                     // on a machine with no realtime to give. Below the switch
@@ -1017,20 +1014,12 @@ impl Settings {
                     {sizes}
                 </div>
 
-                {self.setting("clock-enforce", "clock-enforce-hint", html! {
-                    <div class="segmented-column">
-                        {self.choice(
-                            self.l10n.text("clock-enforce-off"),
-                            !config.enforce,
-                            link.callback(|()| Msg::SetEnforce(false)),
-                        )}
-                        {self.choice(
-                            self.l10n.text("clock-enforce-on"),
-                            config.enforce,
-                            link.callback(|()| Msg::SetEnforce(true)),
-                        )}
-                    </div>
-                }, Some(link.callback(|()| Msg::SetEnforce(GraphConfig::default().enforce))))}
+                {self.setting(
+                    "clock-enforce",
+                    "clock-enforce-hint",
+                    self.switch("clock-enforce", config.enforce, link.callback(Msg::SetEnforce)),
+                    Some(link.callback(|()| Msg::SetEnforce(GraphConfig::default().enforce))),
+                )}
 
                 <div class="form-field">
                     // One action, whose meaning is always "make the graph match
@@ -1075,20 +1064,15 @@ impl Settings {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("startup-hint")}</span>
 
-                {self.field("startup-enabled", "startup-enabled-hint", html! {
-                    <div class="segmented-column">
-                        {self.choice(
-                            self.l10n.text("startup-off"),
-                            !autostart.enabled,
-                            link.callback(|()| Msg::SetAutostart(false)),
-                        )}
-                        {self.choice(
-                            self.l10n.text("startup-on"),
-                            autostart.enabled,
-                            link.callback(|()| Msg::SetAutostart(true)),
-                        )}
-                    </div>
-                })}
+                {self.field(
+                    "startup-enabled",
+                    "startup-enabled-hint",
+                    self.switch(
+                        "startup-enabled",
+                        autostart.enabled,
+                        link.callback(Msg::SetAutostart),
+                    ),
+                )}
             </div>
         }
     }
@@ -1504,35 +1488,27 @@ impl Settings {
                     <div class="segmented-column">{ for taps }</div>
                 }, Some(link.callback(move |()| Msg::SetSolo(fresh.insertion))))}
 
-                {self.setting("solo-mute", "solo-mute-hint", html! {
-                    <div class="segmented-column">
-                        {self.choice(
-                            self.l10n.text("solo-mute-ignore"),
-                            solo.ignores_mute,
-                            link.callback(|()| Msg::SetSoloIgnoresMute(true)),
-                        )}
-                        {self.choice(
-                            self.l10n.text("solo-mute-follow"),
-                            !solo.ignores_mute,
-                            link.callback(|()| Msg::SetSoloIgnoresMute(false)),
-                        )}
-                    </div>
-                }, Some(link.callback(move |()| Msg::SetSoloIgnoresMute(fresh.ignores_mute))))}
+                {self.setting(
+                    "solo-mute",
+                    "solo-mute-hint",
+                    self.switch(
+                        "solo-mute",
+                        solo.ignores_mute,
+                        link.callback(Msg::SetSoloIgnoresMute),
+                    ),
+                    Some(link.callback(move |()| Msg::SetSoloIgnoresMute(fresh.ignores_mute))),
+                )}
 
-                {self.setting("solo-exclusive", "solo-exclusive-hint", html! {
-                    <div class="segmented-column">
-                        {self.choice(
-                            self.l10n.text("solo-exclusive-add"),
-                            !solo.exclusive,
-                            link.callback(|()| Msg::SetSoloExclusive(false)),
-                        )}
-                        {self.choice(
-                            self.l10n.text("solo-exclusive-one"),
-                            solo.exclusive,
-                            link.callback(|()| Msg::SetSoloExclusive(true)),
-                        )}
-                    </div>
-                }, Some(link.callback(move |()| Msg::SetSoloExclusive(fresh.exclusive))))}
+                {self.setting(
+                    "solo-exclusive",
+                    "solo-exclusive-hint",
+                    self.switch(
+                        "solo-exclusive",
+                        solo.exclusive,
+                        link.callback(Msg::SetSoloExclusive),
+                    ),
+                    Some(link.callback(move |()| Msg::SetSoloExclusive(fresh.exclusive))),
+                )}
 
                 {self.setting("solo-dim", "solo-dim-hint", db_range(
                     "solo-dim",
@@ -1645,22 +1621,18 @@ impl Settings {
 
                 // Rehearsing a passage against editing one; see
                 // `api::TracksConfig::return_on_stop`.
-                {self.setting("tracks-return", "tracks-return-hint", html! {
-                    <div class="segmented-column" data-test="tracks-return">
-                        {self.choice(
-                            self.l10n.text("tracks-return-off"),
-                            !ctx.props().tracks.return_on_stop,
-                            link.callback(|()| Msg::SetReturnOnStop(false)),
-                        )}
-                        {self.choice(
-                            self.l10n.text("tracks-return-on"),
-                            ctx.props().tracks.return_on_stop,
-                            link.callback(|()| Msg::SetReturnOnStop(true)),
-                        )}
-                    </div>
-                }, Some(link.callback(|()| {
-                    Msg::SetReturnOnStop(api::TracksConfig::default().return_on_stop)
-                })))}
+                {self.setting(
+                    "tracks-return",
+                    "tracks-return-hint",
+                    self.switch(
+                        "tracks-return",
+                        ctx.props().tracks.return_on_stop,
+                        link.callback(Msg::SetReturnOnStop),
+                    ),
+                    Some(link.callback(|()| {
+                        Msg::SetReturnOnStop(api::TracksConfig::default().return_on_stop)
+                    })),
+                )}
             </div>
         }
     }
@@ -2146,6 +2118,16 @@ impl Settings {
                 {label}
             </button>
         }
+    }
+
+    /// A setting that is on or off, as the one button it is; see
+    /// [`Switch`], which is the control and the reasoning it carries.
+    ///
+    /// A row's worth of it, so the page reads as a list of settings rather than
+    /// a list of markup: the row is named for what being on *does*, and what the
+    /// two states mean is in the hint the label already carries.
+    fn switch(&self, test: &'static str, on: bool, onchange: Callback<bool>) -> Html {
+        html! { <Switch {on} {onchange} test={test} /> }
     }
 
     /// A choice and the field belonging to it, on one row: Custom with the

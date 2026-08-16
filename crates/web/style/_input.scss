@@ -328,6 +328,33 @@ input {
     }
 }
 
+// A setting that is on or off, as the one control it is. See `Settings::switch`
+// for why a pair of buttons is the wrong shape for a thing against its own
+// absence.
+//
+// Sized by what it says rather than by the column it stands in: a form's control
+// column is as wide as the widest field on the page, and a switch stretched to
+// that is the word "On" centred in a button the width of an address field.
+.form-switch {
+    display: inline-flex;
+    align-items: center;
+    justify-content: start;
+    // What separates a glyph from the word beside it is a space in a line of
+    // text, so it is measured in one; the same declaration `.btn` carries.
+    gap: $text-gap;
+    // Neither stretched by the grid cell it is placed in nor by a run it is not
+    // part of.
+    justify-self: start;
+    flex: 0 0 auto;
+    padding-inline: $padding;
+    text-align: start;
+
+    > .icon {
+        flex: 0 0 auto;
+        height: 1em;
+    }
+}
+
 // A run of toggles read *across* as well as down: every row is a name and the
 // value belonging to it, with a rule between the two. An interface and the
 // address it offers, a choice and the field that fills it in.
