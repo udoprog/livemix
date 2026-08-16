@@ -87,6 +87,39 @@
     box-shadow: inset 0 0 0 $width $color;
 }
 
+// **A number the controls beside it move**: the playhead's clock, the zoom's
+// span. Not a control — there is nowhere to press — but part of the run all the
+// same, so it stands on the ground a control does at the same height with the
+// same corners. A reading on the window's own colour between two runs of buttons
+// reads as a caption that happens to have been put there.
+//
+// A mixin because two of these had already drifted: the clock and the span were
+// the same nine declarations written twice, and one of them had picked up a
+// weight from the bar it was standing in while the other had not — which is the
+// same reading looking like two different things depending on where it was.
+//
+// Tabular figures so the digits do not shift under each other as it runs, which
+// is the one thing that makes a moving number unreadable. The weight is
+// `.form-value`'s, which is what every other reading in the application is set
+// in; how *wide* it is is the caller's, since that depends on what it says.
+@mixin reading {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+
+    padding: 0 $padding;
+    border-radius: $border-radius;
+    background-color: $input-background-color;
+
+    @include control-height;
+
+    color: $light-text-color;
+    font-family: monospace;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    text-align: right;
+}
+
 // The same line, dashed: somewhere a thing can be *put* rather than something
 // that is there. A shadow cannot be dashed, so this is an outline pulled back
 // inside its own edge (the one other stroke that follows a radius), and the

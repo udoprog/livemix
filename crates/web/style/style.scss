@@ -314,7 +314,6 @@ status {
     flex-direction: row;
     gap: $text-gap;
     padding: $padding;
-    font-weight: bold;
     background-color: $input-background-color;
 
     // Every glyph in the bar stands at the height of the line it is on, and that

@@ -19,31 +19,16 @@
 // is the one thing that makes a moving clock unreadable, and a fixed width so
 // the controls beside it do not slide as the minutes tick over.
 //
-// **It carries a background, and that is what says it belongs here.** A reading
-// standing on the window's own colour between two runs of buttons reads as a
-// caption that happens to have been put there; carrying the same ground a
-// control does, at the same height and with the same corners, it reads as part
-// of the group — which it is, since it is what the buttons either side of it are
-// moving. `$input-background-color` rather than a tint: it is a reading, so it
-// must not look pressable, and that is the ground every other inert field here
-// stands on (`.btn-input`, `.input-text`).
+// **The same reading wherever it stands**, which is the whole of `reading`: it
+// heads the tracks window and it sits in the status bar, and a bar that made
+// everything in it bold was enough to make one clock look like a different
+// control from the other. What it says about itself now is only how wide it is.
 .transport-clock {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
+    @include reading;
 
-    padding: 0 $padding;
-    border-radius: $border-radius;
-    background-color: $input-background-color;
-
-    @include control-height;
-
-    font-variant-numeric: tabular-nums;
-    font-family: monospace;
     // `h:mm:ss.mmm` — the whole reading, so the controls beside it do not slide
     // as the hours tick over.
     min-width: 11ch;
-    text-align: right;
 }
 
 // The same box when it is being typed into, so pressing it does not move

@@ -879,3 +879,70 @@ async fn a_window_opened_over_a_maximized_one_joins_it() -> Result<()> {
 
     Ok(())
 }
+
+/// **The playhead reads the same wherever it is drawn.**
+///
+/// It is one component in two places — the head of the tracks window and the
+/// status bar — which is exactly the claim that was false on sight: the bar made
+/// everything in it bold, so the same reading came out as two different controls
+/// depending on which one you were looking at.
+///
+/// Asserted on the computed style rather than on the markup, because that is
+/// where the difference was: nothing about the component differed at all.
+#[tokio::test]
+#[tracing::instrument]
+async fn the_playhead_reads_the_same_in_both_places() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // The tracks window, so there are two of them on screen.
+        driver
+            .find_one_by("[data-test='status-tracks']")
+            .await?
+            .click()
+            .await?;
+
+        driver
+            .wait_count("[data-test='transport-clock']", 2)
+            .await?;
+
+        let clocks = driver
+            .find_all(By::Css("[data-test='transport-clock']"))
+            .await?;
+
+        let mut seen = Vec::new();
+
+        for clock in &clocks {
+            let mut style = Vec::new();
+
+            for property in ["font-weight", "font-family", "font-size", "color"] {
+                style.push(clock.css(property).await?);
+            }
+
+            seen.push(style);
+        }
+
+        ensure!(
+            seen.windows(2).all(|pair| pair[0] == pair[1]),
+            "the playhead is set differently depending on where it is drawn: {seen:?}"
+        );
+
+        // And it is set apart from the text around it, which is what a reading
+        // has to be: the bar no longer shouts, so this has to say so itself.
+        let weight = seen
+            .first()
+            .and_then(|style| style.first())
+            .cloned()
+            .unwrap_or_default();
+
+        ensure!(
+            weight.parse::<u32>().is_ok_and(|weight| weight > 400),
+            "the playhead is set in the body weight, so it reads as prose: {weight:?}"
+        );
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}

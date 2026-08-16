@@ -53,18 +53,8 @@
 // nowhere to press. It stands on the same ground the transport's clock does,
 // because it is the same kind of thing — a number the controls beside it move.
 .tracks-span {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
+    @include reading;
 
-    padding: 0 $padding;
-    border-radius: $border-radius;
-    background-color: $input-background-color;
-
-    @include control-height;
-
-    font-variant-numeric: tabular-nums;
-    font-family: monospace;
     min-width: 5ch;
 }
 
