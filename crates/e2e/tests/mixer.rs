@@ -755,3 +755,80 @@ async fn a_maximized_window_covers_the_workspace() -> Result<()> {
 
     Ok(())
 }
+
+/// The tabs of a box, and the ghost of where a dragged one would land.
+const TABS: &str = ".window-tabs .tab";
+const TAB_GHOST: &str = ".window-tabs .tab-ghost";
+const TAB_TEXT: &str = ".window-tabs .tab:not(.tab-ghost) .tab-text";
+const FIRST_TAB: &str = ".window-tabs .tab:first-child";
+
+/// **A tab being dragged along its own row gives its place to its own ghost.**
+///
+/// The ghost says where the drop lands; the tab says where it is now. Both at
+/// once is one tab drawn twice, in a row that is a tab longer than it can end up
+/// — and the thing being aimed along is that row. Aimed at another box, the tab
+/// stays where it is, because a drag moves nothing until it is dropped.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_tab_dragged_along_its_row_is_replaced_by_its_ghost() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // Two mixers, taking turns in the centre.
+        driver
+            .find_one_by("[data-test='status-add-mix']")
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count(TABS, 2).await?;
+
+        let names = driver.find_all_texts(TAB_TEXT).await?;
+        ensure!(names.len() == 2, "expected two tabs: {names:?}");
+
+        // Nothing is being dragged, so there is no ghost.
+        driver.wait_count(TAB_GHOST, 0).await?;
+
+        // The first tab, carried past the second. Held down, so what the row
+        // draws mid-gesture is what is being asked about.
+        let width = driver
+            .find_one_by(FIRST_TAB)
+            .await?
+            .prop("offsetWidth")
+            .await?
+            .parse::<f64>()?;
+
+        driver
+            .find_one_by(FIRST_TAB)
+            .await?
+            .drag_by(width as i64 + 8, 0)
+            .await?;
+
+        // One ghost, and still two tabs in the row: the one that is not moving,
+        // and the ghost standing where the one that is would land.
+        driver.wait_count(TAB_GHOST, 1).await?;
+        driver.wait_count(TABS, 2).await?;
+
+        // Which is to say the tab being carried is *not* also drawn. It was, and
+        // the row read as three things for a box that holds two.
+        let showing = driver.find_all_texts(TAB_TEXT).await?;
+
+        ensure!(
+            showing.len() == 1 && showing[0] == names[1],
+            "the tab being dragged is still in the row: {showing:?}"
+        );
+
+        driver.drop_held().await?;
+
+        // Dropped, the row is two tabs again and in the other order.
+        driver.wait_count(TAB_GHOST, 0).await?;
+        driver
+            .wait_texts(TAB_TEXT, [names[1].as_str(), names[0].as_str()])
+            .await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}

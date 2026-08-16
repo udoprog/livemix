@@ -410,6 +410,40 @@ impl TestElement {
         Ok(())
     }
 
+    /// Press on this element and drag `dx`, `dy` from where it is, **leaving
+    /// the button down**.
+    ///
+    /// Two chains rather than one, because what a drag is worth testing for is
+    /// what it draws *while it is happening*: the ghost of where a tab would
+    /// land, the mark in a column, the box that says it can be joined. A single
+    /// chain ending in a release performs the whole gesture between two frames
+    /// and there is nothing left to look at.
+    ///
+    /// The pointer stays down until [`TestDriver::drop_held`], which is the
+    /// other half of it. WebDriver keeps its input state per session, so the two
+    /// commands are one gesture.
+    pub async fn drag_by(&self, dx: i64, dy: i64) -> Result<()> {
+        tracing::info!(dx, dy, "Dragging element");
+
+        self.inner.scroll_into_view().await?;
+
+        self.inner
+            .handle()
+            .action_chain()
+            .move_to_element_center(&self.inner)
+            .click_and_hold()
+            // Past whatever threshold the surface uses before a press becomes a
+            // drag, then to where the drop is being aimed. One move is enough
+            // for the application; two is what a hand does, and is what keeps
+            // this honest if the threshold ever moves.
+            .move_by_offset(dx.signum() * 8, dy.signum() * 8)
+            .move_by_offset(dx, dy)
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
     /// Get the text contents for this element.
     pub async fn text(&self) -> Result<String> {
         tracing::info!("Getting element text");
@@ -504,6 +538,16 @@ impl TestDriver {
     pub async fn set_window_size(&self, width: u32, height: u32) -> Result<()> {
         tracing::info!(width, height, "Sizing the window");
         self.inner.set_window_rect(0, 0, width, height).await?;
+        Ok(())
+    }
+
+    /// Let go of whatever [`TestElement::drag_by`] is holding.
+    ///
+    /// On the driver rather than on an element, because by now the pointer is
+    /// over something else entirely — which is the point of the drag.
+    pub async fn drop_held(&self) -> Result<()> {
+        tracing::info!("Releasing a held drag");
+        self.inner.action_chain().release().perform().await?;
         Ok(())
     }
 

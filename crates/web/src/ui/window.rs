@@ -5029,6 +5029,11 @@ impl WindowManager {
 
         // What the drag is carrying, which is still standing in this row: a tab
         // is not moved until the drop any more than a box is.
+        //
+        // **Unless the drop being offered is in this very row**, and then it
+        // steps aside for its own ghost — see `mark` below. A tab and the ghost
+        // of where that same tab would land are two pictures of one thing, and
+        // the row is then one longer than it can ever actually be.
         let carried = self
             .drag
             .filter(|drag| drag.moved)
@@ -5090,6 +5095,20 @@ impl WindowManager {
         for (index, id) in stack.iter().copied().enumerate() {
             if mark == Some(index) {
                 tabs.extend(ghost.clone());
+            }
+
+            // **The tab being carried gives its place to its own ghost.** While
+            // the drop is aimed somewhere else the tab stays where it is, dimmed
+            // — a drag moves nothing until it is dropped, and the row it came
+            // from has to go on saying what is in it. Aimed *here*, the two are
+            // the same tab drawn twice: one where it is and one where it would
+            // be, in a row that would then be one longer than it can end up.
+            //
+            // It also makes the row keep its width through the gesture, since
+            // the ghost is the same tab: what moves is which side of its
+            // neighbours it is on, which is the whole of what is being decided.
+            if carried == Some(id) && mark.is_some() {
+                continue;
             }
 
             let Some(kind) = self.kind(id) else {
