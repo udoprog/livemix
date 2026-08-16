@@ -4397,6 +4397,21 @@ impl WindowManager {
         // the only thing on it that says it has been picked up.
         let dragging = self.drag.is_some_and(|drag| drag.id == id && drag.moved);
 
+        // A box holding more than one window names each of them on the tab that
+        // raises it, so the panel below does not name the one in front a second
+        // time: two labels for one window, one directly under the other, and the
+        // eye reads the pair as two things. What is left of the titlebar is what
+        // a tab cannot carry — the buttons, and the handle beside them, which is
+        // why the row itself stays whether or not it is named.
+        let title = tabs.is_none().then(|| {
+            html! {
+                <>
+                    <span class={classes!("icon", kind.icon())} aria-hidden="true" />
+                    <span class="window-title-text">{self.window_title(kind)}</span>
+                </>
+            }
+        });
+
         // A drop offering to make this box a group of two. Said on the box
         // rather than by growing it a tab strip to put a ghost tab in: a strip
         // that appears under the pointer is the panel below it changing height
@@ -4529,8 +4544,7 @@ impl WindowManager {
                         // and this is the only element it can still be over.
                         onmouseup={on_release}
                     >
-                        <span class={classes!("icon", kind.icon())} aria-hidden="true" />
-                        <span class="window-title-text">{self.window_title(kind)}</span>
+                        {title}
                         <span
                             class="window-actions"
                             onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
@@ -5042,26 +5056,42 @@ impl WindowManager {
             stack.len()
         });
 
-        let mut tabs = Vec::with_capacity(stack.len());
+        // The tab the drop would make, drawn in the row at the place it would
+        // take, with everything after it shifted along to make the room. It was
+        // a mark on the edge of the tab it would land beside, which says
+        // *between these two* and leaves the eye to work out the rest — and the
+        // rest is the whole question when what is being aimed at is a row that
+        // is about to hold one more thing.
+        //
+        // The worry that kept it a mark was that a row which moves under the
+        // pointer is a row the pointer cannot aim along. It converges instead of
+        // chasing: inserting the ghost moves every tab from its place onward by
+        // exactly the ghost's own width, so a pointer that read *past* a
+        // midpoint reads past it again once that midpoint has slid away from it,
+        // and one that read short of a midpoint reads short of it again once it
+        // has slid nearer. The answer can only move towards the place that
+        // produced it, never back and forth across it.
+        let ghost = mark
+            .and(self.drag)
+            .and_then(|drag| self.kind(drag.id))
+            .map(|kind| {
+                html! {
+                    <div key="tab-ghost" class="tab tab-ghost" aria-hidden="true">
+                        <span class={classes!("icon", kind.icon())} aria-hidden="true" />
+                        <span class="tab-text">{self.window_title(kind)}</span>
+                    </div>
+                }
+            });
+
+        let mut tabs = Vec::with_capacity(stack.len() + 1);
 
         for (index, id) in stack.iter().copied().enumerate() {
+            if mark == Some(index) {
+                tabs.extend(ghost.clone());
+            }
+
             let Some(kind) = self.kind(id) else {
                 continue;
-            };
-
-            // Where the window would land, drawn on the edge of the tab it
-            // would land beside rather than as an empty tab opened between two.
-            //
-            // A gap opened in the row moves every tab after it, and the tabs are
-            // what the drop is being read along: the one under the pointer
-            // slides out from under it, the answer changes, and the row shuffles
-            // again, which is what made reordering tabs a chase. A mark on an
-            // edge takes no room, exactly as the column's does; see
-            // `.window-dock-drop-slot`.
-            let drop = match mark {
-                Some(mark) if mark == index => Some("tab-drop-before"),
-                Some(mark) if mark > index && index + 1 == stack.len() => Some("tab-drop-after"),
-                _ => None,
             };
 
             let onclick = ctx.link().callback(move |_: MouseEvent| Msg::Focus(id));
@@ -5108,13 +5138,16 @@ impl WindowManager {
 
             tabs.push(html! {
                 <button
+                    // Keyed, so that the ghost opening a place in the row is one
+                    // insertion rather than every tab after it being patched
+                    // into the node its neighbour was drawn in.
+                    key={id.get() as u128}
                     type="button"
                     ref={self.tab_ref(id)}
                     class={classes!(
                         "tab",
                         (front == Some(id)).then_some("active"),
                         (carried == Some(id)).then_some("tab-dragging"),
-                        drop,
                     )}
                     aria-pressed={(front == Some(id)).to_string()}
                     // The window this raises, named the way the window's own
@@ -5136,6 +5169,12 @@ impl WindowManager {
                     <span class="tab-text">{self.window_title(kind)}</span>
                 </button>
             });
+        }
+
+        // A drop past the last tab lands on the end of the row, which is the one
+        // place the walk above has no tab to put it before.
+        if mark == Some(stack.len()) {
+            tabs.extend(ghost);
         }
 
         Some(html! {

@@ -544,6 +544,11 @@ async fn the_status_bar_opens_another_mixer() -> Result<()> {
         // One mixer, so the centre has nothing to tab between.
         driver.wait_count(".window-tabs .tab", 0).await?;
 
+        // And with no tab naming it, the panel names itself.
+        driver
+            .wait_count("[data-window^='mix:'] .window-title-text", 1)
+            .await?;
+
         driver
             .find_one_by("[data-test='status-add-mix']")
             .await?
@@ -552,6 +557,17 @@ async fn the_status_bar_opens_another_mixer() -> Result<()> {
 
         // Two now, taking turns in the centre.
         driver.wait_count(".window-tabs .tab", 2).await?;
+
+        // The one in front is named on its tab, so its titlebar does not name it
+        // a second time directly underneath. The titlebar itself stays — it is
+        // what the buttons and the grab handle are — which is why this counts the
+        // name rather than the row.
+        driver
+            .wait_count("[data-window^='mix:'] .window-title-text", 0)
+            .await?;
+        driver
+            .wait_count("[data-window^='mix:'] .window-title", 1)
+            .await?;
 
         // And pressing the one that is not showing brings it forward.
         //

@@ -529,42 +529,22 @@ status {
     text-overflow: ellipsis;
 }
 
-// Where a window being dragged would land among the tabs: on the edge of the tab
-// it would land beside.
+// The tab a drop would make, standing in the place it would take. It is a tab in
+// every respect that decides how wide it is — the same padding, the same icon,
+// the same name — because what it is showing is the row as it will be, and a
+// preview narrower than the thing it previews moves everything after it a second
+// time on the drop.
 //
-// **It takes no room of its own**, the same way the column's mark does; see
-// `.window-dock-drop-slot`. An empty tab opened between two moves every tab
-// after it, and the tabs are what the drop is being read along: the one under
-// the pointer slides away, the answer changes, and the row shuffles again, which
-// is what made putting a row of tabs in order a chase.
-.tab-drop-before,
-.tab-drop-after {
-    // The mark hangs off the tab's own edge rather than being laid out beside
-    // it.
-    position: relative;
+// Drawn rather than merely marked: see `render_tabs` for why a row that shifts
+// under the pointer converges instead of chasing it.
+// Both classes, because the row it stands in tints what it holds
+// (`.window-tabs > .tab`) and a ghost tinted like a tab is a tab.
+.tab.tab-ghost {
+    @include dashed-ring(rgba($primary-color, 0.75));
 
-    &::after {
-        content: '';
-        position: absolute;
-        top: 0;
-        bottom: 0;
-        width: $ring-width * 2;
-        border-radius: $border-radius-sm;
-        background: rgba($primary-color, 0.75);
-        box-shadow: 0 0 $padding rgba($primary-color, 0.75);
-        pointer-events: none;
-    }
-}
-
-// Inside the edge rather than centred on it: the strip scrolls what it holds, so
-// anything reaching past the first or last tab is clipped at exactly the edge it
-// reached past.
-.tab-drop-before::after {
-    left: 0;
-}
-
-.tab-drop-after::after {
-    right: 0;
+    background: transparent;
+    color: rgba($light-text-color, 0.75);
+    pointer-events: none;
 }
 
 .clickable {

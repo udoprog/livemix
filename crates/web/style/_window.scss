@@ -377,6 +377,12 @@
     display: flex;
     align-items: center;
     gap: $text-gap-sm;
+    // Against the far edge whether or not there is a name to push it there. A
+    // window taking turns in a box is named on its tab and not again below it,
+    // so its titlebar is the buttons alone — and buttons that fell back to the
+    // near edge would put a window's chrome somewhere else the moment it was
+    // grouped.
+    margin-left: auto;
 }
 
 .window-btn {
