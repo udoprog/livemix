@@ -101,10 +101,39 @@ struct Args {
 /// one down on a deadline means owning it. Dropping a runtime waits for its
 /// blocking tasks with no deadline at all, so one task that never returns is a
 /// Ctrl-C that never comes back; see the `blocking` crate.
+/// Log every panic with the thread it happened on, before the default hook runs.
+///
+/// **A panic here does not end the process, which is the whole reason this is
+/// needed.** livemix unwinds rather than aborting on purpose: an audio thread
+/// that dies takes its own thread and nothing else, so the database still
+/// flushes and the mixer still answers its sockets — but what is left is a
+/// process running with no audio and, without this, a log that says so only in
+/// whatever the default hook prints to stderr.
+///
+/// Named, because that is what makes it attributable: `audio` in the message is
+/// the difference between "the mixer has stopped mixing" and "a tokio worker hit
+/// a bug", and the two want opposite responses.
+///
+/// The default hook is still called afterwards, so a backtrace asked for with
+/// `RUST_BACKTRACE` is still printed.
+fn report_panics() {
+    let default = std::panic::take_hook();
+
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or("<unnamed>");
+
+        tracing::error!(thread = name, "Panic: {info}");
+        default(info);
+    }));
+}
+
 fn main() -> Result<()> {
     // Before the runtime, so that whatever the shutdown has to report at the
     // very end still has somewhere to go.
     tracing_subscriber::fmt::try_init().map_err(anyhow::Error::msg)?;
+
+    report_panics();
 
     // `parse` rather than `try_parse`: it is what prints `--help` as help
     // rather than as a failure, and there is nothing above this left to handle.

@@ -2085,12 +2085,20 @@ impl Transport for PipeWire<'_, '_> {
             Err(_) => return Err(Acquire::Unnegotiated),
         };
 
+        // **The first block, asked for rather than indexed.** livemix advertises
+        // one block per buffer, but how many a buffer actually has is read off
+        // the wire in `use_buffers` and is the daemon's to decide — so a peer
+        // announcing none is a `[0]` that panics the audio thread. A port with
+        // no block is one that has not finished negotiating, which is a state
+        // this already has an answer for.
+        //
         // The region is a capacity rather than a length, so it may well be
         // larger than the quantum; the mixer decides what a short one means.
-        let Ok(region) = ob.buffer().datas[0]
-            .uninit_region()
-            .cast_array::<MaybeUninit<f32>>()
-        else {
+        let Some(data) = ob.buffer().datas.first() else {
+            return Err(Acquire::Unnegotiated);
+        };
+
+        let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<f32>>() else {
             return Err(Acquire::Unnegotiated);
         };
 
@@ -2109,7 +2117,11 @@ impl Transport for PipeWire<'_, '_> {
             return 0;
         };
 
-        let data = &ob.buffer().datas[0];
+        // Asked for rather than indexed; see `acquire`. Nothing written is
+        // nothing published, which is what a zero already means here.
+        let Some(data) = ob.buffer().datas.first() else {
+            return 0;
+        };
 
         let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<f32>>() else {
             return 0;
@@ -2188,9 +2200,17 @@ impl Deliveries for PipeWireDeliveries<'_> {
             }
         };
 
+        // Asked for rather than indexed; see `PipeWire::acquire`. A buffer with
+        // no block is a peer that announced none, which is the error funnel this
+        // path already has rather than a panicked audio thread.
+        let Some(data) = ib.buffer().datas.first() else {
+            self.error = Some(anyhow!("An input buffer with no data block"));
+            return None;
+        };
+
         // SAFETY: This is an input buffer the producer has handed over, so
         // its region is initialized.
-        let Some(region) = (unsafe { ib.buffer().datas[0].valid_region() }) else {
+        let Some(region) = (unsafe { data.valid_region() }) else {
             self.error = Some(anyhow!("No valid memory region"));
             return None;
         };

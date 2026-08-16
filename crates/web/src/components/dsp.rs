@@ -430,7 +430,7 @@ fn columns(
 /// here until it has been given a name, rather than quietly going unreported by
 /// both the readings that walk this: the panel's own rows, and the readout
 /// saying what one column of the chart is made of.
-fn counters(health: &api::HealthEvent) -> [(&'static str, u64); 8] {
+fn counters(health: &api::HealthEvent) -> [(&'static str, u64); 9] {
     let api::HealthEvent {
         input_xruns,
         output_xruns,
@@ -438,6 +438,7 @@ fn counters(health: &api::HealthEvent) -> [(&'static str, u64); 8] {
         output_size_mismatch,
         output_stalled,
         output_inactive,
+        cycles_skipped,
         track_overruns,
         track_underruns,
     } = *health;
@@ -449,6 +450,7 @@ fn counters(health: &api::HealthEvent) -> [(&'static str, u64); 8] {
         ("dsp-health-output-size", output_size_mismatch),
         ("dsp-health-output-stalled", output_stalled),
         ("dsp-health-output-inactive", output_inactive),
+        ("dsp-health-cycles-skipped", cycles_skipped),
         // The two the disk can cause. Last, because they are the only ones here
         // that say nothing about whether the *mix* is running: a recording that
         // lost a block is a hole in a file, not a gap in what was heard.

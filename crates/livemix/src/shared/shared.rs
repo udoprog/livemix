@@ -276,6 +276,7 @@ impl Shared {
                 transport: Arc::new(Transport::default()),
                 exchange: Arc::new(crate::tracks::Exchange::default()),
                 live_peaks: Mutex::new(HashMap::new()),
+                commanding: Mutex::new(()),
                 // Empty until the server resolves it, which it can only do once
                 // it has read the setting and asked the platform for its data
                 // directory. A track that tried to record before then would have
@@ -3755,6 +3756,21 @@ impl<'a> SharedState<'a> {
     /// cell takes flags, and a second opinion about which flags a press implies
     /// would be a rule that could disagree with this one.
     pub(crate) fn set_transport(&self, command: api::TransportCommand) {
+        // **One command at a time.** Every arm below reads the transport,
+        // decides what the press means against it, and writes back — and this is
+        // called from every websocket task on a multithreaded runtime, so two
+        // browsers pressing at the same instant are two of those interleaving.
+        // Two Plays both see `!before.playing` and both take the mark, which
+        // moves the place stopping comes back to; a Stop reading a transport a
+        // Seek has already moved returns to a mark that is no longer the one it
+        // decided against.
+        //
+        // The flag word itself is a read-modify-write (`Transport::update`) and
+        // is sound without this; what this serializes is the *decision*, which
+        // no atomic can. Control plane only: the audio thread's `poll` is a pure
+        // reader and never touches this.
+        let _commanding = self.inner.commanding.lock();
+
         let transport = &self.inner.transport;
         let before = transport.load();
 
@@ -4729,6 +4745,10 @@ pub(super) struct Inner {
     // quadratic in the length of the take — and pointless, since a summary is
     // rebuildable from the audio and so a crash mid-take loses nothing.
     live_peaks: Mutex<HashMap<SnippetId, crate::tracks::file::Peaks>>,
+    /// Serializes the *decision* a transport command makes; see
+    /// [`SharedState::set_transport`]. Held for the length of one command and
+    /// never across anything that waits.
+    commanding: Mutex<()>,
     // Where takes are written, as the server resolved it. Fixed for the life of
     // the process once the setting has been read, which is why it is a plain
     // path and not a cell: changing where recordings go while some are being

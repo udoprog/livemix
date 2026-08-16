@@ -3,7 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use api::{BusId as ApiBusId, ChainHost, Direction, Insertion, SampleTarget, TrackTarget};
 
 use crate::audio_math::{self as math, FlushDenormals};
@@ -182,7 +182,11 @@ fn capture_faded(
         return;
     }
 
-    let count = channels.len();
+    // Clamped, because `blocks` below is exactly `MAX_CHANNELS` long and the
+    // reason `channels` cannot be longer lives three files away
+    // (`Kind::channels()`). Costs nothing and makes the slice correct where it
+    // is taken rather than where the width was decided.
+    let count = channels.len().min(api::MAX_CHANNELS);
 
     let blocks: [&[f32]; api::MAX_CHANNELS] = std::array::from_fn(|c| {
         channels
@@ -1777,21 +1781,35 @@ impl Processor {
 
         let _flush_denormals = FlushDenormals::new();
 
+        // **A cycle livemix cannot run is skipped, not fatal.**
+        //
+        // Both of these used to end the audio thread, and with it audio for the
+        // life of the process: the mixer went on running, answering its sockets,
+        // with nothing on any surface saying more than a log line. Neither is a
+        // structural fault. A clock that has not been reported yet is a
+        // not-yet-state, and a quantum past the limit is a *daemon
+        // configuration* — `MAX_BLOCK_FRAMES` matches PipeWire's default
+        // `clock.quantum-limit`, and a daemon set higher is something met in the
+        // field. Both clear themselves the moment the graph comes back.
+        //
+        // Counted rather than logged, per the standing rule for the realtime
+        // path: a log line per cycle is formatting (and allocation) at up to a
+        // kilohertz, where `cycles_skipped` is one add and appears in the tray,
+        // the status bar and the DSP window like every other fault.
         let Some(clock) = transport.clock() else {
-            bail!("Clock is not configured")
+            self.window.cycles_skipped += 1;
+            transport.end_cycle()?;
+            return Ok(());
         };
 
         let duration = clock.duration;
 
         if duration > crate::MAX_BLOCK_FRAMES {
-            // Buffers are advertised against this same limit. Refuse a broken
-            // negotiation instead of growing every accumulator from the
-            // realtime callback.
+            // Buffers are advertised against this same limit, so growing every
+            // accumulator from the realtime callback is not on offer.
+            self.window.cycles_skipped += 1;
             transport.end_cycle()?;
-            bail!(
-                "Graph quantum {duration} exceeds livemix limit {}",
-                crate::MAX_BLOCK_FRAMES
-            );
+            return Ok(());
         }
 
         self.duration = duration;

@@ -56,17 +56,19 @@ impl Transport {
     /// decides what a [`api::TransportCommand`] means is `SharedState`, and a
     /// second opinion in this type would be a rule that could disagree with it.
     pub(crate) fn set_running(&self, playing: bool, recording: bool) {
-        let mut bits = self.flags.load(Ordering::Relaxed) & !(PLAYING_BIT | RECORDING_BIT);
+        self.update(|bits| {
+            let mut bits = bits & !(PLAYING_BIT | RECORDING_BIT);
 
-        if playing {
-            bits |= PLAYING_BIT;
-        }
+            if playing {
+                bits |= PLAYING_BIT;
+            }
 
-        if recording {
-            bits |= RECORDING_BIT;
-        }
+            if recording {
+                bits |= RECORDING_BIT;
+            }
 
-        self.flags.store(bits, Ordering::Release);
+            bits
+        });
     }
 
     /// Arm the transport for recording, or disarm it.
@@ -78,13 +80,41 @@ impl Transport {
     /// the audio thread is `recording`, which is this and rolling together, and
     /// is worked out on the control plane by `SharedState::set_transport`.
     pub(crate) fn set_armed(&self, armed: bool) {
-        let mut bits = self.flags.load(Ordering::Relaxed) & !ARMED_BIT;
+        self.update(|bits| {
+            let mut bits = bits & !ARMED_BIT;
 
-        if armed {
-            bits |= ARMED_BIT;
-        }
+            if armed {
+                bits |= ARMED_BIT;
+            }
 
-        self.flags.store(bits, Ordering::Release);
+            bits
+        });
+    }
+
+    /// Change the flag word, **as one read-modify-write**.
+    ///
+    /// Every writer here changes some bits and carries the rest across, and the
+    /// writers are not serialized: `SharedState::set_transport` is called from
+    /// every websocket task on a multithreaded runtime, so two browsers pressing
+    /// transport buttons in the same instant are two writers. A load, a modify
+    /// and a store is then a classic lost update — one presses play while the
+    /// other arms, and the second writes back a word without the playing bit, so
+    /// the transport stops with nothing anywhere saying why.
+    ///
+    /// Worse for the seek generation, which is carried across by both of the
+    /// above: a `set_running` that reverted it would read to the audio thread as
+    /// *another* generation change, and re-adopt a stale seek — the playhead
+    /// audibly jumping back.
+    ///
+    /// `AcqRel` on success for the reason the plain store was `Release`: the
+    /// seek position is written before the flags and has to be visible to
+    /// anything that sees the new generation.
+    fn update(&self, change: impl Fn(u64) -> u64) {
+        let _ = self
+            .flags
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |bits| {
+                Some(change(bits))
+            });
     }
 
     /// Note where the pass that is about to start begins.
@@ -126,15 +156,17 @@ impl Transport {
         // nothing would otherwise ever move the playhead off zero.
         self.position.store(position, Ordering::Relaxed);
 
-        let bits = self.flags.load(Ordering::Relaxed);
-        let generation = (bits as u32).wrapping_add(1);
-
         // The flags are carried across unchanged: a seek while rolling keeps
         // rolling, which is what dragging the playhead during playback has to
         // do. Whether a seek *ends a take* is the control plane's answer, not
         // this one's.
-        let bits = (bits & !0xffff_ffff) | u64::from(generation);
-        self.flags.store(bits, Ordering::Release);
+        //
+        // One read-modify-write, so a seek and a transport button pressed at the
+        // same instant cannot lose each other; see [`Self::update`].
+        self.update(|bits| {
+            let generation = (bits as u32).wrapping_add(1);
+            (bits & !0xffff_ffff) | u64::from(generation)
+        });
     }
 
     /// What the transport is doing, and where it has got to.

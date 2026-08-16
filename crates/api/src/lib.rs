@@ -3861,6 +3861,17 @@ pub struct HealthEvent {
     /// a seek, which is what a seek sounds like; sustained counts mean the disk
     /// is not keeping up with what is being played back.
     pub track_underruns: u64,
+    /// The graph asked for a cycle livemix cannot run — a quantum past the
+    /// limit its buffers are advertised against, or a cycle whose clock has not
+    /// been reported yet — so the cycle was skipped whole.
+    ///
+    /// **Skipped rather than fatal, which is why it is counted.** Growing every
+    /// accumulator from the realtime callback is not on offer, and neither is
+    /// ending audio for the life of the process over a daemon configured with a
+    /// larger `clock.quantum-limit` than livemix was built for: the condition
+    /// clears itself the moment the graph comes back inside the limit, and a
+    /// counter is what says it happened at all.
+    pub cycles_skipped: u64,
 }
 
 impl HealthEvent {
@@ -3884,6 +3895,7 @@ impl HealthEvent {
             output_inactive,
             track_overruns,
             track_underruns,
+            cycles_skipped,
         } = *self;
 
         input_xruns
@@ -3894,6 +3906,7 @@ impl HealthEvent {
             .saturating_add(output_inactive)
             .saturating_add(track_overruns)
             .saturating_add(track_underruns)
+            .saturating_add(cycles_skipped)
     }
 
     /// These counters relative to an earlier `baseline`, per counter, saturating
@@ -3918,6 +3931,7 @@ impl HealthEvent {
             output_inactive: self
                 .output_inactive
                 .saturating_sub(baseline.output_inactive),
+            cycles_skipped: self.cycles_skipped.saturating_sub(baseline.cycles_skipped),
             track_overruns: self.track_overruns.saturating_sub(baseline.track_overruns),
             track_underruns: self
                 .track_underruns
@@ -3941,6 +3955,7 @@ impl HealthEvent {
             .saturating_add(other.output_size_mismatch);
         self.output_stalled = self.output_stalled.saturating_add(other.output_stalled);
         self.output_inactive = self.output_inactive.saturating_add(other.output_inactive);
+        self.cycles_skipped = self.cycles_skipped.saturating_add(other.cycles_skipped);
         self.track_overruns = self.track_overruns.saturating_add(other.track_overruns);
         self.track_underruns = self.track_underruns.saturating_add(other.track_underruns);
     }

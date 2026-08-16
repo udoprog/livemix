@@ -47,6 +47,24 @@ use crate::{
     GraphPort, LocalId, Memory, MixId, PortId, Ports, Region,
 };
 
+/// The most buffers, metas and data blocks one `use_buffers` message may
+/// announce for a port.
+///
+/// **A bound, not a belief.** Each of these counts is read straight off the wire
+/// and drives a loop that allocates, and this decode runs on the audio thread's
+/// own poll loop — so a peer announcing a preposterous number is an unbounded
+/// allocation on the one thread that must never allocate at all, before it is
+/// anything else.
+///
+/// The numbers are what the negotiation already fixed: livemix advertises at
+/// most thirty-two buffers of one block each in its `PARAM_BUFFERS` object.
+/// `MAX_DATAS` is a little above the one block asked for, because what is being
+/// refused is nonsense rather than generosity; `MAX_METAS` is likewise well past
+/// the handful of headers a buffer carries.
+const MAX_BUFFERS: u32 = 32;
+const MAX_METAS: u32 = 16;
+const MAX_DATAS: usize = 8;
+
 const CREATE_CLIENT_NODE: i32 = 0x2000;
 const GET_REGISTRY_SYNC: i32 = 0x1000;
 
@@ -1670,12 +1688,30 @@ impl Stream {
             .read::<(Direction, PortId, MixId, u32, u32)>()
             .context("reading header")?;
 
+        // **Counts off the wire are bounded before anything is allocated from
+        // them.** This decode runs on the audio thread's own poll loop, and each
+        // of these numbers drives a loop that pushes into a `Vec` — so a peer
+        // announcing four billion buffers is an unbounded allocation on the one
+        // thread that may never allocate at all, before it is a protocol error.
+        //
+        // Bounded against what the negotiation already fixed: livemix advertises
+        // at most `MAX_BUFFERS` buffers of one block each (see the
+        // `PARAM_BUFFERS` object in `audio_backend`), so anything past these is
+        // a message that does not answer what was asked.
+        if n_buffers > MAX_BUFFERS {
+            bail!("{n_buffers} buffers is past the {MAX_BUFFERS} that were offered");
+        }
+
         let mut buffers = Vec::new();
 
         for id in 0..n_buffers {
             let (mem_id, offset, size, n_metas) = st
                 .read::<(u32, usize, usize, u32)>()
                 .with_context(|| anyhow!("reading buffer {id}"))?;
+
+            if n_metas > MAX_METAS {
+                bail!("buffer {id} announced {n_metas} metas, past the {MAX_METAS} allowed");
+            }
 
             let mm = self
                 .memory
@@ -1701,6 +1737,16 @@ impl Stream {
             let mut datas = Vec::new();
 
             let n_datas = st.read::<usize>()?;
+
+            // **At least one, and not more than were offered.** A buffer with no
+            // block is what makes `datas[0]` on the process path a panic rather
+            // than a guard; refusing it here is the cheapest place to make that
+            // impossible rather than merely handled, and the guards are still
+            // there because this decode is not the only way a port can be left
+            // without one.
+            if n_datas == 0 || n_datas > MAX_DATAS {
+                bail!("buffer {id} announced {n_datas} data blocks, and one was asked for");
+            }
 
             for id in 0..n_datas {
                 let chunk = region.clone().size(mem::size_of::<ffi::Chunk>())?.cast()?;
