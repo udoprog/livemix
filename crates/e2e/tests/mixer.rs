@@ -832,3 +832,50 @@ async fn a_tab_dragged_along_its_row_is_replaced_by_its_ghost() -> Result<()> {
 
     Ok(())
 }
+
+/// **A window opened while one is maximized joins it as a tab.**
+///
+/// A maximized box is drawn over the whole workspace, so a window placed into a
+/// dock behind one opens where nothing can be seen: the press does something and
+/// the something is invisible until the box is un-maximized, which reads exactly
+/// like a button that does nothing.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_window_opened_over_a_maximized_one_joins_it() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.set_window_size(1280, 900).await?;
+        driver.wait_page("page-mix").await?;
+
+        // One mixer in the centre, maximized, and nothing else open.
+        driver.wait_count(".window-tabs .tab", 0).await?;
+        driver
+            .press_nth("[data-window^='mix:'] [data-test='window-maximize']", 0)
+            .await?;
+        driver.wait_count(".window-maximized", 1).await?;
+
+        // Anything opened from the status bar. The settings dock to the side,
+        // which is the case worth testing: without this it would open where the
+        // maximized mixer is covering.
+        driver
+            .find_one_by("[data-test='status-settings']")
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count("[data-window='settings']", 1).await?;
+
+        // In the maximized box, taking turns with the mixer.
+        driver
+            .wait_count(".window-maximized .window-tabs .tab", 2)
+            .await?;
+
+        // And there is still exactly one box drawn over the workspace, rather
+        // than a second one stacked on top of it.
+        driver.wait_count(".window-maximized", 1).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}

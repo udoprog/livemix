@@ -4089,6 +4089,17 @@ impl WindowManager {
     /// *be* where it opens: a restore that stood a box up beside the tabs would
     /// put the window somewhere no window has ever opened, and in the centre,
     /// which is one box, somewhere the dock does not really have.
+    /// The box drawn over the whole workspace, if one is.
+    ///
+    /// `exclude` is the window being placed, which is not itself an answer: a
+    /// window that is somehow already maximized is not a box for itself to join.
+    fn maximized_group(&self, exclude: api::WindowId) -> Option<Group> {
+        self.present_windows()
+            .into_iter()
+            .find(|(id, window)| *id != exclude && window.ui.maximized)
+            .map(|(id, window)| Group::of(id, &window.ui))
+    }
+
     fn place_in_dock(&mut self, id: api::WindowId, side: DockSide) {
         match self
             .docked_stacks(side, Some(id))
@@ -5614,8 +5625,26 @@ impl Component for WindowManager {
                         // being kept is a placement somebody chose, and that is
                         // exactly what `arranged` says.
                         if !self.ui(id).arranged {
-                            let side = self.dock_for(kind);
-                            self.place_in_dock(id, side);
+                            // **And a maximized box takes it as a tab.** A
+                            // maximized window is drawn over the whole
+                            // workspace, so a window placed into a dock behind
+                            // one opens where nothing can be seen: the press
+                            // does something, and the something is invisible
+                            // until the box is un-maximized. Joining the box is
+                            // the same answer `place_in_dock` gives for a dock
+                            // that already holds something — what is there is
+                            // one press away — said for the one arrangement
+                            // where "what is there" is everything.
+                            match self.maximized_group(id) {
+                                Some(group) => {
+                                    let index = self.group_members(group).len();
+                                    self.join_group(id, group, index);
+                                }
+                                None => {
+                                    let side = self.dock_for(kind);
+                                    self.place_in_dock(id, side);
+                                }
+                            }
                         }
                     }
 
