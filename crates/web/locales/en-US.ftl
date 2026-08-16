@@ -710,6 +710,7 @@ tracks-grid = Grid
 tracks-grid-none-hint = Nothing to land on but the playhead and other takes
 tracks-grid-off = No grid
 tracks-grid-seconds = Clock time
+tracks-grid-custom = Every (seconds)
 tracks-grid-beats = Beats
 tracks-tempo-use = Use a tempo
 tracks-tempo-bpm = Tempo

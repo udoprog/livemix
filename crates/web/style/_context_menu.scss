@@ -120,6 +120,32 @@
     }
 }
 
+// A row of fields inside a menu: the tempo and its signature, the custom grid
+// interval beside the stops. A menu is mostly rows that are *pressed*, and these
+// are the exception — a number said rather than a choice made — so they are laid
+// out along a line of their own rather than down the list.
+//
+// Generic, and named for where it is rather than for the one setting that first
+// needed it: it was `.tracks-tempo`, which is why the field beside the tempo had
+// to be given the tempo's own class to line up with it.
+.menu-form {
+    display: flex;
+    align-items: flex-end;
+    gap: $padding;
+    padding: $padding-sm $padding;
+
+    .input-text {
+        text-align: center;
+    }
+}
+
+// One named field in such a row: what it is, over what it holds.
+.menu-field {
+    display: flex;
+    flex-direction: column;
+    gap: $text-gap-sm;
+}
+
 // The error detail body inside a popover. The paragraphs in it are spaced by the
 // column holding them rather than by a margin under each, which was that spacing
 // stated twice and collapsed nowhere.

@@ -289,12 +289,29 @@ impl TracksConfig {
     /// finer would be a grid measuring nothing in particular.
     pub const DEFAULT_GRID: f64 = 1.0;
 
-    /// The grid resolutions offered, in seconds.
+    /// The grid resolutions offered outright, in seconds.
     ///
-    /// A run of stops rather than a free number, for the reason the zoom is a
-    /// run of stops: a grid is a thing you land *on*, so the useful values are
-    /// few and picking between them should not mean aiming.
+    /// A run of stops because a grid is a thing you land *on*, so the values
+    /// worth reaching for are few and picking between them should not mean
+    /// aiming. It is not the whole of what can be set, though — anything else in
+    /// seconds is typed beside them ([`Self::MIN_GRID`]). A list of stops with
+    /// no way past it is a setting that is only usable for the material somebody
+    /// happened to think of: 0.75 is a perfectly ordinary interval and was
+    /// unreachable.
     pub const GRIDS: [f64; 7] = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0];
+
+    /// The narrowest and widest a grid may be, in seconds.
+    ///
+    /// Ten milliseconds is finer than the ruler draws a distinguishable line at
+    /// any zoom this window offers, and an hour is longer than the timeline
+    /// shows at the widest; outside those two a grid stops being something to
+    /// land on and becomes either a wash or a single line.
+    ///
+    /// Applied where the grid is *read* rather than only where it is typed, so
+    /// that a payload edited by hand on the raw settings page is held to the
+    /// same bounds as a number typed into the menu.
+    pub const MIN_GRID: f64 = 0.01;
+    pub const MAX_GRID: f64 = 3600.0;
 
     /// How far apart the grid lines actually are.
     ///
@@ -311,7 +328,9 @@ impl TracksConfig {
         }
 
         match self.grid {
-            Some(grid) if grid > 0.0 && grid.is_finite() => grid,
+            Some(grid) if grid > 0.0 && grid.is_finite() => {
+                grid.clamp(Self::MIN_GRID, Self::MAX_GRID)
+            }
             _ => Self::DEFAULT_GRID,
         }
     }
@@ -489,5 +508,60 @@ mod tests {
         .unwrap();
 
         assert!(payload.contains(r#""zoom-focus":"pointer""#), "{payload}");
+    }
+
+    /// A grid is any interval in seconds, not only one of the stops offered, and
+    /// what is read back is held to bounds whichever way it was set.
+    ///
+    /// The bounds are checked where the grid is *read* rather than only where it
+    /// is typed, because there are two ways in: the menu, which can be held to a
+    /// range by the field itself, and the raw settings page, which is the whole
+    /// payload as text and cannot be. A grid of a microsecond is a ruler drawn
+    /// as a solid wash across a window, at whatever the cost of drawing a line
+    /// per pixel of it turns out to be.
+    #[test]
+    fn a_grid_is_any_interval_within_bounds() {
+        let of = |grid| {
+            TracksConfig {
+                grid: Some(grid),
+                ..TracksConfig::default()
+            }
+            .grid()
+        };
+
+        // Not one of `GRIDS`, and kept exactly.
+        assert_eq!(of(0.75), 0.75);
+
+        assert_eq!(of(1e-9), TracksConfig::MIN_GRID);
+        assert_eq!(of(1e9), TracksConfig::MAX_GRID);
+
+        // Zero is *no grid* rather than the finest one there is, which is what
+        // `has_grid` answers; the spacing it would come back to is the default.
+        assert!(
+            !TracksConfig {
+                grid: Some(0.0),
+                ..TracksConfig::default()
+            }
+            .has_grid()
+        );
+
+        assert_eq!(of(0.0), TracksConfig::DEFAULT_GRID);
+        assert_eq!(of(f64::NAN), TracksConfig::DEFAULT_GRID);
+
+        // A tempo answers the same question in the other unit, so it wins
+        // outright; see `TracksConfig::grid`.
+        assert_eq!(
+            TracksConfig {
+                grid: Some(0.75),
+                tempo: Some(Tempo {
+                    bpm: 120.0,
+                    beats: 4,
+                    unit: 4,
+                }),
+                ..TracksConfig::default()
+            }
+            .grid(),
+            0.5
+        );
     }
 }

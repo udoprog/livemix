@@ -203,23 +203,6 @@
 // A form rather than a row of options, because that is what it is — the section
 // above says *whether* to use a tempo, and this says what it is. Each field
 // carries its own label, so neither number has to be guessed at from its width.
-.tracks-tempo {
-    display: flex;
-    align-items: flex-end;
-    gap: $padding;
-    padding: $padding-sm $padding;
-
-    .input-text {
-        text-align: center;
-    }
-}
-
-.tracks-tempo-field {
-    display: flex;
-    flex-direction: column;
-    gap: $text-gap-sm;
-}
-
 // The two halves of the signature, joined: they are one reading.
 .tracks-tempo-meter {
     display: flex;

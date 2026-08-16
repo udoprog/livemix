@@ -4694,6 +4694,7 @@ impl Tracks {
                         key={label.clone()}
                         type="button"
                         class={classes!("menu-option", on.then_some("active"))}
+                        data-test="grid-stop"
                         {onclick}
                     >
                         {label}
@@ -4737,6 +4738,45 @@ impl Tracks {
                 <span class="form-hint">{self.l10n.text("tracks-grid-seconds")}</span>
                 <div class="menu-list">{stops}</div>
 
+                // **And any other interval, typed.** The stops are the ones
+                // worth reaching for rather than the whole of what a grid may
+                // be: three quarters of a second is an ordinary thing to place
+                // against and was simply unreachable, which makes a run of stops
+                // a setting that only works for the material somebody happened
+                // to think of.
+                //
+                // Beneath the stops rather than one more of them, because it is
+                // a different gesture — a number said, not a choice made — and
+                // it is drawn as the tempo below it is for exactly that reason.
+                // Nothing marks it as the answer: what is in force is whichever
+                // stop is lit, and none being lit is this field's number being
+                // the one in use.
+                <div class="menu-form">
+                    <label class="menu-field">
+                        <span class="form-hint">{self.l10n.text("tracks-grid-custom")}</span>
+                        <input
+                            type="number"
+                            class="input-text input-short"
+                            data-test="grid-custom"
+                            min={api::TracksConfig::MIN_GRID.to_string()}
+                            max={api::TracksConfig::MAX_GRID.to_string()}
+                            step="0.05"
+                            value={format!("{current}")}
+                            oninput={link.batch_callback(|e: InputEvent| {
+                                let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
+                                let grid = input.value().parse::<f64>().ok()?;
+
+                                // Half-typed is not a grid of nothing: an empty
+                                // field parses as no number at all and a lone
+                                // minus sign is on the way to one, so both leave
+                                // the ruler where it is rather than turning it
+                                // off under the hand.
+                                (grid > 0.0).then_some(Msg::SetGrid(grid))
+                            })}
+                        />
+                    </label>
+                </div>
+
                 <span class="form-hint">{self.l10n.text("tracks-grid-beats")}</span>
                 <div class="menu-list">
                     // Turning it on is a press like every other answer here, so
@@ -4755,8 +4795,8 @@ impl Tracks {
                     </button>
                 </div>
 
-                <div class="tracks-tempo">
-                    <label class="tracks-tempo-field">
+                <div class="menu-form">
+                    <label class="menu-field">
                         <span class="form-hint">{self.l10n.text("tracks-tempo-bpm")}</span>
                         <input
                             type="number"
@@ -4770,7 +4810,7 @@ impl Tracks {
                     </label>
 
                     // The signature, read as it is written: how many of what.
-                    <label class="tracks-tempo-field">
+                    <label class="menu-field">
                         <span class="form-hint">{self.l10n.text("tracks-tempo-meter")}</span>
 
                         <span class="tracks-tempo-meter">
