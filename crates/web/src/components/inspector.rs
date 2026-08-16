@@ -29,9 +29,10 @@ use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::Switch;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
-use crate::ui::{OpenWindows, WindowKind};
+use crate::ui::{Help, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
@@ -41,6 +42,8 @@ pub(crate) enum Msg {
     Toggle(GlobalId),
     /// A property was pressed, and goes to whoever asked for the button.
     Add(String, String),
+    /// Show the properties that only identify an object, or hide them again.
+    SetBookkeeping(bool),
     /// Show one object in the inspector *window*, with everything around it
     /// that a narrowed list is leaving out.
     Whole(GlobalId),
@@ -123,6 +126,42 @@ pub(crate) struct Inspector {
     /// Whether that scroll is still owed. Cleared as soon as it is done, or the
     /// list would jump back every time anything in the graph moved.
     scroll: bool,
+    /// Whether the properties that only identify an object to PipeWire are on
+    /// show; see [`BOOKKEEPING`].
+    ///
+    /// **Not persisted**, like the mixer's edit lock and for the same reason: it
+    /// is a mode you turn on to answer one question, and a mode that outlives
+    /// the session it was needed in is one nobody remembers turning on.
+    bookkeeping: bool,
+}
+
+/// The properties that say *which* object this is to PipeWire, rather than
+/// anything about what it is.
+///
+/// **Every one of them appears on both a node and its ports**, which is what
+/// makes them noise here rather than merely uninteresting: a node's list and
+/// each of its ports' lists all open with the same four keys, and the two or
+/// three lines that actually distinguish a port from its neighbour are pushed
+/// down under them. `object.serial` and `object.path` are per object and so are
+/// not even the *same* values — they are the same question asked at every level,
+/// which is worse, because two numbers that differ read as though they mean
+/// something.
+///
+/// Hidden rather than dropped: a rule is written against properties, and this
+/// window is where you come to find out what an object publishes. The switch at
+/// the head of the window puts them back.
+const BOOKKEEPING: [&str; 6] = [
+    "object.serial",
+    "object.path",
+    "factory.id",
+    "client.id",
+    "node.id",
+    "port.id",
+];
+
+/// Whether a property only identifies its object; see [`BOOKKEEPING`].
+fn identifies(key: &str) -> bool {
+    BOOKKEEPING.contains(&key)
 }
 
 impl Component for Inspector {
@@ -158,6 +197,7 @@ impl Component for Inspector {
             toggled: (*ctx.props().toggled).clone(),
             revealed: NodeRef::default(),
             scroll: false,
+            bookkeeping: false,
         };
 
         // A window opened *by* a press that named something starts with it
@@ -219,6 +259,14 @@ impl Component for Inspector {
 
                 false
             }
+            Msg::SetBookkeeping(bookkeeping) => {
+                if self.bookkeeping == bookkeeping {
+                    return false;
+                }
+
+                self.bookkeeping = bookkeeping;
+                true
+            }
             Msg::Whole(id) => {
                 self.open_windows.inspect(id);
                 false
@@ -279,9 +327,27 @@ impl Component for Inspector {
             return html! { <div class="data-table">{rows}</div> };
         }
 
+        // The one thing the window offers about *itself*: whether the keys that
+        // only identify an object to PipeWire are on show. A switch, because it
+        // is on or off; see `components::Switch`.
+        let ontoggle = ctx.link().callback(Msg::SetBookkeeping);
+
         html! {
             <div class="rows inspector-page">
                 <span class="form-hint">{self.l10n.text("inspector-hint")}</span>
+
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("inspector-bookkeeping")}
+                        <Help text={self.l10n.text("inspector-bookkeeping-hint")} />
+                    </label>
+                    <Switch
+                        on={self.bookkeeping}
+                        onchange={ontoggle}
+                        test="inspector-bookkeeping"
+                    />
+                </div>
+
                 <div class="data-table">{rows}</div>
             </div>
         }
@@ -334,12 +400,31 @@ impl Inspector {
     /// given somewhere for a property to go, each row grows a button that sends
     /// it there.
     fn properties(&self, ctx: &Context<Self>, props: &api::Props) -> Html {
-        if props.is_empty() {
+        // **What is left once the bookkeeping is out of the way**, which is what
+        // the emptiness below is asked about: an object whose every property
+        // identifies it and says nothing else is one this window has nothing to
+        // show, and drawing the heading over an empty table would be worse than
+        // saying so.
+        // **Everything, where a property is being *picked*.** Embedded in the
+        // rules window this list is what a rule matched, narrowed to a handful
+        // of ports, and it is the one place a property is pressed to become a
+        // condition — `object.path` among them, which is a perfectly good thing
+        // to write a rule against. Hiding a key where it is chosen from would be
+        // hiding it for good, since the switch that brings it back is on the
+        // window and the window is not what is on screen.
+        let hiding = ctx.props().only.is_none() && !self.bookkeeping;
+
+        let shown = props
+            .iter()
+            .filter(|(key, _)| !hiding || !identifies(key))
+            .collect::<Vec<_>>();
+
+        if shown.is_empty() {
             return html! { <span class="data-empty">{"—"}</span> };
         }
 
-        props
-            .iter()
+        shown
+            .into_iter()
             .map(|(key, value)| {
                 let add = ctx.props().on_add.is_some().then(|| {
                     let (key, value) = (key.clone(), value.clone());
@@ -541,6 +626,53 @@ impl Inspector {
                 <span class="data-open-aside">{aside}</span>
                 {whole}
             </button>
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::identifies;
+
+    /// **What is hidden identifies, and what identifies is all that is hidden.**
+    ///
+    /// The list is short and the cost of getting it wrong is asymmetric: one key
+    /// too many and a property somebody needs is invisible until they find a
+    /// switch; one too few and the noise this exists to remove is still there.
+    /// So both directions are stated, and the second is the one worth having —
+    /// it is the keys a rule is actually written against.
+    #[test]
+    fn only_the_keys_that_merely_identify_are_hidden() {
+        for key in [
+            "object.serial",
+            "object.path",
+            "factory.id",
+            "client.id",
+            "node.id",
+            "port.id",
+        ] {
+            assert!(identifies(key), "{key} should be hidden");
+        }
+
+        // Everything a rule names, and everything that says what a thing *is*.
+        // `application.name` is here because it is the one `application.*` key
+        // the registry announces, and it is what tells two streams apart.
+        for key in [
+            "node.name",
+            "node.description",
+            "node.nick",
+            "media.class",
+            "media.role",
+            "application.name",
+            "client.api",
+            "port.name",
+            "port.alias",
+            "port.direction",
+            "port.group",
+            "audio.channel",
+            "format.dsp",
+        ] {
+            assert!(!identifies(key), "{key} should be shown");
         }
     }
 }

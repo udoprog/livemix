@@ -677,6 +677,9 @@ inspector-whole-hint = Show this in the inspector, with everything around it
 inspector-node-aside = id { $id } · { $ports } ports
 inspector-port-aside = id { $id } · { $direction }
 
+inspector-bookkeeping = Identifiers
+inspector-bookkeeping-hint = The properties that say which object this is to PipeWire rather than anything about what it is: object.serial, object.path, factory.id, client.id, node.id and port.id. Every one of them is on a node and on each of its ports, so they push what actually tells two ports apart down under four lines that are the same everywhere. A rule can still be written against them, which is why they are hidden rather than gone.
+
 ## Patchbay toggles (toggle.rs)
 
 toggle-by-rule = Connected by a rule that names other ports too. Open the rules to change it.
