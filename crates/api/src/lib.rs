@@ -4333,12 +4333,84 @@ pub struct UndoRequest {
 
 #[derive(Debug, Encode, Decode)]
 pub struct SnippetPeaksRequest {
+    /// The first bucket wanted, counted from the start of the take, **in
+    /// buckets of the resolution below**.
+    pub from: u32,
+    /// One past the last bucket wanted, or `0` for the end of the take.
+    ///
+    /// **A lane draws the part of a take it can see**, and at five seconds
+    /// across that is a sliver of an hour-long one. Without a far end, asking
+    /// for a resolution fine enough to draw that sliver means being sent the
+    /// whole hour at it.
+    pub to: u32,
     /// The take whose waveform is wanted.
     pub snippet_id: SnippetId,
-    /// The first bucket wanted, counted from the start of the take. `0` asks for
-    /// the whole of it, which is what a lane drawing a take for the first time
-    /// does.
-    pub from: u32,
+    /// The coarsest bucket the asker can draw with, in frames.
+    ///
+    /// **A summary is kept at several resolutions and this is which one is
+    /// wanted.** A lane draws one column per pixel or so, so what it needs is
+    /// decided by its zoom and by nothing else: at five seconds across a bucket
+    /// of a hundred frames is a column, and at an hour across the same take
+    /// wants buckets ten thousand times longer. Asking for the finest either way
+    /// means a browser being sent a million buckets to throw all but two
+    /// thousand of them away.
+    ///
+    /// The server answers with the coarsest level that is still at least this
+    /// fine, and says which it gave in
+    /// [`SnippetPeaksResponse::bucket`] — so a client compares the two rather
+    /// than assuming, and starts again when they differ. `0` asks for the finest
+    /// there is.
+    pub bucket: u32,
+}
+
+/// How many frames one bucket of the **finest** waveform summary covers.
+///
+/// The timeline zooms to five seconds across, so on a wide screen one pixel of
+/// lane is about a hundred frames at 48 kHz. Sixty-four is therefore a little
+/// finer than the closest look anyone can take, which is what makes zooming in
+/// stay honest: a lane folds buckets down to the columns it is drawing rather
+/// than stretching a summary it has run out of.
+///
+/// Here rather than in the server that writes it, because **both ends have to
+/// agree what resolution a request will be answered at**. A client asks in
+/// buckets of the level it is about to be given, and works out which that is
+/// with [`peak_bucket`] — the same arithmetic the server does. Two copies of it
+/// would be a window asked for in one unit and answered in another.
+pub const PEAK_BUCKET: u32 = 64;
+
+/// How many resolutions a waveform summary is kept at.
+///
+/// Level `n` covers `PEAK_BUCKET << n` frames, so twelve of them reach from a
+/// millisecond and a half up to about two and a half seconds a bucket — which
+/// spans the whole of what the timeline zooms between (five seconds across to an
+/// hour) with a level to spare at each end.
+pub const PEAK_LEVELS: u32 = 12;
+
+/// The resolution a summary is answered at for a client that wants a bucket of
+/// `want` frames.
+///
+/// **The coarsest that is still at least as fine as asked for**, which is what
+/// makes a zoomed-out lane cheap and a zoomed-in one sharp from the same
+/// request. A `want` finer than [`PEAK_BUCKET`] answers the finest there is: the
+/// drawing is then as good as the summary gets, which is the honest answer
+/// rather than a refusal.
+pub fn peak_level(want: u32) -> u32 {
+    let want = u64::from(want.max(1));
+    let mut level = 0;
+
+    while level + 1 < PEAK_LEVELS && u64::from(PEAK_BUCKET) << (level + 1) <= want {
+        level += 1;
+    }
+
+    level
+}
+
+/// How many frames a bucket covers at [`peak_level`] of `want`.
+#[inline]
+pub fn peak_bucket(want: u32) -> u32 {
+    PEAK_BUCKET
+        .checked_shl(peak_level(want))
+        .unwrap_or(u32::MAX)
 }
 
 /// A take's waveform, from [`SnippetPeaksRequest::from`] onwards.
@@ -5837,7 +5909,8 @@ mod tests {
 
     use super::{
         BusId, ChannelMap, DEFAULT_SPECTRUM_BANDS, DcaId, GraphLinkId, Insertion, MAX_CHANNELS,
-        ParseRawIdError, PluginId, PortId, RawId, SessionId, WindowId, spectrum_band,
+        PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, SessionId, WindowId,
+        peak_bucket, peak_level, spectrum_band,
     };
 
     /// **What an identifier prints as is what it parses from.**
@@ -6331,5 +6404,35 @@ mod tests {
 
         assert_eq!(back.at, 2_000);
         assert_eq!(back.track_id, None);
+    }
+
+    /// **Both ends of the wire have to agree what a request will be answered
+    /// at**, because the window a lane asks for is counted in buckets of the
+    /// level it is about to be given. That is why the rule lives here rather
+    /// than in the server that writes the summary: a window asked for in one
+    /// unit and answered in another is a waveform drawn somewhere else on the
+    /// take.
+    #[test]
+    fn a_request_lands_on_the_coarsest_level_it_can_use() {
+        assert_eq!(peak_bucket(1), PEAK_BUCKET, "finer than the finest is it");
+        assert_eq!(peak_bucket(PEAK_BUCKET), PEAK_BUCKET);
+        assert_eq!(
+            peak_bucket(PEAK_BUCKET * 2 - 1),
+            PEAK_BUCKET,
+            "not quite two buckets is one"
+        );
+        assert_eq!(peak_bucket(PEAK_BUCKET * 2), PEAK_BUCKET * 2);
+
+        // Bounded by what is kept rather than running off the top, and every
+        // answer is a level: a bucket that is not `PEAK_BUCKET << n` is one no
+        // stored summary has.
+        assert_eq!(peak_level(u32::MAX), PEAK_LEVELS - 1);
+
+        for want in [1u32, 63, 64, 65, 1_000, 100_000, u32::MAX] {
+            let bucket = peak_bucket(want);
+
+            assert_eq!(bucket, PEAK_BUCKET << peak_level(want));
+            assert!(bucket <= want.max(PEAK_BUCKET), "{want} got {bucket}");
+        }
     }
 }

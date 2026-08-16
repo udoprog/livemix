@@ -2270,6 +2270,16 @@ impl ws::Handler for MyHandler {
 
                 let from = request.from as usize;
 
+                // `0` is the end of the take, which is what a lane drawing a
+                // short one asks for and what the growth of a take being
+                // recorded is followed with.
+                let to = match request.to {
+                    0 => usize::MAX,
+                    to => to as usize,
+                };
+
+                let want = request.bucket;
+
                 // A take with no placement is one that has gone since the lane
                 // asked, which answers an empty waveform rather than an error.
                 let answer = match shared.snippet_placement(request.snippet_id) {
@@ -2282,7 +2292,7 @@ impl ws::Handler for MyHandler {
                         // A take being written starts at the beginning of its
                         // own recording, so the bucket it begins at is the one
                         // it was asked from.
-                        shared.live_peaks(request.snippet_id, from).map(
+                        shared.live_peaks(request.snippet_id, want, from, to).map(
                             |(bucket, channels, min, max)| {
                                 let origin = from as u64 * u64::from(bucket.max(1));
                                 (bucket, channels, origin, min, max)
@@ -2304,16 +2314,31 @@ impl ws::Handler for MyHandler {
                                 let peaks =
                                     crate::tracks::file::load_peaks(&directory, &placement.file)?;
 
+                                // Which resolution answers this zoom, and how
+                                // long a bucket of it is. Everything below is
+                                // counted in *that* level's buckets, since that
+                                // is what the client is holding.
+                                let level = peaks.level_for(want);
+                                let stride = peaks.bucket_at(level);
+
                                 // Sliced to *this* take's stretch of the
                                 // recording. After a cut two takes name one
                                 // file at different offsets, and a half drawn
                                 // from the whole of it would be showing audio it
                                 // does not play.
-                                let bucket = u64::from(peaks.bucket.max(1));
+                                let bucket = u64::from(stride.max(1));
                                 let start = (placement.offset / bucket) as usize;
                                 let end = start + (placement.len.div_ceil(bucket)) as usize;
 
-                                let (min, max) = peaks.slice(start + from, end);
+                                // Whichever ends sooner: the take, or the window
+                                // the lane can actually see. A take longer than
+                                // the view is drawn through a hole, and sending
+                                // the whole of it at a resolution chosen for that
+                                // hole is the one thing the levels exist to
+                                // avoid.
+                                let end = end.min(start.saturating_add(to));
+
+                                let (min, max) = peaks.slice(level, start + from, end);
 
                                 // Which frame of the recording the first bucket
                                 // handed back begins at. Absolute rather than
@@ -2328,7 +2353,7 @@ impl ws::Handler for MyHandler {
                                 let origin = (start + from) as u64 * bucket;
 
                                 anyhow::Ok((
-                                    peaks.bucket,
+                                    stride,
                                     peaks.channels,
                                     origin,
                                     min.to_vec(),
@@ -2347,14 +2372,21 @@ impl ws::Handler for MyHandler {
                 // empty waveform rather than an error: the take is still there,
                 // still placed and still removable, and a lane that refused to
                 // draw would be hiding it.
+                //
+                // The bucket it is answered *at* is the one that was asked for
+                // all the same, resolved the same way a real answer resolves it:
+                // a client compares what it asked for against what it got and
+                // starts again when they differ, so a stand-in reporting the
+                // finest level would have every empty take re-asked on every
+                // tick for as long as it stayed empty.
                 let (bucket, channels, origin, min, max) = answer.unwrap_or_else(|| {
-                    (
-                        crate::tracks::file::PEAK_BUCKET,
-                        0,
-                        0,
-                        Vec::new(),
-                        Vec::new(),
-                    )
+                    use crate::tracks::file::{PEAK_BUCKET, level_for};
+
+                    let bucket = PEAK_BUCKET
+                        .checked_shl(level_for(PEAK_BUCKET, want) as u32)
+                        .unwrap_or(u32::MAX);
+
+                    (bucket, 0, 0, Vec::new(), Vec::new())
                 });
 
                 outgoing.write(api::SnippetPeaksResponse {

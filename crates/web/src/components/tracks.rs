@@ -77,6 +77,25 @@ const MAX_SPAN: f64 = 3600.0;
 /// unreachable.
 const ZOOM_STEP: f64 = 1.25;
 
+/// The most columns a waveform is worth drawing across the whole view.
+///
+/// What decides which resolution of a take's summary a lane asks for: the view
+/// divided by this is how many frames one column covers, and the answer comes
+/// back at the finest level that is at least that fine. About one column a pixel
+/// on an ordinary screen, which is as much as a drawing can say.
+///
+/// A property of the *zoom* rather than of any take, so two takes on screen
+/// together are drawn from the same resolution and read against each other.
+const VIEW_COLUMNS: f64 = 2048.0;
+
+/// How much either side of the view a waveform is fetched for, as a share of the
+/// view.
+///
+/// A window exactly the size of the view is one that has to be fetched again the
+/// moment anything scrolls. A quarter each way costs half as much again and
+/// covers an ordinary drag of the timeline without a round trip.
+const VIEW_MARGIN: f64 = 0.25;
+
 /// How tall a lane is before anybody has resized one, in pixels.
 ///
 /// Enough for a waveform to have a shape and for the head beside it to hold its
@@ -346,45 +365,30 @@ enum Landing {
     Playhead,
 }
 
-/// Whether a summary asked about `asked` still describes a take playing `len`
-/// frames from `offset`.
+/// What a lane last asked for a take's waveform.
 ///
-/// **A waveform belongs to a stretch, not to a take**, so what is held is only
-/// good for the `offset` and `len` it was asked with — and a cut changes both,
-/// on both halves.
+/// **Every reason a waveform has to be fetched again, and nothing else.** The
+/// stretch of the recording the take plays (a cut or a resize changes it), the
+/// resolution the zoom wants, and the window of the take that is on screen. An
+/// ask that has not changed is not made again — which is what stops this being a
+/// request loop when an answer comes back short, and a take the server has no
+/// audio for is exactly that case.
 ///
-/// But **a take that has merely grown is not stale**, and that distinction is the
-/// whole of this. A take being recorded restates its length four times a second;
-/// treating every change as a new stretch threw the waveform away and asked for
-/// the whole of it again on every tick, which is quadratic work on the wire and
-/// in the browser over a lengthening take. Longer is the ordinary case, and is
-/// answered by asking for the tail rather than for the lot.
-fn describes(asked: (u64, u64), offset: u64, len: u64) -> bool {
-    let (asked_offset, asked_len) = asked;
-    asked_offset == offset && len >= asked_len
-}
-
-/// Which bucket to ask from, or `None` when a take is drawn as far as it goes.
-///
-/// The only thing that stops the asking, so it has to be right in both
-/// directions: a take that is fully drawn must not be asked about again, and one
-/// still being recorded must be. `fresh` says the stretch this copy holds is not
-/// the one the take now plays (or that it holds none), which is asked about from
-/// the beginning so that the reply *replaces* rather than being glued to the end
-/// of a summary of something else.
-fn missing(fresh: bool, have: usize, bucket: u32, len: u64) -> Option<u32> {
-    if fresh {
-        return Some(0);
-    }
-
-    // A bucket of zero is a take nothing is known about yet — not even how wide
-    // a column is — which is asked about precisely so that it becomes known. It
-    // holds nothing either, so this is the whole of it.
-    if bucket == 0 {
-        return Some(0);
-    }
-
-    ((have as u64) * u64::from(bucket) < len).then_some(have as u32)
+/// A take that has merely *grown* changes `len` and `to` while leaving `from`,
+/// `bucket` and `offset` alone, which is how a take being recorded is followed
+/// by a tail per tick rather than by a copy of everything so far — the
+/// difference is quadratic over a long take, and a long take is what it is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Ask {
+    /// Where in its recording the take starts, and how much of it it plays.
+    offset: u64,
+    len: u64,
+    /// How many frames one bucket covers, which is which level of the summary
+    /// the answer comes from.
+    bucket: u32,
+    /// The window wanted, in buckets of that resolution, from the take's start.
+    from: u32,
+    to: u32,
 }
 
 /// One item of a menu: the button a head wears, carrying its glyph and a word
@@ -967,16 +971,20 @@ pub(crate) struct Tracks {
     /// does not ask sixty times, and a take that grows while an ask is out does
     /// not have two.
     asking: HashSet<SnippetId>,
-    /// Which stretch of its recording each cached waveform was fetched for.
+    /// What each cached waveform was last asked for.
     ///
-    /// **What makes a cut redraw.** A waveform is a summary of a take's own
-    /// stretch of a recording, so it is only valid for the `offset` and `len` it
-    /// was asked with — and a cut changes both. Without this the head of a cut
-    /// kept the whole take's waveform and drew it squeezed into its new shorter
-    /// box, and never asked again, because "have I got enough buckets" was
-    /// answered against the *new* length and the answer was yes. Which is what a
-    /// cut looked like: two takes, one of them drawn wrong, until a reload.
-    drawn: HashMap<SnippetId, (u64, u64)>,
+    /// **What makes a cut, a zoom and a scroll redraw, and what stops anything
+    /// else asking at all.** A waveform is a summary of one take's own stretch
+    /// of a recording at one resolution over one window, so it is only good for
+    /// the [`Ask`] it was made with — and a cut changes the stretch, a zoom
+    /// changes the resolution, and a scroll changes the window. Without it the
+    /// head of a cut kept the whole take's waveform and drew it squeezed into
+    /// its new shorter box, and never asked again, because "have I got enough
+    /// buckets" was answered against the *new* length and the answer was yes.
+    ///
+    /// It is equally what makes an ask that came back short not be made again:
+    /// nothing about it moved, so there is nothing to ask.
+    drawn: HashMap<SnippetId, Ask>,
 }
 
 impl Component for Tracks {
@@ -2197,13 +2205,6 @@ impl Component for Tracks {
             Msg::Peaks(snippet_id, tail) => {
                 self.asking.remove(&snippet_id);
 
-                // Whether this reply moved anything on at all. An empty one is
-                // the answer for a take the server has no more audio for, and it
-                // is what stops the chain below being a request loop: a take
-                // claiming more length than its recording has would otherwise ask
-                // for the same missing tail as fast as the wire could carry it.
-                let carried = !tail.min.is_empty();
-
                 // `make_mut` is what publishes the change: a summary that grows
                 // moves to a new address, which is precisely what `Waveform`
                 // compares. The copy costs a memcpy of a few tens of kilobytes
@@ -2212,11 +2213,17 @@ impl Component for Tracks {
                 // take on screen.
                 let peaks = Rc::make_mut(self.peaks.entry(snippet_id).or_default());
 
-                // A tail that does not begin where this copy leaves off belongs
-                // somewhere else, and is dropped rather than glued on: a summary
-                // silently concatenated at the wrong place is a waveform that
-                // stops matching the audio.
-                let taken = peaks.absorb(
+                // **A reply that does not carry straight on replaces what is
+                // held**, rather than being glued to the end of a summary of
+                // something else: a take can be re-cut, and a lane zoomed or
+                // scrolled, while a request is in flight, and the answer to the
+                // old question is still an answer about the same recording. What
+                // it cannot be is a continuation, and `absorb` says which of the
+                // two it was.
+                //
+                // Placed by `origin` either way, so even a stale window is drawn
+                // exactly against the audio it summarises; see `Waveform::from`.
+                peaks.absorb(
                     tail.first,
                     tail.bucket,
                     tail.channels,
@@ -2224,15 +2231,6 @@ impl Component for Tracks {
                     &tail.min,
                     &tail.max,
                 );
-
-                // Nothing here knows what to ask for next, since the copy and the
-                // answer disagree about where this take's summary even starts. So
-                // the stretch is given up and the whole of it asked for again,
-                // which is the one ask that cannot be refused — and which is
-                // therefore also what stops this retrying for ever.
-                if !taken {
-                    self.drawn.remove(&snippet_id);
-                }
 
                 // **An answer is where the next question comes from.** A reply
                 // only ever carries the piece that was asked for, and by the time
@@ -2244,15 +2242,13 @@ impl Component for Tracks {
                 // pulled in and then back out left the waveform stopping short at
                 // the old edge until it was moved or the page reloaded.
                 //
-                // Both conditions are strictly progressing, so this terminates: a
-                // tail that carried buckets brings the summary nearer a length it
-                // cannot exceed, and a missing stretch is filled in by the one ask
-                // that then records it.
-                if carried || !self.drawn.contains_key(&snippet_id) {
-                    self.want_peaks(ctx);
-                }
+                // Unconditional, and it terminates for the reason `want_peaks`
+                // does at all: an ask that has not changed is not made again, so
+                // this asks at most once more and only when something moved
+                // while the reply was in flight.
+                self.want_peaks(ctx);
 
-                taken
+                true
             }
             Msg::Seek(at) => {
                 let position = self.frames_of(at);
@@ -4440,6 +4436,21 @@ impl Tracks {
         let left = self.percent_of(at);
         let width = (self.percent_of(at + snippet.len) - left).max(0.2);
 
+        // **A take that is not on screen has no waveform drawn for it.**
+        //
+        // `percent_of` is unclamped and the timeline clips, so a take outside
+        // the view is laid out and painted nowhere — but the polygon for it is
+        // built all the same: a few thousand coordinates formatted into a
+        // `points` string, per channel, per take, and this window renders on the
+        // meter frame. A session of takes is most of them off screen most of the
+        // time, and none of that work says anything.
+        //
+        // The *box* stays, because that is what the take is and it costs two
+        // numbers; and the summary stays held, so scrolling back to it draws
+        // straight away rather than asking again. See `Tracks::ask_for`, which
+        // is the same rule one layer up — an unseen take is not fetched either.
+        let seen = left < 100.0 && left + width > 0.0;
+
         // A rate that is not the graph's is drawn but cannot be played, and the
         // lane says so rather than leaving a take that is simply silent. The
         // rate is the *recording's*: a take is a stretch of one and has no rate
@@ -4593,6 +4604,7 @@ impl Tracks {
                 {oncontextmenu}
                 {title}
             >
+                if seen {
                 <Waveform
                     peaks={self.peaks.get(&snippet_id).cloned()}
                     // Where the held summary's first bucket sits, relative to
@@ -4612,6 +4624,7 @@ impl Tracks {
                         })
                     }
                     len={snippet.len} />
+                }
                 {self.take_menu(ctx, track, snippet)}
                 // **The two edges, pulled to play more or less of the
                 // recording.** Nothing is written and nothing is trimmed: a
@@ -5321,49 +5334,17 @@ impl Tracks {
     /// bring back.
     fn want_peaks(&mut self, ctx: &Context<Self>) {
         // **Nothing is asked about the take under the hand.** A resize from the
-        // left moves `offset` on every pointer event, so this would give the
-        // stretch up and ask again dozens of times across one gesture. What is
-        // drawn meanwhile is the summary already held, placed against the take's
-        // own offset — which is exact for whatever it covers, since a summary
-        // says where in the recording it begins; see [`describes`] and
-        // [`missing`] for the two rules this walks.
+        // left moves `offset` on every pointer event, so this would ask again
+        // dozens of times across one gesture. What is drawn meanwhile is the
+        // summary already held, placed against the take's own offset — which is
+        // exact for whatever it covers, since a summary says where in the
+        // recording it begins.
         let dragging = match self.pressed {
             Some(Gesture::Edge { snippet, .. }) => Some(snippet),
             _ => None,
         };
 
-        {
-            let tracks = self.global.tracks().borrow();
-
-            let stale = tracks
-                .values()
-                .flat_map(|t| t.snippets.values())
-                .filter(|s| Some(s.id) != dragging)
-                .filter(|s| {
-                    self.drawn
-                        .get(&s.id)
-                        .is_some_and(|&asked| !describes(asked, s.offset, s.len))
-                })
-                .map(|s| s.id)
-                .collect::<Vec<_>>();
-
-            // **Forgetting what was asked, never what is held.** Dropping the
-            // stretch is what makes the walk below start again from the
-            // beginning; dropping the *summary* as well is what made a take flash
-            // to a flat bar for one round trip the instant an edge was let go,
-            // which is the moment a hand is looking straight at it.
-            //
-            // It does not have to go, because a summary says where it belongs:
-            // `origin` is a place in the recording, so what is held goes on being
-            // drawn exactly against whatever the take now plays. A take cut into
-            // draws past its own edge and is clipped there; one pulled longer
-            // draws as far as it goes and is completed when the answer lands.
-            // Both are right as far as they are drawn, which a flat bar is not.
-            for snippet_id in stale {
-                self.drawn.remove(&snippet_id);
-            }
-        }
-
+        let bucket = api::peak_bucket(self.want_bucket());
         let mut wanted = Vec::new();
 
         {
@@ -5381,37 +5362,112 @@ impl Tracks {
                         continue;
                     }
 
-                    let held = self.peaks.get(&snippet.id);
-                    let bucket = held.map(|p| p.bucket).unwrap_or(0);
-                    let have = held.map(|p| p.len()).unwrap_or(0);
+                    let ask = self.ask_for(snippet, bucket);
 
-                    // A take whose stretch has gone — cut into above, or never
-                    // asked about at all — starts again from the beginning, so
-                    // the reply replaces what is on screen rather than being
-                    // glued to the end of a summary of something else.
-                    let fresh = !self.drawn.contains_key(&snippet.id);
-
-                    let Some(from) = missing(fresh, have, bucket, snippet.len) else {
+                    // **Nothing is asked twice.** The whole of what stops this
+                    // being a request loop: an answer that came back short — a
+                    // take with no audio, a coarse bucket the recorder has not
+                    // filled yet — leaves the ask unchanged, so it is not asked
+                    // again until something about it moves. What can move is in
+                    // `Ask` and nothing else: the stretch the take plays, the
+                    // resolution the zoom wants, and the window on screen.
+                    if self.drawn.get(&snippet.id) == Some(&ask) {
                         continue;
+                    }
+
+                    // A take entirely off screen is not drawn, so there is
+                    // nothing to fetch for it. Recorded all the same, so that
+                    // scrolling back to it asks once rather than every tick.
+                    if ask.to <= ask.from {
+                        self.drawn.insert(snippet.id, ask);
+                        continue;
+                    }
+
+                    // Whether this carries on from what is held, which is what a
+                    // take being recorded does four times a second: same window
+                    // start, same resolution, same stretch, and only the far end
+                    // moved. Then the ask is for the tail alone, which is the
+                    // difference between a tail per tick and a copy of
+                    // everything so far — quadratic over a long take.
+                    let held = self.peaks.get(&snippet.id);
+
+                    let carries_on = self.drawn.get(&snippet.id).is_some_and(|was| {
+                        was.from == ask.from
+                            && was.bucket == ask.bucket
+                            && was.offset == ask.offset
+                            && held.is_some_and(|p| p.bucket == ask.bucket)
+                    });
+
+                    let from = match (carries_on, held) {
+                        (true, Some(held)) => (held.first + held.len()) as u32,
+                        _ => ask.from,
                     };
 
-                    wanted.push((snippet.id, from, (snippet.offset, snippet.len)));
+                    if from >= ask.to {
+                        self.drawn.insert(snippet.id, ask);
+                        continue;
+                    }
+
+                    wanted.push((snippet.id, ask, from));
                 }
             }
         }
 
-        for (snippet_id, from, stretch) in wanted {
+        for (snippet_id, ask, from) in wanted {
             self.asking.insert(snippet_id);
 
-            // What this ask is *for*, so that a later cut can tell that the
-            // answer no longer describes the take.
-            self.drawn.insert(snippet_id, stretch);
+            // What this ask is *for*, so that a later cut, zoom or scroll can
+            // tell that the answer no longer describes what is on screen.
+            self.drawn.insert(snippet_id, ask);
 
             let on_peaks = ctx
                 .link()
                 .callback(move |tail| Msg::Peaks(snippet_id, tail));
 
-            self.global.snippet_peaks(snippet_id, from, on_peaks);
+            self.global
+                .snippet_peaks(snippet_id, from, ask.to, ask.bucket, on_peaks);
+        }
+    }
+
+    /// How many frames one drawn column of a waveform is worth at this zoom.
+    ///
+    /// The whole view divided by the most columns worth drawing across it. That
+    /// is what decides which resolution of the summary a lane asks for, and it
+    /// is a property of the *zoom* rather than of any take: two takes on screen
+    /// together are drawn against the same ruler, so they are drawn from the
+    /// same resolution.
+    fn want_bucket(&self) -> u32 {
+        let frames = self.span * self.rate() / VIEW_COLUMNS;
+        frames.max(1.0).min(f64::from(u32::MAX)) as u32
+    }
+
+    /// What a take's waveform is wanted at: which stretch it plays, at what
+    /// resolution, and which window of it is on screen.
+    ///
+    /// **The window is why this exists.** A take longer than the view is drawn
+    /// through a hole, and at five seconds across that hole is a sliver of an
+    /// hour-long recording — so asking for the whole take at a resolution chosen
+    /// for the sliver is a hundred megabytes to draw two thousand columns. The
+    /// margin either side is what keeps a small scroll from being a re-fetch.
+    fn ask_for(&self, snippet: &Snippet, bucket: u32) -> Ask {
+        let rate = self.rate();
+        let at = snippet.at as f64 / rate;
+
+        let near = ((self.start - self.span * VIEW_MARGIN) - at).max(0.0) * rate;
+        let far = ((self.start + self.span * (1.0 + VIEW_MARGIN)) - at).max(0.0) * rate;
+
+        let stride = u64::from(bucket.max(1));
+        let len = snippet.len;
+
+        let from = (near as u64).min(len) / stride;
+        let to = (far as u64).min(len).div_ceil(stride);
+
+        Ask {
+            offset: snippet.offset,
+            len,
+            bucket,
+            from: from.min(u64::from(u32::MAX)) as u32,
+            to: to.min(u64::from(u32::MAX)) as u32,
         }
     }
 
@@ -5706,55 +5762,65 @@ mod tests {
         assert_eq!(timecode(3661.5), "1:01:01.500");
     }
 
-    /// A summary is only good for the stretch it was asked about, and a take
-    /// that has merely *grown* is still playing that stretch.
+    /// **What a waveform is fetched for, and what makes it be fetched again.**
     ///
-    /// The distinction is the difference between a waveform that grows with a
-    /// recording and one thrown away and re-fetched whole four times a second.
+    /// The whole of the asking rule is that an [`Ask`] which has not changed is
+    /// not made again, so what belongs in one is exactly the questions whose
+    /// answers differ — and no more, or a take is re-fetched for a reason that
+    /// does not change what comes back.
     #[test]
-    fn a_summary_survives_a_take_growing_and_nothing_else() {
-        use super::describes;
+    fn a_waveform_is_asked_for_again_only_when_something_moved() {
+        use super::Ask;
 
-        // The take it was asked about, unchanged.
-        assert!(describes((100, 500), 100, 500));
+        let base = Ask {
+            offset: 100,
+            len: 500,
+            bucket: 64,
+            from: 0,
+            to: 8,
+        };
 
         // Still being recorded, or pulled longer by its right edge: the same
-        // stretch with more after it.
-        assert!(describes((100, 500), 100, 900));
-
-        // Cut into from the right, so what is held runs past the take's end.
-        assert!(!describes((100, 500), 100, 300));
+        // window at the same resolution, reaching further. Different, because
+        // there is more to fetch — and the far end alone moved, which is what
+        // `want_peaks` reads as a tail rather than a replacement.
+        assert_ne!(
+            base,
+            Ask {
+                len: 900,
+                to: 14,
+                ..base
+            }
+        );
 
         // Either edge pulled from the left moves `offset`, which is a different
         // stretch of the recording however long it now is.
-        assert!(!describes((100, 500), 150, 450));
-        assert!(!describes((100, 500), 50, 550));
-    }
+        assert_ne!(
+            base,
+            Ask {
+                offset: 150,
+                len: 450,
+                ..base
+            }
+        );
 
-    /// What is left to ask for, which is the only thing that stops the asking.
-    #[test]
-    fn a_take_is_asked_about_until_it_is_whole() {
-        use super::missing;
+        // Zoomed: the same take, wanted at a coarser resolution, and the window
+        // counted in that resolution's buckets.
+        assert_ne!(
+            base,
+            Ask {
+                bucket: 512,
+                to: 1,
+                ..base
+            }
+        );
 
-        // Never asked about, or holding a stretch the take no longer plays: the
-        // whole of it, so the answer replaces rather than appends.
-        assert_eq!(missing(true, 0, 0, 4_000), Some(0));
-        assert_eq!(missing(true, 40, 100, 4_000), Some(0));
+        // Scrolled past its head: a later window of the same take.
+        assert_ne!(base, Ask { from: 4, ..base });
 
-        // Nothing is known about it yet, not even how wide a column is.
-        assert_eq!(missing(false, 0, 0, 4_000), Some(0));
-
-        // Drawn the whole way, which must not be asked about again — this is
-        // what stops `Msg::Peaks` chaining for ever.
-        assert_eq!(missing(false, 40, 100, 4_000), None);
-
-        // A take being recorded, or one pulled longer: the tail alone, from
-        // where this copy leaves off.
-        assert_eq!(missing(false, 40, 100, 9_000), Some(40));
-
-        // A take shorter than the summary already covers wants nothing. It is
-        // reached by a cut, which is a *fresh* stretch and asked for above.
-        assert_eq!(missing(false, 40, 100, 1_000), None);
+        // And nothing having moved is the case that must *not* ask, since an
+        // answer that came back short leaves this untouched.
+        assert_eq!(base, Ask { ..base });
     }
 
     /// **A selection dragged past the start stops as one.**

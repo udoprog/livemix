@@ -3264,33 +3264,47 @@ impl<'a> SharedState<'a> {
 
         let peaks = live
             .entry(snippet_id)
-            .or_insert_with(|| crate::tracks::file::Peaks {
-                bucket,
-                channels,
-                min: Vec::new(),
-                max: Vec::new(),
-            });
+            .or_insert_with(|| crate::tracks::file::Peaks::new(bucket, channels));
 
-        peaks.min.extend_from_slice(min);
-        peaks.max.extend_from_slice(max);
+        // Only the finest level, which is the whole of what a take being written
+        // holds: a coarse bucket is not final until every fine one under it has
+        // closed, and the coarse levels are folded out of this on demand. See
+        // `Peaks::fold_from`.
+        if let Some(level) = peaks.levels.first_mut() {
+            level.min.extend_from_slice(min);
+            level.max.extend_from_slice(max);
+        }
     }
 
-    /// A stretch of the waveform of a take that is still being written.
+    /// A stretch of the waveform of a take that is still being written, at
+    /// whatever resolution the asker can use.
     ///
     /// `None` for a take that is finished, or was never recorded by this run:
     /// its summary is beside the recording, and that is where it is read from.
     /// Answers only the buckets from `from` onwards, so watching a take grow
-    /// costs a tail rather than a copy.
+    /// costs a tail rather than a copy — and `from` is counted in buckets of the
+    /// level being answered, not of the one being held.
+    ///
+    /// `want` is the coarsest bucket the asker can draw with, in frames; the
+    /// answer says which it actually got.
     pub(crate) fn live_peaks(
         &self,
         snippet_id: SnippetId,
+        want: u32,
         from: usize,
+        to: usize,
     ) -> Option<(u32, u8, Vec<f32>, Vec<f32>)> {
         let live = self.inner.live_peaks.lock();
         let peaks = live.get(&snippet_id)?;
-        let (min, max) = peaks.slice(from, peaks.len());
 
-        Some((peaks.bucket, peaks.channels, min.to_vec(), max.to_vec()))
+        // Which level *would* be answered if the pyramid were built, which for a
+        // take being written it is not: the levels are folded here instead, so
+        // the choice is made against what the finest level can be folded into
+        // rather than against what is held.
+        let level = crate::tracks::file::level_for(peaks.bucket, want);
+        let (min, max) = peaks.fold_from(level, from, to);
+
+        Some((peaks.bucket_at(level), peaks.channels, min, max))
     }
 
     /// Forget a take's live waveform, which the file beside it now holds.

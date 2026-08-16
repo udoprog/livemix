@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! 20260815T142305-<RecordingId>.wav    f32, the strip's width, the graph rate
-//! 20260815T142305-<RecordingId>.peaks  min/max per bucket, for the waveform
+//! 20260815T142305-<RecordingId>.peaks  min/max per bucket, at every resolution
 //! ```
 //!
 //! The stem is when the take started, then the take's own identifier. The
@@ -25,6 +25,13 @@
 //! 99.99% of them is the wrong shape of answer, so the peaks are accumulated as
 //! the take is written — which costs one `peak_abs` per bucket over samples
 //! already in cache — and it is the summary that crosses the wire.
+//!
+//! **And it is a pyramid, not one run of buckets**, because one resolution
+//! cannot serve both ends of the zoom: fine enough to draw a syllable at five
+//! seconds across, an hour of audio is millions of buckets; coarse enough to
+//! send whole, and a take looked at closely is drawn as steps. Each level is
+//! half as fine as the one below it, so the whole thing costs twice the finest
+//! and a lane asks for the one its zoom can use. See [`Peaks`].
 //!
 //! **The WAV is the truth and the summary is a convenience.** A peaks file that
 //! is missing or will not decode is rebuilt by reading the WAV, which is the
@@ -48,53 +55,160 @@ use anyhow::{Context, Result};
 use api::RecordingId;
 use musli::{Decode, Encode};
 
-/// How many frames one drawn column of a waveform stands for.
+/// How many frames one bucket of the finest level stands for, and how many
+/// levels a summary is kept at.
 ///
-/// A tenth of a millisecond at 48 kHz is finer than any lane is ever drawn, so
-/// zooming in stays honest and the browser downsamples the summary rather than
-/// asking for a better one. It costs about 16 KB a minute a channel, against
-/// about 11 MB for the audio itself.
-pub(crate) const PEAK_BUCKET: u32 = 256;
+/// [`api::PEAK_BUCKET`] and [`api::PEAK_LEVELS`], because **both ends have to
+/// agree what resolution a request is answered at**: a lane asks for a window in
+/// buckets of the level it is about to be given, and works out which that is
+/// with the same arithmetic the server uses. Named here as well so that the
+/// reasons for these numbers sit beside the code that writes them.
+///
+/// The cost is why the levels exist at all. At 48 kHz the finest is about 6 KB
+/// a second a channel, and the whole pyramid is twice that; a minute of stereo
+/// comes to a megabyte and a half, against twenty-three for the audio it
+/// summarises. It was 256 frames and one level — coarser than a pixel at the
+/// closest zoom — and a take examined closely was drawn as steps rather than as
+/// a waveform.
+pub(crate) const PEAK_BUCKET: u32 = api::PEAK_BUCKET;
+pub(crate) const PEAK_LEVELS: usize = api::PEAK_LEVELS as usize;
 
 /// The extension a take's audio is written under.
 pub(crate) const WAV: &str = "wav";
 /// The extension its summary is written under.
 pub(crate) const PEAKS: &str = "peaks";
 
-/// A take's waveform, as the lane draws it.
+/// Which level of a pyramid whose finest bucket is `bucket` answers a client
+/// that wants a bucket of `want` frames.
+///
+/// [`api::peak_level`] wherever the pyramid is livemix's own, which is every
+/// summary it writes; the `bucket` argument is what makes this answer for one
+/// read back from a file written under a different finest bucket, which is a
+/// summary that is about to be rebuilt anyway.
+///
+/// The rule is asked in two places and only one of them has a pyramid to ask: a
+/// take being written holds its finest level alone and folds the rest out of it
+/// on demand, so a level chosen against what is *held* would answer level zero
+/// for everything and hand a browser a million buckets it asked not to have.
+pub(crate) fn level_for(bucket: u32, want: u32) -> usize {
+    if bucket == api::PEAK_BUCKET {
+        return api::peak_level(want) as usize;
+    }
+
+    let bucket = u64::from(bucket.max(1));
+    let want = u64::from(want.max(1));
+    let mut level = 0;
+
+    while level + 1 < PEAK_LEVELS && bucket << (level + 1) <= want {
+        level += 1;
+    }
+
+    level
+}
+
+/// One resolution of a summary: the lowest and highest sample in each of its
+/// buckets, one pair per channel per bucket, interleaved the way the audio is.
+///
+/// Both rather than an absolute peak: a waveform drawn from `|peak|` mirrored
+/// about the centre is symmetrical, which is a shape almost no real signal has,
+/// and asymmetry is exactly what a look at a waveform is for — it is how a
+/// clipped take and a DC offset are recognised at a glance.
+#[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
+pub(crate) struct Level {
+    pub(crate) min: Vec<f32>,
+    pub(crate) max: Vec<f32>,
+}
+
+/// A take's waveform, as the lane draws it: **a pyramid, finest level first**.
+///
+/// One flat run of buckets cannot serve both ends of the zoom. Fine enough to
+/// draw a syllable at five seconds across, an hour-long recording is millions of
+/// buckets and a browser that only wants two thousand of them has to be sent —
+/// and then throw away — all of them. Coarse enough to send whole, and a take
+/// looked at closely is drawn as steps.
+///
+/// So the summary is kept at every resolution that matters, each level half as
+/// fine as the one below it, and a client asks for the one its zoom can actually
+/// use. The whole pyramid costs twice the finest level, since each level is half
+/// the size of the last and the series sums to two — which is the entire reason
+/// this shape is worth having rather than the obvious one.
+///
+/// Merging is **exact**: a coarse bucket is the min of the mins and the max of
+/// the maxes of the two under it, which is what a peak over a longer stretch
+/// means. So a coarser level is never a different answer, only a shorter one,
+/// and a drawing that changes level does not change shape.
 ///
 /// `musli::storage` — compact and positional — for the reason the `timings`
 /// cache row uses it: only this build ever reads it back, and a summary that
 /// will not decode is rebuilt from the audio rather than mourned. That does mean
 /// a field added here invalidates every existing summary, which is exactly the
-/// cost the rebuild makes affordable.
+/// cost the rebuild makes affordable — and is what makes growing this shape from
+/// one run into a pyramid a change nobody has to migrate.
 #[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
 pub(crate) struct Peaks {
-    /// How many frames each bucket covers.
+    /// How many frames one bucket of the finest level covers. Level `n` covers
+    /// `bucket << n`.
     pub(crate) bucket: u32,
-    /// How many channels are interleaved in `min` and `max`.
+    /// How many channels are interleaved in every level.
     pub(crate) channels: u8,
-    /// The lowest and highest sample in each bucket, one pair per channel per
-    /// bucket, interleaved the way the audio is.
-    ///
-    /// Both rather than an absolute peak: a waveform drawn from `|peak|`
-    /// mirrored about the centre is symmetrical, which is a shape almost no
-    /// real signal has, and asymmetry is exactly what a look at a waveform is
-    /// for — it is how a clipped take and a DC offset are recognised at a
-    /// glance.
-    pub(crate) min: Vec<f32>,
-    pub(crate) max: Vec<f32>,
+    /// Finest first. A summary being accumulated holds only the first of these;
+    /// the rest are built when the take finishes, and folded on demand until
+    /// then (see [`Peaks::fold_from`]).
+    pub(crate) levels: Vec<Level>,
 }
 
 impl Peaks {
-    /// How many buckets this summary holds.
-    #[inline]
-    pub(crate) fn len(&self) -> usize {
-        let channels = usize::from(self.channels).max(1);
-        self.min.len() / channels
+    /// A summary with one empty level, ready to be pushed into.
+    pub(crate) fn new(bucket: u32, channels: u8) -> Self {
+        Self {
+            bucket: bucket.max(1),
+            channels: channels.max(1),
+            levels: vec![Level::default()],
+        }
     }
 
-    /// The buckets in `range`, as two runs.
+    /// How many frames one bucket of `level` covers.
+    ///
+    /// Saturating rather than wrapping: a level past what a `u32` can express is
+    /// one nothing will ever ask for, and a bucket that wrapped to zero would be
+    /// a division by nothing everywhere downstream.
+    #[inline]
+    pub(crate) fn bucket_at(&self, level: usize) -> u32 {
+        self.bucket
+            .max(1)
+            .checked_shl(level as u32)
+            .unwrap_or(u32::MAX)
+    }
+
+    /// How many buckets `level` holds. Zero for a level that is not there.
+    #[inline]
+    pub(crate) fn len_at(&self, level: usize) -> usize {
+        let channels = usize::from(self.channels).max(1);
+
+        match self.levels.get(level) {
+            Some(level) => level.min.len() / channels,
+            None => 0,
+        }
+    }
+
+    /// The finest level held at all.
+    #[inline]
+    pub(crate) fn levels(&self) -> usize {
+        self.levels.len()
+    }
+
+    /// Which level to answer a client that wants a bucket of `want` frames.
+    ///
+    /// **The coarsest that is still at least as fine as asked for**, which is
+    /// what makes a zoomed-out lane cheap and a zoomed-in one sharp with the
+    /// same request. A `want` finer than anything held answers the finest there
+    /// is: the drawing is then as good as the summary gets, which is the honest
+    /// answer rather than a refusal.
+    pub(crate) fn level_for(&self, want: u32) -> usize {
+        level_for(self.bucket, want).min(self.levels().saturating_sub(1))
+    }
+
+    /// The buckets of `level` in `from..to`, as two runs.
     ///
     /// What a take is actually handed. A summary belongs to a *file*, and after
     /// a cut two takes name one file at different offsets — so what each of them
@@ -103,9 +217,13 @@ impl Peaks {
     ///
     /// A range past the end is not an error: a take being recorded is asked
     /// about a moment after it grew, so the answer is simply whatever is there.
-    pub(crate) fn slice(&self, from: usize, to: usize) -> (&[f32], &[f32]) {
+    pub(crate) fn slice(&self, level: usize, from: usize, to: usize) -> (&[f32], &[f32]) {
+        let Some(held) = self.levels.get(level) else {
+            return (&[], &[]);
+        };
+
         let channels = usize::from(self.channels).max(1);
-        let len = self.len();
+        let len = self.len_at(level);
 
         let from = from.min(len) * channels;
         let to = to.min(len) * channels;
@@ -114,7 +232,103 @@ impl Peaks {
             return (&[], &[]);
         }
 
-        (&self.min[from..to], &self.max[from..to])
+        (&held.min[from..to], &held.max[from..to])
+    }
+
+    /// Fold the finest level down to `level`, from coarse bucket `from` onwards.
+    ///
+    /// **What a take that is still being recorded is drawn from.** Only the
+    /// finest level is accumulated while a take is being written, because the
+    /// live summary is published as a run of *appends* and a coarse bucket is
+    /// not final until every fine bucket under it has closed — a partial one
+    /// handed over and then handed over again, fuller, would be a column that
+    /// had to be replaced, which is the one thing an append cannot do.
+    ///
+    /// So the coarse levels are worked out here instead, and only over the
+    /// **complete** groups: a group that is still filling is simply not answered
+    /// yet, and arrives when it closes. That is also what lets a take that has
+    /// just finished be picked up from where the live copy left off — the file's
+    /// pyramid rounds *up* at the very end, so the last partial group is exactly
+    /// the tail the next ask brings back.
+    ///
+    /// The cost is linear in what is being handed over rather than in the length
+    /// of the take, because `from` is where the client left off.
+    pub(crate) fn fold_from(&self, level: usize, from: usize, to: usize) -> (Vec<f32>, Vec<f32>) {
+        let channels = usize::from(self.channels).max(1);
+        let per = 1usize << level.min(31);
+        let fine = self.len_at(0);
+        let groups = fine / per;
+        let groups = groups.min(to);
+
+        if from >= groups {
+            return (Vec::new(), Vec::new());
+        }
+
+        let (mut min, mut max) = (Vec::new(), Vec::new());
+
+        let Some(held) = self.levels.first() else {
+            return (min, max);
+        };
+
+        for group in from..groups {
+            for channel in 0..channels {
+                let mut low = f32::INFINITY;
+                let mut high = f32::NEG_INFINITY;
+
+                for bucket in group * per..(group + 1) * per {
+                    let at = bucket * channels + channel;
+                    low = low.min(held.min[at]);
+                    high = high.max(held.max[at]);
+                }
+
+                min.push(low);
+                max.push(high);
+            }
+        }
+
+        (min, max)
+    }
+
+    /// Build every level above the finest one.
+    ///
+    /// Rounding **up**: an odd bucket at the end becomes a coarse bucket of its
+    /// own rather than being dropped, so the coarsest drawing of a take reaches
+    /// the end of it. That is the one place this differs from [`Self::fold_from`],
+    /// and deliberately — see there for why the live path can only answer
+    /// complete groups.
+    /// **Every level, always**, even where the one below it already holds a
+    /// single bucket. A short take then answers the same level a long one does
+    /// for the same zoom, which is what lets a client work out for itself what
+    /// resolution its request will come back at — and it has to, because the
+    /// window it asks for is counted in buckets of that resolution. A pyramid
+    /// that stopped early would answer a finer level than was asked for, and the
+    /// window would be read in the wrong unit. The padding is a pair per level.
+    fn build_levels(&mut self) {
+        let channels = usize::from(self.channels).max(1);
+        self.levels.truncate(1);
+
+        while self.levels() < PEAK_LEVELS {
+            let below = self.levels.last().expect("a level to fold");
+            let len = below.min.len() / channels;
+            let pairs = len.div_ceil(2);
+
+            let mut level = Level {
+                min: Vec::with_capacity(pairs * channels),
+                max: Vec::with_capacity(pairs * channels),
+            };
+
+            for pair in 0..pairs {
+                let (a, b) = (pair * 2, (pair * 2 + 1).min(len - 1));
+
+                for channel in 0..channels {
+                    let (l, r) = (a * channels + channel, b * channels + channel);
+                    level.min.push(below.min[l].min(below.min[r]));
+                    level.max.push(below.max[l].max(below.max[r]));
+                }
+            }
+
+            self.levels.push(level);
+        }
     }
 
     pub(crate) fn to_storage(&self) -> Result<Vec<u8>, musli::storage::Error> {
@@ -144,12 +358,7 @@ pub(crate) struct PeakWriter {
 impl PeakWriter {
     pub(crate) fn new(channels: u8) -> Self {
         Self {
-            peaks: Peaks {
-                bucket: PEAK_BUCKET,
-                channels: channels.max(1),
-                min: Vec::new(),
-                max: Vec::new(),
-            },
+            peaks: Peaks::new(PEAK_BUCKET, channels),
             min: [f32::INFINITY; api::MAX_CHANNELS],
             max: [f32::NEG_INFINITY; api::MAX_CHANNELS],
             frames: 0,
@@ -175,8 +384,14 @@ impl PeakWriter {
     }
 
     /// Close the bucket in progress and start a new one.
+    ///
+    /// **Only the finest level is accumulated here.** The coarser ones are built
+    /// when the take finishes and folded on demand until then; see
+    /// [`Peaks::fold_from`] for why a live summary cannot hold a partial coarse
+    /// bucket.
     fn close(&mut self) {
         let channels = usize::from(self.peaks.channels).max(1);
+        let level = self.peaks.levels.first_mut().expect("the finest level");
 
         for channel in 0..channels {
             // A bucket that took no samples is silence rather than infinity,
@@ -188,8 +403,8 @@ impl PeakWriter {
                 (self.min[channel], self.max[channel])
             };
 
-            self.peaks.min.push(min);
-            self.peaks.max.push(max);
+            level.min.push(min);
+            level.max.push(max);
         }
 
         self.min = [f32::INFINITY; api::MAX_CHANNELS];
@@ -197,16 +412,17 @@ impl PeakWriter {
         self.frames = 0;
     }
 
-    /// How many buckets are *closed*, and so final.
+    /// How many buckets of the finest level are *closed*, and so final.
     ///
     /// The bucket in progress is deliberately not counted. It is at most one
-    /// bucket — five milliseconds — behind, and leaving it out is what lets the
-    /// summary be published as a run of *appends*: a partial bucket handed over
-    /// and then handed over again, fuller, would be a column that had to be
-    /// replaced rather than added, which is the one thing an append cannot do.
+    /// bucket — under a millisecond and a half — behind, and leaving it out is
+    /// what lets the summary be published as a run of *appends*: a partial
+    /// bucket handed over and then handed over again, fuller, would be a column
+    /// that had to be replaced rather than added, which is the one thing an
+    /// append cannot do.
     #[inline]
     pub(crate) fn closed(&self) -> usize {
-        self.peaks.len()
+        self.peaks.len_at(0)
     }
 
     /// The closed buckets from `from` onwards, as two runs.
@@ -217,21 +433,23 @@ impl PeakWriter {
     /// which is exactly the length of take this matters for.
     #[inline]
     pub(crate) fn since(&self, from: usize) -> (&[f32], &[f32]) {
-        self.peaks.slice(from, self.peaks.len())
+        self.peaks.slice(0, from, self.peaks.len_at(0))
     }
 
-    /// How many frames each bucket covers, and how many channels it holds.
+    /// How many frames the finest bucket covers, and how many channels it holds.
     #[inline]
     pub(crate) fn shape(&self) -> (u32, u8) {
         (self.peaks.bucket, self.peaks.channels)
     }
 
-    /// Finish, closing whatever bucket is in progress.
+    /// Finish, closing whatever bucket is in progress and building the levels
+    /// above the finest one.
     pub(crate) fn finish(mut self) -> Peaks {
         if self.frames > 0 {
             self.close();
         }
 
+        self.peaks.build_levels();
         self.peaks
     }
 }
@@ -524,7 +742,7 @@ pub(crate) fn store_peaks(directory: &Path, stem: &str, peaks: &Peaks) -> Result
 mod tests {
     use api::RecordingId;
 
-    use super::{PeakWriter, Peaks, civil_from_days, stem};
+    use super::{PEAK_LEVELS, PeakWriter, Peaks, civil_from_days, level_for, stem};
 
     /// **A take that does not fit is folded, not restrided.**
     ///
@@ -592,9 +810,15 @@ mod tests {
         writer.push(&[0.5, -0.25, 0.75, -1.0, 0.1, 0.2, 0.3, 0.4]);
         let peaks = writer.finish();
 
-        assert_eq!(peaks.len(), 2);
-        assert_eq!(peaks.min, vec![-1.0, 0.1]);
-        assert_eq!(peaks.max, vec![0.75, 0.4]);
+        assert_eq!(peaks.len_at(0), 2);
+        assert_eq!(peaks.levels[0].min, vec![-1.0, 0.1]);
+        assert_eq!(peaks.levels[0].max, vec![0.75, 0.4]);
+
+        // And the level above it is the two of them merged, which is what makes
+        // a coarser drawing the same shape rather than a different answer.
+        assert_eq!(peaks.len_at(1), 1);
+        assert_eq!(peaks.levels[1].min, vec![-1.0]);
+        assert_eq!(peaks.levels[1].max, vec![0.75]);
 
         let bytes = peaks.to_storage().unwrap();
         assert_eq!(Peaks::from_storage(&bytes).unwrap(), peaks);
@@ -622,8 +846,8 @@ mod tests {
         // progress, so a take that stopped mid-bucket keeps its last column.
         writer.push(&[0.75]);
         let peaks = writer.finish();
-        assert_eq!(peaks.len(), 2);
-        assert_eq!(peaks.max, vec![0.5, 0.75]);
+        assert_eq!(peaks.len_at(0), 2);
+        assert_eq!(peaks.levels[0].max, vec![0.5, 0.75]);
     }
 
     /// What a take is handed is its own stretch of the recording, which after a
@@ -636,16 +860,16 @@ mod tests {
         writer.push(&[0.1, 0.2, 0.3, 0.4]);
         let peaks = writer.finish();
 
-        let (min, max) = peaks.slice(1, 3);
+        let (min, max) = peaks.slice(0, 1, 3);
         assert_eq!(min, [0.2, 0.3]);
         assert_eq!(max, [0.2, 0.3]);
 
         // Past the end is whatever is there rather than an error: a take being
         // recorded is asked about a moment after it grew.
-        let (min, _) = peaks.slice(3, 99);
+        let (min, _) = peaks.slice(0, 3, 99);
         assert_eq!(min, [0.4]);
 
-        let (min, _) = peaks.slice(99, 100);
+        let (min, _) = peaks.slice(0, 99, 100);
         assert!(min.is_empty());
     }
 
@@ -660,8 +884,111 @@ mod tests {
         writer.push(&[1.0, -0.25, 0.5, -1.0]);
         let peaks = writer.finish();
 
-        assert_eq!(peaks.len(), 1);
-        assert_eq!(peaks.min, vec![0.5, -1.0]);
-        assert_eq!(peaks.max, vec![1.0, -0.25]);
+        assert_eq!(peaks.len_at(0), 1);
+        assert_eq!(peaks.levels[0].min, vec![0.5, -1.0]);
+        assert_eq!(peaks.levels[0].max, vec![1.0, -0.25]);
+    }
+
+    /// **A coarser level is the same answer, only shorter.**
+    ///
+    /// The whole claim the pyramid makes: merging two buckets is the min of the
+    /// mins and the max of the maxes, so a take drawn at one level and at the
+    /// next has the same shape and the same extremes. A level that averaged, or
+    /// that sampled every other bucket, would lose exactly the single loud
+    /// moment a waveform is looked at to find.
+    #[test]
+    fn a_coarse_level_is_the_fine_one_merged() {
+        let mut writer = PeakWriter::new(1);
+        writer.peaks.bucket = 1;
+
+        // A spike in the middle, which every level has to keep.
+        writer.push(&[0.1, -0.2, 1.0, 0.05, -0.3, 0.4, 0.2, -0.9]);
+        let peaks = writer.finish();
+
+        assert_eq!(peaks.len_at(0), 8);
+        assert_eq!(peaks.len_at(1), 4);
+        assert_eq!(peaks.len_at(2), 2);
+        assert_eq!(peaks.len_at(3), 1);
+
+        // Every level reaches both extremes of the whole take.
+        for level in 0..peaks.levels() {
+            let (min, max) = peaks.slice(level, 0, usize::MAX);
+
+            assert_eq!(
+                min.iter().copied().fold(f32::INFINITY, f32::min),
+                -0.9,
+                "level {level} lost the trough"
+            );
+
+            assert_eq!(
+                max.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+                1.0,
+                "level {level} lost the peak"
+            );
+        }
+
+        // Every level exists, even past the point where there is one bucket
+        // left: a client works out which level its request lands on and counts
+        // its window in that level's buckets, so a pyramid that stopped early
+        // would answer in a unit nobody asked in. See `Peaks::build_levels`.
+        assert_eq!(peaks.levels(), PEAK_LEVELS);
+        assert_eq!(peaks.len_at(PEAK_LEVELS - 1), 1);
+    }
+
+    /// **A take being written folds its coarse levels out of the fine one**, and
+    /// only over complete groups: a coarse bucket that is still filling is not
+    /// final, and the live summary is published as a run of appends.
+    ///
+    /// The tail that is left out is exactly what the file picks up when the take
+    /// stops, since the file's pyramid rounds up where this rounds down.
+    #[test]
+    fn a_live_summary_folds_only_the_groups_that_have_closed() {
+        let mut writer = PeakWriter::new(1);
+        writer.peaks.bucket = 1;
+
+        // Three fine buckets: one complete pair at level one, and a leftover.
+        writer.push(&[0.1, 1.0, -0.5]);
+
+        let live = &writer.peaks;
+        let (min, max) = live.fold_from(1, 0, usize::MAX);
+
+        assert_eq!(min, [0.1], "the closed pair, and not the odd one after it");
+        assert_eq!(max, [1.0]);
+
+        // And from where a client left off, which is what makes watching a take
+        // grow cost a tail rather than a copy.
+        let (min, _) = live.fold_from(1, 1, usize::MAX);
+        assert!(min.is_empty());
+
+        // Finished, the odd bucket becomes a coarse bucket of its own — the very
+        // tail the next ask brings back.
+        let peaks = writer.finish();
+        assert_eq!(peaks.len_at(1), 2);
+        assert_eq!(peaks.levels[1].min, vec![0.1, -0.5]);
+    }
+
+    /// The coarsest level that is still at least as fine as asked for.
+    #[test]
+    fn a_request_lands_on_the_level_it_can_use() {
+        assert_eq!(
+            level_for(64, 1),
+            0,
+            "finer than anything held is the finest"
+        );
+        assert_eq!(level_for(64, 64), 0);
+        assert_eq!(level_for(64, 127), 0, "not quite two buckets is one");
+        assert_eq!(level_for(64, 128), 1);
+        assert_eq!(level_for(64, 4096), 6);
+
+        // Bounded by what there is rather than running off the top.
+        assert_eq!(level_for(64, u32::MAX), PEAK_LEVELS - 1);
+
+        // The same rule both ends of the wire speak; see `api::peak_level`.
+        for want in [1u32, 63, 64, 65, 1_000, 100_000, u32::MAX] {
+            assert_eq!(
+                level_for(api::PEAK_BUCKET, want),
+                api::peak_level(want) as usize
+            );
+        }
     }
 }

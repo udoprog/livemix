@@ -480,6 +480,19 @@ pub(crate) struct Peaks {
     /// `offset`, and never against what was asked for. That is one subtraction
     /// that cannot go stale.
     pub(crate) origin: u64,
+    /// Which bucket of the take the run below starts at.
+    ///
+    /// **A lane holds the window of a take it can see, not the whole of one.**
+    /// At five seconds across, a take of an hour is a sliver, and a summary fine
+    /// enough to draw that sliver is a hundred megabytes of the rest of it. So
+    /// what is held is a window, and this is where it begins — the same number
+    /// the next request continues from, which is what makes a take being
+    /// recorded an append rather than a re-fetch.
+    ///
+    /// Not the same quantity as `origin`, which is a frame of the *recording*
+    /// and is what the drawing is placed by: this is in buckets and is only ever
+    /// about whether one answer continues another.
+    pub(crate) first: usize,
     pub(crate) min: Vec<f32>,
     pub(crate) max: Vec<f32>,
 }
@@ -502,6 +515,13 @@ impl Peaks {
     /// A reply that starts at zero replaces rather than appends, which is how a
     /// lane asking about a take for the first time — and one whose take was
     /// re-cut — arrives at a correct drawing.
+    ///
+    /// **A reply at a different resolution is dropped too.** A summary is kept
+    /// at several, and which one a lane wants moves with its zoom — so an answer
+    /// at one bucket appended to a run at another would be a waveform whose
+    /// second half was drawn at a scale its first half was not. The zoom that
+    /// changed the resolution asks again from the beginning, which replaces the
+    /// lot; see `missing` in `components/tracks.rs`.
     pub(crate) fn absorb(
         &mut self,
         first: usize,
@@ -511,19 +531,26 @@ impl Peaks {
         min: &[f32],
         max: &[f32],
     ) -> bool {
-        if first == 0 {
+        // Whether this carries straight on from what is held. Everything else —
+        // a different resolution, a different width, a window that begins
+        // somewhere else — *replaces*, because those are the answers to a
+        // different question and gluing one onto the other is a waveform whose
+        // halves are drawn to two different scales.
+        let carries_on =
+            bucket == self.bucket && channels == self.channels && first == self.first + self.len();
+
+        if !carries_on {
             self.bucket = bucket;
             self.channels = channels;
             self.origin = origin;
+            self.first = first;
             self.min.clear();
             self.max.clear();
-        } else if first != self.len() || channels != self.channels {
-            return false;
         }
 
         self.min.extend_from_slice(min);
         self.max.extend_from_slice(max);
-        true
+        carries_on
     }
 
     /// Whether there is anything to draw.
@@ -3705,6 +3732,8 @@ impl Global {
         &self,
         snippet_id: SnippetId,
         from: u32,
+        to: u32,
+        bucket: u32,
         on_peaks: Callback<PeaksTail>,
     ) {
         self.when_open(move |state| {
@@ -3717,7 +3746,12 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::SnippetPeaksRequest { snippet_id, from })
+                .body(api::SnippetPeaksRequest {
+                    snippet_id,
+                    from,
+                    to,
+                    bucket,
+                })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {

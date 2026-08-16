@@ -22,13 +22,21 @@ use crate::state::Peaks;
 
 /// The most columns a take is drawn with.
 ///
-/// More than a take is ever wide in pixels at the zooms on offer, so the drawing
-/// is never the thing that limits what can be seen; few enough that the `points`
-/// attribute stays a few kilobytes.
+/// **A ceiling on the drawing, not on what can be seen.** What a lane holds is
+/// the window of a take that is on screen, fetched at the resolution its zoom
+/// can use (`VIEW_COLUMNS` in `components/tracks.rs`), so a take being drawn at
+/// its finest is already about one bucket a pixel and this only has to be
+/// comfortably above that. It was 512, which is *below* it: a take pulled across
+/// the window was drawn with five hundred columns however wide it was, and the
+/// waveform came out as steps — the summary was fine enough and the drawing threw
+/// it away.
+///
+/// Enough headroom for the fetched margin either side of the view as well, so
+/// scrolling does not coarsen what is already on screen.
 ///
 /// A *ceiling* rather than a count — see `view`, where how many buckets one
 /// column stands for is what is actually chosen.
-const COLUMNS: usize = 512;
+const COLUMNS: usize = 4096;
 
 /// How many buckets one drawn column stands for.
 ///
