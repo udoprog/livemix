@@ -72,6 +72,27 @@ input {
     }
 }
 
+// **A field joined to a button takes the room the button does not.**
+//
+// A run is as wide as whatever it is in — a menu is as wide as its widest row,
+// a form's control column as wide as its widest field — and the field is the
+// member that should absorb that: a name is as long as it is, where the button
+// beside it is a glyph and is a square whatever happens. Left to size itself the
+// input stood at its own minimum with the rest of the row empty beside it, which
+// reads as a form that failed to lay itself out.
+//
+// The same rule `row:has(> block.fill)` states for a run of blocks and
+// `.form-field > .btn` states for a form's own buttons, said here for the one
+// container that joins a field to one. A basis of zero rather than `.fill`'s, so
+// `.input-text`'s own minimum still holds the field open in a run with room to
+// spare.
+//
+// `.input-text` and not every field: a colour is a *swatch*, square by
+// construction, and one stretched across a menu would be a wall of one hue.
+.segmented > .input-text {
+    flex: 1 1 0;
+}
+
 // A colour has nothing to type into, so its field is a swatch the height of the
 // ones beside it rather than a text box.
 // Square, so the swatch is the same object whichever screen it is on.
