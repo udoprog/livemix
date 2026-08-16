@@ -3266,6 +3266,14 @@ impl<'a> SharedState<'a> {
             .entry(snippet_id)
             .or_insert_with(|| crate::tracks::file::Peaks::new(bucket, channels));
 
+        // **A take long enough to be decimated restates the whole of itself**,
+        // because every column it had now stands for half of what it does; see
+        // `file::LIVE_MAX_BUCKETS`. There is no append that can say that, so the
+        // writer sends the lot again and this drops what it held.
+        if peaks.bucket != bucket || peaks.channels != channels {
+            *peaks = crate::tracks::file::Peaks::new(bucket, channels);
+        }
+
         // Only the finest level, which is the whole of what a take being written
         // holds: a coarse bucket is not final until every fine one under it has
         // closed, and the coarse levels are folded out of this on demand. See

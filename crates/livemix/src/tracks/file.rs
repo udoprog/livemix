@@ -73,6 +73,25 @@ use musli::{Decode, Encode};
 pub(crate) const PEAK_BUCKET: u32 = api::PEAK_BUCKET;
 pub(crate) const PEAK_LEVELS: usize = api::PEAK_LEVELS as usize;
 
+/// The most buckets a take being *written* keeps at its finest level.
+///
+/// **The one structure here that grows without bound**, since a take is as long
+/// as somebody records for and its summary lives in shared state until the file
+/// beside the recording is written. At the finest bucket that is about twelve
+/// kilobytes a second for a stereo take, so an hour of one is forty megabytes of
+/// server memory — per armed lane.
+///
+/// So past this the finest level is halved in place and its bucket doubled
+/// ([`PeakWriter::decimate`]), which bounds a take being written at about
+/// sixteen megabytes of stereo however long it runs. Half a million buckets is
+/// eleven minutes at 48 kHz, so a take of ordinary length keeps the whole of the
+/// resolution and only a very long one gives any of it up — and gives it up
+/// gradually, halving again each time it doubles in length.
+///
+/// A power of two, so the level being halved always has an even number of
+/// buckets to pair off and the coarser grid lines up with the finer one.
+pub(crate) const LIVE_MAX_BUCKETS: usize = 1 << 19;
+
 /// The extension a take's audio is written under.
 pub(crate) const WAV: &str = "wav";
 /// The extension its summary is written under.
@@ -410,6 +429,51 @@ impl PeakWriter {
         self.min = [f32::INFINITY; api::MAX_CHANNELS];
         self.max = [f32::NEG_INFINITY; api::MAX_CHANNELS];
         self.frames = 0;
+
+        if self.peaks.len_at(0) >= LIVE_MAX_BUCKETS {
+            self.decimate();
+        }
+    }
+
+    /// Halve the finest level in place and double what a bucket of it covers.
+    ///
+    /// What bounds a take being written; see [`LIVE_MAX_BUCKETS`]. Every column
+    /// becomes the merge of the two under it, which is the same merge the levels
+    /// above are built with — so the summary does not change shape, only
+    /// coarseness, and it changes it once at a threshold rather than drifting.
+    ///
+    /// Done at a bucket boundary, which is the only place it is called from, so
+    /// the coarser grid starts where the finer one did: the level holds a power
+    /// of two buckets, so pairing them off leaves nothing over and the next
+    /// bucket begins on a multiple of the new size.
+    fn decimate(&mut self) {
+        let channels = usize::from(self.peaks.channels).max(1);
+        let Some(level) = self.peaks.levels.first_mut() else {
+            return;
+        };
+
+        let pairs = level.min.len() / channels / 2;
+
+        for pair in 0..pairs {
+            for channel in 0..channels {
+                let (a, b) = (
+                    pair * 2 * channels + channel,
+                    (pair * 2 + 1) * channels + channel,
+                );
+
+                level.min[pair * channels + channel] = level.min[a].min(level.min[b]);
+                level.max[pair * channels + channel] = level.max[a].max(level.max[b]);
+            }
+        }
+
+        level.min.truncate(pairs * channels);
+        level.max.truncate(pairs * channels);
+
+        // Saturating, which at this bucket size is a take longer than anything
+        // that can be recorded: what it would mean is a summary that stops
+        // getting coarser and starts growing again, which is the safe way round
+        // to be wrong.
+        self.peaks.bucket = self.peaks.bucket.saturating_mul(2);
     }
 
     /// How many buckets of the finest level are *closed*, and so final.
@@ -742,7 +806,9 @@ pub(crate) fn store_peaks(directory: &Path, stem: &str, peaks: &Peaks) -> Result
 mod tests {
     use api::RecordingId;
 
-    use super::{PEAK_LEVELS, PeakWriter, Peaks, civil_from_days, level_for, stem};
+    use super::{
+        LIVE_MAX_BUCKETS, PEAK_LEVELS, PeakWriter, Peaks, civil_from_days, level_for, stem,
+    };
 
     /// **A take that does not fit is folded, not restrided.**
     ///
@@ -965,6 +1031,44 @@ mod tests {
         let peaks = writer.finish();
         assert_eq!(peaks.len_at(1), 2);
         assert_eq!(peaks.levels[1].min, vec![0.1, -0.5]);
+    }
+
+    /// **A take being written is bounded**, however long it runs: past
+    /// [`LIVE_MAX_BUCKETS`] the finest level is halved and its bucket doubled,
+    /// which is the same merge every coarse level is built with — so the shape
+    /// survives and only the coarseness changes.
+    #[test]
+    fn a_long_take_coarsens_rather_than_growing_without_bound() {
+        let mut writer = PeakWriter::new(1);
+        writer.peaks.bucket = 1;
+
+        // Enough to cross the threshold twice, with a spike near the start that
+        // every coarsening has to keep.
+        let mut block = vec![0.0f32; LIVE_MAX_BUCKETS * 2 + 16];
+        block[3] = 1.0;
+        block[4] = -1.0;
+        writer.push(&block);
+
+        assert!(
+            writer.closed() <= LIVE_MAX_BUCKETS,
+            "held {} buckets, which is past the bound",
+            writer.closed()
+        );
+
+        // Coarser by exactly the factor it shrank by, so the summary still
+        // covers the same audio.
+        let (bucket, _) = writer.shape();
+        assert!(bucket > 1, "the bucket did not grow with the take");
+        assert!(
+            u64::from(bucket) * writer.closed() as u64 >= block.len() as u64 / 2,
+            "the summary no longer reaches the end of the take"
+        );
+
+        // And the loudest moment survives every halving, which is the whole
+        // claim a peak summary makes.
+        let (min, max) = writer.since(0);
+        assert_eq!(max.iter().copied().fold(f32::NEG_INFINITY, f32::max), 1.0);
+        assert_eq!(min.iter().copied().fold(f32::INFINITY, f32::min), -1.0);
     }
 
     /// The coarsest level that is still at least as fine as asked for.

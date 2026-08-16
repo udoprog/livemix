@@ -155,11 +155,19 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
     // A selection whose every track is empty is not an error, it is nothing to
     // save. Answered as such rather than as a zip holding no entries, which
     // downloads and then opens to nothing.
-    let Some(first) = rendered.first() else {
+    if rendered.is_empty() {
         return (StatusCode::NO_CONTENT, "nothing recorded").into_response();
-    };
+    }
+
+    // Moved out rather than cloned. A rendered take is the largest thing livemix
+    // ever holds, and an hour of one is hundreds of megabytes; copying it to
+    // answer with it is that figure twice for no reason. The same reasoning as
+    // `export::zip`, which consumes its inputs.
+    let mut rendered = rendered;
 
     if rendered.len() == 1 {
+        let first = rendered.pop().expect("one rendered take");
+
         return (
             [
                 (header::CONTENT_TYPE, String::from("audio/wav")),
@@ -168,12 +176,12 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
                     format!("attachment; filename=\"{}\"", first.name),
                 ),
             ],
-            first.bytes.clone(),
+            first.bytes,
         )
             .into_response();
     }
 
-    match crate::tracks::export::zip(&rendered) {
+    match crate::tracks::export::zip(rendered) {
         Ok(bytes) => (
             [
                 (header::CONTENT_TYPE, String::from("application/zip")),

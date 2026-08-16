@@ -262,7 +262,20 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
 /// Written out rather than pulled in: a stored entry is a local header, the
 /// bytes, and a central directory entry, and the payload here is already
 /// uncompressed audio that deflate would spend time on to save almost nothing.
-pub(crate) fn zip(files: &[Rendered]) -> Result<Vec<u8>> {
+///
+/// **Consuming, and each rendered take is dropped as it is copied in.** An
+/// export is the largest thing livemix ever holds in memory — an hour of eight
+/// stereo lanes renders to about eight gigabytes — and taking the takes by
+/// reference meant every one of them being alive at once *beside* the finished
+/// zip, which is that figure twice. Handed over, what is held at any moment is
+/// the part already zipped plus the part not yet zipped, which is the total and
+/// not double it.
+///
+/// It is still the total, and that is a real limit rather than a comfortable
+/// one: bounding it properly means streaming the response instead of answering
+/// it, which is a zip written with data descriptors and an axum body that is a
+/// stream. Worth doing, and not the same change as this.
+pub(crate) fn zip(files: Vec<Rendered>) -> Result<Vec<u8>> {
     let mut out = std::io::Cursor::new(Vec::new());
     let mut directory = Vec::new();
 
@@ -289,7 +302,7 @@ pub(crate) fn zip(files: &[Rendered]) -> Result<Vec<u8>> {
         out.write_all(name)?;
         out.write_all(&file.bytes)?;
 
-        directory.push((offset, crc, size, file.name.clone()));
+        directory.push((offset, crc, size, file.name));
     }
 
     let start = out.stream_position()? as u32;
@@ -418,7 +431,7 @@ mod tests {
             },
         ];
 
-        let out = zip(&files).unwrap();
+        let out = zip(files).unwrap();
 
         assert_eq!(&out[..4], b"PK\x03\x04");
         assert!(out.windows(4).any(|w| w == b"PK\x01\x02"));

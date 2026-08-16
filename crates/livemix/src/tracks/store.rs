@@ -78,6 +78,15 @@ struct Recording {
     /// copy: what is published each tick is the buckets that closed since this,
     /// and nothing before it is ever sent twice.
     published: usize,
+    /// What a published bucket covered when it was published.
+    ///
+    /// A take long enough to be decimated coarsens its whole summary at once
+    /// (see [`file::LIVE_MAX_BUCKETS`]), so every column already published now
+    /// stands for half of what it did. There is no append that says that, so the
+    /// watermark goes back to nothing and the lot is restated — which costs a
+    /// memcpy into shared state, not a request, since a browser only ever
+    /// receives what it asks for.
+    published_bucket: u32,
     /// Where on the transport this take begins.
     ///
     /// **What anchors it in time.** A take's length is what the transport has
@@ -548,10 +557,16 @@ fn capture(
         // have been writing a megabyte four times a second by the end of it —
         // and it bought nothing: a summary is rebuildable from the audio, so a
         // crash mid-take loses only work, not a recording.
+        let (bucket, channels) = take.peaks.shape();
+
+        if bucket != take.published_bucket {
+            take.published_bucket = bucket;
+            take.published = 0;
+        }
+
         let closed = take.peaks.closed();
 
         if closed > take.published {
-            let (bucket, channels) = take.peaks.shape();
             let (min, max) = take.peaks.since(take.published);
 
             state.extend_peaks(take.snippet_id, bucket, channels, min, max);
@@ -709,6 +724,7 @@ fn start_take(
         stem,
         writer,
         peaks: PeakWriter::new(channels),
+        published_bucket: file::PEAK_BUCKET,
         frames: 0,
         published: 0,
         at,
