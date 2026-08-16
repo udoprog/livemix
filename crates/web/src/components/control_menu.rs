@@ -36,7 +36,7 @@ use yew::prelude::*;
 
 use crate::components::{ControlAddress, SurfaceId, SurfaceView, Widget};
 use crate::l10n::{L10n, args};
-use crate::ui::{ContextMenu, OpenWindows, WindowKind};
+use crate::ui::{ContextMenu, OpenWindows, WindowKind, copy};
 
 /// What the menu is aimed at, and where the pointer was when it was asked for.
 #[derive(Debug, Clone, PartialEq)]
@@ -459,17 +459,4 @@ fn widget_key(widget: Widget) -> &'static str {
         Widget::Readout => "control-widget-readout",
         Widget::Meter => "control-widget-meter",
     }
-}
-
-/// Put one address on the clipboard.
-///
-/// Best effort and deliberately quiet: this is a debugging affordance, and a
-/// browser that refuses the clipboard is not a reason to raise an error at
-/// somebody who was mixing.
-fn copy(token: &str) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-
-    let _ = window.navigator().clipboard().write_text(token);
 }

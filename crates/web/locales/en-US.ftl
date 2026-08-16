@@ -525,14 +525,6 @@ tracks-move-down = Move this track down
 tracks-source-missing = Channel unavailable
 tracks-take-detail = { $track } at { $at }, { $len } long
 
-# How many takes play the recording under this one. One is a take with the file
-# to itself; more means a cut or a copy left several over it, and removing this
-# one leaves the audio where it is.
-tracks-take-users =
-    { $count ->
-        [one] the only take on it
-       *[other] { $count } takes on it
-    }
 
 # The sections of a track's own menu, and of a take's.
 tracks-menu-tap = Records
@@ -551,6 +543,11 @@ tracks-feed-at = Where on that channel it plays in
 # A take that cannot be played where its lane is heard, and the two ways out.
 tracks-take-mismatch = Recorded with { $take } channels, played into { $name } with { $feed }
 tracks-take-rate-mismatch = Recorded at { $take } Hz, and the graph is running at { $graph }. It is drawn but not played: livemix does not resample.
+tracks-take-users-hint = { $count ->
+        [one] Only this take plays this recording, so removing it removes the audio too.
+       *[other] { $count } takes play this recording: a cut leaves two over one file and a copy makes a third. Removing this one leaves the audio, since the others still name it.
+    }
+tracks-take-copy-path = Copy where this recording is on the machine livemix is running on
 tracks-import = Bring a WAV in from somewhere else and put it on this lane at the playhead. Nothing is converted: what the file holds is recorded against it.
 tracks-import-label = Import
 tracks-take-audio = What the file holds

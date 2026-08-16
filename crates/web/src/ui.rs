@@ -6,6 +6,9 @@ pub(crate) use self::random::random_u64;
 mod keys;
 pub(crate) use self::keys::is_typing;
 
+mod clipboard;
+pub(crate) use self::clipboard::copy;
+
 mod portal;
 pub(crate) use self::portal::PortalHost;
 

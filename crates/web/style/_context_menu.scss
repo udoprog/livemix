@@ -1,3 +1,4 @@
+@use 'sass:color';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -118,6 +119,65 @@
         color: $light-text-color;
         font-weight: bold;
     }
+}
+
+// **What the thing a menu is about actually is**: its name, a count beside it,
+// and whatever can be done with the name itself.
+//
+// A row rather than a line of prose. It was one dimmed sentence with a middle
+// dot in it, which read as a caption among the hints around it — and the name,
+// the one part of it somebody wants to *take away*, was the least legible thing
+// in the menu.
+.menu-identity {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: $text-gap;
+    min-width: 0;
+}
+
+// A value that means something to a machine as well as to a reader: the file a
+// recording is kept in, which is a name in a directory. The element HTML already
+// has for exactly this, so nothing here has to invent a class to say it.
+//
+// Set in the monospace the rest of livemix reads paths and identifiers in, and
+// selectable, because being *copyable by hand* is half of what it is for — the
+// button beside it is the other half.
+data {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: $monospace-font;
+    font-size: 0.85em;
+    color: $light-text-color;
+    user-select: text;
+    cursor: text;
+}
+
+// A count standing on its own: how many takes play one recording, and anything
+// else that is a small number with a sentence behind it.
+//
+// livemix's own element, for the reason `block` and `row` are: it is a thing
+// this application has, it is drawn the same wherever it appears, and a class
+// on a `span` would be one more name for one shape.
+bullet {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    min-width: 1.5em;
+    padding: 0 $padding-xs;
+    border-radius: $border-radius;
+    background: color.scale($input-background-color, $lightness: 15%);
+    color: $light-text-color;
+    font-size: 0.8em;
+    font-variant-numeric: tabular-nums;
+    // It says what it counts on hover and nowhere else, so the pointer has to
+    // say there is something to hover.
+    cursor: help;
+
+    @include ring($border-color);
 }
 
 // A row of fields inside a menu: the tempo and its signature, the custom grid

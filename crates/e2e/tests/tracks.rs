@@ -177,6 +177,45 @@ const TAKE_RATE: &str = "[data-test='take-rate']";
 const TAKE_CHANNELS: &str = "[data-test='take-channels']";
 const TAKE_FORMAT: &str = "[data-test='take-format']";
 
+/// Make a lane, and bring a 16-bit mono WAV onto it.
+///
+/// **The only way a take exists in a browser test.** `e2e::run` starts livemix
+/// `without_audio`, so there is no graph to capture from and nothing to record —
+/// which makes importing both the thing under test and the way everything else
+/// about a take is reached.
+async fn import_take(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // A channel, and the arm that makes a lane for it.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth(STRIP_RECORD, 0).await?;
+
+    driver.find_one_by(TRACKS_BUTTON).await?.click().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    let wav = session.write_wav("import.wav", 44_100, 44_100)?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+
+    // The picker is the browser's own dialog, which nothing can drive; what
+    // WebDriver does instead is hand the input a path, which is the same thing
+    // the dialog would have done.
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+
+    // The server names the take, so this browser hears about it the way every
+    // other one does — unattributed, like every creation.
+    driver.wait_count(TAKE, 1).await?;
+    Ok(())
+}
+
 /// **A WAV livemix did not record can be brought onto a lane**, and what comes
 /// back is what the header said rather than what livemix would have written.
 ///
@@ -189,41 +228,9 @@ const TAKE_FORMAT: &str = "[data-test='take-format']";
 #[tracing::instrument]
 async fn a_wav_can_be_brought_onto_a_lane() -> Result<()> {
     e2e::run(async |driver, session| {
-        driver.wait_page("page-mix").await?;
+        import_take(driver, session).await?;
 
-        // A channel, and the arm that makes a lane for it.
-        driver.find_one_by(EDIT).await?.click().await?;
-        driver.find_one_by(ADD_INPUT).await?.click().await?;
-        driver.wait_count(PORT_STRIPS, 1).await?;
-        driver.find_one_by(EDIT).await?.click().await?;
-        driver.press_nth(STRIP_RECORD, 0).await?;
-
-        driver.find_one_by(TRACKS_BUTTON).await?.click().await?;
-        driver.wait_count(LANE_HEAD, 1).await?;
-
-        // Nothing on it yet: without audio there is nothing to record, which is
-        // exactly why importing is the only way a take gets here.
-        driver.wait_count(TAKE, 0).await?;
-
-        let wav = session.write_wav("import.wav", 44_100, 44_100)?;
-
-        driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-        driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
-
-        // The picker is the browser's own dialog, which nothing can drive; what
-        // WebDriver does instead is hand the input a path, which is the same
-        // thing the dialog would have done.
-        driver
-            .find_one_by(IMPORT_FILE)
-            .await?
-            .send_keys(&wav.display().to_string())
-            .await?;
-
-        // The server names the take, so this browser hears about it the way
-        // every other one does — unattributed, like every creation.
-        driver.wait_count(TAKE, 1).await?;
-
-        // And what it says about itself is what the file said, not what livemix
+        // What it says about itself is what the file said, not what livemix
         // would have written.
         driver.find_one_by(TAKE).await?.context_click().await?;
         driver.wait_count(TAKE_RATE, 1).await?;
@@ -239,6 +246,73 @@ async fn a_wav_can_be_brought_onto_a_lane() -> Result<()> {
         );
 
         driver.wait_texts(TAKE_FORMAT, ["i16"]).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// What a take *is*, in its own menu: the file, how many takes play it, and the
+/// way to get at the file from outside livemix.
+const TAKE_RECORDING: &str = "[data-test='take-recording']";
+const TAKE_USERS: &str = "[data-test='take-users']";
+const TAKE_COPY_PATH: &str = "[data-test='take-copy-path']";
+
+/// **A take says which file it plays, and how many takes are playing it.**
+///
+/// Both were one dimmed line of prose with a middle dot in it, which read as a
+/// caption rather than as the two facts it is — and the filename, the one thing
+/// there somebody wants to take away, was the least legible part of the menu.
+///
+/// The count is worth its own field because it is what you need before removing
+/// a take: with company, a removal is a row going away; alone, it takes the
+/// audio with it.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_take_names_the_file_it_plays_and_who_else_plays_it() -> Result<()> {
+    e2e::run(async |driver, session| {
+        import_take(driver, session).await?;
+
+        driver.find_one_by(TAKE).await?.context_click().await?;
+        driver.wait_count(TAKE_RECORDING, 1).await?;
+
+        // A machine-readable value as well as a readable one, which is what a
+        // `<data>` carries: the two say the same thing, and the attribute is
+        // what makes it more than a caption.
+        let recording = driver.find_one_by(TAKE_RECORDING).await?;
+        let name = recording.text().await?;
+
+        ensure!(
+            name.ends_with(".wav"),
+            "the take does not name a file: {name:?}"
+        );
+
+        ensure!(
+            recording.attr("value").await? == name,
+            "the value and the text disagree about what the file is called"
+        );
+
+        // One take on it so far, said as a count rather than as a clause.
+        driver.wait_texts(TAKE_USERS, ["1"]).await?;
+
+        // And the way out of livemix with it. The clipboard itself is the
+        // browser's and is refused over plain HTTP, so what is asserted is that
+        // the affordance is there and says where the file is.
+        let copy = driver.find_one_by(TAKE_COPY_PATH).await?;
+
+        ensure!(
+            copy.attr("title").await?.contains("Copy"),
+            "the copy button does not say what it does"
+        );
+
+        // The path it offers is the file inside the directory livemix reported,
+        // which is the only answer there is for a browser on another machine.
+        ensure!(
+            recording.attr("title").await?.ends_with(&name),
+            "the path does not end in the file it names"
+        );
 
         Ok(())
     })

@@ -5280,6 +5280,27 @@ impl Tracks {
         }
     }
 
+    /// Where a recording's file is, as a path somebody can paste elsewhere.
+    ///
+    /// **The directory is the server's**, and it is already on the wire beside
+    /// the transport — a browser on another machine is not looking at the same
+    /// filesystem, so this is where the file is *for the mixer*, which is the
+    /// only answer there is. A recording stores a name and never a path, for the
+    /// reason the `recordings` table gives: the directory is a setting, and a
+    /// path stored whole would survive a change to it as a row pointing at
+    /// nothing. Put back together here, where it is being read rather than
+    /// stored.
+    fn take_path(&self, recording: &Recording) -> String {
+        let transport = self.global.transport();
+        let directory = transport.borrow().directory.clone();
+
+        if directory.is_empty() {
+            return recording.file.clone();
+        }
+
+        format!("{}/{}", directory.trim_end_matches('/'), recording.file)
+    }
+
     /// Why a recording cannot be played, where the reason is its rate.
     ///
     /// **The one refusal the surface could not explain.** A take at the wrong
@@ -5453,19 +5474,57 @@ impl Tracks {
                 at={aimed.point()}
                 on_close={link.callback(|()| Msg::MenuFor(None))}
             >
-                // Named rather than pressable: it is what this take *is*, and
-                // there is nothing to do to a recording from here. The count
-                // stands beside it because the two are one fact — a name that is
-                // shared is a different thing from a name that is not.
+                // **What this take is, as three things rather than a sentence.**
+                //
+                // The name of the file, how many takes are playing it, and the
+                // way to get at it from outside livemix. They were one dimmed
+                // line of prose with a middle dot in it, which read as a caption
+                // and could not be told apart from the hints around it — and the
+                // name, which is the one thing here somebody actually wants to
+                // *take away*, was the least legible part of it.
+                //
+                // `<data>` is the element for a value that means something to a
+                // machine as well as to a reader, which is exactly what a
+                // filename in a directory is; `<bullet>` is livemix's own, for
+                // the reason `<block>` and `<row>` are. See `.menu-identity`.
                 if let Some(recording) = recording {
-                    <span class="form-hint" data-test="take-recording">
-                        {recording.file.clone()}
-                        {" · "}
-                        {self.l10n.msg(
-                            "tracks-take-users",
-                            &args([("count", takes.to_string())]),
-                        )}
-                    </span>
+                    <div class="menu-identity">
+                        <data
+                            class="fill"
+                            data-test="take-recording"
+                            value={recording.file.clone()}
+                            title={self.take_path(recording)}
+                        >
+                            {recording.file.clone()}
+                        </data>
+
+                        // **Its own field, not a clause.** How many takes play
+                        // one recording is invisible on the surface and is
+                        // exactly what you need before removing one: a take with
+                        // company is a row going away, and the last take on a
+                        // recording takes the audio with it.
+                        <bullet
+                            data-test="take-users"
+                            title={self.l10n.msg(
+                                "tracks-take-users-hint",
+                                &args([("count", takes.to_string())]),
+                            )}
+                        >
+                            {takes.to_string()}
+                        </bullet>
+
+                        <span
+                            class="btn"
+                            data-test="take-copy-path"
+                            title={self.l10n.text("tracks-take-copy-path")}
+                            onclick={{
+                                let path = self.take_path(recording);
+                                Callback::from(move |_: MouseEvent| crate::ui::copy(&path))
+                            }}
+                        >
+                            <span class="icon clipboard-document" />
+                        </span>
+                    </div>
                 }
 
                 // **What the file actually holds, and it can be said rather than
