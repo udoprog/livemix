@@ -382,3 +382,58 @@ async fn home_and_end_move_the_playhead_to_the_ends_of_the_tape() -> Result<()> 
 
     Ok(())
 }
+
+/// The pair that sends the playhead to a take's two ends.
+const TO_START: &str = "[data-test='playhead-to-start']";
+const TO_END: &str = "[data-test='playhead-to-end']";
+
+/// **The two ends of a take are one question with two answers**, so they are one
+/// run of two buttons and not two rows of a list.
+///
+/// Asserted on the geometry rather than on the markup: what makes a pair read as
+/// a pair is that they sit side by side and share an edge, and a test that
+/// looked for a class would go on passing if they were stacked again in a
+/// container that happened to keep it.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_take_sends_the_playhead_to_either_end_from_one_run() -> Result<()> {
+    e2e::run(async |driver, session| {
+        import_take(driver, session).await?;
+
+        driver.find_one_by(TAKE).await?.context_click().await?;
+        driver.wait_count(TO_START, 1).await?;
+
+        let start = driver.find_one_by(TO_START).await?;
+        let end = driver.find_one_by(TO_END).await?;
+
+        let top = start.prop("offsetTop").await?.parse::<f64>()?;
+        let other = end.prop("offsetTop").await?.parse::<f64>()?;
+
+        ensure!(
+            top == other,
+            "the two ends are on different lines ({top} against {other}), so \
+             they read as two unrelated acts"
+        );
+
+        // Side by side and sharing an edge, which is what makes a run a run.
+        let left = start.prop("offsetLeft").await?.parse::<f64>()?;
+        let width = start.prop("offsetWidth").await?.parse::<f64>()?;
+        let right = end.prop("offsetLeft").await?.parse::<f64>()?;
+
+        ensure!(
+            (left + width - right).abs() <= 1.0,
+            "there is a gap between the two ends: {left}+{width} against {right}"
+        );
+
+        // And pressing one moves the playhead there, which is the whole point of
+        // the pair. The take was imported at the start, so its end is where End
+        // itself goes.
+        driver.find_one_by(TO_END).await?.click().await?;
+        clock_reads(driver, "0:00:00.919").await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}

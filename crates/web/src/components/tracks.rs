@@ -430,7 +430,29 @@ fn menu_item(
     pressed: Option<bool>,
     onclick: Callback<MouseEvent>,
 ) -> Html {
-    let mut block = Block::new(purpose, test, title).extra("lane-item");
+    menu_block(purpose, test, title, label, glyph, pressed, onclick).render()
+}
+
+/// The same, as the [`Block`] itself.
+///
+/// **For the pairs that belong together**: send the playhead to a take's start
+/// or its end, raise it or lower it. Those are one question with two answers,
+/// and two rows of a list is the shape of two unrelated things — where a `row`
+/// joins them side to side into the run they are, exactly as the arrows on a
+/// lane's own menu already are.
+///
+/// Both halves carry a name, so both fill: a run of two equals rather than one
+/// wide button and one square. See `row:has(> block.fill)`.
+fn menu_block(
+    purpose: &'static str,
+    test: &'static str,
+    title: String,
+    label: String,
+    glyph: Html,
+    pressed: Option<bool>,
+    onclick: Callback<MouseEvent>,
+) -> Block {
+    let mut block = Block::new(purpose, test, title).extra("lane-item").fill();
 
     // Only the ones that *are* switches say so. An item that does something once
     // is not a control that is off, and marking it as one is the button lying
@@ -447,7 +469,6 @@ fn menu_item(
             </>
         })
         .onclick(onclick)
-        .render()
 }
 
 /// How far to push a take through its lane's run so that `want` of the takes it
@@ -5587,8 +5608,8 @@ impl Tracks {
                 // rows of prose these were a wall to read for two acts and a
                 // reorder, and nothing on them said which was which at a glance.
                 <span class="form-hint">{self.l10n.text("tracks-menu-playhead")}</span>
-                <div class="menu-list">
-                    {menu_item(
+                {row([
+                    menu_block(
                         "play",
                         "playhead-to-start",
                         self.l10n.text("tracks-playhead-to-start").to_string(),
@@ -5596,8 +5617,8 @@ impl Tracks {
                         icon("playhead-start"),
                         None,
                         link.callback(move |_: MouseEvent| Msg::PlayheadTo(start)),
-                    )}
-                    {menu_item(
+                    ),
+                    menu_block(
                         "play",
                         "playhead-to-end",
                         self.l10n.text("tracks-playhead-to-end").to_string(),
@@ -5605,8 +5626,8 @@ impl Tracks {
                         icon("playhead-end"),
                         None,
                         link.callback(move |_: MouseEvent| Msg::PlayheadTo(end)),
-                    )}
-                </div>
+                    ),
+                ])}
                 // **Where this take sits among the ones it is drawn over.** The
                 // gesture is to drag it there, which is what a hand reaches for
                 // and what says on the way what the result will be; this is the
@@ -5619,8 +5640,8 @@ impl Tracks {
                 // one take is most lanes.
                 if self.can_restack(1) || self.can_restack(-1) {
                     <span class="form-hint">{self.l10n.text("tracks-menu-stack")}</span>
-                    <div class="menu-list">
-                        {menu_item(
+                    {row([
+                        menu_block(
                             "reorder",
                             "raise-take",
                             self.l10n.text("tracks-raise").to_string(),
@@ -5628,8 +5649,8 @@ impl Tracks {
                             icon("chevron-double-up"),
                             None,
                             link.callback(|_: MouseEvent| Msg::Restack(1)),
-                        )}
-                        {menu_item(
+                        ),
+                        menu_block(
                             "reorder",
                             "lower-take",
                             self.l10n.text("tracks-lower").to_string(),
@@ -5637,8 +5658,8 @@ impl Tracks {
                             icon("chevron-double-down"),
                             None,
                             link.callback(|_: MouseEvent| Msg::Restack(-1)),
-                        )}
-                    </div>
+                        ),
+                    ])}
                 }
             </ContextMenu>
         }
