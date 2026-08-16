@@ -43,6 +43,8 @@ pub(crate) use self::store::Store;
 
 pub(crate) mod export;
 
+pub(crate) mod import;
+
 use std::collections::HashMap;
 
 use api::TrackId;

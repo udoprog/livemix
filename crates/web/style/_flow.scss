@@ -35,3 +35,22 @@
 .fill {
     flex: 1;
 }
+
+// **There, and not on screen.** For a control the browser owns and draws its own
+// way: the file picker an import goes through is a `<input type="file">` whose
+// dialog is opened by a press somewhere else entirely, and the input itself has
+// nothing anyone should see.
+//
+// Taken out of the flow rather than `display: none`, because a hidden input is
+// one some browsers will not open a dialog for.
+.offscreen {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}

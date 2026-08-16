@@ -551,6 +551,8 @@ tracks-feed-at = Where on that channel it plays in
 # A take that cannot be played where its lane is heard, and the two ways out.
 tracks-take-mismatch = Recorded with { $take } channels, played into { $name } with { $feed }
 tracks-take-rate-mismatch = Recorded at { $take } Hz, and the graph is running at { $graph }. It is drawn but not played: livemix does not resample.
+tracks-import = Bring a WAV in from somewhere else and put it on this lane at the playhead. Nothing is converted: what the file holds is recorded against it.
+tracks-import-label = Import
 tracks-take-audio = What the file holds
 tracks-take-rate = Rate
 tracks-take-channels = Channels
@@ -715,6 +717,7 @@ err-updating-graph-links = Updating graph links
 err-saving-layout = Saving mixer layout
 err-updating-session = Updating session
 err-forcing-quantum = Setting the graph quantum
+err-importing = Importing a take
 tracks-snap = Land on the playhead, on takes, and on the grid
 tracks-grid = Grid
 tracks-grid-none-hint = Nothing to land on but the playhead and other takes

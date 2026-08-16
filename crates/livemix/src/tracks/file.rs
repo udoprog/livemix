@@ -572,10 +572,21 @@ pub(crate) fn now_millis() -> u64 {
         .as_millis() as u64
 }
 
+/// What a stem's audio file is *called*, which is what a recording row stores.
+///
+/// A name within the tracks directory and never a path: the directory is a
+/// setting, and a path stored whole would survive a change to it as a row
+/// pointing at nothing. Written here so the two places that name a file — a take
+/// being recorded and one being imported — cannot come to spell it differently.
+#[inline]
+pub(crate) fn wav_name(stem: &str) -> String {
+    format!("{stem}.{WAV}")
+}
+
 /// The audio file for a stem, within `directory`.
 #[inline]
 pub(crate) fn wav_path(directory: &Path, stem: &str) -> PathBuf {
-    directory.join(format!("{stem}.{WAV}"))
+    directory.join(wav_name(stem))
 }
 
 /// The summary file for a stem.

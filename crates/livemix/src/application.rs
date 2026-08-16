@@ -136,6 +136,9 @@ pub struct Application<F = Pending<Exit>> {
     autostart: Option<Arc<autostart::Autostart>>,
     launched: Option<api::Bind>,
     serve_dir: Option<PathBuf>,
+    /// Where takes go, overruling both the setting and the platform. Only ever
+    /// set by a test; see [`Application::with_tracks_dir`].
+    tracks_dir: Option<PathBuf>,
     shutdown: F,
 }
 
@@ -156,6 +159,7 @@ impl Application {
             autostart: None,
             launched: None,
             serve_dir: None,
+            tracks_dir: None,
             shutdown: std::future::pending(),
         }
     }
@@ -219,6 +223,24 @@ impl Application {
         self
     }
 
+    /// Write takes here rather than wherever the setting and the platform
+    /// resolve to.
+    ///
+    /// **For a test, and for the reason [`Self::with_config_path`] exists.**
+    /// Left unset, the tracks directory falls back to the data directory the
+    /// platform hands out — which for a browser test running on a developer's
+    /// machine is their own recordings, written into and left behind. A suite
+    /// that puts files in the folder it is meant to be testing against is one
+    /// whose results cannot be trusted.
+    ///
+    /// It overrules the stored setting rather than seeding it, so nothing about
+    /// what a session has chosen is changed by running under one.
+    #[inline]
+    pub fn with_tracks_dir(mut self, dir: impl AsRef<Path>) -> Self {
+        self.tracks_dir = Some(dir.as_ref().to_owned());
+        self
+    }
+
     /// Disable audio processing.
     #[inline]
     pub fn without_audio(mut self) -> Self {
@@ -264,6 +286,7 @@ where
             autostart: self.autostart,
             launched: self.launched,
             serve_dir: self.serve_dir,
+            tracks_dir: self.tracks_dir,
             shutdown,
         }
     }
@@ -354,7 +377,15 @@ where
                 .and_then(|payload| api::TracksConfig::decode(payload))
                 .unwrap_or_default();
 
-            match crate::tracks::store::resolve_directory(&tracks_config) {
+            // What was asked for outright wins over the setting, which is what
+            // makes a test's directory a test's directory whatever the machine
+            // it runs on has stored.
+            let resolved = self
+                .tracks_dir
+                .clone()
+                .or_else(|| crate::tracks::store::resolve_directory(&tracks_config));
+
+            match resolved {
                 Some(directory) => {
                     tracing::info!("Recording into {}", directory.display());
                     shared.shared().set_tracks_directory(directory);

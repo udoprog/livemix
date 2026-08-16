@@ -32,7 +32,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::{ChannelMap, Insertion, RecordingId, SnippetId, TrackId, TrackTarget, TransportCommand};
-use wasm_bindgen::UnwrapThrowExt;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use yew::prelude::*;
 use yew::virtual_dom::Key;
 
@@ -45,6 +46,9 @@ use crate::l10n::{L10n, args};
 use crate::state::{
     ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Recording, Snippet, Track, reordered,
 };
+use web_sys::HtmlInputElement;
+
+use crate::error::{Error, ErrorSink, Message};
 use crate::ui::{ContextMenu, WidthWatch, is_typing};
 
 /// How much of the timeline is on screen, in seconds, before anything is
@@ -716,6 +720,10 @@ pub(crate) enum Msg {
     FeedPoint(TrackId, Insertion),
     /// Say what a lane does with a take that does not fit where it feeds.
     SetFold(TrackId, api::Fold),
+    /// Ask for a file to bring into this lane, which opens the picker.
+    Import(TrackId),
+    /// The picker came back. Whatever it holds goes to the server as it is.
+    Imported,
     /// Say what a recording's file actually holds: rate, width and format.
     ///
     /// All three together, because they are one statement about one file; see
@@ -918,8 +926,20 @@ pub(crate) struct Tracks {
     /// what lets the ghost be drawn on a hover that must not move the playhead.
     grabbing: bool,
     /// Whether the snap menu is up, and what it positions itself against.
+    /// Where an import that was refused is reported; see [`Tracks::import`].
+    errors: ErrorSink,
+    _errors_handle: ContextHandle<ErrorSink>,
     snap_open: bool,
     snap_anchor: NodeRef,
+    /// The file picker an import goes through, and which lane it is aimed at.
+    ///
+    /// **One input for the whole window**, not one per lane: a picker is a
+    /// browser dialog and only one can be open, so a hidden input per lane would
+    /// be a hundred elements to serve a gesture that can only happen once at a
+    /// time. What it is aimed at is remembered here instead, and read when the
+    /// dialog comes back.
+    import_input: NodeRef,
+    importing: Option<TrackId>,
     /// Which take has its menu open, and where the press that opened it landed.
     menu: Option<Aimed<SnippetId>>,
     /// The heads' shared width while it is being dragged: where the grab
@@ -1045,8 +1065,18 @@ impl Component for Tracks {
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
+        // Where an import that was refused is said. Everything else this window
+        // does goes through `Global`, which has its own; an import does not,
+        // because it is the one request here that is not a message.
+        let (errors, _errors_handle) = ctx
+            .link()
+            .context::<ErrorSink>(Callback::noop())
+            .expect_throw("missing error sink");
+
         Self {
             global,
+            errors,
+            _errors_handle,
             _global_handle,
             samples,
             _samples_handle,
@@ -1080,6 +1110,8 @@ impl Component for Tracks {
             grabbing: false,
             snap_open: false,
             snap_anchor: NodeRef::default(),
+            import_input: NodeRef::default(),
+            importing: None,
             menu: None,
             head_sizing: None,
             head_drag: None,
@@ -1416,6 +1448,49 @@ impl Component for Tracks {
                     .set_track_feed(track_id, Some(api::TrackFeed { target, insertion }));
 
                 true
+            }
+            Msg::Import(track_id) => {
+                self.importing = Some(track_id);
+
+                // The menu has said what it was opened to say. It goes now
+                // rather than when the picker comes back, because what is about
+                // to be in front of it is the browser's own dialog — and a menu
+                // still up behind one is a menu waiting to be dismissed by a
+                // press aimed at whatever it is covering.
+                self.menu_lane = None;
+
+                // The dialog is the browser's, so this is all there is to do:
+                // what comes back arrives as `Imported`.
+                if let Some(input) = self.import_input.cast::<HtmlInputElement>() {
+                    // Whatever was picked last time is cleared first, so
+                    // importing the same file twice is two imports rather than
+                    // one and then a `change` that never fires.
+                    input.set_value("");
+                    input.click();
+                }
+
+                false
+            }
+            Msg::Imported => {
+                let Some(track_id) = self.importing.take() else {
+                    return false;
+                };
+
+                let Some(input) = self.import_input.cast::<HtmlInputElement>() else {
+                    return false;
+                };
+
+                let Some(file) = input.files().and_then(|files| files.get(0)) else {
+                    return false;
+                };
+
+                // Where the playhead is, which is the one place on the timeline
+                // a hand has already aimed at. A take dropped at zero would be
+                // one to drag every time.
+                let at = self.global.transport().borrow().transport.position;
+
+                self.import(track_id, at, &file);
+                false
             }
             Msg::SetRecordingFormat(recording_id, rate, channels, format) => {
                 self.global
@@ -2470,6 +2545,20 @@ impl Component for Tracks {
 
         html! {
             <section class="tracks" data-test="tracks">
+                // **One picker for the window**, hidden, and aimed by whichever
+                // lane asked. A picker is a browser dialog and only one can be
+                // open, so an input per lane would be a hundred elements to
+                // serve a gesture that happens once at a time. It is inside the
+                // window rather than at the root because it is this window's
+                // gesture; nothing else in the application imports anything.
+                <input
+                    ref={self.import_input.clone()}
+                    type="file"
+                    class="offscreen"
+                    accept="audio/wav,audio/x-wav,.wav"
+                    data-test="import-file"
+                    onchange={link.callback(|_: Event| Msg::Imported)}
+                />
                 {self.transport(ctx)}
                 // A press on the background clears the selection, which is the
                 // only way to reach "nothing selected" once something is: the
@@ -5144,6 +5233,29 @@ impl Tracks {
                 // warning for the one control here that cannot be undone by
                 // pressing it again.
                 <span class="form-hint">{self.l10n.text("tracks-menu-lane")}</span>
+
+                // **The other way audio gets onto a lane.** Recording is the
+                // first, and it is the one a mixer is for; this is for the take
+                // that was made somewhere else. In this group rather than beside
+                // the transport because it is a thing said to *one lane*, which
+                // is what everything else in this menu is.
+                //
+                // A list rather than one more block in the row below, because it
+                // carries words: the row under it is the two arrows and the bin,
+                // and a fourth thing with a name in it would be that row sized by
+                // a sentence.
+                <div class="menu-list">
+                    {menu_item(
+                        "source",
+                        "lane-menu-import",
+                        self.l10n.text("tracks-import").to_string(),
+                        self.l10n.text("tracks-import-label").to_string(),
+                        icon("arrow-up-tray"),
+                        None,
+                        link.callback(move |_: MouseEvent| Msg::Import(track_id)),
+                    )}
+                </div>
+
                 {row([
                     Block::new("reorder", "lane-menu-up", self.l10n.text("tracks-move-up"))
                         .icon("chevron-up")
@@ -5762,6 +5874,68 @@ impl Tracks {
                 .get(&id)
                 .map(|b| b.name.clone())
                 .unwrap_or_else(|| self.l10n.text("tracks-source-missing").to_string()),
+        }
+    }
+
+    /// Send a file to the server, to become a take on `track_id` at `at`.
+    ///
+    /// **The `File` goes as the request body untouched**, which is the whole
+    /// reason this is an `XMLHttpRequest` and not something that reads the file
+    /// first: the browser streams it out of wherever it already is, so an import
+    /// of half a gigabyte costs this side nothing. Reading it into wasm memory
+    /// to hand it straight back would be that much again, in a heap that has to
+    /// grow to hold it.
+    ///
+    /// A request body rather than a message, for the reason an export is a
+    /// response: a WAV somebody is adding to a lane has no business travelling
+    /// down the socket the faders are on. See the `/tracks/import` route.
+    ///
+    /// **Nothing is done with the reply on success**, and that is not laziness:
+    /// a take is a *creation*, so the server reports it unattributed and this
+    /// browser hears about it through the same door every other browser does.
+    /// There is nothing here that a reply could tell it sooner.
+    fn import(&self, track_id: TrackId, at: u64, file: &web_sys::File) {
+        let request = match web_sys::XmlHttpRequest::new() {
+            Ok(request) => request,
+            Err(error) => {
+                self.errors
+                    .emit(Error::new(Message::Importing, format!("{error:?}")));
+                return;
+            }
+        };
+
+        let url = format!("/tracks/import?track={track_id}&at={at}");
+
+        if let Err(error) = request.open_with_async("POST", &url, true) {
+            self.errors
+                .emit(Error::new(Message::Importing, format!("{error:?}")));
+            return;
+        }
+
+        // The one thing worth hearing back. A refusal is the interesting case —
+        // a file that is not a WAV, or one in a format livemix has no branch to
+        // read — and it is the only one where nothing appears on the timeline to
+        // say what happened.
+        let errors = self.errors.clone();
+        let watching = request.clone();
+
+        let onload = Closure::<dyn FnMut()>::new(move || {
+            if !(200..300).contains(&watching.status().unwrap_or(0)) {
+                let detail = watching.response_text().ok().flatten().unwrap_or_default();
+                errors.emit(Error::new(Message::Importing, detail));
+            }
+        });
+
+        request.set_onload(Some(onload.as_ref().unchecked_ref()));
+
+        // Handed to the browser to keep alive: the request outlives this call,
+        // and a closure dropped here is one the callback would reach after it
+        // had gone.
+        onload.forget();
+
+        if let Err(error) = request.send_with_opt_blob(Some(file)) {
+            self.errors
+                .emit(Error::new(Message::Importing, format!("{error:?}")));
         }
     }
 

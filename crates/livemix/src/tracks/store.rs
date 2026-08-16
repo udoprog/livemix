@@ -716,7 +716,7 @@ fn start_take(
         }
     };
 
-    state.name_recording(recording_id, format!("{stem}.{}", file::WAV));
+    state.name_recording(recording_id, file::wav_name(&stem));
 
     Some(Recording {
         recording_id,

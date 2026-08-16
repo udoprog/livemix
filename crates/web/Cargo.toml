@@ -29,6 +29,13 @@ serde_json = "1.0"
 [dependencies.web-sys]
 version = "0.3.77"
 features = [
+    # Importing a take: the file the picker hands back is sent to the server as
+    # the request body, so the browser streams it and nothing here has to read
+    # a hundred megabytes of audio into wasm memory to hand it straight back.
+    "Blob",
+    "File",
+    "FileList",
+    "XmlHttpRequest",
     "CssStyleDeclaration",
     "DataTransfer",
     "Document",

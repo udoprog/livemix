@@ -166,3 +166,83 @@ async fn a_named_button_takes_the_room_the_glyph_beside_it_does_not() -> Result<
 
     Ok(())
 }
+
+/// The lane menu's Import, the picker it opens, and the take it lands.
+const LANE_MENU_IMPORT: &str = "[data-test='lane-menu-import']";
+const IMPORT_FILE: &str = "[data-test='import-file']";
+const TAKE: &str = "[data-test='take']";
+
+/// The fields in a take's own menu that say what its file holds.
+const TAKE_RATE: &str = "[data-test='take-rate']";
+const TAKE_CHANNELS: &str = "[data-test='take-channels']";
+const TAKE_FORMAT: &str = "[data-test='take-format']";
+
+/// **A WAV livemix did not record can be brought onto a lane**, and what comes
+/// back is what the header said rather than what livemix would have written.
+///
+/// Sixteen-bit mono at 44.1 kHz is deliberately none of livemix's own defaults —
+/// it records 32-bit float at the graph's rate — so every one of the three
+/// fields is read from the file rather than assumed. That is the whole of what
+/// an import has to get right: the bytes are stored untouched, and the row
+/// beside them is the only description there is.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_wav_can_be_brought_onto_a_lane() -> Result<()> {
+    e2e::run(async |driver, session| {
+        driver.wait_page("page-mix").await?;
+
+        // A channel, and the arm that makes a lane for it.
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.find_one_by(ADD_INPUT).await?.click().await?;
+        driver.wait_count(PORT_STRIPS, 1).await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.press_nth(STRIP_RECORD, 0).await?;
+
+        driver.find_one_by(TRACKS_BUTTON).await?.click().await?;
+        driver.wait_count(LANE_HEAD, 1).await?;
+
+        // Nothing on it yet: without audio there is nothing to record, which is
+        // exactly why importing is the only way a take gets here.
+        driver.wait_count(TAKE, 0).await?;
+
+        let wav = session.write_wav("import.wav", 44_100, 44_100)?;
+
+        driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+        driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+
+        // The picker is the browser's own dialog, which nothing can drive; what
+        // WebDriver does instead is hand the input a path, which is the same
+        // thing the dialog would have done.
+        driver
+            .find_one_by(IMPORT_FILE)
+            .await?
+            .send_keys(&wav.display().to_string())
+            .await?;
+
+        // The server names the take, so this browser hears about it the way
+        // every other one does — unattributed, like every creation.
+        driver.wait_count(TAKE, 1).await?;
+
+        // And what it says about itself is what the file said, not what livemix
+        // would have written.
+        driver.find_one_by(TAKE).await?.context_click().await?;
+        driver.wait_count(TAKE_RATE, 1).await?;
+
+        ensure!(
+            driver.find_one_by(TAKE_RATE).await?.value().await? == "44100",
+            "the rate is not the one in the header"
+        );
+
+        ensure!(
+            driver.find_one_by(TAKE_CHANNELS).await?.value().await? == "1",
+            "the width is not the one in the header"
+        );
+
+        driver.wait_texts(TAKE_FORMAT, ["i16"]).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}

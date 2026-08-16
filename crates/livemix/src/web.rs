@@ -50,8 +50,126 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
         // the path the faders use.
         .route(
             "/tracks/export",
-            axum::routing::get(export).with_state(state),
+            axum::routing::get(export).with_state(state.clone()),
         )
+        // And the way back in, which is a *request* body for the same reason
+        // the export is a response: a WAV somebody is adding to a lane is
+        // megabytes, and the socket the faders are on is no place for it.
+        //
+        // The body limit is lifted because the default is two megabytes, which
+        // is about eleven seconds of stereo audio — every import worth making
+        // would have been refused with a 413 and no explanation.
+        .route(
+            "/tracks/import",
+            axum::routing::post(import)
+                .layer(axum::extract::DefaultBodyLimit::disable())
+                .with_state(state),
+        )
+}
+
+/// What an import was aimed at: a lane, and a place on the timeline.
+///
+/// Parsed by hand for the reason [`Export`] is: this is two keys, and reaching
+/// for a deserializer to read two keys is how the export came to answer every
+/// request it was ever sent with a 400.
+struct Import {
+    track: Option<api::TrackId>,
+    /// Where the take lands, in frames. Absent is the start, which is what a
+    /// browser that has not said means.
+    at: u64,
+}
+
+impl Import {
+    fn parse(query: Option<&str>) -> Self {
+        let mut import = Import { track: None, at: 0 };
+
+        for pair in query.unwrap_or_default().split('&') {
+            let Some((key, value)) = pair.split_once('=') else {
+                continue;
+            };
+
+            match key {
+                "track" => import.track = value.parse::<api::TrackId>().ok(),
+                "at" => import.at = value.parse::<u64>().unwrap_or(0),
+                _ => {}
+            }
+        }
+
+        import
+    }
+}
+
+/// Take a WAV into a lane.
+///
+/// **The file is written before anything names it**, which is the whole of the
+/// ordering here. A take announced before its audio is on the disk is one a lane
+/// asks the waveform of and is answered nothing — and an ask that came back
+/// empty is not made again (see `Ask` in `components/tracks.rs`), so the take
+/// would have stayed a flat bar until something else moved. That is why the
+/// identifier is drawn *here* rather than handed out by the model: the name is
+/// built from it, so the file can exist before the rows do.
+///
+/// What is written is the bytes as they arrived, under a livemix stem. No
+/// transcoding, no resampling and no rewriting: the header says what the file
+/// holds and that is recorded against it, which is exactly the description
+/// `SetRecordingFormat` can correct later if the header lied.
+async fn import(
+    State(state): State<WebState>,
+    uri: axum::http::Uri,
+    body: axum::body::Bytes,
+) -> Response {
+    use axum::http::StatusCode;
+
+    let import = Import::parse(uri.query());
+
+    let Some(track_id) = import.track else {
+        return (StatusCode::BAD_REQUEST, "no lane named").into_response();
+    };
+
+    let shared = state.shared.clone();
+    let directory = shared.shared().tracks_directory();
+
+    if directory.as_os_str().is_empty() {
+        return (StatusCode::CONFLICT, "nowhere to keep recordings").into_response();
+    }
+
+    // Drawn before the rows exist, because the file is named after it and the
+    // file goes down first.
+    let recording_id = api::RecordingId::random();
+    let started = crate::tracks::file::now_millis();
+    let stem = crate::tracks::file::stem(started, recording_id);
+
+    let written = blocking::spawn("track-import", move || {
+        crate::tracks::import::store(&directory, &stem, &body)
+    })
+    .await;
+
+    let imported = match written {
+        Ok(Ok(imported)) => imported,
+        Ok(Err(error)) => {
+            tracing::warn!(?error, "Could not import a take");
+            return (StatusCode::BAD_REQUEST, "not a readable wav").into_response();
+        }
+        Err(error) => {
+            tracing::error!(?error, "Could not import a take");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "import failed").into_response();
+        }
+    };
+
+    let state = shared.shared();
+
+    // A lane that has gone while the file was being written is not an error
+    // worth a stack trace, but the audio is now on the disk with nothing naming
+    // it — which `tracks::store::reap` will collect, exactly as it does for a
+    // take whose last snippet was removed.
+    if state
+        .import_recording(recording_id, track_id, import.at, &imported, started)
+        .is_none()
+    {
+        return (StatusCode::NOT_FOUND, "no such lane").into_response();
+    }
+
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// What an export was asked for: whole lanes, individual takes, or both.

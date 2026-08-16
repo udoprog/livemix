@@ -2534,6 +2534,89 @@ impl<'a> SharedState<'a> {
         Some((recording_id, snippet_id))
     }
 
+    /// Take a file livemix did not record into a lane, as a finished take.
+    ///
+    /// **The other way a take comes to exist**, and the differences from
+    /// [`Self::begin_recording`] are the whole of why it is its own path rather
+    /// than a flag on that one:
+    ///
+    /// - The identifier is the *caller's*, because the file is named after it
+    ///   and the file goes down before any of this runs. See the
+    ///   `/tracks/import` route for why that order is not negotiable.
+    /// - It arrives complete — named, sized, and not `recording` — so there is
+    ///   never a moment where a client is told about a take whose audio is not
+    ///   there yet.
+    /// - It carries a format, because a file livemix did not write is whatever
+    ///   the machine that made it produced.
+    ///
+    /// `None` for a lane that has gone, which is the ordinary race: the file was
+    /// being written while somebody removed the lane it was aimed at.
+    ///
+    /// Unattributed, like every creation: the browser that imported has nothing
+    /// in its model to clobber and this is the only announcement it will get.
+    pub(crate) fn import_recording(
+        &self,
+        recording_id: RecordingId,
+        track_id: TrackId,
+        at: u64,
+        imported: &crate::tracks::import::Imported,
+        started: u64,
+    ) -> Option<SnippetId> {
+        let snippet_id = SnippetId::random();
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+            let track = tracks.get_mut(&track_id)?;
+
+            // On top of what is already on the lane, exactly as a take being
+            // recorded is: an import dropped over a passage is meant to be heard
+            // over it.
+            let ord = track
+                .snippets
+                .values()
+                .map(|s| s.ord)
+                .max()
+                .map(|top| top.saturating_add(1))
+                .unwrap_or(0);
+
+            track.snippets.insert(
+                snippet_id,
+                Snippet {
+                    id: snippet_id,
+                    recording_id,
+                    at,
+                    offset: 0,
+                    len: imported.frames,
+                    ord,
+                    recording: false,
+                },
+            );
+        }
+
+        self.inner.recordings.lock().insert(
+            recording_id,
+            Recording {
+                id: recording_id,
+                file: crate::tracks::file::wav_name(&crate::tracks::file::stem(
+                    started,
+                    recording_id,
+                )),
+                rate: imported.rate,
+                channels: imported.channels,
+                format: imported.format,
+                frames: imported.frames,
+                started,
+            },
+        );
+
+        // The recording first, because the take refers to it and a client told
+        // about a take whose recording it has never heard of has a take it
+        // cannot draw.
+        self.notify_created(ClientEvent::RecordingUpdated(recording_id));
+        self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+        Some(snippet_id)
+    }
+
     /// Say which file a recording was written into.
     ///
     /// Separate from [`Self::begin_recording`] because the name is built from

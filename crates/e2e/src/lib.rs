@@ -589,6 +589,8 @@ impl TestDriver {
 pub struct Session {
     tx: oneshot::Sender<()>,
     app: JoinHandle<Result<livemix::Exit>>,
+    /// Where this session's takes were written, removed when it ends.
+    tracks: std::path::PathBuf,
 }
 
 impl Session {
@@ -603,8 +605,26 @@ impl Session {
         // Built once per run into a directory of its own, so what is under test
         // is the frontend built from the code under test rather than whatever
         // was last left in `crates/web/dist`; see [`crate::dist`].
+        // Where takes go. **Never the platform's own**, which is the developer's
+        // recordings folder: a suite that writes into the directory it is
+        // testing against leaves files behind for the next run and for the next
+        // test, and its results stop meaning anything. The same reason the
+        // database below is per session; see `with_config_path`.
+        //
+        // Under `target/`, which is disposable, and named per session so two
+        // tests running side by side cannot see each other's takes. Removed on
+        // the way out, and a run that was killed leaves at most a few files in
+        // a directory cargo already owns.
+        let tracks = std::env::current_dir()?
+            .join("target")
+            .join("e2e-tracks")
+            .join(port.to_string());
+
+        let _ = std::fs::remove_dir_all(&tracks);
+
         let mut app = livemix::Application::new(listener)
             .without_audio()
+            .with_tracks_dir(&tracks)
             .with_serve_dir(dist::dist().await?);
 
         // A file only for the persistence test, which is the one that asks what
@@ -657,7 +677,7 @@ impl Session {
 
         driver.goto(format!("http://localhost:{port}")).await?;
 
-        let session = Self { tx, app };
+        let session = Self { tx, app, tracks };
 
         Ok((driver, session))
     }
@@ -666,7 +686,62 @@ impl Session {
     async fn quit(self) -> Result<()> {
         let _ = self.tx.send(());
         self.app.await??;
+
+        // After the server has stopped, so nothing is still writing into it.
+        let _ = std::fs::remove_dir_all(&self.tracks);
         Ok(())
+    }
+
+    /// Write a 16-bit mono WAV of `frames` frames into this session's own
+    /// directory, and answer where it landed.
+    ///
+    /// **Written out by hand rather than through a library**, because a test
+    /// that builds its fixture with the same crate the code under test reads it
+    /// with is a test that cannot tell a wrong reader from a wrong writer. Forty
+    /// four bytes of header and a ramp is the whole of a WAV.
+    ///
+    /// Sixteen-bit on purpose: it is the one format livemix never writes, so a
+    /// take that comes back as `i16` is one that was read from the header rather
+    /// than assumed.
+    pub fn write_wav(&self, name: &str, rate: u32, frames: u32) -> Result<std::path::PathBuf> {
+        let bytes = 2 * frames;
+
+        let mut wav = Vec::with_capacity(44 + bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        // PCM, one channel.
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&rate.to_le_bytes());
+        // Bytes a second, and bytes a frame: one channel, two bytes each.
+        wav.extend_from_slice(&(rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&bytes.to_le_bytes());
+
+        // A ramp rather than silence, so a waveform drawn from it has a shape
+        // and a summary built from it is not all zeroes.
+        for n in 0..frames {
+            let sample = ((n % 2_000) as i32 * 16 - 16_000) as i16;
+            wav.extend_from_slice(&sample.to_le_bytes());
+        }
+
+        std::fs::create_dir_all(&self.tracks)?;
+        let path = self.tracks.join(name);
+        std::fs::write(&path, &wav)?;
+        Ok(path)
+    }
+
+    /// Where this session writes its takes.
+    ///
+    /// A test that imports one asks here rather than guessing: the directory is
+    /// per session precisely so that no test can be told where another's files
+    /// are.
+    pub fn tracks_dir(&self) -> &std::path::Path {
+        &self.tracks
     }
 }
 
