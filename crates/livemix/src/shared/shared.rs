@@ -2647,46 +2647,6 @@ impl<'a> SharedState<'a> {
     /// audio there is, and the take grows because a take being written plays all
     /// of what it has captured — they part company the moment anything is cut or
     /// resized, and until then they are the same number said twice.
-    /// Say what a recording's file actually holds.
-    ///
-    /// **The description, never the audio.** Nothing here opens the file, moves
-    /// a take or rewrites a byte: what it corrects is livemix's own record of
-    /// what a file it did not write contains, which is the whole of what stands
-    /// between an imported take and being played. See
-    /// [`api::SetRecordingFormatRequest`] for why the three travel together.
-    ///
-    /// Reported like any other change, so every browser drawing a take over this
-    /// recording redraws — and the one that asked drops it, since it applied the
-    /// change as it sent.
-    pub(crate) fn set_recording_format(
-        &self,
-        recording_id: RecordingId,
-        rate: u32,
-        channels: u8,
-        format: api::SampleFormat,
-    ) {
-        {
-            let mut recordings = self.inner.recordings.lock();
-
-            let Some(recording) = recordings.get_mut(&recording_id) else {
-                return;
-            };
-
-            if recording.rate == rate
-                && recording.channels == channels
-                && recording.format == format
-            {
-                return;
-            }
-
-            recording.rate = rate;
-            recording.channels = channels;
-            recording.format = format;
-        }
-
-        self.notify(ClientEvent::RecordingUpdated(recording_id));
-    }
-
     pub(crate) fn extend_take(
         &self,
         recording_id: RecordingId,

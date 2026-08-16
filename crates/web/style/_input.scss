@@ -393,6 +393,44 @@ input {
     }
 }
 
+// **What some audio is**: how fast, how wide, and what its samples are, as one
+// run of three readings. See `components::Format`.
+//
+// The run is what makes them line up. Each cell is the same two lines — what it
+// is over what it says — and each takes an equal share, so every label sits on
+// one line and every value on the one below it whatever their lengths. Laid out
+// as three fields side by side they were three boxes of three widths with their
+// labels in three places, which reads as three unrelated things rather than as
+// one description.
+//
+// Read only throughout, and it says so by being made of readings: nothing here
+// is a control, because none of it is a thing anyone can set.
+.format {
+    align-items: stretch;
+}
+
+.format-field {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: $text-gap-sm;
+    min-width: 0;
+    padding: $padding-sm $padding;
+    border: $ring-width solid $border-color;
+    border-radius: $border-radius;
+    background: $input-background-color;
+    text-align: center;
+    white-space: nowrap;
+}
+
+// The seam between two of them is one line and not two, exactly as a run of
+// toggles states it.
+.format > .format-field:not(:last-child) {
+    border-right-width: 0;
+}
+
 // A setting that is on or off, as the one control it is. See `Settings::switch`
 // for why a pair of buttons is the wrong shape for a thing against its own
 // absence.

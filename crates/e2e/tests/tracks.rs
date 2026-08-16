@@ -172,10 +172,11 @@ const LANE_MENU_IMPORT: &str = "[data-test='lane-menu-import']";
 const IMPORT_FILE: &str = "[data-test='import-file']";
 const TAKE: &str = "[data-test='take']";
 
-/// The fields in a take's own menu that say what its file holds.
-const TAKE_RATE: &str = "[data-test='take-rate']";
-const TAKE_CHANNELS: &str = "[data-test='take-channels']";
+/// What a take's file holds, and what its lane records, each drawn with the same
+/// read-only run of three readings.
 const TAKE_FORMAT: &str = "[data-test='take-format']";
+const LANE_FORMAT: &str = "[data-test='lane-format']";
+const FORMAT_FIELD: &str = ".format-field";
 
 /// Make a lane, and bring a 16-bit mono WAV onto it.
 ///
@@ -231,21 +232,27 @@ async fn a_wav_can_be_brought_onto_a_lane() -> Result<()> {
         import_take(driver, session).await?;
 
         // What it says about itself is what the file said, not what livemix
-        // would have written.
+        // would have written. Read as one run of three, because that is what it
+        // is: a description of some audio, not three settings.
         driver.find_one_by(TAKE).await?.context_click().await?;
-        driver.wait_count(TAKE_RATE, 1).await?;
+        driver.wait_count(TAKE_FORMAT, 1).await?;
+
+        let said = driver
+            .find_all_texts(&format!("{TAKE_FORMAT} {FORMAT_FIELD}"))
+            .await?
+            .join(" ");
 
         ensure!(
-            driver.find_one_by(TAKE_RATE).await?.value().await? == "44100",
-            "the rate is not the one in the header"
+            said.contains("44100") && said.contains("16-bit int"),
+            "the take does not say what its header said: {said:?}"
         );
 
-        ensure!(
-            driver.find_one_by(TAKE_CHANNELS).await?.value().await? == "1",
-            "the width is not the one in the header"
-        );
-
-        driver.wait_texts(TAKE_FORMAT, ["i16"]).await?;
+        // **And nothing here can be typed into.** The format of a file is a fact
+        // about the file; a field offering to change it would be a surface
+        // claiming something it cannot do.
+        driver
+            .wait_count(&format!("{TAKE_FORMAT} input"), 0)
+            .await?;
 
         Ok(())
     })
@@ -430,6 +437,57 @@ async fn a_take_sends_the_playhead_to_either_end_from_one_run() -> Result<()> {
         // itself goes.
         driver.find_one_by(TO_END).await?.click().await?;
         clock_reads(driver, "0:00:00.919").await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// **A lane says what it records at, drawn with the take's own component.**
+///
+/// Every part of it follows from somewhere else — the rate is the graph's, the
+/// width is that of the strip being tapped, and everything livemix captures is
+/// float — so there is nothing to set, and the whole point of having it on
+/// screen beside a take's is that the two can be compared.
+///
+/// Read as a run of three rather than three fields, because that is what makes
+/// them line up: what is asserted is that the *same* component drew both.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_lane_says_what_it_records_the_way_a_take_says_what_it_holds() -> Result<()> {
+    e2e::run(async |driver, session| {
+        import_take(driver, session).await?;
+
+        driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+        driver.wait_count(LANE_FORMAT, 1).await?;
+
+        // Three readings, the same three a take's file is described with.
+        driver
+            .wait_count(&format!("{LANE_FORMAT} {FORMAT_FIELD}"), 3)
+            .await?;
+
+        let said = driver
+            .find_all_texts(&format!("{LANE_FORMAT} {FORMAT_FIELD}"))
+            .await?
+            .join(" ");
+
+        // The strip is a mono input, and livemix records float.
+        ensure!(
+            said.contains("32-bit float"),
+            "a lane records float, whatever it is tapping: {said:?}"
+        );
+
+        ensure!(
+            said.contains('1'),
+            "a lane records the width of the strip it taps: {said:?}"
+        );
+
+        // Nothing here is settable either.
+        driver
+            .wait_count(&format!("{LANE_FORMAT} input"), 0)
+            .await?;
 
         Ok(())
     })

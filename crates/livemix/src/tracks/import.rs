@@ -1,11 +1,10 @@
 //! Taking a WAV that livemix did not record into a lane.
 //!
 //! **The bytes are kept as they arrived.** No transcoding, no resampling and no
-//! rewriting: what the header says the file holds is recorded against it, and if
-//! the header lied that description is the thing to correct (`api::SampleFormat`,
-//! `SetRecordingFormatRequest`) rather than the audio. That is the same rule the
-//! rest of this module follows for the files livemix *did* write — no recorded
-//! file is ever rewritten — applied to one it did not.
+//! rewriting: what the header says the file holds is recorded beside it
+//! (`api::SampleFormat`) and is what every reader is handed afterwards. That is
+//! the same rule the rest of this module follows for the files livemix *did*
+//! write — no recorded file is ever rewritten — applied to one it did not.
 //!
 //! It is also why an import is cheap and cannot half-succeed: one write, and the
 //! rows that name it go down afterwards.

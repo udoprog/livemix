@@ -553,14 +553,6 @@ tracks-take-copy-path = Copy where this recording is on the machine livemix is r
 tracks-import = Bring a WAV in from somewhere else and put it on this lane at the playhead. Nothing is converted: what the file holds is recorded against it.
 tracks-import-label = Import
 tracks-take-audio = What the file holds
-tracks-take-rate = Rate
-tracks-take-channels = Channels
-tracks-take-format = Format
-tracks-take-format-hint = What the samples in the file are. Click for the next one. Everything livemix recorded is 32-bit float; this is for a file it did not write, whose header says something else or says it wrongly.
-tracks-format-float32 = f32
-tracks-format-int16 = i16
-tracks-format-int24 = i24
-tracks-format-int32 = i32
 tracks-fold-refuse = Leave it silent. A take read into the wrong number of channels is not a mix of it — the samples are interleaved, so it comes out garbled and at the wrong speed
 tracks-fold-refuse-label = Don't play
 tracks-fold-down = Sum the extra channels together, so all of the take is heard through the narrower channel
@@ -693,6 +685,17 @@ toggle-disconnected = Click to connect
 toolbar-error = Error
 dismiss = Dismiss
 settings-reset-hint = Double-click to restore the default
+
+# What some audio is, wherever it is shown: a take's file, and the signal a lane
+# records. One set of names, because they are one set of facts.
+format-rate = Rate
+format-rate-value = { $rate } Hz
+format-channels = Channels
+format-samples = Samples
+format-float32 = 32-bit float
+format-int16 = 16-bit int
+format-int24 = 24-bit int
+format-int32 = 32-bit int
 
 # The two states of every on/off setting, wherever one is drawn. One pair rather
 # than a pair per page: what "on" means is the row's own label and its hint, and

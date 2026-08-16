@@ -479,12 +479,6 @@ api::define! {
         type Response<'de> = SnippetPeaksResponse;
     }
 
-    pub type SetRecordingFormat;
-    impl Endpoint for SetRecordingFormat {
-        impl Request for SetRecordingFormatRequest;
-        type Response<'de> = Empty;
-    }
-
     pub type ReorderSnippet;
     impl Endpoint for ReorderSnippet {
         impl Request for ReorderSnippetRequest;
@@ -5902,30 +5896,6 @@ pub struct RecordingUpdatedEvent {
     /// recording and no further. While a take is being written this grows with
     /// it, which is what lets the take being recorded grow too.
     pub frames: u64,
-}
-
-/// Say what a recording's file actually holds.
-///
-/// **All three together, because they are one statement about one file.** A rate
-/// without a width is not enough to open a WAV and a width without a format is
-/// not enough to read one, so a surface that could set them one at a time would
-/// be a surface where a recording spends two round trips being unreadable in a
-/// different way each time.
-///
-/// It does not touch the audio and it does not touch the takes: what it corrects
-/// is livemix's *description* of a file it did not write. `frames` is
-/// deliberately not here — how long a file is is a fact about it that can be
-/// measured, and a number typed over it would be a resize bound nobody could
-/// justify.
-#[derive(Debug, Encode, Decode)]
-pub struct SetRecordingFormatRequest {
-    pub recording_id: RecordingId,
-    /// Frames a second. `0` means livemix does not know, which is drawn as
-    /// unplayable rather than guessed at.
-    pub rate: u32,
-    /// How many channels are interleaved. `0` is read as one.
-    pub channels: u8,
-    pub format: SampleFormat,
 }
 
 /// A recording is gone, and so is its file.

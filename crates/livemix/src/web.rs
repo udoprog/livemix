@@ -120,7 +120,7 @@ impl Import {
 /// What is written is the bytes as they arrived, under a livemix stem. No
 /// transcoding, no resampling and no rewriting: the header says what the file
 /// holds and that is recorded against it, which is exactly the description
-/// `SetRecordingFormat` can correct later if the header lied.
+/// a lane reads it back from.
 async fn import(
     State(state): State<WebState>,
     uri: axum::http::Uri,
@@ -2490,20 +2490,6 @@ impl ws::Handler for MyHandler {
                     min,
                     max,
                 });
-            }
-            api::Request::SetRecordingFormat => {
-                let Some(request) = incoming.read::<api::SetRecordingFormatRequest>() else {
-                    return Ok(());
-                };
-
-                shared.set_recording_format(
-                    request.recording_id,
-                    request.rate,
-                    request.channels,
-                    request.format,
-                );
-
-                outgoing.write(api::Empty);
             }
             api::Request::Unknown(_) => {}
         }

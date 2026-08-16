@@ -3651,12 +3651,12 @@ mod tests {
         Ok(())
     }
 
-    /// **What a recording's file holds is stored, and can be corrected.**
+    /// **What a recording's file holds is stored.**
     ///
     /// Everything livemix records is 32-bit float at the graph's rate, so
-    /// nothing it wrote itself exercises this column — which is exactly why it
-    /// is worth a test: the one thing that reads a non-default back is a file
-    /// livemix did not write, and the round trip is what stands between an
+    /// nothing it wrote itself exercises the format column — which is exactly
+    /// why it is worth a test: the one thing that reads a non-default back is a
+    /// file livemix did not write, and the round trip is what stands between an
     /// imported take and being played.
     #[tokio::test]
     async fn a_recording_says_what_its_file_holds() -> Result<()> {
@@ -3685,9 +3685,21 @@ mod tests {
         assert_eq!(recording.channels, 2);
         assert_eq!(recording.format, api::SampleFormat::Float32);
 
-        // Corrected, as an imported file is: all three at once, because they are
-        // one statement about one file.
-        state.set_recording_format(recording_id, 44_100, 1, api::SampleFormat::Int24);
+        // And a file livemix did *not* write, which is the case the column
+        // exists for: whatever the header said is what is stored against it, and
+        // it has to survive a restart or an imported take comes back unreadable.
+        let imported = crate::tracks::import::Imported {
+            rate: 44_100,
+            channels: 1,
+            format: api::SampleFormat::Int24,
+            frames: 44_100,
+        };
+
+        let recording_id = api::RecordingId::random();
+
+        state
+            .import_recording(recording_id, track_id, 0, &imported, 0)
+            .expect("a lane to import onto");
 
         assert!(db.drain(&client));
         db.flush(&client).await?;

@@ -3331,51 +3331,6 @@ impl Global {
         );
     }
 
-    /// Say what a recording's file actually holds.
-    ///
-    /// **All three together**, because they are one statement about one file;
-    /// see [`api::SetRecordingFormatRequest`]. It corrects livemix's description
-    /// of a file it did not write and touches neither the audio nor the takes.
-    ///
-    /// Announced on the *tracks* topic, which is where a recording is announced
-    /// from everywhere else: a recording is only ever drawn through the takes
-    /// that play it, and it names no lane — after a cut two takes play one, and
-    /// a copy may put those two on different lanes. See `Changed::Track` in
-    /// `main.rs`, which resolves the server's own report the same way.
-    pub(crate) fn set_recording_format(
-        &self,
-        recording_id: RecordingId,
-        rate: u32,
-        channels: u8,
-        format: api::SampleFormat,
-    ) {
-        let changed = {
-            let mut recordings = self.recordings().borrow_mut();
-
-            recordings.get_mut(&recording_id).is_some_and(|r| {
-                let moved = r.rate != rate || r.channels != channels || r.format != format;
-                r.rate = rate;
-                r.channels = channels;
-                r.format = format;
-                moved
-            })
-        };
-
-        if changed {
-            self.track_changed(Change::All);
-        }
-
-        self.send(
-            Message::UpdatingMix,
-            api::SetRecordingFormatRequest {
-                recording_id,
-                rate,
-                channels,
-                format,
-            },
-        );
-    }
-
     /// Arm a track, or disarm it.
     pub(crate) fn set_track_arm(&self, track_id: TrackId, armed: bool) {
         let target = self.tracks().borrow().get(&track_id).and_then(|t| t.target);

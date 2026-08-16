@@ -103,6 +103,9 @@ pub(crate) use self::color_input::ColorInput;
 mod switch;
 pub(crate) use self::switch::Switch;
 
+mod format;
+pub(crate) use self::format::Format;
+
 mod session_config;
 pub(crate) use self::session_config::SessionConfig;
 
