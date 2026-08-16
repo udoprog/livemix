@@ -524,31 +524,6 @@
     width: 100%;
 }
 
-// A choice's control, which is the choice: it names the current option and
-// moves to the next one when clicked, so nothing has to be opened to see or to
-// change what it is set to.
-.plugin-cycle {
-    min-width: 0;
-    width: 100%;
-    padding: $padding-xs $padding-sm;
-    border: 0;
-    border-radius: $border-radius;
-    background: color.scale($input-background-color, $lightness: 8%);
-    color: $text-color;
-    font: inherit;
-    font-size: 0.95em;
-    text-align: center;
-    white-space: nowrap;
-    cursor: pointer;
-
-    @include ring($border-color);
-
-    &:hover {
-        background: color.scale($input-background-color, $lightness: 20%);
-
-        @include ring($link-color);
-    }
-}
 
 // One button per section of an equalizer, each saying what it is and where it
 // sits, so the panel below only has to hold one section's controls. They are

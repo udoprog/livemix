@@ -299,8 +299,9 @@ struct Read {
     select_tracks_config: TypedStatement<(), (TrackId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT id, track_id, recording_id, at, offset, len, ord FROM snippets"]
     select_snippets: TypedStatement<(), (SnippetId, TrackId, RecordingId, i64, i64, i64, i64)>,
-    #[sql = "SELECT id, file, rate, channels, frames, started FROM recordings"]
-    select_recordings: TypedStatement<(), (RecordingId, String, i64, i64, i64, i64)>,
+    #[sql = "SELECT id, file, rate, channels, format, frames, started FROM recordings"]
+    select_recordings:
+        TypedStatement<(), (RecordingId, String, i64, i64, api::SampleFormat, i64, i64)>,
 }
 
 /// Read/write prepared statements. Embeds the read statements so a write guard
@@ -717,12 +718,13 @@ struct Write {
     // The file, and what it holds. `file` *is* updated here, unlike on a take:
     // a recording is named a moment after it is created, because the name is
     // built from the identifier this row hands out.
-    #[sql = "INSERT INTO recordings (id, file, rate, channels, frames, started)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO recordings (id, file, rate, channels, format, frames, started)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET file = excluded.file, rate = excluded.rate,"]
-    #[sql = "channels = excluded.channels, frames = excluded.frames,"]
-    #[sql = "started = excluded.started"]
-    upsert_recording: TypedStatement<(RecordingId, String, i64, i64, i64, i64), ()>,
+    #[sql = "channels = excluded.channels, format = excluded.format,"]
+    #[sql = "frames = excluded.frames, started = excluded.started"]
+    upsert_recording:
+        TypedStatement<(RecordingId, String, i64, i64, api::SampleFormat, i64, i64), ()>,
     #[sql = "DELETE FROM recordings WHERE id = ?"]
     delete_recording: TypedStatement<(RecordingId,), ()>,
 }
@@ -936,6 +938,7 @@ enum Op {
         file: String,
         rate: i64,
         channels: i64,
+        format: api::SampleFormat,
         frames: i64,
         started: i64,
     },
@@ -2442,11 +2445,12 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 file,
                 rate,
                 channels,
+                format,
                 frames,
                 started,
             } => {
                 w.upsert_recording
-                    .execute((id, file, rate, channels, frames, started))?;
+                    .execute((id, file, rate, channels, format, frames, started))?;
             }
             Op::RemoveRecording(id) => {
                 w.delete_recording.execute((id,))?;
@@ -2539,6 +2543,7 @@ fn recording_op(r: &crate::shared::Recording) -> Op {
         file: r.file.clone(),
         rate: i64::from(r.rate),
         channels: i64::from(r.channels),
+        format: r.format,
         frames: r.frames as i64,
         started: r.started as i64,
     }
@@ -3003,7 +3008,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut recordings = BTreeMap::new();
     let mut q = r.select_recordings.query()?;
 
-    while let Some((id, file, rate, channels, frames, started)) = q.next()? {
+    while let Some((id, file, rate, channels, format, frames, started)) = q.next()? {
         // A recording with no name has no file, and a negative length is a row
         // written by something other than livemix. Neither is a reason to fail
         // the load, and both are audio that cannot be played, so they are
@@ -3020,6 +3025,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 file,
                 rate: rate.try_into().unwrap_or(0),
                 channels: channels.try_into().unwrap_or(0),
+                format,
                 frames: frames as u64,
                 started: started.max(0) as u64,
             },
@@ -3641,6 +3647,57 @@ mod tests {
 
         assert_eq!(track.target, None, "still with nothing to tap");
         assert!(track.snippets.contains_key(&snippet_id), "and its take");
+
+        Ok(())
+    }
+
+    /// **What a recording's file holds is stored, and can be corrected.**
+    ///
+    /// Everything livemix records is 32-bit float at the graph's rate, so
+    /// nothing it wrote itself exercises this column — which is exactly why it
+    /// is worth a test: the one thing that reads a non-default back is a file
+    /// livemix did not write, and the round trip is what stands between an
+    /// imported take and being played.
+    #[tokio::test]
+    async fn a_recording_says_what_its_file_holds() -> Result<()> {
+        let db = Db::open(memory_db())?;
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        state.name_recording(recording_id, "take.wav".to_string());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        // What livemix wrote, which is the sentinel and the safe answer at once.
+        let reloaded = db.load().await?;
+        let recording = &reloaded.recordings[&recording_id];
+
+        assert_eq!(recording.rate, 48_000);
+        assert_eq!(recording.channels, 2);
+        assert_eq!(recording.format, api::SampleFormat::Float32);
+
+        // Corrected, as an imported file is: all three at once, because they are
+        // one statement about one file.
+        state.set_recording_format(recording_id, 44_100, 1, api::SampleFormat::Int24);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let recording = &reloaded.recordings[&recording_id];
+
+        assert_eq!(recording.rate, 44_100);
+        assert_eq!(recording.channels, 1);
+        assert_eq!(recording.format, api::SampleFormat::Int24);
 
         Ok(())
     }

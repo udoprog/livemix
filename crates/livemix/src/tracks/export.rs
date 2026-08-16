@@ -79,14 +79,14 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
     // width and rate are whatever the *takes* were captured at rather than
     // whatever the graph happens to be running now: this is a bounce of what is
     // on the lane, and the lane is what was recorded.
-    let snippets: Vec<(String, u64, u64, u64)> = {
+    let snippets: Vec<(String, u64, u64, u64, api::SampleFormat)> = {
         let recordings = state.recordings().lock();
 
         snippets
             .into_iter()
             .filter_map(|(recording_id, at, offset, len, _, _)| {
                 let recording = recordings.get(&recording_id)?;
-                Some((recording.file.clone(), at, offset, len))
+                Some((recording.file.clone(), at, offset, len, recording.format))
             })
             .collect()
     };
@@ -128,7 +128,7 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
             // lane as the takes, and they are most of it.
             block[..len].fill(0.0);
 
-            for (name, snippet_at, offset, snippet_len) in &snippets {
+            for (name, snippet_at, offset, snippet_len, format) in &snippets {
                 let from = (*snippet_at).max(at);
                 let to = (snippet_at + snippet_len).min(at + frames);
 
@@ -155,7 +155,7 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
                 let seek = offset + (from - snippet_at);
 
                 if let Some(out) = block.get_mut(into..into + count)
-                    && let Err(error) = file::read_frames(&mut reader, seek, out)
+                    && let Err(error) = file::read_frames(&mut reader, seek, *format, out)
                 {
                     tracing::warn!(?path, ?error, "Skipping an unreadable take");
                 }
@@ -196,7 +196,8 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
     let state = shared.shared();
     let directory = state.tracks_directory();
 
-    let Some((name, file, offset, len, rate, channels)) = state.snippet_export(snippet_id) else {
+    let Some((name, file, offset, len, rate, channels, format)) = state.snippet_export(snippet_id)
+    else {
         return Ok(None);
     };
 
@@ -237,7 +238,7 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
             block[..count].fill(0.0);
 
             if let Some(out) = block.get_mut(..count) {
-                file::read_frames(&mut reader, offset + at, out)
+                file::read_frames(&mut reader, offset + at, format, out)
                     .with_context(|| format!("Reading {}", path.display()))?;
             }
 

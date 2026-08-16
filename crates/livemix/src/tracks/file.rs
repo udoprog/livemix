@@ -620,9 +620,21 @@ pub(crate) fn create(
 /// it gets silence past the end and one that did not gets whatever it had — the
 /// reader task zeroes, because a take that has run out is silence rather than a
 /// repeat of its last block.
+///
+/// **`format` is what says how to read it**, and everything livemix wrote itself
+/// is [`api::SampleFormat::Float32`]; the rest is for files it did not write.
+/// An integer file is read at whatever width its header says and scaled into the
+/// -1..1 a mixer works in, which is the one conversion there is to do — there is
+/// no resampling here and there never will be.
+///
+/// The stored format and the file's own header can disagree, and then this fails
+/// rather than guessing: a decoder handed the wrong shape does not produce
+/// slightly wrong audio, it produces noise, and a take that says it cannot be
+/// read is worth more than one that can be.
 pub(crate) fn read_frames(
     reader: &mut hound::WavReader<BufReader<File>>,
     offset: u64,
+    format: api::SampleFormat,
     out: &mut [f32],
 ) -> Result<usize> {
     let channels = usize::from(reader.spec().channels.max(1));
@@ -633,9 +645,21 @@ pub(crate) fn read_frames(
 
     let mut read = 0;
 
-    for (n, sample) in reader.samples::<f32>().take(out.len()).enumerate() {
-        out[n] = sample.context("Reading a sample")?;
-        read = n + 1;
+    if format.is_float() {
+        for (n, sample) in reader.samples::<f32>().take(out.len()).enumerate() {
+            out[n] = sample.context("Reading a sample")?;
+            read = n + 1;
+        }
+    } else {
+        // One `i32` whatever the width: hound reads the header's bit depth and
+        // sign-extends, so sixteen, twenty-four and thirty-two bits are one path
+        // and only the divisor differs.
+        let scale = format.scale();
+
+        for (n, sample) in reader.samples::<i32>().take(out.len()).enumerate() {
+            out[n] = sample.context("Reading a sample")? as f32 / scale;
+            read = n + 1;
+        }
     }
 
     Ok(read / channels)
@@ -662,6 +686,7 @@ pub(crate) fn read_frames(
 pub(crate) fn fold_frames(
     reader: &mut hound::WavReader<BufReader<File>>,
     offset: u64,
+    format: api::SampleFormat,
     out: &mut [f32],
     channels: usize,
     scratch: &mut Vec<f32>,
@@ -673,7 +698,7 @@ pub(crate) fn fold_frames(
     scratch.clear();
     scratch.resize(frames * width, 0.0);
 
-    let read = read_frames(reader, offset, scratch)?;
+    let read = read_frames(reader, offset, format, scratch)?;
     let read = read.min(frames);
 
     fold_block(
@@ -726,7 +751,7 @@ fn fold_block(from: &[f32], out: &mut [f32], width: usize, channels: usize) {
 /// The fallback for a summary that is missing or will not decode. Slow — it
 /// reads the whole file — which is why it is a fallback and not the way the
 /// summary is normally made.
-pub(crate) fn rebuild_peaks(path: &Path) -> Result<Peaks> {
+pub(crate) fn rebuild_peaks(path: &Path, format: api::SampleFormat) -> Result<Peaks> {
     let mut reader = hound::WavReader::open(path)
         .with_context(|| anyhow::anyhow!("Opening {}", path.display()))?;
 
@@ -735,13 +760,31 @@ pub(crate) fn rebuild_peaks(path: &Path) -> Result<Peaks> {
     let mut block = [0.0f32; 4096];
     let mut n = 0;
 
-    for sample in reader.samples::<f32>() {
-        block[n] = sample.context("Reading a sample")?;
-        n += 1;
+    // The same two paths [`read_frames`] takes, and for the same reason: a
+    // summary rebuilt from an integer file read as float is noise drawn as a
+    // waveform, which looks like a take that was recorded badly.
+    let scale = format.scale();
 
-        if n == block.len() {
+    let mut fold = |sample: Result<f32>, peaks: &mut PeakWriter, n: &mut usize| -> Result<()> {
+        block[*n] = sample?;
+        *n += 1;
+
+        if *n == block.len() {
             peaks.push(&block);
-            n = 0;
+            *n = 0;
+        }
+
+        Ok(())
+    };
+
+    if format.is_float() {
+        for sample in reader.samples::<f32>() {
+            fold(sample.context("Reading a sample"), &mut peaks, &mut n)?;
+        }
+    } else {
+        for sample in reader.samples::<i32>() {
+            let sample = sample.context("Reading a sample").map(|s| s as f32 / scale);
+            fold(sample, &mut peaks, &mut n)?;
         }
     }
 
@@ -756,7 +799,7 @@ pub(crate) fn rebuild_peaks(path: &Path) -> Result<Peaks> {
 
 /// Load a take's summary, rebuilding it from the audio if it is not there or
 /// cannot be read.
-pub(crate) fn load_peaks(directory: &Path, file: &str) -> Result<Peaks> {
+pub(crate) fn load_peaks(directory: &Path, file: &str, format: api::SampleFormat) -> Result<Peaks> {
     let stem = Path::new(file)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -780,7 +823,7 @@ pub(crate) fn load_peaks(directory: &Path, file: &str) -> Result<Peaks> {
         }
     }
 
-    let peaks = rebuild_peaks(&directory.join(file))?;
+    let peaks = rebuild_peaks(&directory.join(file), format)?;
 
     // Written back, so the rebuild happens once rather than on every look.
     if let Ok(bytes) = peaks.to_storage()

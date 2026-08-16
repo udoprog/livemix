@@ -1626,6 +1626,7 @@ impl Component for App {
                         file,
                         rate,
                         channels,
+                        format,
                         frames,
                     }) => {
                         let recording = state::Recording {
@@ -1633,6 +1634,7 @@ impl Component for App {
                             file,
                             rate,
                             channels,
+                            format,
                             frames,
                         };
 

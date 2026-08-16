@@ -583,6 +583,9 @@ pub(crate) struct Recording {
     /// opening it.
     pub(crate) rate: u32,
     pub(crate) channels: u8,
+    /// What its samples are; see [`api::SampleFormat`]. Float for everything
+    /// livemix recorded itself, which before imports existed was all of them.
+    pub(crate) format: api::SampleFormat,
     /// How long it is, in frames. What a resize is bounded by.
     pub(crate) frames: u64,
     /// When it began, in milliseconds since the epoch.
@@ -597,6 +600,7 @@ impl Recording {
             file: self.file.clone(),
             rate: self.rate,
             channels: self.channels,
+            format: self.format,
             frames: self.frames,
             started: self.started,
         }

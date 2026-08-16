@@ -759,6 +759,9 @@ struct TakePlan {
     /// is the recording's rather than the take's: a take is a stretch of one and
     /// has no width of its own.
     channels: u8,
+    /// What its samples are, which is what says how to read them; see
+    /// [`api::SampleFormat`].
+    format: api::SampleFormat,
     /// Where it sits in the lane's stack; see `shared::Snippet::ord`.
     ord: u32,
 }
@@ -790,11 +793,11 @@ fn play(
     // rather than carrying its file, so this is where the two are put back
     // together — and it is read out from under its own lock before the tracks
     // lock is taken, because nothing on this side may hold either across a read.
-    let recordings: HashMap<api::RecordingId, (String, u32, u8)> = state
+    let recordings: HashMap<api::RecordingId, (String, u32, u8, api::SampleFormat)> = state
         .recordings()
         .lock()
         .values()
-        .map(|r| (r.id, (r.file.clone(), r.rate, r.channels)))
+        .map(|r| (r.id, (r.file.clone(), r.rate, r.channels, r.format)))
         .collect();
 
     {
@@ -827,7 +830,7 @@ fn play(
                     // nothing, which is what an absent row has to mean: the
                     // alternative is a take pointed at a file nobody can name.
                     .filter_map(|s| {
-                        let (file, rate, channels) = recordings.get(&s.recording_id)?;
+                        let (file, rate, channels, format) = recordings.get(&s.recording_id)?;
 
                         Some(TakePlan {
                             id: s.id,
@@ -837,6 +840,7 @@ fn play(
                             len: s.len,
                             rate: *rate,
                             channels: *channels,
+                            format: *format,
                             ord: s.ord,
                         })
                     }),
@@ -981,13 +985,13 @@ fn play(
 
             if let Some(out) = samples.get_mut(into..into + len) {
                 let read = if width == channels {
-                    file::read_frames(&mut reader, offset, out)
+                    file::read_frames(&mut reader, offset, snippet.format, out)
                 } else {
                     // Through a buffer at the *file's* width, because that is
                     // the stride the samples are actually in, and folded from
                     // there into the lane's. Reused across takes and ticks like
                     // everything else on this path.
-                    file::fold_frames(&mut reader, offset, out, channels, folding)
+                    file::fold_frames(&mut reader, offset, snippet.format, out, channels, folding)
                 };
 
                 if let Err(error) = read {

@@ -340,6 +340,38 @@ input {
     }
 }
 
+// **A choice's control, which is the choice**: it names the current option and
+// moves to the next one when clicked, so nothing has to be opened to see or to
+// change what it is set to. For a handful of options a menu is more work than
+// the change it makes, and either way this is already showing which one is
+// current.
+//
+// Generic, and it was `.plugin-cycle` — named for the one surface that first
+// needed it, which is why the next thing that wanted a compact choice had no
+// class to reach for. It is sized by what it stands in (a plugin's parameter
+// row, a field in a menu), so it says nothing about width.
+.cycle {
+    min-width: 0;
+    padding: $padding-xs $padding-sm;
+    border: 0;
+    border-radius: $border-radius;
+    background: color.scale($input-background-color, $lightness: 8%);
+    color: $text-color;
+    font: inherit;
+    font-size: 0.95em;
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+
+    @include ring($border-color);
+
+    &:hover {
+        background: color.scale($input-background-color, $lightness: 20%);
+
+        @include ring($link-color);
+    }
+}
+
 // A setting that is on or off, as the one control it is. See `Settings::switch`
 // for why a pair of buttons is the wrong shape for a thing against its own
 // absence.

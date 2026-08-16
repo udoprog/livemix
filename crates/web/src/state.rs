@@ -597,6 +597,9 @@ pub(crate) struct Recording {
     /// played, and the lane says so.
     pub(crate) rate: u32,
     pub(crate) channels: u8,
+    /// What its samples are; see [`api::SampleFormat`]. Float for everything
+    /// livemix recorded, and whatever an imported file turned out to be.
+    pub(crate) format: api::SampleFormat,
     /// How long it is, in frames. **What bounds a resize.**
     pub(crate) frames: u64,
 }
@@ -3325,6 +3328,51 @@ impl Global {
         self.send(
             Message::UpdatingMix,
             api::SetTrackFoldRequest { track_id, fold },
+        );
+    }
+
+    /// Say what a recording's file actually holds.
+    ///
+    /// **All three together**, because they are one statement about one file;
+    /// see [`api::SetRecordingFormatRequest`]. It corrects livemix's description
+    /// of a file it did not write and touches neither the audio nor the takes.
+    ///
+    /// Announced on the *tracks* topic, which is where a recording is announced
+    /// from everywhere else: a recording is only ever drawn through the takes
+    /// that play it, and it names no lane — after a cut two takes play one, and
+    /// a copy may put those two on different lanes. See `Changed::Track` in
+    /// `main.rs`, which resolves the server's own report the same way.
+    pub(crate) fn set_recording_format(
+        &self,
+        recording_id: RecordingId,
+        rate: u32,
+        channels: u8,
+        format: api::SampleFormat,
+    ) {
+        let changed = {
+            let mut recordings = self.recordings().borrow_mut();
+
+            recordings.get_mut(&recording_id).is_some_and(|r| {
+                let moved = r.rate != rate || r.channels != channels || r.format != format;
+                r.rate = rate;
+                r.channels = channels;
+                r.format = format;
+                moved
+            })
+        };
+
+        if changed {
+            self.track_changed(Change::All);
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetRecordingFormatRequest {
+                recording_id,
+                rate,
+                channels,
+                format,
+            },
         );
     }
 

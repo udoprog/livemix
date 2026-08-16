@@ -2513,6 +2513,10 @@ impl<'a> SharedState<'a> {
                 file: String::new(),
                 rate,
                 channels,
+                // Everything livemix records itself is float at the graph's
+                // rate; the format is only ever something else on a file it did
+                // not write.
+                format: api::SampleFormat::Float32,
                 frames: 0,
                 started,
             },
@@ -2559,6 +2563,46 @@ impl<'a> SharedState<'a> {
     /// audio there is, and the take grows because a take being written plays all
     /// of what it has captured — they part company the moment anything is cut or
     /// resized, and until then they are the same number said twice.
+    /// Say what a recording's file actually holds.
+    ///
+    /// **The description, never the audio.** Nothing here opens the file, moves
+    /// a take or rewrites a byte: what it corrects is livemix's own record of
+    /// what a file it did not write contains, which is the whole of what stands
+    /// between an imported take and being played. See
+    /// [`api::SetRecordingFormatRequest`] for why the three travel together.
+    ///
+    /// Reported like any other change, so every browser drawing a take over this
+    /// recording redraws — and the one that asked drops it, since it applied the
+    /// change as it sent.
+    pub(crate) fn set_recording_format(
+        &self,
+        recording_id: RecordingId,
+        rate: u32,
+        channels: u8,
+        format: api::SampleFormat,
+    ) {
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            let Some(recording) = recordings.get_mut(&recording_id) else {
+                return;
+            };
+
+            if recording.rate == rate
+                && recording.channels == channels
+                && recording.format == format
+            {
+                return;
+            }
+
+            recording.rate = rate;
+            recording.channels = channels;
+            recording.format = format;
+        }
+
+        self.notify(ClientEvent::RecordingUpdated(recording_id));
+    }
+
     pub(crate) fn extend_take(
         &self,
         recording_id: RecordingId,
@@ -3345,16 +3389,15 @@ impl<'a> SharedState<'a> {
         // The file is the *recording's*, asked after the lock above is dropped:
         // the two are separate rows precisely so that this is the only thing
         // that knows the name.
-        let file = self
-            .inner
-            .recordings
-            .lock()
-            .get(&recording_id)?
-            .file
-            .clone();
+        let (file, format) = {
+            let recordings = self.inner.recordings.lock();
+            let recording = recordings.get(&recording_id)?;
+            (recording.file.clone(), recording.format)
+        };
 
         Some(Placement {
             file,
+            format,
             offset,
             len,
             recording: writing,
@@ -3374,7 +3417,7 @@ impl<'a> SharedState<'a> {
     pub(crate) fn snippet_export(
         &self,
         snippet_id: SnippetId,
-    ) -> Option<(String, String, u64, u64, u32, u8)> {
+    ) -> Option<(String, String, u64, u64, u32, u8, api::SampleFormat)> {
         let (track_id, index, recording_id, offset, len) = {
             let tracks = self.inner.tracks.lock();
 
@@ -3410,10 +3453,16 @@ impl<'a> SharedState<'a> {
         // Both asked after the lock above is dropped; see [`Self::track_name`].
         let name = self.track_name(track_id)?;
 
-        let (file, rate, channels) = {
+        let (file, rate, channels, format) = {
             let recordings = self.inner.recordings.lock();
             let recording = recordings.get(&recording_id)?;
-            (recording.file.clone(), recording.rate, recording.channels)
+
+            (
+                recording.file.clone(),
+                recording.rate,
+                recording.channels,
+                recording.format,
+            )
         };
 
         Some((
@@ -3423,6 +3472,7 @@ impl<'a> SharedState<'a> {
             len,
             rate,
             channels,
+            format,
         ))
     }
 
@@ -5627,6 +5677,9 @@ pub struct Recording {
     /// than resampled.
     pub(crate) rate: u32,
     pub(crate) channels: u8,
+    /// What its samples are; see [`api::SampleFormat`]. Only ever float for a
+    /// file livemix wrote, and whatever an imported one turned out to be.
+    pub(crate) format: api::SampleFormat,
     /// How long it is, in frames.
     ///
     /// **What bounds a resize.** A take may be pulled out to the whole of its
@@ -5667,6 +5720,9 @@ impl Snippet {
 pub(crate) struct Placement {
     /// The recording it plays, within the tracks directory.
     pub(crate) file: String,
+    /// What that file's samples are, which is what says how to read it when a
+    /// summary has to be rebuilt from the audio; see [`api::SampleFormat`].
+    pub(crate) format: api::SampleFormat,
     /// Where in that recording it starts, in frames.
     pub(crate) offset: u64,
     /// How much of it this take plays, in frames.

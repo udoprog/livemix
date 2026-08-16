@@ -1554,7 +1554,7 @@ impl Plugins {
                 let onclick = link.callback(move |_: MouseEvent| Msg::SetParam(id, param, next));
 
                 html! {
-                    <button type="button" class="plugin-cycle" {onclick}>
+                    <button type="button" class="cycle" {onclick}>
                         {names.get(selected).copied().unwrap_or("—")}
                     </button>
                 }

@@ -550,6 +550,16 @@ tracks-feed-at = Where on that channel it plays in
 
 # A take that cannot be played where its lane is heard, and the two ways out.
 tracks-take-mismatch = Recorded with { $take } channels, played into { $name } with { $feed }
+tracks-take-rate-mismatch = Recorded at { $take } Hz, and the graph is running at { $graph }. It is drawn but not played: livemix does not resample.
+tracks-take-audio = What the file holds
+tracks-take-rate = Rate
+tracks-take-channels = Channels
+tracks-take-format = Format
+tracks-take-format-hint = What the samples in the file are. Click for the next one. Everything livemix recorded is 32-bit float; this is for a file it did not write, whose header says something else or says it wrongly.
+tracks-format-float32 = f32
+tracks-format-int16 = i16
+tracks-format-int24 = i24
+tracks-format-int32 = i32
 tracks-fold-refuse = Leave it silent. A take read into the wrong number of channels is not a mix of it — the samples are interleaved, so it comes out garbled and at the wrong speed
 tracks-fold-refuse-label = Don't play
 tracks-fold-down = Sum the extra channels together, so all of the take is heard through the narrower channel

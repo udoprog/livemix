@@ -431,10 +431,16 @@ CREATE TABLE tracks_config (
 -- directory is a setting, and a path stored whole would survive a change to it
 -- as a row pointing at nothing.
 --
--- `rate` and `channels` are what the file holds, kept here so a take can be
--- drawn, placed and refused without opening it. A rate that is not the graph's
--- is refused rather than resampled: a take silently played at the wrong speed is
--- worse than one that says it cannot be played.
+-- `rate`, `channels` and `format` are what the file holds, kept here so a take
+-- can be drawn, placed and refused without opening it. A rate that is not the
+-- graph's is refused rather than resampled: a take silently played at the wrong
+-- speed is worse than one that says it cannot be played.
+--
+-- All three are *editable*, which matters only for files livemix did not write.
+-- Everything it records is 32-bit float at the graph's rate, and `format` `0` is
+-- both that and the never-written sentinel; an imported take is whatever the
+-- machine that made it produced, and a header that lies leaves a recording that
+-- will not play with nothing to do about it. See `api::SampleFormat`.
 --
 -- `frames` is how long the recording is. **What bounds a resize**: a take may be
 -- pulled out to the whole of its recording and no further, and without this the
@@ -448,6 +454,7 @@ CREATE TABLE recordings (
     file TEXT NOT NULL,
     rate INTEGER NOT NULL DEFAULT 0,
     channels INTEGER NOT NULL DEFAULT 0,
+    format INTEGER NOT NULL DEFAULT 0,
     frames INTEGER NOT NULL DEFAULT 0,
     started INTEGER NOT NULL DEFAULT 0
 ) STRICT;

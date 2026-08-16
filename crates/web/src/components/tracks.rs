@@ -31,7 +31,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use api::{ChannelMap, Insertion, SnippetId, TrackId, TrackTarget, TransportCommand};
+use api::{ChannelMap, Insertion, RecordingId, SnippetId, TrackId, TrackTarget, TransportCommand};
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::Key;
@@ -43,7 +43,7 @@ use crate::components::{
 use crate::gain;
 use crate::l10n::{L10n, args};
 use crate::state::{
-    ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Snippet, Track, reordered,
+    ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Recording, Snippet, Track, reordered,
 };
 use crate::ui::{ContextMenu, WidthWatch, is_typing};
 
@@ -363,6 +363,19 @@ impl Room {
 enum Landing {
     Take,
     Playhead,
+}
+
+/// What one sample format is called.
+///
+/// A `match` rather than a formatted key, so a format added to
+/// [`api::SampleFormat`] is a compile error here rather than a missing string.
+fn format_label(format: api::SampleFormat) -> &'static str {
+    match format {
+        api::SampleFormat::Float32 => "tracks-format-float32",
+        api::SampleFormat::Int16 => "tracks-format-int16",
+        api::SampleFormat::Int24 => "tracks-format-int24",
+        api::SampleFormat::Int32 => "tracks-format-int32",
+    }
 }
 
 /// What a lane last asked for a take's waveform.
@@ -703,6 +716,13 @@ pub(crate) enum Msg {
     FeedPoint(TrackId, Insertion),
     /// Say what a lane does with a take that does not fit where it feeds.
     SetFold(TrackId, api::Fold),
+    /// Say what a recording's file actually holds: rate, width and format.
+    ///
+    /// All three together, because they are one statement about one file; see
+    /// [`api::SetRecordingFormatRequest`]. Carried on the message rather than
+    /// read back in `update`, unlike every press here, because two of the three
+    /// come from fields whose *current* value is exactly what is being kept.
+    SetRecordingFormat(RecordingId, u32, u8, api::SampleFormat),
     /// Move where on its strip a lane taps, keeping the strip.
     ///
     /// Two messages rather than one carrying both, because they are two
@@ -1395,6 +1415,11 @@ impl Component for Tracks {
                 self.global
                     .set_track_feed(track_id, Some(api::TrackFeed { target, insertion }));
 
+                true
+            }
+            Msg::SetRecordingFormat(recording_id, rate, channels, format) => {
+                self.global
+                    .set_recording_format(recording_id, rate, channels, format);
                 true
             }
             Msg::SetFold(track_id, fold) => {
@@ -5143,6 +5168,116 @@ impl Tracks {
         }
     }
 
+    /// Why a recording cannot be played, where the reason is its rate.
+    ///
+    /// **The one refusal the surface could not explain.** A take at the wrong
+    /// rate is drawn in the danger colour and is silent, and until this there was
+    /// nothing anywhere saying which two rates disagreed — where a width
+    /// mismatch has said so all along. Said in the same place, in the same
+    /// words, and directly above the field that can correct it.
+    ///
+    /// Nothing at all while the two agree, which is every take livemix recorded
+    /// against the graph it recorded them on.
+    fn rate_note(&self, recording: &Recording) -> Html {
+        let graph = self.samples.samples().borrow().sample_rate();
+
+        if graph == 0 || recording.rate == 0 || recording.rate == graph {
+            return Html::default();
+        }
+
+        html! {
+            <span class="form-hint" data-test="take-rate-mismatch">
+                {self.l10n.msg(
+                    "tracks-take-rate-mismatch",
+                    &args([
+                        ("take", recording.rate.to_string()),
+                        ("graph", graph.to_string()),
+                    ]),
+                )}
+            </span>
+        }
+    }
+
+    /// What a recording's file holds: how fast, how wide, and what its samples
+    /// are.
+    ///
+    /// **One row, because they are one statement about one file.** A rate
+    /// without a width is not enough to open a WAV and a width without a format
+    /// is not enough to read one, so each field sends all three: an edit here is
+    /// always a complete description and never a recording spending a round trip
+    /// unreadable in a different way. See [`api::SetRecordingFormatRequest`].
+    ///
+    /// The format cycles rather than opening a menu, for the reason a plugin's
+    /// choice does: with four options a menu is more work than the change it
+    /// makes, and the control is already showing which one is current.
+    fn audio_form(&self, ctx: &Context<Self>, recording: &Recording) -> Html {
+        let link = ctx.link();
+        let id = recording.id;
+        let (rate, channels, format) = (recording.rate, recording.channels, recording.format);
+
+        // The next one round the ring, which is what the button both shows and
+        // does. `ALL` is exhaustive, so a format added later is one this offers
+        // without anybody remembering to come back here.
+        let next = api::SampleFormat::ALL
+            .iter()
+            .position(|f| *f == format)
+            .map(|at| api::SampleFormat::ALL[(at + 1) % api::SampleFormat::ALL.len()])
+            .unwrap_or_default();
+
+        html! {
+            <div class="menu-form">
+                <label class="menu-field">
+                    <span class="form-hint">{self.l10n.text("tracks-take-rate")}</span>
+                    <input
+                        type="number"
+                        class="input-text input-short"
+                        data-test="take-rate"
+                        min="0"
+                        max="768000"
+                        value={rate.to_string()}
+                        onchange={link.batch_callback(move |e: Event| {
+                            let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
+                            let rate = input.value().trim().parse::<u32>().ok()?;
+                            Some(Msg::SetRecordingFormat(id, rate, channels, format))
+                        })}
+                    />
+                </label>
+
+                <label class="menu-field">
+                    <span class="form-hint">{self.l10n.text("tracks-take-channels")}</span>
+                    <input
+                        type="number"
+                        class="input-text input-narrow"
+                        data-test="take-channels"
+                        min="1"
+                        max={api::MAX_CHANNELS.to_string()}
+                        value={channels.max(1).to_string()}
+                        onchange={link.batch_callback(move |e: Event| {
+                            let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
+                            let channels = input.value().trim().parse::<u8>().ok()?;
+                            Some(Msg::SetRecordingFormat(id, rate, channels.max(1), format))
+                        })}
+                    />
+                </label>
+
+                <label class="menu-field">
+                    <span class="form-hint">{self.l10n.text("tracks-take-format")}</span>
+                    <button
+                        type="button"
+                        class="cycle"
+                        data-test="take-format"
+                        title={self.l10n.text("tracks-take-format-hint")}
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::SetRecordingFormat(id, rate, channels, next)
+                        })}
+                    >
+                        {self.l10n.text(format_label(format))}
+                    </button>
+                </label>
+            </div>
+        }
+    }
+
     fn take_menu(&self, ctx: &Context<Self>, track: &Track, snippet: &Snippet) -> Html {
         let Some(aimed) = self.menu.filter(|m| m.at == snippet.id) else {
             return Html::default();
@@ -5219,6 +5354,23 @@ impl Tracks {
                             &args([("count", takes.to_string())]),
                         )}
                     </span>
+                }
+
+                // **What the file actually holds, and it can be said rather than
+                // only read.** Everything livemix recorded is float at the
+                // graph's rate and there is nothing here to change; a take that
+                // came from somewhere else is whatever the machine that made it
+                // produced, and a header that lies leaves a recording that will
+                // not play with nothing to do about it.
+                //
+                // Drawn as the same labelled row the grid's tempo is, because it
+                // is the same kind of thing: a few numbers said about one
+                // setting, in a menu that is otherwise a list of presses.
+                if let Some(recording) = recording {
+                    {self.rate_note(recording)}
+
+                    <span class="form-hint">{self.l10n.text("tracks-take-audio")}</span>
+                    {self.audio_form(ctx, recording)}
                 }
 
                 // **What is wrong with it, and the two ways out.** First,

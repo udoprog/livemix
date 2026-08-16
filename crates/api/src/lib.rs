@@ -479,6 +479,12 @@ api::define! {
         type Response<'de> = SnippetPeaksResponse;
     }
 
+    pub type SetRecordingFormat;
+    impl Endpoint for SetRecordingFormat {
+        impl Request for SetRecordingFormatRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type ReorderSnippet;
     impl Endpoint for ReorderSnippet {
         impl Request for ReorderSnippetRequest;
@@ -2010,6 +2016,123 @@ impl ::sqll::BindValue for Fold {
         let value: i64 = match self {
             Fold::Refuse => 0,
             Fold::Natural => 1,
+        };
+
+        value.bind_value(stmt, index)
+    }
+}
+
+/// What the samples in a recording's file are.
+///
+/// **livemix writes exactly one of these** — 32-bit float at the graph's own
+/// rate, because that is what it captured and there is nothing to decide. This
+/// exists for the files it did *not* write: a take imported from somewhere else
+/// is whatever the machine that made it produced, and a WAV read as the wrong
+/// format is not quietly a bit wrong, it is noise.
+///
+/// It is also *editable*, which is the part worth explaining. A WAV header says
+/// what it holds and is normally believed; a header that lies, or one written by
+/// something that rounded a rate, leaves a take that will not play with nothing
+/// to do about it. Saying what a file actually is costs one row and is the
+/// difference between a recording that is usable and one that is a red bar.
+///
+/// Serialized to the database as an integer via [`sqll::ty::Integer`]:
+/// [`SampleFormat::Float32`] is `0`, which is also the "never written" sentinel
+/// every other stored enum here reserves — and here the sentinel and the safe
+/// answer are the same thing, since every row livemix ever wrote is a float.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SampleFormat {
+    /// 32-bit float. What livemix records, and what a row nobody has edited is.
+    #[musli(Text, name = "float32")]
+    #[default]
+    Float32,
+    /// 16-bit signed integer: the ordinary WAV, and most of what is imported.
+    #[musli(Text, name = "int16")]
+    Int16,
+    /// 24-bit signed integer, packed three bytes to a sample.
+    #[musli(Text, name = "int24")]
+    Int24,
+    /// 32-bit signed integer.
+    #[musli(Text, name = "int32")]
+    Int32,
+}
+
+impl SampleFormat {
+    /// Every one of them, for a picker to draw. Exhaustive by construction, so a
+    /// format added later is one the surface offers without anybody remembering
+    /// to add it.
+    pub const ALL: [SampleFormat; 4] = [
+        SampleFormat::Float32,
+        SampleFormat::Int16,
+        SampleFormat::Int24,
+        SampleFormat::Int32,
+    ];
+
+    /// How many bits one sample is written in.
+    ///
+    /// What a WAV header carries beside the format, and the only other thing
+    /// needed to open one; kept here so the two cannot come to disagree.
+    #[inline]
+    pub fn bits(self) -> u16 {
+        match self {
+            SampleFormat::Float32 | SampleFormat::Int32 => 32,
+            SampleFormat::Int16 => 16,
+            SampleFormat::Int24 => 24,
+        }
+    }
+
+    /// Whether the samples are floating point rather than integers.
+    #[inline]
+    pub fn is_float(self) -> bool {
+        matches!(self, SampleFormat::Float32)
+    }
+
+    /// What one sample divides by to reach the -1..1 a mixer works in.
+    ///
+    /// One for a float, which is already there. For an integer it is the
+    /// magnitude of the most negative value it can hold, which is the *larger*
+    /// of the two ends: dividing by the positive maximum instead lets a sample
+    /// at the negative rail come out past -1, and what is past -1 is clipping
+    /// invented by the reader.
+    #[inline]
+    pub fn scale(self) -> f32 {
+        match self {
+            SampleFormat::Float32 => 1.0,
+            SampleFormat::Int16 => 32_768.0,
+            SampleFormat::Int24 => 8_388_608.0,
+            SampleFormat::Int32 => 2_147_483_648.0,
+        }
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for SampleFormat {
+    type Type = ::sqll::ty::Integer;
+
+    #[inline]
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
+        let value = i64::from_column(stmt, index)?;
+
+        Ok(match value {
+            1 => SampleFormat::Int16,
+            2 => SampleFormat::Int24,
+            3 => SampleFormat::Int32,
+            // Anything else — the sentinel, and any future or corrupt
+            // discriminant — is what livemix itself writes.
+            _ => SampleFormat::Float32,
+        })
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for SampleFormat {
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        let value: i64 = match self {
+            SampleFormat::Float32 => 0,
+            SampleFormat::Int16 => 1,
+            SampleFormat::Int24 => 2,
+            SampleFormat::Int32 => 3,
         };
 
         value.bind_value(stmt, index)
@@ -5755,12 +5878,39 @@ pub struct RecordingUpdatedEvent {
     /// but not played; see the `recordings` table.
     pub rate: u32,
     pub channels: u8,
+    /// What its samples are. [`SampleFormat::Float32`] for everything livemix
+    /// recorded itself, and whatever an imported file turned out to be.
+    pub format: SampleFormat,
     /// How long it is, in frames.
     ///
     /// **What bounds a resize**: a take may be pulled out to the whole of its
     /// recording and no further. While a take is being written this grows with
     /// it, which is what lets the take being recorded grow too.
     pub frames: u64,
+}
+
+/// Say what a recording's file actually holds.
+///
+/// **All three together, because they are one statement about one file.** A rate
+/// without a width is not enough to open a WAV and a width without a format is
+/// not enough to read one, so a surface that could set them one at a time would
+/// be a surface where a recording spends two round trips being unreadable in a
+/// different way each time.
+///
+/// It does not touch the audio and it does not touch the takes: what it corrects
+/// is livemix's *description* of a file it did not write. `frames` is
+/// deliberately not here — how long a file is is a fact about it that can be
+/// measured, and a number typed over it would be a resize bound nobody could
+/// justify.
+#[derive(Debug, Encode, Decode)]
+pub struct SetRecordingFormatRequest {
+    pub recording_id: RecordingId,
+    /// Frames a second. `0` means livemix does not know, which is drawn as
+    /// unplayable rather than guessed at.
+    pub rate: u32,
+    /// How many channels are interleaved. `0` is read as one.
+    pub channels: u8,
+    pub format: SampleFormat,
 }
 
 /// A recording is gone, and so is its file.

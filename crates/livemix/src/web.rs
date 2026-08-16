@@ -1095,6 +1095,7 @@ async fn handler(
             file: r.file.clone(),
             rate: r.rate,
             channels: r.channels,
+            format: r.format,
             frames: r.frames,
         })
     }
@@ -2319,8 +2320,11 @@ impl ws::Handler for MyHandler {
                             // that on the runtime would stall every other socket
                             // while a lane drew itself.
                             blocking::spawn("track-peaks", move || {
-                                let peaks =
-                                    crate::tracks::file::load_peaks(&directory, &placement.file)?;
+                                let peaks = crate::tracks::file::load_peaks(
+                                    &directory,
+                                    &placement.file,
+                                    placement.format,
+                                )?;
 
                                 // Which resolution answers this zoom, and how
                                 // long a bucket of it is. Everything below is
@@ -2405,6 +2409,20 @@ impl ws::Handler for MyHandler {
                     min,
                     max,
                 });
+            }
+            api::Request::SetRecordingFormat => {
+                let Some(request) = incoming.read::<api::SetRecordingFormatRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_recording_format(
+                    request.recording_id,
+                    request.rate,
+                    request.channels,
+                    request.format,
+                );
+
+                outgoing.write(api::Empty);
             }
             api::Request::Unknown(_) => {}
         }
