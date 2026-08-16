@@ -47,7 +47,7 @@ input {
 
 .input-text {
     display: block;
-    min-width: 10em;
+    min-width: $field-width;
     padding: 0 $padding;
 
     // A field sized by what goes into it rather than by the room it is given: a
@@ -62,13 +62,13 @@ input {
 
     // Two or three characters.
     &.input-narrow {
-        width: 3em;
+        width: $field-width-xs;
     }
 
     // Up to five: a port, which three characters is short of and the ten a name
     // asks for is far wider than.
     &.input-short {
-        width: 6em;
+        width: $field-width-sm;
     }
 }
 
@@ -110,6 +110,18 @@ input {
 .form-field > * {
     grid-column: 2;
     min-width: 0;
+}
+
+// **A button in a form is as wide as what it says**, not as wide as the column
+// it stands in — which is as wide as the widest field on the page, so *Reset*
+// stretched across ten ems of nothing and read as a bar rather than as a button.
+//
+// Unless it is showing a *value* rather than doing something, and then it says
+// so with `.fill`: the buffer size names what is set and opens a menu of the
+// others, so it is a field wearing a button's clothes and is sized like one. The
+// same distinction `Block::fill` makes in a row of blocks, said the same way.
+.form-field > .btn:not(.fill) {
+    justify-self: start;
 }
 
 .form-field > .form-label {

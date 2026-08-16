@@ -1003,7 +1003,7 @@ impl Settings {
                     <button
                         ref={self.sizes_anchor.clone()}
                         type="button"
-                        class="btn clock-select"
+                        class="btn clock-select fill"
                         aria-haspopup="menu"
                         aria-expanded={sizes_open.to_string()}
                         onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!sizes_open))}

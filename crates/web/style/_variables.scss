@@ -180,6 +180,18 @@ $input-height: 32px;
 // strip's, where the whole point is that a narrow column holds a fader.
 $control-min-width: 2.25rem;
 $input-height-touch: 48px;
+
+// **How wide a field is, by how much goes into it.** Three, because a name, a
+// port and a channel number are three different amounts of typing and a field
+// sized for the widest of them is a row of boxes with one thing in each.
+//
+// Named rather than written where they are used, so that a field which needs a
+// particular one of these can *say which*: they were three bare lengths in one
+// rule, and the next field that wanted the middle one had no way to ask for it
+// but by repeating the number.
+$field-width: 10em;
+$field-width-sm: 6em;
+$field-width-xs: 3em;
 $levels-size: 100px;
 // The peak marker ruled across a meter. Named because the line's thickness and
 // the half of it the marker is pulled back by are one fact: centred on the level
