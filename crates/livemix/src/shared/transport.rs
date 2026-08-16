@@ -104,6 +104,28 @@ impl Transport {
     pub(crate) fn seek(&self, position: u64) {
         self.seek.store(position, Ordering::Relaxed);
 
+        // **And where the playhead now is, said at once.**
+        //
+        // `position` is the audio thread's counter, and it is the audio thread
+        // that will set it to this on the cycle after it adopts the seek. The
+        // trouble is what is reported in between: the generation moves *here*,
+        // synchronously, and a browser watching the generation to know when its
+        // own seek has been answered settles on the very first frame carrying
+        // the new one — which is a frame the audio thread has not acted on yet,
+        // and so still says where the playhead was. The playhead jumped, snapped
+        // back to where it came from, and jumped again a cycle later.
+        //
+        // A second writer to a `Relaxed` `u64` is exactly what this field's own
+        // rule allows: only the latest value matters, and a reader one cycle
+        // behind is a playhead drawn 1.3 ms late. What is left is a cycle
+        // already in flight publishing where it got to, which the next one
+        // corrects — the same one-cycle window everything else here has.
+        //
+        // It is also what makes a seek mean anything at all on a server with no
+        // audio thread running (`--without-audio`, and every browser test):
+        // nothing would otherwise ever move the playhead off zero.
+        self.position.store(position, Ordering::Relaxed);
+
         let bits = self.flags.load(Ordering::Relaxed);
         let generation = (bits as u32).wrapping_add(1);
 
@@ -238,17 +260,36 @@ mod tests {
         assert_eq!(seek, Some(96_000));
     }
 
-    /// What is reported is where the playhead *is*, not where it was sent: a
-    /// seek that the audio thread has not reached yet must not read back as
-    /// already arrived.
+    /// **A seek is reported the moment it is asked for**, and the generation
+    /// beside it moves with it.
+    ///
+    /// This used to assert the opposite — that a seek the audio thread had not
+    /// reached read back as not yet arrived — and that is the bug it now guards.
+    /// The generation is what a browser watches to know its own seek has been
+    /// answered, and it moves *here*, synchronously: so the first frame carrying
+    /// the new generation was one the audio thread had not acted on, still
+    /// saying where the playhead had been. The playhead jumped to where it was
+    /// sent, snapped back to where it came from, and jumped again a cycle later.
+    ///
+    /// The two have to move together or neither is worth anything. What the
+    /// audio thread's own counter says is then where it has *got to* while
+    /// rolling, which is what [`Transport::publish`] is for, and it converges
+    /// within a cycle.
     #[test]
-    fn the_reported_position_is_the_audio_threads() {
+    fn a_seek_is_where_the_playhead_is_at_once() {
         let transport = Transport::default();
-        transport.seek(48_000);
-        assert_eq!(transport.load().position, 0);
+        let before = transport.load().generation;
 
-        transport.publish(48_000);
-        assert_eq!(transport.load().position, 48_000);
+        transport.seek(48_000);
+
+        let after = transport.load();
+        assert_eq!(after.position, 48_000, "the seek is where it is");
+        assert_ne!(after.generation, before, "and it says that it moved");
+
+        // And the audio thread goes on saying where it has got to, which is the
+        // only thing that moves the playhead while a pass is rolling.
+        transport.publish(50_000);
+        assert_eq!(transport.load().position, 50_000);
     }
 
     #[test]
