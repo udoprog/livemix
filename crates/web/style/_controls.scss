@@ -99,22 +99,18 @@ row {
     }
 }
 
-// A row holding a block that carries a name is sized by what its blocks *hold*
-// rather than by dividing the line equally.
+// **A row sized by what its blocks hold**, rather than by dividing the line
+// equally between them.
 //
 // An equal share is right on a strip, where every block is a glyph: eight
 // squares across a channel, and each one as easy to hit as the last. It is wrong
-// the moment one of them has words in it, because the two are not the same kind
-// of thing — a glyph is a square whatever happens, and a name is as long as it
-// is. Half each put "Main out" in a box it had to be clipped into while the
-// caret beside it sat in four times the room it needed.
+// in two places, and for the same reason both times — the line is wider than the
+// buttons have any business being.
 //
-// So the glyphs keep the one width every icon-only button in the application has
+// The glyphs keep the one width every icon-only button in the application has
 // (`control-height`, the same declaration `.window-btn` and `.btn` make), and
-// what has words takes the rest. Decided by what is in the row rather than by
-// the caller saying which sort of row it is: the answer is a fact about the
-// contents either way, and a flag would be one more thing to forget.
-row:has(> block.fill) {
+// whatever carries a name takes the rest.
+@mixin row-fitted {
     > block {
         flex: 0 0 auto;
 
@@ -126,6 +122,31 @@ row:has(> block.fill) {
         width: auto;
         min-width: 0;
     }
+}
+
+// **A row holding a block that carries a name**, anywhere. A glyph is a square
+// whatever happens and a name is as long as it is, so half each put "Main out"
+// in a box it had to be clipped into while the caret beside it sat in four times
+// the room it needed.
+//
+// Decided by what is in the row rather than by the caller saying which sort of
+// row it is: the answer is a fact about the contents either way, and a flag
+// would be one more thing to forget.
+row:has(> block.fill) {
+    @include row-fitted;
+}
+
+// **And every row in a menu**, whether or not anything in it is named. A menu is
+// as wide as its widest line — a path, a form of three fields — and a row of
+// three glyphs given a share each became three buttons the width of a filename.
+// A strip's row divides its line because the strip *is* that narrow; a menu's
+// has no such excuse.
+.context-menu row {
+    @include row-fitted;
+
+    // Left where the reading starts, like every other line in the menu, rather
+    // than centred in a width that has nothing to do with them.
+    justify-content: start;
 }
 
 // What each block *is*, one line per purpose, and the shape they share is
