@@ -33,6 +33,14 @@ pub(crate) struct WebState {
     bound: Arc<Bound>,
     /// How a client asks for that restart.
     stopping: crate::application::Stopping,
+    /// Every take's waveform that has been read from the disk lately, and the
+    /// only place one is read at all.
+    ///
+    /// Shared across sockets, because what it holds is a fact about the disk
+    /// rather than about a browser: two lanes drawing the two halves of a cut
+    /// are two takes over one file, and a second browser looking at the same
+    /// session is asking the same questions again.
+    peaks: Arc<crate::tracks::peaks::Cache>,
     /// Channel identifiers, allocated across every socket rather than per
     /// socket. A channel names one browser for as long as it is connected, which
     /// is what lets a change be reported with where it came from, and so lets
@@ -355,6 +363,7 @@ pub async fn serve(
             autostart,
             bound: bound.clone(),
             stopping,
+            peaks: Arc::default(),
             channels: ws::Channels::default(),
         },
     );
@@ -432,6 +441,7 @@ async fn handler(
         autostart,
         bound,
         stopping,
+        peaks,
         channels,
     }): State<WebState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -1378,6 +1388,7 @@ async fn handler(
         autostart: Option<Arc<autostart::Autostart>>,
         bound: Arc<Bound>,
         stopping: crate::application::Stopping,
+        peaks: Arc<crate::tracks::peaks::Cache>,
         channels: ws::Channels,
     ) -> Result<()> {
         // Channels are allocated across every socket rather than per socket, so
@@ -1390,6 +1401,7 @@ async fn handler(
                 client: client.clone(),
                 autostart: autostart.clone(),
                 stopping,
+                peaks,
             },
         )
         .with_channel_allocator(channels);
@@ -1596,7 +1608,9 @@ async fn handler(
         let future = async move {
             tracing::trace!("Connection open");
 
-            if let Err(error) = run(socket, client, autostart, bound, stopping, channels).await {
+            if let Err(error) =
+                run(socket, client, autostart, bound, stopping, peaks, channels).await
+            {
                 tracing::error!("Failed to broadcast volume update: {error}");
 
                 let mut source = error.source();
@@ -1619,6 +1633,10 @@ struct MyHandler {
     client: SharedClient,
     autostart: Option<Arc<autostart::Autostart>>,
     stopping: crate::application::Stopping,
+    /// Every take's waveform read from the disk lately. Shared across sockets,
+    /// because what it holds is a fact about the disk rather than about a
+    /// browser; see [`crate::tracks::peaks::Cache`].
+    peaks: Arc<crate::tracks::peaks::Cache>,
 }
 
 impl ws::Handler for MyHandler {
@@ -2409,13 +2427,14 @@ impl ws::Handler for MyHandler {
 
                 // A take with no placement is one that has gone since the lane
                 // asked, which answers an empty waveform rather than an error.
+                //
+                // Two sources and no third: a take still being *written* has its
+                // waveform in shared state, because the file beside the
+                // recording is written once, when it stops. Everything else is
+                // the disk, and `tracks::peaks::Cache` is the only thing here
+                // that touches it.
                 let answer = match shared.snippet_placement(request.snippet_id) {
                     Some(placement) if placement.recording => {
-                        // Still being written, so its waveform is in shared state
-                        // rather than beside the recording — the file is written
-                        // once, when the take stops. A take being recorded has
-                        // nothing before it in its file, so `from` is already
-                        // counted from where it starts.
                         // A take being written starts at the beginning of its
                         // own recording, so the bucket it begins at is the one
                         // it was asked from.
@@ -2426,76 +2445,20 @@ impl ws::Handler for MyHandler {
                             },
                         )
                     }
-                    Some(placement) if !placement.file.is_empty() => {
-                        let directory = shared.tracks_directory();
-
-                        if directory.as_os_str().is_empty() {
-                            None
-                        } else {
-                            // Read on a blocking thread, like every other file
-                            // livemix opens: a summary that has to be rebuilt
-                            // from the audio reads the whole take, and doing
-                            // that on the runtime would stall every other socket
-                            // while a lane drew itself.
-                            blocking::spawn("track-peaks", move || {
-                                let peaks = crate::tracks::file::load_peaks(
-                                    &directory,
-                                    &placement.file,
-                                    placement.format,
-                                )?;
-
-                                // Which resolution answers this zoom, and how
-                                // long a bucket of it is. Everything below is
-                                // counted in *that* level's buckets, since that
-                                // is what the client is holding.
-                                let level = peaks.level_for(want);
-                                let stride = peaks.bucket_at(level);
-
-                                // Sliced to *this* take's stretch of the
-                                // recording. After a cut two takes name one
-                                // file at different offsets, and a half drawn
-                                // from the whole of it would be showing audio it
-                                // does not play.
-                                let bucket = u64::from(stride.max(1));
-                                let start = (placement.offset / bucket) as usize;
-                                let end = start + (placement.len.div_ceil(bucket)) as usize;
-
-                                // Whichever ends sooner: the take, or the window
-                                // the lane can actually see. A take longer than
-                                // the view is drawn through a hole, and sending
-                                // the whole of it at a resolution chosen for that
-                                // hole is the one thing the levels exist to
-                                // avoid.
-                                let end = end.min(start.saturating_add(to));
-
-                                let (min, max) = peaks.slice(level, start + from, end);
-
-                                // Which frame of the recording the first bucket
-                                // handed back begins at. Absolute rather than
-                                // relative to the take, so what comes back says
-                                // what it is an answer about: a take resized
-                                // since it asked would otherwise have this
-                                // placed against an offset it no longer has.
-                                //
-                                // Note the division above is a *truncation*: the
-                                // bucket a take starts inside began up to a
-                                // bucket before the take did.
-                                let origin = (start + from) as u64 * bucket;
-
-                                anyhow::Ok((
-                                    stride,
-                                    peaks.channels,
-                                    origin,
-                                    min.to_vec(),
-                                    max.to_vec(),
-                                ))
-                            })
-                            .await
-                            .ok()
-                            .and_then(Result::ok)
-                        }
-                    }
-                    _ => None,
+                    Some(placement) => self
+                        .peaks
+                        .window(&shared.tracks_directory(), &placement, want, from, to)
+                        .await
+                        .map(|window| {
+                            (
+                                window.bucket,
+                                window.channels,
+                                window.origin,
+                                window.min,
+                                window.max,
+                            )
+                        }),
+                    None => None,
                 };
 
                 // A take with no audio, or one that cannot be read, answers an

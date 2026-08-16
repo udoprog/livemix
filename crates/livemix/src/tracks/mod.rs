@@ -45,6 +45,8 @@ pub(crate) mod export;
 
 pub(crate) mod import;
 
+pub(crate) mod peaks;
+
 use std::collections::HashMap;
 
 use api::TrackId;
