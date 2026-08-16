@@ -487,9 +487,12 @@ span.tracks-name {
 .lane-item {
     justify-content: flex-start;
     gap: $text-gap;
-    width: 100%;
     padding: 0 $padding;
 
+    // How wide it is is the row's, not its own: a block carrying a name says so
+    // with `Block::fill` and the row gives it whatever the glyphs beside it do
+    // not need. A `width: 100%` here was that decision made twice, and it was
+    // the copy that could not see what it was standing next to.
     @include control-min-width;
 
     // A block whose whole label is a glyph is inset to read as a symbol; these

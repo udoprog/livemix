@@ -5049,6 +5049,7 @@ impl Tracks {
                     // them. The same gap `snap` and `reorder` had.
                     Block::new("source", "lane-menu-source", self.l10n.text("tracks-source-prompt"))
                         .extra("lane-item")
+                        .fill()
                         .body(html! {
                             <>
                                 {icon("arrow-right-circle")}
@@ -5075,6 +5076,7 @@ impl Tracks {
                 {row([
                     Block::new("source", "lane-menu-feed", self.l10n.text("tracks-feed-prompt"))
                         .extra("lane-item")
+                        .fill()
                         .body(html! {
                             <>
                                 {icon("arrow-right-circle")}
@@ -5113,6 +5115,7 @@ impl Tracks {
                         .onclick(link.callback(move |_: MouseEvent| Msg::Reorder(track_id, 1))),
                     Block::new("remove", "lane-menu-remove", self.l10n.text("tracks-remove-track"))
                         .extra("lane-item")
+                        .fill()
                         .body(html! {
                             <>
                                 {icon("trash")}

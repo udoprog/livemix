@@ -49,6 +49,16 @@ pub(crate) struct Block {
     /// A class beyond the purpose and the states above, for the one button
     /// whose glyph carries its own colour.
     extra: Option<&'static str>,
+    /// Takes whatever the row has left over, rather than an equal share of it.
+    ///
+    /// A row of blocks divides the line between them, which is right on a strip
+    /// where every block is a glyph: eight squares across a channel. It is wrong
+    /// the moment one of them carries a *name* — the name is as long as it is,
+    /// and the glyph beside it is a square whatever happens, so a half each puts
+    /// a two-word name in a box it has to be clipped into while the caret next
+    /// to it sits in four times the room it needs. See `row`, where the two
+    /// sizings meet.
+    fill: bool,
     /// Which control this button *is*, for the right-click menu to find by
     /// walking up from whatever was pressed.
     ///
@@ -77,6 +87,7 @@ impl Block {
             onclick: None,
             anchor: None,
             extra: None,
+            fill: false,
             address: None,
         }
     }
@@ -125,6 +136,15 @@ impl Block {
         self
     }
 
+    /// Take whatever the row has left over rather than an equal share of it.
+    ///
+    /// For the blocks that carry a name: what is beside them keeps the square
+    /// every icon-only button in the application is, and this takes the rest.
+    pub(crate) fn fill(mut self) -> Self {
+        self.fill = true;
+        self
+    }
+
     /// Say which control this is, so a right-click on it can be resolved.
     pub(crate) fn address(mut self, address: ControlAddress) -> Self {
         self.address = Some(address);
@@ -144,6 +164,7 @@ impl Block {
             onclick,
             anchor,
             extra,
+            fill,
             address,
         } = self;
 
@@ -153,6 +174,7 @@ impl Block {
                 class={classes!(
                     purpose,
                     extra,
+                    fill.then_some("fill"),
                     active.then_some("active"),
                     unavailable.then_some("unavailable"),
                 )}
@@ -171,13 +193,21 @@ impl Block {
     }
 }
 
-/// A run of blocks across one line of a strip.
+/// A run of blocks across one line.
 ///
 /// Every row on a strip is the same row: the blocks in it share the width
 /// between them, whether there are two of them or one. It is a row even for a
 /// single block so that a strip carrying one is exactly as tall there as a
 /// strip carrying two, which is the whole reason a run of strips can be read
 /// across at all.
+///
+/// **Unless one of them says it fills** ([`Block::fill`]), and then the run is
+/// sized by what its blocks hold instead: the ones that are a bare glyph keep
+/// the square width every icon-only button in the application has, and the ones
+/// with a name in them take the rest. Which of the two a row is is decided by
+/// what is *in* it rather than by the caller saying so, because it is a fact
+/// about the row's contents either way — see `row:has(> block.fill)` in
+/// `style/_controls.scss`.
 pub(crate) fn row(blocks: impl IntoIterator<Item = Block>) -> Html {
     let blocks = blocks.into_iter().map(Block::render).collect::<Vec<_>>();
 

@@ -17,6 +17,21 @@ const GRID_STOP: &str = "[data-test='grid-stop']";
 const GRID_STOP_ON: &str = "[data-test='grid-stop'].active";
 const GRID_CUSTOM: &str = "[data-test='grid-custom']";
 
+/// Making the first lane, which is a press on the *mixer*: a channel that is
+/// armed records, so arming one is what makes a lane for it. The tracks window
+/// has nothing to add a lane with until there is one, since a window with no
+/// lanes is a window with no column of heads to put the next one at the foot of.
+const EDIT: &str = "[data-test='mix-edit']";
+const ADD_INPUT: &str = "[data-test='add-input']";
+const PORT_STRIPS: &str = "strip[data-target-type='port']";
+const STRIP_RECORD: &str = "strip[data-target-type='port'] [data-test='record']";
+const LANE_HEAD: &str = "[data-test='lane-head']";
+
+/// The pair on the lane menu that says what it records: which strip, and where
+/// on it.
+const MENU_SOURCE: &str = "[data-test='lane-menu-source']";
+const MENU_POINT: &str = "[data-test='lane-menu-point']";
+
 /// Replace what a field holds: End, enough backspaces to clear the longest
 /// interval, then the text. The same gesture `raw_settings` uses, and for the
 /// same reason — `clear()` sets the value behind the page's back, and the next
@@ -68,6 +83,82 @@ async fn a_grid_can_be_any_interval_in_seconds() -> Result<()> {
         // The stops are still all there: none of this removed the quick way to
         // the usual answers.
         driver.wait_count(GRID_STOP, 7).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// A row of buttons where one of them carries a *name* is sized by what its
+/// buttons hold, not by dividing the line equally.
+///
+/// A half each is right on a strip, where every button is a glyph. It is wrong
+/// here: the name is as long as it is and the glyph beside it is a square
+/// whatever happens, so an equal share clipped "Main out" into half a menu while
+/// the caret next to it sat in four times the room it needed.
+///
+/// Measured rather than eyeballed because it fails *quietly*: both buttons are
+/// there, both work, and the only thing wrong is that one of them cannot be
+/// read.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_named_button_takes_the_room_the_glyph_beside_it_does_not() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // A channel, and the arm that makes a lane for it. Adding strips is
+        // behind the mixer's edit lock, like everything else about what the
+        // surface holds; arming is not, since it is mixed on.
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.find_one_by(ADD_INPUT).await?.click().await?;
+        driver.wait_count(PORT_STRIPS, 1).await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+
+        driver.press_nth(STRIP_RECORD, 0).await?;
+
+        driver.find_one_by(TRACKS_BUTTON).await?.click().await?;
+        driver.wait_count(LANE_HEAD, 1).await?;
+
+        // Everything a lane can be told, at every height; a right-click on the
+        // head is what asks.
+        driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+        driver.wait_count(MENU_SOURCE, 1).await?;
+
+        let source = driver
+            .find_one_by(MENU_SOURCE)
+            .await?
+            .prop("offsetWidth")
+            .await?
+            .parse::<f64>()?;
+
+        // Two of them — the tap and the feed — drawn to the same rule, so the
+        // first stands for both.
+        let points = driver.find_all(By::Css(MENU_POINT)).await?;
+
+        ensure!(
+            points.len() == 2,
+            "a lane has two points, and the menu drew {}",
+            points.len()
+        );
+
+        let point = points[0].prop("offsetWidth").await?.parse::<f64>()?;
+        let height = points[0].prop("offsetHeight").await?.parse::<f64>()?;
+
+        // The glyph keeps the square every icon-only button in the application
+        // is, whatever the menu around it is doing.
+        ensure!(
+            (point - height).abs() <= 2.0,
+            "the tap button is {point}x{height}, so it is not the icon-only \
+             width every other glyph button has"
+        );
+
+        ensure!(
+            source > point * 1.5,
+            "the named button is {source}px against the glyph's {point}px, so \
+             the row is still dividing itself equally"
+        );
 
         Ok(())
     })
