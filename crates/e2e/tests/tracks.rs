@@ -495,3 +495,51 @@ async fn a_lane_says_what_it_records_the_way_a_take_says_what_it_holds() -> Resu
 
     Ok(())
 }
+
+/// The lane's bin, and the prompt it puts up.
+const LANE_REMOVE: &str = "[data-test='lane-menu-remove']";
+const LANE_REMOVE_CONFIRM: &str = "[data-test='lane-remove-confirm']";
+
+/// **A lane is not removed by the press that asks for it.**
+///
+/// A lane takes every take on it with it, and the last take on a recording takes
+/// the audio — which is the one thing in this model that cannot be made again.
+/// So the bin arms a question, and the question says what it costs rather than
+/// asking whether you are sure: sure is something the presser already decided.
+#[tokio::test]
+#[tracing::instrument]
+async fn removing_a_lane_is_asked_about_before_it_happens() -> Result<()> {
+    e2e::run(async |driver, session| {
+        import_take(driver, session).await?;
+
+        driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+        driver.find_one_by(LANE_REMOVE).await?.click().await?;
+
+        // The lane is still there, and the question is up.
+        driver.wait_count(LANE_REMOVE_CONFIRM, 1).await?;
+        driver.wait_count(LANE_HEAD, 1).await?;
+
+        // What it costs, said rather than left to be found out.
+        let cost = driver.find_one_by("[data-test='confirm-cost']").await?;
+
+        ensure!(
+            !cost.text().await?.is_empty(),
+            "the prompt asks without saying what it takes with it"
+        );
+
+        driver
+            .find_one_by(LANE_REMOVE_CONFIRM)
+            .await?
+            .click()
+            .await?;
+
+        // And now it is gone, with its take.
+        driver.wait_count(LANE_HEAD, 0).await?;
+        driver.wait_count(TAKE, 0).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}

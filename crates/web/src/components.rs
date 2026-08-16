@@ -106,6 +106,9 @@ pub(crate) use self::switch::Switch;
 mod format;
 pub(crate) use self::format::Format;
 
+mod confirm;
+pub(crate) use self::confirm::Confirm;
+
 mod session_config;
 pub(crate) use self::session_config::SessionConfig;
 

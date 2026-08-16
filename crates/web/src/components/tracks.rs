@@ -48,7 +48,7 @@ use crate::state::{
 };
 use web_sys::HtmlInputElement;
 
-use crate::components::Format;
+use crate::components::{Confirm, Format};
 use crate::error::{Error, ErrorSink, Message};
 use crate::ui::{ContextMenu, WidthWatch, is_typing};
 
@@ -729,6 +729,10 @@ pub(crate) enum Msg {
     FeedPoint(TrackId, Insertion),
     /// Say what a lane does with a take that does not fit where it feeds.
     SetFold(TrackId, api::Fold),
+    /// Put the prompt that asks before a lane goes up, or take it away.
+    ArmRemove(Option<TrackId>),
+    /// The same for the takes that are selected.
+    ArmRemoveTakes(bool),
     /// Ask for a file to bring into this lane, which opens the picker.
     Import(TrackId),
     /// The picker came back. Whatever it holds goes to the server as it is.
@@ -942,6 +946,20 @@ pub(crate) struct Tracks {
     /// dialog comes back.
     import_input: NodeRef,
     importing: Option<TrackId>,
+    /// The lane whose removal is being confirmed, and the button the prompt
+    /// hangs off.
+    ///
+    /// Interaction state and not the model's: a prompt somebody put up is one
+    /// browser's business, and a second browser watching this session has no
+    /// reason to see a question it was not asked. Held on the component for the
+    /// reason the mixer's edit lock is not persisted.
+    removing: Option<TrackId>,
+    remove_lane_anchor: NodeRef,
+    /// Whether the selection's removal is being confirmed, and the button it is
+    /// asked against. One flag rather than a set, because what is being removed
+    /// is *the selection* — one question however many takes are in it.
+    removing_takes: bool,
+    remove_takes_anchor: NodeRef,
     /// Which take has its menu open, and where the press that opened it landed.
     menu: Option<Aimed<SnippetId>>,
     /// The heads' shared width while it is being dragged: where the grab
@@ -1114,6 +1132,10 @@ impl Component for Tracks {
             snap_anchor: NodeRef::default(),
             import_input: NodeRef::default(),
             importing: None,
+            removing: None,
+            remove_lane_anchor: NodeRef::default(),
+            removing_takes: false,
+            remove_takes_anchor: NodeRef::default(),
             menu: None,
             head_sizing: None,
             head_drag: None,
@@ -1328,9 +1350,26 @@ impl Component for Tracks {
                 self.global.set_track_state(track_id, gain);
                 false
             }
+            Msg::ArmRemove(track_id) => {
+                if self.removing == track_id {
+                    return false;
+                }
+
+                self.removing = track_id;
+                true
+            }
+            Msg::ArmRemoveTakes(arm) => {
+                if self.removing_takes == arm {
+                    return false;
+                }
+
+                self.removing_takes = arm;
+                true
+            }
             Msg::Remove(track_id) => {
+                self.removing = None;
                 self.global.remove_track(track_id);
-                false
+                true
             }
             Msg::Editing(track_id, name) => {
                 self.drafts.insert(track_id, name);
@@ -1669,6 +1708,8 @@ impl Component for Tracks {
                 true
             }
             Msg::RemoveSnippet => {
+                self.removing_takes = false;
+
                 if self.selected.is_empty() {
                     return false;
                 }
@@ -2556,6 +2597,13 @@ impl Component for Tracks {
                     data-test="import-file"
                     onchange={link.callback(|_: Event| Msg::Imported)}
                 />
+
+                // **Drawn here rather than beside the buttons that arm them.** A
+                // lane's bin is inside a menu, and a prompt rendered within it
+                // would go the moment that menu did; the anchors are still the
+                // buttons, so each question stands against the thing that asked
+                // it.
+                {self.prompts(ctx)}
                 {self.transport(ctx)}
                 // A press on the background clears the selection, which is the
                 // only way to reach "nothing selected" once something is: the
@@ -2943,7 +2991,9 @@ impl Tracks {
 
             let remove = Block::new("remove", "remove-snippet", self.l10n.text("tracks-remove"))
                 .icon("trash")
-                .onclick(link.callback(|_: MouseEvent| Msg::RemoveSnippet));
+                .active(self.removing_takes)
+                .anchor(self.remove_takes_anchor.clone())
+                .onclick(link.callback(|_: MouseEvent| Msg::ArmRemoveTakes(true)));
 
             // **Which of two overlapping takes is heard is not here.** It is a
             // question about one take's place among the ones it is drawn over,
@@ -5267,9 +5317,16 @@ impl Tracks {
                     Block::new("reorder", "lane-menu-down", self.l10n.text("tracks-move-down"))
                         .icon("chevron-down")
                         .onclick(link.callback(move |_: MouseEvent| Msg::Reorder(track_id, 1))),
+                    // **Armed rather than done.** A lane takes every take on it
+                    // with it, and the last take on a recording takes the audio
+                    // — which is the one thing in this model that cannot be made
+                    // again. The prompt is where that is said; see
+                    // `components::Confirm`.
                     Block::new("remove", "lane-menu-remove", self.l10n.text("tracks-remove-track"))
                         .extra("lane-item")
                         .fill()
+                        .active(self.removing == Some(track_id))
+                        .anchor(self.remove_lane_anchor.clone())
                         .body(html! {
                             <>
                                 {icon("trash")}
@@ -5278,7 +5335,9 @@ impl Tracks {
                                 </span>
                             </>
                         })
-                        .onclick(link.callback(move |_: MouseEvent| Msg::Remove(track_id))),
+                        .onclick(link.callback(move |_: MouseEvent| {
+                            Msg::ArmRemove(Some(track_id))
+                        })),
                 ])}
             </ContextMenu>
         }
@@ -5382,6 +5441,102 @@ impl Tracks {
                 .get(&id)
                 .map(|b| b.kind.channels()),
         }
+    }
+
+    /// The two questions this window asks before something goes for good.
+    ///
+    /// Both drawn here rather than beside the buttons that arm them, because a
+    /// lane's bin is inside a menu that is itself dismissed by the press: a
+    /// prompt rendered within it would go with the menu the moment it appeared.
+    /// The anchors are the buttons all the same, so each question stands against
+    /// the thing that asked it.
+    fn prompts(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
+        let lane = self.removing.and_then(|track_id| {
+            let tracks = self.global.tracks().borrow();
+            let track = tracks.get(&track_id)?;
+
+            // What it costs, counted rather than described: a lane with nothing
+            // on it is a row going away, and one with six takes is six takes.
+            let takes = track.snippets.len();
+            let name = self.lane_name(track);
+
+            Some(html! {
+                <Confirm
+                    prompt={self.l10n.msg(
+                        "tracks-remove-track-prompt",
+                        &args([("name", name)]),
+                    )}
+                    cost={self.l10n.msg(
+                        "tracks-remove-track-cascade",
+                        &args([("count", takes.to_string())]),
+                    )}
+                    action={self.l10n.text("tracks-remove-track-label")}
+                    anchor={self.remove_lane_anchor.clone()}
+                    onconfirm={link.callback(move |()| Msg::Remove(track_id))}
+                    oncancel={link.callback(|()| Msg::ArmRemove(None))}
+                    test="lane-remove-confirm"
+                />
+            })
+        });
+
+        let takes = (self.removing_takes && !self.selected.is_empty()).then(|| {
+            // **How many of them are the last on their recording**, which is the
+            // part that cannot be undone by making it again: everything else
+            // here is a row, and a row the undo history can put back.
+            let alone = self
+                .selected
+                .iter()
+                .filter(|id| self.is_only_take(**id))
+                .count();
+
+            html! {
+                <Confirm
+                    prompt={self.l10n.msg(
+                        "tracks-remove-takes-prompt",
+                        &args([("count", self.selected.len().to_string())]),
+                    )}
+                    cost={self.l10n.msg(
+                        "tracks-remove-takes-cascade",
+                        &args([("count", alone.to_string())]),
+                    )}
+                    action={self.l10n.text("tracks-remove")}
+                    anchor={self.remove_takes_anchor.clone()}
+                    onconfirm={link.callback(|()| Msg::RemoveSnippet)}
+                    oncancel={link.callback(|()| Msg::ArmRemoveTakes(false))}
+                    test="take-remove-confirm"
+                />
+            }
+        });
+
+        html! { <>{lane}{takes}</> }
+    }
+
+    /// Whether this take is the only one playing its recording.
+    ///
+    /// Which is what says whether removing it takes the audio with it: a file is
+    /// deleted once nothing names it (`tracks::store::reap`), and no recorded
+    /// file is ever rewritten, so this is the one removal here that cannot be
+    /// undone by making the thing again.
+    fn is_only_take(&self, snippet_id: SnippetId) -> bool {
+        let tracks = self.global.tracks().borrow();
+
+        let Some(recording) = tracks
+            .values()
+            .flat_map(|t| t.snippets.values())
+            .find(|s| s.id == snippet_id)
+            .map(|s| s.recording_id)
+        else {
+            return false;
+        };
+
+        tracks
+            .values()
+            .flat_map(|t| t.snippets.values())
+            .filter(|s| s.recording_id == recording)
+            .count()
+            <= 1
     }
 
     fn take_menu(&self, ctx: &Context<Self>, track: &Track, snippet: &Snippet) -> Html {

@@ -33,8 +33,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, Channel, ConfigTarget, ControlAddress, Feeding, Landing, Meter, MixView, MixViewId,
-    PluginPicker, Readout, Rotary, SampleSource, StripControl, StripKey, fader_toggle,
+    Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
+    MixViewId, PluginPicker, Readout, Rotary, SampleSource, StripControl, StripKey, fader_toggle,
     insertion_toggle, row, tap_glyph,
 };
 use crate::gain;
@@ -756,7 +756,7 @@ struct Presses {
     shown: Callback<MouseEvent>,
     arm_remove: Callback<MouseEvent>,
     dismiss_remove: Callback<()>,
-    confirm_remove: Callback<MouseEvent>,
+    confirm_remove: Callback<()>,
     config: Callback<MouseEvent>,
     routes: Callback<MouseEvent>,
     sources: Callback<MouseEvent>,
@@ -850,7 +850,7 @@ impl Presses {
             shown: link.callback(|_: MouseEvent| Msg::ToggleShown),
             arm_remove: link.callback(|_: MouseEvent| Msg::ArmRemove(true)),
             dismiss_remove: link.callback(|()| Msg::ArmRemove(false)),
-            confirm_remove: link.callback(|_: MouseEvent| Msg::ConfirmRemove),
+            confirm_remove: link.callback(|()| Msg::ConfirmRemove),
             config: link.callback(|_: MouseEvent| Msg::OpenConfig),
             routes: link.callback(|_: MouseEvent| Msg::OpenRoutes),
             sources: link.callback(|_: MouseEvent| Msg::ToggleSources),
@@ -2167,27 +2167,18 @@ impl Component for Strip {
 
         let confirm = self.confirm_remove.then(|| {
             html! {
-                <ContextMenu
-                    icon="trash"
+                <Confirm
                     prompt={self.l10n.text("strip-remove-prompt")}
+                    cost={self.l10n.msg(
+                        "strip-remove-cascade",
+                        &args([("name", look.name.as_str())]),
+                    )}
+                    action={self.l10n.text("strip-remove")}
                     anchor={self.remove_anchor.clone()}
-                    on_close={presses.dismiss_remove.clone()}
-                >
-                    <p class="form-hint">
-                        {self.l10n.msg(
-                            "strip-remove-cascade",
-                            &args([("name", look.name.as_str())]),
-                        )}
-                    </p>
-                    <button
-                        class="btn btn-danger"
-                        data-test="strip-remove-confirm"
-                        onclick={presses.confirm_remove.clone()}
-                    >
-                        <span class="icon trash" />
-                        <span>{self.l10n.text("strip-remove")}</span>
-                    </button>
-                </ContextMenu>
+                    onconfirm={presses.confirm_remove.clone()}
+                    oncancel={presses.dismiss_remove.clone()}
+                    test="strip-remove-confirm"
+                />
             }
         });
 

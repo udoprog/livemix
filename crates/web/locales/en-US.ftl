@@ -507,6 +507,21 @@ tracks-cut = Cut the selected take at the playhead
 tracks-remove = Remove the selected take
 tracks-remove-track = Remove this track and every take on it
 tracks-remove-track-label = Remove
+tracks-remove-track-prompt = Remove { $name }?
+tracks-remove-track-cascade = { $count ->
+        [0] The lane holds no takes, so this is a row going away.
+        [one] The take on it goes with it, and the audio with that if nothing else plays it.
+       *[other] All { $count } takes on it go with it, and the audio of any that nothing else plays.
+    }
+tracks-remove-takes-prompt = { $count ->
+        [one] Remove this take?
+       *[other] Remove { $count } takes?
+    }
+tracks-remove-takes-cascade = { $count ->
+        [0] Every one of them shares its recording with another take, so the audio stays where it is.
+        [one] One of them is the only take on its recording, so removing it deletes the audio as well.
+       *[other] { $count } of them are the only take on their recording, so removing them deletes that audio as well.
+    }
 tracks-name = What this track is called. Left empty it is named after whatever it records
 tracks-name-reset = Give the name up, so the track is called after whatever it records
 tracks-export = Export the selected tracks, rendered whole
@@ -684,6 +699,7 @@ toggle-disconnected = Click to connect
 
 toolbar-error = Error
 dismiss = Dismiss
+confirm-hint = This cannot be pressed again to undo it. Press anywhere else to leave it alone.
 settings-reset-hint = Double-click to restore the default
 
 # What some audio is, wherever it is shown: a take's file, and the signal a lane
