@@ -680,3 +680,78 @@ async fn the_last_mixer_can_be_closed() -> Result<()> {
 
     Ok(())
 }
+
+/// A maximized window is drawn over the whole workspace, so nothing else in it
+/// can be seen.
+///
+/// **Measured, because the failure is a sliver.** A box laid out inside its own
+/// dock covers that dock and leaves the rest of the row showing, which looks
+/// like a maximize that half worked — and which of the two it is depends on
+/// which dock the window happened to be in, so it is exactly the kind of thing
+/// that passes a glance.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_maximized_window_covers_the_workspace() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.set_window_size(1280, 900).await?;
+        driver.wait_page("page-mix").await?;
+
+        // A second window, so there is something behind the first to cover.
+        driver
+            .find_one_by("[data-test='status-settings']")
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count("[data-window='settings']", 1).await?;
+
+        let row = driver.find_one_by(".workspace-row").await?;
+        let width = row.prop("clientWidth").await?.parse::<f64>()?;
+        let height = row.prop("clientHeight").await?.parse::<f64>()?;
+
+        ensure!(width > 0.0 && height > 0.0, "the workspace has no size");
+
+        driver
+            .find_one_by("[data-test='status-add-mix']")
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count(".window-tabs .tab", 2).await?;
+
+        driver
+            .press_nth("[data-window^='mix:'] [data-test='window-maximize']", 0)
+            .await?;
+
+        driver.wait_count(".window-maximized", 1).await?;
+
+        let box_ = driver.find_one_by(".window-maximized").await?;
+        let covered_w = box_.prop("offsetWidth").await?.parse::<f64>()?;
+        let covered_h = box_.prop("offsetHeight").await?.parse::<f64>()?;
+
+        ensure!(
+            covered_w >= width && covered_h >= height,
+            "a maximized window is {covered_w}x{covered_h} in a {width}x{height} \
+             workspace, so what is behind it is still on screen"
+        );
+
+        // **And it paints what it covers.** Covering the room is only half of
+        // it: a box is a tab strip and a panel, and only the panel has a
+        // background of its own — so a maximized box with tabs was a band of
+        // nothing across the top through which the titlebar of the window
+        // behind could be read. Which is exactly what "still visible" looked
+        // like, and exactly what a rectangle comparison cannot see.
+        let ground = box_.css("background-color").await?;
+
+        ensure!(
+            !ground.contains("rgba(0, 0, 0, 0)") && ground != "transparent",
+            "a maximized window has no ground of its own ({ground}), so what is \
+             behind its tab strip shows through it"
+        );
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}

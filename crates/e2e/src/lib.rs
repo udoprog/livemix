@@ -437,6 +437,17 @@ impl TestElement {
         Ok(self.inner.attr(name).await?.unwrap_or_default())
     }
 
+    /// One of the element's *computed* CSS properties.
+    ///
+    /// What the browser resolved, not what the stylesheet says: the question a
+    /// test asks about a style is almost always whether the cascade arrived
+    /// where it was meant to, and reading the rule back would be asking the
+    /// stylesheet to agree with itself.
+    pub async fn css(&self, name: &str) -> Result<String> {
+        tracing::info!(name, "Getting element style");
+        Ok(self.inner.css_value(name).await?)
+    }
+
     /// The element's `value` property.
     ///
     /// The property and not the attribute: a range input's position is only
@@ -493,6 +504,19 @@ impl TestDriver {
     pub async fn set_window_size(&self, width: u32, height: u32) -> Result<()> {
         tracing::info!(width, height, "Sizing the window");
         self.inner.set_window_rect(0, 0, width, height).await?;
+        Ok(())
+    }
+
+    /// Write a screenshot of the whole page to `path`.
+    ///
+    /// **For looking at, not for asserting on.** Nothing in the suite compares
+    /// images: a pixel comparison fails on a font, a scrollbar and a machine
+    /// rather than on the thing being tested. This is here so that a layout
+    /// question — is that box actually covering what is behind it — can be
+    /// answered by looking, which is the only way some of them can be.
+    pub async fn screenshot(&self, path: impl AsRef<std::path::Path>) -> Result<()> {
+        let png = self.inner.screenshot_as_png().await?;
+        std::fs::write(path, png)?;
         Ok(())
     }
 

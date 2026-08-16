@@ -4553,11 +4553,13 @@ impl WindowManager {
                             {restore}
                             <span
                                 class="window-btn"
+                                data-test="window-float"
                                 title={toggle_title}
                                 onclick={on_toggle_float}
                             ><span class={toggle_icon} /></span>
                             <span
                                 class={classes!("window-btn", ui.maximized.then_some("active"))}
+                                data-test="window-maximize"
                                 title={self.l10n.text(if ui.maximized {
                                     "window-restore"
                                 } else {

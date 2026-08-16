@@ -239,10 +239,18 @@
     // Over the whole workspace, above every other window but below the menus
     // opened from one. Positioned against the workspace row rather than the
     // viewport, so it covers the surface and not the status bar above it.
+    //
+    // **And it paints the ground it covers.** A box is a tab strip and a panel,
+    // and only the panel has a background — so a maximized box holding tabs was
+    // a full-width band of nothing across the top, through which the titlebar of
+    // whatever it was covering could be read. Painted in the workspace's own
+    // colour rather than the panel's, because what this is standing in for is
+    // the workspace: one panel, and the ground around it.
     &-maximized {
         position: absolute;
         inset: 0;
         z-index: 1000;
+        background: var(--background-color);
     }
 }
 
