@@ -272,6 +272,7 @@ impl Bridge {
             peers: false,
             control: Some(p.control.clone()),
             published: None,
+            format: None,
         };
 
         device.resize(p.kind.channels());
@@ -279,6 +280,134 @@ impl Bridge {
         self.devices[index] = Some(device);
         self.to_device.insert(port, index);
         Ok(index)
+    }
+
+    /// Say what a device's audio *is*, which is what a desktop mixer needs
+    /// before it will list the node at all.
+    ///
+    /// **A node with no `EnumFormat` is not a device as far as the desktop is
+    /// concerned.** `pipewire-pulse` builds every sink and source it offers from
+    /// the graph's nodes, and it refuses one whose sample spec, channel map or
+    /// volume it cannot read — `validate_device_info` in `pulse-server.c`, which
+    /// logs "source not ready" and moves on. Everything that draws a device list
+    /// is a pulse client: `pactl`, `pavucontrol`, Plasma's applet, and the
+    /// microphone picker in every application there is. So a device node
+    /// published as an `Audio/Source` with a volume and no format was in the
+    /// graph, patchable by hand, and absent from every one of them.
+    ///
+    /// It is a **description rather than a negotiation**. What a link actually
+    /// agrees is the *port* format (`add_port_params`: one mono float plane per
+    /// port, at the graph rate), which is how anything reaches these ports at
+    /// all; this says what those planes add up to, so `F32` is the honest word
+    /// for it — the interleaving a reader infers is not a claim about our
+    /// buffers, which nothing here hands out.
+    ///
+    /// Stated only when it moves, since it is `set` and `set` bumps the serial:
+    /// a width that changed, a graph clock that moved, or a node just made.
+    fn publish_device_format(
+        &mut self,
+        index: usize,
+        stream: &mut Stream,
+        rate: u32,
+        channels: usize,
+    ) -> Result<()> {
+        let Some(device) = self.devices.get_mut(index).and_then(Option::as_mut) else {
+            return Ok(());
+        };
+
+        let Some(node_id) = device.node else {
+            return Ok(());
+        };
+
+        if device.format == Some((rate, channels)) {
+            return Ok(());
+        }
+
+        device.format = Some((rate, channels));
+
+        let direction = device.direction;
+        let node = stream.node_mut(node_id)?;
+        let mut pod = pod::array();
+
+        // What the node carries, said the way a reader outside the graph asks
+        // it. See `audio_format` below for why the two formats differ.
+        node.params.set(
+            id::Param::ENUM_FORMAT,
+            [pod.clear_mut().embed_object(
+                id::ObjectType::FORMAT,
+                id::Param::ENUM_FORMAT,
+                |obj| write_audio_format(obj, id::AudioFormat::F32, rate, channels),
+            )?],
+        )?;
+
+        // **And the shape its ports are already in.** A session manager adapts
+        // any node published as a sink or a source before anything is allowed to
+        // link to it, and adapting means reading `EnumPortConfig` and writing
+        // `PortConfig`. A node that reports neither is one it cannot configure
+        // and therefore never offers: the device sat in the graph, patchable by
+        // hand, and no application's microphone list had it.
+        //
+        // `dsp` is the only mode offered because it is the only one true: a
+        // strip *is* one mono plane per channel, and a node that claimed it
+        // could convert would be claiming a resampler and a channel mixer it has
+        // not got. The mode is reported as already in force, so what a manager
+        // asks for is what is already the case — see `apply_device_config`,
+        // which is the other half of saying so.
+        node.params.set(
+            id::Param::ENUM_PORT_CONFIG,
+            [pod.clear_mut().embed_object(
+                id::ObjectType::PARAM_PORT_CONFIG,
+                id::Param::ENUM_PORT_CONFIG,
+                |obj| {
+                    obj.property(id::ParamPortConfig::DIRECTION)
+                        .write(match direction {
+                            Direction::Input => id::Direction::INPUT,
+                            Direction::Output => id::Direction::OUTPUT,
+                        })?;
+                    obj.property(id::ParamPortConfig::MODE).write_choice(
+                        ChoiceType::ENUM,
+                        Type::ID,
+                        |choice| choice.write((id::PortConfigMode::DSP, id::PortConfigMode::DSP)),
+                    )?;
+                    obj.property(id::ParamPortConfig::MONITOR).write(false)?;
+                    obj.property(id::ParamPortConfig::CONTROL).write(false)?;
+                    Ok(())
+                },
+            )?],
+        )?;
+
+        node.params.set(
+            id::Param::PORT_CONFIG,
+            [pod.clear_mut().embed_object(
+                id::ObjectType::PARAM_PORT_CONFIG,
+                id::Param::PORT_CONFIG,
+                |obj| {
+                    obj.property(id::ParamPortConfig::DIRECTION)
+                        .write(match direction {
+                            Direction::Input => id::Direction::INPUT,
+                            Direction::Output => id::Direction::OUTPUT,
+                        })?;
+                    obj.property(id::ParamPortConfig::MODE)
+                        .write(id::PortConfigMode::DSP)?;
+                    obj.property(id::ParamPortConfig::MONITOR).write(false)?;
+                    obj.property(id::ParamPortConfig::CONTROL).write(false)?;
+                    obj.property(id::ParamPortConfig::FORMAT).write_object(
+                        id::ObjectType::FORMAT,
+                        id::Param::FORMAT,
+                        // Planar here and interleaved above, which is the one
+                        // place the two readings of the same audio part company:
+                        // this describes the *ports*, and a port is one channel's
+                        // plane, which is what every link into this node
+                        // negotiates (`add_port_params`).
+                        |obj| write_audio_format(obj, id::AudioFormat::F32P, rate, channels),
+                    )?;
+                    Ok(())
+                },
+            )?],
+        )?;
+
+        stream.node_updated(node_id);
+        Ok(())
     }
 
     /// Say where this device's fader is, in the words the desktop's own volume
@@ -549,6 +678,54 @@ const LIVEMIX_GROUP: &str = "livemix";
 /// properties were only ever set at creation would go on offering the desktop
 /// the name the channel used to have — which is worse than never having been
 /// named, since it is a device list saying something that was true once.
+/// One layout of audio, written into whichever object asked for it.
+///
+/// Shared by the node's `EnumFormat` and the format inside its `PortConfig`,
+/// which differ only in the one thing a caller passes: what the samples are laid
+/// out as. Written once because everything else about them — the rate, the
+/// width, and where each channel sits — is the same fact said to two readers,
+/// and two copies of it is how a device comes to describe itself as mono in one
+/// breath and stereo in the next.
+fn write_audio_format<W, P>(
+    obj: &mut pod::builder::ObjectBuilder<W, P>,
+    format: id::AudioFormat,
+    rate: u32,
+    channels: usize,
+) -> Result<(), pod::Error>
+where
+    W: pod::Writer,
+    P: pod::BuildPod,
+{
+    obj.property(id::Format::MEDIA_TYPE)
+        .write(id::MediaType::AUDIO)?;
+    obj.property(id::Format::MEDIA_SUB_TYPE)
+        .write(id::MediaSubType::RAW)?;
+    obj.property(id::Format::AUDIO_FORMAT).write(format)?;
+    obj.property(id::Format::AUDIO_RATE).write(rate as i32)?;
+    obj.property(id::Format::AUDIO_CHANNELS)
+        .write(channels as i32)?;
+
+    // A map holding a channel nobody can name is refused whole
+    // (`channel_map_valid` in pipewire-pulse), which takes the device off every
+    // list rather than merely mislabelling a channel — so a layout livemix has
+    // no word for is described as the mono it behaves like.
+    obj.property(id::Format::AUDIO_POSITION)
+        .write_array(Type::ID, |array| {
+            for channel in 0..channels {
+                array.write(Id(match (channels, channel) {
+                    (1, _) => id::AudioChannel::MONO,
+                    (_, 0) => id::AudioChannel::FL,
+                    (_, 1) => id::AudioChannel::FR,
+                    _ => id::AudioChannel::NA,
+                }))?;
+            }
+
+            Ok(())
+        })?;
+
+    Ok(())
+}
+
 fn device_props(
     port: ApiPortId,
     direction: Direction,
@@ -764,6 +941,10 @@ struct Device {
     /// Looking is two loads; *saying* so is a message, and this is what keeps
     /// one from being sent per cycle.
     published: Option<State>,
+    /// The rate and width this node last described itself as carrying, so that
+    /// the description is restated when one of them moves and not otherwise.
+    /// See `Bridge::publish_device_format`.
+    format: Option<(u32, usize)>,
 }
 
 impl Device {
@@ -2080,10 +2261,14 @@ impl Bridge {
                             device.control = Some(p.control.clone());
                         }
 
-                        // Stated here as well as when the node is made, because
-                        // a width that changed is a different `channelVolumes`
-                        // and a strip made a device while its fader was down is
-                        // one the desktop would otherwise draw at unity.
+                        // Both stated here as well as when the node is made,
+                        // because a width that changed is a different
+                        // `channelVolumes` and a different layout, and a strip
+                        // made a device while its fader was down is one the
+                        // desktop would otherwise draw at unity. The format goes
+                        // first: without it there is no device for a volume to
+                        // be on.
+                        self.publish_device_format(index, stream, rate, wanted)?;
                         self.publish_device_props(index, stream, p.state)?;
                     }
 
@@ -3819,6 +4004,7 @@ mod tests {
             peers: false,
             control: None,
             published: None,
+            format: None,
         };
 
         device.resize(2);

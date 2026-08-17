@@ -475,6 +475,90 @@ pod::macros::id! {
         CONTROL_TYPES = 0x60001,
     }
 
+    /// Which side of a node or a port is meant, as an id inside a pod.
+    ///
+    /// The same two words [`crate::consts::Direction`] carries on the wire and a
+    /// separate type for the same reason every id here is one: this is what goes
+    /// *inside* a parameter object, where a direction is an `Id` like any other.
+    #[example = INPUT]
+    #[module = protocol::id]
+    pub struct Direction {
+        UNKNOWN,
+        #[constant = libspa_sys::SPA_DIRECTION_INPUT]
+        INPUT = 0,
+        #[constant = libspa_sys::SPA_DIRECTION_OUTPUT]
+        OUTPUT = 1,
+    }
+
+    /// The properties of a `SPA_TYPE_OBJECT_ParamPortConfig`.
+    ///
+    /// What a node says about the shape of its own ports, and what a session
+    /// manager writes to ask for another shape. A node that reports none of this
+    /// is one nothing will adapt, which for anything published as an
+    /// `Audio/Sink` or `Audio/Source` means a device nothing will link to.
+    #[example = MODE]
+    #[module = protocol::id]
+    pub struct ParamPortConfig {
+        UNKNOWN,
+        /// Which side of the node is being described (Id enum spa_direction).
+        #[constant = libspa_sys::SPA_PARAM_PORT_CONFIG_direction]
+        DIRECTION = 1,
+        /// How the ports are laid out (Id enum spa_param_port_config_mode).
+        #[constant = libspa_sys::SPA_PARAM_PORT_CONFIG_mode]
+        MODE = 2,
+        /// Whether input ports carry monitor outputs beside them (Bool).
+        #[constant = libspa_sys::SPA_PARAM_PORT_CONFIG_monitor]
+        MONITOR = 3,
+        /// Whether a control port is offered (Bool).
+        #[constant = libspa_sys::SPA_PARAM_PORT_CONFIG_control]
+        CONTROL = 4,
+        /// The format on the outside of the configuration (Object).
+        #[constant = libspa_sys::SPA_PARAM_PORT_CONFIG_format]
+        FORMAT = 5,
+    }
+
+    /// How a node's ports are laid out.
+    ///
+    /// livemix's own are only ever [`PortConfigMode::DSP`]: one mono plane per
+    /// channel, which is what a strip *is*. The rest are named so that a mode
+    /// asked for and refused can be said out loud.
+    #[example = DSP]
+    #[module = protocol::id]
+    pub struct PortConfigMode {
+        UNKNOWN,
+        /// No configuration, which is also SPA's own zero.
+        #[constant = libspa_sys::SPA_PARAM_PORT_CONFIG_MODE_none]
+        NONE = 0,
+        #[constant = libspa_sys::SPA_PARAM_PORT_CONFIG_MODE_passthrough]
+        PASSTHROUGH = 1,
+        #[constant = libspa_sys::SPA_PARAM_PORT_CONFIG_MODE_convert]
+        CONVERT = 2,
+        /// One mono port per channel, `F32`.
+        #[constant = libspa_sys::SPA_PARAM_PORT_CONFIG_MODE_dsp]
+        DSP = 3,
+    }
+
+    /// Where one channel of a layout sits, as `SPA_FORMAT_AUDIO_position`
+    /// carries it.
+    ///
+    /// Only the handful livemix has layouts for. A channel outside this set is
+    /// not something the mixer can produce, so naming one would be claiming a
+    /// layout it has no fader for.
+    #[example = MONO]
+    #[module = protocol::id]
+    pub struct AudioChannel {
+        UNKNOWN,
+        /// Not applicable, and silent.
+        #[constant = libspa_sys::SPA_AUDIO_CHANNEL_NA]
+        NA = 1,
+        #[constant = libspa_sys::SPA_AUDIO_CHANNEL_MONO]
+        MONO = 2,
+        #[constant = libspa_sys::SPA_AUDIO_CHANNEL_FL]
+        FL = 3,
+        #[constant = libspa_sys::SPA_AUDIO_CHANNEL_FR]
+        FR = 4,
+    }
+
     #[example = S16]
     #[module = protocol::id]
     pub struct AudioFormat {
