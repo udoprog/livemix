@@ -4056,6 +4056,19 @@ pub struct HealthEvent {
     /// clears itself the moment the graph comes back inside the limit, and a
     /// counter is what says it happened at all.
     pub cycles_skipped: u64,
+    /// A cycle ran without every one of livemix's own nodes having signalled
+    /// for it: the graph moved on to the next cycle while one of them was still
+    /// outstanding, so the cycle was run with what had arrived and the missing
+    /// node's block is one cycle behind.
+    ///
+    /// **This is a node being too slow, and it is the one thing worth saying
+    /// about the order livemix runs its own nodes in.** The mixer and every port
+    /// standing as a node of its own are gathered into one run and then run
+    /// `inputs -> mix -> outputs`; waiting for the run to be whole is what makes
+    /// that order mean anything. Waiting is bounded by this: the next cycle
+    /// arriving is what says the last one is never going to be complete. Counted
+    /// once per cycle however many nodes were missing from it.
+    pub cycles_incomplete: u64,
 }
 
 impl HealthEvent {
@@ -4080,6 +4093,7 @@ impl HealthEvent {
             track_overruns,
             track_underruns,
             cycles_skipped,
+            cycles_incomplete,
         } = *self;
 
         input_xruns
@@ -4091,6 +4105,7 @@ impl HealthEvent {
             .saturating_add(track_overruns)
             .saturating_add(track_underruns)
             .saturating_add(cycles_skipped)
+            .saturating_add(cycles_incomplete)
     }
 
     /// These counters relative to an earlier `baseline`, per counter, saturating
@@ -4120,6 +4135,9 @@ impl HealthEvent {
             track_underruns: self
                 .track_underruns
                 .saturating_sub(baseline.track_underruns),
+            cycles_incomplete: self
+                .cycles_incomplete
+                .saturating_sub(baseline.cycles_incomplete),
         }
     }
 
@@ -4142,6 +4160,9 @@ impl HealthEvent {
         self.cycles_skipped = self.cycles_skipped.saturating_add(other.cycles_skipped);
         self.track_overruns = self.track_overruns.saturating_add(other.track_overruns);
         self.track_underruns = self.track_underruns.saturating_add(other.track_underruns);
+        self.cycles_incomplete = self
+            .cycles_incomplete
+            .saturating_add(other.cycles_incomplete);
     }
 }
 

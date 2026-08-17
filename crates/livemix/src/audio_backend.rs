@@ -274,7 +274,7 @@ impl Bridge {
             scratch: Vec::new(),
             frames: 0,
             filled: false,
-            signalled: false,
+            expected: false,
             peers: false,
             control: Some(p.control.clone()),
             published: None,
@@ -1013,14 +1013,17 @@ struct Device {
     /// because that is the only side that can see. See `Transport::has_peers`,
     /// which is what it is for.
     peers: bool,
-    /// Whether this node has ever been part of a cycle.
+    /// Whether this node was in the last cycle that ran, which is what makes it
+    /// one the next cycle *waits* for.
     ///
-    /// What makes it one the next cycle is allowed to *wait* for. A node the
-    /// server has made but not yet started running has never signalled and may
-    /// never signal, and a cycle that held a round for it would be holding one
-    /// every cycle there is. Once it has run once it is part of the desk and is
-    /// waited for like everything else; see `AudioBackend::run_ready_cycle`.
-    signalled: bool,
+    /// Whoever was here last time, rather than whoever is in the slab: a node
+    /// the server has made but not yet started has never been part of a cycle,
+    /// and waiting for one would hold every cycle there is for a node that may
+    /// never come. A node that stops is dropped after the single cycle that
+    /// notices, and either joins again simply by turning up — a node that is
+    /// here is run whether it was expected or not. See
+    /// `AudioBackend::cycle_complete`.
+    expected: bool,
     /// The strip's own lock-free control cell, which is what the node's volume
     /// *is*.
     ///
@@ -1171,9 +1174,13 @@ pub struct AudioBackend<'a> {
     /// it, and a bitset because that is all it is: *which* nodes are here, never
     /// the sequence they turned up in. See [`AudioBackend::run_ready_cycle`].
     ready: IdSet,
-    /// Whether a round has already been given up waiting for the rest of a
-    /// cycle to arrive. Bounds the wait to one; see `run_ready_cycle`.
-    holding: bool,
+    /// The graph cycle the run in `ready` belongs to, read off whichever node
+    /// opened it (`Clock::cycle`).
+    ///
+    /// **What bounds the wait.** A node signalling for a *different* cycle is
+    /// the graph having moved on, which is the only honest answer to "is the
+    /// rest of this run ever coming": it is not. See `run_ready_cycle`.
+    cycle: Option<u32>,
     events: [PollEvent; POLL_EVENTS],
     recv: RecvBuf,
     stream: Stream,
@@ -1239,7 +1246,7 @@ impl<'a> AudioBackend<'a> {
             client,
             current_node: None,
             ready: IdSet::new(),
-            holding: false,
+            cycle: None,
             events,
             recv,
             stream,
@@ -1355,37 +1362,66 @@ impl<'a> AudioBackend<'a> {
         Ok(())
     }
 
-    /// Run one cycle, once everything that is going to be in it is here.
+    /// Add one node's wakeup to the run being gathered, answering whether the
+    /// run is now whole.
     ///
     /// **A wakeup is gathered, not acted on.** Every node livemix owns is
-    /// triggered by the driver at the start of the same cycle — they have no
-    /// links between them, so none of them waits on another and PipeWire writes
-    /// all of their eventfds in one sweep — so what arrives is one cycle's worth
-    /// of readiness split across however many descriptors. Acting on the first
-    /// of them would be picking an order out of the sequence the kernel happened
-    /// to hand them over in; this waits until the run is whole and then puts it
-    /// in the order the audio travels: `inputs -> mix -> outputs`.
+    /// triggered at the start of the same cycle — they have no links between
+    /// them, so none waits on another and PipeWire writes all of their eventfds
+    /// in one sweep — so what arrives is one cycle's worth of readiness split
+    /// across however many descriptors. Acting on the first of them would be
+    /// picking an order out of the sequence the kernel happened to hand them
+    /// over in.
     ///
-    /// **Waiting is bounded to one further round**, because a node that stops
-    /// signalling must not stop the desk. A device that is late is left out of
-    /// this cycle and runs in the next, a block behind — the same trade an
-    /// unlinked node has always made here, and the case `Device::filled` covers
-    /// on the way out.
+    /// **The graph's own cycle counter is what bounds the wait.** A node
+    /// signalling for a cycle other than the one being gathered says the graph
+    /// has moved on, which is the only honest answer to whether the rest of that
+    /// run is still coming: it is not, and it is counted
+    /// (`HealthEvent::cycles_incomplete`) rather than smoothed over. That is a
+    /// node being too slow, and it is a reading, not a thing to design around.
+    fn gather(&mut self, node: ClientNodeId, alloc: &mut bumpalo::Bump) -> Result<()> {
+        // Read before the bit is set, since a cycle that has moved on takes the
+        // run that was being gathered with it.
+        let cycle = self
+            .stream
+            .node(node)
+            .ok()
+            .and_then(|node| node.clock())
+            .map(|clock| clock.cycle);
+
+        if let Some(cycle) = cycle
+            && let Some(gathering) = self.cycle
+            && cycle != gathering
+        {
+            self.inner.window.cycles_incomplete += 1;
+            self.run_gathered(alloc)?;
+        }
+
+        if let Some(cycle) = cycle {
+            self.cycle = Some(cycle);
+        }
+
+        self.ready.set(node.index() as u32);
+        Ok(())
+    }
+
+    /// Whether every node expected in this cycle has signalled for it.
     ///
-    /// Only nodes that have signalled at least once are waited for: a device
-    /// whose node is made but not yet running has never been part of a cycle,
-    /// and holding every cycle for one would be a permanent round of delay for a
-    /// node that may never come.
-    fn run_ready_cycle(&mut self, alloc: &mut bumpalo::Bump) -> Result<()> {
-        let mut waiting = false;
+    /// Expected is *whoever was in the last run*, which is both narrower and
+    /// more forgiving than asking the slab: a device whose node has been made
+    /// but never started has never been part of a cycle and is not waited for,
+    /// and one that stops is dropped after the single cycle that notices. Either
+    /// joins again by turning up, since a node that is here is run whether it
+    /// was expected or not.
+    fn cycle_complete(&self) -> bool {
         let mut any = false;
 
         if let Some(main) = self.current_node {
-            if self.ready.test(main.index() as u32) {
-                any = true;
-            } else {
-                waiting = true;
+            if !self.ready.test(main.index() as u32) {
+                return false;
             }
+
+            any = true;
         }
 
         for index in 0..self.bridge.devices.len() {
@@ -1399,25 +1435,33 @@ impl<'a> AudioBackend<'a> {
 
             if self.ready.test(id.index() as u32) {
                 any = true;
-            } else if device.signalled {
-                waiting = true;
+            } else if device.expected {
+                return false;
             }
         }
 
-        if !any {
-            self.holding = false;
-            return Ok(());
-        }
+        any
+    }
 
-        // One round, and only one. The next visit runs whatever turned up,
-        // which is what keeps a node that has gone quiet from taking the rest
-        // of the desk with it.
-        if waiting && !self.holding {
-            self.holding = true;
-            return Ok(());
-        }
+    /// Run what has been gathered, in the order the audio travels.
+    ///
+    /// A device left out is a block behind, deterministically — the trade an
+    /// unlinked node has always made here, and the case `Device::filled` covers
+    /// on the way out.
+    fn run_gathered(&mut self, alloc: &mut bumpalo::Bump) -> Result<()> {
+        // Who was in this run is who the next one waits for, taken before the
+        // passes below consume the set.
+        for index in 0..self.bridge.devices.len() {
+            let Some(id) = self.bridge.device(index).and_then(|device| device.node) else {
+                continue;
+            };
 
-        self.holding = false;
+            let present = self.ready.test(id.index() as u32);
+
+            if let Some(device) = self.bridge.device_mut(index) {
+                device.expected = present;
+            }
+        }
 
         self.process_ready_devices(Direction::Input)?;
 
@@ -1436,6 +1480,7 @@ impl<'a> AudioBackend<'a> {
             self.process_device(ClientNodeId::new(raw))?;
         }
 
+        self.cycle = None;
         Ok(())
     }
 
@@ -1763,17 +1808,14 @@ impl<'a> AudioBackend<'a> {
                     // Gathered, not acted on. Which of livemix's nodes this
                     // names says nothing about where it belongs in a cycle, and
                     // the sequence they arrive in is the kernel's rather than
-                    // the signal's; see `AudioBackend::run_ready_cycle`, which
-                    // is where the run this is being added to is put in order.
-                    self.ready.set(node.index() as u32);
+                    // the signal's; see `AudioBackend::gather`.
+                    self.gather(node, alloc)?;
 
-                    // What makes this node one the next cycle waits for. A node
-                    // that has never run is one that may never run, and holding
-                    // for it would be a round of delay on every cycle there is.
-                    if let Some(index) = self.bridge.device_for_node(node)
-                        && let Some(device) = self.bridge.device_mut(index)
-                    {
-                        device.signalled = true;
+                    // Run here rather than only at the end of the batch, so a
+                    // cycle that is whole is not held for whatever else the
+                    // socket had to say in the same wakeup.
+                    if self.cycle_complete() {
+                        self.run_gathered(alloc)?;
                     }
                 }
                 StreamEvent::SetPortParam(SetPortParamEvent {
@@ -1877,10 +1919,12 @@ impl<'a> AudioBackend<'a> {
             }
         }
 
-        // Every wakeup this batch carried has been gathered by now, so this is
-        // where a cycle is run — once, in order, out of the whole of what is
-        // ready rather than one node at a time as the descriptors came in.
-        self.run_ready_cycle(alloc)?;
+        // A run that was completed by the last wakeup in the batch has already
+        // gone; this is the one that was completed by an earlier event in it,
+        // or by a node whose slab entry is not one `cycle_complete` asks about.
+        if self.cycle_complete() {
+            self.run_gathered(alloc)?;
+        }
 
         if let Some(node_id) = self.current_node {
             self.bridge
@@ -4407,7 +4451,7 @@ mod tests {
             scratch: Vec::new(),
             frames: 0,
             filled: false,
-            signalled: false,
+            expected: false,
             peers: false,
             control: None,
             published: None,

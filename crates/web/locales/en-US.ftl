@@ -107,6 +107,8 @@ dsp-health-output-inactive = Output inactive
 dsp-health-cycles-skipped = Cycles skipped
 dsp-health-cycles-skipped-hint = The graph asked for a cycle livemix cannot run and the cycle was skipped whole: either its clock had not been reported yet, which is a not-yet rather than a fault, or its quantum is past the limit livemix advertises its buffers against. The second means the daemon is configured with a larger clock.quantum-limit than this build was made for; lower the buffer size, or the daemon's limit. It clears itself the moment the graph comes back inside it.
 dsp-health-output-inactive-hint = An output port took no part in the cycle because its format was not negotiated or it had no buffers yet, so its peers re-read the previous block. Expected briefly while a link is being set up; sustained counts mean a port never finished negotiating.
+dsp-health-cycles-incomplete = Cycles incomplete
+dsp-health-cycles-incomplete-hint = A cycle ran without every one of livemix's own nodes having signalled for it: the graph moved on to the next cycle while one of them was still outstanding, so the cycle ran with what had arrived and the missing channel is one cycle behind. Only ports standing in the graph as devices of their own can cause this, and it means one of them is too slow to make the cycle it was triggered for. Sustained counts mean raising the buffer size.
 
 ## Mixer (mix.rs, including its toolbar)
 
