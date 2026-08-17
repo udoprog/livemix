@@ -383,6 +383,37 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
             .wait_count("strip[data-target-type='bus-output']", 1)
             .await?;
 
+        // **Every one of the four runs is wired from the strip standing in it**,
+        // which is the whole of what unlocking a route section is for: the bus's
+        // delivery into this output is made here, with the same button the send
+        // and the direct out carry.
+        driver
+            .press_nth(
+                "strip[data-target-type='bus-output'] [data-test='strip-link']",
+                0,
+            )
+            .await?;
+
+        driver
+            .wait_count(
+                "strip[data-target-type='bus-output'] [data-test='strip-link'].active",
+                1,
+            )
+            .await?;
+
+        // And it is the same link seen from the bus's own side, which is the
+        // fourth run: the panel is re-aimed and the route is already there,
+        // drawn while it is *locked* because it is wired.
+        driver.press_nth(By::XPath(RECEIVES_EDIT), 0).await?;
+        driver
+            .press_nth("strip[data-target-type='bus'] [data-test='sends']", 0)
+            .await?;
+
+        driver.wait_texts(SENDS_TITLE, ["main sends to"]).await?;
+        driver
+            .wait_count("strip[data-target-type='bus-output']", 1)
+            .await?;
+
         Ok(())
     })
     .await?;
