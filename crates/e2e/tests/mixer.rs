@@ -67,6 +67,25 @@ const STRIP_LINK: &str = "[data-test='strip-link']";
 /// The input strips themselves, as opposed to the sends standing in their place.
 const INPUT_PORTS: &str = "strip[data-target-type='port']";
 
+/// The two directions on a port strip, taking the one that is *offered*.
+///
+/// Every channel strip carries both, so an index alone would name whichever
+/// strip happened to be drawn first and hit an unavailable button as often as
+/// not. The one without `.unavailable` is the input's sends and the output's
+/// receives, which is exactly what each of these is here to press.
+const PORT_SENDS: &str = "strip[data-target-type='port'] \
+     [data-test='sends']:not(.unavailable)";
+const PORT_RECEIVES: &str = "strip[data-target-type='port'] \
+     [data-test='receives']:not(.unavailable)";
+
+/// What every strip in a route section calls itself, in the order the run is
+/// drawn in. Scoped to the window showing routes for the reason the two above
+/// are: the desk is still on screen behind it and every plain strip selector
+/// matches there too. The name band holds a glyph and a name, and only the
+/// second of them is a bare `span`.
+const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
+     //strip/channel/span[not(@class)]";
+
 /// One group's pages, and the one it is turned to. They stand at the head of the
 /// run they page rather than in its heading.
 const PAGE: &str = "[data-test='mix-page']";
@@ -176,6 +195,15 @@ async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there() -> Result
         driver.wait_count(INPUT_STRIPS, 1).await?;
         driver.wait_count(STRIP_LINK, 1).await?;
 
+        // Read from the bus's side, the far end of a send is its *source*, so
+        // that is what it is called here. The same link is called "main" in the
+        // run read from the port's side; one send, two names, neither of them
+        // the strip the run is already titled after. The bus itself is drawn
+        // below the run, which is what a send is read beside.
+        driver
+            .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main"])
+            .await?;
+
         // Pressing it routes the send, and the button says so at once.
         driver.find_one_by(STRIP_LINK).await?.click().await?;
         driver
@@ -249,17 +277,24 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
             .await?;
         driver.find_one_by(EDIT).await?.click().await?;
 
-        // **Each port offers exactly one direction**, and the bus offers both.
-        // Counted across the whole surface: one input, one output, one bus.
-        driver.wait_count("strip [data-test='sends']", 2).await?;
-        driver.wait_count("strip [data-test='receives']", 2).await?;
+        // **Every channel strip carries both buttons**, so a run of them can be
+        // read across: three strips, three of each. What differs is which of
+        // them has an answer — an input only sends, an output only receives, and
+        // a bus does both — and the side with none is drawn *unavailable* rather
+        // than left out, which would have moved every button beside it.
+        driver.wait_count("strip [data-test='sends']", 3).await?;
+        driver.wait_count("strip [data-test='receives']", 3).await?;
+        driver
+            .wait_count("strip [data-test='sends'].unavailable", 1)
+            .await?;
+        driver
+            .wait_count("strip [data-test='receives'].unavailable", 1)
+            .await?;
 
         // What the input sends to: the bus, and the output port it could feed
         // directly. Both are offered while the surface is unlocked, each with
         // the button that would wire it.
-        driver
-            .press_nth("strip[data-target-type='port'] [data-test='sends']", 0)
-            .await?;
+        driver.press_nth(PORT_SENDS, 0).await?;
 
         driver.wait_count(SENDS_TITLE, 1).await?;
         driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
@@ -269,6 +304,15 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
         driver.wait_count(INPUT_STRIPS, 1).await?;
         driver
             .wait_count("strip[data-target-type='direct']", 1)
+            .await?;
+
+        // **And each is named after the far end**, which is the whole of what
+        // the run says: read from the source's side, a send is the *bus* it
+        // feeds. Named after the source instead, every strip here would carry
+        // the name of the one port the section is already titled after, with
+        // nothing anywhere saying which bus any of them went to.
+        driver
+            .wait_texts(By::XPath(ROUTE_NAMES), ["main", "output1"])
             .await?;
 
         // **A route has no fader, no mute and no solo**, which is the whole of
@@ -304,9 +348,7 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
         // front of the one showing the sends — so what is on screen is that one,
         // and the direct out is in it: drawn while this mixer is still *locked*,
         // which is only true because it is wired. One link, two strips.
-        driver
-            .press_nth("strip[data-target-type='port'] [data-test='receives']", 0)
-            .await?;
+        driver.press_nth(PORT_RECEIVES, 0).await?;
 
         driver
             .wait_texts(SENDS_TITLE, ["output1 receives from"])
@@ -327,6 +369,56 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
             .wait_count("strip[data-target-type='bus-output']", 1)
             .await?;
 
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// **A route that is wired survives the surface being locked, read from either
+/// end.** The bus's own side of that is asserted above; this is the same link
+/// seen from the input port feeding it, which is the reading with no test until
+/// now.
+///
+/// Locked, a route section is what is *there* — so a send that has just been
+/// wired has to still be drawn once the pencil goes back down. It is the whole
+/// of what that section is for: the sends a channel actually has, with the
+/// faders that ride them.
+#[tokio::test]
+#[tracing::instrument]
+async fn an_input_ports_sends_survive_the_lock() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.press_nth("[data-test='add-input']", 0).await?;
+        driver
+            .wait_count("strip[data-target-type='port']", 1)
+            .await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+
+        driver.press_nth(PORT_SENDS, 0).await?;
+
+        driver.wait_count(SENDS_TITLE, 1).await?;
+
+        // Nothing is routed yet, and the mixer opens locked, so the run is
+        // empty. Unlocking offers the bus with the button that would wire it.
+        driver.wait_count(INPUT_STRIPS, 0).await?;
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+        driver.wait_count(INPUT_STRIPS, 1).await?;
+
+        driver.press_nth(STRIP_LINK, 0).await?;
+        driver
+            .wait_count("[data-test='strip-link'].active", 1)
+            .await?;
+
+        // Routed, so it stays once the pencil goes back down — still named after
+        // the bus it feeds, which is the only thing on it that says where it
+        // goes.
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+        driver.wait_count(INPUT_STRIPS, 1).await?;
+        driver.wait_texts(By::XPath(ROUTE_NAMES), ["main"]).await?;
         Ok(())
     })
     .await?;

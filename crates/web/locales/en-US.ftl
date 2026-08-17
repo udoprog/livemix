@@ -187,6 +187,12 @@ strip-remove-cascade = Removing { $name } takes its routes and its plugin chain 
 strip-receives-show = Send to fader: open a mixer of every strip that feeds this one
 strip-sends-show = Open a mixer of every strip this one feeds
 strip-rides-show = Open a mixer of the strips this DCA is riding
+# The same pair where that side has nothing on it, drawn and not pressable so
+# that every strip is the same shape. What is on the far side there is the
+# graph, which the patchbay shows.
+strip-receives-none = Nothing inside livemix feeds an input; what does is in the patchbay
+strip-sends-none = An output feeds nothing inside livemix; what it feeds is in the patchbay
+strip-sends-none-dca = Nothing flows through a DCA: what it has is the strips it rides
 strip-fx = Plugin chain: { $count ->
         [one] { $count } enabled effect
        *[other] { $count } enabled effects

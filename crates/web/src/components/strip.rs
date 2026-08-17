@@ -472,15 +472,16 @@ pub(crate) struct Props {
 #[derive(PartialEq)]
 struct Look {
     /// What the strip is called: the port for an input or an output, the bus for
-    /// a bus, and the source for a route feeding a bus.
+    /// a bus, and the *far* end for a route, which is the end the run it is
+    /// drawn in is not already about.
     name: String,
     /// The colours the name is drawn with, matching the ones this port or bus
     /// carries everywhere else.
     style: Style,
-    /// The bus this strip feeds, when it is a send. A send is named after its
-    /// source, so it has to say so: the controls beneath the name are the
-    /// send's, not the source's.
-    feeds: Option<String>,
+    /// Both ends of the send, when this strip is one. A send is named after
+    /// whichever of them is the far one, so it has to say what the pair is: the
+    /// controls beneath the name are the *send's*, not either end's.
+    feeds: Option<Feeds>,
     /// How many channels the target has, one meter each.
     channels: usize,
     /// Gain, mute and solo, which move together and are sent together, or `None`
@@ -524,25 +525,32 @@ struct Look {
     /// nothing to record. The button is *removed* there rather than drawn
     /// inert, which is the rule every other control on a strip follows.
     record: Option<bool>,
-    /// Which ways this strip can be looked along, and so which of the two
-    /// buttons it carries.
+    /// Which ways this strip can be looked along: whether it carries the pair of
+    /// buttons at all, and whether each of them has an answer.
     ///
-    /// **Every channel has both a set of strips feeding it and a set it feeds**,
-    /// and one of the two is empty by construction for half of them: nothing
-    /// inside livemix feeds an input port (what does is the graph, which has the
-    /// patchbay), and an output port feeds nothing inside it. So the button is
-    /// *absent* on the side that has no answer rather than there and opening an
-    /// empty run, which is the rule every other control on a strip follows.
+    /// **Every channel strip carries both**, and the side with nothing on it is
+    /// drawn *unavailable* rather than left out. One of the two is empty by
+    /// construction for half of them — nothing inside livemix feeds an input
+    /// port (what does is the graph, which has the patchbay), and an output port
+    /// feeds nothing inside it — and leaving that one out moved every button
+    /// beside it, so the same glyph stood in a different place on an input than
+    /// on an output. A run of strips is read across by what is *where*, which is
+    /// the same argument the empty chain rail is kept for, and it beats the
+    /// general rule that a control a strip cannot use is removed.
     ///
-    /// A DCA is the exception and carries exactly one: nothing flows through it,
-    /// so what it has is an assignment rather than a wiring, and asking it which
-    /// way would be asking a question it has no sides for.
+    /// `None` is a strip that is not looked along at all: a **route**, which is
+    /// not a channel with two sides but a link that is *where it is*, beside the
+    /// strip whose routes are on show.
+    ///
+    /// A DCA carries the pair like any other channel, and its receiving side is
+    /// its assignments: nothing flows through it, so what it has is membership
+    /// rather than a wiring. Its two hints say so.
     ///
     /// Deliberately not whether that mixer is up. The routes are a window like
     /// any other and the press only ever opens one, so a light here would be a
     /// light the button it is on cannot put out.
-    receives: bool,
-    sends: bool,
+    receives: Option<bool>,
+    sends: Option<bool>,
     /// Whether this strip is linked to whatever the mixer is currently showing
     /// the sends or assignments of, when that is a question about this strip.
     ///
@@ -576,6 +584,22 @@ struct Look {
     enabled_plugins: usize,
 }
 
+/// The two ends of a send, in signal order.
+///
+/// A send is drawn beside *either* of them — among what a bus receives, and
+/// among what an input port sends to — so it is named after whichever is the far
+/// one and has to be able to say what the pair is. Both, always: the reading
+/// wanted is "web feeding main" whichever of the two words is on the band, and a
+/// strip that kept only the other end would say "main feeding main" read from
+/// the source's side.
+#[derive(Debug, Clone, PartialEq)]
+struct Feeds {
+    /// Where the signal comes from, which is always an input port.
+    from: String,
+    /// The bus it is summed into.
+    into: String,
+}
+
 impl Look {
     /// Read the whole of what this strip draws, or `None` when the thing it
     /// draws is not there.
@@ -593,6 +617,26 @@ impl Look {
         let editing = view.editing(id);
         let feeding = view.feeding(id);
         let key = target.key();
+
+        // **Which end of a send is the far one, read off the run it is drawn
+        // in.** A send is the one route whose direction is *not* carried in its
+        // target, and that is deliberate: [`StripTarget`] says which fader a
+        // strip is, and the two readings are the same fader. Carrying the flow
+        // there would make `ControlAddress::Strip` two different addresses for
+        // one send, so a surface holding its gain would stop recognising it the
+        // moment it was looked at from the other end.
+        //
+        // It can be read off the section precisely because a send *does* name
+        // both of its ends — unlike `Direct(a, b)`, whose two ends are both
+        // ports — and because every strip in a route section is built from that
+        // section's own flow (`Mix::route_strips`). Anywhere else a send is
+        // drawn beside the bus it feeds, which is `Flow::Receives`.
+        let flow = match target {
+            StripTarget::Send(..) => feeding
+                .and_then(Feeding::routes)
+                .map_or(Flow::Receives, |(_, flow)| flow),
+            _ => Flow::Receives,
+        };
 
         // Whether a DCA on show rides this strip. Answered for a port and for a
         // bus, and for nothing else: a send is a route rather than a strip, and
@@ -634,9 +678,10 @@ impl Look {
                     record: Some(port.record),
                     // An input port feeds buses and output ports; an output port
                     // is fed by them. Neither has an answer on the other side —
-                    // what is there is the graph, which is the patchbay's.
-                    receives: matches!(direction, Direction::Output),
-                    sends: matches!(direction, Direction::Input),
+                    // what is there is the graph, which is the patchbay's — so
+                    // that button is drawn unavailable rather than left out.
+                    receives: Some(matches!(direction, Direction::Output)),
+                    sends: Some(matches!(direction, Direction::Input)),
                     // An input drawn here is one in a DCA's assignments, since
                     // the section showing them is the section the inputs would
                     // be in. An output is never drawn there, so it never asks.
@@ -666,10 +711,28 @@ impl Look {
                 let routed = send.is_some_and(|send| send.enabled);
                 let state = send.unwrap_or(&unrouted);
 
+                // **Named after the end the run is not already about.** Among
+                // what a bus receives, that is the source port; among what an
+                // input port sends to, it is the bus — and getting that wrong is
+                // a column of identically named strips, one per bus, with
+                // nothing anywhere saying which bus any of them feeds. See
+                // `flow` above for why the direction is read off the section.
+                let (name, style) = match flow {
+                    Flow::Receives => (from.name.clone(), from.style),
+                    Flow::Sends => (bus.name.clone(), bus.style),
+                };
+
                 Look {
-                    name: from.name.clone(),
-                    style: from.style,
-                    feeds: Some(bus.name.clone()),
+                    name,
+                    style,
+                    feeds: Some(Feeds {
+                        from: from.name.clone(),
+                        into: bus.name.clone(),
+                    }),
+                    // The send's own signal, which is the source's, whichever
+                    // end the strip is named after: what a send carries is what
+                    // was tapped off the port, and the bus's width is where it
+                    // is *delivered*, which the balance beside it answers for.
                     channels: from.kind.channels(),
                     fader: Some(state.fader),
                     analyze: state.analyze,
@@ -687,11 +750,11 @@ impl Look {
                     // it could be tapped at are the source port's — which is
                     // already recordable, one section over. See `TrackTarget`.
                     record: None,
-                    // A send is one route rather than a strip with routes: what
-                    // it is at either end of is already on screen, since it is
-                    // drawn beside the bus it feeds.
-                    receives: false,
-                    sends: false,
+                    // A send is one route rather than a strip with routes: both
+                    // of the strips it joins are already named, one on this
+                    // strip and one at the head of the run it is in.
+                    receives: None,
+                    sends: None,
                     linked: editing.then_some(routed),
                     shown: None,
                     reorder: None,
@@ -719,12 +782,12 @@ impl Look {
                     balance: bus.kind.is_stereo().then_some(bus.balance),
                     polarity: None,
                     record: Some(bus.record),
-                    // **A bus is the one strip with both.** It is a mix, so it
-                    // sits between two sets of strips by definition: the sends
-                    // summed into it, and the outputs the finished mix is
-                    // delivered to.
-                    receives: true,
-                    sends: true,
+                    // **A bus is the one strip where both have an answer.** It is
+                    // a mix, so it sits between two sets of strips by
+                    // definition: the sends summed into it, and the outputs the
+                    // finished mix is delivered to.
+                    receives: Some(true),
+                    sends: Some(true),
                     // A bus is the one strip that can never appear in the
                     // inputs section, so this is where its answer to a DCA on
                     // show goes.
@@ -758,12 +821,16 @@ impl Look {
                     // Nothing passes through a DCA, so there is nothing to
                     // capture.
                     record: None,
-                    // One button and not two: nothing flows through a DCA, so
-                    // the strips under it are neither what feeds it nor what it
-                    // feeds. It is drawn on the receiving side, which is where
-                    // "what is on the other end of this" has always been asked.
-                    receives: true,
-                    sends: false,
+                    // Nothing flows through a DCA, so the strips under it are
+                    // neither what feeds it nor what it feeds: it has one
+                    // reading where every other channel has two, and it is the
+                    // receiving side, which is where "what is on the other end
+                    // of this" has always been asked. The other is drawn
+                    // unavailable rather than left out, like every other side
+                    // with no answer, so a DCA is the same shape as the strips
+                    // beside it.
+                    receives: Some(true),
+                    sends: Some(false),
                     linked: None,
                     shown: None,
                     reorder: None,
@@ -808,8 +875,8 @@ impl Look {
                     // A route is not a strip with routes of its own; both of
                     // the strips it joins are already named, one on this strip
                     // and one at the head of the run it is in.
-                    receives: false,
-                    sends: false,
+                    receives: None,
+                    sends: None,
                     // A destination with no assignment at all is not routed. It
                     // is drawn all the same while the wiring is being changed,
                     // which is what the link button beside it is for — the same
@@ -849,8 +916,8 @@ impl Look {
                     balance: None,
                     polarity: None,
                     record: None,
-                    receives: false,
-                    sends: false,
+                    receives: None,
+                    sends: None,
                     linked: editing.then(|| {
                         !from
                             .direct_delivery(to)
@@ -873,9 +940,17 @@ impl Look {
         // it is not dragged into a different place: it is *where it is*, beside
         // the strip whose sends or receives are on show, and there is nothing on
         // the surface for it to be moved among.
-        look.shown = (editing && !target.is_route()).then(|| view.config(id).shows(key));
+        // A send read from its *source's* side is as much a route as the two
+        // fader-less ones: it stands in a bus's place, and it is keyed on the
+        // port — which there is the very strip the whole section is about, so
+        // the eye would hide it from the mixer it is not in and the bin would
+        // take it off the desk. `flow` is `Receives` for everything that is not
+        // a send, so this reads as the one extra case it is.
+        let route = target.is_route() || flow == Flow::Sends;
 
-        look.reorder = (editing && !target.is_route()).then(|| {
+        look.shown = (editing && !route).then(|| view.config(id).shows(key));
+
+        look.reorder = (editing && !route).then(|| {
             if view.dragging() == Some(key) {
                 Reorder::Source
             } else if view.landing() == Some(Landing::Strip(key)) {
@@ -1531,6 +1606,20 @@ impl Component for Strip {
             // The view is made before the window is opened, because the window
             // is named after the view; see `MixView::sends_view`.
             Msg::ShowRoutes(flow) => {
+                // The side with no answer is drawn unavailable rather than left
+                // out, and `pointer-events: none` is a fact about a pointer:
+                // asked here as well, so a press arriving any other way is
+                // refused rather than opening a run that cannot have anything in
+                // it. See [`Look::receives`].
+                let offered = match flow {
+                    Flow::Receives => self.look.as_ref().and_then(|look| look.receives),
+                    Flow::Sends => self.look.as_ref().and_then(|look| look.sends),
+                };
+
+                if offered != Some(true) {
+                    return false;
+                }
+
                 let feeding = match target {
                     // A DCA has one reading and no direction: nothing flows
                     // through it, so what a press asks for is the strips it
@@ -1903,30 +1992,42 @@ impl Component for Strip {
 
         // **What is on the other end of this strip, either way.** What feeds it
         // and what it feeds are the same question asked in two directions, so
-        // they are the same press twice, opened into a mixer of its own.
+        // they are the same press twice, opened into a mixer of its own. The
+        // arrows say which is which and say it the way the signal travels: *in*
+        // on the left, *out* on the right, which is the same reading the
+        // patchbay's two docks give.
         //
-        // Each is absent where it has no answer rather than opening an empty
-        // run; see [`Look::receives`]. The arrows say which is which and say it
-        // the way the signal travels: *in* on the left, *out* on the right,
-        // which is the same reading the patchbay's two docks give.
+        // Every channel strip carries both, and the side with no answer is
+        // *unavailable* rather than left out, which is where this parts company
+        // with every other control here; see [`Look::receives`] for why. Each
+        // then says what it would open, or why it cannot, in its own hint — a
+        // button that is drawn and does nothing has to be able to say so.
         //
-        // A DCA draws only the first, and not because it has no sends: nothing
-        // flows through it at all, so what it has is an assignment. Its hint
-        // says so — the DCA was describing itself as a bus.
-        let receives = look.receives.then(|| {
-            let title = self.l10n.text(match target {
-                StripTarget::Dca(_) => "strip-rides-show",
-                _ => "strip-receives-show",
+        // A DCA's receiving side is its assignments, and its hints say that
+        // rather than describing the DCA as a bus.
+        let receives = look.receives.map(|enabled| {
+            let title = self.l10n.text(match (target, enabled) {
+                (StripTarget::Dca(_), _) => "strip-rides-show",
+                (_, true) => "strip-receives-show",
+                (_, false) => "strip-receives-none",
             });
 
             Block::new("receives", "receives", title)
                 .icon("arrow-right-end-on-rectangle")
+                .unavailable(!enabled)
                 .onclick(presses.receives.clone())
         });
 
-        let sends = look.sends.then(|| {
-            Block::new("sends", "sends", self.l10n.text("strip-sends-show"))
+        let sends = look.sends.map(|enabled| {
+            let title = self.l10n.text(match (target, enabled) {
+                (_, true) => "strip-sends-show",
+                (StripTarget::Dca(_), false) => "strip-sends-none-dca",
+                (_, false) => "strip-sends-none",
+            });
+
+            Block::new("sends", "sends", title)
                 .icon("arrow-right-start-on-rectangle")
+                .unavailable(!enabled)
                 .onclick(presses.sends.clone())
         });
 
@@ -2291,10 +2392,11 @@ impl Component for Strip {
         let onmousedown = presses.fader_down.clone();
 
         // One name per strip, and it is the name of the thing being worked: the
-        // port for an input or an output, the bus for a bus strip. A route
-        // feeding a bus is named after its source, which is the only case where
-        // the name alone is ambiguous, so that one is marked and says what it
-        // is.
+        // port for an input or an output, the bus for a bus strip, and the far
+        // end for a route. A send is the one case where the name alone is
+        // ambiguous — it is a fader belonging to neither of the strips it names
+        // — so that one is marked and its hint spells the whole route out, the
+        // same way round whichever end it is standing at.
         //
         // The name doubles as the strip's drag handle. It is the one part of a
         // strip that is not itself a control, so a drag started here cannot be
@@ -2303,9 +2405,9 @@ impl Component for Strip {
             let name = look.name.clone();
 
             let mut title = match &look.feeds {
-                Some(bus) => self.l10n.msg(
+                Some(feeds) => self.l10n.msg(
                     "strip-name-feeding",
-                    &args([("name", name.as_str()), ("bus", bus.as_str())]),
+                    &args([("name", feeds.from.as_str()), ("bus", feeds.into.as_str())]),
                 ),
                 None => name.clone(),
             };
