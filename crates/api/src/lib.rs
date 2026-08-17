@@ -2104,20 +2104,35 @@ pub enum Fold {
     Natural,
 }
 
+impl Fold {
+    /// How this is stored, as an integer; see [`Insertion::to_stored`] for why
+    /// it is one conversion rather than one per home.
+    #[inline]
+    pub const fn to_stored(self) -> i64 {
+        match self {
+            Fold::Refuse => 0,
+            Fold::Natural => 1,
+        }
+    }
+
+    /// And back. Anything else — the sentinel, and any future or corrupt
+    /// discriminant — is the refusal, which is the safe answer.
+    #[inline]
+    pub const fn from_stored(value: i64) -> Self {
+        match value {
+            1 => Fold::Natural,
+            _ => Fold::Refuse,
+        }
+    }
+}
+
 #[cfg(feature = "sqll")]
 impl ::sqll::FromColumn<'_> for Fold {
     type Type = ::sqll::ty::Integer;
 
     #[inline]
     fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        let value = i64::from_column(stmt, index)?;
-
-        Ok(match value {
-            1 => Fold::Natural,
-            // Anything else — the sentinel, and any future or corrupt
-            // discriminant — is the refusal, which is the safe answer.
-            _ => Fold::Refuse,
-        })
+        Ok(Fold::from_stored(i64::from_column(stmt, index)?))
     }
 }
 
@@ -2125,12 +2140,7 @@ impl ::sqll::FromColumn<'_> for Fold {
 impl ::sqll::BindValue for Fold {
     #[inline]
     fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        let value: i64 = match self {
-            Fold::Refuse => 0,
-            Fold::Natural => 1,
-        };
-
-        value.bind_value(stmt, index)
+        self.to_stored().bind_value(stmt, index)
     }
 }
 

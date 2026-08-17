@@ -388,34 +388,41 @@ CREATE INDEX bus_plugin_taps_to ON bus_plugin_taps (to_port);
 -- key with a `feed_kind` that names a table reads as no feed, which is the same
 -- forgiveness the loader applies to every other orphaned reference.
 --
+-- **What is left here is the two targets and nothing else.** Everything else a
+-- lane carries — its order, where on the strip it taps, the channels it folds,
+-- where its feed taps, what it does with a take that does not fit, whether it is
+-- armed and its playback trim — is a keyed row in `tracks_config`, exactly as a
+-- strip's is in `ports_config`. See the `ports` table for the argument, and
+-- `api::ConfigField::TRACK_ROW` for the closed set of keys.
+--
+-- A **target** stays columned because it is not one value: it is a discriminant
+-- and two foreign keys, and the cascades above are the whole of what detaching a
+-- lane and un-feeding one are made of. Split across a column and a keyed row it
+-- could half-load — a `port_id` the loader still holds with a `kind` that failed
+-- to read, which is a lane recording from somewhere nothing says. `feed_kind` is
+-- likewise with its keys, while `feed_insertion` is keyed like every other point
+-- on a strip: an insertion has a safe default and a foreign key does not.
+--
 -- **`fold` is what a take that does not fit does.** A recording has the width of
 -- whatever was tapped when it was made, and where a lane feeds has a width of
 -- its own; the two are the same until something is repointed or a take is copied
 -- across. `0` refuses, which is the sentinel and the safe answer: reading a
 -- stereo file into a mono lane does not mix it down, it interleaves into the
 -- wrong stride and comes out garbled at half speed.
+--
+-- **Muting and soloing are nowhere here, keyed or columned.** A lane plays back
+-- *into* a strip, so what silences it and what auditions it are that strip's
+-- mute and solo — already built, already the mixer's, and already what the
+-- buttons on a lane head press. A second mute on the lane would be a second
+-- answer to one question, and the audio thread would be applying two of them.
 CREATE TABLE tracks (
     id INTEGER PRIMARY KEY,
-    ord INTEGER NOT NULL DEFAULT 0,
     kind INTEGER NOT NULL DEFAULT 0,
     port_id INTEGER REFERENCES ports (id) ON DELETE CASCADE,
     bus_id INTEGER REFERENCES buses (id) ON DELETE CASCADE,
-    insertion INTEGER NOT NULL DEFAULT 0,
-    channels INTEGER NOT NULL DEFAULT 0,
     feed_kind INTEGER NOT NULL DEFAULT 0,
     feed_port_id INTEGER REFERENCES ports (id) ON DELETE SET NULL,
-    feed_bus_id INTEGER REFERENCES buses (id) ON DELETE SET NULL,
-    feed_insertion INTEGER NOT NULL DEFAULT 0,
-    fold INTEGER NOT NULL DEFAULT 0,
-    armed INTEGER NOT NULL DEFAULT 0,
-    -- A trim on playback, and the only level a lane carries.
-    --
-    -- **Muting and soloing are not here.** A lane plays back *into* a strip, so
-    -- what silences it and what auditions it are that strip's mute and solo —
-    -- already built, already the mixer's, and already what the buttons on a lane
-    -- head press. A second mute on the lane would be a second answer to one
-    -- question, and the audio thread would be applying two of them.
-    gain REAL NOT NULL DEFAULT 1.0
+    feed_bus_id INTEGER REFERENCES buses (id) ON DELETE SET NULL
 ) STRICT;
 
 CREATE INDEX tracks_port ON tracks (port_id);
@@ -426,8 +433,10 @@ CREATE INDEX tracks_feed_port ON tracks (feed_port_id);
 
 CREATE INDEX tracks_feed_bus ON tracks (feed_bus_id);
 
--- What a track *is*: its name and the colours it is drawn in. Keyed exactly as a
--- port's, a bus's and a DCA's configuration is.
+-- What a track *is*: its name, the colours it is drawn in, how tall it stands,
+-- and everything above that is not one of its two targets. Keyed exactly as a
+-- port's, a bus's and a DCA's configuration is, and for the reason `ports`
+-- gives. `api::ConfigField::TRACK_ROW` is the closed set of keys.
 CREATE TABLE tracks_config (
     track_id INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
     key TEXT NOT NULL,

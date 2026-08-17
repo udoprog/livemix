@@ -94,6 +94,24 @@ fields! {
     Meter = "meter",
     Monitor = "monitor",
 
+    // **And everything a lane is, apart from its two targets**, which stay
+    // columned because a target is a discriminant and two foreign keys rather
+    // than a value — see the `tracks` table.
+    //
+    // `insertion` rather than `meter`, because they are not the same question
+    // said twice: a strip's `meter` is where its *reading* is taken, and a
+    // lane's `insertion` is where it records from and plays back into. A lane
+    // has no meter of its own.
+    //
+    // `ord`, `gain` and `kind` are shared with the strips above, which is the
+    // point of a closed set of names: `ord` is a position in a run wherever it
+    // appears.
+    Insertion = "insertion",
+    Channels = "channels",
+    FeedInsertion = "feed-insertion",
+    Fold = "fold",
+    Armed = "armed",
+
     // Shared dynamics parameters.
     Attack = "attack",
     Release = "release",
@@ -355,6 +373,28 @@ impl ConfigField {
         ConfigField::Color,
         ConfigField::TextColor,
         ConfigField::Height,
+    ];
+
+    /// Everything one lane keeps in `tracks_config`, which is everything about
+    /// it except the two targets — the tap and the feed — that stay columned
+    /// because each is a discriminant and a foreign key rather than a value.
+    ///
+    /// `feed-insertion` is here without the feed target it belongs to, and that
+    /// is deliberate rather than an oversight: an insertion has a safe default
+    /// and a foreign key does not, so the one that can be read back wrongly is
+    /// the one that stays where the schema can cascade it.
+    pub const TRACK_ROW: [ConfigField; 11] = [
+        ConfigField::Ord,
+        ConfigField::Name,
+        ConfigField::Color,
+        ConfigField::TextColor,
+        ConfigField::Height,
+        ConfigField::Insertion,
+        ConfigField::Channels,
+        ConfigField::FeedInsertion,
+        ConfigField::Fold,
+        ConfigField::Armed,
+        ConfigField::Gain,
     ];
 
     /// This field on its own, as a key.

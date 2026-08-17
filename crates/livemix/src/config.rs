@@ -748,6 +748,53 @@ impl Track {
                     self.height = (*height).clamp(0, i64::from(u32::MAX)) as u32;
                 }
             }
+            // Everything that used to be a column, read back the same way a
+            // strip's is: a value of the wrong shape leaves the default
+            // standing rather than failing the load.
+            ConfigField::Ord => {
+                if let Some(ord) = value.as_i64() {
+                    self.order = ord as u32;
+                }
+            }
+            ConfigField::Insertion => {
+                if let Some(insertion) = value.as_i64() {
+                    self.insertion = Insertion::from_stored(insertion);
+                }
+            }
+            ConfigField::Channels => {
+                if let Some(bits) = value.as_i64() {
+                    // A value that does not fit is a corrupt row rather than a
+                    // reason to fail the load; it reads as the natural fold,
+                    // which is what an unset map means everywhere else.
+                    self.channels = ChannelMap::from_bits(u16::try_from(bits).unwrap_or(0));
+                }
+            }
+            // The feed's own tap point, which is keyed while the feed's *target*
+            // stays columned; see the `tracks` table. A row that arrives for a
+            // lane with no feed has nothing to sit on, which is the same reading
+            // a feed whose strip has gone already gets.
+            ConfigField::FeedInsertion => {
+                if let Some(insertion) = value.as_i64()
+                    && let Some(feed) = &mut self.feed
+                {
+                    feed.insertion = Insertion::from_stored(insertion);
+                }
+            }
+            ConfigField::Fold => {
+                if let Some(fold) = value.as_i64() {
+                    self.fold = api::Fold::from_stored(fold);
+                }
+            }
+            ConfigField::Armed => {
+                if let Some(armed) = value.as_bool() {
+                    self.armed = armed;
+                }
+            }
+            ConfigField::Gain => {
+                if let Some(gain) = value.as_f64() {
+                    self.gain = gain as f32;
+                }
+            }
             _ => {}
         }
     }

@@ -260,25 +260,20 @@ struct Read {
     // The feed's three columns are read exactly the same way and for the same
     // reason: a lane whose feed names neither table has no feed, which is the
     // ordinary state and not an error.
-    #[sql = "SELECT id, ord, kind, port_id, bus_id, insertion, channels,"]
-    #[sql = "feed_kind, feed_port_id, feed_bus_id, feed_insertion, fold, armed, gain FROM tracks"]
+    // **A lane's row is its two targets.** Everything else it is comes out of
+    // `tracks_config` below, keyed; see the schema for why the targets are the
+    // exception.
+    #[sql = "SELECT id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id FROM tracks"]
     select_tracks: TypedStatement<
         (),
         (
             TrackId,
             i64,
+            Option<PortId>,
+            Option<BusId>,
             i64,
             Option<PortId>,
             Option<BusId>,
-            Insertion,
-            ChannelMap,
-            i64,
-            Option<PortId>,
-            Option<BusId>,
-            Insertion,
-            api::Fold,
-            i64,
-            f64,
         ),
     >,
     #[sql = "SELECT track_id, key, value FROM tracks_config"]
@@ -307,28 +302,6 @@ fn session_config_ops(s: &Session) -> impl Iterator<Item = Op> + '_ {
     .into_iter()
     .map(|(field, value)| Op::UpsertSessionConfig {
         id: s.id,
-        key: field.key(),
-        value,
-    })
-}
-
-/// Every configuration row a recording track carries. A track's width is
-/// whatever it taps, so like a bus it has no channel of its own.
-fn track_config_ops(t: &Track) -> impl Iterator<Item = Op> + '_ {
-    [
-        (ConfigField::Name, ConfigValue::Text(t.name.clone())),
-        (
-            ConfigField::Color,
-            ConfigValue::Text(t.style.color.to_string()),
-        ),
-        (
-            ConfigField::TextColor,
-            ConfigValue::Text(t.style.text_color.to_string()),
-        ),
-    ]
-    .into_iter()
-    .map(|(field, value)| Op::UpsertTrackConfig {
-        id: t.id,
         key: field.key(),
         value,
     })
@@ -531,31 +504,21 @@ struct Write {
 
     // Recording tracks. `kind` carries the same discriminants `dca_targets`
     // does, for the same reason and read the same way.
-    #[sql = "INSERT INTO tracks (id, ord, kind, port_id, bus_id, insertion, channels,"]
-    #[sql = "feed_kind, feed_port_id, feed_bus_id, feed_insertion, fold, armed, gain)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET ord = excluded.ord, kind = excluded.kind,"]
+    #[sql = "INSERT INTO tracks (id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET kind = excluded.kind,"]
     #[sql = "port_id = excluded.port_id, bus_id = excluded.bus_id,"]
-    #[sql = "insertion = excluded.insertion, channels = excluded.channels,"]
     #[sql = "feed_kind = excluded.feed_kind, feed_port_id = excluded.feed_port_id,"]
-    #[sql = "feed_bus_id = excluded.feed_bus_id, feed_insertion = excluded.feed_insertion,"]
-    #[sql = "fold = excluded.fold, armed = excluded.armed, gain = excluded.gain"]
+    #[sql = "feed_bus_id = excluded.feed_bus_id"]
     upsert_track: TypedStatement<
         (
             TrackId,
             i64,
+            Option<PortId>,
+            Option<BusId>,
             i64,
             Option<PortId>,
             Option<BusId>,
-            Insertion,
-            ChannelMap,
-            i64,
-            Option<PortId>,
-            Option<BusId>,
-            Insertion,
-            api::Fold,
-            bool,
-            f64,
         ),
         (),
     >,
@@ -567,8 +530,6 @@ struct Write {
     // reaped separately; see `crate::tracks`.
     #[sql = "DELETE FROM tracks WHERE id = ?"]
     delete_track: TypedStatement<(TrackId,), ()>,
-    #[sql = "UPDATE tracks SET ord = ? WHERE id = ?"]
-    update_track_order: TypedStatement<(i64, TrackId), ()>,
 
     // The recording *is* updated, unlike the file it used to name: a take may be
     // moved between lanes and a copy names the same recording as its original,
@@ -747,16 +708,12 @@ enum Op {
     /// [`apply_ops`], so no SQL is polymorphic.
     UpsertTrack {
         id: TrackId,
-        ord: i64,
         /// `None` is a lane with no tap, written as kind 0 with both keys null.
         target: Option<TrackTarget>,
-        insertion: Insertion,
-        channels: ChannelMap,
         /// `None` is a lane heard where it is recorded, written the same way.
-        feed: Option<api::TrackFeed>,
-        fold: api::Fold,
-        armed: bool,
-        gain: f64,
+        /// Only the *target* of the feed is written here; its insertion is a
+        /// keyed row like everything else a lane carries.
+        feed: Option<TrackTarget>,
     },
     UpsertTrackConfig {
         id: TrackId,
@@ -764,7 +721,6 @@ enum Op {
         value: ConfigValue,
     },
     RemoveTrack(TrackId),
-    SetTrackOrder(TrackId, i64),
     UpsertSnippet {
         id: SnippetId,
         track_id: TrackId,
@@ -1302,15 +1258,15 @@ impl Db {
         // the reason `Key`'s variant order exists: a row naming another cannot go
         // down first. A default configuration has none of these, but this is the
         // only place that writes a whole configuration, so it states them anyway.
-        ops.extend(config.tracks.values().flat_map(|t| {
-            std::iter::once(track_op(&t.to_shared()))
-                .chain(track_config_ops(t))
-                .chain(
-                    t.snippets
-                        .values()
-                        .map(|s| snippet_op(t.id, &s.to_shared())),
-                )
-        }));
+        for t in config.tracks.values() {
+            track_ops(&t.to_shared(), &mut ops);
+
+            ops.extend(
+                t.snippets
+                    .values()
+                    .map(|s| snippet_op(t.id, &s.to_shared())),
+            );
+        }
 
         let mut w = self.pool.clone().exclusive().await?;
         blocking::spawn("db-apply", move || apply_ops(&mut w, ops)).await??;
@@ -1593,7 +1549,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             let tracks = state.tracks().lock();
 
             if let Some(t) = tracks.get(&id) {
-                ops.push(track_op(t));
+                track_ops(t, ops);
             }
         }
         Key::TrackConfig(id, key) => {
@@ -1601,7 +1557,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
 
             if let Some(value) = tracks
                 .get(&id)
-                .and_then(|t| ConfigField::from_key(&key).and_then(|f| t.config(f)))
+                .and_then(|t| ConfigField::from_key(&key).and_then(|f| track_value(t, f)))
             {
                 ops.push(Op::UpsertTrackConfig { id, key, value });
             }
@@ -1610,7 +1566,11 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             let tracks = state.tracks().lock();
 
             for t in tracks.values() {
-                ops.push(Op::SetTrackOrder(t.id, t.order as i64));
+                ops.push(Op::UpsertTrackConfig {
+                    id: t.id,
+                    key: ConfigField::Ord.key(),
+                    value: ConfigValue::Int(i64::from(t.order)),
+                });
             }
         }
         Key::History => {
@@ -1791,7 +1751,15 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
     let tracks = state.tracks().lock();
 
     for t in tracks.values() {
-        ops.push(track_op(t));
+        for field in [ConfigField::Gain, ConfigField::Armed] {
+            if let Some(value) = track_value(t, field) {
+                ops.push(Op::UpsertTrackConfig {
+                    id: t.id,
+                    key: field.key(),
+                    value,
+                });
+            }
+        }
     }
 }
 
@@ -2192,17 +2160,7 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                     w.upsert_bus_plugin_setting.execute((id, key, value))?;
                 }
             },
-            Op::UpsertTrack {
-                id,
-                ord,
-                target,
-                insertion,
-                channels,
-                feed,
-                fold,
-                armed,
-                gain,
-            } => {
+            Op::UpsertTrack { id, target, feed } => {
                 // The discriminant and the two nullable columns, split here so
                 // that no SQL is polymorphic over what a track taps. The same
                 // shape `AssignDcaTarget` takes, and the same constants.
@@ -2212,26 +2170,16 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
 
                 // And the feed, written exactly the same way: kind 0 with both
                 // keys null is a lane heard where it is recorded.
-                let (feed_kind, feed_port_id, feed_bus_id) =
-                    track_target(feed.map(|f: api::TrackFeed| f.target));
-
-                let feed_insertion = feed.map(|f| f.insertion).unwrap_or_default();
+                let (feed_kind, feed_port_id, feed_bus_id) = track_target(feed);
 
                 w.upsert_track.execute((
                     id,
-                    ord,
                     kind,
                     port_id,
                     bus_id,
-                    insertion,
-                    channels,
                     feed_kind,
                     feed_port_id,
                     feed_bus_id,
-                    feed_insertion,
-                    fold,
-                    armed,
-                    gain,
                 ))?;
             }
             Op::UpsertTrackConfig { id, key, value } => {
@@ -2242,9 +2190,6 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 // schema's cascade. The recorded files do not: nothing deletes
                 // audio as a side effect of a row going.
                 w.delete_track.execute((id,))?;
-            }
-            Op::SetTrackOrder(id, ord) => {
-                w.update_track_order.execute((ord, id))?;
             }
             Op::UpsertSnippet {
                 id,
@@ -2388,19 +2333,43 @@ fn dca_ops(d: &crate::shared::Dca, ops: &mut Vec<Op>) {
     }
 }
 
-/// The row for a recording track, as both the event path and the bulk re-sync
-/// write it.
-fn track_op(t: &crate::shared::Track) -> Op {
-    Op::UpsertTrack {
+/// One value of a lane, as it is stored. See [`port_value`] for why persistence
+/// reads the struct rather than a settable `config()` pair.
+fn track_value(t: &crate::shared::Track, field: ConfigField) -> Option<ConfigValue> {
+    Some(match field {
+        ConfigField::Ord => ConfigValue::Int(i64::from(t.order)),
+        ConfigField::Insertion => ConfigValue::Int(t.insertion.to_stored()),
+        ConfigField::Channels => ConfigValue::Int(i64::from(t.channels.to_bits())),
+        // Nothing is written where there is no feed, which is a lane heard where
+        // it is recorded — the row would be an insertion belonging to nothing.
+        ConfigField::FeedInsertion => ConfigValue::Int(t.feed?.insertion.to_stored()),
+        ConfigField::Fold => ConfigValue::Int(t.fold.to_stored()),
+        ConfigField::Armed => ConfigValue::Int(i64::from(t.state.armed)),
+        ConfigField::Gain => ConfigValue::Float(f64::from(t.state.gain)),
+        // The name, the colours and the height, which the shared model answers
+        // for because a client does set them.
+        field => t.config(field)?,
+    })
+}
+
+/// Everything a recording track is, as the rows that hold it: the `tracks` row —
+/// which is its two targets — and one keyed row per field of
+/// [`ConfigField::TRACK_ROW`].
+fn track_ops(t: &crate::shared::Track, ops: &mut Vec<Op>) {
+    ops.push(Op::UpsertTrack {
         id: t.id,
-        ord: t.order as i64,
         target: t.target,
-        insertion: t.insertion,
-        channels: t.channels,
-        feed: t.feed,
-        fold: t.fold,
-        armed: t.state.armed,
-        gain: t.state.gain as f64,
+        feed: t.feed.map(|f| f.target),
+    });
+
+    for field in ConfigField::TRACK_ROW {
+        if let Some(value) = track_value(t, field) {
+            ops.push(Op::UpsertTrackConfig {
+                id: t.id,
+                key: field.key(),
+                value,
+            });
+        }
     }
 }
 
@@ -2819,23 +2788,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut tracks = BTreeMap::new();
     let mut q = r.select_tracks.query()?;
 
-    while let Some((
-        id,
-        ord,
-        kind,
-        port_id,
-        bus_id,
-        insertion,
-        channels,
-        feed_kind,
-        feed_port_id,
-        feed_bus_id,
-        feed_insertion,
-        fold,
-        armed,
-        gain,
-    )) = q.next()?
-    {
+    while let Some((id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id)) = q.next()? {
         // The same discriminant `dca_targets` carries, read the same way —
         // except that here a row naming nothing is **kept**. A lane with no tap
         // is a real state rather than a broken row: it outlives the strip it was
@@ -2847,29 +2800,30 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
         // And the feed, which has one more way of being absent and is none the
         // worse for it: a lane with no feed is heard where it is recorded, and so
-        // is one whose feed named a strip that has since gone.
+        // is one whose feed named a strip that has since gone. Its insertion is
+        // a keyed row and arrives below, which is why it starts at the sentinel.
         let feed = read_target(feed_kind, feed_port_id, feed_bus_id).map(|target| api::TrackFeed {
             target,
-            insertion: feed_insertion,
+            insertion: Insertion::Unknown,
         });
 
+        // Everything but the two targets starts at its default here and is
+        // filled in from `tracks_config` below; see the `tracks` table.
         tracks.insert(
             id,
             Track {
                 id,
-                // Keyed rather than columned, and filled in below — which is
-                // where the lane's height comes from too.
                 name: String::new(),
                 style: Style::default(),
                 height: 0,
-                order: ord as u32,
+                order: 0,
                 target,
-                insertion,
-                channels,
+                insertion: Insertion::Unknown,
+                channels: ChannelMap::AUTO,
                 feed,
-                fold,
-                armed: armed != 0,
-                gain: gain as f32,
+                fold: api::Fold::Refuse,
+                armed: false,
+                gain: 1.0,
                 snippets: BTreeMap::new(),
             },
         );
@@ -3847,16 +3801,26 @@ mod tests {
             "the base schema declares graph_links.rules"
         );
 
-        // Where a lane plays back and what it does with a take that does not fit
-        // there. Five columns rather than one, and asked for by name: a base
-        // schema missing any of them opens perfectly well and then fails the
-        // first time a lane is written, which is every lane.
+        // A lane's row is its two targets and nothing else, counted whole for the
+        // reason a strip's is above: a column the base schema still declared
+        // would be one nothing reads and every write leaves at its default. Both
+        // triples asked for by name as well, because a base schema missing one
+        // opens perfectly well and then fails the first time a lane is written,
+        // which is every lane.
+        let mut q = c.prepare("SELECT count(*) FROM pragma_table_info('tracks')")?;
+        assert_eq!(
+            q.next::<i64>()?,
+            Some(7),
+            "a lane is its tap and its feed, and no more"
+        );
+
         for column in [
+            "kind",
+            "port_id",
+            "bus_id",
             "feed_kind",
             "feed_port_id",
             "feed_bus_id",
-            "feed_insertion",
-            "fold",
         ] {
             let mut q =
                 c.prepare("SELECT count(*) FROM pragma_table_info('tracks') WHERE name = ?")?;
@@ -3891,7 +3855,10 @@ mod tests {
     /// being closed. See `memory_db`.
     #[tokio::test]
     async fn a_database_that_already_had_columns_is_carried_into_the_keyed_tables() -> Result<()> {
-        const ID: &str = "2026-08-17-01-strips-are-keyed.sql";
+        const IDS: [&str; 2] = [
+            "2026-08-17-01-strips-are-keyed.sql",
+            "2026-08-17-02-lanes-are-keyed.sql",
+        ];
 
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.db");
@@ -3901,11 +3868,13 @@ mod tests {
         {
             let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
 
-            // Forget that the migration ran, which is what makes the reopen
+            // Forget that the migrations ran, which is what makes the reopen
             // below take the route an existing database takes.
-            let mut q = c.prepare("DELETE FROM migrations WHERE id = ?")?;
-            q.bind(ID)?;
-            q.next::<()>()?;
+            for id in IDS {
+                let mut q = c.prepare("DELETE FROM migrations WHERE id = ?")?;
+                q.bind(id)?;
+                q.next::<()>()?;
+            }
 
             // The columns as they stood before this migration, and a port whose
             // every one of them is away from its default — a column copied from
@@ -3938,6 +3907,13 @@ mod tests {
                 ("dcas", "mute", "INTEGER NOT NULL DEFAULT 0"),
                 ("dcas", "solo", "INTEGER NOT NULL DEFAULT 0"),
                 ("dcas", "solo_safe", "INTEGER NOT NULL DEFAULT 0"),
+                ("tracks", "ord", "INTEGER NOT NULL DEFAULT 0"),
+                ("tracks", "insertion", "INTEGER NOT NULL DEFAULT 0"),
+                ("tracks", "channels", "INTEGER NOT NULL DEFAULT 0"),
+                ("tracks", "feed_insertion", "INTEGER NOT NULL DEFAULT 0"),
+                ("tracks", "fold", "INTEGER NOT NULL DEFAULT 0"),
+                ("tracks", "armed", "INTEGER NOT NULL DEFAULT 0"),
+                ("tracks", "gain", "REAL NOT NULL DEFAULT 1.0"),
             ] {
                 c.execute(format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))
                     .with_context(|| format!("Restoring {table}.{column}"))?;
@@ -3957,6 +3933,15 @@ mod tests {
                 "INSERT INTO dcas (id, ord, gain, mute, solo, solo_safe) VALUES (11, 5, 0.75, 1, 1, 1)",
             )
             .context("Seeding the DCA")?;
+
+            // A lane tapping the port and feeding the bus, so both halves of a
+            // target survive the carry along with everything keyed off it.
+            c.execute(
+                "INSERT INTO tracks (id, ord, kind, port_id, insertion, channels,
+                     feed_kind, feed_bus_id, feed_insertion, fold, armed, gain)
+                 VALUES (13, 6, 0, 7, 1, 3, 2, 9, 3, 1, 1, 0.5)",
+            )
+            .context("Seeding the lane")?;
         }
 
         // The ordinary route: a database that already holds a schema runs every
@@ -3994,6 +3979,20 @@ mod tests {
         assert_eq!(d.order, 5);
         assert!((d.gain - 0.75).abs() < f32::EPSILON);
         assert!(d.mute && d.solo && d.solo_safe);
+
+        let t = &config.tracks[&TrackId::new(13)];
+        assert_eq!(t.order, 6);
+        assert_eq!(t.target, Some(TrackTarget::Port { id: PortId::new(7) }));
+        assert_eq!(t.insertion, Insertion::PreFader);
+        assert_eq!(t.channels, ChannelMap::from_bits(3));
+        assert_eq!(t.fold, api::Fold::Natural);
+        assert!(t.armed);
+        assert!((t.gain - 0.5).abs() < f32::EPSILON);
+        // The feed's target came off a column and its insertion off a keyed row,
+        // which is the one place this migration takes one value apart.
+        let feed = t.feed.expect("the feed survived");
+        assert_eq!(feed.target, TrackTarget::Bus { id: BusId::new(9) });
+        assert_eq!(feed.insertion, Insertion::PostFader);
 
         Ok(())
     }
