@@ -26,6 +26,8 @@ macro_rules! properties {
 properties! {
     APPLICATION_NAME = "application.name";
     AUDIO_CHANNEL = "audio.channel";
+    AUDIO_CHANNELS = "audio.channels";
+    AUDIO_POSITION = "audio.position";
     FORMAT_DSP = "format.dsp";
     MEDIA_CATEGORY = "media.category";
     MEDIA_CLASS = "media.class";
@@ -40,6 +42,7 @@ properties! {
     NODE_DESCRIPTION = "node.description";
     NODE_ID = "node.id";
     NODE_NAME = "node.name";
+    NODE_VIRTUAL = "node.virtual";
     OBJECT_LINGER = "object.linger";
     OBJECT_PATH = "object.path";
     PORT_ALIAS = "port.alias";

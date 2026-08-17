@@ -17,6 +17,12 @@ impl Token {
     pub const fn new(value: u64) -> Self {
         Self(value)
     }
+
+    /// The value this token was made with, which is what a pool that hands them
+    /// out needs back in order to hand the same one out again.
+    pub const fn get(self) -> u64 {
+        self.0
+    }
 }
 
 /// An update to an interest.

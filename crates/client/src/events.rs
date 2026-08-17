@@ -47,7 +47,7 @@ pub struct RemovePortParamEvent {
 }
 
 /// A kind of object.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ObjectKind {
     Node(ClientNodeId),

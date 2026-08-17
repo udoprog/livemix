@@ -90,14 +90,24 @@ impl Poll {
         }
     }
 
-    /// Delete interest for the given file descriptor.
-    pub fn delete(&mut self, fd: RawFd, token: Token, interest: Interest) -> io::Result<()> {
-        // SAFETY: We're just using c-apis as intended.
+    /// Take a file descriptor back out of the poll set.
+    ///
+    /// **A descriptor has to leave before it is closed.** Closing one that is
+    /// still registered is not an error, but the registration only goes with it
+    /// if this is the last handle on the open file description — and a
+    /// descriptor duplicated anywhere leaves the set holding a stale entry that
+    /// wakes the loop for nothing it can name.
+    ///
+    /// No token and no interest, unlike [`Poll::add`] and [`Poll::modify`]:
+    /// `EPOLL_CTL_DEL` ignores the event, so asking for them would be asking the
+    /// caller to reconstruct something nothing reads. `&self` for the same
+    /// reason those two take it — the set is the kernel's.
+    pub fn remove(&self, fd: RawFd) -> io::Result<()> {
+        // SAFETY: We're just using c-apis as intended. The event is ignored for
+        // a delete, but Linux before 2.6.9 faulted on a null one and the kernel
+        // still documents it as required.
         unsafe {
             let mut ev: epoll_event = mem::zeroed();
-
-            ev.events = interest.as_u32();
-            ev.u64 = token.0;
 
             if epoll_ctl(self.fd.as_raw_fd(), EPOLL_CTL_DEL, fd.as_raw_fd(), &mut ev) == -1 {
                 return Err(io::Error::last_os_error());

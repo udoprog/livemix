@@ -5,7 +5,7 @@ use std::os::fd::AsRawFd;
 use std::ptr;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 // `client::PortId` (a pipewire buffer/port index) and the api port identifier
 // share the bare `Id` name, so the api one is aliased here.
 use api::{
@@ -110,24 +110,397 @@ struct Bridge {
     /// and comparing is the cheaper half of that trade only if it is not
     /// allocating four vectors each time.
     tracks: TrackScratch,
+    /// Every port standing in the graph as a node of its own.
+    ///
+    /// A slab rather than a map: a device's place in it *is* its transport
+    /// index (see [`device_slot`]), so an entry is left standing empty when a
+    /// device goes rather than shuffling every index after it. Bounded by the
+    /// desk like everything else here.
+    devices: Vec<Option<Device>>,
+    /// Which of those a livemix port is, so an event naming a port can find it
+    /// without walking the slab.
+    to_device: HashMap<ApiPortId, usize>,
+    /// Where each side's ports sit in the mixer's own tables.
+    input_slots: Slots,
+    output_slots: Slots,
 }
+
+impl Bridge {
+    /// The transport index of a local port on the livemix node, refusing one
+    /// that has run into the range the devices use.
+    ///
+    /// See [`DEVICE_BASE`]: this is the check that makes that range a fact
+    /// rather than a hope.
+    fn main_slot(local: PortId) -> Result<usize> {
+        let index = local.index();
+
+        ensure!(
+            index < DEVICE_BASE,
+            "The livemix node has run out of port indices at {index}: \
+             everything from {DEVICE_BASE} stands for a port that is its own node"
+        );
+
+        Ok(index)
+    }
+
+    /// A device by its place in the slab.
+    #[inline]
+    fn device(&self, index: usize) -> Option<&Device> {
+        self.devices.get(index)?.as_ref()
+    }
+
+    /// What the mixer knows one of our own PipeWire ports as.
+    ///
+    /// **A local port id only means anything against the node that handed it
+    /// out**, which is why this is asked with both. A format arriving for a
+    /// device's port and resolved as though it were the livemix node's would
+    /// set the format of whichever unrelated channel happened to share the
+    /// number — a strip that stops being processed because another one
+    /// negotiated.
+    /// `None` for a device's port this pass has not finished attaching, which is
+    /// a channel the mixer has never been told about and has nothing to set.
+    fn transport_index(&self, node: ClientNodeId, local: PortId) -> Option<PortIndex> {
+        let index = match self.device_for_node(node) {
+            // Which *channel* it is, rather than its id: `Ports` recycles, so a
+            // port narrowed and widened again gets its ids back in whatever
+            // order they were given up, and the scratch is in channel order.
+            Some(device) => {
+                let channel = self
+                    .device(device)?
+                    .channels
+                    .iter()
+                    .position(|&p| p == local)?;
+
+                device_slot(device, channel)
+            }
+            None => local.index(),
+        };
+
+        Some(PortIndex::new(index as u32))
+    }
+
+    /// The slots for one side of the graph.
+    #[inline]
+    fn slots(&mut self, direction: Direction) -> &mut Slots {
+        match direction {
+            Direction::Input => &mut self.input_slots,
+            Direction::Output => &mut self.output_slots,
+        }
+    }
+
+    /// Which node a port's channels are ports of.
+    ///
+    /// `None` only for a device whose node has gone, which is a mapping about to
+    /// be torn down; every other answer is a node that exists.
+    fn host_node(&self, mapping: &PortMapping, main: ClientNodeId) -> Option<ClientNodeId> {
+        match mapping.device {
+            Some(device) => self.device(device)?.node,
+            None => Some(main),
+        }
+    }
+
+    /// The same, to write into.
+    #[inline]
+    fn device_mut(&mut self, index: usize) -> Option<&mut Device> {
+        self.devices.get_mut(index)?.as_mut()
+    }
+
+    /// The device a client node belongs to, if it is one.
+    ///
+    /// Walked rather than indexed: a process callback arrives a few hundred
+    /// times a second and there are as many devices as the user has asked for,
+    /// which is a handful. A map would be one more thing to keep in step for a
+    /// scan that fits in a cache line.
+    fn device_for_node(&self, node: ClientNodeId) -> Option<usize> {
+        self.devices
+            .iter()
+            .position(|d| d.as_ref().is_some_and(|d| d.node == Some(node)))
+    }
+
+    /// Take a free place in the slab, or make one.
+    fn claim_device(&mut self) -> usize {
+        match self.devices.iter().position(Option::is_none) {
+            Some(index) => index,
+            None => {
+                self.devices.push(None);
+                self.devices.len() - 1
+            }
+        }
+    }
+
+    /// Stand a port in the graph as a node of its own, answering its place in
+    /// the slab.
+    ///
+    /// **What a node carries that a port cannot is a media class**, which is the
+    /// whole reason this exists: a desktop's device list is built from nodes, so
+    /// a channel an application picks by name has to be one. The class follows
+    /// the direction and reads backwards until it is said out loud — a livemix
+    /// *input* is somewhere audio is sent *to*, so it is an `Audio/Sink`, which
+    /// is what the desktop offers as an output device.
+    fn open_device(
+        &mut self,
+        port: ApiPortId,
+        direction: Direction,
+        p: &crate::shared::Port,
+        stream: &mut Stream,
+    ) -> Result<usize> {
+        let index = self.claim_device();
+
+        let name = if p.name.is_empty() {
+            format!("livemix-{port}")
+        } else {
+            p.name.clone()
+        };
+
+        let mut properties = Properties::new();
+
+        properties.insert(prop::NODE_NAME, &name);
+        properties.insert(prop::NODE_DESCRIPTION, &name);
+        properties.insert(
+            prop::MEDIA_CLASS,
+            match direction {
+                Direction::Input => "Audio/Sink",
+                Direction::Output => "Audio/Source",
+            },
+        );
+        properties.insert(prop::MEDIA_TYPE, "Audio");
+        properties.insert(prop::AUDIO_CHANNELS, &p.kind.channels().to_string());
+        properties.insert(
+            prop::AUDIO_POSITION,
+            match p.kind {
+                Kind::Stereo => "FL,FR",
+                _ => "MONO",
+            },
+        );
+        // Nothing here is a sound card, and a session manager that is told so
+        // will not go looking for one to restore a volume from.
+        properties.insert(prop::NODE_VIRTUAL, "true");
+        // What says the node is livemix's, beyond a name a user chose and could
+        // choose again elsewhere. The port identifier rather than a bare flag,
+        // so a node in the graph can be traced back to the strip it stands for.
+        properties.insert(LIVEMIX_PORT, &port.to_string());
+
+        let ObjectKind::Node(node) = stream.create_object("client-node", &properties)? else {
+            bail!("Asked for a client node for {port} and was given something else");
+        };
+
+        stream.client_node_set_active(node, true)?;
+
+        let mut device = Device {
+            port,
+            direction,
+            node: Some(node),
+            channels: Vec::new(),
+            scratch: Vec::new(),
+            frames: 0,
+            peers: false,
+        };
+
+        device.resize(p.kind.channels());
+
+        self.devices[index] = Some(device);
+        self.to_device.insert(port, index);
+        Ok(index)
+    }
+
+    /// Take a device's node back out of the graph.
+    ///
+    /// The scratch goes with it. Anything still holding its transport index is
+    /// stale by construction: the only thing that reads one is the mixer, and
+    /// the caller has already given the slot up.
+    fn drop_device(&mut self, index: usize, stream: &mut Stream) -> Result<()> {
+        let Some(device) = self.devices.get_mut(index).and_then(Option::take) else {
+            return Ok(());
+        };
+
+        self.to_device.remove(&device.port);
+
+        if let Some(node) = device.node {
+            stream.destroy_node(node)?;
+        }
+
+        Ok(())
+    }
+}
+
+/// The property that says a node in the graph is one of livemix's, and which
+/// port it stands for.
+///
+/// Not a `prop::` constant, because it is livemix's own name rather than one
+/// PipeWire defines: everything in `protocol::prop` is a key somebody else also
+/// writes.
+const LIVEMIX_PORT: &str = "livemix.port";
 
 /// The local PipeWire ports backing one livemix port.
 #[derive(Clone)]
 struct PortMapping {
     /// The direction of the livemix port.
     direction: Direction,
-    /// The local port of each channel, in channel order. Never empty; the first
-    /// entry is the slot the port's data model and routing live at.
+    /// The local port of each channel, in channel order.
     channels: Vec<PortId>,
+    /// Which device this port's channels are on, if it stands as a node of its
+    /// own. `None` is the ordinary case — its channels are ports on the one
+    /// livemix node. See [`Device`].
+    device: Option<usize>,
+    /// Where this port's data model and routing live, which is what everything
+    /// downstream of [`ChannelIndex`] is keyed on.
+    ///
+    /// **Allocated here rather than being the first channel's local port id**,
+    /// which is what it used to be. A local id belongs to the node that handed
+    /// it out, so two nodes hand out the same one — and this has to be dense and
+    /// small whatever node a port is on, because `Processor::inputs` is a `Vec`
+    /// indexed by it *and walked every cycle*. The transport index below is what
+    /// carries the disjointness instead; it is only ever looked up.
+    ///
+    /// Its being the port's own also means it survives a port moving between the
+    /// two, so the routes into and out of a channel are still there when it is
+    /// made a device and when it is folded back.
+    slot: usize,
 }
 
 impl PortMapping {
-    /// The slot this port's data model lives at, i.e. the index of its first
-    /// channel's local port.
+    /// The transport index of one of this port's channels: what
+    /// [`Transport`] hands the mixer and what [`ChannelIndex`] resolves.
     #[inline]
-    fn slot(&self) -> Option<usize> {
-        Some(self.channels.first()?.index())
+    fn index(&self, channel: usize) -> Option<PortIndex> {
+        let index = match self.device {
+            Some(device) => device_slot(device, channel),
+            None => self.channels.get(channel)?.index(),
+        };
+
+        Some(PortIndex::new(index as u32))
+    }
+}
+
+/// A dense run of slots, per direction.
+///
+/// Reused as soon as they are given back, so `Processor::inputs` stays as short
+/// as the desk is wide — it is walked once per cycle, and a hole in it is a port
+/// that is looked at and skipped for as long as livemix runs.
+#[derive(Default)]
+struct Slots {
+    next: usize,
+    free: Vec<usize>,
+}
+
+impl Slots {
+    fn alloc(&mut self) -> usize {
+        match self.free.pop() {
+            Some(slot) => slot,
+            None => {
+                let slot = self.next;
+                self.next += 1;
+                slot
+            }
+        }
+    }
+
+    fn release(&mut self, slot: usize) {
+        self.free.push(slot);
+    }
+}
+
+/// The first transport index a port standing as its own node uses.
+///
+/// **A node numbers its own ports from zero, per direction.** So a device's
+/// first channel and the livemix node's first port are both local port `0`, and
+/// a transport index that was simply the local id would have the two at one
+/// slot. They are given a disjoint range above anything the livemix node will
+/// hand out rather than a numbering of their own, so that everything downstream
+/// — [`ChannelIndex`], the routing matrices, `Processor::inputs` — goes on being
+/// keyed by one dense index and needs to know nothing about where a port lives.
+///
+/// The gap costs a [`ChannelIndex`] its length in `Option<(usize, usize)>` and
+/// nothing else — 64 KB of control-plane memory, grown once, against a lookup
+/// that is the same index it always was. It is emphatically **not** what the
+/// mixer's own tables are keyed on: those are indexed by `PortMapping::slot`,
+/// which is dense, because they are walked every cycle.
+///
+/// **It is enforced rather than assumed.** [`Bridge::main_slot`] refuses a local
+/// id that has reached it, so a livemix node that grew past this fails a
+/// reconcile instead of quietly aliasing a device. Reaching it means four
+/// thousand ports on one side of one node, which is two thousand stereo channels.
+const DEVICE_BASE: usize = 4096;
+
+/// How many indices one device reserves.
+///
+/// A stride rather than a dense run, so that a channel's index and the device it
+/// belongs to convert both ways by arithmetic. A port is mono or stereo, so this
+/// is the whole of what one can want.
+const DEVICE_STRIDE: usize = api::MAX_CHANNELS;
+
+/// The transport index of one channel of a device.
+#[inline]
+const fn device_slot(device: usize, channel: usize) -> usize {
+    DEVICE_BASE + device * DEVICE_STRIDE + channel
+}
+
+/// Which device an index belongs to, and which of its channels, or `None` for an
+/// index that names a port on the livemix node.
+#[inline]
+const fn device_of(index: usize) -> Option<(usize, usize)> {
+    if index < DEVICE_BASE {
+        return None;
+    }
+
+    let offset = index - DEVICE_BASE;
+    Some((offset / DEVICE_STRIDE, offset % DEVICE_STRIDE))
+}
+
+/// One livemix port standing in the graph as a node of its own.
+///
+/// **The audio crosses between the two nodes through `scratch`, and that is a
+/// plain buffer on purpose.** Both process callbacks run on livemix's own audio
+/// thread — one poll loop, one token per node — so there is one writer, one
+/// reader and no concurrency to arrange. What is *not* arranged is the order:
+/// two nodes that are not linked to each other have no dependency in the graph,
+/// so a device that happens to run after the mixer in a cycle is read a cycle
+/// late. That is a fixed extra block of latency rather than a race, and it is
+/// the trade this arrangement makes in exchange for the graph hop a link would
+/// have cost.
+struct Device {
+    /// The livemix port this stands for.
+    port: ApiPortId,
+    /// Which side of the graph it is, which is also which media class it
+    /// published: a livemix *input* is something the desktop sends to, so it is
+    /// an `Audio/Sink`, and an output is an `Audio/Source`.
+    direction: Direction,
+    /// The client node, once the server has answered. `None` between asking for
+    /// one and being handed it.
+    node: Option<ClientNodeId>,
+    /// The local ports on that node, in channel order.
+    channels: Vec<PortId>,
+    /// One block per channel, in channel order.
+    scratch: Vec<Vec<f32>>,
+    /// How many frames of `scratch` the last writer filled. Read by the other
+    /// side to know how much of the block is this cycle's.
+    frames: usize,
+    /// Whether anything is linked to this node, left here by its own callback
+    /// because that is the only side that can see. See `Transport::has_peers`,
+    /// which is what it is for.
+    peers: bool,
+}
+
+impl Device {
+    /// Provision `channels` blocks, each able to hold the longest cycle the
+    /// graph can ask for.
+    ///
+    /// On the control plane, like every other buffer the audio thread touches:
+    /// the scratch keeps its capacity so a cycle only ever resizes within it.
+    fn resize(&mut self, channels: usize) {
+        while self.scratch.len() > channels {
+            self.scratch.pop();
+        }
+
+        while self.scratch.len() < channels {
+            self.scratch.push(vec![0.0; crate::MAX_BLOCK_FRAMES]);
+        }
+
+        for block in &mut self.scratch {
+            if block.len() < crate::MAX_BLOCK_FRAMES {
+                block.resize(crate::MAX_BLOCK_FRAMES, 0.0);
+            }
+        }
     }
 }
 
@@ -274,6 +647,10 @@ impl<'a> AudioBackend<'a> {
                 stats: Stats::counters_only(),
                 dcas: Vec::new(),
                 tracks: TrackScratch::default(),
+                devices: Vec::new(),
+                to_device: HashMap::new(),
+                input_slots: Slots::default(),
+                output_slots: Slots::default(),
             },
             inner: Processor::new(),
             shutdown_token,
@@ -304,6 +681,151 @@ impl<'a> AudioBackend<'a> {
                 return Ok(());
             }
         }
+    }
+
+    /// One cycle of a port standing as a node of its own.
+    ///
+    /// **This is the whole of what a device does**: one pass copying a block
+    /// between its own buffers and the scratch the mixer meets it in. No fader,
+    /// no meter, no chain — everything a strip *is* happens on the mixer's own
+    /// cycle, where it always did, against exactly the same slot.
+    ///
+    /// Which way the copy goes is the direction, and it reads backwards until it
+    /// is said out loud: a livemix **input** is an `Audio/Sink`, so its node has
+    /// input ports and this fills the scratch from them; an **output** is an
+    /// `Audio/Source`, and this empties the scratch into its output ports.
+    ///
+    /// A device that has nothing linked to it still runs, and still clears its
+    /// scratch on the input side — a block left standing would be repeated for
+    /// as long as nothing was connected, which is the last thing anybody said
+    /// looping quietly under the mix.
+    fn process_device(&mut self, node_id: ClientNodeId) -> Result<()> {
+        let Some(index) = self.bridge.device_for_node(node_id) else {
+            // A node whose device has gone. Its own removal is on the way.
+            return Ok(());
+        };
+
+        let node = self.stream.node(node_id)?;
+
+        if !node.start_process(&mut self.bridge.stats)? {
+            return Ok(());
+        }
+
+        let cycle = node.clock().map_or(0, |clock| clock.cycle);
+        let duration = node.clock().map_or(0, |clock| clock.duration as usize);
+
+        let Some(device) = self.bridge.devices[index].as_mut() else {
+            return Ok(());
+        };
+
+        match device.direction {
+            Direction::Input => {
+                let mut peers = false;
+
+                for (channel, &local) in device.channels.iter().enumerate() {
+                    let Some(block) = device.scratch.get_mut(channel) else {
+                        continue;
+                    };
+
+                    let frames = duration.min(block.len());
+                    block[..frames].fill(0.0);
+
+                    let Ok(port) = node.ports.get(Direction::Input, local) else {
+                        continue;
+                    };
+
+                    // Summed rather than taken, for the reason the mixer sums an
+                    // input port: a sink is something several applications may
+                    // be playing to at once, and each is a mix of its own.
+                    for mix in port.mixes() {
+                        peers = true;
+
+                        if !mix.have_data(cycle) {
+                            continue;
+                        }
+
+                        let Ok(ib) = mix.next_input(cycle) else {
+                            continue;
+                        };
+
+                        if let Some(data) = ib.buffer().datas.first()
+                            // SAFETY: An input buffer the producer has handed
+                            // over, so its region is initialized.
+                            && let Some(region) = (unsafe { data.valid_region() })
+                            && let Ok(region) = region.cast_array::<f32>()
+                        {
+                            let samples = region.as_slice();
+                            let len = frames.min(samples.len());
+
+                            for (out, &s) in block[..len].iter_mut().zip(&samples[..len]) {
+                                *out += s;
+                            }
+                        }
+
+                        // SAFETY: The block above has been summed and nothing
+                        // holds a borrow of it any more.
+                        unsafe {
+                            ib.need_data();
+                        }
+                    }
+
+                    device.frames = frames;
+                }
+
+                device.peers = peers;
+            }
+            Direction::Output => {
+                let mut peers = false;
+
+                for (channel, &local) in device.channels.iter().enumerate() {
+                    let Ok(port) = node.ports.get(Direction::Output, local) else {
+                        continue;
+                    };
+
+                    peers |= port.mixes().next().is_some();
+
+                    let Ok(ob) = port.next_output(cycle) else {
+                        continue;
+                    };
+
+                    let Some(data) = ob.buffer().datas.first() else {
+                        continue;
+                    };
+
+                    let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<f32>>() else {
+                        continue;
+                    };
+
+                    let block = device.scratch.get(channel).map_or(&[][..], Vec::as_slice);
+                    let len = region.len().min(device.frames).min(block.len());
+
+                    // SAFETY: The region is at least `len` samples long, and the
+                    // scratch it is copied out of is distinct memory.
+                    unsafe {
+                        ptr::copy_nonoverlapping(
+                            block.as_ptr(),
+                            region.as_mut_ptr().cast::<f32>(),
+                            len,
+                        );
+                    }
+
+                    data.write_chunk(ffi::Chunk {
+                        size: u32::try_from(len.saturating_mul(mem::size_of::<f32>()))
+                            .unwrap_or(u32::MAX),
+                        offset: 0,
+                        stride: mem::size_of::<f32>() as i32,
+                        flags: ChunkFlags::NONE,
+                    });
+
+                    ob.have_data();
+                }
+
+                device.peers = peers;
+            }
+        }
+
+        node.end_process(&mut self.bridge.stats)?;
+        Ok(())
     }
 
     fn run_stream(&mut self, alloc: &mut bumpalo::Bump) -> Result<()> {
@@ -346,11 +868,23 @@ impl<'a> AudioBackend<'a> {
                         bail!("Unsupported object kind {kind:?}");
                     }
                 },
+                // **A device's node has a cycle of its own**, and it is not the
+                // mixer's: all it does is move a block between its own buffers
+                // and the scratch. Answered first, so the mixer's own arm below
+                // stays the one thing it always was.
+                StreamEvent::Process(node) if Some(node) != self.current_node => {
+                    self.process_device(node)?;
+                }
                 StreamEvent::Process(node) => {
                     let node = self.stream.node(node)?;
                     alloc.reset();
 
-                    let mut transport = PipeWire::new(node, &mut self.bridge.stats, alloc);
+                    let mut transport = PipeWire::new(
+                        node,
+                        &mut self.bridge.stats,
+                        &mut self.bridge.devices,
+                        alloc,
+                    );
 
                     self.inner
                         .process(alloc, &mut transport)
@@ -426,11 +960,15 @@ impl<'a> AudioBackend<'a> {
                                     .shared()
                                     .update_graph_clock(|clock| clock.format = name);
 
-                                self.inner.set_format(
-                                    client_direction(direction),
-                                    PortIndex::new(port_id.index() as u32),
-                                    audio_format(&negotiated),
-                                );
+                                if let Some(index) =
+                                    self.bridge.transport_index(node_id, port_id)
+                                {
+                                    self.inner.set_format(
+                                        client_direction(direction),
+                                        index,
+                                        audio_format(&negotiated),
+                                    );
+                                }
                             }
                             other => {
                                 tracing::error!(?other, "Unsupported media type on port");
@@ -439,17 +977,18 @@ impl<'a> AudioBackend<'a> {
                     }
                 }
                 StreamEvent::RemovePortParam(RemovePortParamEvent {
+                    node_id,
                     direction,
                     port_id,
                     param: id::Param::FORMAT,
                     ..
                 }) => {
                     tracing::trace!("Removed format parameter from port {direction}/{port_id}");
-                    self.inner.set_format(
-                        client_direction(direction),
-                        PortIndex::new(port_id.index() as u32),
-                        None,
-                    );
+
+                    if let Some(index) = self.bridge.transport_index(node_id, port_id) {
+                        self.inner
+                            .set_format(client_direction(direction), index, None);
+                    }
                 }
                 StreamEvent::GraphNodeAdded(_)
                 | StreamEvent::GraphNodeRemoved(_)
@@ -628,9 +1167,7 @@ impl Bridge {
                     return;
                 };
 
-                let Some(slot) = mapping.slot() else {
-                    return;
-                };
+                let slot = mapping.slot;
 
                 let inserts = match mapping.direction {
                     Direction::Input => mixer.inputs.get_mut(slot).map(|d| &mut d.inserts),
@@ -865,9 +1402,7 @@ impl Bridge {
                     return;
                 };
 
-                let Some(slot) = mapping.slot() else {
-                    return;
-                };
+                let slot = mapping.slot;
 
                 let inserts = match mapping.direction {
                     Direction::Input => mixer.inputs.get_mut(slot).map(|data| &mut data.inserts),
@@ -959,8 +1494,6 @@ impl Bridge {
                         WANTED_DEFAULT_RATE
                     };
 
-                    let node = stream.node_mut(node_id)?;
-
                     // A freshly seen port should adopt its gain immediately; an
                     // update to an existing port should ramp to it.
                     let is_new = !self.to_port.contains_key(&id);
@@ -968,41 +1501,117 @@ impl Bridge {
                     let direction = api_direction(p.direction);
                     let wanted = p.kind.channels();
 
-                    let mut mapping = self.to_port.remove(&id).unwrap_or(PortMapping {
-                        direction,
-                        channels: Vec::new(),
-                    });
-
-                    let channels = match direction {
-                        Direction::Input => &mut mixer.input_channels,
-                        Direction::Output => &mut mixer.output_channels,
+                    let mut mapping = match self.to_port.remove(&id) {
+                        Some(mapping) => mapping,
+                        None => PortMapping {
+                            direction,
+                            channels: Vec::new(),
+                            device: None,
+                            slot: self.slots(direction).alloc(),
+                        },
                     };
+
+                    // **A port that has changed how it stands in the graph is
+                    // built again from nothing.** A local port id belongs to the
+                    // node that handed it out and the transport index the whole
+                    // mixer is keyed on follows from it, so there is no moving a
+                    // channel between the two: the old slot is given up, the old
+                    // ports come down, and what is left is a port this pass has
+                    // never seen. It is the one edit here that is not
+                    // incremental, and it is rare — a hand pressing a switch.
+                    if mapping.device.is_some() != p.device {
+                        for channel in 0..mapping.channels.len() {
+                            let Some(index) = mapping.index(channel) else {
+                                continue;
+                            };
+
+                            match direction {
+                                Direction::Input => mixer.input_channels.remove(index),
+                                Direction::Output => mixer.output_channels.remove(index),
+                            }
+                        }
+
+                        if let Some(host) = self.host_node(&mapping, node_id) {
+                            let node = stream.node_mut(host)?;
+
+                            for &local in &mapping.channels {
+                                if node.ports.remove(direction, local) {
+                                    node_changed |= host == node_id;
+                                }
+                            }
+
+                            if host != node_id {
+                                stream.node_updated(host);
+                            }
+                        }
+
+                        mapping.channels.clear();
+
+                        if let Some(device) = mapping.device.take() {
+                            self.drop_device(device, stream)?;
+                        }
+
+                        if p.device {
+                            mapping.device = Some(self.open_device(id, direction, p, stream)?);
+                        }
+                    }
+
+                    // Everything below is the same walk whichever node the port
+                    // is on, which is the point of resolving the host once.
+                    let Some(host) = self.host_node(&mapping, node_id) else {
+                        self.to_port.insert(id, mapping);
+                        continue;
+                    };
+
+                    let mut host_changed = false;
+                    let node = stream.node_mut(host)?;
 
                     // Narrowing (stereo -> mono) drops trailing channels. The
                     // first channel is never removed, so the slot the routing
                     // matrices are keyed on survives a layout change.
                     while mapping.channels.len() > wanted {
+                        let channel = mapping.channels.len() - 1;
+
+                        let index = mapping.index(channel);
+
                         let Some(local) = mapping.channels.pop() else {
                             break;
                         };
 
                         if node.ports.remove(direction, local) {
-                            node_changed = true;
+                            host_changed = true;
                         }
 
-                        channels.remove(PortIndex::new(local.index() as u32));
+                        if let Some(index) = index {
+                            match direction {
+                                Direction::Input => mixer.input_channels.remove(index),
+                                Direction::Output => mixer.output_channels.remove(index),
+                            }
+                        }
                     }
 
                     // Widening (mono -> stereo), or a brand new port, adds the
                     // PipeWire ports the layout is missing.
                     while mapping.channels.len() < wanted {
-                        node_changed = true;
+                        host_changed = true;
 
                         let port = node.ports.insert(direction)?;
                         port.props
                             .insert(prop::FORMAT_DSP, "32 bit float mono audio");
                         add_port_params(port, rate)?;
-                        mapping.channels.push(port.id);
+
+                        let local = port.id;
+
+                        // Checked where it is handed out rather than where it is
+                        // read, so the range the devices live in is a fact about
+                        // this node rather than a hope; see `DEVICE_BASE`. Only
+                        // the livemix node can run into it — a device's own
+                        // ports are addressed by its place in the slab.
+                        if mapping.device.is_none() {
+                            Bridge::main_slot(local)?;
+                        }
+
+                        mapping.channels.push(local);
                     }
 
                     // Name and channel-map every backing port. A stereo port
@@ -1014,28 +1623,36 @@ impl Bridge {
                         let port = node.ports.get_mut(direction, local)?;
 
                         if port.props.insert(prop::PORT_NAME, &name) {
-                            node_changed = true;
+                            host_changed = true;
                         }
 
                         if port.props.insert(prop::PORT_ALIAS, &name) {
-                            node_changed = true;
+                            host_changed = true;
                         }
 
                         if port.props.insert(prop::AUDIO_CHANNEL, audio_channel) {
-                            node_changed = true;
+                            host_changed = true;
                         }
                     }
 
-                    let slot = match mapping.slot() {
-                        Some(slot) => slot,
-                        // A layout always has at least one channel, so this
-                        // cannot happen; put the mapping back rather than
-                        // losing track of the ports it owns.
-                        None => {
-                            self.to_port.insert(id, mapping);
-                            continue;
-                        }
-                    };
+                    // A device's node is stated as it changes; the livemix node
+                    // is stated once at the end of the pass, since every event
+                    // in this loop can touch it.
+                    if host == node_id {
+                        node_changed |= host_changed;
+                    } else if host_changed {
+                        stream.node_updated(host);
+                    }
+
+                    // The scratch the two process callbacks meet in is sized on
+                    // the control plane, here, so a cycle only ever writes into
+                    // capacity it already has.
+                    if let Some(device) = mapping.device.and_then(|d| self.device_mut(d)) {
+                        device.channels.clone_from(&mapping.channels);
+                        device.resize(wanted);
+                    }
+
+                    let slot = mapping.slot;
 
                     // Attach the lock-free control handle; gain/mute/solo are
                     // then polled from it each process cycle rather than
@@ -1102,8 +1719,15 @@ impl Bridge {
                     // index the process path resolves ports through.
                     data_channels.resize_with(wanted, PortChannel::default);
 
-                    for (channel, &local) in mapping.channels.iter().enumerate() {
-                        channels.insert(PortIndex::new(local.index() as u32), slot, channel);
+                    for channel in 0..mapping.channels.len() {
+                        let Some(index) = mapping.index(channel) else {
+                            continue;
+                        };
+
+                        match direction {
+                            Direction::Input => mixer.input_channels.insert(index, slot, channel),
+                            Direction::Output => mixer.output_channels.insert(index, slot, channel),
+                        }
                     }
 
                     self.to_port.insert(id, mapping);
@@ -1139,24 +1763,38 @@ impl Bridge {
                     };
 
                     let direction = mapping.direction;
-                    let node = stream.node_mut(node_id)?;
 
-                    let channels = match direction {
-                        Direction::Input => &mut mixer.input_channels,
-                        Direction::Output => &mut mixer.output_channels,
-                    };
+                    for channel in 0..mapping.channels.len() {
+                        let Some(index) = mapping.index(channel) else {
+                            continue;
+                        };
 
-                    for &local in &mapping.channels {
-                        if node.ports.remove(direction, local) {
-                            node_changed = true;
+                        match direction {
+                            Direction::Input => mixer.input_channels.remove(index),
+                            Direction::Output => mixer.output_channels.remove(index),
                         }
-
-                        channels.remove(PortIndex::new(local.index() as u32));
                     }
 
-                    let Some(slot) = mapping.slot() else {
-                        continue;
-                    };
+                    // A device's ports go with the node it stands as, so they
+                    // are only taken down one at a time on the livemix node.
+                    if let Some(host) = self.host_node(&mapping, node_id)
+                        && host == node_id
+                    {
+                        let node = stream.node_mut(host)?;
+
+                        for &local in &mapping.channels {
+                            if node.ports.remove(direction, local) {
+                                node_changed = true;
+                            }
+                        }
+                    }
+
+                    if let Some(device) = mapping.device {
+                        self.drop_device(device, stream)?;
+                    }
+
+                    let slot = mapping.slot;
+                    self.slots(direction).release(slot);
 
                     match direction {
                         Direction::Input => {
@@ -1293,7 +1931,7 @@ impl Bridge {
                         .to_port
                         .get(&port)
                         .filter(|m| m.direction == Direction::Input)
-                        .and_then(PortMapping::slot)
+                        .map(|m| m.slot)
                     else {
                         continue;
                     };
@@ -1346,7 +1984,7 @@ impl Bridge {
                         .to_port
                         .get(&port)
                         .filter(|m| m.direction == Direction::Output)
-                        .and_then(PortMapping::slot)
+                        .map(|m| m.slot)
                     else {
                         continue;
                     };
@@ -1385,7 +2023,7 @@ impl Bridge {
                         .to_port
                         .get(&from_port)
                         .filter(|m| m.direction == Direction::Input)
-                        .and_then(PortMapping::slot)
+                        .map(|m| m.slot)
                     else {
                         continue;
                     };
@@ -1394,7 +2032,7 @@ impl Bridge {
                         .to_port
                         .get(&to_port)
                         .filter(|m| m.direction == Direction::Output)
-                        .and_then(PortMapping::slot)
+                        .map(|m| m.slot)
                     else {
                         continue;
                     };
@@ -1574,9 +2212,7 @@ impl Bridge {
             // left where it is: putting a strip under a DCA that is pulled down,
             // or taking one back out, is a fader move and ramps like one.
             for (&id, mapping) in self.to_port.iter() {
-                let Some(slot) = mapping.slot() else {
-                    continue;
-                };
+                let slot = mapping.slot;
 
                 let dynamics = match mapping.direction {
                     Direction::Input => mixer.inputs.get_mut(slot).map(|d| &mut d.dynamics),
@@ -1726,7 +2362,7 @@ impl Bridge {
         // matched against: a rule is answered with exactly the ports the
         // browser was told about.
         self.publish_graph(client, our_node_global, stream);
-        self.reconcile_graph_links(node_id, our_node_global, stream)?;
+        self.reconcile_graph_links(node_id, stream)?;
         self.publish_runtime_links(client, stream);
         Ok(())
     }
@@ -1816,12 +2452,7 @@ impl Bridge {
     /// against the live graph, which is what makes the ports this connects
     /// exactly the ports the browser listed as matching: one filter, one
     /// conversion, one answer.
-    fn reconcile_graph_links(
-        &mut self,
-        node_id: ClientNodeId,
-        our_node_global: GlobalId,
-        stream: &mut Stream,
-    ) -> Result<()> {
+    fn reconcile_graph_links(&mut self, node_id: ClientNodeId, stream: &mut Stream) -> Result<()> {
         // Snapshot desired links so `created`/`by_object` can be mutated
         // freely.
         let wants = self
@@ -1832,16 +2463,30 @@ impl Bridge {
             .collect::<Vec<_>>();
 
         for (glid, want) in wants {
-            // Our own port's global id, if the link is enabled and the channel
-            // it attaches to has been echoed by the registry yet.
-            let own_port_global = want
+            // Our own end of the link, if it is enabled and the channel it
+            // attaches to has been echoed by the registry yet.
+            //
+            // **The node is resolved with the port rather than taken from the
+            // outside**, because a port standing as a node of its own is on
+            // that node: a link naming the livemix node beside a device's port
+            // joins two things that are not on the same object, and PipeWire
+            // refuses it. `our_node_global` is still the right answer for every
+            // port on the livemix node, which is most of them.
+            let own = want
                 .enabled
                 .then(|| self.to_port.get(&want.port))
                 .flatten()
                 .and_then(|m| {
                     let local = *m.channels.get(want.channel as usize)?;
-                    stream.own_port_global(node_id, m.direction, local)
+                    let host = self.host_node(m, node_id)?;
+
+                    Some((
+                        stream.node_global(host)?,
+                        stream.own_port_global(host, m.direction, local)?,
+                    ))
                 });
+
+            let own_port_global = own.map(|(_, port)| port);
 
             // Every external port this link should currently connect to. Empty
             // when disabled or our own port isn't ready.
@@ -1873,7 +2518,7 @@ impl Bridge {
             }
 
             // Create a link for each newly matching external port.
-            if let Some(own_port_global) = own_port_global {
+            if let Some((our_node_global, own_port_global)) = own {
                 for (ext_node_global, ext_port_global) in matches {
                     let already = self
                         .graph
@@ -1944,8 +2589,21 @@ impl Bridge {
         let mut nodes: BTreeMap<api::GlobalId, api::GraphNode> = BTreeMap::new();
         let mut ports: BTreeMap<api::GlobalId, api::GraphPort> = BTreeMap::new();
 
+        // Every node of livemix's own, so the patchbay lists what is *out there*
+        // rather than offering to wire livemix to itself. A port standing as a
+        // node of its own is still livemix's, however much the graph now agrees
+        // that it is a device — and the surface that already draws it as a strip
+        // would be drawing it a second time, as somewhere to patch it to.
+        let ours = self
+            .devices
+            .iter()
+            .flatten()
+            .filter_map(|d| stream.node_global(d.node?))
+            .chain([our_node_global])
+            .collect::<HashSet<_>>();
+
         for port in stream.graph_ports() {
-            if port.node == our_node_global || !port.is_audio() {
+            if ours.contains(&port.node) || !port.is_audio() {
                 continue;
             }
 
@@ -2033,6 +2691,9 @@ fn client_direction(direction: Direction) -> api::Direction {
 struct PipeWire<'a, 'arena> {
     node: &'a ClientNode,
     stats: &'a mut Stats,
+    /// The ports standing as nodes of their own, whose audio the mixer reaches
+    /// through the scratch rather than through `node`. See [`Device`].
+    devices: &'a mut [Option<Device>],
     /// Buffers taken this cycle, indexed by [`Acquired`].
     ///
     /// Held here rather than by the mixer so `PortOutputBuffer`'s own recycling
@@ -2040,16 +2701,54 @@ struct PipeWire<'a, 'arena> {
     /// destructors, so one that is never published still returns its
     /// reservation through `Drop` exactly as before. (`Bump::alloc` would
     /// *not*, that distinction is load-bearing here.)
-    acquired: bumpalo::collections::Vec<'arena, Option<PortOutputBuffer<'a>>>,
+    acquired: bumpalo::collections::Vec<'arena, Option<Taken<'a>>>,
+}
+
+/// Somewhere one finished output channel is going.
+enum Taken<'a> {
+    /// A buffer on the livemix node, still owned by the transport.
+    Node(PortOutputBuffer<'a>),
+    /// A channel of a device's scratch, which its own node will hand on. Named
+    /// rather than borrowed, because the borrow would be of the very slice
+    /// `publish` writes into.
+    Device { device: usize, channel: usize },
 }
 
 impl<'a, 'arena> PipeWire<'a, 'arena> {
-    fn new(node: &'a ClientNode, stats: &'a mut Stats, alloc: &'arena bumpalo::Bump) -> Self {
+    fn new(
+        node: &'a ClientNode,
+        stats: &'a mut Stats,
+        devices: &'a mut [Option<Device>],
+        alloc: &'arena bumpalo::Bump,
+    ) -> Self {
         Self {
             node,
             stats,
+            devices,
             acquired: bumpalo::collections::Vec::new_in(alloc),
         }
+    }
+
+    /// The device an index names, if it names one and that device is still here.
+    fn device(&self, index: PortIndex) -> Option<(usize, usize)> {
+        let (device, channel) = device_of(index.index())?;
+        let d = self.devices.get(device)?.as_ref()?;
+        (channel < d.scratch.len()).then_some((device, channel))
+    }
+}
+
+/// One block of scratch offered to the mixer as an input port's whole delivery.
+///
+/// A device has exactly one source — its own node — so this yields once and is
+/// then done, where a port on the livemix node walks however many peers are
+/// linked to it.
+struct ScratchDeliveries<'a> {
+    block: Option<&'a [f32]>,
+}
+
+impl Deliveries for ScratchDeliveries<'_> {
+    fn next(&mut self) -> Option<Delivery<'_>> {
+        Some(Delivery::Block(self.block.take()?))
     }
 }
 
@@ -2111,6 +2810,34 @@ impl Transport for PipeWire<'_, '_> {
             }
         }
 
+        // And the ports standing as nodes of their own, whose block is already
+        // in the scratch their own callback filled. Whether that happened this
+        // cycle or the one before is not knowable from here and does not need to
+        // be: two nodes that are not linked have no order, so what is read is
+        // the most recent block either way. See [`Device`].
+        for index in 0..self.devices.len() {
+            let Some(device) = self.devices[index].as_ref() else {
+                continue;
+            };
+
+            if device.direction != Direction::Input {
+                continue;
+            }
+
+            for (channel, block) in device.scratch.iter().enumerate() {
+                let frames = device.frames.min(block.len());
+
+                let mut deliveries = ScratchDeliveries {
+                    block: Some(&block[..frames]),
+                };
+
+                visit(
+                    PortIndex::new(device_slot(index, channel) as u32),
+                    &mut deliveries,
+                );
+            }
+        }
+
         Ok(())
     }
 
@@ -2118,9 +2845,31 @@ impl Transport for PipeWire<'_, '_> {
         for port in self.node.ports.output_ports() {
             visit(PortIndex::new(port.id.index() as u32));
         }
+
+        for (index, device) in self.devices.iter().enumerate() {
+            let Some(device) = device.as_ref() else {
+                continue;
+            };
+
+            if device.direction != Direction::Output {
+                continue;
+            }
+
+            for channel in 0..device.scratch.len() {
+                visit(PortIndex::new(device_slot(index, channel) as u32));
+            }
+        }
     }
 
     fn has_peers(&self, port: PortIndex) -> bool {
+        // A device's peers are its *own* node's, which this side of the cycle
+        // cannot see — so its callback leaves the answer behind. Without it a
+        // device nothing is listening to would count an xrun per cycle, which is
+        // exactly the noise this question exists to keep out.
+        if let Some((device, _)) = self.device(port) {
+            return self.devices[device].as_ref().is_some_and(|d| d.peers);
+        }
+
         let Ok(port) = self
             .node
             .ports
@@ -2133,6 +2882,20 @@ impl Transport for PipeWire<'_, '_> {
     }
 
     fn acquire(&mut self, port: PortIndex, cycle: u32) -> Result<(Acquired, usize), Acquire> {
+        // A device is always ready to be written to: the scratch is provisioned
+        // on the control plane, so there is no buffer to be short of and nothing
+        // to negotiate. Whether anything reads it is its node's business.
+        if let Some((device, channel)) = self.device(port) {
+            let capacity = self.devices[device]
+                .as_ref()
+                .and_then(|d| d.scratch.get(channel))
+                .map_or(0, |block| block.len());
+
+            let handle = Acquired::new(self.acquired.len() as u32);
+            self.acquired.push(Some(Taken::Device { device, channel }));
+            return Ok((handle, capacity));
+        }
+
         let local = PortId::new(port.index() as u32);
 
         let Ok(port) = self.node.ports.get(Direction::Output, local) else {
@@ -2164,7 +2927,7 @@ impl Transport for PipeWire<'_, '_> {
 
         let capacity = region.len();
         let handle = Acquired::new(self.acquired.len() as u32);
-        self.acquired.push(Some(ob));
+        self.acquired.push(Some(Taken::Node(ob)));
         Ok((handle, capacity))
     }
 
@@ -2173,8 +2936,26 @@ impl Transport for PipeWire<'_, '_> {
             return 0;
         };
 
-        let Some(ob) = slot.take() else {
-            return 0;
+        let ob = match slot.take() {
+            Some(Taken::Node(ob)) => ob,
+            // Into the scratch, and how much of it this cycle filled. Nobody is
+            // held up by it, so nothing is stalled and the answer is zero — the
+            // device's own node reports what its peers are doing.
+            Some(Taken::Device { device, channel }) => {
+                let Some(device) = self.devices[device].as_mut() else {
+                    return 0;
+                };
+
+                let Some(block) = device.scratch.get_mut(channel) else {
+                    return 0;
+                };
+
+                let len = block.len().min(samples.len());
+                block[..len].copy_from_slice(&samples[..len]);
+                device.frames = len;
+                return 0;
+            }
+            None => return 0,
         };
 
         // Asked for rather than indexed; see `acquire`. Nothing written is
@@ -2453,7 +3234,7 @@ fn track_width(
     let count = match target {
         TrackTarget::Port { id } => {
             let mapping = to_port.get(&id)?;
-            let slot = mapping.slot()?;
+            let slot = mapping.slot;
 
             match mapping.direction {
                 Direction::Input => mixer.inputs.get(slot)?.channels.len(),

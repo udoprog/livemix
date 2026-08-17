@@ -127,6 +127,12 @@ pub struct Stream {
     memory: Memory,
     add_interest: VecDeque<(RawFd, Token, Interest)>,
     modify_interest: VecDeque<(RawFd, Token, Interest)>,
+    /// Registrations to take back out of the poll set.
+    ///
+    /// The counterpart of `add_interest`, and drained in the same place: a
+    /// descriptor has to leave the poll set *before* it is closed, and the node
+    /// that owns it is what closes it. See [`Stream::destroy_node`].
+    remove_interest: VecDeque<RawFd>,
 }
 
 // SAFETY: Sending the stream across threads is not an issue.
@@ -182,6 +188,7 @@ impl Stream {
             ops: VecDeque::from([Op::CoreHello]),
             memory: Memory::new(),
             add_interest: VecDeque::new(),
+            remove_interest: VecDeque::new(),
             modify_interest: VecDeque::new(),
         })
     }
@@ -526,6 +533,14 @@ impl Stream {
             return Ok(Some(StreamEvent::Process(ClientNodeId::new(raw_id))));
         }
 
+        // Before the additions, so a token freed by a destroyed node and handed
+        // straight back out cannot be registered and then unregistered in one
+        // pass.
+        while let Some(fd) = self.remove_interest.pop_front() {
+            tracing::trace!(?fd, "Removing interest");
+            poll.remove(fd)?;
+        }
+
         while let Some((fd, token, interest)) = self.add_interest() {
             /// Test with fcntl that the file descriptor *is* non-blocking when
             /// building with debug assertions.
@@ -650,8 +665,16 @@ impl Stream {
         Ok(())
     }
 
+    /// Ask the server for an object, answering what it is.
+    ///
+    /// **The identifier is this side's and is known at once**, which is why this
+    /// answers one rather than leaving the caller to recognise its object in the
+    /// [`StreamEvent::ObjectCreated`] that follows. Only the server's *binding*
+    /// of it is asynchronous (see [`Stream::node_global`]); a caller making more
+    /// than one object would otherwise have to match them up by the order they
+    /// were asked for, which is a rule nothing enforces.
     #[tracing::instrument(skip_all, ret(level = Level::TRACE))]
-    pub fn create_object(&mut self, kind: &str, props: &Properties) -> Result<()> {
+    pub fn create_object(&mut self, kind: &str, props: &Properties) -> Result<ObjectKind> {
         let Some(entry) = self
             .factories
             .get(kind)
@@ -702,7 +725,7 @@ impl Stream {
         };
 
         self.ops.push_back(Op::ObjectCreated { kind });
-        Ok(())
+        Ok(kind)
     }
 
     /// Iterate over external nodes observed in the graph.
@@ -898,6 +921,49 @@ impl Stream {
             "Creating graph link"
         );
         Ok(object)
+    }
+
+    /// Take a client node previously made with [`Stream::create_object`] back
+    /// out of the graph.
+    ///
+    /// **Everything this side holds is given up here, eagerly**, rather than
+    /// waiting for the registry global to go and letting `remove_registry` do
+    /// it. Both would work for the bookkeeping, but not for the descriptors: the
+    /// node owns the two eventfds the poll set is watching, and it is dropped
+    /// here — so the registrations have to be queued for removal in the same
+    /// breath, before anything can close underneath the loop.
+    ///
+    /// The tokens go back to the pool. They are what a wakeup is *named* by, so
+    /// the two maps are cleared first: a token handed straight back out to the
+    /// next node with a stale entry still standing would deliver that node's
+    /// wakeups to this one.
+    pub fn destroy_node(&mut self, node_id: ClientNodeId) -> Result<()> {
+        let Some(node) = self.client_nodes.remove(node_id) else {
+            tracing::warn!(?node_id, "Tried to destroy unknown client node");
+            return Ok(());
+        };
+
+        for fd in [node.read_fd.as_ref(), node.write_fd.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            self.remove_interest.push_back(fd.as_raw_fd());
+        }
+
+        self.read_to_client.remove(&node.read_token);
+        self.write_to_client.remove(&node.write_token);
+        self.tokens.unset(node.read_token.get() as u32);
+        self.tokens.unset(node.write_token.get() as u32);
+
+        // Its own ports' globals go with it: they are keyed on the node, and
+        // nothing can ask for one of them again.
+        self.own_port_globals.retain(|&(n, _, _), _| n != node_id);
+
+        self.local_id_to_kind.remove(&node.id);
+        self.c.core_destroy(node.id)?;
+
+        tracing::debug!(?node_id, "Destroyed client node");
+        Ok(())
     }
 
     /// Destroy a link previously created with [`Stream::create_graph_link`].
