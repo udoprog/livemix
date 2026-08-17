@@ -52,9 +52,9 @@ use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::{
-    Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, Feeding, GraphLinks, Inspector,
+    Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, Feeding, Flow, GraphLinks, Inspector,
     MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Release, Routing, Rta, Rules,
-    Section, SessionConfig, Settings, SettingsTab, SidechainsWindow, Surface, SurfaceId,
+    Section, SessionConfig, Settings, SettingsTab, SidechainsWindow, StripKey, Surface, SurfaceId,
     SurfaceView, Tracks,
 };
 use crate::error::{Error, ErrorSink, Message};
@@ -4681,21 +4681,44 @@ impl WindowManager {
             // the window is on its way out (`App::close_sends`), and a title
             // naming a bus that is no longer there is worse than a plain one.
             if let Some(feeding) = self.view.feeding(view) {
-                let name = match feeding {
-                    Feeding::Bus(bus_id) => {
-                        let buses = self.global.buses().borrow();
-                        buses.get(&bus_id).map(|bus| bus.name.clone())
-                    }
+                // The name *and* which way it is being read, because a strip has
+                // two sets of routes and a title saying only which strip would
+                // be the same title for both of them.
+                let named = match feeding {
                     Feeding::Dca(dca_id) => {
                         let dcas = self.global.dcas().borrow();
-                        dcas.get(&dca_id).map(|dca| dca.name.clone())
+                        dcas.get(&dca_id)
+                            .map(|dca| (dca.name.clone(), "window-mix-rides"))
+                    }
+                    Feeding::Routes(strip, flow) => {
+                        let name = match strip {
+                            StripKey::Port(_, id) => {
+                                let ports = self.global.ports().borrow();
+                                ports.get(&id).map(|port| port.name.clone())
+                            }
+                            StripKey::Bus(id) => {
+                                let buses = self.global.buses().borrow();
+                                buses.get(&id).map(|bus| bus.name.clone())
+                            }
+                            // A DCA is never a route; see `Feeding`.
+                            StripKey::Dca(_) => None,
+                        };
+
+                        name.map(|name| {
+                            (
+                                name,
+                                match flow {
+                                    Flow::Receives => "window-mix-receives",
+                                    Flow::Sends => "window-mix-sends",
+                                },
+                            )
+                        })
                     }
                 };
 
-                if let Some(name) = name {
+                if let Some((name, message)) = named {
                     return AttrValue::from(
-                        self.l10n
-                            .msg("window-mix-sends", &args([("name", name.as_str())])),
+                        self.l10n.msg(message, &args([("name", name.as_str())])),
                     );
                 }
             }

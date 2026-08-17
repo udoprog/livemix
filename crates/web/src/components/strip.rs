@@ -77,6 +77,40 @@ pub(crate) enum StripTarget {
     Bus(BusId),
     /// A fader carrying no signal, only the strips assigned to it.
     Dca(DcaId),
+    /// One destination a bus's mix is delivered to.
+    ///
+    /// **The first of the two strips here with no fader at all**, which is a
+    /// fact about the model rather than something left out: the mix has already
+    /// passed the bus fader and both of its chains by the time it reaches a
+    /// destination, so a destination is nothing but a channel assignment.
+    BusOut(BusId, PortId, Flow),
+    /// One direct out: an input port delivered straight to an output port, with
+    /// no bus in between.
+    ///
+    /// Fader-less for the same reason, from the other end: what rides a direct
+    /// out is the source strip's own fader, which is the one on the surface.
+    /// Named by both ports because that is what the link is; the source comes
+    /// first, which is the way the signal travels.
+    Direct(PortId, PortId, Flow),
+}
+
+/// Which way along a route a strip is looking.
+///
+/// **A route joins two strips, so it is drawn twice** — once among what one
+/// strip sends and once among what the other receives — and the two readings
+/// differ in exactly one thing: which end is the *far* one. The far end is what
+/// names the strip and what its meter reads, because the near end is the strip
+/// the whole section is about and is already on screen.
+///
+/// Carried in the target rather than worked out from it, because it cannot be
+/// worked out from it: `Direct(a, b)` is one link, and whether it is `a`'s send
+/// or `b`'s receive is a fact about the run it is drawn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Flow {
+    /// Drawn among what a strip sends, so the far end is where it goes.
+    Sends,
+    /// Drawn among what feeds a strip, so the far end is where it comes from.
+    Receives,
 }
 
 impl StripTarget {
@@ -90,22 +124,57 @@ impl StripTarget {
             StripTarget::Send(_, port) => StripKey::Port(Direction::Input, port),
             StripTarget::Bus(id) => StripKey::Bus(id),
             StripTarget::Dca(id) => StripKey::Dca(id),
+            // A route is named after the strip at its far end; see [`Flow`].
+            // Nothing on the surface hides or reorders a route, so this is only
+            // ever read to say *which* strip it is about.
+            StripTarget::BusOut(bus, port, flow) => match flow {
+                Flow::Sends => StripKey::Port(Direction::Output, port),
+                Flow::Receives => StripKey::Bus(bus),
+            },
+            StripTarget::Direct(from, to, flow) => match flow {
+                Flow::Sends => StripKey::Port(Direction::Output, to),
+                Flow::Receives => StripKey::Port(Direction::Input, from),
+            },
         }
     }
 
-    /// The fader this strip rides, as [`api::UpdateStateRequest`] names it.
+    /// Whether this strip is a *route* between two others rather than a strip in
+    /// its own right.
+    ///
+    /// What that decides is the handful of things a route has no answer to: it
+    /// carries no fader, it is not hidden from a view, and it is not dragged
+    /// into a different place — it is *where it is*, which is beside the strip
+    /// whose sends or receives are on show.
     #[inline]
-    pub(crate) fn control(self) -> ControlTarget {
+    pub(crate) fn is_route(self) -> bool {
+        matches!(self, StripTarget::BusOut(..) | StripTarget::Direct(..))
+    }
+
+    /// The fader this strip rides, as [`api::UpdateStateRequest`] names it, or
+    /// `None` where it rides none.
+    ///
+    /// **Two of these carry no fader**, which is what makes it an `Option` at
+    /// all. A bus destination and a direct out are *links*: everything either
+    /// does to its signal has already happened by the time it gets there, so a
+    /// level of its own would be a level with no strip anywhere to move it. See
+    /// [`StripTarget::BusOut`].
+    #[inline]
+    pub(crate) fn control(self) -> Option<ControlTarget> {
         match self {
-            StripTarget::Port(_, id) => ControlTarget::Port { id },
-            StripTarget::Send(bus, port) => ControlTarget::BusInput { bus, port },
-            StripTarget::Bus(id) => ControlTarget::Bus { id },
-            StripTarget::Dca(id) => ControlTarget::Dca { id },
+            StripTarget::Port(_, id) => Some(ControlTarget::Port { id }),
+            StripTarget::Send(bus, port) => Some(ControlTarget::BusInput { bus, port }),
+            StripTarget::Bus(id) => Some(ControlTarget::Bus { id }),
+            StripTarget::Dca(id) => Some(ControlTarget::Dca { id }),
+            StripTarget::BusOut(..) | StripTarget::Direct(..) => None,
         }
     }
 
     /// What the cog opens: what this strip *is*, as opposed to where its fader
     /// happens to be.
+    ///
+    /// A route has nothing of its own to edit — no name, no colours, no layout —
+    /// so what its cog opens is the strip at the far end of it, which is the one
+    /// it is named after and the one somebody looking at it is asking about.
     #[inline]
     fn config(self) -> ConfigTarget {
         match self {
@@ -113,6 +182,14 @@ impl StripTarget {
             StripTarget::Send(bus, port) => ConfigTarget::BusInput(bus, port),
             StripTarget::Bus(id) => ConfigTarget::Bus(id),
             StripTarget::Dca(id) => ConfigTarget::Dca(id),
+            StripTarget::BusOut(bus, port, flow) => match flow {
+                Flow::Sends => ConfigTarget::Port(port),
+                Flow::Receives => ConfigTarget::Bus(bus),
+            },
+            StripTarget::Direct(from, to, flow) => match flow {
+                Flow::Sends => ConfigTarget::Port(to),
+                Flow::Receives => ConfigTarget::Port(from),
+            },
         }
     }
 
@@ -125,6 +202,17 @@ impl StripTarget {
             StripTarget::Bus(id) => SampleSource::Bus(id),
             // Nothing passes through a DCA, so there is nothing to read.
             StripTarget::Dca(_) => SampleSource::None,
+            // A route has no signal of its own to meter, so what it reads is the
+            // far end's — which is the strip it is named after, and the one a
+            // reader is asking about.
+            StripTarget::BusOut(bus, port, flow) => match flow {
+                Flow::Sends => SampleSource::Port(port),
+                Flow::Receives => SampleSource::Bus(bus),
+            },
+            StripTarget::Direct(from, to, flow) => match flow {
+                Flow::Sends => SampleSource::Port(to),
+                Flow::Receives => SampleSource::Port(from),
+            },
         }
     }
 
@@ -138,7 +226,10 @@ impl StripTarget {
         match self {
             StripTarget::Port(_, id) => Some(ChainHost::Port { id }),
             StripTarget::Bus(id) => Some(ChainHost::Bus { id }),
-            StripTarget::Send(..) | StripTarget::Dca(_) => None,
+            StripTarget::Send(..)
+            | StripTarget::Dca(_)
+            | StripTarget::BusOut(..)
+            | StripTarget::Direct(..) => None,
         }
     }
 
@@ -152,7 +243,10 @@ impl StripTarget {
         match self {
             StripTarget::Port(_, id) => Some(api::TrackTarget::Port { id }),
             StripTarget::Bus(id) => Some(api::TrackTarget::Bus { id }),
-            StripTarget::Send(..) | StripTarget::Dca(_) => None,
+            StripTarget::Send(..)
+            | StripTarget::Dca(_)
+            | StripTarget::BusOut(..)
+            | StripTarget::Direct(..) => None,
         }
     }
 
@@ -175,6 +269,16 @@ impl StripTarget {
             }
             StripTarget::Bus(id) => Some(WindowKind::Routing(RoutingFilter::bus(id))),
             StripTarget::Dca(_) => None,
+            // A route's wiring is the far end's, which is where everything else
+            // about it already points.
+            StripTarget::BusOut(bus, port, flow) => Some(match flow {
+                Flow::Sends => WindowKind::Graph(GraphFilter::port(Direction::Output, port)),
+                Flow::Receives => WindowKind::Routing(RoutingFilter::bus(bus)),
+            }),
+            StripTarget::Direct(from, to, flow) => Some(match flow {
+                Flow::Sends => WindowKind::Graph(GraphFilter::port(Direction::Output, to)),
+                Flow::Receives => WindowKind::Graph(GraphFilter::port(Direction::Input, from)),
+            }),
         }
     }
 
@@ -202,6 +306,8 @@ impl StripTarget {
             StripTarget::Send(..) => "bus-input",
             StripTarget::Bus(_) => "bus",
             StripTarget::Dca(_) => "dca",
+            StripTarget::BusOut(..) => "bus-output",
+            StripTarget::Direct(..) => "direct",
         }
     }
 }
@@ -251,8 +357,12 @@ pub(crate) enum Msg {
     /// wired.
     OpenConfig,
     OpenRoutes,
-    /// Show or hide the sources feeding this strip, where the inputs are.
-    ToggleSources,
+    /// Show what feeds this strip, or what it feeds, in a mixer of its own.
+    ///
+    /// One message with a direction rather than two, because the two presses
+    /// do exactly the same thing and differ only in which way they look; see
+    /// [`Flow`].
+    ShowRoutes(Flow),
     /// Show or hide this strip in the mixer it is drawn in.
     ToggleShown,
     /// Route this send, or take the route out; assign this strip to the DCA
@@ -373,8 +483,16 @@ struct Look {
     feeds: Option<String>,
     /// How many channels the target has, one meter each.
     channels: usize,
-    /// Gain, mute and solo, which move together and are sent together.
-    fader: Fader,
+    /// Gain, mute and solo, which move together and are sent together, or `None`
+    /// for a strip that rides no fader at all.
+    ///
+    /// **`None` is a route rather than a strip** — a bus's destination, a direct
+    /// out — where everything either does to its signal has already happened by
+    /// the time it gets there. The fader, the mute and the solo are removed
+    /// together and not drawn inert, which is the rule every other control here
+    /// follows; the rail holds the geometry, exactly as it does for the controls
+    /// a DCA has not got. See [`StripTarget::control`].
+    fader: Option<Fader>,
     /// Whether spectrum analysis is on for this strip's target.
     analyze: bool,
     /// Where this strip's meter and analyzer tap its signal, or `None` for a
@@ -406,14 +524,25 @@ struct Look {
     /// nothing to record. The button is *removed* there rather than drawn
     /// inert, which is the rule every other control on a strip follows.
     record: Option<bool>,
-    /// Whether this strip has sources to be looked at (a bus has the sends
-    /// summed into it, a DCA the strips it rides), and so carries the button
-    /// that opens the mixer of them.
+    /// Which ways this strip can be looked along, and so which of the two
+    /// buttons it carries.
     ///
-    /// Deliberately not whether that mixer is up. The sends are a window like
+    /// **Every channel has both a set of strips feeding it and a set it feeds**,
+    /// and one of the two is empty by construction for half of them: nothing
+    /// inside livemix feeds an input port (what does is the graph, which has the
+    /// patchbay), and an output port feeds nothing inside it. So the button is
+    /// *absent* on the side that has no answer rather than there and opening an
+    /// empty run, which is the rule every other control on a strip follows.
+    ///
+    /// A DCA is the exception and carries exactly one: nothing flows through it,
+    /// so what it has is an assignment rather than a wiring, and asking it which
+    /// way would be asking a question it has no sides for.
+    ///
+    /// Deliberately not whether that mixer is up. The routes are a window like
     /// any other and the press only ever opens one, so a light here would be a
     /// light the button it is on cannot put out.
-    sources: bool,
+    receives: bool,
+    sends: bool,
     /// Whether this strip is linked to whatever the mixer is currently showing
     /// the sends or assignments of, when that is a question about this strip.
     ///
@@ -489,7 +618,7 @@ impl Look {
                     style: port.style,
                     feeds: None,
                     channels: port.kind.channels(),
-                    fader: port.fader,
+                    fader: Some(port.fader),
                     analyze: port.analyze,
                     meter: Some(port.meter),
                     meter_effects: true,
@@ -503,7 +632,11 @@ impl Look {
                     // Both directions: an output is as recordable as an input,
                     // which is what a track on the main mix is for.
                     record: Some(port.record),
-                    sources: false,
+                    // An input port feeds buses and output ports; an output port
+                    // is fed by them. Neither has an answer on the other side —
+                    // what is there is the graph, which is the patchbay's.
+                    receives: matches!(direction, Direction::Output),
+                    sends: matches!(direction, Direction::Input),
                     // An input drawn here is one in a DCA's assignments, since
                     // the section showing them is the section the inputs would
                     // be in. An output is never drawn there, so it never asks.
@@ -538,7 +671,7 @@ impl Look {
                     style: from.style,
                     feeds: Some(bus.name.clone()),
                     channels: from.kind.channels(),
-                    fader: state.fader,
+                    fader: Some(state.fader),
                     analyze: state.analyze,
                     meter: Some(state.meter),
                     // A send has no chain of its own for a tap to sit either
@@ -554,7 +687,11 @@ impl Look {
                     // it could be tapped at are the source port's — which is
                     // already recordable, one section over. See `TrackTarget`.
                     record: None,
-                    sources: false,
+                    // A send is one route rather than a strip with routes: what
+                    // it is at either end of is already on screen, since it is
+                    // drawn beside the bus it feeds.
+                    receives: false,
+                    sends: false,
                     linked: editing.then_some(routed),
                     shown: None,
                     reorder: None,
@@ -573,7 +710,7 @@ impl Look {
                     style: bus.style,
                     feeds: None,
                     channels: bus.kind.channels(),
-                    fader: bus.fader,
+                    fader: Some(bus.fader),
                     analyze: bus.analyze,
                     meter: Some(bus.meter),
                     meter_effects: true,
@@ -582,7 +719,12 @@ impl Look {
                     balance: bus.kind.is_stereo().then_some(bus.balance),
                     polarity: None,
                     record: Some(bus.record),
-                    sources: true,
+                    // **A bus is the one strip with both.** It is a mix, so it
+                    // sits between two sets of strips by definition: the sends
+                    // summed into it, and the outputs the finished mix is
+                    // delivered to.
+                    receives: true,
+                    sends: true,
                     // A bus is the one strip that can never appear in the
                     // inputs section, so this is where its answer to a DCA on
                     // show goes.
@@ -604,7 +746,7 @@ impl Look {
                     style: dca.style,
                     feeds: None,
                     channels: 1,
-                    fader: dca.fader,
+                    fader: Some(dca.fader),
                     // Nothing passes through a DCA, so there is nothing to meter
                     // and no point to place a meter at.
                     analyze: false,
@@ -616,8 +758,104 @@ impl Look {
                     // Nothing passes through a DCA, so there is nothing to
                     // capture.
                     record: None,
-                    sources: true,
+                    // One button and not two: nothing flows through a DCA, so
+                    // the strips under it are neither what feeds it nor what it
+                    // feeds. It is drawn on the receiving side, which is where
+                    // "what is on the other end of this" has always been asked.
+                    receives: true,
+                    sends: false,
                     linked: None,
+                    shown: None,
+                    reorder: None,
+                    editing,
+                    plugins_open: false,
+                    chain: Vec::new(),
+                    enabled_plugins: 0,
+                }
+            }
+            // **The two routes, which are one shape.** A link with no fader,
+            // named after the strip at the far end of it, metered there because
+            // that is where the signal it carries actually is, and made or
+            // broken by the one button it carries.
+            //
+            // The far end is [`Flow`]'s to say. What differs between the two
+            // arms is only which map the assignment is read out of — a bus's
+            // destinations, and an input port's own direct outs.
+            StripTarget::BusOut(bus_id, port_id, flow) => {
+                let buses = global.buses().borrow();
+                let bus = buses.get(&bus_id)?;
+                let ports = global.ports().borrow();
+                let to = ports.get(&port_id)?;
+
+                let (name, style, channels) = match flow {
+                    Flow::Sends => (to.name.clone(), to.style, to.kind.channels()),
+                    Flow::Receives => (bus.name.clone(), bus.style, bus.kind.channels()),
+                };
+
+                Look {
+                    name,
+                    style,
+                    feeds: None,
+                    channels,
+                    fader: None,
+                    analyze: false,
+                    meter: None,
+                    meter_effects: false,
+                    trim: None,
+                    balance: None,
+                    polarity: None,
+                    record: None,
+                    // A route is not a strip with routes of its own; both of
+                    // the strips it joins are already named, one on this strip
+                    // and one at the head of the run it is in.
+                    receives: false,
+                    sends: false,
+                    // A destination with no assignment at all is not routed. It
+                    // is drawn all the same while the wiring is being changed,
+                    // which is what the link button beside it is for — the same
+                    // reading an unrouted send gets.
+                    linked: editing.then(|| {
+                        !bus.output_delivery(to)
+                            .is_empty(bus.kind.channels(), to.kind.channels())
+                    }),
+                    shown: None,
+                    reorder: None,
+                    editing,
+                    plugins_open: false,
+                    chain: Vec::new(),
+                    enabled_plugins: 0,
+                }
+            }
+            StripTarget::Direct(from_id, to_id, flow) => {
+                let ports = global.ports().borrow();
+                let from = ports.get(&from_id)?;
+                let to = ports.get(&to_id)?;
+
+                let far = match flow {
+                    Flow::Sends => to,
+                    Flow::Receives => from,
+                };
+
+                Look {
+                    name: far.name.clone(),
+                    style: far.style,
+                    feeds: None,
+                    channels: far.kind.channels(),
+                    fader: None,
+                    analyze: false,
+                    meter: None,
+                    meter_effects: false,
+                    trim: None,
+                    balance: None,
+                    polarity: None,
+                    record: None,
+                    receives: false,
+                    sends: false,
+                    linked: editing.then(|| {
+                        !from
+                            .direct_delivery(to)
+                            .is_empty(from.kind.channels(), to.kind.channels())
+                    }),
                     shown: None,
                     reorder: None,
                     editing,
@@ -631,9 +869,13 @@ impl Look {
         // What every strip answers the same way, said once rather than four
         // times: whether this view draws it, how it is taking part in a drag,
         // and what is in its rail.
-        look.shown = editing.then(|| view.config(id).shows(key));
+        // **Neither is asked of a route.** A route is not hidden from a view and
+        // it is not dragged into a different place: it is *where it is*, beside
+        // the strip whose sends or receives are on show, and there is nothing on
+        // the surface for it to be moved among.
+        look.shown = (editing && !target.is_route()).then(|| view.config(id).shows(key));
 
-        look.reorder = editing.then(|| {
+        look.reorder = (editing && !target.is_route()).then(|| {
             if view.dragging() == Some(key) {
                 Reorder::Source
             } else if view.landing() == Some(Landing::Strip(key)) {
@@ -759,7 +1001,11 @@ struct Presses {
     confirm_remove: Callback<()>,
     config: Callback<MouseEvent>,
     routes: Callback<MouseEvent>,
-    sources: Callback<MouseEvent>,
+    /// The two directions a strip is looked along: what feeds it, and what it
+    /// feeds. Made here rather than per render for the reason every other press
+    /// is; see [`Presses`].
+    receives: Callback<MouseEvent>,
+    sends: Callback<MouseEvent>,
     plugins: Callback<MouseEvent>,
     mute: Callback<MouseEvent>,
     solo: Callback<MouseEvent>,
@@ -853,7 +1099,8 @@ impl Presses {
             confirm_remove: link.callback(|()| Msg::ConfirmRemove),
             config: link.callback(|_: MouseEvent| Msg::OpenConfig),
             routes: link.callback(|_: MouseEvent| Msg::OpenRoutes),
-            sources: link.callback(|_: MouseEvent| Msg::ToggleSources),
+            receives: link.callback(|_: MouseEvent| Msg::ShowRoutes(Flow::Receives)),
+            sends: link.callback(|_: MouseEvent| Msg::ShowRoutes(Flow::Sends)),
             plugins: link.callback(|_: MouseEvent| Msg::TogglePlugins(None)),
             mute: link.callback(|_: MouseEvent| Msg::ToggleMute),
             solo: link.callback(|_: MouseEvent| Msg::ToggleSolo),
@@ -909,10 +1156,13 @@ impl Strip {
             ctx.props().target,
         );
 
-        let moved = look.as_ref().is_some_and(|look| {
-            self.gain
-                .offer(gain::from_gain(look.fader.gain, gain::FADER_STEPS))
-        });
+        let moved = look
+            .as_ref()
+            .and_then(|look| look.fader)
+            .is_some_and(|fader| {
+                self.gain
+                    .offer(gain::from_gain(fader.gain, gain::FADER_STEPS))
+            });
 
         let changed = self.look != look;
         self.look = look;
@@ -927,6 +1177,10 @@ impl Strip {
 
         match ctx.props().target {
             StripTarget::Port(_, port) | StripTarget::Send(_, port) => port == id,
+            // A route is drawn from *both* of its ports: the far end names it and
+            // meters it, and the near end is what decides whether it is there.
+            StripTarget::BusOut(_, port, _) => port == id,
+            StripTarget::Direct(from, to, _) => from == id || to == id,
             StripTarget::Bus(_) | StripTarget::Dca(_) => false,
         }
     }
@@ -939,8 +1193,10 @@ impl Strip {
         };
 
         match ctx.props().target {
-            StripTarget::Bus(bus) | StripTarget::Send(bus, _) => bus == id,
-            StripTarget::Port(..) | StripTarget::Dca(_) => false,
+            StripTarget::Bus(bus) | StripTarget::Send(bus, _) | StripTarget::BusOut(bus, _, _) => {
+                bus == id
+            }
+            StripTarget::Port(..) | StripTarget::Dca(_) | StripTarget::Direct(..) => false,
         }
     }
 
@@ -974,13 +1230,15 @@ impl Strip {
     /// because that is the only record of where the other two were left: a
     /// coalesced re-broadcast is attributed and dropped by whoever asked, so the
     /// local copy is what a press of solo has to restate the gain from.
+    /// A strip with no fader sends nothing: there is no control to move, which
+    /// is why the fader, the mute and the solo are not drawn on one either.
     fn update_state(&self, ctx: &Context<Self>, fader: Fader) {
-        self.global.update_state(
-            ctx.props().target.control(),
-            fader.gain,
-            fader.mute,
-            fader.solo,
-        );
+        let Some(control) = ctx.props().target.control() else {
+            return;
+        };
+
+        self.global
+            .update_state(control, fader.gain, fader.mute, fader.solo);
     }
 }
 
@@ -1028,7 +1286,10 @@ impl Component for Strip {
             ctx.props().target,
         );
 
-        let initial = look.as_ref().map_or(0.0, |look| look.fader.gain);
+        let initial = look
+            .as_ref()
+            .and_then(|look| look.fader)
+            .map_or(0.0, |fader| fader.gain);
 
         Self {
             global,
@@ -1102,7 +1363,7 @@ impl Component for Strip {
                     return false;
                 }
 
-                let Some(look) = &self.look else {
+                let Some(fader) = self.look.as_ref().and_then(|look| look.fader) else {
                     return false;
                 };
 
@@ -1110,7 +1371,7 @@ impl Component for Strip {
                     ctx,
                     Fader {
                         gain: gain::to_gain(input, gain::FADER_STEPS),
-                        ..look.fader
+                        ..fader
                     },
                 );
 
@@ -1128,30 +1389,30 @@ impl Component for Strip {
                 false
             }
             Msg::ToggleMute => {
-                let Some(look) = &self.look else {
+                let Some(fader) = self.look.as_ref().and_then(|look| look.fader) else {
                     return false;
                 };
 
                 self.update_state(
                     ctx,
                     Fader {
-                        mute: !look.fader.mute,
-                        ..look.fader
+                        mute: !fader.mute,
+                        ..fader
                     },
                 );
 
                 false
             }
             Msg::ToggleSolo => {
-                let Some(look) = &self.look else {
+                let Some(fader) = self.look.as_ref().and_then(|look| look.fader) else {
                     return false;
                 };
 
                 self.update_state(
                     ctx,
                     Fader {
-                        solo: !look.fader.solo,
-                        ..look.fader
+                        solo: !fader.solo,
+                        ..fader
                     },
                 );
 
@@ -1178,7 +1439,10 @@ impl Component for Strip {
                         self.global.set_bus_input_balance(bus_id, port, balance)
                     }
                     StripTarget::Bus(bus_id) => self.global.set_bus_balance(bus_id, balance),
-                    StripTarget::Dca(_) => {}
+                    // Neither has a knob to have been turned; see `Look::fader`.
+                    StripTarget::Dca(_)
+                    | StripTarget::BusOut(..)
+                    | StripTarget::Direct(..) => {}
                 }
 
                 false
@@ -1203,7 +1467,9 @@ impl Component for Strip {
                         self.global.set_bus_input_analyze(bus_id, port, analyze)
                     }
                     StripTarget::Bus(bus_id) => self.global.set_bus_analyze(bus_id, analyze),
-                    StripTarget::Dca(_) => {}
+                    StripTarget::Dca(_)
+                    | StripTarget::BusOut(..)
+                    | StripTarget::Direct(..) => {}
                 }
 
                 false
@@ -1234,7 +1500,9 @@ impl Component for Strip {
                         self.global.set_bus_input_meter(bus_id, port, meter)
                     }
                     StripTarget::Bus(bus_id) => self.global.set_bus_meter(bus_id, meter),
-                    StripTarget::Dca(_) => {}
+                    StripTarget::Dca(_)
+                    | StripTarget::BusOut(..)
+                    | StripTarget::Direct(..) => {}
                 }
 
                 false
@@ -1268,11 +1536,20 @@ impl Component for Strip {
             //
             // The view is made before the window is opened, because the window
             // is named after the view; see `MixView::sends_view`.
-            Msg::ToggleSources => {
+            Msg::ShowRoutes(flow) => {
                 let feeding = match target {
-                    StripTarget::Bus(bus_id) => Feeding::Bus(bus_id),
+                    // A DCA has one reading and no direction: nothing flows
+                    // through it, so what a press asks for is the strips it
+                    // rides, whichever button asked.
                     StripTarget::Dca(dca_id) => Feeding::Dca(dca_id),
-                    StripTarget::Port(..) | StripTarget::Send(..) => return false,
+                    StripTarget::Port(..) | StripTarget::Bus(_) => {
+                        Feeding::Routes(target.key(), flow)
+                    }
+                    // A route is not a strip with routes of its own; the
+                    // buttons are not drawn on one.
+                    StripTarget::Send(..)
+                    | StripTarget::BusOut(..)
+                    | StripTarget::Direct(..) => return false,
                 };
 
                 let view = self.view.sends_view(feeding);
@@ -1309,13 +1586,44 @@ impl Component for Strip {
                 self.global.set_bus_input_channels(bus_id, port, channels);
                 false
             }
+            // A route's link is the same gesture at the natural fold, on the
+            // one thing it has: its channel map. Made, that is what an unset
+            // map already means everywhere; broken, it is the map that assigns
+            // nothing, which the route keeps rather than falling back to
+            // delivering everything again.
+            Msg::ToggleLinked if target.is_route() => {
+                let Some(linked) = self.look.as_ref().and_then(|look| look.linked) else {
+                    return false;
+                };
+
+                let channels = if !linked {
+                    ChannelMap::AUTO
+                } else {
+                    ChannelMap::NONE
+                };
+
+                match target {
+                    StripTarget::BusOut(bus_id, port, _) => {
+                        self.global.set_bus_output_channels(bus_id, port, channels)
+                    }
+                    StripTarget::Direct(from, to, _) => {
+                        self.global.set_port_output_channels(from, to, channels)
+                    }
+                    _ => return false,
+                }
+
+                false
+            }
             // Every other link button is a DCA's, and the DCA it answers for is
             // the one whose assignments the section is showing.
             Msg::ToggleLinked => {
                 let rides = match target {
                     StripTarget::Port(_, id) => DcaTarget::Port { id },
                     StripTarget::Bus(id) => DcaTarget::Bus { id },
-                    StripTarget::Send(..) | StripTarget::Dca(_) => return false,
+                    StripTarget::Send(..)
+                    | StripTarget::Dca(_)
+                    | StripTarget::BusOut(..)
+                    | StripTarget::Direct(..) => return false,
                 };
 
                 let Some(Feeding::Dca(dca_id)) = self.view.feeding(view_id) else {
@@ -1599,19 +1907,33 @@ impl Component for Strip {
                 .onclick(presses.routes.clone())
         });
 
-        // What feeds this strip, opened as a mixer of its own. A bus has the
-        // sends summed into it; a DCA has the strips it rides. Both are the same
-        // press and the same window, but they are not the same sentence, so the
-        // button says which it is: the DCA was describing itself as a bus.
-        let sources = look.sources.then(|| {
+        // **What is on the other end of this strip, either way.** What feeds it
+        // and what it feeds are the same question asked in two directions, so
+        // they are the same press twice, opened into a mixer of its own.
+        //
+        // Each is absent where it has no answer rather than opening an empty
+        // run; see [`Look::receives`]. The arrows say which is which and say it
+        // the way the signal travels: *in* on the left, *out* on the right,
+        // which is the same reading the patchbay's two docks give.
+        //
+        // A DCA draws only the first, and not because it has no sends: nothing
+        // flows through it at all, so what it has is an assignment. Its hint
+        // says so — the DCA was describing itself as a bus.
+        let receives = look.receives.then(|| {
             let title = self.l10n.text(match target {
                 StripTarget::Dca(_) => "strip-rides-show",
-                _ => "strip-sources-show",
+                _ => "strip-receives-show",
             });
 
-            Block::new("sources", "sources", title)
-                .icon("view-columns")
-                .onclick(presses.sources.clone())
+            Block::new("receives", "receives", title)
+                .icon("arrow-right-end-on-rectangle")
+                .onclick(presses.receives.clone())
+        });
+
+        let sends = look.sends.then(|| {
+            Block::new("sends", "sends", self.l10n.text("strip-sends-show"))
+                .icon("arrow-right-start-on-rectangle")
+                .onclick(presses.sends.clone())
         });
 
         // A fader with no chain host has no inserts to open: a bus route is a
@@ -1639,17 +1961,25 @@ impl Component for Strip {
         // Each says which control it is, which is the whole of what a button
         // needs to do to be addressable: the right-click menu walks up from
         // whatever was pressed and reads it off. See `components::ControlMenu`.
-        let mute = Block::new("mute", "mute", self.l10n.text("strip-mute"))
-            .body(html! { { self.l10n.text("strip-mute-label") } })
-            .pressed(look.fader.mute)
-            .address(ControlAddress::Strip(target, StripControl::Mute))
-            .onclick(presses.mute.clone());
+        //
+        // **Both go with the fader**, which is what makes them an `Option`: a
+        // route has none of the three, and a control that cannot act is removed
+        // rather than drawn inert. See [`Look::fader`].
+        let switches = look.fader.map(|fader| {
+            let mute = Block::new("mute", "mute", self.l10n.text("strip-mute"))
+                .body(html! { { self.l10n.text("strip-mute-label") } })
+                .pressed(fader.mute)
+                .address(ControlAddress::Strip(target, StripControl::Mute))
+                .onclick(presses.mute.clone());
 
-        let solo = Block::new("solo", "solo", self.l10n.text("strip-solo"))
-            .body(html! { { self.l10n.text("strip-solo-label") } })
-            .pressed(look.fader.solo)
-            .address(ControlAddress::Strip(target, StripControl::Solo))
-            .onclick(presses.solo.clone());
+            let solo = Block::new("solo", "solo", self.l10n.text("strip-solo"))
+                .body(html! { { self.l10n.text("strip-solo-label") } })
+                .pressed(fader.solo)
+                .address(ControlAddress::Strip(target, StripControl::Solo))
+                .onclick(presses.solo.clone());
+
+            [mute, solo]
+        });
 
         // Arming, beside mute and solo because it is the same kind of thing: a
         // switch that decides what happens to this strip's signal rather than
@@ -2229,19 +2559,25 @@ impl Component for Strip {
                 {row(link_row)}
                 {row(visibility.into_iter().chain(remove))}
                 {row([config].into_iter().chain(routes))}
-                {row(sources)}
+                {row(receives.into_iter().chain(sends))}
                 {row(plugins)}
                 {chain}
                 {knobs}
-                {row([mute, solo].into_iter().chain(record))}
+                {row(switches.into_iter().flatten().chain(record))}
 
-                <readout
-                    class="clickable"
-                    title={self.l10n.text("strip-gain-unity")}
-                    onclick={unary_gain.clone()}
-                >
-                    {gain_display}
-                </readout>
+                // The reading and the fader itself go together, and go together
+                // with the switches above: a route has no level of its own, so
+                // there is nothing to read out and nothing to move. The meter
+                // below stays, because a route is read *by* what it carries.
+                if look.fader.is_some() {
+                    <readout
+                        class="clickable"
+                        title={self.l10n.text("strip-gain-unity")}
+                        onclick={unary_gain.clone()}
+                    >
+                        {gain_display}
+                    </readout>
+                }
 
                 <controls>
                     // The meter stays even on a strip with nothing passing
@@ -2253,21 +2589,23 @@ impl Component for Strip {
                         channel={0}
                         class={classes!((!signal).then_some("unavailable"))} />
 
-                    <input
-                        ref={&self.node}
-                        class="thumb"
-                        type="range"
-                        min="0"
-                        max={MAX_STRING}
-                        disabled={ctx.props().disabled}
-                        data-control={
-                            ControlAddress::Strip(target, StripControl::Gain).to_token()
-                        }
-                        ondblclick={unary_gain}
-                        onwheel={presses.wheel.clone()}
-                        oninput={presses.input.clone()}
-                        onchange={presses.change.clone()}
-                        {onmousedown} />
+                    if look.fader.is_some() {
+                        <input
+                            ref={&self.node}
+                            class="thumb"
+                            type="range"
+                            min="0"
+                            max={MAX_STRING}
+                            disabled={ctx.props().disabled}
+                            data-control={
+                                ControlAddress::Strip(target, StripControl::Gain).to_token()
+                            }
+                            ondblclick={unary_gain}
+                            onwheel={presses.wheel.clone()}
+                            oninput={presses.input.clone()}
+                            onchange={presses.change.clone()}
+                            {onmousedown} />
+                    }
 
                     if look.channels > 1 {
                         <Meter sample_source={target.sample()} channel={1} />

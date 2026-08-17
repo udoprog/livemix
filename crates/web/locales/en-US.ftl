@@ -118,7 +118,10 @@ mix-page-drop = { " " }(drop a strip here to put it last on this page)
 mix-group-inputs = Inputs
 mix-group-outputs = Outputs
 mix-group-buses = Buses
-mix-group-sends = Sends to { $bus }
+# The two directions a channel is looked along: what it feeds, and what feeds
+# it. One strip's routes, drawn where the inputs are.
+mix-group-sends = { $name } sends to
+mix-group-receives = { $name } receives from
 mix-group-rides = { $dca } is riding
 mix-name-hint = What this mixer is called, which is what tells one tab from another
 mix-group-dcas = DCAs
@@ -130,9 +133,11 @@ mix-add-dca-hint = Add a DCA: a fader that carries no signal, only the strips as
 # rather than counted, so there is no order to number by that would not rename a
 # tab because a different one was opened.
 mix-untitled = Mixer
-# A mixer opened onto one bus's or DCA's sends, which is a panel beside the
-# surface rather than another view of it.
+# A mixer opened onto one strip's routes, or one DCA's assignments, which is a
+# panel beside the surface rather than another view of it.
 window-mix-sends = Sends · { $name }
+window-mix-receives = Receives · { $name }
+window-mix-rides = Riding · { $name }
 
 ## Control surface (surface.rs, control.rs, control_menu.rs)
 
@@ -177,7 +182,10 @@ strip-remove = Remove
 strip-remove-prompt = Remove?
 strip-remove-hint = Remove { $name } from the surface
 strip-remove-cascade = Removing { $name } takes its routes and its plugin chain with it.
-strip-sources-show = Send to fader: open a mixer of what each input sends to this bus
+# The two directions a strip is looked along. "Send to fader" is what a desk
+# calls the first of them, and it is what the second is too, read the other way.
+strip-receives-show = Send to fader: open a mixer of every strip that feeds this one
+strip-sends-show = Open a mixer of every strip this one feeds
 strip-rides-show = Open a mixer of the strips this DCA is riding
 strip-fx = Plugin chain: { $count ->
         [one] { $count } enabled effect

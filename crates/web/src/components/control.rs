@@ -610,7 +610,13 @@ fn tap_points(target: StripTarget) -> &'static [Insertion] {
 
     match target {
         StripTarget::Port(..) | StripTarget::Bus(_) => &AROUND_CHAINS,
-        StripTarget::Send(..) | StripTarget::Dca(_) => &FADER_ONLY,
+        // A route has no meter of its own to place at all — it reads the far
+        // end's — so this is never asked of one. The two fader-relative points
+        // are the answer that claims least where it is.
+        StripTarget::Send(..)
+        | StripTarget::Dca(_)
+        | StripTarget::BusOut(..)
+        | StripTarget::Direct(..) => &FADER_ONLY,
     }
 }
 
@@ -822,6 +828,14 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 ..reading
             })
         }
+        // **A route carries no control at all**, so a surface can hold no cell
+        // for one: it has no fader, no mute, no solo, no analyzer and no tap
+        // point, and the one thing it does have — whether it is wired — is not a
+        // `StripControl`. None of its buttons is right-clickable onto a surface
+        // for exactly that reason, so this is never reached from a press; it is
+        // reached from a *stored* cell, which is why the honest answer is that
+        // there is nothing to read rather than a defaulted zero.
+        StripTarget::BusOut(..) | StripTarget::Direct(..) => None,
     }
 }
 
@@ -832,6 +846,11 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
 /// own on [`Global`], which is where the knowledge of how a change is applied,
 /// announced and sent already lives — this only chooses between them.
 fn write_strip(global: &Global, target: StripTarget, control: StripControl, position: i32) {
+    // **A route has no fader**, so the four controls below that name one simply
+    // do not act. A surface cannot hold a cell for one either — a route is not
+    // drawn with any of these buttons on it, so there is nothing to right-click
+    // onto a surface in the first place — which makes this the belt to that
+    // braces rather than a state anything can reach.
     let control_target = target.control();
 
     // Gain, mute and solo travel in one request, so whichever of the three is
@@ -844,12 +863,13 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
             }
             StripTarget::Bus(id) => Some(global.buses().borrow().get(&id)?.fader),
             StripTarget::Dca(id) => Some(global.dcas().borrow().get(&id)?.fader),
+            StripTarget::BusOut(..) | StripTarget::Direct(..) => None,
         }
     };
 
     match control {
         StripControl::Gain => {
-            let Some(fader) = fader(global) else {
+            let (Some(control_target), Some(fader)) = (control_target, fader(global)) else {
                 return;
             };
 
@@ -857,20 +877,24 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
             global.update_state(control_target, gain, fader.mute, fader.solo);
         }
         StripControl::Mute => {
-            let Some(fader) = fader(global) else {
+            let (Some(control_target), Some(fader)) = (control_target, fader(global)) else {
                 return;
             };
 
             global.update_state(control_target, fader.gain, position != 0, fader.solo);
         }
         StripControl::Solo => {
-            let Some(fader) = fader(global) else {
+            let (Some(control_target), Some(fader)) = (control_target, fader(global)) else {
                 return;
             };
 
             global.update_state(control_target, fader.gain, fader.mute, position != 0);
         }
-        StripControl::SoloSafe => global.set_solo_safe(control_target, position != 0),
+        StripControl::SoloSafe => {
+            if let Some(control_target) = control_target {
+                global.set_solo_safe(control_target, position != 0);
+            }
+        }
         StripControl::Trim => {
             if let StripTarget::Port(_, id) = target {
                 let knob = position.clamp(gain::TRIM_MIN, gain::TRIM_MAX);
@@ -885,7 +909,9 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
                 StripTarget::Port(_, id) => global.set_port_balance(id, balance),
                 StripTarget::Send(bus, port) => global.set_bus_input_balance(bus, port, balance),
                 StripTarget::Bus(id) => global.set_bus_balance(id, balance),
-                StripTarget::Dca(_) => {}
+                // Neither has one; see `read_strip`, which offers no control on
+                // a route at all.
+                StripTarget::Dca(_) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {}
             }
         }
         StripControl::Polarity(channel) => {
@@ -900,7 +926,7 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
                 StripTarget::Port(_, id) => global.set_port_analyze(id, analyze),
                 StripTarget::Send(bus, port) => global.set_bus_input_analyze(bus, port, analyze),
                 StripTarget::Bus(id) => global.set_bus_analyze(id, analyze),
-                StripTarget::Dca(_) => {}
+                StripTarget::Dca(_) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {}
             }
         }
         StripControl::Record => {
@@ -921,7 +947,7 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
                 StripTarget::Port(_, id) => global.set_port_meter(id, meter),
                 StripTarget::Send(bus, port) => global.set_bus_input_meter(bus, port, meter),
                 StripTarget::Bus(id) => global.set_bus_meter(id, meter),
-                StripTarget::Dca(_) => {}
+                StripTarget::Dca(_) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {}
             }
         }
         StripControl::Monitor => {

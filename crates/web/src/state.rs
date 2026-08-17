@@ -2320,11 +2320,21 @@ impl Global {
         // See `set_bus_input_channels`, including the creation. A destination
         // carries no fader and no enabled flag: the map is the whole of what it
         // is, so an empty one delivers nothing and there is nothing else to set.
+        //
+        // **Whether the row was there is part of the change.** `ChannelMap`'s
+        // default *is* `AUTO`, so making a route at the natural fold writes the
+        // value a defaulted entry already holds — and comparing only the values
+        // answers "nothing moved" while having just created the row. Nothing
+        // then emits the topic, and the button that made the route does not
+        // light: the first of the three bugs in "Changing something from the
+        // browser", exactly.
         let changed = match self.buses().borrow_mut().get_mut(&bus_id) {
-            Some(bus) => set(
-                &mut bus.outputs.entry(to_port).or_default().channels,
-                Some(channels),
-            ),
+            Some(bus) => {
+                bus.outputs
+                    .insert(to_port, BusOutput { channels })
+                    .map(|previous| previous.channels)
+                    != Some(channels)
+            }
             None => false,
         };
 
@@ -2355,8 +2365,10 @@ impl Global {
         to_port: PortId,
         channels: ChannelMap,
     ) {
+        // Whether the row was there is part of the change; see
+        // [`Self::set_bus_output_channels`], which this is the busless half of.
         let changed = match self.ports().borrow_mut().get_mut(&from_port) {
-            Some(port) => set(port.outputs.entry(to_port).or_default(), Some(channels)),
+            Some(port) => port.outputs.insert(to_port, channels) != Some(channels),
             None => false,
         };
 

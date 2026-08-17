@@ -30,8 +30,8 @@ use crate::ui::{
 };
 
 use self::components::{
-    Band, ClearSolo, ClockStatus, ConfigTarget, ControlMenu, Drag, FIRST_VIEW, Feeding, Load,
-    MeterConfig, MixConfigs, MixView, MixViewId, SurfaceConfigs, SurfaceId, SurfaceView,
+    Band, ClearSolo, ClockStatus, ConfigTarget, ControlMenu, Drag, FIRST_VIEW, Feeding, Flow, Load,
+    MeterConfig, MixConfigs, MixView, MixViewId, StripKey, SurfaceConfigs, SurfaceId, SurfaceView,
     TransportBar,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
@@ -803,10 +803,29 @@ impl Component for App {
                             bus.outputs.remove(&port_id);
                         }
 
+                        // And out of every direct out naming it, on both sides:
+                        // the ones leaving it went with the port itself, and
+                        // these are the ones aimed at it.
+                        for port in self.global.ports().borrow_mut().values_mut() {
+                            port.outputs.remove(&port_id);
+                        }
+
                         // The same cascade, for the same reason: a port that has
                         // gone is under no DCA, and no event says so per DCA.
                         for dca in self.global.dcas().borrow_mut().values_mut() {
                             dca.targets.remove(&api::DcaTarget::Port { id: port_id });
+                        }
+
+                        // A mixer given over to this port's routes is a mixer
+                        // showing a strip that is not there; see `close_sends`.
+                        // Both directions and both sides, because a stored view
+                        // outlives the port it names and nothing here knows
+                        // which of the four it was.
+                        for direction in [api::Direction::Input, api::Direction::Output] {
+                            for flow in [Flow::Receives, Flow::Sends] {
+                                let key = StripKey::Port(direction, port_id);
+                                redraw |= self.close_sends(ctx, Feeding::Routes(key, flow));
+                            }
                         }
 
                         let host = api::ChainHost::Port { id: port_id };
@@ -1027,7 +1046,14 @@ impl Component for App {
                         let host = api::ChainHost::Bus { id: bus_id };
                         self.global.plugins().borrow_mut().remove_host(host);
                         redraw |= self.close_plugin_window(host);
-                        redraw |= self.close_sends(ctx, Feeding::Bus(bus_id));
+                        // Both ways round: a bus that is gone has neither the
+                        // sends feeding it nor the outputs it fed, and a mixer
+                        // left showing either is a stored row that comes back on
+                        // the next join naming a bus that is not there.
+                        for flow in [Flow::Receives, Flow::Sends] {
+                            let feeding = Feeding::Routes(StripKey::Bus(bus_id), flow);
+                            redraw |= self.close_sends(ctx, feeding);
+                        }
                     }
                     api::StateEvent::DcaUpdated(api::DcaUpdatedEvent {
                         dca_id,

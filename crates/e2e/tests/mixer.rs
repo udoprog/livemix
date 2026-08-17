@@ -16,9 +16,9 @@ const EDIT_BAR: &str = "mix-edit-bar";
 /// The eye on each strip, which is the same rule: only while unlocked.
 const STRIP_SHOWN: &str = "[data-test='strip-shown']";
 
-/// The one bus strip, its sources button, and the heading of the section its
-/// sends take over.
-const BUS_SOURCES: &str = "strip[data-target-type='bus'] [data-test='sources']";
+/// The one bus strip, the button that shows what feeds it, and the heading of
+/// the section those strips take over.
+const BUS_SOURCES: &str = "strip[data-target-type='bus'] [data-test='receives']";
 const SENDS_TITLE: &str = "[data-test='sends-title']";
 
 /// The Edit toggle of the mixer showing a bus's sends, and its close button,
@@ -35,6 +35,13 @@ const SENDS_EDIT: &str =
 const SENDS_CLOSE: &str =
     "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='window-close']";
 
+/// The Edit toggle of the mixer showing what *feeds* a strip, told from the one
+/// showing what it sends to by its heading rather than by its identifier, which
+/// is drawn at random. Two mixers of routes can be up at once, one per
+/// direction, which is exactly what has to be told apart.
+const RECEIVES_EDIT: &str = "//*[@data-window][.//*[@data-test='sends-title']\
+     [contains(text(),'receives from')]]//*[@data-test='mix-edit']";
+
 /// The bus strip on the desk, and the sources button on it, in the mixer that is
 /// *not* showing a bus's sends.
 ///
@@ -43,7 +50,7 @@ const SENDS_CLOSE: &str =
 /// strip selector matches twice. Before one is up this still names the only
 /// mixer there is, so it reads the same either way.
 const MAIN_BUS_SOURCES: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
-     //strip[@data-target-type='bus']//*[@data-test='sources']";
+     //strip[@data-target-type='bus']//*[@data-test='receives']";
 
 /// The bus strip inside the sends mixer, which is the one a send strip is read
 /// *beside*. Strips line up within the run they are in; two mixers are two
@@ -205,6 +212,114 @@ async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there() -> Result
         // It is closed from its own titlebar, like any other window.
         driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
         driver.wait_count(SENDS_TITLE, 0).await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// **Every channel is between two sets of strips, and both are on offer.**
+///
+/// The gesture that used to be a bus's alone now reads either way and for any
+/// channel: an input port says what it sends to, an output port says what feeds
+/// it, and a bus does both. Which side a strip offers is decided by which side
+/// has an answer — nothing inside livemix feeds an input port, and an output
+/// port feeds nothing inside it, so the button on that side is *absent* rather
+/// than opening an empty run.
+///
+/// The routes drawn are the fader-less kind, which is the other half of the
+/// change: a bus destination and a direct out carry no level, so what the strip
+/// shows is the far end's name and meter and the one button that wires it.
+#[tokio::test]
+#[tracing::instrument]
+async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // One input and one output, so there is something on both sides.
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.press_nth("[data-test='add-input']", 0).await?;
+        driver.wait_count("strip[data-target-type='port']", 1).await?;
+        driver.press_nth("[data-test='add-output']", 0).await?;
+        driver.wait_count("strip[data-target-type='port']", 2).await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+
+        // **Each port offers exactly one direction**, and the bus offers both.
+        // Counted across the whole surface: one input, one output, one bus.
+        driver.wait_count("strip [data-test='sends']", 2).await?;
+        driver.wait_count("strip [data-test='receives']", 2).await?;
+
+        // What the input sends to: the bus, and the output port it could feed
+        // directly. Both are offered while the surface is unlocked, each with
+        // the button that would wire it.
+        driver
+            .press_nth("strip[data-target-type='port'] [data-test='sends']", 0)
+            .await?;
+
+        driver.wait_count(SENDS_TITLE, 1).await?;
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+        // The send into the bus, which has a fader, and the direct out, which
+        // has none. Both are drawn; only the first is a `bus-input`.
+        driver.wait_count(INPUT_STRIPS, 1).await?;
+        driver
+            .wait_count("strip[data-target-type='direct']", 1)
+            .await?;
+
+        // **A route has no fader, no mute and no solo**, which is the whole of
+        // what makes it a different kind of strip. The meter stays, because a
+        // route is read by what it carries.
+        driver
+            .wait_count("strip[data-target-type='direct'] .thumb", 0)
+            .await?;
+        driver
+            .wait_count("strip[data-target-type='direct'] [data-test='mute']", 0)
+            .await?;
+        driver
+            .wait_count("strip[data-target-type='direct'] [data-test='solo']", 0)
+            .await?;
+
+        // Wiring the direct out from here is one press, and it says so at once.
+        driver
+            .press_nth("strip[data-target-type='direct'] [data-test='strip-link']", 0)
+            .await?;
+
+        driver
+            .wait_count(
+                "strip[data-target-type='direct'] [data-test='strip-link'].active",
+                1,
+            )
+            .await?;
+
+        // **And read from the other end it is the same link.** Pressing the
+        // output port's receives opens a mixer of its own, which comes up in
+        // front of the one showing the sends — so what is on screen is that one,
+        // and the direct out is in it: drawn while this mixer is still *locked*,
+        // which is only true because it is wired. One link, two strips.
+        driver
+            .press_nth("strip[data-target-type='port'] [data-test='receives']", 0)
+            .await?;
+
+        driver
+            .wait_texts(SENDS_TITLE, ["output1 receives from"])
+            .await?;
+
+        driver
+            .wait_count("strip[data-target-type='direct']", 1)
+            .await?;
+
+        // The bus is not routed to this output, so locked there is nothing to
+        // show for it; unlocking offers it with the button that would wire it.
+        driver
+            .wait_count("strip[data-target-type='bus-output']", 0)
+            .await?;
+
+        driver.press_nth(By::XPath(RECEIVES_EDIT), 0).await?;
+        driver
+            .wait_count("strip[data-target-type='bus-output']", 1)
+            .await?;
+
         Ok(())
     })
     .await?;

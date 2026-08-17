@@ -1,4 +1,4 @@
-use api::{Direction, Kind};
+use api::{Direction, Kind, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -8,10 +8,10 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    Feeding, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey, StripTarget,
+    Feeding, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey, StripTarget,
 };
 use crate::l10n::{L10n, args};
-use crate::state::{Change, Listener};
+use crate::state::{Change, Listener, Port};
 
 /// What an empty slot at the end of a run of strips adds when pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,16 +258,6 @@ impl Component for Mix {
             // given over to is stored, so it outlives the thing it names.
             let given_over = feeding.filter(|_| direction == Direction::Input).and_then(
                 |feeding| match feeding {
-                    Feeding::Bus(bus_id) => {
-                        let bus = buses.get(&bus_id)?;
-
-                        Some((
-                            self.l10n
-                                .msg("mix-group-sends", &args([("bus", bus.name.as_str())])),
-                            Group::Buses.icon(),
-                            self.send_strips(ctx, bus),
-                        ))
-                    }
                     Feeding::Dca(dca_id) => {
                         let dcas = self.global.dcas().borrow();
                         let dca = dcas.get(&dca_id)?;
@@ -278,6 +268,24 @@ impl Component for Mix {
                             Group::Dcas.icon(),
                             self.ride_strips(ctx, dca),
                         ))
+                    }
+                    // **Every channel is between two sets of strips**, and this
+                    // is either of them: what feeds it, or what it feeds. The
+                    // four cases below are the four the model actually has —
+                    // an input port only sends, an output port only receives,
+                    // and a bus does both, because a bus is what a mix is.
+                    Feeding::Routes(key, flow) => {
+                        let (name, icon) = self.route_head(key)?;
+
+                        let title = self.l10n.msg(
+                            match flow {
+                                Flow::Receives => "mix-group-receives",
+                                Flow::Sends => "mix-group-sends",
+                            },
+                            &args([("name", name.as_str())]),
+                        );
+
+                        Some((title, icon, self.route_strips(ctx, key, flow)))
                     }
                 },
             );
@@ -341,16 +349,19 @@ impl Component for Mix {
             })
         };
 
-        // A bus is one strip here, and only one: the sends feeding it are shown
-        // where the inputs are, not beside it. See `Feeding`.
+        // A bus is one strip here, and only one: the strips either side of it
+        // are shown where the inputs are, not beside it. See `Feeding`.
         //
-        // A bus whose sends are on show is itself always shown, whatever the
-        // Buses toggle says, because the bus strip carries the button that turns
-        // them off again; hiding it would leave the surface stuck showing sends
+        // A bus whose routes are on show is itself always shown, whatever the
+        // Buses toggle says, because the bus strip carries the buttons that turn
+        // them off again; hiding it would leave the surface stuck showing routes
         // with nothing to press.
         let bus_strip = |bus: &&crate::state::Bus| -> Option<Html> {
             let bus_id = bus.id;
-            let sending = feeding == Some(Feeding::Bus(bus_id));
+
+            let sending = feeding
+                .and_then(Feeding::routes)
+                .is_some_and(|(key, _)| key == StripKey::Bus(bus_id));
 
             if !sending && !config.show_buses {
                 return None;
@@ -466,6 +477,12 @@ impl Mix {
             StripTarget::Send(bus, port) => format!("bus-input-{bus}-{port}"),
             StripTarget::Bus(id) => format!("bus-{id}"),
             StripTarget::Dca(id) => format!("dca-{id}"),
+            // The route rather than the direction it is read in: the same link
+            // seen from either end is the same link, and a key that carried the
+            // flow would rebuild every strip when a section changed direction —
+            // which is exactly the run that has just been replaced anyway.
+            StripTarget::BusOut(bus, port, _) => format!("bus-output-{bus}-{port}"),
+            StripTarget::Direct(from, to, _) => format!("direct-{from}-{to}"),
         };
 
         html! {
@@ -505,6 +522,187 @@ impl Mix {
             .into_iter()
             .map(|p| self.strip(ctx, StripTarget::Send(bus.id, p.id)))
             .collect()
+    }
+
+    /// What the section is named after, and the picture that stands with it:
+    /// the strip whose routes are on show, or `None` where that strip is gone.
+    ///
+    /// A strip that has been removed answers `None` and the section goes back to
+    /// being the inputs, rather than the inputs disappearing along with the bus
+    /// somebody removed: what a mixer is given over to is *stored*, so it
+    /// outlives the thing it names.
+    fn route_head(&self, key: StripKey) -> Option<(String, &'static str)> {
+        Some(match key {
+            StripKey::Port(direction, id) => {
+                let ports = self.global.ports().borrow();
+                (
+                    ports.get(&id)?.name.clone(),
+                    Group::Ports(direction).icon(),
+                )
+            }
+            StripKey::Bus(id) => {
+                let buses = self.global.buses().borrow();
+                (buses.get(&id)?.name.clone(), Group::Buses.icon())
+            }
+            // A DCA is never a route; see `Feeding`.
+            StripKey::Dca(_) => return None,
+        })
+    }
+
+    /// The strips on the other end of one strip's routes, drawn where the input
+    /// strips would be.
+    ///
+    /// **Locked, only what is actually wired is drawn; unlocked, everything that
+    /// could be**, each carrying the link button that makes or breaks it at
+    /// `ChannelMap::AUTO` — which is the rule the sends have always followed,
+    /// applied to the other three directions.
+    fn route_strips(&self, ctx: &Context<Self>, key: StripKey, flow: Flow) -> Vec<Html> {
+        match (key, flow) {
+            // A bus's receives: the sends summed into it, each its own fader.
+            // The one direction with a level of its own, which is why it has
+            // always been the one this section could show.
+            (StripKey::Bus(bus_id), Flow::Receives) => {
+                let buses = self.global.buses().borrow();
+
+                let Some(bus) = buses.get(&bus_id) else {
+                    return Vec::new();
+                };
+
+                self.send_strips(ctx, bus)
+            }
+            // A bus's sends: the output ports the finished mix is delivered to.
+            (StripKey::Bus(bus_id), Flow::Sends) => {
+                let buses = self.global.buses().borrow();
+
+                let Some(bus) = buses.get(&bus_id) else {
+                    return Vec::new();
+                };
+
+                self.port_strips(ctx, Direction::Output, |to| {
+                    !bus.output_delivery(to)
+                        .is_empty(bus.kind.channels(), to.kind.channels())
+                })
+                .into_iter()
+                .map(|id| self.strip(ctx, StripTarget::BusOut(bus_id, id, flow)))
+                .collect()
+            }
+            // An input port's sends: the buses it feeds, and the outputs it
+            // feeds directly. Two runs, in signal order — through the mix first,
+            // and straight out after it.
+            (StripKey::Port(Direction::Input, from_id), Flow::Sends) => {
+                let editing = self.view.editing(ctx.props().view);
+                let buses = self.global.buses().borrow();
+                let ports = self.global.ports().borrow();
+
+                let Some(from) = ports.get(&from_id) else {
+                    return Vec::new();
+                };
+
+                let mut into = buses
+                    .values()
+                    .filter(|b| {
+                        editing
+                            || !b
+                                .input_delivery(from)
+                                .is_empty(from.kind.channels(), b.kind.channels())
+                    })
+                    .map(|b| (b.order, b.id))
+                    .collect::<Vec<_>>();
+
+                into.sort();
+
+                let mut out = into
+                    .into_iter()
+                    .map(|(_, bus_id)| self.strip(ctx, StripTarget::Send(bus_id, from_id)))
+                    .collect::<Vec<_>>();
+
+                out.extend(
+                    self.port_strips(ctx, Direction::Output, |to| {
+                        !from
+                            .direct_delivery(to)
+                            .is_empty(from.kind.channels(), to.kind.channels())
+                    })
+                    .into_iter()
+                    .map(|to_id| self.strip(ctx, StripTarget::Direct(from_id, to_id, flow))),
+                );
+
+                out
+            }
+            // An output port's receives: the buses delivered into it, and the
+            // inputs delivered into it directly. The same two runs read the
+            // other way round.
+            (StripKey::Port(Direction::Output, to_id), Flow::Receives) => {
+                let editing = self.view.editing(ctx.props().view);
+                let buses = self.global.buses().borrow();
+                let ports = self.global.ports().borrow();
+
+                let Some(to) = ports.get(&to_id) else {
+                    return Vec::new();
+                };
+
+                let mut from_buses = buses
+                    .values()
+                    .filter(|b| {
+                        editing
+                            || !b
+                                .output_delivery(to)
+                                .is_empty(b.kind.channels(), to.kind.channels())
+                    })
+                    .map(|b| (b.order, b.id))
+                    .collect::<Vec<_>>();
+
+                from_buses.sort();
+
+                let mut out = from_buses
+                    .into_iter()
+                    .map(|(_, bus_id)| self.strip(ctx, StripTarget::BusOut(bus_id, to_id, flow)))
+                    .collect::<Vec<_>>();
+
+                out.extend(
+                    self.port_strips(ctx, Direction::Input, |from| {
+                        !from
+                            .direct_delivery(to)
+                            .is_empty(from.kind.channels(), to.kind.channels())
+                    })
+                    .into_iter()
+                    .map(|from_id| self.strip(ctx, StripTarget::Direct(from_id, to_id, flow))),
+                );
+
+                out
+            }
+            // The two directions the model has no answer for: what feeds an
+            // input port and what an output port feeds are both the *graph*,
+            // which the patchbay shows. The button that would ask is not drawn
+            // on those strips, so this is only reached from a stored view.
+            _ => Vec::new(),
+        }
+    }
+
+    /// The ports of one side, in surface order, filtered to those that are wired
+    /// while the surface is locked and all of them while it is not.
+    ///
+    /// Said once because all four of the runs above need it and the rule is the
+    /// same for every one of them: locked, a route section is what is *there*;
+    /// unlocked, it is everything that could be, so the link beside each is what
+    /// makes it.
+    fn port_strips(
+        &self,
+        ctx: &Context<Self>,
+        direction: Direction,
+        wired: impl Fn(&Port) -> bool,
+    ) -> Vec<PortId> {
+        let editing = self.view.editing(ctx.props().view);
+        let ports = self.global.ports().borrow();
+
+        let mut of_direction = ports
+            .values()
+            .filter(|p| p.direction == direction)
+            .filter(|p| editing || wired(p))
+            .map(|p| (p.order, p.id))
+            .collect::<Vec<_>>();
+
+        of_direction.sort();
+        of_direction.into_iter().map(|(_, id)| id).collect()
     }
 
     /// The strips one DCA is riding, drawn where the input strips would be.

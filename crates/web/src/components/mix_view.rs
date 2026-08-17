@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::Flow;
 use crate::ui::{GraphFilter, WindowKind};
 
 use crate::l10n::L10n;
@@ -144,25 +145,45 @@ impl Group {
 
 /// What one mixer's inputs section has been given over to, when it has been.
 ///
-/// Both are the same gesture (a strip asking "what feeds me?" and getting the
-/// answer where the inputs were), and they differ only in what the button on
-/// each strip does when pressed: a bus makes a route, a DCA takes the strip
-/// under it.
+/// Every one of these is the same gesture — a strip asking "what is on the other
+/// end of me?" and getting the answer where the inputs were — and they differ
+/// only in what the button on each strip beside the answer does when pressed.
+///
+/// **A DCA is its own variant and not a route**, because it is not one: a DCA
+/// carries no signal, so nothing flows either way through it, and the strips
+/// under it are an assignment rather than a wiring. It has one reading where
+/// every other strip has two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Feeding {
-    Bus(BusId),
+    /// The strips a DCA rides.
     Dca(DcaId),
+    /// What feeds a strip, or what it feeds. The [`Flow`] says which.
+    Routes(StripKey, Flow),
 }
 
 impl Feeding {
-    /// The same tokens a [`StripKey`] uses for the same two strips, because
-    /// this names one of them: the section is showing what feeds *that* bus or
-    /// rides *that* DCA, and a second spelling of a bus id in one payload is a
-    /// second thing to keep in step.
+    /// The strips *this* one is showing routes for, if it is showing routes at
+    /// all.
+    pub(crate) fn routes(self) -> Option<(StripKey, Flow)> {
+        match self {
+            Feeding::Routes(key, flow) => Some((key, flow)),
+            Feeding::Dca(_) => None,
+        }
+    }
+
+    /// The same tokens a [`StripKey`] uses for the same strips, because this
+    /// names one of them: the section is showing what feeds *that* strip, or
+    /// what rides *that* DCA, and a second spelling of a bus id in one payload
+    /// is a second thing to keep in step.
+    ///
+    /// A route is that token behind an arrow saying which way it is being read.
+    /// A DCA carries none, which is also what tells the two apart on the way
+    /// back in.
     fn to_token(self) -> String {
         match self {
-            Feeding::Bus(id) => StripKey::Bus(id).to_token(),
             Feeding::Dca(id) => StripKey::Dca(id).to_token(),
+            Feeding::Routes(key, Flow::Receives) => format!("<{}", key.to_token()),
+            Feeding::Routes(key, Flow::Sends) => format!(">{}", key.to_token()),
         }
     }
 
@@ -171,10 +192,26 @@ impl Feeding {
     /// its whole arrangement over one of these would be losing the hidden strips
     /// to a setting nobody would miss.
     fn from_token(token: &str) -> Option<Self> {
-        match StripKey::from_token(token)? {
-            StripKey::Bus(id) => Some(Feeding::Bus(id)),
-            StripKey::Dca(id) => Some(Feeding::Dca(id)),
-            StripKey::Port(..) => None,
+        let (flow, rest) = match token.split_at_checked(1)? {
+            ("<", rest) => (Flow::Receives, rest),
+            (">", rest) => (Flow::Sends, rest),
+            // No arrow is a DCA's assignments, which is the one reading with no
+            // direction to it. A payload from before routes had a direction
+            // spelled a bus here and meant its sends, so that is what it still
+            // reads as.
+            _ => {
+                return match StripKey::from_token(token)? {
+                    StripKey::Dca(id) => Some(Feeding::Dca(id)),
+                    key @ StripKey::Bus(_) => Some(Feeding::Routes(key, Flow::Receives)),
+                    StripKey::Port(..) => None,
+                };
+            }
+        };
+
+        match StripKey::from_token(rest)? {
+            // A DCA is never a route; see the type's own note.
+            StripKey::Dca(_) => None,
+            key => Some(Feeding::Routes(key, flow)),
         }
     }
 }
@@ -995,7 +1032,7 @@ mod tests {
 
     use api::{Direction, MixId, PortId};
 
-    use super::{FIRST_VIEW, Group, MixConfig, MixConfigs, PAGE_ALL, StripKey};
+    use super::{FIRST_VIEW, Flow, Group, MixConfig, MixConfigs, PAGE_ALL, StripKey};
 
     #[test]
     fn everything_is_one_page_until_a_size_is_chosen() {
@@ -1111,7 +1148,10 @@ mod tests {
                     show_buses: false,
                     show_dcas: false,
                     page_size: 8,
-                    feeding: Some(super::Feeding::Bus(api::BusId::new(3))),
+                    feeding: Some(super::Feeding::Routes(
+                        StripKey::Bus(api::BusId::new(3)),
+                        Flow::Receives,
+                    )),
                     ..MixConfig::default()
                 },
             )
@@ -1141,8 +1181,21 @@ mod tests {
     #[test]
     fn send_to_fader_survives_the_round_trip() {
         for feeding in [
-            super::Feeding::Bus(api::BusId::new(3)),
+            // Every reading there is: a DCA's assignments, and each of the four
+            // ways a strip's routes can be looked at. The *direction* is the
+            // part worth asserting — a token that stored only which strip would
+            // read a mixer showing what a bus sends back as what feeds it.
             super::Feeding::Dca(api::DcaId::new(9)),
+            super::Feeding::Routes(StripKey::Bus(api::BusId::new(3)), Flow::Receives),
+            super::Feeding::Routes(StripKey::Bus(api::BusId::new(3)), Flow::Sends),
+            super::Feeding::Routes(
+                StripKey::Port(Direction::Input, api::PortId::new(4)),
+                Flow::Sends,
+            ),
+            super::Feeding::Routes(
+                StripKey::Port(Direction::Output, api::PortId::new(5)),
+                Flow::Receives,
+            ),
         ] {
             let configs = MixConfigs::default().with(
                 FIRST_VIEW,
