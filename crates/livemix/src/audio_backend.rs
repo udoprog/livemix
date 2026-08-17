@@ -811,6 +811,20 @@ fn device_props(
         // makes the scratch a handoff between two cycles of the same graph
         // instead of between two graphs. See `LIVEMIX_GROUP`.
         (prop::NODE_GROUP.as_str(), LIVEMIX_GROUP.to_owned()),
+        // **Scheduled the way the mixer is, because the two hand blocks to each
+        // other.** `node.async` sets `PW_NODE_ACTIVATION_FLAG_ASYNC`, and the
+        // driver leaves such a node out of the `pending` count it waits on
+        // (`impl-node.c`). The mixer's node has carried it from the start, so a
+        // device without it was the one half of the pair the driver held to a
+        // per-cycle deadline while the other floated — two nodes meeting in
+        // `Device::scratch` with no fixed phase between them. That is a block
+        // carried away before the mixer had filled it, or the same block carried
+        // twice, which is what the crackle on a device output was.
+        //
+        // Both async, both triggered every cycle and neither waited for, their
+        // wakeups arrive together and the order `run_stream` puts them in is the
+        // whole of what decides which runs first.
+        (prop::NODE_ASYNC.as_str(), "true".to_owned()),
         // What says the node is livemix's, beyond a name a user chose and could
         // choose again elsewhere. The port identifier rather than a bare flag,
         // so a node in the graph can be traced back to the strip it stands for.
@@ -4261,6 +4275,29 @@ mod tests {
         );
 
         assert!(props.contains(&(prop::NODE_GROUP.as_str(), LIVEMIX_GROUP.to_owned())));
+    }
+
+    /// **A device is scheduled the way the mixer is**, and for a sharper reason
+    /// than the group: the two hand blocks to each other through
+    /// `Device::scratch`.
+    ///
+    /// The same half of it is reachable as above — the mixer's own properties
+    /// are built where it is created — so what is stood over here is that a
+    /// device asks for async scheduling at all. Dropped, the driver holds the
+    /// device to a per-cycle deadline and lets the mixer float, the two meet in
+    /// the scratch with no fixed phase, and the failure is again not a broken
+    /// build but a crackle on whatever is listening.
+    #[test]
+    fn a_device_is_scheduled_the_way_the_mixer_is() {
+        let props = device_props(
+            ApiPortId::new(3),
+            Direction::Output,
+            "monitors",
+            Kind::Stereo,
+            None,
+        );
+
+        assert!(props.contains(&(prop::NODE_ASYNC.as_str(), "true".to_owned())));
     }
 
     /// The scratch is provisioned on the control plane, so a cycle only ever
