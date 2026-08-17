@@ -272,6 +272,7 @@ impl Bridge {
             channels: Vec::new(),
             scratch: Vec::new(),
             frames: 0,
+            filled: false,
             peers: false,
             control: Some(p.control.clone()),
             published: None,
@@ -974,6 +975,24 @@ struct Device {
     /// How many frames of `scratch` the last writer filled. Read by the other
     /// side to know how much of the block is this cycle's.
     frames: usize,
+    /// Whether `scratch` holds a block the mixer has produced and this device
+    /// has not yet carried away. **An output side only.**
+    ///
+    /// **A block crosses exactly once, whatever order the two nodes are woken
+    /// in.** The two run once per cycle each and the wakeups normally arrive
+    /// together, which is what the order in `run_stream` is for; but a cycle
+    /// whose wakeups land in two batches puts the device ahead of the mixer, and
+    /// the scratch is one buffer with no notion of having been read. Left to
+    /// itself the device carries the *same* block away twice, which is a repeated
+    /// block in the middle of a stream — the click that is heard as distortion,
+    /// and the reason this is a flag rather than a comment about it being
+    /// unlikely.
+    ///
+    /// So a device that finds nothing new writes the silence a cycle it has
+    /// nothing for should carry, and the phase is right again on the next one.
+    /// A gap is a smaller artefact than a repeat, and unlike a repeat it cannot
+    /// compound.
+    filled: bool,
     /// Whether anything is linked to this node, left here by its own callback
     /// because that is the only side that can see. See `Transport::has_peers`,
     /// which is what it is for.
@@ -1261,6 +1280,113 @@ impl<'a> AudioBackend<'a> {
         }
     }
 
+    /// Take one node's cycle, whether it is the one this wakeup was delivered
+    /// for or merely one that is ready beside it.
+    ///
+    /// The node that woke us has already been taken out of the ready set by the
+    /// event that carried it, so asking the set for it would answer no and its
+    /// cycle would go unrun. Held here instead and claimed as its turn comes,
+    /// which is what lets the three passes below be written as one order rather
+    /// than as an order with a hole in it wherever the woken node happens to sit.
+    #[inline]
+    fn claim(&mut self, node: ClientNodeId, signalled: &mut Option<ClientNodeId>) -> bool {
+        if *signalled == Some(node) {
+            *signalled = None;
+            return true;
+        }
+
+        self.stream.take_process(node)
+    }
+
+    /// Every device facing one way that has a cycle waiting, run in slab order.
+    ///
+    /// Slab order within a direction and not between them: two inputs do not
+    /// feed each other, so the only order that means anything is the one the
+    /// caller puts these passes in.
+    fn process_devices(
+        &mut self,
+        direction: Direction,
+        signalled: &mut Option<ClientNodeId>,
+    ) -> Result<()> {
+        for index in 0..self.bridge.devices.len() {
+            let Some(device) = self.bridge.device(index) else {
+                continue;
+            };
+
+            if device.direction != direction {
+                continue;
+            }
+
+            let Some(id) = device.node else {
+                continue;
+            };
+
+            if self.claim(id, signalled) {
+                self.process_device(id)?;
+            }
+        }
+
+        Ok(())
+    }
+
+    /// One cycle of the mixer itself: the whole of `read_inputs` through
+    /// `write_outputs`, and what it reports about how long that took.
+    fn process_main(&mut self, node: ClientNodeId, alloc: &mut bumpalo::Bump) -> Result<()> {
+        let node = self.stream.node(node)?;
+        alloc.reset();
+
+        let mut transport = PipeWire::new(
+            node,
+            &mut self.bridge.stats,
+            &mut self.bridge.devices,
+            alloc,
+        );
+
+        self.inner
+            .process(alloc, &mut transport)
+            .context("Processing node")?;
+
+        // Publish the negotiated sample rate so the web layer can label spectrum
+        // frequencies, and the quantum beside it so it can report the latency the
+        // graph is actually running at. Cheap relaxed stores per cycle.
+        self.client.shared().set_graph_rate(self.inner.graph_rate);
+        self.client
+            .shared()
+            .set_graph_quantum(self.inner.duration as u32);
+
+        if self.inner.publish_timings && !self.inner.timings.is_empty() {
+            self.inner.publish_timings = false;
+            let timings = &self.inner.timings;
+            let mut update = Timings {
+                sum: 0,
+                sum_squares: 0,
+                count: timings.len() as u64,
+                min: u64::MAX,
+                max: u64::MIN,
+                health: self.inner.health,
+            };
+
+            for &s in timings {
+                update.sum = update.sum.saturating_add(s);
+                // Squared in the same pass, which is what lets a deviation be
+                // worked out without keeping the window around to walk a second
+                // time. A cycle is bounded by the graph's own period, so the
+                // square of one is far inside `u64` and a window of them is too;
+                // the saturation is there for the same reason `sum`'s is, which
+                // is that a pathological reading must not panic the audio thread.
+                update.sum_squares = update.sum_squares.saturating_add(s.saturating_mul(s));
+                update.min = update.min.min(s);
+                update.max = update.max.max(s);
+            }
+
+            self.client.shared().update_timings(update);
+        }
+
+        // Meter levels are computed inline in `process` and published to
+        // per-target atomics; nothing is shipped from here.
+        Ok(())
+    }
+
     /// One cycle of a port standing as a node of its own.
     ///
     /// **This is the whole of what a device does**: one pass copying a block
@@ -1355,6 +1481,13 @@ impl<'a> AudioBackend<'a> {
             Direction::Output => {
                 let mut peers = false;
 
+                // Whether the mixer has filled the scratch since this device
+                // last emptied it. A cycle that finds it empty is one this node
+                // was woken for ahead of the mixer, and it carries silence
+                // rather than the block it carried last time; see
+                // `Device::filled`.
+                let fresh = device.filled;
+
                 for (channel, &local) in device.channels.iter().enumerate() {
                     let Ok(port) = node.ports.get(Direction::Output, local) else {
                         continue;
@@ -1377,14 +1510,22 @@ impl<'a> AudioBackend<'a> {
                     let block = device.scratch.get(channel).map_or(&[][..], Vec::as_slice);
                     let len = region.len().min(device.frames).min(block.len());
 
-                    // SAFETY: The region is at least `len` samples long, and the
-                    // scratch it is copied out of is distinct memory.
-                    unsafe {
-                        ptr::copy_nonoverlapping(
-                            block.as_ptr(),
-                            region.as_mut_ptr().cast::<f32>(),
-                            len,
-                        );
+                    if fresh {
+                        // SAFETY: The region is at least `len` samples long, and
+                        // the scratch it is copied out of is distinct memory.
+                        unsafe {
+                            ptr::copy_nonoverlapping(
+                                block.as_ptr(),
+                                region.as_mut_ptr().cast::<f32>(),
+                                len,
+                            );
+                        }
+                    } else {
+                        // SAFETY: The region is at least `len` samples long, and
+                        // writing every one of them is what initializes it.
+                        unsafe {
+                            ptr::write_bytes(region.as_mut_ptr().cast::<f32>(), 0, len);
+                        }
                     }
 
                     data.write_chunk(ffi::Chunk {
@@ -1398,6 +1539,9 @@ impl<'a> AudioBackend<'a> {
                     ob.have_data();
                 }
 
+                // Taken once, after the whole width has gone out: a stereo
+                // device is one block, not two.
+                device.filled = false;
                 device.peers = peers;
             }
         }
@@ -1480,108 +1624,54 @@ impl<'a> AudioBackend<'a> {
                         bail!("Unsupported object kind {kind:?}");
                     }
                 },
-                // **A device's node has a cycle of its own**, and it is not the
-                // mixer's: all it does is move a block between its own buffers
-                // and the scratch. Answered first, so the mixer's own arm below
-                // stays the one thing it always was.
-                StreamEvent::Process(node) if Some(node) != self.current_node => {
-                    self.process_device(node)?;
-                }
-                StreamEvent::Process(node) => {
-                    // **An input device has to run before the mixer, and the
-                    // order it would otherwise get is meaningless.**
-                    //
-                    // Ready nodes are handed out lowest identifier first, which
-                    // is the order they were *made* in: the livemix node is
-                    // created at startup and every device after it, so the mixer
-                    // always came first. That is right for an output device —
-                    // the mixer fills the scratch and the device carries it away
-                    // in the same wakeup — and exactly wrong for an input, whose
-                    // block the mixer would read one cycle before it was
-                    // written, every cycle, for as long as it ran.
-                    //
-                    // Both callbacks are on this thread, so the order is ours to
-                    // choose rather than the graph's to decide. Taking the input
-                    // devices out of the set first makes one wakeup carry
-                    // `inputs -> mix -> outputs`, which is the order the audio
-                    // actually travels in. A device not ready in this wakeup is
-                    // simply not here to take, and reads a block late — which is
-                    // the trade an unlinked node makes and is unchanged.
-                    for index in 0..self.bridge.devices.len() {
-                        let Some(device) = self.bridge.device(index) else {
-                            continue;
-                        };
+                // **The order within a cycle is ours, and it is stated here
+                // rather than inherited.**
+                //
+                // Ready nodes are otherwise handed out lowest identifier first,
+                // which is the order they were *made* in and says nothing about
+                // how audio travels between them. It happened to put the mixer
+                // ahead of every device, which is right for an output — the
+                // mixer fills the scratch and the device carries it away in the
+                // same wakeup — and exactly wrong for an input, whose block the
+                // mixer would read one cycle before it was written, every cycle,
+                // for as long as it ran.
+                //
+                // Both callbacks are on this thread, so the order is ours to
+                // choose rather than the graph's to decide, and one wakeup is
+                // made to carry `inputs -> mix -> outputs` whichever of the three
+                // was woken for. Stated as the three passes below rather than
+                // left to the identifiers, because the identifiers are a slab's
+                // and the invariant is the signal's: a device that came to hold a
+                // lower one than the mixer would have carried a stale block away
+                // before the mixer had filled it, which is the very thing this
+                // order exists to stop.
+                //
+                // A device not ready in this wakeup is simply not here to take,
+                // and is a block late — the trade an unlinked node makes and is
+                // unchanged.
+                StreamEvent::Process(signalled) => {
+                    // The node whose wakeup brought us here is already out of the
+                    // ready set, so it is claimed from here as its turn comes
+                    // rather than taken from the set a second time.
+                    let mut signalled = Some(signalled);
 
-                        if device.direction != Direction::Input {
-                            continue;
-                        }
+                    self.process_devices(Direction::Input, &mut signalled)?;
 
-                        let Some(id) = device.node else {
-                            continue;
-                        };
-
-                        if self.stream.take_process(id) {
-                            self.process_device(id)?;
-                        }
+                    if let Some(main) = self.current_node
+                        && self.claim(main, &mut signalled)
+                    {
+                        self.process_main(main, alloc)?;
                     }
 
-                    let node = self.stream.node(node)?;
-                    alloc.reset();
+                    self.process_devices(Direction::Output, &mut signalled)?;
 
-                    let mut transport = PipeWire::new(
-                        node,
-                        &mut self.bridge.stats,
-                        &mut self.bridge.devices,
-                        alloc,
-                    );
-
-                    self.inner
-                        .process(alloc, &mut transport)
-                        .context("Processing node")?;
-
-                    // Publish the negotiated sample rate so the web layer can
-                    // label spectrum frequencies, and the quantum beside it so
-                    // it can report the latency the graph is actually running
-                    // at. Cheap relaxed stores per cycle.
-                    self.client.shared().set_graph_rate(self.inner.graph_rate);
-                    self.client
-                        .shared()
-                        .set_graph_quantum(self.inner.duration as u32);
-
-                    if self.inner.publish_timings && !self.inner.timings.is_empty() {
-                        self.inner.publish_timings = false;
-                        let timings = &self.inner.timings;
-                        let mut update = Timings {
-                            sum: 0,
-                            sum_squares: 0,
-                            count: timings.len() as u64,
-                            min: u64::MAX,
-                            max: u64::MIN,
-                            health: self.inner.health,
-                        };
-
-                        for &s in timings {
-                            update.sum = update.sum.saturating_add(s);
-                            // Squared in the same pass, which is what lets a
-                            // deviation be worked out without keeping the window
-                            // around to walk a second time. A cycle is bounded by
-                            // the graph's own period, so the square of one is far
-                            // inside `u64` and a window of them is too; the
-                            // saturation is there for the same reason `sum`'s is,
-                            // which is that a pathological reading must not
-                            // panic the audio thread.
-                            update.sum_squares =
-                                update.sum_squares.saturating_add(s.saturating_mul(s));
-                            update.min = update.min.min(s);
-                            update.max = update.max.max(s);
-                        }
-
-                        self.client.shared().update_timings(update);
+                    // Neither the mixer nor a device this bridge still has: a
+                    // node whose slab entry went while its wakeup was in flight.
+                    // Answered rather than dropped, since a node that never
+                    // completes is one the graph waits on.
+                    if let Some(node) = signalled {
+                        self.process_device(node)?;
                     }
-
-                    // Meter levels are computed inline in `process` and
-                    // published to per-target atomics; nothing is shipped from
-                    // here.
                 }
                 StreamEvent::SetPortParam(SetPortParamEvent {
                     node_id,
@@ -3679,6 +3769,7 @@ impl Transport for PipeWire<'_, '_> {
                 let len = block.len().min(samples.len());
                 block[..len].copy_from_slice(&samples[..len]);
                 device.frames = len;
+                device.filled = true;
                 return 0;
             }
             None => return 0,
@@ -4184,6 +4275,7 @@ mod tests {
             channels: Vec::new(),
             scratch: Vec::new(),
             frames: 0,
+            filled: false,
             peers: false,
             control: None,
             published: None,
