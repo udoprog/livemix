@@ -331,7 +331,25 @@ impl Client {
             node_change_mask |= flags::NodeChangeMask::PARAMS;
         }
 
-        let node_flags = flags::Node::IN_DYNAMIC_PORTS | flags::Node::OUT_DYNAMIC_PORTS;
+        // **Nothing is claimed that is not implemented**, and the dynamic-port
+        // flags were the largest such claim. They say "the server may add and
+        // remove ports on me" (`SPA_NODE_FLAG_IN_DYNAMIC_PORTS` in
+        // `spa/node/node.h`), which livemix cannot honour and should never want
+        // to: a node's ports *are* the strip layout, decided here and nowhere
+        // else. The events that answer the claim — `AddPort` and `RemovePort` —
+        // have never been dispatched.
+        //
+        // It has been harmless only by accident. `pw_impl_node_get_free_port_id`
+        // refuses when `n_ports >= max_ports`, and the maxima below have always
+        // been zero, so `module-link-factory`'s node-to-node path (a link naming
+        // no ports, which is what `pw-link <node> <node>` asks for) died before
+        // reaching this client. Anything that set a maximum would have made it
+        // live, against a client that answers with a log line.
+        //
+        // Withdrawn rather than implemented, so a link that names no port is
+        // refused by the daemon with a reason instead of being handed to a node
+        // that will not build it.
+        let node_flags = flags::Node::NONE;
 
         pod.as_mut().write_struct(|st| {
             st.field().write_sized(change_mask)?;

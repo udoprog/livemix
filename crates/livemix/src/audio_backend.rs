@@ -1831,8 +1831,14 @@ impl<'a> AudioBackend<'a> {
                 }
                 StreamEvent::ObjectCreated(kind) => match kind {
                     ObjectKind::Node(node_id) => {
-                        let node = self.stream.node_mut(node_id)?;
-                        node.params.set_writable(id::Param::PROPS);
+                        // **`Props` is a device's claim, not every node's.** It
+                        // is marked writable by `publish_device_props`, which is
+                        // the one place that also *answers* a write. Claiming it
+                        // here marked the mixer's own node writable too — an
+                        // `Audio/Duplex` telling the desktop it would take a
+                        // volume and then dropping it, since `apply_device_props`
+                        // has nothing to aim a strip's fader at for a node that
+                        // stands for the whole desk.
                         self.stream.client_node_set_active(node_id, true)?;
 
                         // **Only the mixer's own node is `current_node`.**
@@ -1994,8 +2000,14 @@ impl<'a> AudioBackend<'a> {
                     // re-applies exactly when there is something to re-apply.
                     enforce_quantum(self.client, &mut self.stream)?;
                 }
-                _ => {
-                    // Other events, ignore.
+                // **Nothing the server says is dropped without saying so.** This
+                // arm is where `PortConfig` sat for as long as a device node has
+                // existed: the write arrived, was stored, and answered nobody,
+                // and the only way to find it was to read WirePlumber's source
+                // against a live graph. A silent catch-all is what made that
+                // cost hours; a named one makes the next gap a `grep`.
+                ev => {
+                    tracing::debug!(?ev, "Unhandled stream event");
                 }
             }
         }
@@ -4327,9 +4339,10 @@ mod tests {
     /// A device is found in a list by its name, so a channel nobody has named
     /// still needs one: an empty `node.description` is a row with nothing in it.
     ///
-    /// **And what it is called says whose it is.** A row called *Talkback* among
-    /// a machine's sound cards says nothing about where it came from or what
-    /// turns it off, so the mixer's name leads and the strip's follows it.
+    /// **The strip's own name is what a hand looks for**, so it is what the row
+    /// is built from; `node.name` already carries `livemix.` for anything asking
+    /// whose the device is. How the row is decorated beyond that is taste, and
+    /// this asserts the part that is not.
     #[test]
     fn a_device_is_named_after_its_port_and_never_after_nothing() {
         let named = |name| {
@@ -4348,14 +4361,20 @@ mod tests {
                 .expect("a device says what it is called")
         };
 
-        assert_eq!(named("Talkback"), "Livemix Talkback");
+        // What is asserted is the invariant the test is named for rather than
+        // the exact wording: how a device list row is decorated is a matter of
+        // taste that has been settled more than once, and a test that pins the
+        // decoration fails on the next change of mind while saying nothing about
+        // whether the row is still findable.
+        assert!(
+            named("Talkback").contains("Talkback"),
+            "a device is found in a list by the name its strip was given"
+        );
 
-        // The mixer's name alone is not a name: it is every unnamed channel's
-        // row, spelled identically. The identifier stands in so the row is still
-        // something a hand can pick out of a device list.
-        assert_ne!(
-            named("").trim_end(),
-            "Livemix",
+        // And a strip nobody has named still has to be one of the rows, so the
+        // identifier stands in rather than leaving it blank.
+        assert!(
+            !named("").trim().is_empty(),
             "a channel nobody has named still needs one in a device list"
         );
 

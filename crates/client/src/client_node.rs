@@ -222,17 +222,13 @@ impl ClientNode {
         })
     }
 
-    /// Set max input ports.
-    pub fn set_max_input_ports(&mut self, value: u32) {
-        self.max_input_ports = value;
-        self.modified = true;
-    }
-
-    /// Set max output ports.
-    pub fn set_max_output_ports(&mut self, value: u32) {
-        self.max_output_ports = value;
-        self.modified = true;
-    }
+    // **There are deliberately no setters for the port maxima.** They are
+    // reported as zero, and zero is what refuses `module-link-factory`'s
+    // node-to-node path in `pw_impl_node_get_free_port_id` — the one route by
+    // which the daemon would ask this client to build a port for itself. A
+    // livemix node's ports are the strip layout and are added here, so raising a
+    // maximum would only open a door nothing is behind; see the node flags in
+    // `Client::client_node_update`, which withdraw the matching claim.
 
     /// Set one of the node's properties, answering whether it moved.
     ///
