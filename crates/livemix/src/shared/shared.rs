@@ -4066,7 +4066,53 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            from.outputs.insert(to_port, channels);
+            from.outputs.entry(to_port).or_default().channels = channels;
+        }
+
+        self.notify(ClientEvent::PortOutputUpdated(from_port, to_port));
+    }
+
+    /// Set where a direct out reads the source strip.
+    ///
+    /// The same question [`Self::set_bus_input_insertion`] asks of a send, asked
+    /// of the link with no bus in it. It **makes** the row if there is none, for
+    /// the reason the channel assignment beside it does: a tap chosen on a route
+    /// that is not wired yet is what it will read the moment it is.
+    pub(crate) fn set_port_output_insertion(
+        &self,
+        from_port: PortId,
+        to_port: PortId,
+        insertion: Insertion,
+    ) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            if ports.get(&to_port).map(|p| p.direction) != Some(Direction::Output) {
+                return;
+            }
+
+            let Some(from) = ports
+                .get_mut(&from_port)
+                .filter(|p| p.direction == Direction::Input)
+            else {
+                return;
+            };
+
+            // **A row made by choosing a point assigns nothing**, which is what
+            // keeps choosing one from wiring the route. A direct out has no
+            // enabled flag — an empty assignment is what unwired *means* here —
+            // and `ChannelMap`'s own default is the natural fold, so a defaulted
+            // row would deliver the moment it existed.
+            let output = from.outputs.entry(to_port).or_insert(PortOutput {
+                channels: ChannelMap::NONE,
+                insertion,
+            });
+
+            if output.insertion == insertion {
+                return;
+            }
+
+            output.insertion = insertion;
         }
 
         self.notify(ClientEvent::PortOutputUpdated(from_port, to_port));
@@ -5030,6 +5076,23 @@ pub struct DesktopControl {
 pub struct BusOutput {
     /// Which bus channels feed which channels of the destination.
     pub(crate) channels: ChannelMap,
+}
+
+/// One output port an input is delivered to directly, with no bus in between.
+///
+/// **A direct out is a bus destination with a tap**, and that one extra field is
+/// the whole difference: a bus's destination takes the finished mix, while this
+/// is taken off a *strip*, and every strip here has four points to take it from.
+/// It carries no fader for the same reason a bus destination does not — what
+/// rides it is the source strip's own; see [`api::DIRECT_OUT_INSERTION`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PortOutput {
+    /// Which source channels feed which channels of the destination.
+    pub(crate) channels: ChannelMap,
+    /// Where on the source strip the signal is taken. The never-written
+    /// sentinel reads as [`api::DIRECT_OUT_INSERTION`]; resolve it with
+    /// [`Insertion::direct_out`] rather than by hand, so both ends agree.
+    pub(crate) insertion: Insertion,
 }
 
 /// One saved way of looking at the mixer.
@@ -6622,8 +6685,7 @@ pub struct Port {
     /// offer it as a device. See [`api::ConfigField::Device`].
     pub(crate) device: bool,
     /// The output ports this one is delivered to directly, with no bus in
-    /// between, keyed by destination, each holding the channel assignment that
-    /// is the whole of what such a link is. Only an input port has any; see
+    /// between, keyed by destination. Only an input port has any; see
     /// [`api::PortOutputUpdatedEvent`].
     ///
     /// On the source rather than in a map of its own, because that is where the
@@ -6631,7 +6693,7 @@ pub struct Port {
     /// sends that leave it, and the destination has no state of its own to hang
     /// it off. It is also what makes removing a port take its direct outs with
     /// it without anything having to walk a second table.
-    pub(crate) outputs: HashMap<PortId, ChannelMap>,
+    pub(crate) outputs: HashMap<PortId, PortOutput>,
     /// Whether this strip is armed for recording.
     ///
     /// Half of what decides whether a take is captured; the other half is the

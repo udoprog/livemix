@@ -418,6 +418,12 @@ pub(crate) enum Msg {
     /// the press on the button itself, which does whichever is not the case.
     OpenMeter(bool),
     ToggleMeter,
+    /// The same pair for the route's own tap: where *this route* reads the strip
+    /// it is taken from, which is a different signal from the one the meter
+    /// beside it is watching.
+    OpenSource(bool),
+    ToggleSource,
+    SetSource(Insertion),
 }
 
 /// One effect of a strip's chain, as the strip itself shows it.
@@ -525,6 +531,16 @@ struct Look {
     /// whether it offers four points or the two fader-relative ones. A send has
     /// no chain of its own; see [`crate::components::insertion_toggle`].
     meter_effects: bool,
+    /// Where this **route** reads the strip it is taken from, for the routes
+    /// that have a choice about it.
+    ///
+    /// A different question from `meter` beside it, and about a different
+    /// signal: that one is where this strip's own level is read, this one is
+    /// which of the source strip's four points travels. A send and a direct out
+    /// each have one; a bus's destination has none, because what it delivers is
+    /// the finished mix and there is nothing before it to read. Everything that
+    /// is not a route has none either — a strip is not taken off anything.
+    source: Option<Insertion>,
     /// The target's input trim, as a linear gain, when it has one. Only an input
     /// port does: trim is the head of a capture channel strip.
     trim: Option<f32>,
@@ -687,6 +703,7 @@ impl Look {
                     // has nothing ahead of its strip.
                     trim: matches!(direction, Direction::Input).then_some(port.trim),
                     polarity: matches!(direction, Direction::Input).then_some(port.polarity),
+                    source: None,
                     // Only a stereo port has two sides to sit between.
                     balance: port.kind.is_stereo().then_some(port.balance),
                     // Both directions: an output is as recordable as an input,
@@ -756,6 +773,9 @@ impl Look {
                     // A send has no chain of its own for a tap to sit either
                     // side of, so it offers the two fader-relative points.
                     meter_effects: false,
+                    // Where the send reads the *source* strip, which does have
+                    // chains — so it is the four points rather than the two.
+                    source: Some(state.insertion),
                     trim: None,
                     // A route is balanced between the channels it is delivered
                     // into, which is the bus, so it is the bus that has to have
@@ -793,6 +813,7 @@ impl Look {
                     analyze: bus.analyze,
                     meter: Some(bus.meter),
                     meter_effects: true,
+                    source: None,
                     trim: None,
                     // The bus balances the finished mix across its own channels.
                     balance: bus.kind.is_stereo().then_some(bus.balance),
@@ -831,6 +852,7 @@ impl Look {
                     analyze: false,
                     meter: None,
                     meter_effects: false,
+                    source: None,
                     trim: None,
                     balance: None,
                     polarity: None,
@@ -887,6 +909,12 @@ impl Look {
                     analyze: false,
                     meter: None,
                     meter_effects: false,
+                    // **The one route with no tap.** What a destination is
+                    // handed is the finished mix — past the bus fader and both
+                    // of its chains — and the mixer overwrites the earlier
+                    // points in place as it goes, so there is nothing before it
+                    // left to read.
+                    source: None,
                     trim: None,
                     balance: None,
                     polarity: None,
@@ -935,6 +963,11 @@ impl Look {
                     analyze: false,
                     meter: None,
                     meter_effects: false,
+                    // Where it reads the source strip, which is `from` whichever
+                    // end this is being read from: a link is taken off one place
+                    // and delivered to another, and only the taking has a point
+                    // to choose.
+                    source: Some(from.direct_insertion(to_id)),
                     trim: None,
                     balance: None,
                     polarity: None,
@@ -1058,6 +1091,11 @@ pub(crate) struct Strip {
     /// strip's own button, and nothing outside the strip can say where that is.
     meter_open: bool,
     meter_anchor: NodeRef,
+    /// The same for the *route's* own tap-point menu, which is a different
+    /// question about a different signal: where this route reads the strip it
+    /// is taken from, as opposed to where the meter beside it reads.
+    source_open: bool,
+    source_anchor: NodeRef,
     /// Every press on this strip that is the same press whatever the strip is
     /// showing, made once.
     presses: Presses,
@@ -1114,6 +1152,12 @@ struct Presses {
     meter: Callback<MouseEvent>,
     close_meter: Callback<()>,
     set_meter: Callback<Insertion>,
+    /// The same three for the route's own tap point. A separate menu because it
+    /// is a separate question: where a *route* reads the strip it is taken from,
+    /// rather than where the meter beside it reads.
+    source: Callback<MouseEvent>,
+    close_source: Callback<()>,
+    set_source: Callback<Insertion>,
     /// The strip's own drag, by its name band, and the rail's end-of-drag.
     drag_start: Callback<DragEvent>,
     drag_end: Callback<DragEvent>,
@@ -1207,6 +1251,9 @@ impl Presses {
             meter: link.callback(|_: MouseEvent| Msg::ToggleMeter),
             close_meter: link.callback(|()| Msg::OpenMeter(false)),
             set_meter: link.callback(Msg::SetMeter),
+            source: link.callback(|_: MouseEvent| Msg::ToggleSource),
+            close_source: link.callback(|()| Msg::OpenSource(false)),
+            set_source: link.callback(Msg::SetSource),
             drag_start: link.callback(|e: DragEvent| {
                 // A drag that carries nothing never starts in Firefox.
                 if let Some(transfer) = e.data_transfer() {
@@ -1414,6 +1461,8 @@ impl Component for Strip {
             remove_anchor: NodeRef::default(),
             meter_open: false,
             meter_anchor: NodeRef::default(),
+            source_open: false,
+            source_anchor: NodeRef::default(),
             presses: Presses::new(link),
         }
     }
@@ -1901,6 +1950,33 @@ impl Component for Strip {
                 self.meter_open = !self.meter_open;
                 true
             }
+            Msg::OpenSource(open) => {
+                self.source_open = open;
+                true
+            }
+            Msg::ToggleSource => {
+                self.source_open = !self.source_open;
+                true
+            }
+            // **Where a route reads is the route's, so which mutator it is
+            // follows from which route this is.** A send names a bus and a
+            // source; a direct out names two ports. Everything else has no tap
+            // to move — a bus's destination takes the finished mix, and there is
+            // nothing before it to read.
+            Msg::SetSource(insertion) => {
+                match target {
+                    StripTarget::Send(bus_id, port) => {
+                        self.global.set_bus_input_insertion(bus_id, port, insertion);
+                    }
+                    StripTarget::Direct(from, to, _) => {
+                        self.global.set_port_output_insertion(from, to, insertion);
+                    }
+                    _ => return false,
+                }
+
+                self.source_open = false;
+                true
+            }
         }
     }
 
@@ -2164,6 +2240,30 @@ impl Component for Strip {
             .anchor(self.meter_anchor.clone())
             .address(ControlAddress::Strip(target, StripControl::Tap))
             .onclick(presses.meter.clone())
+        });
+
+        // **Where the route itself reads**, which is the other tap on a strip
+        // like this and a different question from the one above: that one is
+        // where this strip's own level is *read*, this one is which of the
+        // source strip's four points actually travels. Same button, same glyph
+        // and same menu, because it is the same four points — and a second
+        // vocabulary for one set of points is two pictures of one thing.
+        //
+        // Only a route has one, and only a route with a choice: a bus's
+        // destination is handed the finished mix.
+        let source = look.source.map(|source| {
+            Block::new(
+                "source-tap",
+                "source-tap",
+                self.l10n.msg(
+                    "strip-source-tap",
+                    &args([("point", source.label().to_owned())]),
+                ),
+            )
+            .body(tap_glyph(source))
+            .active(self.source_open)
+            .anchor(self.source_anchor.clone())
+            .onclick(presses.source.clone())
         });
 
         // What a strip's signal runs through, in the order it runs through it.
@@ -2670,6 +2770,25 @@ impl Component for Strip {
             }
         });
 
+        // The same four points for the route's own tap, drawn with the same
+        // toggles for the reason the menu above uses them: a second set could
+        // come to disagree about which point is which. Always the four, never
+        // the fader-relative two — a route reads a *strip*, and a strip has
+        // chains whatever the route hanging off it has.
+        let source_menu = look.source.filter(|_| self.source_open).map(|source| {
+            html! {
+                <ContextMenu
+                    glyph={tap_glyph(source)}
+                    prompt={self.l10n.text("strip-source-tap-title")}
+                    help={self.l10n.text("strip-source-tap-hint")}
+                    anchor={self.source_anchor.clone()}
+                    on_close={presses.close_source.clone()}
+                >
+                    {insertion_toggle(source, presses.set_source.clone())}
+                </ContextMenu>
+            }
+        });
+
         html! {
             <>
             <strip data-test="strip" data-target-type={target.kind()} class={classes} {ondragover} {ondrop}>
@@ -2734,11 +2853,12 @@ impl Component for Strip {
                 // The bottom row: what is analyzed, and where both it and the
                 // meter above read from. They share a row because they share the
                 // point: moving the tap moves both.
-                {row([analyze].into_iter().chain(meter))}
+                {row([analyze].into_iter().chain(meter).chain(source))}
             </strip>
 
             {confirm}
             {meter_menu}
+            {source_menu}
             </>
         }
     }

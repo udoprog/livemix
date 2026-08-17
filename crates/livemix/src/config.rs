@@ -202,9 +202,9 @@ pub(crate) struct Port {
     /// [`api::ConfigField::Device`].
     pub(crate) device: bool,
     /// The output ports this one is delivered to directly, with no bus in
-    /// between, each with the channel assignment that is the whole of what such
+    /// between, each with the channel assignment and the tap that are what such
     /// a link is. Only meaningful for an input port.
-    pub(crate) outputs: BTreeMap<PortId, ChannelMap>,
+    pub(crate) outputs: BTreeMap<PortId, shared::PortOutput>,
 }
 
 impl Port {
@@ -349,7 +349,7 @@ impl Port {
         // is *mixed* as, and none of these is that — a direct out is a row in a
         // table of its own, and the two flags are how the port meets the
         // desktop rather than how it is mixed.
-        port.outputs = self.outputs.iter().map(|(&to, &c)| (to, c)).collect();
+        port.outputs = self.outputs.iter().map(|(&to, &o)| (to, o)).collect();
         port.desktop = self.desktop;
         port.device = self.device;
         port

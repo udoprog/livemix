@@ -253,6 +253,14 @@ block.monitor {
     @include block-variant($primary-color, $hover: true);
 }
 
+// Where a *route* is taken from the strip it leaves. Tinted with the route
+// colour rather than with the one above, because unlike the tap beside it this
+// is a question about the mix: moving it changes what travels, not what is
+// watched.
+block.source-tap {
+    @include block-variant($bus-color, $hover: true);
+}
+
 // Whether a drag lands on things, and how far apart the grid lines are.
 //
 // The same tint, because they are the same kind of question: about the surface

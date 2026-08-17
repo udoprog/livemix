@@ -663,13 +663,12 @@ async fn handler(
                 ClientEvent::PortOutputUpdated(from_port, to_port) => {
                     let ports = shared.ports().lock();
 
-                    let Some(&channels) =
-                        ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
+                    let Some(&output) = ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
                     else {
                         continue;
                     };
 
-                    server.broadcast(port_output_event(from_port, to_port, channels))?;
+                    server.broadcast(port_output_event(from_port, to_port, output))?;
                 }
                 ClientEvent::PortsReordered => {
                     let ports = shared.ports().lock();
@@ -954,8 +953,8 @@ async fn handler(
             // joins two of them, and a client that has not been told about the
             // destination has nothing to draw the route against.
             for p in ports.values() {
-                for (&to, &channels) in p.outputs.iter() {
-                    server.broadcast(port_output_event(p.id, to, channels))?;
+                for (&to, &output) in p.outputs.iter() {
+                    server.broadcast(port_output_event(p.id, to, output))?;
                 }
             }
 
@@ -1302,12 +1301,13 @@ async fn handler(
     fn port_output_event(
         from_port: api::PortId,
         to_port: api::PortId,
-        channels: api::ChannelMap,
+        output: crate::shared::PortOutput,
     ) -> api::StateEvent {
         api::StateEvent::PortOutputUpdated(api::PortOutputUpdatedEvent {
             from_port,
             to_port,
-            channels,
+            channels: output.channels,
+            insertion: output.insertion,
         })
     }
 
@@ -1980,6 +1980,19 @@ impl ws::Handler for MyHandler {
                     request.from_port,
                     request.to_port,
                     request.channels,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPortOutputInsertion => {
+                let Some(request) = incoming.read::<api::SetPortOutputInsertionRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_port_output_insertion(
+                    request.from_port,
+                    request.to_port,
+                    request.insertion,
                 );
 
                 outgoing.write(api::Empty);

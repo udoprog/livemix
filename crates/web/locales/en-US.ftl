@@ -223,6 +223,11 @@ strip-record = Arm this channel for recording
 strip-record-label = R
 strip-meter-tap = Metered { $point }: click to read somewhere else
 strip-meter-tap-title = Meter & analyzer
+# The other tap on a route strip: where the route itself reads the strip it is
+# taken from, as opposed to where the meter beside it reads.
+strip-source-tap = Taken { $point }: click to take it from somewhere else
+strip-source-tap-title = Where this route is taken
+strip-source-tap-hint = Where on the source strip this route reads: relative to its fader, and to the effects on that side of it.
 strip-gain-unity = Click to return the fader to unity
 strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the surface is unlocked.
 strip-show-hint = Show this strip in this mixer again

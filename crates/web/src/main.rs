@@ -1440,6 +1440,7 @@ impl Component for App {
                         from_port,
                         to_port,
                         channels,
+                        insertion,
                     }) => {
                         let mut ports = self.global.ports().borrow_mut();
 
@@ -1447,13 +1448,18 @@ impl Component for App {
                             return false;
                         };
 
+                        let output = state::PortOutput {
+                            channels,
+                            insertion,
+                        };
+
                         // See `PortUpdated`: the bulk re-state repeats every
                         // direct out on every knob change anywhere.
-                        if port.outputs.get(&to_port) == Some(&channels) {
+                        if port.outputs.get(&to_port) == Some(&output) {
                             return false;
                         }
 
-                        port.outputs.insert(to_port, channels);
+                        port.outputs.insert(to_port, output);
                     }
                     api::StateEvent::PortsOrdered(api::PortsOrderedEvent { orders }) => {
                         let mut ports = self.global.ports().borrow_mut();

@@ -259,6 +259,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPortOutputInsertion;
+    impl Endpoint for SetPortOutputInsertion {
+        impl Request for SetPortOutputInsertionRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type AddGraphLink;
     impl Endpoint for AddGraphLink {
         impl Request for AddGraphLinkRequest;
@@ -1672,7 +1678,8 @@ impl PluginTap {
     }
 }
 
-/// Where a direct out reads its source: as the channel finally leaves the strip.
+/// Where a direct out reads its source until somebody moves it: as the channel
+/// finally leaves the strip.
 ///
 /// A **direct out** is one input port delivered straight to an output port, with
 /// no bus in between; see [`PortOutputUpdatedEvent`]. It is the link a mixing
@@ -1687,14 +1694,37 @@ impl PluginTap {
 /// anywhere to move it — the argument [`PluginTap`] makes about a bus, from the
 /// other end.
 ///
-/// And it carries **no tap point**, which is why this is a constant rather than
-/// a column. A route takes the source as it finally leaves the strip; anything
-/// earlier is a deliberate choice rather than what routing a channel somewhere
-/// ordinarily means, and the two things that want one — a monitor mix and a
-/// recording — are a bus and a track, both of which already ask where they read.
-/// A stored field nothing on any surface could set would be a setting claimed
-/// and not offered.
+/// **This is the default, not the rule.** It was a constant for as long as there
+/// was nowhere to set one — a stored field nothing on any surface could set is a
+/// setting claimed and not offered — and a route reading somewhere earlier than
+/// the end of the strip is the ordinary pre-fader send every desk has, so the
+/// surface offers it and `port_output_links` carries the column. What is left
+/// here is what a route means when nobody has said otherwise, which is also what
+/// [`Insertion::Unknown`] resolves to on this link: every row written before the
+/// column existed has always read here.
+///
+/// Note that is *not* [`Insertion::Unknown`]'s general answer, which is
+/// [`Insertion::PostFader`]. A direct out is the one place the two differ, and
+/// it differs because reading a channel as it leaves the strip is what routing
+/// it somewhere ordinarily means.
 pub const DIRECT_OUT_INSERTION: Insertion = Insertion::PostFaderEffects;
+
+impl Insertion {
+    /// Where a direct out carrying this reads, resolving the never-written
+    /// sentinel to [`DIRECT_OUT_INSERTION`].
+    ///
+    /// One place, because both ends resolve it: a browser drawing the tap and
+    /// the audio thread reading it have to agree, and a point drawn on a surface
+    /// that is not the point the signal is taken from is a routing bug nothing
+    /// shows.
+    #[inline]
+    pub const fn direct_out(self) -> Self {
+        match self {
+            Insertion::Unknown => DIRECT_OUT_INSERTION,
+            other => other,
+        }
+    }
+}
 
 impl Insertion {
     /// How this is stored, as an integer.
@@ -3633,10 +3663,15 @@ pub struct BusOutputUpdatedEvent {
 /// One **direct out** — an input delivered straight to an output, with no bus in
 /// between — has changed.
 ///
-/// Shaped exactly like [`BusOutputUpdatedEvent`], and that is the whole idea: a
-/// direct out carries no fader and no tap point, so a channel assignment is all
-/// there is to say about one. See [`DIRECT_OUT_INSERTION`] for what it reads and
-/// why that is a constant.
+/// Shaped almost exactly like [`BusOutputUpdatedEvent`], and that is the whole
+/// idea: a direct out carries no fader, so what is said about one is where it
+/// reads and which channels it takes.
+///
+/// The one field the bus's own destination has not got is the **tap**, and the
+/// difference is the model rather than an oversight: a bus's destination takes
+/// the finished mix, while a direct out is taken off a *strip* and every strip
+/// here has four points. See [`DIRECT_OUT_INSERTION`], which is what one reads
+/// until somebody moves it.
 #[derive(Debug, Encode, Decode)]
 pub struct PortOutputUpdatedEvent {
     /// The input port the signal is taken from.
@@ -3645,6 +3680,8 @@ pub struct PortOutputUpdatedEvent {
     pub to_port: PortId,
     /// Which source channels feed which channels of the destination.
     pub channels: ChannelMap,
+    /// Where on the source strip the signal is taken.
+    pub insertion: Insertion,
 }
 
 /// Remove a port.
@@ -5007,6 +5044,21 @@ pub struct SetPortOutputChannelsRequest {
     pub to_port: PortId,
     /// The channel assignment to set.
     pub channels: ChannelMap,
+}
+
+/// Set the point a direct out reads its source strip at.
+///
+/// The same question [`SetBusInputInsertionRequest`] asks of a send, asked of
+/// the link that has no bus in it; see [`DIRECT_OUT_INSERTION`] for what one
+/// reads until this is sent.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortOutputInsertionRequest {
+    /// The input port the signal is taken from.
+    pub from_port: PortId,
+    /// The output port it is delivered to.
+    pub to_port: PortId,
+    /// Where the route reads the source, relative to the source's fader.
+    pub insertion: Insertion,
 }
 
 /// Set the pre/post-fader point a bus input reads its source at.

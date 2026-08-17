@@ -1362,7 +1362,9 @@ impl Processor {
     /// Phase 3¼: sum every direct out into the output port it names.
     ///
     /// A direct out is an input port delivered straight to an output port with
-    /// no bus in between; see [`api::DIRECT_OUT_INSERTION`]. It sums into the
+    /// no bus in between, taken at whichever of the source strip's four points
+    /// the route names ([`api::DIRECT_OUT_INSERTION`] until one is chosen). It
+    /// sums into the
     /// destination's accumulator exactly as a bus's own destination does, so it
     /// runs in the same window: after [`Self::acquire_outputs`] has zeroed the
     /// accumulators and before [`Self::write_outputs`] reads them.
@@ -1405,7 +1407,12 @@ impl Processor {
                     continue;
                 }
 
-                let at = api::DIRECT_OUT_INSERTION;
+                // The link's own, resolved on the control plane; see
+                // `DirectOutMix::insertion`. A route reading somewhere earlier
+                // than the end of the strip is the ordinary pre-fader send, and
+                // it costs nothing here because `source_ramp` and `source_block`
+                // have always taken the point as an argument.
+                let at = direct.insertion;
                 let (start, end) = input.source_ramp(at);
                 let output_channels = output.channels.len();
                 let delivery = direct.channels.resolve(source_channels, output_channels);

@@ -2762,8 +2762,7 @@ impl Bridge {
                     let shared = client.shared();
                     let ports = shared.ports().lock();
 
-                    let Some(&channels) =
-                        ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
+                    let Some(&output) = ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
                     else {
                         continue;
                     };
@@ -2781,7 +2780,11 @@ impl Bridge {
                     // the cycle resolves; precomputing it here would go stale
                     // the moment either width changed.
                     data.routed = true;
-                    data.channels = channels;
+                    data.channels = output.channels;
+                    // Resolved here rather than in the cycle, so the never-written
+                    // sentinel is a fact about the row and not a branch the audio
+                    // thread takes for every direct out on every block.
+                    data.insertion = output.insertion.direct_out();
 
                     input.rebuild_direct();
                 }

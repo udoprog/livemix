@@ -676,13 +676,25 @@ pub(crate) struct Port {
     /// lets the desktop offer it as a device. See [`api::ConfigField::Device`].
     pub(crate) device: bool,
     /// The output ports this one is delivered to directly, with no bus in
-    /// between, keyed by destination, each holding the channel assignment that
-    /// is the whole of what such a link is. Only an input port has any.
+    /// between, keyed by destination. Only an input port has any.
     ///
     /// Held on the source, exactly as the server holds it: a direct out is one
     /// more thing this strip feeds, and the destination has nothing of its own
     /// for it to hang off.
-    pub(crate) outputs: HashMap<PortId, ChannelMap>,
+    pub(crate) outputs: HashMap<PortId, PortOutput>,
+}
+
+/// One direct out, as this browser holds it.
+///
+/// A bus's destination with a tap on it: the assignment says which channels
+/// travel and the tap says where on the source strip they are taken. See
+/// [`api::DIRECT_OUT_INSERTION`], which is what one reads until it is moved, and
+/// [`Insertion::direct_out`], which is the one place that resolution lives — the
+/// point drawn here has to be the point the audio thread reads.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct PortOutput {
+    pub(crate) channels: ChannelMap,
+    pub(crate) insertion: Insertion,
 }
 
 impl Port {
@@ -693,9 +705,20 @@ impl Port {
     /// port widths in play rather than against a bus's.
     pub(crate) fn direct_delivery(&self, to: &Port) -> ChannelMap {
         match self.outputs.get(&to.id) {
-            Some(channels) => channels.resolve(self.kind.channels(), to.kind.channels()),
+            Some(output) => output
+                .channels
+                .resolve(self.kind.channels(), to.kind.channels()),
             None => ChannelMap::NONE,
         }
+    }
+
+    /// Where a direct out into `to` reads this strip, resolved.
+    pub(crate) fn direct_insertion(&self, to: PortId) -> Insertion {
+        self.outputs
+            .get(&to)
+            .map_or(api::DIRECT_OUT_INSERTION, |output| {
+                output.insertion.direct_out()
+            })
     }
 
     /// Apply one configuration value. See [`Bus::set_config`].
@@ -2372,7 +2395,18 @@ impl Global {
         // Whether the row was there is part of the change; see
         // [`Self::set_bus_output_channels`], which this is the busless half of.
         let changed = match self.ports().borrow_mut().get_mut(&from_port) {
-            Some(port) => port.outputs.insert(to_port, channels) != Some(channels),
+            Some(port) => {
+                // **Whether the row was there is part of the change**, and it is
+                // asked before the entry is made: a route wired at the natural
+                // fold writes the value a defaulted row already holds, so the
+                // values alone answer "nothing moved" while having just created
+                // it — and the button that made the route does not light.
+                let existed = port.outputs.contains_key(&to_port);
+                let output = port.outputs.entry(to_port).or_default();
+                let moved = output.channels != channels;
+                output.channels = channels;
+                !existed || moved
+            }
             None => false,
         };
 
@@ -2386,6 +2420,50 @@ impl Global {
                 from_port,
                 to_port,
                 channels,
+            },
+        );
+    }
+
+    /// Move where a direct out reads its source strip.
+    ///
+    /// The three jobs in order, like every mutator here. It **makes** the row if
+    /// there is none, exactly as the assignment beside it does and as the server
+    /// does: a tap chosen on a route that is not wired yet is what it will read
+    /// the moment it is.
+    #[inline]
+    pub(crate) fn set_port_output_insertion(
+        &self,
+        from_port: PortId,
+        to_port: PortId,
+        insertion: Insertion,
+    ) {
+        let changed = match self.ports().borrow_mut().get_mut(&from_port) {
+            Some(port) => {
+                // Assigning nothing, so that choosing a point does not wire the
+                // route; see the server's own mutator for why that is what an
+                // empty map means here.
+                let output = port.outputs.entry(to_port).or_insert(PortOutput {
+                    channels: ChannelMap::NONE,
+                    insertion,
+                });
+
+                let moved = output.insertion != insertion;
+                output.insertion = insertion;
+                moved
+            }
+            None => false,
+        };
+
+        if changed {
+            self.port_changed(Change::One(from_port));
+        }
+
+        self.send(
+            Message::UpdatingRouting,
+            api::SetPortOutputInsertionRequest {
+                from_port,
+                to_port,
+                insertion,
             },
         );
     }

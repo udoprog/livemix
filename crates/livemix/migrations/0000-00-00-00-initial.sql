@@ -166,15 +166,18 @@ CREATE TABLE bus_output_links (
 -- say what one link says. A desk has had a direct out per channel since long
 -- before it had a matrix, and this is that.
 --
--- **It carries no fader and no tap point**, which is why it is `bus_output_links`
--- with the bus taken out rather than `bus_input_links` with the bus taken out.
--- What rides it is the source strip's own fader, so the strip on the surface is
--- the one that moves it; the alternative is a level that exists nowhere on
--- screen. And it takes the source as it finally leaves the strip, which is what
--- routing a channel somewhere ordinarily means — a route reading somewhere
--- earlier is a deliberate choice, and the two things that want one (a monitor
--- mix, a recording) are a bus and a track, both of which already ask where they
--- read.
+-- **It carries no fader**, which is why it is `bus_output_links` with the bus
+-- taken out rather than `bus_input_links` with the bus taken out. What rides it
+-- is the source strip's own fader, so the strip on the surface is the one that
+-- moves it; the alternative is a level that exists nowhere on screen.
+--
+-- It does carry a **tap point**, which it did not while there was nowhere to set
+-- one: a route reading somewhere earlier than the end of the strip is the
+-- ordinary pre-fader send every desk has, and the surface offers it now.
+-- `0` is the never-written sentinel and reads as `api::DIRECT_OUT_INSERTION` —
+-- the source as it finally leaves the strip, which is what routing a channel
+-- somewhere ordinarily means and what every row written before this column
+-- existed has always done.
 --
 -- So: a row per pairing, both ends cascading, and a `channels` map that assigns
 -- nothing delivering nothing, which is how the last tick of a route unticks it.
@@ -182,6 +185,7 @@ CREATE TABLE port_output_links (
     from_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
     to_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
     channels INTEGER NOT NULL DEFAULT 0,
+    insertion INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (from_port, to_port)
 ) STRICT;
 

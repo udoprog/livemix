@@ -41,7 +41,7 @@ use crate::SharedClient;
 use crate::config::{
     Bus, BusInput, BusOutput, Config, Dca, GraphLink, Plugin, Port, Session, Snippet, Track,
 };
-use crate::shared::{ClientEvent, SharedState};
+use crate::shared::{ClientEvent, PortOutput, SharedState};
 
 /// Bootstraps the bookkeeping table that records which migrations have run. Run
 /// first, before any migration; `IF NOT EXISTS` keeps it idempotent.
@@ -216,8 +216,8 @@ struct Read {
     >,
     #[sql = "SELECT bus_id, to_port, channels FROM bus_output_links"]
     select_bus_output_links: TypedStatement<(), (BusId, PortId, ChannelMap)>,
-    #[sql = "SELECT from_port, to_port, channels FROM port_output_links"]
-    select_port_output_links: TypedStatement<(), (PortId, PortId, ChannelMap)>,
+    #[sql = "SELECT from_port, to_port, channels, insertion FROM port_output_links"]
+    select_port_output_links: TypedStatement<(), (PortId, PortId, ChannelMap, Insertion)>,
     #[sql = "SELECT id FROM dcas"]
     select_dcas: TypedStatement<(), (DcaId,)>,
     #[sql = "SELECT dca_id, key, value FROM dcas_config"]
@@ -408,9 +408,12 @@ struct Write {
 
     // A direct out: the bus output link above with the bus taken out, which is
     // the whole of what one is.
-    #[sql = "INSERT INTO port_output_links (from_port, to_port, channels) VALUES (?, ?, ?)"]
-    #[sql = "ON CONFLICT(from_port, to_port) DO UPDATE SET channels = excluded.channels"]
-    upsert_port_output_link: TypedStatement<(PortId, PortId, ChannelMap), ()>,
+    // Unlike a bus's own destination it carries a tap, because it is taken off a
+    // strip rather than off a finished mix; see `api::DIRECT_OUT_INSERTION`.
+    #[sql = "INSERT INTO port_output_links (from_port, to_port, channels, insertion) VALUES (?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(from_port, to_port) DO UPDATE SET channels = excluded.channels,"]
+    #[sql = "insertion = excluded.insertion"]
+    upsert_port_output_link: TypedStatement<(PortId, PortId, ChannelMap, Insertion), ()>,
 
     // A DCA carries no signal, so its row is nothing but a fader: no kind, no
     // meter, no analyzer.
@@ -655,7 +658,7 @@ enum Op {
     UpsertPortOutput {
         from: PortId,
         to: PortId,
-        channels: ChannelMap,
+        output: PortOutput,
     },
     UpsertGraphLink {
         id: GraphLinkId,
@@ -1467,8 +1470,8 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 return;
             }
 
-            if let Some(&channels) = ports.get(&from).and_then(|p| p.outputs.get(&to)) {
-                ops.push(Op::UpsertPortOutput { from, to, channels });
+            if let Some(&output) = ports.get(&from).and_then(|p| p.outputs.get(&to)) {
+                ops.push(Op::UpsertPortOutput { from, to, output });
             }
         }
         Key::DcaTarget(dca_id, target) => {
@@ -2052,8 +2055,9 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             } => {
                 w.upsert_bus_output_link.execute((bus_id, to, channels))?;
             }
-            Op::UpsertPortOutput { from, to, channels } => {
-                w.upsert_port_output_link.execute((from, to, channels))?;
+            Op::UpsertPortOutput { from, to, output } => {
+                w.upsert_port_output_link
+                    .execute((from, to, output.channels, output.insertion))?;
             }
             Op::UpsertGraphLink {
                 id,
@@ -2572,12 +2576,18 @@ fn load_all(r: &mut Read) -> Result<Config> {
     // row would throw away a wiring decision over a port that may come back.
     let mut q = r.select_port_output_links.query()?;
 
-    while let Some((from, to, channels)) = q.next()? {
+    while let Some((from, to, channels, insertion)) = q.next()? {
         let Some(port) = ports.iter_mut().find(|p| p.id == from) else {
             continue;
         };
 
-        port.outputs.insert(to, channels);
+        port.outputs.insert(
+            to,
+            PortOutput {
+                channels,
+                insertion,
+            },
+        );
     }
 
     let mut buses = BTreeMap::new();
@@ -4270,9 +4280,14 @@ mod tests {
 
         assert_eq!(bo.channels, ChannelMap::AUTO);
 
-        // A direct out folds by the same unset map a bus destination does: the
-        // two are the same row with the bus taken out.
-        assert_eq!(p.outputs[&PortId::new(2)], ChannelMap::AUTO);
+        // A direct out folds by the same unset map a bus destination does, and
+        // reads where a route reads until somebody moves it: the two are the
+        // same row with the bus taken out and a tap put back.
+        assert_eq!(p.outputs[&PortId::new(2)].channels, ChannelMap::AUTO);
+        assert_eq!(
+            p.outputs[&PortId::new(2)].insertion.direct_out(),
+            api::DIRECT_OUT_INSERTION
+        );
         Ok(())
     }
 
@@ -4754,7 +4769,7 @@ mod tests {
                     Op::UpsertPortOutput {
                         from: PortId::new(10),
                         to: PortId::new(20),
-                        channels: ChannelMap::AUTO,
+                        output: PortOutput::default(),
                     },
                 ],
             )?;

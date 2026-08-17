@@ -106,6 +106,15 @@ const MIX_TABS: &str = "[data-tab^='mix:']";
 const ROUTES_TITLE: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
      //*[@class='window-title-text']";
 
+/// Where a route is taken from the strip it leaves, and the four points its menu
+/// offers. The button draws the point it is at, so the class on the glyph is the
+/// answer without opening anything.
+const SOURCE_TAP: &str = "[data-test='source-tap']";
+const TAP_POINTS: &str = ".form-toggle-tap";
+
+/// The bus strip's own sends button, on the desk.
+const BUS_SENDS: &str = "strip[data-target-type='bus'] [data-test='sends']";
+
 /// One group's pages, and the one it is turned to. They stand at the head of the
 /// run they page rather than in its heading.
 const PAGE: &str = "[data-test='mix-page']";
@@ -537,6 +546,101 @@ async fn one_mixer_shows_whichever_routes_were_asked_for() -> Result<()> {
             .wait_texts(By::XPath(ROUTES_TITLE), ["Receives · main"])
             .await?;
         driver.wait_count(MIX_TABS, 0).await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// **Where a route is taken from is the route's own, and it is set where the
+/// route is drawn.**
+///
+/// A send and a direct out are each taken off a *strip*, and a strip has four
+/// points; which one travels is the ordinary pre/post-fader question every desk
+/// asks of a send. A bus's destination is the one route with no answer, because
+/// what it is handed is the finished mix and there is nothing before it left to
+/// read — so that strip carries no such button, which is the rule every other
+/// control here follows.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_route_says_where_it_is_taken_from() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.press_nth("[data-test='add-input']", 0).await?;
+        driver.wait_count(INPUT_PORTS, 1).await?;
+        driver.press_nth("[data-test='add-output']", 0).await?;
+        driver.wait_count(INPUT_PORTS, 2).await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+
+        // What the input sends to: the bus, and the output it could feed
+        // directly. Both are taken off this strip, so both say where.
+        driver.press_nth(By::XPath(PORT_SENDS), 0).await?;
+        driver.wait_count(SENDS_TITLE, 1).await?;
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+        driver.wait_count(SOURCE_TAP, 2).await?;
+
+        // Wired first, so that what follows survives the surface being locked:
+        // choosing a point on a route that is not wired says what it *will*
+        // read and leaves it unwired, which is the whole reason the row it makes
+        // assigns nothing.
+        driver
+            .press_nth(
+                "strip[data-target-type='direct'] [data-test='strip-link']",
+                0,
+            )
+            .await?;
+
+        driver
+            .wait_count(
+                "strip[data-target-type='direct'] [data-test='strip-link'].active",
+                1,
+            )
+            .await?;
+
+        // Moving one is a press and a point: the menu is the same four the
+        // meter's own tap offers, and the button then draws the one chosen.
+        driver
+            .press_nth(
+                "strip[data-target-type='direct'] [data-test='source-tap']",
+                0,
+            )
+            .await?;
+
+        driver.wait_count(TAP_POINTS, 4).await?;
+        driver.press_nth(TAP_POINTS, 0).await?;
+
+        driver
+            .wait_count(
+                "strip[data-target-type='direct'] [data-test='source-tap'] .tap.pre",
+                1,
+            )
+            .await?;
+
+        // And it survives the round trip, which is what says the column reached
+        // the database under the name both ends spell it with.
+        driver.reload().await?;
+        driver.wait_page("page-mix").await?;
+
+        driver
+            .wait_count(
+                "strip[data-target-type='direct'] [data-test='source-tap'] .tap.pre",
+                1,
+            )
+            .await?;
+
+        // A bus's destination has none: what it delivers is the finished mix.
+        driver.press_nth(BUS_SENDS, 0).await?;
+        driver.wait_texts(SENDS_TITLE, ["main sends to"]).await?;
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+        driver
+            .wait_count("strip[data-target-type='bus-output']", 1)
+            .await?;
+        driver.wait_count(SOURCE_TAP, 0).await?;
         Ok(())
     })
     .await?;

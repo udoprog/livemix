@@ -10,10 +10,10 @@ use super::{Analysis, Balance, Dynamics, Polarity, PortChannel, PortIndex, Scrat
 /// One direct out leaving an input port: its signal delivered straight to an
 /// output port, with no bus in between.
 ///
-/// Shaped exactly like [`super::BusOutputMix`], because it is the same thing
-/// with the bus taken out, and indexed by *output slot* for the same reason both
-/// sides of a bus are: a route is then found without a search and survives the
-/// destination changing its channel layout.
+/// Shaped almost exactly like [`super::BusOutputMix`], because it is the same
+/// thing with the bus taken out, and indexed by *output slot* for the same
+/// reason both sides of a bus are: a route is then found without a search and
+/// survives the destination changing its channel layout.
 #[derive(Default, Clone)]
 pub(crate) struct DirectOutMix {
     /// The api-level identifier of the destination port.
@@ -25,6 +25,14 @@ pub(crate) struct DirectOutMix {
     /// assigns nothing delivers nothing, which the mix resolves rather than
     /// this flag.
     pub(crate) channels: ChannelMap,
+    /// Where on the source strip the signal is taken — the one thing a bus's
+    /// own destination has not got, because that one takes a finished mix while
+    /// this is taken off a strip with four points on it.
+    ///
+    /// Already resolved: the control plane turns the never-written sentinel into
+    /// `api::DIRECT_OUT_INSERTION` on the way in, so the cycle reads a point
+    /// rather than deciding what one means.
+    pub(crate) insertion: Insertion,
 }
 
 /// The processing state of one livemix input port.
