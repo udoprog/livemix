@@ -2137,6 +2137,36 @@ impl Bridge {
         while let Some((_, ev)) = client.next() {
             tracing::trace!(?ev, "Processing client event");
 
+            // **A keyed value the *graph* reads is a port update.** Most of them
+            // are how a strip is drawn — its colour, its order, whether the
+            // desktop is offered it — and the graph never sees one; that is why
+            // the arm below says it is not interested. Three are not like that.
+            // `Device` decides whether the port stands in the graph as a node of
+            // its own *at all*, and `Name` and `Channel` are what that node and
+            // its ports are called. Left with the rest, pressing the switch did
+            // nothing until the next launch, and renaming a device left the old
+            // name in every desktop's device list.
+            //
+            // Translated rather than given an arm of its own, because what has
+            // to happen is exactly what a port update does: the pass below is
+            // the one thing that builds a port into the graph, and the switch is
+            // the one edit in it that is not incremental.
+            let ev = match ev {
+                ClientEvent::PortConfigChanged(id, key)
+                    if matches!(
+                        api::ConfigField::from_key(&key),
+                        Some(
+                            api::ConfigField::Device
+                                | api::ConfigField::Name
+                                | api::ConfigField::Channel
+                        )
+                    ) =>
+                {
+                    ClientEvent::PortUpdated(id)
+                }
+                ev => ev,
+            };
+
             match ev {
                 ClientEvent::PortUpdated(id) => {
                     let shared = client.shared();

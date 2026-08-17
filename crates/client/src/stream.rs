@@ -127,12 +127,19 @@ pub struct Stream {
     memory: Memory,
     add_interest: VecDeque<(RawFd, Token, Interest)>,
     modify_interest: VecDeque<(RawFd, Token, Interest)>,
-    /// Registrations to take back out of the poll set.
+    /// Registrations to take back out of the poll set, **each holding its own
+    /// descriptor open until it has been**.
     ///
-    /// The counterpart of `add_interest`, and drained in the same place: a
-    /// descriptor has to leave the poll set *before* it is closed, and the node
-    /// that owns it is what closes it. See [`Stream::destroy_node`].
-    remove_interest: VecDeque<RawFd>,
+    /// The counterpart of `add_interest`, and drained in the same place. It
+    /// carries the descriptor rather than its number because a descriptor has to
+    /// leave the poll set *before* it is closed, and the two do not happen in the
+    /// same breath: the node that owns it is what closes it, and the poll set is
+    /// only reached on the next pass through `sync_interest`. Queued as a bare
+    /// number, that pass asked the kernel to take back a descriptor already
+    /// closed and got `EBADF` — which took the audio thread down the first time
+    /// anybody turned a device off. Holding it also means its number cannot be
+    /// handed to a new node before the old registration is gone.
+    remove_interest: VecDeque<EventFd>,
 }
 
 // SAFETY: Sending the stream across threads is not an issue.
@@ -344,7 +351,19 @@ impl Stream {
                     return Ok(Some(StreamEvent::ObjectCreated(kind)));
                 }
                 Op::NodeUpdate { node_id, what } => {
-                    let node = self.client_nodes.get_mut(node_id)?;
+                    // **An op queued for a node that has since been destroyed is
+                    // simply spent.** Every one of these is written into the
+                    // queue while the node is there and read after whatever else
+                    // was in front of it, so a node destroyed in between — which
+                    // is what toggling a port off its own node does — leaves one
+                    // behind naming nothing. There is no longer anything to tell
+                    // the server, and the destruction itself has already been
+                    // sent; refusing was an error that took the audio thread
+                    // with it.
+                    let Ok(node) = self.client_nodes.get_mut(node_id) else {
+                        tracing::trace!(?node_id, "Node update for a node that has gone");
+                        continue;
+                    };
 
                     if node.take_modified() {
                         self.c.client_node_update(
@@ -428,7 +447,10 @@ impl Stream {
                     return Ok(Some(ev));
                 }
                 Op::NodeStart { node_id } => {
-                    let node = self.client_nodes.get_mut(node_id)?;
+                    let Ok(node) = self.client_nodes.get_mut(node_id) else {
+                        tracing::trace!(?node_id, "Start for a node that has gone");
+                        continue;
+                    };
 
                     let Some(a) = &mut node.activation else {
                         continue;
@@ -446,7 +468,10 @@ impl Stream {
                     }
                 }
                 Op::NodeSuspend { node_id } | Op::NodePause { node_id } => {
-                    let node = self.client_nodes.get_mut(node_id)?;
+                    let Ok(node) = self.client_nodes.get_mut(node_id) else {
+                        tracing::trace!(?node_id, "Pause for a node that has gone");
+                        continue;
+                    };
 
                     if let Some(a) = &mut node.activation {
                         unsafe { atomic!(a, status).store(Activation::INACTIVE) };
@@ -572,8 +597,10 @@ impl Stream {
         // straight back out cannot be registered and then unregistered in one
         // pass.
         while let Some(fd) = self.remove_interest.pop_front() {
-            tracing::trace!(?fd, "Removing interest");
-            poll.remove(fd)?;
+            tracing::trace!(fd = ?fd.as_raw_fd(), "Removing interest");
+            poll.remove(fd.as_raw_fd())?;
+            // And closed here, once the kernel has let go of it and not before.
+            drop(fd);
         }
 
         while let Some((fd, token, interest)) = self.add_interest() {
@@ -973,16 +1000,19 @@ impl Stream {
     /// next node with a stale entry still standing would deliver that node's
     /// wakeups to this one.
     pub fn destroy_node(&mut self, node_id: ClientNodeId) -> Result<()> {
-        let Some(node) = self.client_nodes.remove(node_id) else {
+        let Some(mut node) = self.client_nodes.remove(node_id) else {
             tracing::warn!(?node_id, "Tried to destroy unknown client node");
             return Ok(());
         };
 
-        for fd in [node.read_fd.as_ref(), node.write_fd.as_ref()]
+        // Moved into the queue rather than left to be dropped with the node:
+        // what is queued is the descriptor itself, so it stays open until the
+        // poll set has been told to let it go. See `Stream::remove_interest`.
+        for fd in [node.read_fd.take(), node.write_fd.take()]
             .into_iter()
             .flatten()
         {
-            self.remove_interest.push_back(fd.as_raw_fd());
+            self.remove_interest.push_back(fd);
         }
 
         self.read_to_client.remove(&node.read_token);
