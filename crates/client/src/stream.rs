@@ -249,6 +249,26 @@ impl Stream {
     }
 
     #[inline]
+    /// Take one *named* node's pending process out of the set, answering
+    /// whether it had one.
+    ///
+    /// The counterpart of the ordinary drain, which hands out whichever ready
+    /// node has the lowest identifier. That order is the order the nodes were
+    /// *made* in, which says nothing about how audio flows between them — so a
+    /// client running several nodes that feed each other within one cycle has to
+    /// be able to ask for the one it wants next rather than take what it is
+    /// given. See `AudioBackend::run_stream`.
+    pub fn take_process(&mut self, node: ClientNodeId) -> bool {
+        let raw = node.into_u32();
+
+        if !self.process_set.test(raw) {
+            return false;
+        }
+
+        self.process_set.unset(raw);
+        true
+    }
+
     pub fn node_updated(&mut self, node: ClientNodeId) {
         self.ops.push_back(Op::NodeUpdate {
             node_id: node,

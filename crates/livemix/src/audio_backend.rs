@@ -303,6 +303,27 @@ impl Bridge {
 /// writes.
 const LIVEMIX_PORT: &str = "livemix.port";
 
+/// The scheduling group every node of livemix's own is in.
+///
+/// **This is what makes the scratch handoff a question of latency rather than of
+/// drift**, and it is the half of the arrangement that is easiest to miss. A
+/// driver group is otherwise formed by *links*, and a device is deliberately not
+/// linked to the mixer — so left alone it elects a driver of its own, most
+/// likely the dummy one on the system clock, while the mixer runs on whatever
+/// drives the graph it is patched into.
+///
+/// Two clocks at nominally the same rate are still two clocks. The scratch would
+/// be written once per one cycle and read once per the other, and the slip
+/// between them shows up as a block occasionally written twice before it is
+/// read, or read twice before it is written: periodic clicks, which is a far
+/// worse failure than the fixed block of delay the ordering costs.
+///
+/// `node.group` asks for exactly one thing — schedule these together — without a
+/// link between them, and one node in a group of its own is what livemix already
+/// was, so this changes nothing until a device exists.
+const LIVEMIX_GROUP: &str = "livemix";
+
+
 /// Everything a device's node says about itself.
 ///
 /// **One list, used to make the node and to restate it.** A port is renamed and
@@ -315,7 +336,7 @@ fn device_props(
     direction: Direction,
     port_name: &str,
     kind: Kind,
-) -> [(&'static str, String); 8] {
+) -> [(&'static str, String); 9] {
     // A channel nobody has named still has to be findable in a device list, and
     // an empty name there is a row with nothing in it.
     let name = if port_name.is_empty() {
@@ -348,6 +369,10 @@ fn device_props(
         // Nothing here is a sound card, and a session manager told so will not
         // go looking for one to restore a volume from.
         (prop::NODE_VIRTUAL.as_str(), "true".to_owned()),
+        // On the mixer's clock rather than a driver of its own, which is what
+        // makes the scratch a handoff between two cycles of the same graph
+        // instead of between two graphs. See `LIVEMIX_GROUP`.
+        (prop::NODE_GROUP.as_str(), LIVEMIX_GROUP.to_owned()),
         // What says the node is livemix's, beyond a name a user chose and could
         // choose again elsewhere. The port identifier rather than a bare flag,
         // so a node in the graph can be traced back to the strip it stands for.
@@ -871,6 +896,11 @@ impl<'a> AudioBackend<'a> {
                     // on input ports), decoupling livemix from producers that
                     // don't complete within its cycle.
                     properties.insert(prop::NODE_ASYNC, "true");
+                    // So that a port standing as a node of its own is scheduled
+                    // on this node's clock rather than electing one of its own;
+                    // see `LIVEMIX_GROUP`. Set here rather than only on the
+                    // devices, because a group needs both ends to name it.
+                    properties.insert(prop::NODE_GROUP, LIVEMIX_GROUP);
 
                     self.stream.create_object("client-node", &properties)?;
                 }
@@ -900,6 +930,43 @@ impl<'a> AudioBackend<'a> {
                     self.process_device(node)?;
                 }
                 StreamEvent::Process(node) => {
+                    // **An input device has to run before the mixer, and the
+                    // order it would otherwise get is meaningless.**
+                    //
+                    // Ready nodes are handed out lowest identifier first, which
+                    // is the order they were *made* in: the livemix node is
+                    // created at startup and every device after it, so the mixer
+                    // always came first. That is right for an output device —
+                    // the mixer fills the scratch and the device carries it away
+                    // in the same wakeup — and exactly wrong for an input, whose
+                    // block the mixer would read one cycle before it was
+                    // written, every cycle, for as long as it ran.
+                    //
+                    // Both callbacks are on this thread, so the order is ours to
+                    // choose rather than the graph's to decide. Taking the input
+                    // devices out of the set first makes one wakeup carry
+                    // `inputs -> mix -> outputs`, which is the order the audio
+                    // actually travels in. A device not ready in this wakeup is
+                    // simply not here to take, and reads a block late — which is
+                    // the trade an unlinked node makes and is unchanged.
+                    for index in 0..self.bridge.devices.len() {
+                        let Some(device) = self.bridge.device(index) else {
+                            continue;
+                        };
+
+                        if device.direction != Direction::Input {
+                            continue;
+                        }
+
+                        let Some(id) = device.node else {
+                            continue;
+                        };
+
+                        if self.stream.take_process(id) {
+                            self.process_device(id)?;
+                        }
+                    }
+
                     let node = self.stream.node(node)?;
                     alloc.reset();
 
@@ -3388,6 +3455,21 @@ mod tests {
 
         assert!(props.contains(&(prop::AUDIO_CHANNELS.as_str(), "2".to_owned())));
         assert!(props.contains(&(prop::AUDIO_POSITION.as_str(), "FL,FR".to_owned())));
+    }
+
+    /// **A device is on the mixer's clock, and one constant is what says so.**
+    ///
+    /// Only half of this is reachable from a test: the livemix node's own
+    /// properties are built where it is created. What makes the two agree is
+    /// that neither spells the group out — both name `LIVEMIX_GROUP` — so what
+    /// is worth standing over is that a device names it at all. A device that
+    /// quietly dropped this would elect a driver of its own, and the failure is
+    /// not a broken build or a silent port, it is a click every few minutes.
+    #[test]
+    fn a_device_is_scheduled_with_the_mixer() {
+        let props = device_props(ApiPortId::new(3), Direction::Input, "call", Kind::Mono);
+
+        assert!(props.contains(&(prop::NODE_GROUP.as_str(), LIVEMIX_GROUP.to_owned())));
     }
 
     /// The scratch is provisioned on the control plane, so a cycle only ever

@@ -40,6 +40,7 @@ properties! {
     LINK_OUTPUT_PORT = "link.output.port";
     NODE_ASYNC = "node.async";
     NODE_DESCRIPTION = "node.description";
+    NODE_GROUP = "node.group";
     NODE_ID = "node.id";
     NODE_NAME = "node.name";
     NODE_VIRTUAL = "node.virtual";
