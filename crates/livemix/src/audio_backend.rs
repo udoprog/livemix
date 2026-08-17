@@ -40,7 +40,7 @@ use crate::plugins::{ConfigKey, Inserts};
 use std::sync::atomic::AtomicU64;
 
 use crate::shared::{
-    AtomicState, AtomicTrack, ClientEvent, RuntimeLink, SharedState, State, Timings,
+    AtomicState, AtomicTrack, ClientEvent, Health, RuntimeLink, SharedState, State, Timings,
 };
 
 const WANTED_BUFFER_SAMPLES: u32 = 128;
@@ -1029,13 +1029,18 @@ fn device_props(
         // Nothing here is a sound card, and a session manager told so will not
         // go looking for one to restore a volume from.
         (prop::NODE_VIRTUAL.as_str(), "true".to_owned()),
-        // **Scheduled the way the mixer is.** `node.async` sets
-        // `PW_NODE_ACTIVATION_FLAG_ASYNC`, and the driver leaves such a node out
-        // of the `pending` count it waits on (`impl-node.c`), so a device that
-        // is slow to run costs itself a cycle rather than costing the graph one.
-        // The mixer's node has carried it from the start and this is the same
-        // argument: neither of livemix's own nodes is something the rest of the
-        // graph should ever be held up by.
+        // **Not `node.async`, deliberately.** Async sets
+        // `PW_NODE_ACTIVATION_FLAG_ASYNC`, which takes a node out of the
+        // `pending` count the driver waits on (`impl-node.c`) — it is an
+        // exemption from the cycle's deadline, and the price of it is that
+        // nothing guarantees the node runs *once* per cycle. The mixer earns
+        // that exemption: it runs a whole desk of plugins and must be allowed to
+        // be late rather than take the graph down with it. A device node does
+        // one memcpy per channel and can always make its deadline, so the
+        // exemption buys it nothing and costs it the only thing that matters
+        // here — the buffer a link hands over alternates by cycle parity, so a
+        // node that slips a cycle reads the slot it read last time or skips one,
+        // which is a repeated or missing block in the middle of a stream.
         //
         // **No `node.group`.** It said "schedule this with the mixer", which was
         // the only way to say so while the two were joined by nothing PipeWire
@@ -1045,7 +1050,6 @@ fn device_props(
         // *including whatever a device happened to be linked to*, so a bluetooth
         // sink livemix fed ended up clocked by whichever card the mixer had its
         // inputs on.
-        (prop::NODE_ASYNC.as_str(), "true".to_owned()),
         // What says the node is livemix's, beyond a name a user chose and could
         // choose again elsewhere. The port identifier rather than a bare flag,
         // so a node in the graph can be traced back to the strip it stands for.
@@ -1580,6 +1584,21 @@ impl<'a> AudioBackend<'a> {
             Direction::Output => (&device.aux, &device.channels),
         };
 
+        let device_port = device.port;
+
+        // **A device's cycle is counted like the mixer's.** Everything below can
+        // fail the way a cycle of the mix can — no free buffer to write into,
+        // nothing ready to read, a block that is not a whole cycle long — and
+        // every one of those is heard rather than seen. Left uncounted (which
+        // they were) a device could drop or repeat a block on every cycle while
+        // the DSP panel, the status badge and the tray all read clean, because
+        // all three are fed from `Processor::window` and nothing outside the
+        // mixer's own callback was writing to it.
+        //
+        // The counters are the mixer's, deliberately: what happens here *is* an
+        // output xrun and an input xrun, and giving a device its own vocabulary
+        // for the same faults would be two names for one thing.
+        let mut health = Health::default();
         let mut peers = false;
 
         for (&source, &sink) in sources.iter().zip(sinks) {
@@ -1587,17 +1606,54 @@ impl<'a> AudioBackend<'a> {
                 continue;
             };
 
-            let Ok(ob) = out.next_output(cycle) else {
-                continue;
+            // Whether anything is listening on this side, which is what makes a
+            // silent cycle a fault rather than an idle port; see the same rule
+            // in `Processor::write_outputs`.
+            let listening = out.mixes().next().is_some();
+
+            let ob = match out.next_output(cycle) {
+                Ok(ob) => ob,
+                // The far side has not taken the last block, so there is nowhere
+                // to put this one and it is gone.
+                Err(e) if e.no_free_buffer() => {
+                    if listening {
+                        health.output_xruns += 1;
+                    }
+
+                    continue;
+                }
+                // Not negotiated yet, or no buffers: a setup state rather than a
+                // missed cycle.
+                Err(_) => {
+                    if listening {
+                        health.output_inactive += 1;
+                    }
+
+                    continue;
+                }
             };
 
             let Some(data) = ob.buffer().datas.first() else {
+                if listening {
+                    health.output_inactive += 1;
+                }
+
                 continue;
             };
 
             let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<f32>>() else {
+                if listening {
+                    health.output_inactive += 1;
+                }
+
                 continue;
             };
+
+            // A region too small to hold a whole cycle silently truncates the
+            // tail of the block.
+            if region.len() < duration {
+                health.output_size_mismatch += 1;
+            }
 
             let len = region.len().min(duration);
 
@@ -1616,11 +1672,19 @@ impl<'a> AudioBackend<'a> {
                 for mix in input.mixes() {
                     peers = true;
 
+                    // **Nothing ready from a peer that is linked**, so this
+                    // cycle carries silence where that peer's block should have
+                    // been. On the auxiliary side of an output device that peer
+                    // is the mixer itself, which makes this the counter to watch
+                    // when a device crackles: it says the two ends of livemix's
+                    // own link are not meeting cycle for cycle.
                     if !mix.have_data(cycle) {
+                        health.input_xruns += 1;
                         continue;
                     }
 
                     let Ok(ib) = mix.next_input(cycle) else {
+                        health.input_xruns += 1;
                         continue;
                     };
 
@@ -1632,6 +1696,12 @@ impl<'a> AudioBackend<'a> {
                     {
                         let samples = region.as_slice();
                         let n = len.min(samples.len());
+
+                        // A block that is not a whole cycle long is one that has
+                        // been truncated or is about to be padded with silence.
+                        if samples.len() != len {
+                            health.input_size_mismatch += 1;
+                        }
 
                         for (out, &s) in block[..n].iter_mut().zip(&samples[..n]) {
                             *out += s;
@@ -1661,6 +1731,20 @@ impl<'a> AudioBackend<'a> {
         }
 
         node.end_process(&mut self.bridge.stats)?;
+
+        // **Named in the log as well as counted**, because the window they are
+        // folded into is the whole desk's: a climbing `input_xruns` says
+        // *something* is starving without saying whether it was a strip or one
+        // of these. Only written when something actually went wrong, so a desk
+        // running clean says nothing at all.
+        if !health.is_clean() {
+            tracing::debug!(port = ?device_port, ?health, "Device cycle faulted");
+        }
+
+        // Folded into the same window the mixer reports through, so a device
+        // that is glitching shows up in the DSP panel, the status badge and the
+        // tray exactly as a glitching mix does.
+        self.inner.window.merge(&health);
         Ok(())
     }
 
@@ -4144,18 +4228,17 @@ mod tests {
         assert!(!props.iter().any(|(key, _)| *key == prop::NODE_GROUP.as_str()));
     }
 
-    /// **A device is scheduled the way the mixer is**, and for a sharper reason
-    /// than the group: the two hand blocks to each other through
-    /// `Device::scratch`.
+    /// **A device is held to the cycle, where the mixer is excused from it.**
     ///
-    /// The same half of it is reachable as above — the mixer's own properties
-    /// are built where it is created — so what is stood over here is that a
-    /// device asks for async scheduling at all. Dropped, the driver holds the
-    /// device to a per-cycle deadline and lets the mixer float, the two meet in
-    /// the scratch with no fixed phase, and the failure is again not a broken
-    /// build but a crackle on whatever is listening.
+    /// `node.async` is that excuse, and it is the mixer's alone: it runs a desk
+    /// of plugins and must be allowed to be late rather than take the graph with
+    /// it. A device does one memcpy per channel, so the exemption buys it
+    /// nothing — and costs it the guarantee of running exactly once per cycle,
+    /// which is what the alternating buffer of a link is keyed on. A device that
+    /// asked for async again would not fail a build or fall silent; it would
+    /// repeat or skip a block, which is heard as distortion.
     #[test]
-    fn a_device_is_scheduled_the_way_the_mixer_is() {
+    fn a_device_is_held_to_the_cycle() {
         let props = device_props(
             ApiPortId::new(3),
             Direction::Output,
@@ -4164,7 +4247,7 @@ mod tests {
             None,
         );
 
-        assert!(props.contains(&(prop::NODE_ASYNC.as_str(), "true".to_owned())));
+        assert!(!props.iter().any(|(key, _)| *key == prop::NODE_ASYNC.as_str()));
     }
 
 }
