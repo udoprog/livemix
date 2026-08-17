@@ -66,15 +66,36 @@ impl Stats {
     }
 
     /// Report statistics to the tracing logger.
+    ///
+    /// On the `livemix::schedule` target, so that the one filter which turns the
+    /// scheduling diagnostic on turns all of it on. These counters are the other
+    /// half of that picture: a node's activation record says where it stands
+    /// *now*, and these say how often it has been woken for a cycle that was not
+    /// its own (`not_self_triggered`) or has tried to wake a peer that would not
+    /// take it (`signal_error`) since the last report.
+    ///
+    /// Every field is named rather than written as tracing's `self.field`
+    /// shorthand: the shorthand and a `target:` cannot both be parsed by the
+    /// same macro invocation.
     pub fn report(&mut self) {
         if self.non_ready > 0 {
-            tracing::warn!(self.non_ready, ?self.non_ready_set);
+            tracing::debug!(
+                target: "livemix::schedule",
+                non_ready = self.non_ready,
+                non_ready_set = ?self.non_ready_set,
+            );
             self.non_ready = 0;
             self.non_ready_set.clear();
         }
 
         if self.signal_error > 0 || self.signal_ok > 0 {
-            tracing::warn!(self.signal_error, self.signal_ok, ?self.signal_error_set, ?self.signal_ok_set);
+            tracing::debug!(
+                target: "livemix::schedule",
+                signal_error = self.signal_error,
+                signal_ok = self.signal_ok,
+                signal_error_set = ?self.signal_error_set,
+                signal_ok_set = ?self.signal_ok_set,
+            );
             self.signal_error = 0;
             self.signal_error_set.clear();
             self.signal_ok = 0;
@@ -82,19 +103,28 @@ impl Stats {
         }
 
         if self.not_self_triggered > 0 {
-            tracing::warn!(self.not_self_triggered);
+            tracing::debug!(
+                target: "livemix::schedule",
+                not_self_triggered = self.not_self_triggered,
+            );
             self.not_self_triggered = 0;
         }
 
         if self.wrong_format > 0 {
-            tracing::warn!(self.wrong_format);
+            tracing::debug!(target: "livemix::schedule", wrong_format = self.wrong_format);
             self.wrong_format = 0;
         }
 
         if self.timing_count > 0 {
             let average_timing =
                 Duration::from_nanos((self.timing_sum as f64 / self.timing_count as f64) as u64);
-            tracing::warn!(self.timing_count, self.timing_sum, ?average_timing);
+
+            tracing::debug!(
+                target: "livemix::schedule",
+                timing_count = self.timing_count,
+                timing_sum = self.timing_sum,
+                ?average_timing,
+            );
             self.timing_count = 0;
             self.timing_sum = 0;
         }

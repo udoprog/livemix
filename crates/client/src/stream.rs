@@ -224,6 +224,18 @@ impl Stream {
         self.client_nodes.iter_mut()
     }
 
+    /// Say where every node this client owns stands in the graph's scheduling.
+    ///
+    /// One line per node and one per peer of it; see
+    /// [`ClientNode::report_scheduling`] for what the numbers mean. Nothing is
+    /// read unless the caller asks, because the answer is a dozen loads per
+    /// node from memory another process is writing.
+    pub fn report_scheduling(&mut self) {
+        for node in self.client_nodes.iter() {
+            node.report_scheduling();
+        }
+    }
+
     /// Allocate a unique token.
     #[inline]
     pub fn token(&mut self) -> Result<Token> {
@@ -1020,6 +1032,33 @@ impl Stream {
         self.tokens.unset(node.read_token.get() as u32);
         self.tokens.unset(node.write_token.get() as u32);
 
+        // **A wakeup that arrived just before the destruction is spent, not an
+        // error.** The set is keyed on the slab index, which is handed straight
+        // back out to the next node made — so a bit left standing is either a
+        // `Process` event naming a node that has gone (which the backend
+        // resolves through `Stream::node` and fails on, taking the audio thread
+        // with it) or, worse, a cycle claimed on behalf of a node that never
+        // asked for one. Toggling a strip's device switch is exactly this race.
+        self.process_set.unset(node_id.into_u32());
+
+        // Everything the node had mapped goes back to the pool with it. These
+        // are shared regions the daemon hands out per node — the activation
+        // record, the record of every peer it was to signal, the IO areas and
+        // each port's buffers — and nothing else can reach them once the node is
+        // out of the slab.
+        self.memory.free_iter(node.take_activation());
+        self.memory.free_iter(node.take_io_position());
+        self.memory.free_iter(node.io_clock.take());
+        self.memory.free_iter(node.io_control.take());
+
+        for a in node.peer_activations.drain(..) {
+            self.memory.free(a.region);
+        }
+
+        for port in node.ports.iter_mut() {
+            port.free_with(&mut self.memory);
+        }
+
         // Its own ports' globals go with it: they are keyed on the node, and
         // nothing can ask for one of them again.
         self.own_port_globals.retain(|&(n, _, _), _| n != node_id);
@@ -1723,14 +1762,24 @@ impl Stream {
                 }
             }
             id::IoType::POSITION => {
-                if let Some(region) = node.take_io_position() {
-                    self.memory.free(region);
-                }
-
                 let Ok(mem_id) = u32::try_from(mem_id) else {
+                    if let Some(region) = node.take_io_position() {
+                        self.memory.free(region);
+                    }
+
                     return Ok(());
                 };
 
+                // **Mapped before the old one is let go**, so the node is never
+                // momentarily without a position. This is how the driver a node
+                // says it is following is written (`active_driver_id`, see
+                // `ClientNode::update_activation_record`), and a node whose
+                // answer disagrees with the driver's id is walked straight past
+                // by `node_ready` — not scheduled, not counted. Clearing it
+                // first opened a window where the graph could read
+                // `SPA_ID_INVALID` and skip the node for a cycle, and the whole
+                // reason this message arrives at all is that the driver has just
+                // changed underneath it.
                 let region = self
                     .memory
                     .map(mem_id, offset, size)?

@@ -30,11 +30,11 @@ use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Switch, TapSelect};
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::MeterConfig;
 use crate::components::mix_view::MixView;
+use crate::components::{Switch, TapSelect};
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;

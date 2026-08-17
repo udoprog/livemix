@@ -4,6 +4,7 @@ use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
 use std::ptr;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the api port identifier
@@ -897,6 +898,10 @@ const POLL_EVENTS: usize = 16;
 /// what it has. See `AudioBackend::run`.
 const POLL_SWEEPS: usize = 4;
 
+/// How often the scheduling diagnostic says where every node stands, once it
+/// has been switched on. See `AudioBackend::run`.
+const SCHEDULE_REPORT: Duration = Duration::from_secs(1);
+
 /// Everything a device's node says about itself.
 ///
 /// **One list, used to make the node and to restate it.** A port is renamed and
@@ -992,22 +997,15 @@ fn device_props(
     kind: Kind,
     icon: Option<&str>,
 ) -> Vec<(&'static str, String)> {
-    // A channel nobody has named still has to be findable in a device list, and
-    // an empty name there is a row with nothing in it.
-    let name = if port_name.is_empty() {
-        format!("livemix-{port}")
+    let description = if port_name.is_empty() {
+        format!("Livemix {port}")
     } else {
-        port_name.to_owned()
+        format!("Livemix {port_name}")
     };
 
     let mut props = vec![
         (prop::NODE_NAME.as_str(), device_node_name(port, port_name)),
-        // **What a device list actually shows, and it says whose it is.** The
-        // strip's own name comes first because that is what the hand that made
-        // it is looking for; the mixer's name follows, because a row called
-        // *to discord* among a machine's sound cards says nothing about where it
-        // came from or what turns it off.
-        (prop::NODE_DESCRIPTION.as_str(), format!("{name} (livemix)")),
+        (prop::NODE_DESCRIPTION.as_str(), description),
         (
             prop::MEDIA_CLASS.as_str(),
             match direction {
@@ -1370,9 +1368,15 @@ impl<'a> AudioBackend<'a> {
                 to_port: HashMap::new(),
                 graph: GraphLinkReconciler::default(),
                 // Counts only: livemix reports health through its own window
-                // counters and never calls `Stats::report`, so identifying each
-                // peer would hash on the audio thread for nobody to read.
-                stats: Stats::counters_only(),
+                // counters, so identifying each peer would hash on the audio
+                // thread for nobody to read — unless the scheduling diagnostic
+                // is on, which is the one case where *which* peer refused a
+                // wakeup is the whole answer. See `AudioBackend::run`.
+                stats: if tracing::enabled!(target: "livemix::schedule", tracing::Level::DEBUG) {
+                    Stats::with_capacity(POLL_EVENTS)
+                } else {
+                    Stats::counters_only()
+                },
                 dcas: Vec::new(),
                 tracks: TrackScratch::default(),
                 devices: Vec::new(),
@@ -1402,6 +1406,19 @@ impl<'a> AudioBackend<'a> {
         // so its normal cycle-local handle list never grows the system heap.
         let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
 
+        // **A stalled graph is silent, and a diagnostic that waits for a wakeup
+        // would stall with it.** So switching this on is also what bounds the
+        // wait below: run with `RUST_LOG=livemix::schedule=debug` and every node
+        // livemix owns says once a second where it stands — its status, what it
+        // is still waiting for, and the same for every peer it is expected to
+        // wake. A graph that has stopped is a set of numbers that have stopped
+        // with it, and the node whose `pending` never reaches zero is the one
+        // holding the cycle.
+        //
+        // Asked once: a filter is a fact about how the process was started.
+        let diagnose = tracing::enabled!(target: "livemix::schedule", tracing::Level::DEBUG);
+        let mut report_at = Instant::now();
+
         loop {
             self.run_stream(&mut alloc)?;
 
@@ -1413,7 +1430,17 @@ impl<'a> AudioBackend<'a> {
             // device when nothing has moved.
             self.bridge.sync_device_props(&mut self.stream)?;
 
-            self.n = self.poll.poll(&mut self.events, -1)?;
+            // Bounded only while the diagnostic is on, and by exactly its
+            // period, so an idle desk still reports and a busy one is not woken
+            // for it.
+            self.n = self.poll.poll(
+                &mut self.events,
+                if diagnose {
+                    SCHEDULE_REPORT.as_millis() as i32
+                } else {
+                    -1
+                },
+            )?;
 
             if self.stream_drive()? {
                 return Ok(());
@@ -1458,6 +1485,18 @@ impl<'a> AudioBackend<'a> {
 
                 if self.stream_drive()? {
                     return Ok(());
+                }
+            }
+
+            // After the sweep, so what is reported is the state the cycle
+            // actually ended in rather than whatever it was mid-drain.
+            if diagnose {
+                let now = Instant::now();
+
+                if now >= report_at {
+                    report_at = now + SCHEDULE_REPORT;
+                    self.stream.report_scheduling();
+                    self.bridge.stats.report();
                 }
             }
         }
@@ -1531,37 +1570,47 @@ impl<'a> AudioBackend<'a> {
     /// this carries what the mixer left on the auxiliary inputs out to the ports
     /// the desktop captures from.
     ///
-    /// **A cycle is settled whatever happens in it, and that is not a nicety.**
-    /// `end_process` drives the activation to `FINISHED` and signals every peer
-    /// waiting on this node. A cycle that returns without it leaves the status
-    /// where it was, and the driver's next attempt to trigger this node is a
-    /// compare-and-swap from `NOT_TRIGGERED` that cannot succeed
-    /// (`trigger_target_v1`) — so no eventfd is written, the node is never woken
-    /// again, and everything downstream of it stops with it. `Processor::process`
-    /// has always done this, down to ending the cycle it was *not* triggered
-    /// for; this is the same discipline, and every early return below is written
-    /// against it.
+    /// **A cycle that was claimed is settled whatever happens in it, and that is
+    /// not a nicety.** A device node is *not* async, so the driver counts it in
+    /// the `pending` it waits on and everything linked to it counts it in
+    /// `required` — a claimed cycle that returns without `end_process` is a
+    /// counter that never reaches zero and a graph that never completes. So
+    /// every early return below is after the claim and goes through it.
+    ///
+    /// The mirror rule is that a cycle we were *not* triggered for is not ours
+    /// to end either; see [`ClientNode::end_process`], which is where both
+    /// halves are written down.
     fn process_device(&mut self, node_id: ClientNodeId) -> Result<()> {
-        let node = self.stream.node(node_id)?;
+        // **A wakeup that outlived its node is spent, not fatal.** The wakeup is
+        // noticed on one pass and processed on the next, so a device switched
+        // off in between leaves one behind naming nothing — and refusing it here
+        // ended the audio thread, which is the whole desk rather than the one
+        // channel that was turned off. Same reasoning as `Op::NodeUpdate`.
+        let Ok(node) = self.stream.node(node_id) else {
+            tracing::trace!(?node_id, "Cycle for a node that has gone");
+            return Ok(());
+        };
+
+        // **A cycle we were not triggered for is not ours to run, or to end.**
+        // The previous cycle's output buffers have not been recycled, and the
+        // status belongs to whoever *is* running this cycle — writing to it here
+        // is how a wakeup gets eaten. Word for word the head of `process_node`
+        // in `impl-node.c`, which returns without touching anything; see
+        // `ClientNode::end_process` for what happens to a sync node that does.
+        if !node.start_process(&mut self.bridge.stats)? {
+            return Ok(());
+        }
 
         // A node whose device has gone. Its own removal is on the way, but until
         // it lands the graph is still triggering this node and still waiting on
-        // it, so the cycle is settled rather than dropped.
+        // it — so the cycle is claimed above and settled here with nothing in
+        // it, rather than dropped. This is a device node's version of what
+        // PipeWire does for a node scheduled after it stopped being active: run
+        // nothing, signal the peers anyway.
         let Some(index) = self.bridge.device_for_node(node_id) else {
             node.end_process(&mut self.bridge.stats)?;
             return Ok(());
         };
-
-        // **A cycle we were not triggered for is not ours to run**, and it is
-        // still ours to end: the previous cycle's output buffers have not been
-        // recycled and `end_process` will decline to signal a peer, so there is
-        // nothing to do but put the status back somewhere the next trigger can
-        // move out of. Word for word the reasoning at the head of
-        // `Processor::process`.
-        if !node.start_process(&mut self.bridge.stats)? {
-            node.end_process(&mut self.bridge.stats)?;
-            return Ok(());
-        }
 
         let cycle = node.clock().map_or(0, |clock| clock.cycle);
         let duration = node.clock().map_or(0, |clock| clock.duration as usize);
@@ -3477,11 +3526,7 @@ enum Taken<'a> {
 }
 
 impl<'a, 'arena> PipeWire<'a, 'arena> {
-    fn new(
-        node: &'a ClientNode,
-        stats: &'a mut Stats,
-        alloc: &'arena bumpalo::Bump,
-    ) -> Self {
+    fn new(node: &'a ClientNode, stats: &'a mut Stats, alloc: &'arena bumpalo::Bump) -> Self {
         Self {
             node,
             stats,
@@ -4249,7 +4294,11 @@ mod tests {
             None,
         );
 
-        assert!(!props.iter().any(|(key, _)| *key == prop::NODE_GROUP.as_str()));
+        assert!(
+            !props
+                .iter()
+                .any(|(key, _)| *key == prop::NODE_GROUP.as_str())
+        );
     }
 
     /// **A device is held to the cycle, where the mixer is excused from it.**
@@ -4271,7 +4320,10 @@ mod tests {
             None,
         );
 
-        assert!(!props.iter().any(|(key, _)| *key == prop::NODE_ASYNC.as_str()));
+        assert!(
+            !props
+                .iter()
+                .any(|(key, _)| *key == prop::NODE_ASYNC.as_str())
+        );
     }
-
 }

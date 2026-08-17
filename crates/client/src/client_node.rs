@@ -314,7 +314,52 @@ impl ClientNode {
         }
     }
 
+    /// Whether the graph schedules this node asynchronously.
+    ///
+    /// **Read out of the activation record rather than remembered from the
+    /// property that asked for it.** `node.async` is a *request*; the daemon
+    /// decides (`check_properties` in `impl-node.c` takes it away again from a
+    /// node that can drive) and writes its answer into the flags word this
+    /// record shares with it. What the flag says is what the graph is actually
+    /// scheduling against, and that is the only thing worth branching on.
+    pub fn is_async(&self) -> bool {
+        let Some(na) = &self.activation else {
+            return false;
+        };
+
+        // SAFETY: The activation record is valid for as long as it is held.
+        let value = unsafe { volatile!(na, flags).read() };
+        value.contains(flags::ActivationFlags::ASYNC)
+    }
+
     /// End processing for this node.
+    ///
+    /// **This is `process_node` from `impl-node.c` after the node has run**, and
+    /// the two rules in it are ones a client cannot make up for itself.
+    ///
+    /// **A cycle that was not ours ends by touching nothing.** The status moves
+    /// `AWAKE -> FINISHED` and nowhere else. Storing `FINISHED` unconditionally
+    /// — which this used to do, on the theory that a node had to be left
+    /// somewhere the next trigger could move out of — is how a synchronous node
+    /// stops being scheduled at all: the driver has already reset every status
+    /// to `NOT_TRIGGERED` and re-triggered by the time a late wakeup for the
+    /// *previous* cycle is read here, so writing `FINISHED` over the fresh
+    /// `TRIGGERED` makes `trigger_target_v1`'s next
+    /// `NOT_TRIGGERED -> TRIGGERED` compare-and-swap fail. No eventfd is
+    /// written, the node never runs that cycle, and — since a sync node *is*
+    /// counted in the `pending` the driver waits on — the graph's cycle never
+    /// completes. There is nothing to put back: `node_ready` resets the status
+    /// of every active node at the head of each cycle whatever it finds there.
+    ///
+    /// **An async node does not signal its peers.** The daemon leaves an async
+    /// node out of the `required` count of everything downstream of it
+    /// (`activate_target`), so a trigger from here is a decrement of a counter
+    /// that was never raised for us: it can drop a peer's `pending` to zero
+    /// before its real dependencies have finished — waking it early — and then
+    /// the decrement that *should* have woken it lands on -1 and is lost. The
+    /// driver is what wakes an async node's peers, one cycle behind, which is
+    /// exactly the trade the flag buys. `server_version < 1` is the old
+    /// protocol, where the peers were the node's to signal after all.
     pub fn end_process(&self, stats: &mut Stats) -> Result<Option<u64>> {
         let Some(na) = &self.activation else {
             bail!("Missing activation area for node {}", self.id);
@@ -323,14 +368,13 @@ impl ClientNode {
         let now = utils::get_monotonic_nsec()?;
 
         unsafe {
-            // The status is driven to FINISHED unconditionally, so a node that
-            // missed its AWAKE transition still ends the cycle in a state the
-            // next trigger can move out of. Only the peer signalling is gated on
-            // having actually owned the cycle.
-            let was_awake =
-                unsafe { atomic!(na, status).swap(Activation::FINISHED) } == Activation::AWAKE;
+            if !atomic!(na, status).compare_exchange(Activation::AWAKE, Activation::FINISHED) {
+                return Ok(None);
+            }
 
-            if was_awake {
+            let server_version = volatile!(na, server_version).read();
+
+            if !self.is_async() || server_version < 1 {
                 for a in &self.peer_activations {
                     unsafe {
                         let signaled = a.trigger(now)?;
@@ -370,6 +414,79 @@ impl ClientNode {
             volatile!(na, prev_finish_time).write(prev_finish_time);
 
             Ok(delta)
+        }
+    }
+
+    /// Everything the graph schedules this node by, read straight out of the
+    /// record it shares with the daemon.
+    ///
+    /// **What a stalled graph looks like is a set of numbers that have stopped
+    /// moving**, and none of them is anywhere else: `pending`/`required` say
+    /// what a node is still waiting for, `status` says which half of the cycle
+    /// it is stuck in, and `driver_id` against `active_driver_id` says whether
+    /// the daemon is skipping the node altogether because it has not yet
+    /// acknowledged the driver it was moved to (`node_ready` in `impl-node.c`
+    /// walks straight past a node where those two disagree). Every peer is
+    /// listed with the same numbers, since the interesting case — a wakeup that
+    /// was owed to somebody and never written — is a fact about the *other*
+    /// end.
+    ///
+    /// Read with plain volatile loads and no locking: it is a snapshot of
+    /// memory another process is writing, which is exactly what is wanted here.
+    pub fn report_scheduling(&self) {
+        let Some(na) = &self.activation else {
+            tracing::debug!(target: "livemix::schedule", node = %self.id, "No activation record");
+            return;
+        };
+
+        // SAFETY: The activation record is valid for as long as it is held, and
+        // every read below is of a field of it.
+        unsafe {
+            let clock = self.clock();
+
+            tracing::debug!(
+                target: "livemix::schedule",
+                node = %self.id,
+                status = ?atomic!(na, status).load(),
+                // Signed, because a `pending` past zero is the fault worth
+                // seeing: somebody decremented a counter that was never raised
+                // for them, and the wakeup that was owed here went with it.
+                required = volatile!(na, state[0].required).read() as i32,
+                pending = volatile!(na, state[0].pending).read() as i32,
+                is_async = self.is_async(),
+                driver_id = volatile!(na, driver_id).read(),
+                active_driver_id = volatile!(na, active_driver_id).read(),
+                client_version = volatile!(na, client_version).read(),
+                server_version = volatile!(na, server_version).read(),
+                signal_time = volatile!(na, signal_time).read(),
+                awake_time = volatile!(na, awake_time).read(),
+                finish_time = volatile!(na, finish_time).read(),
+                xrun_count = volatile!(na, xrun_count).read(),
+                cycle = ?clock.map(|c| c.cycle),
+                duration = ?clock.map(|c| c.duration),
+                peers = self.peer_activations.len(),
+                "Node",
+            );
+
+            for a in &self.peer_activations {
+                tracing::debug!(
+                    target: "livemix::schedule",
+                    node = %self.id,
+                    peer = a.peer_id,
+                    status = ?atomic!(a.region, status).load(),
+                    required = volatile!(a.region, state[0].required).read() as i32,
+                    pending = volatile!(a.region, state[0].pending).read() as i32,
+                    is_async = volatile!(a.region, flags)
+                        .read()
+                        .contains(flags::ActivationFlags::ASYNC),
+                    driver_id = volatile!(a.region, driver_id).read(),
+                    active_driver_id = volatile!(a.region, active_driver_id).read(),
+                    signal_time = volatile!(a.region, signal_time).read(),
+                    awake_time = volatile!(a.region, awake_time).read(),
+                    finish_time = volatile!(a.region, finish_time).read(),
+                    "Peer",
+                );
+            }
         }
     }
 

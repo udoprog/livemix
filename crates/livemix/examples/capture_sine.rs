@@ -44,10 +44,9 @@ impl ExampleApplication {
     fn process(&mut self, node: &mut ClientNode) -> Result<()> {
         self.tick = self.tick.wrapping_add(1);
 
-        // A cycle we were not triggered for is not ours to run; settle the
-        // activation state and wait for the next wakeup.
+        // A cycle we were not triggered for is not ours to run, and not ours to
+        // end either; wait for the next wakeup.
         if !node.start_process(&mut self.stats)? {
-            node.end_process(&mut self.stats)?;
             return Ok(());
         }
 

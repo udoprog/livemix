@@ -299,7 +299,11 @@ async fn a_mixer_is_named_by_the_session_showing_it() -> Result<()> {
         // unlocked.
         driver.find_one_by(EDIT).await?.click().await?;
         driver.wait_count(EDIT_BAR, 1).await?;
-        driver.find_one_by(MIX_NAME).await?.send_keys("Alpha").await?;
+        driver
+            .find_one_by(MIX_NAME)
+            .await?
+            .send_keys("Alpha")
+            .await?;
         driver.wait_texts(MIX_TITLE, ["Alpha"]).await?;
 
         // A session nobody has arranged has no name for its mixer either.

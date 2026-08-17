@@ -1861,12 +1861,12 @@ impl Processor {
         alloc: &bumpalo::Bump,
         transport: &mut dyn Transport,
     ) -> Result<()> {
-        // A cycle we were not triggered for is not ours to run: the previous
-        // cycle's output buffers have not been recycled, and ending the cycle
-        // will decline to signal any peer, so anything acquired here would be
-        // stranded. Settle the cycle and wait for the next wakeup.
+        // A cycle we were not triggered for is not ours to run, and not ours to
+        // end either: the previous cycle's output buffers have not been
+        // recycled, so anything acquired here would be stranded, and the
+        // activation status belongs to whoever *is* running this cycle. Wait for
+        // the next wakeup. See `ClientNode::end_process`.
         if !transport.start_cycle()? {
-            transport.end_cycle()?;
             return Ok(());
         }
 
