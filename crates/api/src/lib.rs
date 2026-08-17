@@ -1697,6 +1697,37 @@ impl PluginTap {
 pub const DIRECT_OUT_INSERTION: Insertion = Insertion::PostFaderEffects;
 
 impl Insertion {
+    /// How this is stored, as an integer.
+    ///
+    /// **One conversion, used by both homes a stored value has**: a column
+    /// (through [`sqll::BindValue`]) and a keyed row (through
+    /// [`ConfigValue::Int`]). Written twice, the two would eventually disagree
+    /// about a number, and a tap point read back as a different point is a
+    /// meter that quietly moved.
+    #[inline]
+    pub const fn to_stored(self) -> i64 {
+        match self {
+            Insertion::Unknown => 0,
+            Insertion::PreFader => 1,
+            Insertion::PreFaderEffects => 2,
+            Insertion::PostFader => 3,
+            Insertion::PostFaderEffects => 4,
+        }
+    }
+
+    /// And back. A future or corrupt discriminant decodes to the
+    /// post-fader-behaving sentinel rather than failing the load.
+    #[inline]
+    pub const fn from_stored(value: i64) -> Self {
+        match value {
+            1 => Insertion::PreFader,
+            2 => Insertion::PreFaderEffects,
+            3 => Insertion::PostFader,
+            4 => Insertion::PostFaderEffects,
+            _ => Insertion::Unknown,
+        }
+    }
+
     /// Every insertion point, in signal order. `Unknown` is a decoding sentinel
     /// rather than a choice, so it is not offered.
     pub const ALL: [Insertion; 4] = [
@@ -2033,17 +2064,7 @@ impl ::sqll::FromColumn<'_> for Insertion {
 
     #[inline]
     fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        let value = i64::from_column(stmt, index)?;
-
-        Ok(match value {
-            1 => Insertion::PreFader,
-            2 => Insertion::PreFaderEffects,
-            3 => Insertion::PostFader,
-            4 => Insertion::PostFaderEffects,
-            // Unknown, and any future/corrupt discriminant, decodes to the
-            // post-fader-behaving sentinel rather than failing the load.
-            _ => Insertion::Unknown,
-        })
+        Ok(Insertion::from_stored(i64::from_column(stmt, index)?))
     }
 }
 
@@ -2051,15 +2072,7 @@ impl ::sqll::FromColumn<'_> for Insertion {
 impl ::sqll::BindValue for Insertion {
     #[inline]
     fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        let value: i64 = match self {
-            Insertion::Unknown => 0,
-            Insertion::PreFader => 1,
-            Insertion::PreFaderEffects => 2,
-            Insertion::PostFader => 3,
-            Insertion::PostFaderEffects => 4,
-        };
-
-        value.bind_value(stmt, index)
+        self.to_stored().bind_value(stmt, index)
     }
 }
 
@@ -2315,6 +2328,28 @@ impl Kind {
             Kind::Stereo => "stereo",
         }
     }
+
+    /// How this is stored, as an integer; see [`Insertion::to_stored`] for why
+    /// it is one conversion rather than one per home.
+    #[inline]
+    pub const fn to_stored(self) -> i64 {
+        match self {
+            Kind::Unknown => 0,
+            Kind::Mono => 1,
+            Kind::Stereo => 2,
+        }
+    }
+
+    /// And back. A future or corrupt discriminant decodes to the mono-behaving
+    /// sentinel rather than failing the load.
+    #[inline]
+    pub const fn from_stored(value: i64) -> Self {
+        match value {
+            1 => Kind::Mono,
+            2 => Kind::Stereo,
+            _ => Kind::Unknown,
+        }
+    }
 }
 
 impl fmt::Display for Kind {
@@ -2344,15 +2379,7 @@ impl ::sqll::FromColumn<'_> for Kind {
 
     #[inline]
     fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        let value = i64::from_column(stmt, index)?;
-
-        Ok(match value {
-            1 => Kind::Mono,
-            2 => Kind::Stereo,
-            // Unknown, and any future/corrupt discriminant, decodes to the
-            // mono-behaving sentinel rather than failing the load.
-            _ => Kind::Unknown,
-        })
+        Ok(Kind::from_stored(i64::from_column(stmt, index)?))
     }
 }
 
@@ -2360,13 +2387,7 @@ impl ::sqll::FromColumn<'_> for Kind {
 impl ::sqll::BindValue for Kind {
     #[inline]
     fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        let value: i64 = match self {
-            Kind::Unknown => 0,
-            Kind::Mono => 1,
-            Kind::Stereo => 2,
-        };
-
-        value.bind_value(stmt, index)
+        self.to_stored().bind_value(stmt, index)
     }
 }
 

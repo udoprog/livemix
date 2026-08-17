@@ -62,6 +62,38 @@ fields! {
     // thing it costs a `ports_config` row is a row.
     Desktop = "desktop",
 
+    // **Everything else a strip is, which used to be a column each.**
+    //
+    // A `ports` row is now an identifier and a direction, a `buses` row and a
+    // `dcas` row are an identifier, and all of this lives in the keyed table
+    // beside the name and the colours — which is what those tables were made
+    // for and what the schema already said about them: "keyed rather than
+    // columned so a setting can be added without a schema change".
+    //
+    // What made that worth doing is the flush. Persistence coalesces by *key*
+    // and writes on a clock, so a column and a keyed row cost the same
+    // transaction; what a column costs extra is a schema change every time the
+    // model grows a field, and a widening `UpsertPort` statement that every
+    // layer has to be kept in step with. A `Key::PortConfig(id, field)` also
+    // coalesces per *field*, so a fader drag settles into one `gain` row rather
+    // than restating the whole strip.
+    //
+    // `gain` and `solo` are not among them because they are already here — the
+    // equalizer's band gain, and the key the global solo settings are stored
+    // under. One word is one field: what a name means is decided by what it is a
+    // key *into*, so `solo` in `config` is how solo behaves and `solo` in
+    // `ports_config` is whether this port is in one.
+    Ord = "ord",
+    Kind = "kind",
+    Trim = "trim",
+    Polarity = "polarity",
+    Mute = "mute",
+    SoloSafe = "solo-safe",
+    Balance = "balance",
+    Analyze = "analyze",
+    Meter = "meter",
+    Monitor = "monitor",
+
     // Shared dynamics parameters.
     Attack = "attack",
     Release = "release",
@@ -192,12 +224,98 @@ impl ConfigField {
     pub const CACHE: [ConfigField; 2] = [ConfigField::Timings, ConfigField::History];
 
     /// The configuration a port carries, in the order a dialog lays it out.
+    ///
+    /// **What is *announced* as a configuration value**, which is a shorter list
+    /// than what is *stored* as one; see [`ConfigField::PORT_ROW`]. Gain, mute
+    /// and solo are stored keyed and travel on the coalescing state flag
+    /// instead: a config event per fader move is exactly the traffic that flag
+    /// exists to avoid.
     pub const PORT: [ConfigField; 5] = [
         ConfigField::Name,
         ConfigField::Channel,
         ConfigField::Color,
         ConfigField::TextColor,
         ConfigField::Desktop,
+    ];
+
+    /// Everything one port keeps in `ports_config`, which is everything about it
+    /// except which side of the graph it is on.
+    ///
+    /// A `ports` row is an identifier and a direction. Direction stays a column
+    /// because it is the one thing with no safe default: a port whose keyed row
+    /// failed to load would become an input by accident, and an input is not
+    /// merely a differently-configured output — it is on the other side of the
+    /// machine.
+    pub const PORT_ROW: [ConfigField; 17] = [
+        ConfigField::Ord,
+        ConfigField::Kind,
+        ConfigField::Name,
+        ConfigField::Channel,
+        ConfigField::Color,
+        ConfigField::TextColor,
+        ConfigField::Desktop,
+        ConfigField::Trim,
+        ConfigField::Polarity,
+        ConfigField::Gain,
+        ConfigField::Mute,
+        ConfigField::Solo,
+        ConfigField::SoloSafe,
+        ConfigField::Balance,
+        ConfigField::Analyze,
+        ConfigField::Meter,
+        ConfigField::Monitor,
+    ];
+
+    /// Everything one bus keeps in `buses_config`. A bus is a mix rather than a
+    /// place in the graph, so it has no channel and no direction — which leaves
+    /// its row as nothing but an identifier.
+    pub const BUS_ROW: [ConfigField; 13] = [
+        ConfigField::Ord,
+        ConfigField::Kind,
+        ConfigField::Name,
+        ConfigField::Color,
+        ConfigField::TextColor,
+        ConfigField::Desktop,
+        ConfigField::Gain,
+        ConfigField::Mute,
+        ConfigField::Solo,
+        ConfigField::SoloSafe,
+        ConfigField::Balance,
+        ConfigField::Analyze,
+        ConfigField::Meter,
+    ];
+
+    /// Everything one DCA keeps in `dcas_config`. A DCA carries no signal, so
+    /// there is no width, no meter, no analyzer and no balance: it is a fader,
+    /// a name and a pair of colours.
+    pub const DCA_ROW: [ConfigField; 9] = [
+        ConfigField::Ord,
+        ConfigField::Name,
+        ConfigField::Color,
+        ConfigField::TextColor,
+        ConfigField::Desktop,
+        ConfigField::Gain,
+        ConfigField::Mute,
+        ConfigField::Solo,
+        ConfigField::SoloSafe,
+    ];
+
+    /// The keys a knob-rate burst can have moved, and the only ones
+    /// `restate_mixer` writes.
+    ///
+    /// The dirty flag names nothing — it is a bool and an origin, written by
+    /// every fader, mute, solo, trim and balance alike — so what it *can* mean
+    /// is this list and nothing else. Writing the whole strip for it would put
+    /// a port's name and its colours through the same transaction as a fader
+    /// drag, which is the write amplification moving these into keyed rows was
+    /// supposed to remove rather than invent.
+    pub const KNOB_ROW: [ConfigField; 6] = [
+        ConfigField::Gain,
+        ConfigField::Mute,
+        ConfigField::Solo,
+        ConfigField::SoloSafe,
+        ConfigField::Trim,
+        ConfigField::Balance,
     ];
 
     /// The configuration a bus carries. A bus is a mix rather than a place in

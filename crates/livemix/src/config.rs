@@ -234,6 +234,82 @@ impl Port {
                     self.desktop = desktop;
                 }
             }
+            // Everything that used to be a column, read back the same way: a
+            // value of the wrong shape leaves the default standing, which is
+            // what makes a database written by a newer build readable and a
+            // hand-edited row survivable.
+            ConfigField::Ord => {
+                if let Some(ord) = value.as_i64() {
+                    self.order = ord as u32;
+                }
+            }
+            ConfigField::Kind => {
+                if let Some(kind) = value.as_i64() {
+                    self.kind = Kind::from_stored(kind);
+                }
+            }
+            ConfigField::Trim => {
+                if let Some(trim) = value.as_f64() {
+                    self.trim = api::clamp_trim(trim as f32);
+                }
+            }
+            // Only an input port has anything ahead of its fader for a polarity
+            // to sit at, so a row carrying one on an output is read as flat —
+            // the same reading `monitor` gets on the other side.
+            ConfigField::Polarity => {
+                if let Some(bits) = value.as_i64()
+                    && self.direction == Direction::Input
+                {
+                    // A value that does not fit is a corrupt row rather than a
+                    // reason to fail the load; it reads as inverting nothing.
+                    self.polarity = Polarity::from_bits(u32::try_from(bits).unwrap_or(0));
+                }
+            }
+            ConfigField::Gain => {
+                if let Some(gain) = value.as_f64() {
+                    self.gain = gain as f32;
+                }
+            }
+            ConfigField::Mute => {
+                if let Some(mute) = value.as_bool() {
+                    self.mute = mute;
+                }
+            }
+            ConfigField::Solo => {
+                if let Some(solo) = value.as_bool() {
+                    self.solo = solo;
+                }
+            }
+            ConfigField::SoloSafe => {
+                if let Some(solo_safe) = value.as_bool() {
+                    self.solo_safe = solo_safe;
+                }
+            }
+            ConfigField::Balance => {
+                if let Some(balance) = value.as_f64() {
+                    self.balance = api::clamp_balance(balance as f32);
+                }
+            }
+            ConfigField::Analyze => {
+                if let Some(analyze) = value.as_bool() {
+                    self.analyze = analyze;
+                }
+            }
+            ConfigField::Meter => {
+                if let Some(meter) = value.as_i64() {
+                    self.meter = Insertion::from_stored(meter);
+                }
+            }
+            // A monitor is somewhere a signal leaves for, so the flag means
+            // nothing on an input port; a row that carries one anyway is read as
+            // off rather than becoming a monitor nothing can hear.
+            ConfigField::Monitor => {
+                if let Some(monitor) = value.as_bool()
+                    && self.direction == Direction::Output
+                {
+                    self.monitor = monitor;
+                }
+            }
             _ => {}
         }
     }
@@ -308,6 +384,33 @@ impl Dca {
             ConfigField::Desktop => {
                 if let Some(desktop) = value.as_bool() {
                     self.desktop = desktop;
+                }
+            }
+            // A DCA carries no signal, so it has neither a width nor anything to
+            // meter, analyze or balance: what is left is a fader and a name.
+            ConfigField::Ord => {
+                if let Some(ord) = value.as_i64() {
+                    self.order = ord as u32;
+                }
+            }
+            ConfigField::Gain => {
+                if let Some(gain) = value.as_f64() {
+                    self.gain = gain as f32;
+                }
+            }
+            ConfigField::Mute => {
+                if let Some(mute) = value.as_bool() {
+                    self.mute = mute;
+                }
+            }
+            ConfigField::Solo => {
+                if let Some(solo) = value.as_bool() {
+                    self.solo = solo;
+                }
+            }
+            ConfigField::SoloSafe => {
+                if let Some(solo_safe) = value.as_bool() {
+                    self.solo_safe = solo_safe;
                 }
             }
             _ => {}
@@ -463,8 +566,83 @@ impl Bus {
                     self.desktop = desktop;
                 }
             }
+            // A bus is a mix rather than a place in the graph, so it has no
+            // channel, no trim, no polarity and no monitor: everything else a
+            // port keeps, it keeps.
+            ConfigField::Ord => {
+                if let Some(ord) = value.as_i64() {
+                    self.order = ord as u32;
+                }
+            }
+            ConfigField::Kind => {
+                if let Some(kind) = value.as_i64() {
+                    self.kind = Kind::from_stored(kind);
+                }
+            }
+            ConfigField::Gain => {
+                if let Some(gain) = value.as_f64() {
+                    self.gain = gain as f32;
+                }
+            }
+            ConfigField::Mute => {
+                if let Some(mute) = value.as_bool() {
+                    self.mute = mute;
+                }
+            }
+            ConfigField::Solo => {
+                if let Some(solo) = value.as_bool() {
+                    self.solo = solo;
+                }
+            }
+            ConfigField::SoloSafe => {
+                if let Some(solo_safe) = value.as_bool() {
+                    self.solo_safe = solo_safe;
+                }
+            }
+            ConfigField::Balance => {
+                if let Some(balance) = value.as_f64() {
+                    self.balance = api::clamp_balance(balance as f32);
+                }
+            }
+            ConfigField::Analyze => {
+                if let Some(analyze) = value.as_bool() {
+                    self.analyze = analyze;
+                }
+            }
+            ConfigField::Meter => {
+                if let Some(meter) = value.as_i64() {
+                    self.meter = Insertion::from_stored(meter);
+                }
+            }
             _ => {}
         }
+    }
+
+    /// This bus as the running model holds it, without its links.
+    ///
+    /// The links are added by whoever has the ports to hand — they name one, and
+    /// a bus knows nothing about which of them survived the load. See
+    /// [`shared::Shared::from_config`], which is the one caller that has both.
+    pub(crate) fn to_shared(&self) -> shared::Bus {
+        let mut bus = shared::Bus::from_state(
+            self.id,
+            self.order,
+            self.name.clone(),
+            self.kind,
+            self.style,
+            shared::State {
+                gain: self.gain,
+                mute: self.mute,
+                solo: self.solo,
+                solo_safe: self.solo_safe,
+            },
+            self.balance,
+            self.meter,
+            self.analyze,
+        );
+
+        bus.desktop = self.desktop;
+        bus
     }
 }
 

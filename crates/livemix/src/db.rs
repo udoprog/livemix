@@ -186,30 +186,14 @@ struct Read {
     #[sql = "SELECT key, payload FROM session_config WHERE session_id = ?1"]
     #[sql = "ORDER BY 1"]
     select_session_settings: TypedStatement<(SessionId,), (ConfigKey, ConfigValue)>,
-    #[sql = "SELECT id, direction, ord, kind, gain, trim, polarity, balance, mute, solo, solo_safe, analyze, meter, monitor FROM ports"]
-    select_ports: TypedStatement<
-        (),
-        (
-            PortId,
-            Direction,
-            i64,
-            Kind,
-            f64,
-            f64,
-            Polarity,
-            f64,
-            i64,
-            i64,
-            i64,
-            i64,
-            Insertion,
-            i64,
-        ),
-    >,
+    // **A port is an identifier and a side of the graph.** Everything else it is
+    // comes out of `ports_config` below, keyed; see the schema for why.
+    #[sql = "SELECT id, direction FROM ports"]
+    select_ports: TypedStatement<(), (PortId, Direction)>,
     #[sql = "SELECT port_id, key, value FROM ports_config"]
     select_ports_config: TypedStatement<(), (PortId, ConfigKey, ConfigValue)>,
-    #[sql = "SELECT id, ord, kind, gain, balance, mute, solo, solo_safe, meter, analyze FROM buses"]
-    select_buses: TypedStatement<(), (BusId, i64, Kind, f64, f64, i64, i64, i64, Insertion, i64)>,
+    #[sql = "SELECT id FROM buses"]
+    select_buses: TypedStatement<(), (BusId,)>,
     #[sql = "SELECT bus_id, key, value FROM buses_config"]
     select_buses_config: TypedStatement<(), (BusId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT bus_id, from_port, enabled, gain, balance, mute, solo, solo_safe, analyze, meter, insertion, channels FROM bus_input_links"]
@@ -234,8 +218,8 @@ struct Read {
     select_bus_output_links: TypedStatement<(), (BusId, PortId, ChannelMap)>,
     #[sql = "SELECT from_port, to_port, channels FROM port_output_links"]
     select_port_output_links: TypedStatement<(), (PortId, PortId, ChannelMap)>,
-    #[sql = "SELECT id, ord, gain, mute, solo, solo_safe FROM dcas"]
-    select_dcas: TypedStatement<(), (DcaId, i64, f64, i64, i64, i64)>,
+    #[sql = "SELECT id FROM dcas"]
+    select_dcas: TypedStatement<(), (DcaId,)>,
     #[sql = "SELECT dca_id, key, value FROM dcas_config"]
     select_dcas_config: TypedStatement<(), (DcaId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT dca_id, kind, port_id, bus_id FROM dca_targets"]
@@ -306,81 +290,6 @@ struct Read {
         TypedStatement<(), (RecordingId, String, i64, i64, api::SampleFormat, i64, i64)>,
 }
 
-/// Read/write prepared statements. Embeds the read statements so a write guard
-/// can also read.
-/// Every configuration row a port carries, as ops.
-///
-/// Written whole rather than a key at a time wherever there is nothing to diff
-/// against: the initial persist, and a port that has just been created.
-fn port_config_ops(p: &Port) -> impl Iterator<Item = Op> + '_ {
-    [
-        (ConfigField::Name, ConfigValue::Text(p.name.clone())),
-        (
-            ConfigField::Channel,
-            ConfigValue::Text(p.channel.as_prop_value().into_owned()),
-        ),
-        (
-            ConfigField::Color,
-            ConfigValue::Text(p.style.color.to_string()),
-        ),
-        (
-            ConfigField::TextColor,
-            ConfigValue::Text(p.style.text_color.to_string()),
-        ),
-    ]
-    .into_iter()
-    .map(|(field, value)| Op::UpsertPortConfig {
-        id: p.id,
-        key: field.key(),
-        value,
-    })
-}
-
-/// Every configuration row a bus carries. A bus is a mix rather than a place in
-/// the graph, so it has no channel.
-fn bus_config_ops(b: &Bus) -> impl Iterator<Item = Op> + '_ {
-    [
-        (ConfigField::Name, ConfigValue::Text(b.name.clone())),
-        (
-            ConfigField::Color,
-            ConfigValue::Text(b.style.color.to_string()),
-        ),
-        (
-            ConfigField::TextColor,
-            ConfigValue::Text(b.style.text_color.to_string()),
-        ),
-    ]
-    .into_iter()
-    .map(|(field, value)| Op::UpsertBusConfig {
-        id: b.id,
-        key: field.key(),
-        value,
-    })
-}
-
-/// Every configuration row a DCA carries. A DCA carries no signal at all, so
-/// like a bus it has no channel, and like a session it is a name and a pair of
-/// colours and no more.
-fn dca_config_ops(d: &Dca) -> impl Iterator<Item = Op> + '_ {
-    [
-        (ConfigField::Name, ConfigValue::Text(d.name.clone())),
-        (
-            ConfigField::Color,
-            ConfigValue::Text(d.style.color.to_string()),
-        ),
-        (
-            ConfigField::TextColor,
-            ConfigValue::Text(d.style.text_color.to_string()),
-        ),
-    ]
-    .into_iter()
-    .map(|(field, value)| Op::UpsertDcaConfig {
-        id: d.id,
-        key: field.key(),
-        value,
-    })
-}
-
 /// Every configuration row a session carries. A session is a view rather than
 /// anything in the graph, so it is a name and a pair of colours and no more.
 fn session_config_ops(s: &Session) -> impl Iterator<Item = Op> + '_ {
@@ -425,6 +334,8 @@ fn track_config_ops(t: &Track) -> impl Iterator<Item = Op> + '_ {
     })
 }
 
+/// Read/write prepared statements. Embeds the read statements so a write guard
+/// can also read.
 #[derive(Statements)]
 struct Write {
     // A batch is one transaction, so a second's worth of coalesced changes is
@@ -464,66 +375,21 @@ struct Write {
     #[sql = "DELETE FROM session_config WHERE session_id = ? AND key = ?"]
     delete_session_setting: TypedStatement<(SessionId, ConfigKey), ()>,
 
-    #[sql = "INSERT INTO ports (id, direction, ord, kind, gain, trim, polarity, balance, mute, solo, solo_safe, analyze, meter, monitor)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET"]
-    #[sql = "direction = excluded.direction, ord = excluded.ord,"]
-    #[sql = "kind = excluded.kind,"]
-    #[sql = "gain = excluded.gain, trim = excluded.trim, polarity = excluded.polarity,"]
-    #[sql = "balance = excluded.balance,"]
-    #[sql = "mute = excluded.mute, solo = excluded.solo, solo_safe = excluded.solo_safe,"]
-    #[sql = "analyze = excluded.analyze,"]
-    #[sql = "meter = excluded.meter, monitor = excluded.monitor"]
-    upsert_port: TypedStatement<
-        (
-            PortId,
-            Direction,
-            i64,
-            Kind,
-            f64,
-            f64,
-            Polarity,
-            f64,
-            bool,
-            bool,
-            bool,
-            bool,
-            Insertion,
-            bool,
-        ),
-        (),
-    >,
+    #[sql = "INSERT INTO ports (id, direction) VALUES (?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET direction = excluded.direction"]
+    upsert_port: TypedStatement<(PortId, Direction), ()>,
     #[sql = "DELETE FROM ports WHERE id = ?"]
     delete_port: TypedStatement<(PortId,), ()>,
-    #[sql = "UPDATE ports SET ord = ? WHERE id = ?"]
-    update_port_order: TypedStatement<(i64, PortId), ()>,
 
     #[sql = "INSERT INTO ports_config (port_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(port_id, key) DO UPDATE SET value = excluded.value"]
     upsert_port_config: TypedStatement<(PortId, ConfigKey, ConfigValue), ()>,
 
-    #[sql = "INSERT INTO buses (id, ord, kind, gain, balance, mute, solo, solo_safe, meter, analyze)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET ord = excluded.ord,"]
-    #[sql = "kind = excluded.kind, gain = excluded.gain, balance = excluded.balance,"]
-    #[sql = "mute = excluded.mute, solo = excluded.solo,"]
-    #[sql = "solo_safe = excluded.solo_safe, meter = excluded.meter,"]
-    #[sql = "analyze = excluded.analyze"]
-    upsert_bus: TypedStatement<
-        (
-            BusId,
-            i64,
-            Kind,
-            f64,
-            f64,
-            bool,
-            bool,
-            bool,
-            Insertion,
-            bool,
-        ),
-        (),
-    >,
+    // A bus's row is its identifier. `DO NOTHING` rather than an update, because
+    // there is nothing left in the row to update: what a bus *is* is every one
+    // of the keyed rows beside it.
+    #[sql = "INSERT INTO buses (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
+    upsert_bus: TypedStatement<(BusId,), ()>,
 
     #[sql = "INSERT INTO buses_config (bus_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(bus_id, key) DO UPDATE SET value = excluded.value"]
@@ -534,8 +400,6 @@ struct Write {
     delete_bus_input_links_for_bus: TypedStatement<(BusId,), ()>,
     #[sql = "DELETE FROM bus_output_links WHERE bus_id = ?"]
     delete_bus_output_links_for_bus: TypedStatement<(BusId,), ()>,
-    #[sql = "UPDATE buses SET ord = ? WHERE id = ?"]
-    update_bus_order: TypedStatement<(i64, BusId), ()>,
 
     #[sql = "INSERT INTO bus_input_links (bus_id, from_port, enabled, gain, balance, mute, solo, solo_safe, analyze, meter, insertion, channels)"]
     #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
@@ -575,17 +439,13 @@ struct Write {
 
     // A DCA carries no signal, so its row is nothing but a fader: no kind, no
     // meter, no analyzer.
-    #[sql = "INSERT INTO dcas (id, ord, gain, mute, solo, solo_safe) VALUES (?, ?, ?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET ord = excluded.ord, gain = excluded.gain,"]
-    #[sql = "mute = excluded.mute, solo = excluded.solo, solo_safe = excluded.solo_safe"]
-    upsert_dca: TypedStatement<(DcaId, i64, f64, bool, bool, bool), ()>,
+    #[sql = "INSERT INTO dcas (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
+    upsert_dca: TypedStatement<(DcaId,), ()>,
     #[sql = "INSERT INTO dcas_config (dca_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(dca_id, key) DO UPDATE SET value = excluded.value"]
     upsert_dca_config: TypedStatement<(DcaId, ConfigKey, ConfigValue), ()>,
     #[sql = "DELETE FROM dcas WHERE id = ?"]
     delete_dca: TypedStatement<(DcaId,), ()>,
-    #[sql = "UPDATE dcas SET ord = ? WHERE id = ?"]
-    update_dca_order: TypedStatement<(i64, DcaId), ()>,
 
     // `kind` carries the discriminants above. An assignment is stated rather
     // than toggled, so the write is a delete followed by an insert when it is
@@ -775,22 +635,10 @@ enum Op {
         key: ConfigKey,
     },
     RemoveSession(SessionId),
-    UpsertPort {
-        id: PortId,
-        direction: Direction,
-        ord: i64,
-        kind: Kind,
-        gain: f64,
-        trim: f64,
-        polarity: Polarity,
-        balance: f64,
-        mute: bool,
-        solo: bool,
-        solo_safe: bool,
-        analyze: bool,
-        meter: Insertion,
-        monitor: bool,
-    },
+    /// A port's row, which is its identifier and the side of the graph it is
+    /// on. What it *is* rides `UpsertPortConfig` beside it, one op per key;
+    /// see [`api::ConfigField::PORT_ROW`].
+    UpsertPort { id: PortId, direction: Direction },
     /// One of a port's configuration values. Keyed rather than columned, so
     /// adding a setting adds no variant here.
     UpsertPortConfig {
@@ -799,41 +647,22 @@ enum Op {
         value: ConfigValue,
     },
     RemovePort(PortId),
-    SetPortOrder(PortId, i64),
-    UpsertBus {
-        id: BusId,
-        ord: i64,
-        kind: Kind,
-        gain: f64,
-        balance: f64,
-        mute: bool,
-        solo: bool,
-        solo_safe: bool,
-        meter: Insertion,
-        analyze: bool,
-    },
+    /// A bus's row, which is nothing but its identifier; see [`Op::UpsertPort`].
+    UpsertBus { id: BusId },
     UpsertBusConfig {
         id: BusId,
         key: ConfigKey,
         value: ConfigValue,
     },
     RemoveBus(BusId),
-    SetBusOrder(BusId, i64),
-    UpsertDca {
-        id: DcaId,
-        ord: i64,
-        gain: f64,
-        mute: bool,
-        solo: bool,
-        solo_safe: bool,
-    },
+    /// A DCA's row, which is nothing but its identifier.
+    UpsertDca { id: DcaId },
     UpsertDcaConfig {
         id: DcaId,
         key: ConfigKey,
         value: ConfigValue,
     },
     RemoveDca(DcaId),
-    SetDcaOrder(DcaId, i64),
     /// Membership stated rather than toggled, so applying it twice writes the
     /// same row twice and leaves the same one row behind.
     AssignDcaTarget {
@@ -1443,66 +1272,31 @@ impl Db {
                 })
         }));
 
-        ops.extend(config.buses.values().flat_map(|b| {
-            let bus = Op::UpsertBus {
-                id: b.id,
-                ord: b.order as i64,
-                kind: b.kind,
-                gain: b.gain as f64,
-                balance: b.balance as f64,
-                mute: b.mute,
-                solo: b.solo,
-                solo_safe: b.solo_safe,
-                meter: b.meter,
-                analyze: b.analyze,
-            };
-
-            std::iter::once(bus).chain(bus_config_ops(b))
-        }));
+        // Written through the running model rather than off the stored one, so
+        // that "what a strip is worth writing down" is decided in exactly one
+        // place; see [`port_ops`]. The same trick `track_op` already plays, and
+        // it costs a fresh database one conversion per strip.
+        for b in config.buses.values() {
+            bus_ops(&b.to_shared(), &mut ops);
+        }
 
         // A default configuration has no ports, but this is also the only place
         // that writes one whole, so it states them the same way it states buses.
-        ops.extend(config.ports.iter().flat_map(|p| {
-            let port = Op::UpsertPort {
-                id: p.id,
-                direction: p.direction,
-                ord: p.order as i64,
-                kind: p.kind,
-                gain: p.gain as f64,
-                trim: p.trim as f64,
-                polarity: p.polarity,
-                balance: p.balance as f64,
-                mute: p.mute,
-                solo: p.solo,
-                solo_safe: p.solo_safe,
-                analyze: p.analyze,
-                meter: p.meter,
-                monitor: p.monitor,
-            };
-
-            std::iter::once(port).chain(port_config_ops(p))
-        }));
+        for p in &config.ports {
+            port_ops(&p.to_shared(), &mut ops);
+        }
 
         // Assignments last: a DCA target references both the DCA and the strip,
         // so both rows have to be down before it can be.
-        ops.extend(config.dcas.values().flat_map(|d| {
-            let dca = Op::UpsertDca {
-                id: d.id,
-                ord: d.order as i64,
-                gain: d.gain as f64,
-                mute: d.mute,
-                solo: d.solo,
-                solo_safe: d.solo_safe,
-            };
+        for d in config.dcas.values() {
+            dca_ops(&d.to_shared(), &mut ops);
 
-            std::iter::once(dca)
-                .chain(dca_config_ops(d))
-                .chain(d.targets.iter().map(|&target| Op::AssignDcaTarget {
-                    dca_id: d.id,
-                    target,
-                    assigned: true,
-                }))
-        }));
+            ops.extend(d.targets.iter().map(|&target| Op::AssignDcaTarget {
+                dca_id: d.id,
+                target,
+                assigned: true,
+            }));
+        }
 
         // Tracks after the strips they tap, and each track's takes after it, for
         // the reason `Key`'s variant order exists: a row naming another cannot go
@@ -1609,7 +1403,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             let ports = state.shared_ports();
 
             if let Some(p) = ports.get(id) {
-                ops.push(port_op(p));
+                port_ops(p, ops);
             }
         }
         Key::PortConfig(id, key) => {
@@ -1617,7 +1411,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
 
             if let Some(value) = ports
                 .get(id)
-                .and_then(|p| ConfigField::from_key(&key).and_then(|f| p.config(f)))
+                .and_then(|p| ConfigField::from_key(&key).and_then(|f| port_value(p, f)))
             {
                 ops.push(Op::UpsertPortConfig { id, key, value });
             }
@@ -1626,14 +1420,18 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             let ports = state.ports().lock();
 
             for p in ports.values() {
-                ops.push(Op::SetPortOrder(p.id, p.order as i64));
+                ops.push(Op::UpsertPortConfig {
+                    id: p.id,
+                    key: ConfigField::Ord.key(),
+                    value: ConfigValue::Int(i64::from(p.order)),
+                });
             }
         }
         Key::Bus(id) => {
             let buses = state.shared_buses();
 
             if let Some(b) = buses.get(&id) {
-                ops.push(bus_op(b));
+                bus_ops(b, ops);
             }
         }
         Key::BusConfig(id, key) => {
@@ -1641,7 +1439,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
 
             if let Some(value) = buses
                 .get(&id)
-                .and_then(|b| ConfigField::from_key(&key).and_then(|f| b.config(f)))
+                .and_then(|b| ConfigField::from_key(&key).and_then(|f| bus_value(b, f)))
             {
                 ops.push(Op::UpsertBusConfig { id, key, value });
             }
@@ -1650,14 +1448,18 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             let buses = state.shared_buses();
 
             for b in buses.values() {
-                ops.push(Op::SetBusOrder(b.id, b.order as i64));
+                ops.push(Op::UpsertBusConfig {
+                    id: b.id,
+                    key: ConfigField::Ord.key(),
+                    value: ConfigValue::Int(i64::from(b.order)),
+                });
             }
         }
         Key::Dca(id) => {
             let dcas = state.dcas().lock();
 
             if let Some(d) = dcas.get(&id) {
-                ops.push(dca_op(d));
+                dca_ops(d, ops);
             }
         }
         Key::DcaConfig(id, key) => {
@@ -1665,7 +1467,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
 
             if let Some(value) = dcas
                 .get(&id)
-                .and_then(|d| ConfigField::from_key(&key).and_then(|f| d.config(f)))
+                .and_then(|d| ConfigField::from_key(&key).and_then(|f| dca_value(d, f)))
             {
                 ops.push(Op::UpsertDcaConfig { id, key, value });
             }
@@ -1674,7 +1476,11 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             let dcas = state.dcas().lock();
 
             for d in dcas.values() {
-                ops.push(Op::SetDcaOrder(d.id, d.order as i64));
+                ops.push(Op::UpsertDcaConfig {
+                    id: d.id,
+                    key: ConfigField::Ord.key(),
+                    value: ConfigValue::Int(i64::from(d.order)),
+                });
             }
         }
         Key::BusInput(bus_id, port) => {
@@ -1902,40 +1708,35 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
     }
 }
 
-/// State the mix whole, which is the only thing the knob-rate flag can ask for.
+/// State every knob in the mix, which is the only thing the knob-rate flag can
+/// ask for.
 ///
 /// A knob-rate change names nothing — the flag is a bool and an origin, written
-/// by every fader, mute and solo alike — so there is nothing to look up and the
-/// whole of it is restated.
+/// by every fader, mute, solo, trim and balance alike — so there is nothing to
+/// look up and every one of them is restated.
 ///
-/// Plugin parameters are deliberately *not* in here. A plugin knob queues an
-/// event of its own, which coalesces by key like everything else, and restating
-/// every parameter of every plugin in the mixer because a fader moved was write
-/// amplification wearing a coalescing flag's clothes.
+/// **What it restates is [`ConfigField::KNOB_ROW`] and not the whole strip.**
+/// Now that a strip's name, colours, width and tap point are keyed rows like its
+/// gain, "the whole strip" would put every one of them through the transaction a
+/// fader drag causes — which is the write amplification moving them into keyed
+/// rows was meant to remove rather than invent. A key the flag cannot have moved
+/// is a key this pass has no business writing.
+///
+/// Plugin parameters are deliberately *not* in here either, and for the same
+/// reason: a plugin knob queues an event of its own, which coalesces by key like
+/// everything else.
 fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
     let ports = state.ports().lock();
 
     for p in ports.values() {
-        ops.push(port_op(p));
-    }
-
-    // A direct out carries nothing a knob drag can move, and is re-stated with
-    // the ports for the reason a bus's destinations are re-stated with the bus:
-    // one pass writes everything the strip is. Held to a second loop so that
-    // every `ports` row of this batch is written before anything referencing
-    // one — the batch is applied in order, and both ends of a direct out are
-    // ports.
-    for p in ports.values() {
-        for (&to, &channels) in p.outputs.iter() {
-            if !ports.contains_key(&to) {
-                continue;
+        for field in ConfigField::KNOB_ROW {
+            if let Some(value) = port_value(p, field) {
+                ops.push(Op::UpsertPortConfig {
+                    id: p.id,
+                    key: field.key(),
+                    value,
+                });
             }
-
-            ops.push(Op::UpsertPortOutput {
-                from: p.id,
-                to,
-                channels,
-            });
         }
     }
 
@@ -1946,7 +1747,15 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
     let dcas = state.dcas().lock();
 
     for d in dcas.values() {
-        ops.push(dca_op(d));
+        for field in ConfigField::KNOB_ROW {
+            if let Some(value) = dca_value(d, field) {
+                ops.push(Op::UpsertDcaConfig {
+                    id: d.id,
+                    key: field.key(),
+                    value,
+                });
+            }
+        }
     }
 
     drop(dcas);
@@ -1954,21 +1763,21 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
     let buses = state.shared_buses();
 
     for b in buses.values() {
-        ops.push(bus_op(b));
-
-        for (&port, bi) in b.inputs.iter() {
-            ops.push(bus_input_op(b.id, port, bi));
+        for field in ConfigField::KNOB_ROW {
+            if let Some(value) = bus_value(b, field) {
+                ops.push(Op::UpsertBusConfig {
+                    id: b.id,
+                    key: field.key(),
+                    value,
+                });
+            }
         }
 
-        // A destination carries no state that a knob drag can move, but it is
-        // re-stated with the rest of the bus so one pass writes everything the
-        // bus is.
-        for (&port, bo) in b.outputs.iter() {
-            ops.push(Op::UpsertBusOutput {
-                bus_id: b.id,
-                to: port,
-                channels: bo.channels,
-            });
+        // A send carries its own fader, so it is knob-rate too — and it is still
+        // one row, since a bus input link is a link rather than a strip and has
+        // stayed columned.
+        for (&port, bi) in b.inputs.iter() {
+            ops.push(bus_input_op(b.id, port, bi));
         }
     }
 
@@ -2184,26 +1993,8 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 // cascade takes its configuration and its settings with it.
                 w.delete_session.execute((id,))?;
             }
-            Op::UpsertPort {
-                id,
-                direction,
-                ord,
-                kind,
-                gain,
-                trim,
-                polarity,
-                balance,
-                mute,
-                solo,
-                solo_safe,
-                analyze,
-                meter,
-                monitor,
-            } => {
-                w.upsert_port.execute((
-                    id, direction, ord, kind, gain, trim, polarity, balance, mute, solo, solo_safe,
-                    analyze, meter, monitor,
-                ))?;
+            Op::UpsertPort { id, direction } => {
+                w.upsert_port.execute((id, direction))?;
             }
             Op::UpsertPortConfig { id, key, value } => {
                 w.upsert_port_config.execute((id, key, value))?;
@@ -2216,43 +2007,16 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 // Cascade: drop any graph links that referenced this port.
                 w.delete_graph_links_for_port.execute((id,))?;
             }
-            Op::SetPortOrder(id, ord) => {
-                w.update_port_order.execute((ord, id))?;
-            }
-            Op::UpsertBus {
-                id,
-                ord,
-                kind,
-                gain,
-                balance,
-                mute,
-                solo,
-                solo_safe,
-                meter,
-                analyze,
-            } => {
-                w.upsert_bus.execute((
-                    id, ord, kind, gain, balance, mute, solo, solo_safe, meter, analyze,
-                ))?;
+            Op::UpsertBus { id } => {
+                w.upsert_bus.execute((id,))?;
             }
             Op::RemoveBus(id) => {
                 w.delete_bus.execute((id,))?;
                 w.delete_bus_input_links_for_bus.execute((id,))?;
                 w.delete_bus_output_links_for_bus.execute((id,))?;
             }
-            Op::SetBusOrder(id, ord) => {
-                w.update_bus_order.execute((ord, id))?;
-            }
-            Op::UpsertDca {
-                id,
-                ord,
-                gain,
-                mute,
-                solo,
-                solo_safe,
-            } => {
-                w.upsert_dca
-                    .execute((id, ord, gain, mute, solo, solo_safe))?;
+            Op::UpsertDca { id } => {
+                w.upsert_dca.execute((id,))?;
             }
             Op::UpsertDcaConfig { id, key, value } => {
                 w.upsert_dca_config.execute((id, key, value))?;
@@ -2261,9 +2025,6 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 // Its configuration and what it was riding go with it through
                 // the schema's cascade.
                 w.delete_dca.execute((id,))?;
-            }
-            Op::SetDcaOrder(id, ord) => {
-                w.update_dca_order.execute((ord, id))?;
             }
             Op::AssignDcaTarget {
                 dca_id,
@@ -2521,39 +2282,109 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
     Ok(())
 }
 
-/// The row for a port, as both the event path and the bulk re-sync write it.
-fn port_op(p: &crate::shared::Port) -> Op {
-    Op::UpsertPort {
+/// One value of a strip, as it is stored.
+///
+/// **Read off the struct rather than through a `set_config`/`config` pair on the
+/// shared model**, and deliberately. A settable key is a key a client can write
+/// through `SetPortConfig`, and gain, mute and solo must not be: they carry the
+/// exclusive-solo rule and the lock-free mirror the audio thread reads, so a
+/// second door into them would be one that skips both. Persistence reads; only
+/// `update_state` writes.
+fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<ConfigValue> {
+    Some(match field {
+        ConfigField::Ord => ConfigValue::Int(i64::from(p.order)),
+        ConfigField::Kind => ConfigValue::Int(p.kind.to_stored()),
+        ConfigField::Trim => ConfigValue::Float(f64::from(p.trim)),
+        ConfigField::Polarity => ConfigValue::Int(i64::from(p.polarity.to_bits())),
+        ConfigField::Gain => ConfigValue::Float(f64::from(p.state.gain)),
+        ConfigField::Mute => ConfigValue::Int(i64::from(p.state.mute)),
+        ConfigField::Solo => ConfigValue::Int(i64::from(p.state.solo)),
+        ConfigField::SoloSafe => ConfigValue::Int(i64::from(p.state.solo_safe)),
+        ConfigField::Balance => ConfigValue::Float(f64::from(p.balance)),
+        ConfigField::Analyze => ConfigValue::Int(i64::from(p.analyze)),
+        ConfigField::Meter => ConfigValue::Int(p.meter_insertion.to_stored()),
+        ConfigField::Monitor => ConfigValue::Int(i64::from(p.monitor)),
+        // The name, the channel, the colours and `desktop`, which the shared
+        // model does answer for because a client does set them.
+        field => p.config(field)?,
+    })
+}
+
+/// The same for a bus, which has no channel, no trim, no polarity and no
+/// monitor: it is a mix rather than a place in the graph.
+fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<ConfigValue> {
+    Some(match field {
+        ConfigField::Ord => ConfigValue::Int(i64::from(b.order)),
+        ConfigField::Kind => ConfigValue::Int(b.kind.to_stored()),
+        ConfigField::Gain => ConfigValue::Float(f64::from(b.state.gain)),
+        ConfigField::Mute => ConfigValue::Int(i64::from(b.state.mute)),
+        ConfigField::Solo => ConfigValue::Int(i64::from(b.state.solo)),
+        ConfigField::SoloSafe => ConfigValue::Int(i64::from(b.state.solo_safe)),
+        ConfigField::Balance => ConfigValue::Float(f64::from(b.balance)),
+        ConfigField::Analyze => ConfigValue::Int(i64::from(b.analyze)),
+        ConfigField::Meter => ConfigValue::Int(b.meter_insertion.to_stored()),
+        field => b.config(field)?,
+    })
+}
+
+/// And for a DCA, which carries no signal at all: a fader, a name and colours.
+fn dca_value(d: &crate::shared::Dca, field: ConfigField) -> Option<ConfigValue> {
+    Some(match field {
+        ConfigField::Ord => ConfigValue::Int(i64::from(d.order)),
+        ConfigField::Gain => ConfigValue::Float(f64::from(d.state.gain)),
+        ConfigField::Mute => ConfigValue::Int(i64::from(d.state.mute)),
+        ConfigField::Solo => ConfigValue::Int(i64::from(d.state.solo)),
+        ConfigField::SoloSafe => ConfigValue::Int(i64::from(d.state.solo_safe)),
+        field => d.config(field)?,
+    })
+}
+
+/// Everything a port is, as the rows that hold it: the `ports` row, and one
+/// keyed row per field of [`ConfigField::PORT_ROW`].
+fn port_ops(p: &crate::shared::Port, ops: &mut Vec<Op>) {
+    ops.push(Op::UpsertPort {
         id: p.id,
         direction: p.direction,
-        ord: p.order as i64,
-        kind: p.kind,
-        gain: p.state.gain as f64,
-        trim: p.trim as f64,
-        polarity: p.polarity,
-        balance: p.balance as f64,
-        mute: p.state.mute,
-        solo: p.state.solo,
-        solo_safe: p.state.solo_safe,
-        analyze: p.analyze,
-        meter: p.meter_insertion,
-        monitor: p.monitor,
+    });
+
+    for field in ConfigField::PORT_ROW {
+        if let Some(value) = port_value(p, field) {
+            ops.push(Op::UpsertPortConfig {
+                id: p.id,
+                key: field.key(),
+                value,
+            });
+        }
     }
 }
 
-/// The row for a bus, as both the event path and the bulk re-sync write it.
-fn bus_op(b: &crate::shared::Bus) -> Op {
-    Op::UpsertBus {
-        id: b.id,
-        ord: b.order as i64,
-        kind: b.kind,
-        gain: b.state.gain as f64,
-        balance: b.balance as f64,
-        mute: b.state.mute,
-        solo: b.state.solo,
-        solo_safe: b.state.solo_safe,
-        meter: b.meter_insertion,
-        analyze: b.analyze,
+/// The same for a bus. See [`port_ops`].
+fn bus_ops(b: &crate::shared::Bus, ops: &mut Vec<Op>) {
+    ops.push(Op::UpsertBus { id: b.id });
+
+    for field in ConfigField::BUS_ROW {
+        if let Some(value) = bus_value(b, field) {
+            ops.push(Op::UpsertBusConfig {
+                id: b.id,
+                key: field.key(),
+                value,
+            });
+        }
+    }
+}
+
+/// And for a DCA. See [`port_ops`].
+fn dca_ops(d: &crate::shared::Dca, ops: &mut Vec<Op>) {
+    ops.push(Op::UpsertDca { id: d.id });
+
+    for field in ConfigField::DCA_ROW {
+        if let Some(value) = dca_value(d, field) {
+            ops.push(Op::UpsertDcaConfig {
+                id: d.id,
+                key: field.key(),
+                value,
+            });
+        }
     }
 }
 
@@ -2609,17 +2440,6 @@ fn recording_op(r: &crate::shared::Recording) -> Op {
     }
 }
 
-/// The row for a DCA, as both the event path and the bulk re-sync write it.
-fn dca_op(d: &crate::shared::Dca) -> Op {
-    Op::UpsertDca {
-        id: d.id,
-        ord: d.order as i64,
-        gain: d.state.gain as f64,
-        mute: d.state.mute,
-        solo: d.state.solo,
-        solo_safe: d.state.solo_safe,
-    }
-}
 
 /// The row for one source feeding a bus, as both the event path and the bulk
 /// re-sync write it.
@@ -2718,58 +2538,37 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
-    while let Some((
-        id,
-        direction,
-        ord,
-        kind,
-        gain,
-        trim,
-        polarity,
-        balance,
-        mute,
-        solo,
-        solo_safe,
-        analyze,
-        meter,
-        monitor,
-    )) = q.next()?
-    {
+    // **A port row is its identifier and its side of the graph.** Everything
+    // else starts at its default here and is filled in from `ports_config`
+    // below, which means a strip nobody has touched is a row and nothing else —
+    // and a missing key is the default rather than a failed load.
+    while let Some((id, direction)) = q.next()? {
         ports.push(Port {
             direction,
             id,
-            order: ord as u32,
-            // Everything keyed rather than columned starts at its default and is
-            // filled in from the configuration table below.
+            order: 0,
             channel: Channel::default(),
-            kind,
+            kind: Kind::Unknown,
             style: Style::default(),
             name: String::new(),
-            gain: gain as f32,
-            trim: api::clamp_trim(trim as f32),
-            // Only an input port has anything ahead of its fader for a polarity
-            // to sit at, so a row carrying one on an output is read as flat,
-            // the same reading `monitor` gets on the other side.
-            polarity: if direction == Direction::Input {
-                polarity
-            } else {
-                Polarity::FLAT
-            },
-            balance: api::clamp_balance(balance as f32),
-            mute: mute != 0,
-            solo: solo != 0,
-            solo_safe: solo_safe != 0,
-            analyze: analyze != 0,
-            meter,
-            // A monitor is somewhere a signal leaves for, so the flag means
-            // nothing on an input port; a row that carries one anyway (hand
-            // patched, or a port that changed direction) is read as off rather
-            // than becoming a monitor nothing can hear.
-            monitor: monitor != 0 && direction == Direction::Output,
-            // Filled in from `ports_config` below, keyed rather than columned.
+            gain: 1.0,
+            trim: 1.0,
+            polarity: Polarity::FLAT,
+            balance: 0.0,
+            mute: false,
+            solo: false,
+            solo_safe: false,
+            analyze: false,
+            // The never-written sentinel rather than `Insertion::default()`:
+            // what a missing key reads as has to be what the column's `DEFAULT
+            // 0` read as, or a strip nobody has touched moves its own tap point
+            // on the upgrade.
+            meter: Insertion::Unknown,
+            monitor: false,
             desktop: false,
             // Filled in from `port_output_links` below, which is a table of its
-            // own rather than a column here.
+            // own rather than a keyed row: a direct out names two ports, and a
+            // row that names two things is a row.
             outputs: BTreeMap::new(),
         });
     }
@@ -2804,26 +2603,26 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut buses = BTreeMap::new();
     let mut q = r.select_buses.query()?;
 
-    while let Some((id, ord, kind, gain, balance, mute, solo, solo_safe, meter, analyze)) =
-        q.next()?
-    {
+    while let Some((id,)) = q.next()? {
         buses.insert(
             id,
             Bus {
                 id,
                 name: String::new(),
                 style: Style::default(),
-                order: ord as u32,
-                kind,
-                gain: gain as f32,
-                balance: api::clamp_balance(balance as f32),
-                mute: mute != 0,
-                solo: solo != 0,
-                solo_safe: solo_safe != 0,
-                meter,
-                analyze: analyze != 0,
-                // Filled in from `buses_config` below, keyed rather than
-                // columned.
+                order: 0,
+                kind: Kind::Unknown,
+                gain: 1.0,
+                balance: 0.0,
+                mute: false,
+                solo: false,
+                solo_safe: false,
+                // The never-written sentinel rather than `Insertion::default()`:
+            // what a missing key reads as has to be what the column's `DEFAULT
+            // 0` read as, or a strip nobody has touched moves its own tap point
+            // on the upgrade.
+            meter: Insertion::Unknown,
+                analyze: false,
                 desktop: false,
                 inputs: BTreeMap::new(),
                 outputs: BTreeMap::new(),
@@ -2888,20 +2687,18 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut dcas = BTreeMap::new();
     let mut q = r.select_dcas.query()?;
 
-    while let Some((id, ord, gain, mute, solo, solo_safe)) = q.next()? {
+    while let Some((id,)) = q.next()? {
         dcas.insert(
             id,
             Dca {
                 id,
                 name: String::new(),
                 style: Style::default(),
-                order: ord as u32,
-                gain: gain as f32,
-                mute: mute != 0,
-                solo: solo != 0,
-                solo_safe: solo_safe != 0,
-                // Filled in from `dcas_config` below, keyed rather than
-                // columned.
+                order: 0,
+                gain: 1.0,
+                mute: false,
+                solo: false,
+                solo_safe: false,
                 desktop: false,
                 targets: BTreeSet::new(),
             },
@@ -3457,8 +3254,19 @@ mod tests {
         let ops = batch(&client);
 
         assert!(
-            ops.iter().any(|op| matches!(op, Op::UpsertBus { .. })),
-            "the mix itself is restated"
+            ops.iter().any(|op| matches!(
+                op,
+                Op::UpsertBusConfig { id, key, .. }
+                    if *id == bus_id && *key == ConfigField::Balance.key()
+            )),
+            "the knob that moved is restated"
+        );
+        assert!(
+            !ops.iter().any(|op| matches!(
+                op,
+                Op::UpsertBusConfig { key, .. } if *key == ConfigField::Name.key()
+            )),
+            "a fader is not a reason to rewrite what a strip is called"
         );
         assert!(
             !ops.iter()
@@ -3997,28 +3805,34 @@ mod tests {
 
         let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
 
-        let mut q = c.prepare("SELECT count(*) FROM pragma_table_info('ports') WHERE name = ?")?;
-        q.bind("monitor")?;
+        // **A strip is a row and a keyed table, and the row is its identifier.**
+        // Asked as a count of *every* column rather than for the absence of one
+        // of them, because that is the property the two routes have to agree on:
+        // a fresh database is built by the base schema and an existing one is
+        // carried by `2026-08-17-02-strips-are-keyed.sql`, and a column the
+        // first still declared would be one nothing ever reads and everything
+        // that writes the strip leaves at its default.
+        for (table, columns) in [("ports", 2), ("buses", 1), ("dcas", 1)] {
+            let mut q = c.prepare(format!(
+                "SELECT count(*) FROM pragma_table_info('{table}')"
+            ))?;
+            assert_eq!(
+                q.next::<i64>()?,
+                Some(columns),
+                "{table} is its identifier and nothing else"
+            );
+        }
+
+        // A send is a link rather than a strip, so it has stayed columned — and
+        // solo safe is one of the columns that says so.
+        let mut q =
+            c.prepare("SELECT count(*) FROM pragma_table_info('bus_input_links') WHERE name = ?")?;
+        q.bind("solo_safe")?;
         assert_eq!(
             q.next::<i64>()?,
             Some(1),
-            "the base schema declares monitor"
+            "the base schema declares bus_input_links.solo_safe"
         );
-
-        // Solo safe is on all four tables that carry a solo, so a base schema
-        // that declared it on only some of them would still open, and then fail
-        // the first time one of the others was written.
-        for table in ["ports", "buses", "bus_input_links", "dcas"] {
-            let mut q = c.prepare(format!(
-                "SELECT count(*) FROM pragma_table_info('{table}') WHERE name = ?"
-            ))?;
-            q.bind("solo_safe")?;
-            assert_eq!(
-                q.next::<i64>()?,
-                Some(1),
-                "the base schema declares {table}.solo_safe"
-            );
-        }
 
         // A graph link names what it connects to with a rule, so the column
         // that replaced the two name columns has to be here: a fresh database
@@ -4058,6 +3872,128 @@ mod tests {
             c.prepare("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?")?;
         q.bind("dcas")?;
         assert_eq!(q.next::<i64>()?, Some(1), "the base schema declares dcas");
+
+        Ok(())
+    }
+
+    /// The two routes have to agree, and this is the one change where nothing
+    /// else would notice if they did not: a fresh database is built by the base
+    /// schema and never runs the dated migration, so a migration that copied the
+    /// wrong column — or spelled a key differently from the way
+    /// [`ConfigField`] does — would leave every *existing* mixer with a strip at
+    /// its defaults and every test passing.
+    ///
+    /// So the old shape is put back by hand and the migration is then reached
+    /// the way an existing database reaches it: unrecorded, so the second
+    /// `Db::open` takes the ordinary route and runs it.
+    ///
+    /// A file, because the database has to survive the connection that built it
+    /// being closed. See `memory_db`.
+    #[tokio::test]
+    async fn a_database_that_already_had_columns_is_carried_into_the_keyed_tables() -> Result<()> {
+        const ID: &str = "2026-08-17-01-strips-are-keyed.sql";
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+
+        drop(Db::open(&path)?);
+
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+
+            // Forget that the migration ran, which is what makes the reopen
+            // below take the route an existing database takes.
+            let mut q = c.prepare("DELETE FROM migrations WHERE id = ?")?;
+            q.bind(ID)?;
+            q.next::<()>()?;
+
+            // The columns as they stood before this migration, and a port whose
+            // every one of them is away from its default — a column copied from
+            // the wrong place reads as a default, so a default here would be
+            // indistinguishable from the copy having worked.
+            for (table, column, decl) in [
+                ("ports", "ord", "INTEGER NOT NULL DEFAULT 0"),
+                ("ports", "kind", "INTEGER NOT NULL DEFAULT 0"),
+                ("ports", "gain", "REAL NOT NULL DEFAULT 1.0"),
+                ("ports", "trim", "REAL NOT NULL DEFAULT 1.0"),
+                ("ports", "polarity", "INTEGER NOT NULL DEFAULT 0"),
+                ("ports", "balance", "REAL NOT NULL DEFAULT 0.0"),
+                ("ports", "mute", "INTEGER NOT NULL DEFAULT 0"),
+                ("ports", "solo", "INTEGER NOT NULL DEFAULT 0"),
+                ("ports", "solo_safe", "INTEGER NOT NULL DEFAULT 0"),
+                ("ports", "analyze", "INTEGER NOT NULL DEFAULT 0"),
+                ("ports", "meter", "INTEGER NOT NULL DEFAULT 0"),
+                ("ports", "monitor", "INTEGER NOT NULL DEFAULT 0"),
+                ("buses", "ord", "INTEGER NOT NULL DEFAULT 0"),
+                ("buses", "kind", "INTEGER NOT NULL DEFAULT 0"),
+                ("buses", "gain", "REAL NOT NULL DEFAULT 1.0"),
+                ("buses", "mute", "INTEGER NOT NULL DEFAULT 0"),
+                ("buses", "solo", "INTEGER NOT NULL DEFAULT 0"),
+                ("buses", "solo_safe", "INTEGER NOT NULL DEFAULT 0"),
+                ("buses", "balance", "REAL NOT NULL DEFAULT 0.0"),
+                ("buses", "analyze", "INTEGER NOT NULL DEFAULT 0"),
+                ("buses", "meter", "INTEGER NOT NULL DEFAULT 0"),
+                ("dcas", "ord", "INTEGER NOT NULL DEFAULT 0"),
+                ("dcas", "gain", "REAL NOT NULL DEFAULT 1.0"),
+                ("dcas", "mute", "INTEGER NOT NULL DEFAULT 0"),
+                ("dcas", "solo", "INTEGER NOT NULL DEFAULT 0"),
+                ("dcas", "solo_safe", "INTEGER NOT NULL DEFAULT 0"),
+            ] {
+                c.execute(format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))
+                    .with_context(|| format!("Restoring {table}.{column}"))?;
+            }
+
+            c.execute(
+                "INSERT INTO ports (id, direction, ord, kind, gain, trim, polarity, balance, mute, solo, solo_safe, analyze, meter, monitor)
+                 VALUES (7, 2, 3, 2, 0.25, 2.0, 2, -0.5, 1, 1, 1, 1, 1, 1)",
+            )
+            .context("Seeding the port")?;
+            c.execute(
+                "INSERT INTO buses (id, ord, kind, gain, mute, solo, solo_safe, balance, analyze, meter)
+                 VALUES (9, 4, 2, 0.5, 1, 1, 1, 0.5, 1, 3)",
+            )
+            .context("Seeding the bus")?;
+            c.execute(
+                "INSERT INTO dcas (id, ord, gain, mute, solo, solo_safe) VALUES (11, 5, 0.75, 1, 1, 1)",
+            )
+            .context("Seeding the DCA")?;
+        }
+
+        // The ordinary route: a database that already holds a schema runs every
+        // embedded migration it has no record of.
+        let db = Db::open(&path)?;
+        let config = db.load().await?;
+
+        let p = config
+            .ports
+            .iter()
+            .find(|p| p.id == PortId::new(7))
+            .expect("the port survived");
+
+        assert_eq!(p.order, 3);
+        assert_eq!(p.kind, Kind::Stereo);
+        assert!((p.gain - 0.25).abs() < f32::EPSILON);
+        assert!((p.trim - 2.0).abs() < f32::EPSILON);
+        assert!((p.balance + 0.5).abs() < f32::EPSILON);
+        assert!(p.mute && p.solo && p.solo_safe && p.analyze);
+        assert_eq!(p.meter, Insertion::PreFader);
+        // An output port, so both of the one-sided readings hold: the monitor
+        // flag is kept and the polarity is dropped.
+        assert!(p.monitor);
+        assert_eq!(p.polarity, Polarity::FLAT);
+
+        let b = &config.buses[&BusId::new(9)];
+        assert_eq!(b.order, 4);
+        assert_eq!(b.kind, Kind::Stereo);
+        assert!((b.gain - 0.5).abs() < f32::EPSILON);
+        assert!((b.balance - 0.5).abs() < f32::EPSILON);
+        assert!(b.mute && b.solo && b.solo_safe && b.analyze);
+        assert_eq!(b.meter, Insertion::PostFader);
+
+        let d = &config.dcas[&DcaId::new(11)];
+        assert_eq!(d.order, 5);
+        assert!((d.gain - 0.75).abs() < f32::EPSILON);
+        assert!(d.mute && d.solo && d.solo_safe);
 
         Ok(())
     }
@@ -4182,14 +4118,14 @@ mod tests {
         Ok(())
     }
 
+    /// A strip is a row and nothing else until something is keyed beside it, so
+    /// what a bare row loads as is the whole of what a mixer nobody has touched
+    /// holds. The links still carry columns, and theirs default in the schema.
     #[tokio::test]
-    async fn layout_and_insertion_columns_default() -> Result<()> {
+    async fn a_bare_strip_loads_at_its_defaults() -> Result<()> {
         let path = memory_db();
         let db = Db::open(&path)?;
 
-        // Insert rows without mentioning the insertion columns, so the schema's
-        // column DEFAULT is what ends up stored.
-        //
         // A connection of its own rather than the pool's, and `uri()` because
         // the name is one — the pool is what holds this database up while this
         // reaches the same one by name.
@@ -4219,8 +4155,12 @@ mod tests {
         assert_eq!(p.kind, Kind::Unknown);
         assert_eq!(p.trim, 1.0);
         assert_eq!(p.balance, 0.0);
+        assert_eq!(p.gain, 1.0);
+        assert_eq!(p.order, 0);
+        assert!(!p.mute && !p.solo && !p.solo_safe && !p.analyze && !p.monitor);
 
         assert_eq!(config.buses[&BusId::new(1)].kind, Kind::Unknown);
+        assert_eq!(config.buses[&BusId::new(1)].gain, 1.0);
 
         let bi = config.buses[&BusId::new(1)]
             .inputs
@@ -4260,39 +4200,41 @@ mod tests {
                     Op::UpsertPort {
                         id: PortId::new(42),
                         direction: Direction::Input,
-                        ord: 3,
-                        kind: Kind::Stereo,
-                        gain: 0.5,
-                        trim: 2.0,
-                        // The right channel only: a set that survives the round
-                        // trip whole is one that cannot be read as a single flag
-                        // for the port.
-                        polarity: Polarity::FLAT.with(1, true),
-                        balance: -0.5,
-                        mute: true,
-                        solo: false,
-                        solo_safe: true,
-                        analyze: true,
-                        meter: Insertion::PreFader,
-                        monitor: false,
                     },
-                    // Name, channel and the colours are keyed rather than
-                    // columned, so they are written as their own rows.
-                    Op::UpsertPortConfig {
-                        id: PortId::new(42),
-                        key: ConfigField::Name.key(),
-                        value: ConfigValue::Text("Test".to_owned()),
-                    },
-                    Op::UpsertPortConfig {
-                        id: PortId::new(42),
-                        key: ConfigField::Channel.key(),
-                        value: ConfigValue::Text("FL".to_owned()),
-                    },
-                    Op::UpsertPortConfig {
-                        id: PortId::new(42),
-                        key: ConfigField::TextColor.key(),
-                        value: ConfigValue::Text("#aabbcc".to_owned()),
-                    },
+                    // Everything a port *is* beyond its identifier and its side
+                    // of the graph is a keyed row, so this is the whole of it.
+                    port_config(42, ConfigField::Name, ConfigValue::Text("Test".to_owned())),
+                    port_config(42, ConfigField::Channel, ConfigValue::Text("FL".to_owned())),
+                    port_config(
+                        42,
+                        ConfigField::TextColor,
+                        ConfigValue::Text("#aabbcc".to_owned()),
+                    ),
+                    port_config(42, ConfigField::Ord, ConfigValue::Int(3)),
+                    port_config(
+                        42,
+                        ConfigField::Kind,
+                        ConfigValue::Int(Kind::Stereo.to_stored()),
+                    ),
+                    port_config(42, ConfigField::Gain, ConfigValue::Float(0.5)),
+                    port_config(42, ConfigField::Trim, ConfigValue::Float(2.0)),
+                    // The right channel only: a set that survives the round trip
+                    // whole is one that cannot be read as a single flag for the
+                    // port.
+                    port_config(
+                        42,
+                        ConfigField::Polarity,
+                        ConfigValue::Int(i64::from(Polarity::FLAT.with(1, true).to_bits())),
+                    ),
+                    port_config(42, ConfigField::Balance, ConfigValue::Float(-0.5)),
+                    port_config(42, ConfigField::Mute, ConfigValue::Int(1)),
+                    port_config(42, ConfigField::SoloSafe, ConfigValue::Int(1)),
+                    port_config(42, ConfigField::Analyze, ConfigValue::Int(1)),
+                    port_config(
+                        42,
+                        ConfigField::Meter,
+                        ConfigValue::Int(Insertion::PreFader.to_stored()),
+                    ),
                 ],
             )?;
         }
@@ -4323,39 +4265,36 @@ mod tests {
         Ok(())
     }
 
+    /// One keyed row against a port, which is how every fact about a strip is
+    /// written now that the columns are gone.
+    fn port_config(id: u64, field: ConfigField, value: ConfigValue) -> Op {
+        Op::UpsertPortConfig {
+            id: PortId::new(id),
+            key: field.key(),
+            value,
+        }
+    }
+
+    /// The same against a bus.
+    fn bus_config(id: u64, field: ConfigField, value: ConfigValue) -> Op {
+        Op::UpsertBusConfig {
+            id: BusId::new(id),
+            key: field.key(),
+            value,
+        }
+    }
+
     /// A minimal port row, for tests that only need a host to hang things off.
+    /// A row *is* minimal now — everything else a strip has is keyed beside it.
     fn test_port(id: u64) -> Op {
         Op::UpsertPort {
             id: PortId::new(id),
             direction: Direction::Input,
-            ord: 0,
-            kind: Kind::Mono,
-            gain: 1.0,
-            trim: 1.0,
-            polarity: Polarity::FLAT,
-            balance: 0.0,
-            mute: false,
-            solo: false,
-            solo_safe: false,
-            analyze: false,
-            meter: Insertion::PostFader,
-            monitor: false,
         }
     }
 
     fn test_bus(id: u64) -> Op {
-        Op::UpsertBus {
-            id: BusId::new(id),
-            ord: 0,
-            kind: Kind::Mono,
-            gain: 1.0,
-            balance: 0.0,
-            mute: false,
-            solo: false,
-            solo_safe: false,
-            meter: Insertion::PostFader,
-            analyze: false,
-        }
+        Op::UpsertBus { id: BusId::new(id) }
     }
 
     #[tokio::test]
@@ -4638,18 +4577,18 @@ mod tests {
             let mut w = db.pool.clone().exclusive().await?;
             apply_ops(
                 &mut w,
-                vec![Op::UpsertBus {
-                    id: BusId::new(1),
-                    ord: 0,
-                    kind: Kind::Stereo,
-                    gain: 0.25,
-                    balance: 0.0,
-                    mute: true,
-                    solo: false,
-                    solo_safe: true,
-                    meter: Insertion::PreFader,
-                    analyze: true,
-                }],
+                vec![
+                    test_bus(1),
+                    bus_config(1, ConfigField::Gain, ConfigValue::Float(0.25)),
+                    bus_config(1, ConfigField::Mute, ConfigValue::Int(1)),
+                    bus_config(1, ConfigField::SoloSafe, ConfigValue::Int(1)),
+                    bus_config(
+                        1,
+                        ConfigField::Meter,
+                        ConfigValue::Int(Insertion::PreFader.to_stored()),
+                    ),
+                    bus_config(1, ConfigField::Analyze, ConfigValue::Int(1)),
+                ],
             )?;
         }
 
@@ -4669,42 +4608,14 @@ mod tests {
     async fn deleting_a_port_cascades_to_dependents() -> Result<()> {
         let db = Db::open(memory_db())?;
 
-        let port = |id: u64| Op::UpsertPort {
-            id: PortId::new(id),
-            direction: Direction::Input,
-            ord: 0,
-            kind: Kind::Mono,
-            gain: 1.0,
-            trim: 1.0,
-            polarity: Polarity::FLAT,
-            balance: 0.0,
-            mute: false,
-            solo: false,
-            solo_safe: false,
-            analyze: false,
-            meter: Insertion::PostFader,
-            monitor: false,
-        };
-
         {
             let mut w = db.pool.clone().exclusive().await?;
             apply_ops(
                 &mut w,
                 vec![
-                    Op::UpsertBus {
-                        id: BusId::new(1),
-                        ord: 0,
-                        kind: Kind::Stereo,
-                        gain: 1.0,
-                        balance: 0.0,
-                        mute: false,
-                        solo: false,
-                        solo_safe: false,
-                        meter: Insertion::PostFader,
-                        analyze: false,
-                    },
-                    port(10),
-                    port(20),
+                    test_bus(1),
+                    test_port(10),
+                    test_port(20),
                     Op::UpsertBusInput {
                         bus_id: BusId::new(1),
                         from: PortId::new(10),
@@ -4724,14 +4635,7 @@ mod tests {
                         to: PortId::new(20),
                         channels: ChannelMap::AUTO,
                     },
-                    Op::UpsertDca {
-                        id: DcaId::new(5),
-                        ord: 0,
-                        gain: 1.0,
-                        mute: false,
-                        solo: false,
-                        solo_safe: false,
-                    },
+                    Op::UpsertDca { id: DcaId::new(5) },
                     Op::AssignDcaTarget {
                         dca_id: DcaId::new(5),
                         target: DcaTarget::Port {

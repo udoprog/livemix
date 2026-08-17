@@ -154,27 +154,11 @@ impl Shared {
 
         let mut buses = HashMap::new();
 
-        for (id, b) in &config.buses {
-            let mut bus = Bus::from_state(
-                *id,
-                b.order,
-                b.name.clone(),
-                b.kind,
-                b.style,
-                State {
-                    gain: b.gain,
-                    mute: b.mute,
-                    solo: b.solo,
-                    solo_safe: b.solo_safe,
-                },
-                b.balance,
-                b.meter,
-                b.analyze,
-            );
-
-            // Keyed rather than columned, so it is carried across here for the
-            // reason a direct out is: `from_state` takes the `buses` row.
-            bus.desktop = b.desktop;
+        for b in config.buses.values() {
+            // The bus itself is the config model's own answer; what is added
+            // here is the links, which name ports and so belong to whoever has
+            // both to hand.
+            let mut bus = b.to_shared();
 
             for (&port, data) in &b.inputs {
                 bus.inputs.insert(port, data.to_shared());
@@ -5210,7 +5194,7 @@ impl Bus {
     // be the same list under another name, one more type to keep in step with
     // the schema.
     #[allow(clippy::too_many_arguments)]
-    fn from_state(
+    pub(crate) fn from_state(
         id: BusId,
         order: u32,
         name: String,

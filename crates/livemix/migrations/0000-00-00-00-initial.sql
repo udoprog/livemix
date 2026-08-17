@@ -83,47 +83,40 @@ CREATE TABLE session_config (
     PRIMARY KEY (session_id, key)
 ) STRICT;
 
+-- A port is an identifier and a side of the graph, and nothing else.
+--
+-- **Everything else it is lives in `ports_config`.** That is what the keyed
+-- table was always for — "so a setting can be added without a schema change" —
+-- and what made it worth actually doing is the flush: persistence coalesces by
+-- key and writes on a clock, so a column and a keyed row cost the same
+-- transaction, while a column costs a schema change and a widening `UpsertPort`
+-- statement every time the model grows a field. Keyed, a fader drag settles into
+-- one `gain` row rather than restating the whole strip.
+--
+-- `direction` is the exception, and it is the only one that could be: it is the
+-- one value with no safe default. A keyed row that failed to load would leave a
+-- port an *input* by accident, and an input is not a differently-configured
+-- output — it is on the other side of the machine, wired to different things and
+-- drawn in a different column.
 CREATE TABLE ports (
     id INTEGER PRIMARY KEY,
-    direction INTEGER NOT NULL,
-    ord INTEGER NOT NULL DEFAULT 0,
-    trim REAL NOT NULL DEFAULT 1.0,
-    -- Which of this port's channels are inverted, one bit per channel. Beside
-    -- the trim because it is applied where the trim is, at the head of the
-    -- strip. Only an input port has one.
-    polarity INTEGER NOT NULL DEFAULT 0,
-    gain REAL NOT NULL DEFAULT 1.0,
-    mute INTEGER NOT NULL DEFAULT 0,
-    solo INTEGER NOT NULL DEFAULT 0,
-    -- Whether an in-place solo leaves this strip standing, and whether it is in
-    -- the cue whenever anything is soloed. A column on every table that has a
-    -- `solo`, because it is the same set of strips.
-    solo_safe INTEGER NOT NULL DEFAULT 0,
-    balance REAL NOT NULL DEFAULT 0.0,
-    analyze INTEGER NOT NULL DEFAULT 0,
-    meter INTEGER NOT NULL DEFAULT 0,
-    kind INTEGER NOT NULL DEFAULT 0,
-    -- Whether this port is somewhere the solo cue is heard. Only meaningful on
-    -- an output port: a monitor is somewhere a signal leaves for.
-    monitor INTEGER NOT NULL DEFAULT 0
+    direction INTEGER NOT NULL
 ) STRICT;
 
+-- A bus is a mix rather than a place in the graph, so it has no side to be on:
+-- its row is an identifier. See `ports` for why everything else is keyed.
 CREATE TABLE buses (
-    id INTEGER PRIMARY KEY,
-    ord INTEGER NOT NULL DEFAULT 0,
-    gain REAL NOT NULL DEFAULT 1.0,
-    balance REAL NOT NULL DEFAULT 0.0,
-    analyze INTEGER NOT NULL DEFAULT 0,
-    mute INTEGER NOT NULL DEFAULT 0,
-    solo INTEGER NOT NULL DEFAULT 0,
-    solo_safe INTEGER NOT NULL DEFAULT 0,
-    meter INTEGER NOT NULL DEFAULT 0,
-    kind INTEGER NOT NULL DEFAULT 0
+    id INTEGER PRIMARY KEY
 ) STRICT;
 
--- What a port *is*, as opposed to how it is mixed: its name, the position it
--- carries, and the colours it is drawn in. Keyed rather than columned so a
--- setting can be added without a schema change, exactly as a plugin's are.
+-- What a port *is*: its position, its width, its name, the colours it is drawn
+-- in, and every part of how it is mixed. See `api::ConfigField::PORT_ROW` for
+-- the closed set of keys, and the `ports` table above for why they are here.
+--
+-- `value ANY`, so a gain is stored as a real, a mute as an integer and a name as
+-- text — what a row *is* depends on its key and on nothing else, exactly as it
+-- does in `cache`. A key this build has no name for is skipped at load rather
+-- than carried around as something nothing can read.
 CREATE TABLE ports_config (
     port_id INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
@@ -131,8 +124,8 @@ CREATE TABLE ports_config (
     PRIMARY KEY (port_id, key)
 ) STRICT;
 
--- The same for a bus. A bus is a mix rather than a place in the graph, so it
--- has a name and colours but no channel.
+-- The same for a bus, minus the two a bus has no answer for: it is a mix rather
+-- than a place in the graph, so it has no channel and no direction.
 CREATE TABLE buses_config (
     bus_id INTEGER NOT NULL REFERENCES buses (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
@@ -196,16 +189,11 @@ CREATE INDEX port_output_links_to ON port_output_links (to_port);
 -- multiplies theirs and its mute, solo and solo safe are theirs; it has no
 -- channel layout because there is nothing passing through it to have one.
 CREATE TABLE dcas (
-    id INTEGER PRIMARY KEY,
-    ord INTEGER NOT NULL DEFAULT 0,
-    gain REAL NOT NULL DEFAULT 1.0,
-    mute INTEGER NOT NULL DEFAULT 0,
-    solo INTEGER NOT NULL DEFAULT 0,
-    solo_safe INTEGER NOT NULL DEFAULT 0
+    id INTEGER PRIMARY KEY
 ) STRICT;
 
--- What a DCA *is*: its name and colours. Keyed exactly as a port's or a bus's
--- configuration is.
+-- What a DCA *is*: its name, its colours and its fader. Keyed exactly as a
+-- port's or a bus's configuration is, and for the reason `ports` gives.
 CREATE TABLE dcas_config (
     dca_id INTEGER NOT NULL REFERENCES dcas (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
