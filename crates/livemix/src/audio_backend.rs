@@ -1138,26 +1138,6 @@ impl Slots {
     }
 }
 
-/// The first transport index a port standing as its own node uses.
-///
-/// **A node numbers its own ports from zero, per direction.** So a device's
-/// first channel and the livemix node's first port are both local port `0`, and
-/// a transport index that was simply the local id would have the two at one
-/// slot. They are given a disjoint range above anything the livemix node will
-/// hand out rather than a numbering of their own, so that everything downstream
-/// — [`ChannelIndex`], the routing matrices, `Processor::inputs` — goes on being
-/// keyed by one dense index and needs to know nothing about where a port lives.
-///
-/// The gap costs a [`ChannelIndex`] its length in `Option<(usize, usize)>` and
-/// nothing else — 64 KB of control-plane memory, grown once, against a lookup
-/// that is the same index it always was. It is emphatically **not** what the
-/// mixer's own tables are keyed on: those are indexed by `PortMapping::slot`,
-/// which is dense, because they are walked every cycle.
-///
-/// **It is enforced rather than assumed.** [`Bridge::main_slot`] refuses a local
-/// id that has reached it, so a livemix node that grew past this fails a
-/// reconcile instead of quietly aliasing a device. Reaching it means four
-/// thousand ports on one side of one node, which is two thousand stereo channels.
 /// One livemix port standing in the graph as a node of its own.
 ///
 /// **The node is an adapter hanging off the livemix node, not a replacement for
@@ -1551,40 +1531,40 @@ impl<'a> AudioBackend<'a> {
     /// this carries what the mixer left on the auxiliary inputs out to the ports
     /// the desktop captures from.
     ///
-    /// **Nothing here has to know what the mixer is doing.** Both sides are
-    /// PipeWire's own buffers on PipeWire's own links, so which node ran first
-    /// and whether a block has already been carried are questions the graph
-    /// answers, the same way it does for every other node in it.
+    /// **A cycle is settled whatever happens in it, and that is not a nicety.**
+    /// `end_process` drives the activation to `FINISHED` and signals every peer
+    /// waiting on this node. A cycle that returns without it leaves the status
+    /// where it was, and the driver's next attempt to trigger this node is a
+    /// compare-and-swap from `NOT_TRIGGERED` that cannot succeed
+    /// (`trigger_target_v1`) — so no eventfd is written, the node is never woken
+    /// again, and everything downstream of it stops with it. `Processor::process`
+    /// has always done this, down to ending the cycle it was *not* triggered
+    /// for; this is the same discipline, and every early return below is written
+    /// against it.
     fn process_device(&mut self, node_id: ClientNodeId) -> Result<()> {
+        let node = self.stream.node(node_id)?;
+
+        // A node whose device has gone. Its own removal is on the way, but until
+        // it lands the graph is still triggering this node and still waiting on
+        // it, so the cycle is settled rather than dropped.
         let Some(index) = self.bridge.device_for_node(node_id) else {
-            // A node whose device has gone. Its own removal is on the way.
+            node.end_process(&mut self.bridge.stats)?;
             return Ok(());
         };
 
-        let node = self.stream.node(node_id)?;
-
+        // **A cycle we were not triggered for is not ours to run**, and it is
+        // still ours to end: the previous cycle's output buffers have not been
+        // recycled and `end_process` will decline to signal a peer, so there is
+        // nothing to do but put the status back somewhere the next trigger can
+        // move out of. Word for word the reasoning at the head of
+        // `Processor::process`.
         if !node.start_process(&mut self.bridge.stats)? {
+            node.end_process(&mut self.bridge.stats)?;
             return Ok(());
         }
 
         let cycle = node.clock().map_or(0, |clock| clock.cycle);
         let duration = node.clock().map_or(0, |clock| clock.duration as usize);
-
-        let Some(device) = self.bridge.devices[index].as_ref() else {
-            return Ok(());
-        };
-
-        // **A node reads its input ports and writes its output ports**, whichever
-        // way round the device is; what the direction decides is which of its
-        // two sets is which. A sink is handed audio by the desktop and passes it
-        // to the mixer, so it reads the desktop-facing ports; a source is the
-        // same sentence backwards and reads the auxiliaries the mixer feeds.
-        let (sources, sinks) = match device.direction {
-            Direction::Input => (&device.channels, &device.aux),
-            Direction::Output => (&device.aux, &device.channels),
-        };
-
-        let device_port = device.port;
 
         // **A device's cycle is counted like the mixer's.** Everything below can
         // fail the way a cycle of the mix can — no free buffer to write into,
@@ -1600,130 +1580,25 @@ impl<'a> AudioBackend<'a> {
         // for the same faults would be two names for one thing.
         let mut health = Health::default();
         let mut peers = false;
+        let mut device_port = None;
 
-        for (&source, &sink) in sources.iter().zip(sinks) {
-            let Ok(out) = node.ports.get(Direction::Output, sink) else {
-                continue;
+        if let Some(device) = self.bridge.devices[index].as_ref() {
+            // **A node reads its input ports and writes its output ports**,
+            // whichever way round the device is; what the direction decides is
+            // which of its two sets is which. A sink is handed audio by the
+            // desktop and passes it to the mixer, so it reads the desktop-facing
+            // ports; a source is the same sentence backwards and reads the
+            // auxiliaries the mixer feeds.
+            let (sources, sinks) = match device.direction {
+                Direction::Input => (&device.channels, &device.aux),
+                Direction::Output => (&device.aux, &device.channels),
             };
 
-            // Whether anything is listening on this side, which is what makes a
-            // silent cycle a fault rather than an idle port; see the same rule
-            // in `Processor::write_outputs`.
-            let listening = out.mixes().next().is_some();
+            device_port = Some(device.port);
 
-            let ob = match out.next_output(cycle) {
-                Ok(ob) => ob,
-                // The far side has not taken the last block, so there is nowhere
-                // to put this one and it is gone.
-                Err(e) if e.no_free_buffer() => {
-                    if listening {
-                        health.output_xruns += 1;
-                    }
-
-                    continue;
-                }
-                // Not negotiated yet, or no buffers: a setup state rather than a
-                // missed cycle.
-                Err(_) => {
-                    if listening {
-                        health.output_inactive += 1;
-                    }
-
-                    continue;
-                }
-            };
-
-            let Some(data) = ob.buffer().datas.first() else {
-                if listening {
-                    health.output_inactive += 1;
-                }
-
-                continue;
-            };
-
-            let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<f32>>() else {
-                if listening {
-                    health.output_inactive += 1;
-                }
-
-                continue;
-            };
-
-            // A region too small to hold a whole cycle silently truncates the
-            // tail of the block.
-            if region.len() < duration {
-                health.output_size_mismatch += 1;
+            for (&source, &sink) in sources.iter().zip(sinks) {
+                peers |= cross_channel(node, source, sink, cycle, duration, &mut health);
             }
-
-            let len = region.len().min(duration);
-
-            // SAFETY: The region is at least `len` samples long, and this is
-            // what initializes it: the sum below only ever adds to what is
-            // written here.
-            let block = unsafe {
-                ptr::write_bytes(region.as_mut_ptr().cast::<f32>(), 0, len);
-                std::slice::from_raw_parts_mut(region.as_mut_ptr().cast::<f32>(), len)
-            };
-
-            if let Ok(input) = node.ports.get(Direction::Input, source) {
-                // Summed rather than taken, for the reason the mixer sums an
-                // input port: a sink is something several applications may be
-                // playing to at once, and each is a mix of its own.
-                for mix in input.mixes() {
-                    peers = true;
-
-                    // **Nothing ready from a peer that is linked**, so this
-                    // cycle carries silence where that peer's block should have
-                    // been. On the auxiliary side of an output device that peer
-                    // is the mixer itself, which makes this the counter to watch
-                    // when a device crackles: it says the two ends of livemix's
-                    // own link are not meeting cycle for cycle.
-                    if !mix.have_data(cycle) {
-                        health.input_xruns += 1;
-                        continue;
-                    }
-
-                    let Ok(ib) = mix.next_input(cycle) else {
-                        health.input_xruns += 1;
-                        continue;
-                    };
-
-                    if let Some(data) = ib.buffer().datas.first()
-                        // SAFETY: An input buffer the producer has handed over,
-                        // so its region is initialized.
-                        && let Some(region) = (unsafe { data.valid_region() })
-                        && let Ok(region) = region.cast_array::<f32>()
-                    {
-                        let samples = region.as_slice();
-                        let n = len.min(samples.len());
-
-                        // A block that is not a whole cycle long is one that has
-                        // been truncated or is about to be padded with silence.
-                        if samples.len() != len {
-                            health.input_size_mismatch += 1;
-                        }
-
-                        for (out, &s) in block[..n].iter_mut().zip(&samples[..n]) {
-                            *out += s;
-                        }
-                    }
-
-                    // SAFETY: The block above has been summed and nothing holds
-                    // a borrow of it any more.
-                    unsafe {
-                        ib.need_data();
-                    }
-                }
-            }
-
-            data.write_chunk(ffi::Chunk {
-                size: u32::try_from(len.saturating_mul(mem::size_of::<f32>())).unwrap_or(u32::MAX),
-                offset: 0,
-                stride: mem::size_of::<f32>() as i32,
-                flags: ChunkFlags::NONE,
-            });
-
-            ob.have_data();
         }
 
         if let Some(device) = self.bridge.devices[index].as_mut() {
@@ -3854,6 +3729,155 @@ impl Deliveries for PipeWireDeliveries<'_> {
         let (_, region) = self.current.insert((ib, region));
         Some(Delivery::Block(region.as_slice()))
     }
+}
+
+/// Carry one channel of a device across, from the input port it arrives on to
+/// the output port it leaves by, answering whether anything is linked to the
+/// input side.
+///
+/// **The input side is drained whether or not there is anywhere to put it**, and
+/// that is the second half of settling a cycle. Every buffer a peer hands over
+/// has to be given back with `need_data`, or the peer never gets it round again:
+/// walk away from a full input because the output was busy and the *producer*
+/// runs out of buffers a cycle or two later and stops producing. When the
+/// producer is livemix's own mixer, that is the whole desk going quiet over one
+/// device's blocked output.
+fn cross_channel(
+    node: &ClientNode,
+    source: PortId,
+    sink: PortId,
+    cycle: u32,
+    duration: usize,
+    health: &mut Health,
+) -> bool {
+    // What this cycle has to write into, if anything. Resolved first, so that
+    // the input walk below can sum straight into it.
+    let mut taken = None;
+
+    if let Ok(out) = node.ports.get(Direction::Output, sink) {
+        // Whether anything is listening on this side, which is what makes a
+        // silent cycle a fault rather than an idle port; see the same rule in
+        // `Processor::write_outputs`.
+        let listening = out.mixes().next().is_some();
+
+        match out.next_output(cycle) {
+            Ok(ob) => match ob.buffer().datas.first() {
+                Some(data) => match data.uninit_region().cast_array::<MaybeUninit<f32>>() {
+                    Ok(region) => {
+                        // A region too small to hold a whole cycle silently
+                        // truncates the tail of the block.
+                        if region.len() < duration {
+                            health.output_size_mismatch += 1;
+                        }
+
+                        let len = region.len().min(duration);
+
+                        // SAFETY: The region is at least `len` samples long, and
+                        // this is what initializes it: the sum below only ever
+                        // adds to what is written here.
+                        let block = unsafe {
+                            ptr::write_bytes(region.as_mut_ptr().cast::<f32>(), 0, len);
+                            std::slice::from_raw_parts_mut(region.as_mut_ptr().cast::<f32>(), len)
+                        };
+
+                        taken = Some((ob, block, len));
+                    }
+                    Err(_) if listening => health.output_inactive += 1,
+                    Err(_) => {}
+                },
+                None if listening => health.output_inactive += 1,
+                None => {}
+            },
+            // The far side has not taken the last block, so there is nowhere to
+            // put this one and it is gone.
+            Err(e) if e.no_free_buffer() => {
+                if listening {
+                    health.output_xruns += 1;
+                }
+            }
+            // Not negotiated yet, or no buffers: a setup state rather than a
+            // missed cycle.
+            Err(_) => {
+                if listening {
+                    health.output_inactive += 1;
+                }
+            }
+        }
+    }
+
+    let mut peers = false;
+
+    if let Ok(input) = node.ports.get(Direction::Input, source) {
+        // Summed rather than taken, for the reason the mixer sums an input port:
+        // a sink is something several applications may be playing to at once,
+        // and each is a mix of its own.
+        for mix in input.mixes() {
+            peers = true;
+
+            // **Nothing ready from a peer that is linked**, so this cycle
+            // carries silence where that peer's block should have been. On the
+            // auxiliary side of an output device that peer is the mixer itself,
+            // which makes this the counter to watch when a device crackles: it
+            // says the two ends of livemix's own link are not meeting cycle for
+            // cycle.
+            if !mix.have_data(cycle) {
+                health.input_xruns += 1;
+                continue;
+            }
+
+            let Ok(ib) = mix.next_input(cycle) else {
+                health.input_xruns += 1;
+                continue;
+            };
+
+            if let Some((_, block, len)) = taken.as_mut()
+                && let Some(data) = ib.buffer().datas.first()
+                // SAFETY: An input buffer the producer has handed over, so its
+                // region is initialized.
+                && let Some(region) = (unsafe { data.valid_region() })
+                && let Ok(region) = region.cast_array::<f32>()
+            {
+                let samples = region.as_slice();
+                let n = (*len).min(samples.len());
+
+                // A block that is not a whole cycle long is one that has been
+                // truncated or is about to be padded with silence.
+                if samples.len() != *len {
+                    health.input_size_mismatch += 1;
+                }
+
+                for (out, &s) in block[..n].iter_mut().zip(&samples[..n]) {
+                    *out += s;
+                }
+            }
+
+            // SAFETY: Anything summed above is done with, and nothing holds a
+            // borrow of the buffer any more. Given back on every path, including
+            // the one where there was nothing to sum it into.
+            unsafe {
+                ib.need_data();
+            }
+        }
+    }
+
+    // A cycle always produces a block, even a silent one: a consumer handed
+    // nothing re-reads whatever it had, which is a repeat rather than a gap.
+    if let Some((ob, _, len)) = taken {
+        // Asked for again rather than held across the walk above: the descriptor
+        // borrows the buffer, and the buffer is what has to be given back.
+        if let Some(data) = ob.buffer().datas.first() {
+            data.write_chunk(ffi::Chunk {
+                size: u32::try_from(len.saturating_mul(mem::size_of::<f32>())).unwrap_or(u32::MAX),
+                offset: 0,
+                stride: mem::size_of::<f32>() as i32,
+                flags: ChunkFlags::NONE,
+            });
+        }
+
+        ob.have_data();
+    }
+
+    peers
 }
 
 fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
