@@ -67,16 +67,22 @@ const STRIP_LINK: &str = "[data-test='strip-link']";
 /// The input strips themselves, as opposed to the sends standing in their place.
 const INPUT_PORTS: &str = "strip[data-target-type='port']";
 
-/// The two directions on a port strip, taking the one that is *offered*.
+/// The two directions on a port strip **of the desk**, taking the one that is
+/// *offered*.
 ///
 /// Every channel strip carries both, so an index alone would name whichever
 /// strip happened to be drawn first and hit an unavailable button as often as
 /// not. The one without `.unavailable` is the input's sends and the output's
 /// receives, which is exactly what each of these is here to press.
-const PORT_SENDS: &str = "strip[data-target-type='port'] \
-     [data-test='sends']:not(.unavailable)";
-const PORT_RECEIVES: &str = "strip[data-target-type='port'] \
-     [data-test='receives']:not(.unavailable)";
+///
+/// Scoped to the mixer that is not showing routes for the reason
+/// [`MAIN_BUS_SOURCES`] is: a routes window draws the strip it is *about* at the
+/// head of its run, so once one is up every port-strip selector matches there
+/// too and an index counts strips in two windows at once.
+const PORT_SENDS: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
+     //strip[@data-target-type='port']//*[@data-test='sends'][not(contains(@class,'unavailable'))]";
+const PORT_RECEIVES: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
+     //strip[@data-target-type='port']//*[@data-test='receives'][not(contains(@class,'unavailable'))]";
 
 /// What every strip in a route section calls itself, in the order the run is
 /// drawn in. Scoped to the window showing routes for the reason the two above
@@ -215,7 +221,7 @@ async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there() -> Result
         // the strip the run is already titled after. The bus itself is drawn
         // below the run, which is what a send is read beside.
         driver
-            .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main"])
+            .wait_texts(By::XPath(ROUTE_NAMES), ["main", "input1"])
             .await?;
 
         // Pressing it routes the send, and the button says so at once.
@@ -308,7 +314,7 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
         // What the input sends to: the bus, and the output port it could feed
         // directly. Both are offered while the surface is unlocked, each with
         // the button that would wire it.
-        driver.press_nth(PORT_SENDS, 0).await?;
+        driver.press_nth(By::XPath(PORT_SENDS), 0).await?;
 
         driver.wait_count(SENDS_TITLE, 1).await?;
         driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
@@ -326,21 +332,35 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
         // the name of the one port the section is already titled after, with
         // nothing anywhere saying which bus any of them went to.
         driver
-            .wait_texts(By::XPath(ROUTE_NAMES), ["main", "output1"])
+            .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main", "output1"])
             .await?;
 
-        // **A route has no fader, no mute and no solo**, which is the whole of
-        // what makes it a different kind of strip. The meter stays, because a
-        // route is read by what it carries.
+        // **A route rides the far end's fader**, which is the only level there
+        // is: the model carries no gain on a link, and what moves a direct out
+        // is the source strip's own. So the fader, the mute and the solo are
+        // there and they are that strip's — which is what the address on them
+        // says, and is why a surface holding that fader recognises it here.
         driver
-            .wait_count("strip[data-target-type='direct'] .thumb", 0)
+            .wait_count("strip[data-target-type='direct'] .thumb", 1)
             .await?;
         driver
-            .wait_count("strip[data-target-type='direct'] [data-test='mute']", 0)
+            .wait_count("strip[data-target-type='direct'] [data-test='mute']", 1)
             .await?;
         driver
-            .wait_count("strip[data-target-type='direct'] [data-test='solo']", 0)
+            .wait_count("strip[data-target-type='direct'] [data-test='solo']", 1)
             .await?;
+
+        let control = driver
+            .find_one_by("strip[data-target-type='direct'] .thumb")
+            .await?
+            .attr("data-control")
+            .await?;
+
+        ensure!(
+            control.starts_with("po:") && control.ends_with("/gain"),
+            "a direct out read from the source's side rides the destination \
+             port's own fader, and says so: {control}"
+        );
 
         // Wiring the direct out from here is one press, and it says so at once.
         driver
@@ -362,7 +382,7 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
         // than replaced, so the lock is the same lock and an unlocked panel
         // would offer every route that *could* be rather than the ones that are.
         driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
-        driver.press_nth(PORT_RECEIVES, 0).await?;
+        driver.press_nth(By::XPath(PORT_RECEIVES), 0).await?;
 
         driver
             .wait_texts(SENDS_TITLE, ["output1 receives from"])
@@ -443,7 +463,7 @@ async fn an_input_ports_sends_survive_the_lock() -> Result<()> {
             .await?;
         driver.find_one_by(EDIT).await?.click().await?;
 
-        driver.press_nth(PORT_SENDS, 0).await?;
+        driver.press_nth(By::XPath(PORT_SENDS), 0).await?;
 
         driver.wait_count(SENDS_TITLE, 1).await?;
 
@@ -463,7 +483,9 @@ async fn an_input_ports_sends_survive_the_lock() -> Result<()> {
         // goes.
         driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
         driver.wait_count(INPUT_STRIPS, 1).await?;
-        driver.wait_texts(By::XPath(ROUTE_NAMES), ["main"]).await?;
+        driver
+            .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main"])
+            .await?;
         Ok(())
     })
     .await?;
@@ -496,14 +518,14 @@ async fn one_mixer_shows_whichever_routes_were_asked_for() -> Result<()> {
         driver.wait_count(INPUT_PORTS, 2).await?;
         driver.find_one_by(EDIT).await?.click().await?;
 
-        driver.press_nth(PORT_SENDS, 0).await?;
+        driver.press_nth(By::XPath(PORT_SENDS), 0).await?;
         driver
             .wait_texts(By::XPath(ROUTES_TITLE), ["Sends · input1"])
             .await?;
 
         // The second press re-aims it. One panel, in the place the first one was
         // put, showing the other port's run.
-        driver.press_nth(PORT_SENDS, 1).await?;
+        driver.press_nth(By::XPath(PORT_SENDS), 1).await?;
         driver
             .wait_texts(By::XPath(ROUTES_TITLE), ["Sends · input2"])
             .await?;

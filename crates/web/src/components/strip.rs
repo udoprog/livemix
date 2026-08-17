@@ -79,18 +79,20 @@ pub(crate) enum StripTarget {
     Dca(DcaId),
     /// One destination a bus's mix is delivered to.
     ///
-    /// **The first of the two strips here with no fader at all**, which is a
-    /// fact about the model rather than something left out: the mix has already
-    /// passed the bus fader and both of its chains by the time it reaches a
-    /// destination, so a destination is nothing but a channel assignment.
+    /// **The first of the two strips here with no level of its *own***, which is
+    /// a fact about the model rather than something left out: the mix has
+    /// already passed the bus fader and both of its chains by the time it
+    /// reaches a destination, so a destination is nothing but a channel
+    /// assignment. What the strip rides is therefore the far end's fader; see
+    /// [`StripTarget::control`].
     BusOut(BusId, PortId, Flow),
     /// One direct out: an input port delivered straight to an output port, with
     /// no bus in between.
     ///
-    /// Fader-less for the same reason, from the other end: what rides a direct
-    /// out is the source strip's own fader, which is the one on the surface.
-    /// Named by both ports because that is what the link is; the source comes
-    /// first, which is the way the signal travels.
+    /// The same from the other end: what rides a direct out is the source
+    /// strip's own fader, which is the one on the surface. Named by both ports
+    /// because that is what the link is; the source comes first, which is the
+    /// way the signal travels.
     Direct(PortId, PortId, Flow),
 }
 
@@ -142,9 +144,9 @@ impl StripTarget {
     /// its own right.
     ///
     /// What that decides is the handful of things a route has no answer to: it
-    /// carries no fader, it is not hidden from a view, and it is not dragged
-    /// into a different place — it is *where it is*, which is beside the strip
-    /// whose sends or receives are on show.
+    /// carries no level of its own, it is not hidden from a view, and it is not
+    /// dragged into a different place — it is *where it is*, which is beside the
+    /// strip whose sends or receives are on show.
     #[inline]
     pub(crate) fn is_route(self) -> bool {
         matches!(self, StripTarget::BusOut(..) | StripTarget::Direct(..))
@@ -153,11 +155,21 @@ impl StripTarget {
     /// The fader this strip rides, as [`api::UpdateStateRequest`] names it, or
     /// `None` where it rides none.
     ///
-    /// **Two of these carry no fader**, which is what makes it an `Option` at
-    /// all. A bus destination and a direct out are *links*: everything either
-    /// does to its signal has already happened by the time it gets there, so a
-    /// level of its own would be a level with no strip anywhere to move it. See
-    /// [`StripTarget::BusOut`].
+    /// **A route rides the far end's**, which is the only level there is: a bus
+    /// destination and a direct out are *links*, and the model carries no gain on
+    /// one — what moves the bus mix arriving at an output is that bus's master,
+    /// and what moves a direct out is the source strip's own fader. So the fader
+    /// on a route strip is that strip's, exactly as a strip in a DCA's
+    /// assignments is the port's own strip whole: riding it does not move it
+    /// anywhere else, which is what makes it safe to show the real one. Drawn
+    /// fader-less instead, a receives run was a column of levels that could be
+    /// read and not touched, while the *sends* run beside it had a fader on every
+    /// strip — one question answered two ways.
+    ///
+    /// It is [`StripTarget::key`]'s answer said as a control, and it has to stay
+    /// that: a fader has one address (`ControlAddress::Strip`, which spells the
+    /// key), so a route drawing a different one would be a second name for a
+    /// control a surface already holds.
     #[inline]
     pub(crate) fn control(self) -> Option<ControlTarget> {
         match self {
@@ -165,7 +177,11 @@ impl StripTarget {
             StripTarget::Send(bus, port) => Some(ControlTarget::BusInput { bus, port }),
             StripTarget::Bus(id) => Some(ControlTarget::Bus { id }),
             StripTarget::Dca(id) => Some(ControlTarget::Dca { id }),
-            StripTarget::BusOut(..) | StripTarget::Direct(..) => None,
+            StripTarget::BusOut(..) | StripTarget::Direct(..) => match self.key() {
+                StripKey::Port(_, id) => Some(ControlTarget::Port { id }),
+                StripKey::Bus(id) => Some(ControlTarget::Bus { id }),
+                StripKey::Dca(id) => Some(ControlTarget::Dca { id }),
+            },
         }
     }
 
@@ -840,10 +856,11 @@ impl Look {
                     enabled_plugins: 0,
                 }
             }
-            // **The two routes, which are one shape.** A link with no fader,
-            // named after the strip at the far end of it, metered there because
-            // that is where the signal it carries actually is, and made or
-            // broken by the one button it carries.
+            // **The two routes, which are one shape.** A link named after the
+            // strip at the far end of it, metered there because that is where the
+            // signal it carries actually is, riding *that* strip's fader because
+            // the link has none of its own, and made or broken by the one button
+            // it carries.
             //
             // The far end is [`Flow`]'s to say. What differs between the two
             // arms is only which map the assignment is read out of — a bus's
@@ -854,9 +871,9 @@ impl Look {
                 let ports = global.ports().borrow();
                 let to = ports.get(&port_id)?;
 
-                let (name, style, channels) = match flow {
-                    Flow::Sends => (to.name.clone(), to.style, to.kind.channels()),
-                    Flow::Receives => (bus.name.clone(), bus.style, bus.kind.channels()),
+                let (name, style, channels, fader) = match flow {
+                    Flow::Sends => (to.name.clone(), to.style, to.kind.channels(), to.fader),
+                    Flow::Receives => (bus.name.clone(), bus.style, bus.kind.channels(), bus.fader),
                 };
 
                 Look {
@@ -864,7 +881,9 @@ impl Look {
                     style,
                     feeds: None,
                     channels,
-                    fader: None,
+                    // The far end's own, which is the level that actually rides
+                    // this delivery; see [`StripTarget::control`].
+                    fader: Some(fader),
                     analyze: false,
                     meter: None,
                     meter_effects: false,
@@ -908,7 +927,11 @@ impl Look {
                     style: far.style,
                     feeds: None,
                     channels: far.kind.channels(),
-                    fader: None,
+                    // The far end's own; see [`StripTarget::control`]. Read from
+                    // the source's side that is the destination port's master,
+                    // and from the destination's it is the source strip's fader,
+                    // which is what `deliver_direct` actually folds in.
+                    fader: Some(far.fader),
                     analyze: false,
                     meter: None,
                     meter_effects: false,
@@ -940,8 +963,8 @@ impl Look {
         // it is not dragged into a different place: it is *where it is*, beside
         // the strip whose sends or receives are on show, and there is nothing on
         // the surface for it to be moved among.
-        // A send read from its *source's* side is as much a route as the two
-        // fader-less ones: it stands in a bus's place, and it is keyed on the
+        // A send read from its *source's* side is as much a route as the other
+        // two: it stands in a bus's place, and it is keyed on the
         // port — which there is the very strip the whole section is about, so
         // the eye would hide it from the mixer it is not in and the bin would
         // take it off the desk. `flow` is `Receives` for everything that is not

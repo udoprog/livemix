@@ -352,25 +352,20 @@ impl Component for Mix {
         // A bus is one strip here, and only one: the strips either side of it
         // are shown where the inputs are, not beside it. See `Feeding`.
         //
-        // A bus whose routes are on show is itself always shown, whatever the
-        // Buses toggle says, because the bus strip carries the buttons that turn
-        // them off again; hiding it would leave the surface stuck showing routes
-        // with nothing to press.
+        // A bus whose routes are on show used to be forced into this group
+        // whatever the toggle said, so that the run had the channel it belonged
+        // to somewhere on screen. It is drawn at the *head of that run* now
+        // (`Mix::subject_strip`), which is the one place that works for a port
+        // as well — so forcing it here would be the same bus twice.
         let bus_strip = |bus: &&crate::state::Bus| -> Option<Html> {
             let bus_id = bus.id;
 
-            let sending = feeding
-                .and_then(Feeding::routes)
-                .is_some_and(|(key, _)| key == StripKey::Bus(bus_id));
-
-            if !sending && !config.show_buses {
+            if !config.show_buses {
                 return None;
             }
 
-            // Hidden in this view, and the surface locked: nothing to draw. The
-            // bus showing its sends is the exception, since it carries the
-            // button that puts the inputs back.
-            if !editing && !sending && !config.shows(StripKey::Bus(bus_id)) {
+            // Hidden in this view, and the surface locked: nothing to draw.
+            if !editing && !config.shows(StripKey::Bus(bus_id)) {
                 return None;
             }
 
@@ -546,6 +541,28 @@ impl Mix {
         })
     }
 
+    /// The strip a route section is *about*, drawn at the head of its own run.
+    ///
+    /// **A run of routes is unreadable without the channel they belong to**, and
+    /// the head of the run is the one place that works for all four of them: a
+    /// bus can be drawn in the buses group below (which is where it used to be),
+    /// but an input port cannot be drawn among the inputs, because the inputs
+    /// section is the very one given over. One rule, one place, and it reads the
+    /// way a desk does — the channel, then what it feeds.
+    ///
+    /// It is that strip *whole*, exactly as a strip in a DCA's assignments is:
+    /// the fader is the one on the surface, so there is nothing to be gained by
+    /// drawing a reduced copy that offers less than the same channel offers one
+    /// window over.
+    fn subject_strip(&self, ctx: &Context<Self>, key: StripKey) -> Option<Html> {
+        Some(match key {
+            StripKey::Port(direction, id) => self.strip(ctx, StripTarget::Port(direction, id)),
+            StripKey::Bus(id) => self.strip(ctx, StripTarget::Bus(id)),
+            // A DCA is never a route; see `Feeding`.
+            StripKey::Dca(_) => return None,
+        })
+    }
+
     /// The strips on the other end of one strip's routes, drawn where the input
     /// strips would be.
     ///
@@ -553,7 +570,16 @@ impl Mix {
     /// could be**, each carrying the link button that makes or breaks it at
     /// `ChannelMap::AUTO` — which is the rule the sends have always followed,
     /// applied to the other three directions.
+    ///
+    /// The run opens with the strip it is about ([`Self::subject_strip`]).
     fn route_strips(&self, ctx: &Context<Self>, key: StripKey, flow: Flow) -> Vec<Html> {
+        let mut out = self.subject_strip(ctx, key).into_iter().collect::<Vec<_>>();
+        out.extend(self.route_far_strips(ctx, key, flow));
+        out
+    }
+
+    /// The far end of each of one strip's routes, which is the run itself.
+    fn route_far_strips(&self, ctx: &Context<Self>, key: StripKey, flow: Flow) -> Vec<Html> {
         match (key, flow) {
             // A bus's receives: the sends summed into it, each its own fader.
             // The one direction with a level of its own, which is why it has
