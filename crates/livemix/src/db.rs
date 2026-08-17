@@ -2539,6 +2539,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             meter: Insertion::Unknown,
             monitor: false,
             desktop: false,
+            device: false,
             // Filled in from `port_output_links` below, which is a table of its
             // own rather than a keyed row: a direct out names two ports, and a
             // row that names two things is a row.

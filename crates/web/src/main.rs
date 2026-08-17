@@ -912,11 +912,12 @@ impl Component for App {
                                     solo_safe,
                                     record,
                                     fader: Fader { gain, mute, solo },
-                                    // Both follow as their own events, exactly
-                                    // as the name and colours do: a direct out
-                                    // is a link of its own, and `desktop` is a
-                                    // keyed setting rather than a column.
+                                    // All three follow as their own events,
+                                    // exactly as the name and colours do: a
+                                    // direct out is a link of its own, and the
+                                    // two flags are keyed settings.
                                     desktop: false,
+                                    device: false,
                                     outputs: HashMap::new(),
                                 });
 

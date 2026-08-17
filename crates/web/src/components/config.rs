@@ -80,6 +80,9 @@ pub(crate) enum Msg {
     SetSoloSafe(bool),
     /// Offer this strip to the desktop as a volume control, or take it back.
     SetDesktop(bool),
+    /// Stand this port in the graph as a node of its own, or fold it back into
+    /// the livemix node.
+    SetDevice(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -255,6 +258,10 @@ impl Component for Config {
                     ConfigField::Desktop,
                     ConfigValue::Int(i64::from(desktop)),
                 );
+                false
+            }
+            Msg::SetDevice(device) => {
+                self.set_config_value(ctx, ConfigField::Device, ConfigValue::Int(i64::from(device)));
                 false
             }
         }
@@ -554,6 +561,40 @@ impl Component for Config {
             )
         });
 
+        // **Whether this port stands in the graph as a node of its own.**
+        //
+        // Beside `desktop` because they are the two questions about how this
+        // strip meets the desktop, and deliberately not one switch: being
+        // *mixed* from the panel and being *selectable* as a device are
+        // different things, and a channel can want either without the other.
+        //
+        // Only a port has one. A media class is carried by a node and what a
+        // node exposes is ports, so there is nothing for a bus or a DCA to
+        // stand as — which is why this is absent on them rather than inert.
+        let device_field = self.device(ctx).map(|device| {
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::SetDevice(!device));
+
+            self.setting(
+                "config-device",
+                self.l10n.text("config-device-hint"),
+                html! {
+                    <button
+                        type="button"
+                        class={classes!("form-toggle", device.then_some("active"))}
+                        data-test="config-device"
+                        aria-pressed={device.to_string()}
+                        {onclick}
+                    >
+                        <span class={classes!("icon", if device { "microphone" } else { "no-symbol" })} />
+                        <span>{self.l10n.text(if device { "config-device-on" } else { "config-device-off" })}</span>
+                    </button>
+                },
+                ctx.link().callback(|()| Msg::SetDevice(false)),
+            )
+        });
+
         // Which DCAs ride this strip, set beside the groups it is in for the
         // same reason and read as the other half of the same question: a group
         // moves this fader, a DCA scales what passes it.
@@ -600,6 +641,7 @@ impl Component for Config {
                 {insertion_field}
                 {solo_safe_field}
                 {desktop_field}
+                {device_field}
                 {rides_field}
                 {dcas_field}
             </div>
@@ -728,6 +770,18 @@ impl Config {
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.desktop),
             ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.desktop),
             ConfigTarget::BusInput(..) => None,
+        }
+    }
+
+    /// Whether this port stands in the graph as a node of its own.
+    ///
+    /// A **port** and nothing else, unlike `desktop`, which every fader answers:
+    /// what a node exposes is ports, and a bus is a mix with none. So this is
+    /// absent on the other three rather than inert.
+    fn device(&self, ctx: &Context<Self>) -> Option<bool> {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.device),
+            ConfigTarget::Bus(..) | ConfigTarget::Dca(..) | ConfigTarget::BusInput(..) => None,
         }
     }
 

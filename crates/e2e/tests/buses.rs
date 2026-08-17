@@ -19,6 +19,18 @@ const CONFIG_NAME: &str = "[data-test='config-name']";
 const CONFIG_DESKTOP: &str = "[data-test='config-desktop']";
 const CONFIG_DESKTOP_ON: &str = "[data-test='config-desktop'][aria-pressed='true']";
 
+/// The switch that stands a port in the graph as a node of its own, read the
+/// same way.
+const CONFIG_DEVICE: &str = "[data-test='config-device']";
+const CONFIG_DEVICE_ON: &str = "[data-test='config-device'][aria-pressed='true']";
+
+/// The edit lock, and the button that makes an input port, both on the mixer.
+const EDIT: &str = "[data-test='mix-edit']";
+const ADD_INPUT: &str = "[data-test='add-input']";
+
+/// The config button on a port strip.
+const PORT_CONFIG: &str = "strip[data-target-type='port'] [data-test='config']";
+
 #[tokio::test]
 #[tracing::instrument]
 async fn rename_bus() -> Result<()> {
@@ -73,6 +85,61 @@ async fn a_strip_is_offered_to_the_desktop_and_taken_back() -> Result<()> {
         // leave the stored `1` standing and the strip would be back.
         driver.wait_count(CONFIG_DESKTOP, 1).await?;
         driver.wait_count(CONFIG_DESKTOP_ON, 0).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// **Standing a port in the graph as a node of its own is a port's question and
+/// nobody else's**, and it survives a restart on the same terms `desktop` does.
+///
+/// A bus is checked in the same test rather than in one of its own, because what
+/// is being asserted is the *pair*: a media class is carried by a node and what a
+/// node exposes is ports, so a bus has nothing to stand as — and the way that
+/// shows up is the switch being absent there while `desktop`, which every fader
+/// answers, is still present beside it. Two tests could each pass while the
+/// switch was drawn on both.
+#[tokio::test]
+#[tracing::instrument]
+async fn only_a_port_can_stand_as_its_own_device() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // The bus is on the surface already: it answers `desktop` and not this.
+        driver.find_one_by(BUS_CONFIG).await?.click().await?;
+        driver.wait_count(CONFIG_DESKTOP, 1).await?;
+        driver.wait_count(CONFIG_DEVICE, 0).await?;
+
+        // The surface ships with no ports, so there is one to make. Adding is
+        // behind the edit lock, like every other change to the arrangement.
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.find_one_by(ADD_INPUT).await?.click().await?;
+        driver.wait_count("strip[data-target-type='port']", 1).await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+
+        driver.find_one_by(PORT_CONFIG).await?.click().await?;
+
+        // A port answers both, and starts on the livemix node: a mixer that
+        // published a node per channel would fill the desktop's device list with
+        // things nobody asked for.
+        driver.wait_count(CONFIG_DESKTOP, 1).await?;
+        driver.wait_count(CONFIG_DEVICE, 1).await?;
+        driver.wait_count(CONFIG_DEVICE_ON, 0).await?;
+
+        driver.press_nth(CONFIG_DEVICE, 0).await?;
+        driver.wait_count(CONFIG_DEVICE_ON, 1).await?;
+
+        driver.reload().await?;
+        driver.wait_page("page-mix").await?;
+        driver.find_one_by(PORT_CONFIG).await?.click().await?;
+
+        // Still its own device. The flag is a keyed row in `ports_config` rather
+        // than a column, so this is also what says the key survived the round
+        // trip under the name both ends spell it with.
+        driver.wait_count(CONFIG_DEVICE_ON, 1).await?;
 
         Ok(())
     })

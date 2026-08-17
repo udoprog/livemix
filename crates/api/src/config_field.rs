@@ -62,6 +62,24 @@ fields! {
     // thing it costs a `ports_config` row is a row.
     Desktop = "desktop",
 
+    // Whether this port stands in the graph as a **node of its own** rather than
+    // as a pair of ports on the one big livemix node.
+    //
+    // The two are not the same thing said differently. A port on the livemix
+    // node is something another application can be *patched* to, by livemix's
+    // own patchbay or by a tool like `qpwgraph`; a node of its own is something
+    // the desktop can pick from a list — an application's output device, or the
+    // system's default microphone — because a media class is carried by a node
+    // and there is nowhere on a port to put one. Neither replaces the other: the
+    // dedicated node still has ports and is still patchable.
+    //
+    // A port and not a bus or a DCA, because only a port has anything in the
+    // graph to expose. See [`ConfigField::Desktop`], which is the other question
+    // about how a strip meets the desktop and is deliberately separate: one is
+    // about being *mixed* from the panel, this one about being *selected* as a
+    // device.
+    Device = "device",
+
     // **Everything else a strip is, which used to be a column each.**
     //
     // A `ports` row is now an identifier and a direction, a `buses` row and a
@@ -248,12 +266,13 @@ impl ConfigField {
     /// and solo are stored keyed and travel on the coalescing state flag
     /// instead: a config event per fader move is exactly the traffic that flag
     /// exists to avoid.
-    pub const PORT: [ConfigField; 5] = [
+    pub const PORT: [ConfigField; 6] = [
         ConfigField::Name,
         ConfigField::Channel,
         ConfigField::Color,
         ConfigField::TextColor,
         ConfigField::Desktop,
+        ConfigField::Device,
     ];
 
     /// Everything one port keeps in `ports_config`, which is everything about it
@@ -264,7 +283,7 @@ impl ConfigField {
     /// failed to load would become an input by accident, and an input is not
     /// merely a differently-configured output — it is on the other side of the
     /// machine.
-    pub const PORT_ROW: [ConfigField; 17] = [
+    pub const PORT_ROW: [ConfigField; 18] = [
         ConfigField::Ord,
         ConfigField::Kind,
         ConfigField::Name,
@@ -272,6 +291,7 @@ impl ConfigField {
         ConfigField::Color,
         ConfigField::TextColor,
         ConfigField::Desktop,
+        ConfigField::Device,
         ConfigField::Trim,
         ConfigField::Polarity,
         ConfigField::Gain,

@@ -672,6 +672,9 @@ pub(crate) struct Port {
     /// Whether the desktop offers this strip as a volume control. See
     /// [`Bus::desktop`].
     pub(crate) desktop: bool,
+    /// Whether this port stands in the graph as a node of its own, which is what
+    /// lets the desktop offer it as a device. See [`api::ConfigField::Device`].
+    pub(crate) device: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, keyed by destination, each holding the channel assignment that
     /// is the whole of what such a link is. Only an input port has any.
@@ -706,6 +709,7 @@ impl Port {
             ConfigField::Channel => set(&mut self.channel, api::as_channel(value)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
+            ConfigField::Device => set(&mut self.device, value.as_bool()),
             _ => false,
         }
     }
@@ -4885,6 +4889,7 @@ mod tests {
                 solo_safe: false,
                 record: false,
                 desktop: false,
+                device: false,
                 fader: Fader::default(),
                 outputs: HashMap::new(),
             }),

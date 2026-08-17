@@ -5170,7 +5170,7 @@ impl Bus {
                 _ => false,
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            ConfigField::Desktop => set_desktop(&mut self.desktop, value),
+            ConfigField::Desktop => set_flag(&mut self.desktop, value),
             // A bus is a mix rather than a place in the graph, so it has no
             // channel; anything else is not its configuration at all.
             _ => false,
@@ -5182,7 +5182,7 @@ impl Bus {
         let value = match field {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
-            ConfigField::Desktop => return desktop_config(self.desktop),
+            ConfigField::Desktop => return flag_config(self.desktop),
             _ => return None,
         };
 
@@ -5313,7 +5313,7 @@ impl Dca {
                 _ => false,
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            ConfigField::Desktop => set_desktop(&mut self.desktop, value),
+            ConfigField::Desktop => set_flag(&mut self.desktop, value),
             // A DCA is a fader and nothing else: no channel, no layout.
             _ => false,
         }
@@ -5324,7 +5324,7 @@ impl Dca {
         let value = match field {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
-            ConfigField::Desktop => return desktop_config(self.desktop),
+            ConfigField::Desktop => return flag_config(self.desktop),
             _ => return None,
         };
 
@@ -6617,6 +6617,10 @@ pub struct Port {
     /// Whether the desktop offers this strip as a volume control. See
     /// [`api::DesktopTarget`].
     pub(crate) desktop: bool,
+    /// Whether this port stands in the graph as a node of its own rather than as
+    /// a pair of ports on the one livemix node, which is what lets the desktop
+    /// offer it as a device. See [`api::ConfigField::Device`].
+    pub(crate) device: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, keyed by destination, each holding the channel assignment that
     /// is the whole of what such a link is. Only an input port has any; see
@@ -6724,9 +6728,10 @@ impl Port {
             analyze,
             meter_insertion,
             monitor,
-            // Keyed rather than columned, so it arrives through `set_config`
+            // Keyed rather than columned, so these arrive through `set_config`
             // exactly as the name and the colours do.
             desktop: false,
+            device: false,
             outputs: HashMap::new(),
             // Derived from the lanes tapping this strip, never given; see
             // `Port::record` and `SharedState::sync_strip_record`.
@@ -6770,7 +6775,8 @@ impl Port {
                 _ => false,
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            ConfigField::Desktop => set_desktop(&mut self.desktop, value),
+            ConfigField::Desktop => set_flag(&mut self.desktop, value),
+            ConfigField::Device => set_flag(&mut self.device, value),
             // Anything else is not a port's configuration.
             _ => false,
         }
@@ -6782,7 +6788,8 @@ impl Port {
             ConfigField::Name => self.name.clone(),
             ConfigField::Channel => self.channel.as_prop_value().into_owned(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
-            ConfigField::Desktop => return desktop_config(self.desktop),
+            ConfigField::Desktop => return flag_config(self.desktop),
+            ConfigField::Device => return flag_config(self.device),
             _ => return None,
         };
 
@@ -6790,22 +6797,26 @@ impl Port {
     }
 }
 
-/// Apply a stored `desktop` value, answering whether it moved.
+/// Apply a stored on-or-off value, answering whether it moved.
 ///
 /// A row of the wrong shape leaves the strip as it was, which is the rule every
 /// keyed setting here follows: a database written by a newer build stays
 /// readable, and what it holds is kept rather than corrected.
-fn set_desktop(current: &mut bool, value: &ConfigValue) -> bool {
+///
+/// Named for what it is rather than for the first field to want it: `desktop`
+/// and `device` are both one of these, and a second copy differing only in the
+/// word in its error message is how two flags come to be read differently.
+fn set_flag(current: &mut bool, value: &ConfigValue) -> bool {
     match value.as_bool() {
-        Some(desktop) if desktop != *current => {
-            *current = desktop;
+        Some(flag) if flag != *current => {
+            *current = flag;
             true
         }
         _ => false,
     }
 }
 
-/// How a `desktop` flag is stored: an integer, present either way.
+/// How such a flag is stored: an integer, present either way.
 ///
 /// **Off is a `0` and not the absence of the row.** Nothing here removes a
 /// keyed row — `present_ops` resolves a key to a value and writes it, and a
@@ -6813,8 +6824,8 @@ fn set_desktop(current: &mut bool, value: &ConfigValue) -> bool {
 /// would leave the stored `1` standing and the strip would come back in the
 /// panel after a restart. It is the same reading a colour takes, where "no
 /// colour" is a transparent one written down rather than a missing row.
-fn desktop_config(desktop: bool) -> Option<ConfigValue> {
-    Some(ConfigValue::Int(i64::from(desktop)))
+fn flag_config(flag: bool) -> Option<ConfigValue> {
+    Some(ConfigValue::Int(i64::from(flag)))
 }
 
 /// A persistent link between a livemix port and an external PipeWire port.

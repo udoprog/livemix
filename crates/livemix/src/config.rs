@@ -198,6 +198,9 @@ pub(crate) struct Port {
     pub(crate) monitor: bool,
     /// Whether the desktop offers this strip as a volume control.
     pub(crate) desktop: bool,
+    /// Whether this port stands in the graph as a node of its own. See
+    /// [`api::ConfigField::Device`].
+    pub(crate) device: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, each with the channel assignment that is the whole of what such
     /// a link is. Only meaningful for an input port.
@@ -232,6 +235,11 @@ impl Port {
             ConfigField::Desktop => {
                 if let Some(desktop) = value.as_bool() {
                     self.desktop = desktop;
+                }
+            }
+            ConfigField::Device => {
+                if let Some(device) = value.as_bool() {
+                    self.device = device;
                 }
             }
             // Everything that used to be a column, read back the same way: a
@@ -337,11 +345,13 @@ impl Port {
             self.monitor,
         );
 
-        // Carried across rather than passed in: `from_state` takes the columns
-        // of the `ports` row, and neither of these is one — a direct out is a
-        // row in a table of its own, and `desktop` is a keyed setting.
+        // Carried across rather than passed in: `from_state` takes what a port
+        // is *mixed* as, and none of these is that — a direct out is a row in a
+        // table of its own, and the two flags are how the port meets the
+        // desktop rather than how it is mixed.
         port.outputs = self.outputs.iter().map(|(&to, &c)| (to, c)).collect();
         port.desktop = self.desktop;
+        port.device = self.device;
         port
     }
 }
