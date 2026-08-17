@@ -40,7 +40,7 @@ use crate::plugins::{ConfigKey, Inserts};
 use std::sync::atomic::AtomicU64;
 
 use crate::shared::{
-    AtomicState, AtomicTrack, ClientEvent, RuntimeLink, SharedState, State, Timings,
+    AtomicState, AtomicTrack, ClientEvent, Health, RuntimeLink, SharedState, State, Timings,
 };
 
 const WANTED_BUFFER_SAMPLES: u32 = 128;
@@ -270,9 +270,7 @@ impl Bridge {
             direction,
             node: Some(node),
             channels: Vec::new(),
-            scratch: Vec::new(),
-            frames: 0,
-            filled: false,
+            scratch: Handoff::default(),
             peers: false,
             control: Some(p.control.clone()),
             published: None,
@@ -448,7 +446,7 @@ impl Bridge {
             return Ok(());
         };
 
-        let channels = device.scratch.len().max(1);
+        let channels = device.scratch.channels().max(1);
         device.published = Some(state);
 
         let node = stream.node_mut(node_id)?;
@@ -961,17 +959,212 @@ const fn device_of(index: usize) -> Option<(usize, usize)> {
     Some((offset / DEVICE_STRIDE, offset % DEVICE_STRIDE))
 }
 
+/// How many blocks the handoff between a device's cycle and the mixer's holds.
+///
+/// **Two, because two is the most either side can be holding.** They run once
+/// each per graph cycle, so what a ring has to absorb here is not a burst but
+/// the two of them being a cycle out of phase: the producer running twice before
+/// the consumer has run once, and never a third time. One slot cannot absorb
+/// even that — the second write has nowhere to go, and a block that is dropped
+/// or written over is a click in the middle of a stream. Neither side is ever
+/// asked to wait, so this is the whole of what keeps the audio intact.
+const HANDOFF_DEPTH: usize = 2;
+
+/// The handoff between one device's cycle and the mixer's: whole blocks, in
+/// order, held until the far side takes them.
+///
+/// **A ring rather than a buffer, and a ring is not an optimisation here.** The
+/// two nodes are not linked to each other, so the graph gives them no order and
+/// neither waits for the other; what that costs is that either can run twice
+/// between two runs of the far side when their wakeups slip a cycle apart. With
+/// one block of scratch the second of those writes has to overwrite the first or
+/// be thrown away, and the same fault on the reading side hands the same block
+/// out twice. A repeated or missing block is exactly the crackle a device output
+/// had. With [`HANDOFF_DEPTH`] the slip is simply absorbed and what crosses is
+/// every block, once, in order.
+///
+/// Both ends are on livemix's own audio thread — one poll loop, one token per
+/// node — so there is one writer, one reader, and nothing to synchronise: plain
+/// indices, no atomics. Every block is provisioned on the control plane
+/// (`Device::resize`), so a cycle only ever writes into capacity it already has.
+///
+/// A cycle *claims* a slot rather than writing into one directly, because a
+/// block is a whole strip's width: the channels are written one at a time and
+/// they all belong to the same block. `begin_write`/`begin_read` take the slot,
+/// the channels are filled in against it, and `commit` moves the ring on once
+/// the cycle is done with it.
+#[derive(Default)]
+struct Handoff {
+    /// [`HANDOFF_DEPTH`] blocks per channel, slot-major: `slot * channels +
+    /// channel`.
+    blocks: Vec<Vec<f32>>,
+    /// How many frames of each slot the writer filled, which is what says how
+    /// much of a block is this cycle's.
+    frames: [usize; HANDOFF_DEPTH],
+    channels: usize,
+    /// The oldest slot written and not yet read.
+    read: usize,
+    /// The next slot to write.
+    write: usize,
+    /// How many slots are written and not yet read.
+    held: usize,
+    /// The slot the writing cycle has claimed, until it commits.
+    writing: Option<usize>,
+    /// Whether anything was actually written into the claimed slot.
+    ///
+    /// A cycle claims a block for every device before it runs, and then writes
+    /// only the ones the mix actually reached. Committing one nothing wrote
+    /// would hand the far side whatever was in that slot last time round, which
+    /// is a repeated block — the very fault the ring is here to end.
+    wrote: bool,
+    /// The slot the reading cycle has claimed, until it commits.
+    reading: Option<usize>,
+}
+
+impl Handoff {
+    /// Provision `channels` channels of [`HANDOFF_DEPTH`] blocks, each able to
+    /// hold the longest cycle the graph can ask for.
+    ///
+    /// Narrowing throws the ring away rather than trying to keep what is in it:
+    /// a strip that has just changed width has no blocks worth carrying across,
+    /// and a half-kept ring is one whose slots disagree about how wide they are.
+    fn resize(&mut self, channels: usize) {
+        if channels != self.channels {
+            self.blocks.clear();
+            self.channels = channels;
+            self.read = 0;
+            self.write = 0;
+            self.held = 0;
+            self.writing = None;
+            self.reading = None;
+            self.frames = [0; HANDOFF_DEPTH];
+        }
+
+        let wanted = channels.saturating_mul(HANDOFF_DEPTH);
+
+        while self.blocks.len() > wanted {
+            self.blocks.pop();
+        }
+
+        while self.blocks.len() < wanted {
+            self.blocks.push(vec![0.0; crate::MAX_BLOCK_FRAMES]);
+        }
+
+        for block in &mut self.blocks {
+            if block.len() < crate::MAX_BLOCK_FRAMES {
+                block.resize(crate::MAX_BLOCK_FRAMES, 0.0);
+            }
+        }
+    }
+
+    #[inline]
+    fn channels(&self) -> usize {
+        self.channels
+    }
+
+    /// How long a block this holds, which is the same for every slot.
+    #[inline]
+    fn capacity(&self) -> usize {
+        self.blocks.first().map_or(0, Vec::len)
+    }
+
+    /// Claim a slot to write this cycle's block into, answering whether the ring
+    /// had room for it.
+    ///
+    /// A ring with no room drops its **oldest** block to make one. That block is
+    /// the one that has been waiting longest, so dropping it is the choice that
+    /// keeps the delay from growing; keeping it and refusing the new one would
+    /// trade a click for a click and a cycle of latency on top. It cannot happen
+    /// while the two sides run once each per cycle, which is why it is reported
+    /// rather than merely handled.
+    fn begin_write(&mut self) -> bool {
+        if self.channels == 0 {
+            return true;
+        }
+
+        let room = self.held < HANDOFF_DEPTH;
+
+        if !room {
+            self.read = (self.read + 1) % HANDOFF_DEPTH;
+            self.held -= 1;
+        }
+
+        self.wrote = false;
+        self.writing = Some(self.write);
+        room
+    }
+
+    /// Claim the oldest block to read this cycle, answering whether there was
+    /// one. Nothing to read is a cycle the far side has not produced for, and
+    /// the caller carries silence.
+    fn begin_read(&mut self) -> bool {
+        if self.held == 0 {
+            self.reading = None;
+            return false;
+        }
+
+        self.reading = Some(self.read);
+        true
+    }
+
+    /// One channel of the claimed block, to write into.
+    #[inline]
+    fn write_block(&mut self, channel: usize) -> Option<&mut [f32]> {
+        let slot = self.writing?;
+        let block = self.blocks.get_mut(slot * self.channels + channel)?;
+        self.wrote = true;
+        Some(block)
+    }
+
+    /// One channel of the claimed block, and how much of it is this cycle's.
+    /// Empty where no block was claimed, which is a cycle that carries silence.
+    #[inline]
+    fn read_block(&self, channel: usize) -> &[f32] {
+        let Some(slot) = self.reading else {
+            return &[];
+        };
+
+        let Some(block) = self.blocks.get(slot * self.channels + channel) else {
+            return &[];
+        };
+
+        &block[..self.frames[slot].min(block.len())]
+    }
+
+    /// Say how much of the claimed block this cycle filled. Stated once for the
+    /// block rather than per channel: the channels of one block are one width.
+    #[inline]
+    fn set_frames(&mut self, frames: usize) {
+        if let Some(slot) = self.writing {
+            self.frames[slot] = frames;
+        }
+    }
+
+    /// Move the ring on past whatever this cycle claimed.
+    ///
+    /// Both sides in one call, and each is a no-op for the side that claimed
+    /// nothing: a device's own cycle only ever claims one of them and the
+    /// mixer's the other, so neither has to know which it was.
+    fn commit(&mut self) {
+        // A slot nothing wrote into is given back rather than handed on; see
+        // `wrote`.
+        if self.writing.take().is_some() && self.wrote {
+            self.write = (self.write + 1) % HANDOFF_DEPTH;
+            self.held += 1;
+        }
+
+        if self.reading.take().is_some() {
+            self.read = (self.read + 1) % HANDOFF_DEPTH;
+            self.held -= 1;
+        }
+    }
+}
+
 /// One livemix port standing in the graph as a node of its own.
 ///
-/// **The audio crosses between the two nodes through `scratch`, and that is a
-/// plain buffer on purpose.** Both process callbacks run on livemix's own audio
-/// thread — one poll loop, one token per node — so there is one writer, one
-/// reader and no concurrency to arrange. What is *not* arranged is the order:
-/// two nodes that are not linked to each other have no dependency in the graph,
-/// so a device that happens to run after the mixer in a cycle is read a cycle
-/// late. That is a fixed extra block of latency rather than a race, and it is
-/// the trade this arrangement makes in exchange for the graph hop a link would
-/// have cost.
+/// The audio crosses between the two nodes through [`Handoff`]; see it for why
+/// the crossing is a ring and what the two nodes having no order between them
+/// costs.
 struct Device {
     /// The livemix port this stands for.
     port: ApiPortId,
@@ -984,29 +1177,8 @@ struct Device {
     node: Option<ClientNodeId>,
     /// The local ports on that node, in channel order.
     channels: Vec<PortId>,
-    /// One block per channel, in channel order.
-    scratch: Vec<Vec<f32>>,
-    /// How many frames of `scratch` the last writer filled. Read by the other
-    /// side to know how much of the block is this cycle's.
-    frames: usize,
-    /// Whether `scratch` holds a block the mixer has produced and this device
-    /// has not yet carried away. **An output side only.**
-    ///
-    /// **A block crosses exactly once, whatever order the two nodes are woken
-    /// in.** The two run once per cycle each and the wakeups normally arrive
-    /// together, which is what the order in `run_stream` is for; but a cycle
-    /// whose wakeups land in two batches puts the device ahead of the mixer, and
-    /// the scratch is one buffer with no notion of having been read. Left to
-    /// itself the device carries the *same* block away twice, which is a repeated
-    /// block in the middle of a stream — the click that is heard as distortion,
-    /// and the reason this is a flag rather than a comment about it being
-    /// unlikely.
-    ///
-    /// So a device that finds nothing new writes the silence a cycle it has
-    /// nothing for should carry, and the phase is right again on the next one.
-    /// A gap is a smaller artefact than a repeat, and unlike a repeat it cannot
-    /// compound.
-    filled: bool,
+    /// The blocks in flight between this device's cycle and the mixer's.
+    scratch: Handoff,
     /// Whether anything is linked to this node, left here by its own callback
     /// because that is the only side that can see. See `Transport::has_peers`,
     /// which is what it is for.
@@ -1036,25 +1208,13 @@ struct Device {
 }
 
 impl Device {
-    /// Provision `channels` blocks, each able to hold the longest cycle the
-    /// graph can ask for.
+    /// Provision the handoff for `channels` channels.
     ///
     /// On the control plane, like every other buffer the audio thread touches:
     /// the scratch keeps its capacity so a cycle only ever resizes within it.
+    #[inline]
     fn resize(&mut self, channels: usize) {
-        while self.scratch.len() > channels {
-            self.scratch.pop();
-        }
-
-        while self.scratch.len() < channels {
-            self.scratch.push(vec![0.0; crate::MAX_BLOCK_FRAMES]);
-        }
-
-        for block in &mut self.scratch {
-            if block.len() < crate::MAX_BLOCK_FRAMES {
-                block.resize(crate::MAX_BLOCK_FRAMES, 0.0);
-            }
-        }
+        self.scratch.resize(channels);
     }
 }
 
@@ -1354,11 +1514,22 @@ impl<'a> AudioBackend<'a> {
             &mut self.bridge.stats,
             &mut self.bridge.devices,
             alloc,
+            &mut self.inner.window,
         );
 
-        self.inner
-            .process(alloc, &mut transport)
-            .context("Processing node")?;
+        let processed = self.inner.process(alloc, &mut transport);
+
+        // Dropped before the commit below rather than at the end of the scope:
+        // the transport is what holds the devices for the length of the cycle.
+        drop(transport);
+        processed.context("Processing node")?;
+
+        // The blocks this cycle claimed are let go of together, once the whole
+        // mix has been written: a device the mix never reached still had one
+        // taken for it, and a claim left standing is a ring that never moves.
+        for device in self.bridge.devices.iter_mut().flatten() {
+            device.scratch.commit();
+        }
 
         // Publish the negotiated sample rate so the web layer can label spectrum
         // frequencies, and the quantum beside it so it can report the latency the
@@ -1436,16 +1607,31 @@ impl<'a> AudioBackend<'a> {
             return Ok(());
         };
 
+        // What the ring had to say about this cycle, reported once it has been
+        // let go of below.
+        let mut dropped = false;
+        let mut starved = false;
+
         match device.direction {
             Direction::Input => {
                 let mut peers = false;
 
+                // A block of its own to fill, kept until the mixer takes it.
+                // Refused only where the mixer has not run for two cycles, which
+                // is the far side being too slow rather than anything this one
+                // can do about it; the oldest block goes and this one lands.
+                if !device.scratch.begin_write() {
+                    dropped = true;
+                }
+
+                let frames = duration.min(device.scratch.capacity());
+                device.scratch.set_frames(frames);
+
                 for (channel, &local) in device.channels.iter().enumerate() {
-                    let Some(block) = device.scratch.get_mut(channel) else {
+                    let Some(block) = device.scratch.write_block(channel) else {
                         continue;
                     };
 
-                    let frames = duration.min(block.len());
                     block[..frames].fill(0.0);
 
                     let Ok(port) = node.ports.get(Direction::Input, local) else {
@@ -1486,8 +1672,6 @@ impl<'a> AudioBackend<'a> {
                             ib.need_data();
                         }
                     }
-
-                    device.frames = frames;
                 }
 
                 device.peers = peers;
@@ -1495,12 +1679,13 @@ impl<'a> AudioBackend<'a> {
             Direction::Output => {
                 let mut peers = false;
 
-                // Whether the mixer has filled the scratch since this device
-                // last emptied it. A cycle that finds it empty is one this node
-                // was woken for ahead of the mixer, and it carries silence
-                // rather than the block it carried last time; see
-                // `Device::filled`.
-                let fresh = device.filled;
+                // The oldest block the mixer has left, if it has left one. A
+                // cycle that finds none is one this node was woken for ahead of
+                // the mixer twice over, and it carries silence rather than
+                // handing the same block out again.
+                if !device.scratch.begin_read() {
+                    starved = true;
+                }
 
                 for (channel, &local) in device.channels.iter().enumerate() {
                     let Ok(port) = node.ports.get(Direction::Output, local) else {
@@ -1521,25 +1706,22 @@ impl<'a> AudioBackend<'a> {
                         continue;
                     };
 
-                    let block = device.scratch.get(channel).map_or(&[][..], Vec::as_slice);
-                    let len = region.len().min(device.frames).min(block.len());
+                    // Empty where this cycle claimed nothing, which is what
+                    // makes a starved cycle carry a block of silence: the copy
+                    // below still runs, over a length taken from the region and
+                    // the duration rather than from the block.
+                    let block = device.scratch.read_block(channel);
+                    let len = region.len().min(duration);
+                    let copied = len.min(block.len());
 
-                    if fresh {
-                        // SAFETY: The region is at least `len` samples long, and
-                        // the scratch it is copied out of is distinct memory.
-                        unsafe {
-                            ptr::copy_nonoverlapping(
-                                block.as_ptr(),
-                                region.as_mut_ptr().cast::<f32>(),
-                                len,
-                            );
-                        }
-                    } else {
-                        // SAFETY: The region is at least `len` samples long, and
-                        // writing every one of them is what initializes it.
-                        unsafe {
-                            ptr::write_bytes(region.as_mut_ptr().cast::<f32>(), 0, len);
-                        }
+                    // SAFETY: The region is at least `len` samples long, the
+                    // scratch it is copied out of is distinct memory, and
+                    // between them the copy and the fill write every one of
+                    // those samples, which is what initializes them.
+                    unsafe {
+                        let out = region.as_mut_ptr().cast::<f32>();
+                        ptr::copy_nonoverlapping(block.as_ptr(), out, copied);
+                        ptr::write_bytes(out.add(copied), 0, len - copied);
                     }
 
                     data.write_chunk(ffi::Chunk {
@@ -1553,11 +1735,24 @@ impl<'a> AudioBackend<'a> {
                     ob.have_data();
                 }
 
-                // Taken once, after the whole width has gone out: a stereo
-                // device is one block, not two.
-                device.filled = false;
                 device.peers = peers;
             }
+        }
+
+        // Once, after the whole width has crossed: a stereo device is one block,
+        // not two.
+        device.scratch.commit();
+
+        // Reported through the two counters that already mean this, seen from
+        // whichever end noticed. Neither can happen while the mixer and this
+        // node each run once a cycle, which is why they are worth counting: they
+        // say the two have come more than a cycle apart.
+        if dropped {
+            self.inner.window.output_stalled += 1;
+        }
+
+        if starved {
+            self.inner.window.input_xruns += 1;
         }
 
         node.end_process(&mut self.bridge.stats)?;
@@ -3545,12 +3740,42 @@ enum Taken<'a> {
 }
 
 impl<'a, 'arena> PipeWire<'a, 'arena> {
+    /// The mixer's end of the cycle, and the block it will meet each device in.
+    ///
+    /// **A cycle claims its blocks before any of it runs**, one per device,
+    /// rather than as each channel is reached: a block is a whole strip's width
+    /// and the channels of one are written and read one at a time. Claiming here
+    /// is also what makes the claim *once*, whatever the mix does or does not do
+    /// with a given device.
+    ///
+    /// Which way round it goes is the device's direction, read backwards as
+    /// always: livemix's *input* device produces into the ring for the mixer to
+    /// read, and its *output* device consumes what the mixer writes.
+    ///
+    /// A dropped or missing block is counted where it is noticed, in
+    /// `Processor::window`, which the mixer's own cycle owns.
     fn new(
         node: &'a ClientNode,
         stats: &'a mut Stats,
         devices: &'a mut [Option<Device>],
         alloc: &'arena bumpalo::Bump,
+        health: &mut Health,
     ) -> Self {
+        for device in devices.iter_mut().flatten() {
+            match device.direction {
+                Direction::Input => {
+                    if !device.scratch.begin_read() {
+                        health.input_xruns += 1;
+                    }
+                }
+                Direction::Output => {
+                    if !device.scratch.begin_write() {
+                        health.output_stalled += 1;
+                    }
+                }
+            }
+        }
+
         Self {
             node,
             stats,
@@ -3563,7 +3788,7 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
     fn device(&self, index: PortIndex) -> Option<(usize, usize)> {
         let (device, channel) = device_of(index.index())?;
         let d = self.devices.get(device)?.as_ref()?;
-        (channel < d.scratch.len()).then_some((device, channel))
+        (channel < d.scratch.channels()).then_some((device, channel))
     }
 }
 
@@ -3654,11 +3879,12 @@ impl Transport for PipeWire<'_, '_> {
                 continue;
             }
 
-            for (channel, block) in device.scratch.iter().enumerate() {
-                let frames = device.frames.min(block.len());
-
+            // The block this cycle claimed, which `PipeWire::new` took before
+            // any of the mix ran. Empty where the device has not produced since
+            // the mixer last read one, and an empty delivery is silence.
+            for channel in 0..device.scratch.channels() {
                 let mut deliveries = ScratchDeliveries {
-                    block: Some(&block[..frames]),
+                    block: Some(device.scratch.read_block(channel)),
                 };
 
                 visit(
@@ -3685,7 +3911,7 @@ impl Transport for PipeWire<'_, '_> {
                 continue;
             }
 
-            for channel in 0..device.scratch.len() {
+            for channel in 0..device.scratch.channels() {
                 visit(PortIndex::new(device_slot(index, channel) as u32));
             }
         }
@@ -3718,8 +3944,7 @@ impl Transport for PipeWire<'_, '_> {
         if let Some((device, channel)) = self.device(port) {
             let capacity = self.devices[device]
                 .as_ref()
-                .and_then(|d| d.scratch.get(channel))
-                .map_or(0, |block| block.len());
+                .map_or(0, |d| d.scratch.capacity());
 
             let handle = Acquired::new(self.acquired.len() as u32);
             self.acquired.push(Some(Taken::Device { device, channel }));
@@ -3776,14 +4001,18 @@ impl Transport for PipeWire<'_, '_> {
                     return 0;
                 };
 
-                let Some(block) = device.scratch.get_mut(channel) else {
+                // Into the block this cycle claimed, which `PipeWire::new` took
+                // before any of the mix ran. Nothing to write into is a device
+                // whose ring the far side has not emptied, and that is reported
+                // where the claim was made rather than here.
+                let Some(block) = device.scratch.write_block(channel) else {
                     return 0;
                 };
 
                 let len = block.len().min(samples.len());
                 block[..len].copy_from_slice(&samples[..len]);
-                device.frames = len;
-                device.filled = true;
+                block[len..].fill(0.0);
+                device.scratch.set_frames(len);
                 return 0;
             }
             None => return 0,
@@ -4305,38 +4534,176 @@ mod tests {
     /// hangs off, applied to the one buffer this feature adds.
     #[test]
     fn a_devices_scratch_is_provisioned_for_the_longest_cycle() {
-        let mut device = Device {
-            port: ApiPortId::new(1),
-            direction: Direction::Input,
-            node: None,
-            channels: Vec::new(),
-            scratch: Vec::new(),
-            frames: 0,
-            filled: false,
-            peers: false,
-            control: None,
-            published: None,
-            format: None,
-        };
+        let mut handoff = Handoff::default();
 
-        device.resize(2);
+        handoff.resize(2);
 
-        assert_eq!(device.scratch.len(), 2);
+        assert_eq!(handoff.channels(), 2);
+        assert_eq!(handoff.capacity(), crate::MAX_BLOCK_FRAMES);
+        assert_eq!(handoff.blocks.len(), 2 * HANDOFF_DEPTH);
 
-        for block in &device.scratch {
+        for block in &handoff.blocks {
             assert_eq!(block.len(), crate::MAX_BLOCK_FRAMES);
         }
 
-        // Narrowing drops a channel; widening again finds the block it left
-        // behind already the right length rather than growing it in a cycle.
-        device.resize(1);
-        assert_eq!(device.scratch.len(), 1);
+        // Narrowing drops a channel; widening again finds the blocks it left
+        // behind already the right length rather than growing one in a cycle.
+        handoff.resize(1);
+        assert_eq!(handoff.channels(), 1);
+        assert_eq!(handoff.blocks.len(), HANDOFF_DEPTH);
 
-        device.resize(2);
-        assert_eq!(device.scratch.len(), 2);
+        handoff.resize(2);
+        assert_eq!(handoff.channels(), 2);
+        assert_eq!(handoff.blocks.len(), 2 * HANDOFF_DEPTH);
 
-        for block in &device.scratch {
+        for block in &handoff.blocks {
             assert_eq!(block.len(), crate::MAX_BLOCK_FRAMES);
         }
+    }
+
+    /// Write one block, read one block: the shape both sides keep when the two
+    /// nodes are woken in step, which is every cycle that goes right.
+    #[test]
+    fn a_block_crosses_the_handoff_whole() {
+        let mut handoff = Handoff::default();
+        handoff.resize(1);
+
+        for round in 0..4u8 {
+            assert!(handoff.begin_write());
+            handoff.set_frames(3);
+            handoff.write_block(0).unwrap()[..3].copy_from_slice(&[f32::from(round); 3]);
+            handoff.commit();
+
+            assert!(handoff.begin_read());
+            assert_eq!(handoff.read_block(0), &[f32::from(round); 3]);
+            handoff.commit();
+        }
+    }
+
+    /// **The whole reason this is a ring.** The two nodes are not linked, so
+    /// either can run twice before the other runs once when their wakeups slip a
+    /// cycle apart. Both blocks are held, and both come out, in order — where one
+    /// slot would have had to drop or repeat one, which is a click.
+    #[test]
+    fn two_writes_before_a_read_both_survive() {
+        let mut handoff = Handoff::default();
+        handoff.resize(1);
+
+        for value in [1.0, 2.0] {
+            assert!(handoff.begin_write());
+            handoff.set_frames(2);
+            handoff.write_block(0).unwrap()[..2].copy_from_slice(&[value; 2]);
+            handoff.commit();
+        }
+
+        for value in [1.0, 2.0] {
+            assert!(handoff.begin_read());
+            assert_eq!(handoff.read_block(0), &[value; 2]);
+            handoff.commit();
+        }
+    }
+
+    /// Past the depth there is nowhere left to put a block, and the *oldest*
+    /// goes: it is the one that has been waiting, so dropping it is what keeps
+    /// the delay from growing. Said out loud by `begin_write` rather than done
+    /// quietly, because it is an xrun and is counted as one.
+    #[test]
+    fn a_third_write_drops_the_oldest_and_says_so() {
+        let mut handoff = Handoff::default();
+        handoff.resize(1);
+
+        for value in [1.0, 2.0] {
+            assert!(handoff.begin_write());
+            handoff.set_frames(1);
+            handoff.write_block(0).unwrap()[0] = value;
+            handoff.commit();
+        }
+
+        assert!(!handoff.begin_write());
+        handoff.set_frames(1);
+        handoff.write_block(0).unwrap()[0] = 3.0;
+        handoff.commit();
+
+        // The oldest went; the two most recent are here, still in order.
+        assert!(handoff.begin_read());
+        assert_eq!(handoff.read_block(0), &[2.0]);
+        handoff.commit();
+
+        assert!(handoff.begin_read());
+        assert_eq!(handoff.read_block(0), &[3.0]);
+        handoff.commit();
+    }
+
+    /// A read with nothing to read is a cycle the far side has not produced for.
+    /// It answers no and yields an empty block, so the caller carries silence
+    /// rather than handing out the last one a second time.
+    #[test]
+    fn a_read_with_nothing_behind_it_is_silence_and_says_so() {
+        let mut handoff = Handoff::default();
+        handoff.resize(1);
+
+        assert!(!handoff.begin_read());
+        assert!(handoff.read_block(0).is_empty());
+        handoff.commit();
+
+        assert!(handoff.begin_write());
+        handoff.set_frames(1);
+        handoff.write_block(0).unwrap()[0] = 7.0;
+        handoff.commit();
+
+        assert!(handoff.begin_read());
+        assert_eq!(handoff.read_block(0), &[7.0]);
+        handoff.commit();
+
+        // And it is gone rather than held: a block crosses once.
+        assert!(!handoff.begin_read());
+        assert!(handoff.read_block(0).is_empty());
+    }
+
+    /// A cycle claims a block for every device before it knows which ones the
+    /// mix will reach. One nothing wrote into is given back rather than handed
+    /// on: committing it would hand the far side whatever that slot held last
+    /// time, which is the repeated block the ring exists to end.
+    #[test]
+    fn a_claim_nothing_wrote_is_given_back() {
+        let mut handoff = Handoff::default();
+        handoff.resize(1);
+
+        assert!(handoff.begin_write());
+        handoff.set_frames(1);
+        handoff.write_block(0).unwrap()[0] = 5.0;
+        handoff.commit();
+
+        // Claimed and let go without a single channel being written.
+        assert!(handoff.begin_write());
+        handoff.commit();
+
+        assert!(handoff.begin_read());
+        assert_eq!(handoff.read_block(0), &[5.0]);
+        handoff.commit();
+
+        // And nothing behind it: the empty claim added no block.
+        assert!(!handoff.begin_read());
+    }
+
+    /// Every channel of one block is claimed and let go together, since a
+    /// stereo device is one block and not two.
+    #[test]
+    fn a_blocks_channels_cross_together() {
+        let mut handoff = Handoff::default();
+        handoff.resize(2);
+
+        assert!(handoff.begin_write());
+        handoff.set_frames(1);
+        handoff.write_block(0).unwrap()[0] = -1.0;
+        handoff.write_block(1).unwrap()[0] = 1.0;
+        handoff.commit();
+
+        assert!(handoff.begin_read());
+        assert_eq!(handoff.read_block(0), &[-1.0]);
+        assert_eq!(handoff.read_block(1), &[1.0]);
+        handoff.commit();
+
+        assert!(!handoff.begin_read());
     }
 }
