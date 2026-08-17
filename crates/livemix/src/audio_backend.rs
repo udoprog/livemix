@@ -248,7 +248,7 @@ impl Bridge {
 
         let mut properties = Properties::new();
 
-        for (key, value) in device_props(port, direction, p) {
+        for (key, value) in device_props(port, direction, &p.name, p.kind) {
             properties.insert(key, &value);
         }
 
@@ -313,14 +313,15 @@ const LIVEMIX_PORT: &str = "livemix.port";
 fn device_props(
     port: ApiPortId,
     direction: Direction,
-    p: &crate::shared::Port,
+    port_name: &str,
+    kind: Kind,
 ) -> [(&'static str, String); 8] {
     // A channel nobody has named still has to be findable in a device list, and
     // an empty name there is a row with nothing in it.
-    let name = if p.name.is_empty() {
+    let name = if port_name.is_empty() {
         format!("livemix-{port}")
     } else {
-        p.name.clone()
+        port_name.to_owned()
     };
 
     [
@@ -335,13 +336,10 @@ fn device_props(
             .to_owned(),
         ),
         (prop::MEDIA_TYPE.as_str(), "Audio".to_owned()),
-        (
-            prop::AUDIO_CHANNELS.as_str(),
-            p.kind.channels().to_string(),
-        ),
+        (prop::AUDIO_CHANNELS.as_str(), kind.channels().to_string()),
         (
             prop::AUDIO_POSITION.as_str(),
-            match p.kind {
+            match kind {
                 Kind::Stereo => "FL,FR",
                 _ => "MONO",
             }
@@ -1669,7 +1667,7 @@ impl Bridge {
                     if host != node_id {
                         let node = stream.node_mut(host)?;
 
-                        for (key, value) in device_props(id, direction, p) {
+                        for (key, value) in device_props(id, direction, &p.name, p.kind) {
                             host_changed |= node.set_prop(key, &value);
                         }
                     }
@@ -3291,4 +3289,140 @@ fn track_width(
     u8::try_from(count.clamp(0, api::MAX_CHANNELS))
         .ok()
         .filter(|&c| c > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **The two indices that used to be one number.**
+    ///
+    /// A device's transport index has to be somewhere the livemix node's local
+    /// port ids can never reach, because a node numbers its own ports from zero
+    /// per direction — so an index that aliased would hand one channel's audio
+    /// to another strip entirely, silently and only once somebody made a device.
+    #[test]
+    fn a_devices_index_is_out_of_the_livemix_nodes_reach() {
+        for device in [0, 1, 7, 512] {
+            for channel in 0..api::MAX_CHANNELS {
+                let index = device_slot(device, channel);
+
+                assert!(
+                    index >= DEVICE_BASE,
+                    "device {device} channel {channel} landed at {index}, \
+                     which a livemix port could hold"
+                );
+
+                assert_eq!(device_of(index), Some((device, channel)));
+            }
+        }
+
+        // And the other way: everything the livemix node can hand out reads as
+        // no device at all, which is what `main_slot` is enforcing at the point
+        // the ids are allocated.
+        assert_eq!(device_of(0), None);
+        assert_eq!(device_of(DEVICE_BASE - 1), None);
+        assert!(Bridge::main_slot(PortId::new(0)).is_ok());
+        assert!(Bridge::main_slot(PortId::new(DEVICE_BASE as u32 - 1)).is_ok());
+        assert!(Bridge::main_slot(PortId::new(DEVICE_BASE as u32)).is_err());
+    }
+
+    /// A slot is what `Processor::inputs` is indexed by *and walked over* every
+    /// cycle, so a run of them that grew instead of reusing would be a hole
+    /// looked at and skipped for as long as livemix ran.
+    #[test]
+    fn slots_are_handed_back_out_rather_than_grown_past() {
+        let mut slots = Slots::default();
+
+        assert_eq!(slots.alloc(), 0);
+        assert_eq!(slots.alloc(), 1);
+        assert_eq!(slots.alloc(), 2);
+
+        slots.release(1);
+        assert_eq!(slots.alloc(), 1, "a freed slot is the next one out");
+
+        assert_eq!(slots.alloc(), 3);
+    }
+
+    /// **The media class is the whole reason a device exists**, and it reads
+    /// backwards: a livemix *input* is somewhere audio is sent to, so it is a
+    /// sink, which is what a desktop lists as an output device. Getting the pair
+    /// the wrong way round publishes every channel on the wrong side of the
+    /// system's device list, which nothing else here would catch.
+    #[test]
+    fn a_device_publishes_the_class_its_direction_implies() {
+        let class = |direction| {
+            device_props(ApiPortId::new(1), direction, "mic", Kind::Mono)
+                .into_iter()
+                .find(|(key, _)| *key == prop::MEDIA_CLASS.as_str())
+                .map(|(_, value)| value)
+        };
+
+        assert_eq!(class(Direction::Input).as_deref(), Some("Audio/Sink"));
+        assert_eq!(class(Direction::Output).as_deref(), Some("Audio/Source"));
+    }
+
+    /// A device is found in a list by its name, so a channel nobody has named
+    /// still needs one: an empty `node.description` is a row with nothing in it.
+    #[test]
+    fn a_device_is_named_after_its_port_and_never_after_nothing() {
+        let named = |name| {
+            let props = device_props(ApiPortId::new(9), Direction::Output, name, Kind::Stereo);
+
+            props
+                .into_iter()
+                .find(|(key, _)| *key == prop::NODE_DESCRIPTION.as_str())
+                .map(|(_, value)| value)
+                .expect("a device says what it is called")
+        };
+
+        assert_eq!(named("Talkback"), "Talkback");
+        assert!(
+            !named("").is_empty(),
+            "a channel nobody has named still needs one in a device list"
+        );
+
+        // And the width it publishes is the strip's, which is what makes a
+        // stereo channel arrive as one device rather than two.
+        let props = device_props(ApiPortId::new(9), Direction::Output, "x", Kind::Stereo);
+
+        assert!(props.contains(&(prop::AUDIO_CHANNELS.as_str(), "2".to_owned())));
+        assert!(props.contains(&(prop::AUDIO_POSITION.as_str(), "FL,FR".to_owned())));
+    }
+
+    /// The scratch is provisioned on the control plane, so a cycle only ever
+    /// writes into capacity it already has — the rule the whole audio thread
+    /// hangs off, applied to the one buffer this feature adds.
+    #[test]
+    fn a_devices_scratch_is_provisioned_for_the_longest_cycle() {
+        let mut device = Device {
+            port: ApiPortId::new(1),
+            direction: Direction::Input,
+            node: None,
+            channels: Vec::new(),
+            scratch: Vec::new(),
+            frames: 0,
+            peers: false,
+        };
+
+        device.resize(2);
+
+        assert_eq!(device.scratch.len(), 2);
+
+        for block in &device.scratch {
+            assert_eq!(block.len(), crate::MAX_BLOCK_FRAMES);
+        }
+
+        // Narrowing drops a channel; widening again finds the block it left
+        // behind already the right length rather than growing it in a cycle.
+        device.resize(1);
+        assert_eq!(device.scratch.len(), 1);
+
+        device.resize(2);
+        assert_eq!(device.scratch.len(), 2);
+
+        for block in &device.scratch {
+            assert_eq!(block.len(), crate::MAX_BLOCK_FRAMES);
+        }
+    }
 }
