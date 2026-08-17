@@ -51,9 +51,11 @@ CREATE TABLE sessions (
 -- the first client to ask for it.
 INSERT INTO sessions (id) VALUES (0);
 
--- What a session *is*, as opposed to what it is showing: its name and the
--- colours it is drawn in. Keyed exactly as a port's or a bus's configuration is,
--- so a setting can be added without a schema change.
+-- What a session *is*, as opposed to what it is showing. Keyed exactly as a
+-- port's or a bus's configuration is, and for the reason `ports` gives; a
+-- session's row was already nothing but an identifier, which is the shape the
+-- rest of the schema has since taken. Its name and its colours are all it holds
+-- today, which is a fact about a session rather than a rule about this table.
 CREATE TABLE sessions_config (
     session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
