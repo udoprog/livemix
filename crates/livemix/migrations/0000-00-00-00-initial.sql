@@ -238,21 +238,32 @@ CREATE TABLE graph_links (
 
 CREATE INDEX graph_links_port ON graph_links (port_id);
 
--- `output` is which of the plugin's outputs carries on down the chain, as its
--- descriptor indexes them. `0` is the main output, which is both the default and
--- the "never written" sentinel, and they mean the same thing here.
+-- **A plugin row is which chain it is in and what it is.** Where it stands in
+-- that chain — `insertion`, `ord`, `enabled`, and which `output` carries on down
+-- it — is keyed in the settings table beside it, exactly as a strip's is in
+-- `ports_config`; `api::ConfigField::PLUGIN_ROW` is that closed set.
+--
+-- `kind` is the exception for the reason `ports.direction` is: it is the one
+-- value with no safe default, since it decides which plugin is instantiated at
+-- all. It is also read as *text* and parsed by the loader rather than by a
+-- column decoder, because a plugin whose kind this build does not recognize has
+-- to be skipped and a decoder can only fail the whole query.
+--
+-- The four share one table with the plugin's *parameters* and do not collide
+-- with them: no descriptor names a bare `insertion`, `ord`, `enabled` or
+-- `output` (the equalizer has `output.gain`, which is a different key), and
+-- `shared::Plugin::set_setting` refuses any key its descriptor does not name —
+-- so a `SetPluginSetting` naming one of these is already refused, and the
+-- structure has exactly one door into it.
 CREATE TABLE port_plugins (
     id INTEGER PRIMARY KEY,
     port_id INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
-    kind TEXT NOT NULL,
-    insertion INTEGER NOT NULL DEFAULT 0,
-    ord INTEGER NOT NULL DEFAULT 0,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    output INTEGER NOT NULL DEFAULT 0
+    kind TEXT NOT NULL
 ) STRICT;
 
 CREATE INDEX port_plugins_port ON port_plugins (port_id);
 
+-- What a plugin is set to, and where it stands; see `port_plugins` above.
 CREATE TABLE port_plugin_settings (
     plugin_id INTEGER NOT NULL REFERENCES port_plugins (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
@@ -263,11 +274,7 @@ CREATE TABLE port_plugin_settings (
 CREATE TABLE bus_plugins (
     id INTEGER PRIMARY KEY,
     bus_id INTEGER NOT NULL REFERENCES buses (id) ON DELETE CASCADE,
-    kind TEXT NOT NULL,
-    insertion INTEGER NOT NULL DEFAULT 0,
-    ord INTEGER NOT NULL DEFAULT 0,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    output INTEGER NOT NULL DEFAULT 0
+    kind TEXT NOT NULL
 ) STRICT;
 
 CREATE INDEX bus_plugins_bus ON bus_plugins (bus_id);

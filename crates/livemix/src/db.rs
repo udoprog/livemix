@@ -234,8 +234,10 @@ struct Read {
     // `kind` is read as text and parsed by the loader rather than by a column
     // decoder: a plugin whose kind we do not recognize has to be skipped, and a
     // decoder can only fail the whole query.
-    #[sql = "SELECT id, port_id, kind, insertion, ord, enabled, output FROM port_plugins"]
-    select_port_plugins: TypedStatement<(), (PluginId, PortId, String, Insertion, i64, i64, i64)>,
+    // **A plugin row is its chain and its kind.** Where it stands in that chain
+    // comes out of the settings table below, keyed; see the schema.
+    #[sql = "SELECT id, port_id, kind FROM port_plugins"]
+    select_port_plugins: TypedStatement<(), (PluginId, PortId, String)>,
     #[sql = "SELECT plugin_id, source_port, insertion, channels FROM port_plugin_sidechains"]
     select_port_plugin_sidechains: TypedStatement<(), (PluginId, PortId, Insertion, ChannelMap)>,
     #[sql = "SELECT plugin_id, output, to_port, channels FROM port_plugin_taps"]
@@ -243,8 +245,8 @@ struct Read {
     #[sql = "SELECT plugin_id, key, value FROM port_plugin_settings"]
     select_port_plugin_settings: TypedStatement<(), (PluginId, String, ConfigValue)>,
 
-    #[sql = "SELECT id, bus_id, kind, insertion, ord, enabled, output FROM bus_plugins"]
-    select_bus_plugins: TypedStatement<(), (PluginId, BusId, String, Insertion, i64, i64, i64)>,
+    #[sql = "SELECT id, bus_id, kind FROM bus_plugins"]
+    select_bus_plugins: TypedStatement<(), (PluginId, BusId, String)>,
     #[sql = "SELECT plugin_id, source_port, insertion, channels FROM bus_plugin_sidechains"]
     select_bus_plugin_sidechains: TypedStatement<(), (PluginId, PortId, Insertion, ChannelMap)>,
     #[sql = "SELECT plugin_id, output, to_port, channels FROM bus_plugin_taps"]
@@ -446,13 +448,9 @@ struct Write {
     // See the read statements: one pair of tables per host kind, identical in
     // shape. A plugin's settings go with it through the foreign key's cascade,
     // so there is no statement that deletes them on their own.
-    #[sql = "INSERT INTO port_plugins (id, port_id, kind, insertion, ord, enabled, output)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET port_id = excluded.port_id, kind = excluded.kind,"]
-    #[sql = "insertion = excluded.insertion, ord = excluded.ord, enabled = excluded.enabled,"]
-    #[sql = "output = excluded.output"]
-    upsert_port_plugin:
-        TypedStatement<(PluginId, PortId, PluginKind, Insertion, i64, bool, i64), ()>,
+    #[sql = "INSERT INTO port_plugins (id, port_id, kind) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET port_id = excluded.port_id, kind = excluded.kind"]
+    upsert_port_plugin: TypedStatement<(PluginId, PortId, PluginKind), ()>,
     #[sql = "DELETE FROM port_plugins WHERE id = ?"]
     delete_port_plugin: TypedStatement<(PluginId,), ()>,
     // A plugin's taps are written as a set: the drain restates the whole plugin,
@@ -477,12 +475,9 @@ struct Write {
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_port_plugin_setting: TypedStatement<(PluginId, String, ConfigValue), ()>,
 
-    #[sql = "INSERT INTO bus_plugins (id, bus_id, kind, insertion, ord, enabled, output)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET bus_id = excluded.bus_id, kind = excluded.kind,"]
-    #[sql = "insertion = excluded.insertion, ord = excluded.ord, enabled = excluded.enabled,"]
-    #[sql = "output = excluded.output"]
-    upsert_bus_plugin: TypedStatement<(PluginId, BusId, PluginKind, Insertion, i64, bool, i64), ()>,
+    #[sql = "INSERT INTO bus_plugins (id, bus_id, kind) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET bus_id = excluded.bus_id, kind = excluded.kind"]
+    upsert_bus_plugin: TypedStatement<(PluginId, BusId, PluginKind), ()>,
     #[sql = "DELETE FROM bus_plugins WHERE id = ?"]
     delete_bus_plugin: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO bus_plugin_taps (plugin_id, output, to_port, channels)"]
@@ -670,10 +665,6 @@ enum Op {
         host: ChainHost,
         id: PluginId,
         kind: PluginKind,
-        insertion: Insertion,
-        ord: i64,
-        enabled: bool,
-        output: i64,
     },
     /// Make or break the one link a plugin's detector can have. `None` is the
     /// break, which is a deleted row rather than a stored "none".
@@ -2071,22 +2062,12 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             Op::RemoveGraphLink(id) => {
                 w.delete_graph_link.execute((id,))?;
             }
-            Op::UpsertPlugin {
-                host,
-                id,
-                kind,
-                insertion,
-                ord,
-                enabled,
-                output,
-            } => match host {
+            Op::UpsertPlugin { host, id, kind } => match host {
                 ChainHost::Port { id: port_id } => {
-                    w.upsert_port_plugin
-                        .execute((id, port_id, kind, insertion, ord, enabled, output))?;
+                    w.upsert_port_plugin.execute((id, port_id, kind))?;
                 }
                 ChainHost::Bus { id: bus_id } => {
-                    w.upsert_bus_plugin
-                        .execute((id, bus_id, kind, insertion, ord, enabled, output))?;
+                    w.upsert_bus_plugin.execute((id, bus_id, kind))?;
                 }
             },
             Op::ReplacePluginTaps { host, id, taps } => match host {
@@ -2429,17 +2410,40 @@ fn bus_input_op(bus_id: BusId, from: PortId, bi: &crate::shared::BusInput) -> Op
     }
 }
 
-/// Queue the row for a plugin and a row for each of its settings.
+/// Where a plugin stands in its chain, as it is stored. See [`port_value`] for
+/// why persistence reads the struct.
+fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Option<ConfigValue> {
+    Some(match field {
+        ConfigField::Insertion => ConfigValue::Int(p.insertion.to_stored()),
+        ConfigField::Ord => ConfigValue::Int(i64::from(p.order)),
+        ConfigField::Enabled => ConfigValue::Int(i64::from(p.enabled)),
+        ConfigField::Output => ConfigValue::Int(i64::from(p.output)),
+        _ => return None,
+    })
+}
+
+/// Queue the row for a plugin, where it stands in its chain, and a row for each
+/// of its settings.
+///
+/// The structure and the parameters share one table and are told apart by
+/// [`ConfigField::PLUGIN_ROW`]; see the schema for why they cannot collide.
 fn push_plugin_ops(ops: &mut Vec<Op>, host: ChainHost, p: &crate::shared::Plugin) {
     ops.push(Op::UpsertPlugin {
         host,
         id: p.id,
         kind: p.kind,
-        insertion: p.insertion,
-        ord: p.order as i64,
-        enabled: p.enabled,
-        output: i64::from(p.output),
     });
+
+    for field in ConfigField::PLUGIN_ROW {
+        if let Some(value) = plugin_value(p, field) {
+            ops.push(Op::UpsertPluginSetting {
+                host,
+                id: p.id,
+                key: field.as_str().to_owned(),
+                value,
+            });
+        }
+    }
 
     ops.push(Op::SetPluginSidechain {
         host,
@@ -2730,7 +2734,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut plugins: BTreeMap<ChainHost, Vec<Plugin>> = BTreeMap::new();
     let mut q = r.select_port_plugins.query()?;
 
-    while let Some((id, port_id, kind, insertion, ord, enabled, output)) = q.next()? {
+    while let Some((id, port_id, kind)) = q.next()? {
         let Ok(kind) = PluginKind::from_str(&kind) else {
             tracing::warn!(?id, kind, "Skipping port plugin of unknown kind");
             continue;
@@ -2739,17 +2743,13 @@ fn load_all(r: &mut Read) -> Result<Config> {
         plugins
             .entry(ChainHost::Port { id: port_id })
             .or_default()
-            .push(Plugin {
+            .push(plugin_from(
                 id,
                 kind,
-                insertion,
-                order: ord as u32,
-                enabled: enabled != 0,
-                settings: port_settings.remove(&id).unwrap_or_default(),
-                sidechain: port_sidechains.remove(&id).unwrap_or(Sidechain::NONE),
-                output: output.try_into().unwrap_or(0),
-                taps: port_taps.remove(&id).unwrap_or_default(),
-            });
+                port_settings.remove(&id).unwrap_or_default(),
+                port_sidechains.remove(&id).unwrap_or(Sidechain::NONE),
+                port_taps.remove(&id).unwrap_or_default(),
+            ));
     }
 
     let mut bus_settings = load_settings(r.select_bus_plugin_settings.query()?)?;
@@ -2757,7 +2757,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut bus_taps = load_taps(r.select_bus_plugin_taps.query()?)?;
     let mut q = r.select_bus_plugins.query()?;
 
-    while let Some((id, bus_id, kind, insertion, ord, enabled, output)) = q.next()? {
+    while let Some((id, bus_id, kind)) = q.next()? {
         let Ok(kind) = PluginKind::from_str(&kind) else {
             tracing::warn!(?id, kind, "Skipping bus plugin of unknown kind");
             continue;
@@ -2766,17 +2766,13 @@ fn load_all(r: &mut Read) -> Result<Config> {
         plugins
             .entry(ChainHost::Bus { id: bus_id })
             .or_default()
-            .push(Plugin {
+            .push(plugin_from(
                 id,
                 kind,
-                insertion,
-                order: ord as u32,
-                enabled: enabled != 0,
-                settings: bus_settings.remove(&id).unwrap_or_default(),
-                sidechain: bus_sidechains.remove(&id).unwrap_or(Sidechain::NONE),
-                output: output.try_into().unwrap_or(0),
-                taps: bus_taps.remove(&id).unwrap_or_default(),
-            });
+                bus_settings.remove(&id).unwrap_or_default(),
+                bus_sidechains.remove(&id).unwrap_or(Sidechain::NONE),
+                bus_taps.remove(&id).unwrap_or_default(),
+            ));
     }
 
     // Chain order is what the audio path processes in, so it is established
@@ -2910,6 +2906,57 @@ fn load_all(r: &mut Read) -> Result<Config> {
         plugins,
         tracks,
     })
+}
+
+/// One plugin, with its structure taken back out of the settings it shares a
+/// table with.
+///
+/// The two are told apart by [`ConfigField::PLUGIN_ROW`] and nothing else, which
+/// is what makes the split one rule rather than one per field. A key that is a
+/// *parameter* stays in the map, since that is what the DSP is handed; a key
+/// this build has no name for stays there too, which is the same forgiveness
+/// every keyed table here gives a database written by a newer build.
+fn plugin_from(
+    id: PluginId,
+    kind: PluginKind,
+    mut settings: BTreeMap<ConfigKey, ConfigValue>,
+    sidechain: Sidechain,
+    taps: Vec<api::PluginTap>,
+) -> Plugin {
+    let mut plugin = Plugin {
+        id,
+        kind,
+        insertion: Insertion::Unknown,
+        order: 0,
+        // A plugin nobody has bypassed is running, which is the one default here
+        // that is not the zero: the row worth writing says it is *not*.
+        enabled: true,
+        settings: BTreeMap::new(),
+        sidechain,
+        output: 0,
+        taps,
+    };
+
+    for field in ConfigField::PLUGIN_ROW {
+        let Some(value) = settings.remove(&field.key()) else {
+            continue;
+        };
+
+        let Some(value) = value.as_i64() else {
+            continue;
+        };
+
+        match field {
+            ConfigField::Insertion => plugin.insertion = Insertion::from_stored(value),
+            ConfigField::Ord => plugin.order = value as u32,
+            ConfigField::Enabled => plugin.enabled = value != 0,
+            ConfigField::Output => plugin.output = value.try_into().unwrap_or(0),
+            _ => {}
+        }
+    }
+
+    plugin.settings = settings;
+    plugin
 }
 
 /// Collect a settings table into a map per plugin.
@@ -3766,7 +3813,15 @@ mod tests {
         // carried by `2026-08-17-02-strips-are-keyed.sql`, and a column the
         // first still declared would be one nothing ever reads and everything
         // that writes the strip leaves at its default.
-        for (table, columns) in [("ports", 2), ("buses", 1), ("dcas", 1)] {
+        for (table, columns) in [
+            ("ports", 2),
+            ("buses", 1),
+            ("dcas", 1),
+            // A plugin's chain, and what it is. Where it stands in that chain is
+            // keyed in the settings table beside it.
+            ("port_plugins", 3),
+            ("bus_plugins", 3),
+        ] {
             let mut q = c.prepare(format!(
                 "SELECT count(*) FROM pragma_table_info('{table}')"
             ))?;
@@ -3855,9 +3910,10 @@ mod tests {
     /// being closed. See `memory_db`.
     #[tokio::test]
     async fn a_database_that_already_had_columns_is_carried_into_the_keyed_tables() -> Result<()> {
-        const IDS: [&str; 2] = [
+        const IDS: [&str; 3] = [
             "2026-08-17-01-strips-are-keyed.sql",
             "2026-08-17-02-lanes-are-keyed.sql",
+            "2026-08-17-03-plugins-are-keyed.sql",
         ];
 
         let dir = tempfile::tempdir()?;
@@ -3914,6 +3970,14 @@ mod tests {
                 ("tracks", "fold", "INTEGER NOT NULL DEFAULT 0"),
                 ("tracks", "armed", "INTEGER NOT NULL DEFAULT 0"),
                 ("tracks", "gain", "REAL NOT NULL DEFAULT 1.0"),
+                ("port_plugins", "insertion", "INTEGER NOT NULL DEFAULT 0"),
+                ("port_plugins", "ord", "INTEGER NOT NULL DEFAULT 0"),
+                ("port_plugins", "enabled", "INTEGER NOT NULL DEFAULT 1"),
+                ("port_plugins", "output", "INTEGER NOT NULL DEFAULT 0"),
+                ("bus_plugins", "insertion", "INTEGER NOT NULL DEFAULT 0"),
+                ("bus_plugins", "ord", "INTEGER NOT NULL DEFAULT 0"),
+                ("bus_plugins", "enabled", "INTEGER NOT NULL DEFAULT 1"),
+                ("bus_plugins", "output", "INTEGER NOT NULL DEFAULT 0"),
             ] {
                 c.execute(format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))
                     .with_context(|| format!("Restoring {table}.{column}"))?;
@@ -3942,6 +4006,14 @@ mod tests {
                  VALUES (13, 6, 0, 7, 1, 3, 2, 9, 3, 1, 1, 0.5)",
             )
             .context("Seeding the lane")?;
+
+            // A bypassed plugin, so `enabled` is carried across by the one
+            // clause in that migration that is not comparing against zero.
+            c.execute(
+                "INSERT INTO port_plugins (id, port_id, kind, insertion, ord, enabled, output)
+                 VALUES (17, 7, 'builtin:reverb', 1, 2, 0, 3)",
+            )
+            .context("Seeding the plugin")?;
         }
 
         // The ordinary route: a database that already holds a schema runs every
@@ -3993,6 +4065,18 @@ mod tests {
         let feed = t.feed.expect("the feed survived");
         assert_eq!(feed.target, TrackTarget::Bus { id: BusId::new(9) });
         assert_eq!(feed.insertion, Insertion::PostFader);
+
+        let chain = &config.plugins[&ChainHost::Port { id: PortId::new(7) }];
+        assert_eq!(chain.len(), 1);
+        assert_eq!(chain[0].kind, PluginKind::Reverb);
+        assert_eq!(chain[0].insertion, Insertion::PreFader);
+        assert_eq!(chain[0].order, 2);
+        assert!(!chain[0].enabled);
+        assert_eq!(chain[0].output, 3);
+        assert!(
+            chain[0].settings.is_empty(),
+            "where a plugin stands is not one of its parameters"
+        );
 
         Ok(())
     }
@@ -4296,6 +4380,17 @@ mod tests {
         Op::UpsertBus { id: BusId::new(id) }
     }
 
+    /// One row of a plugin's settings table, which holds both its parameters and
+    /// where it stands in its chain.
+    fn plugin_setting(host: ChainHost, id: u64, key: &str, value: ConfigValue) -> Op {
+        Op::UpsertPluginSetting {
+            host,
+            id: PluginId::new(id),
+            key: key.to_owned(),
+            value,
+        }
+    }
+
     #[tokio::test]
     async fn plugins_roundtrip_on_both_kinds_of_host() -> Result<()> {
         let db = Db::open(memory_db())?;
@@ -4316,32 +4411,32 @@ mod tests {
                         host: port_host,
                         id: PluginId::new(100),
                         kind: PluginKind::Eq,
-                        insertion: Insertion::PreFader,
-                        ord: 0,
-                        enabled: true,
-                        output: 0,
                     },
-                    Op::UpsertPluginSetting {
-                        host: port_host,
-                        id: PluginId::new(100),
-                        key: "highpass.freq".to_owned(),
-                        value: ConfigValue::Float(120.0),
-                    },
-                    Op::UpsertPluginSetting {
-                        host: port_host,
-                        id: PluginId::new(100),
-                        key: "highpass.enabled".to_owned(),
-                        value: ConfigValue::Int(1),
-                    },
+                    plugin_setting(
+                        port_host,
+                        100,
+                        "insertion",
+                        ConfigValue::Int(Insertion::PreFader.to_stored()),
+                    ),
+                    // A parameter whose *last* segment is one of the structural
+                    // keys, which is the near miss the split has to survive:
+                    // `highpass.enabled` is a filter's own switch and `enabled`
+                    // is whether the plugin runs at all.
+                    plugin_setting(port_host, 100, "highpass.freq", ConfigValue::Float(120.0)),
+                    plugin_setting(port_host, 100, "highpass.enabled", ConfigValue::Int(1)),
                     Op::UpsertPlugin {
                         host: bus_host,
                         id: PluginId::new(200),
                         kind: PluginKind::Compressor,
-                        insertion: Insertion::PostFader,
-                        ord: 3,
-                        enabled: false,
-                        output: 0,
                     },
+                    plugin_setting(
+                        bus_host,
+                        200,
+                        "insertion",
+                        ConfigValue::Int(Insertion::PostFader.to_stored()),
+                    ),
+                    plugin_setting(bus_host, 200, "ord", ConfigValue::Int(3)),
+                    plugin_setting(bus_host, 200, "enabled", ConfigValue::Int(0)),
                 ],
             )?;
         }
@@ -4367,9 +4462,14 @@ mod tests {
             Some(&ConfigValue::Int(1))
         );
 
+        // And the structural keys are *not* left in the parameter map, which is
+        // what the DSP is handed.
+        assert_eq!(port_chain[0].settings.len(), 2);
+
         let bus_chain = &config.plugins[&bus_host];
         assert_eq!(bus_chain.len(), 1);
         assert_eq!(bus_chain[0].kind, PluginKind::Compressor);
+        assert_eq!(bus_chain[0].insertion, Insertion::PostFader);
         assert_eq!(bus_chain[0].order, 3);
         assert!(!bus_chain[0].enabled);
         assert!(bus_chain[0].settings.is_empty());
@@ -4388,17 +4488,17 @@ mod tests {
             id: PortId::new(10),
         };
 
-        let plugin = |output, taps: Vec<PluginTap>| {
+        let plugin = |output: i64, taps: Vec<PluginTap>| {
             vec![
                 Op::UpsertPlugin {
                     host,
                     id: PluginId::new(100),
                     kind: PluginKind::Reverb,
-                    insertion: Insertion::PreFader,
-                    ord: 0,
-                    enabled: true,
-                    output,
                 },
+                // Written every time, `0` included: the main output is both the
+                // default and the sentinel, and a row that vanished when a chain
+                // went back to it would leave the stored `2` standing.
+                plugin_setting(host, 100, "output", ConfigValue::Int(output)),
                 Op::ReplacePluginTaps {
                     host,
                     id: PluginId::new(100),
@@ -4472,10 +4572,6 @@ mod tests {
                         host,
                         id: PluginId::new(100),
                         kind: PluginKind::Expander,
-                        insertion: Insertion::PreFader,
-                        ord: 0,
-                        enabled: true,
-                        output: 0,
                     },
                     Op::UpsertPluginSetting {
                         host,
@@ -4515,10 +4611,6 @@ mod tests {
                         host,
                         id: PluginId::new(101),
                         kind: PluginKind::Eq,
-                        insertion: Insertion::PreFader,
-                        ord: 0,
-                        enabled: true,
-                        output: 0,
                     },
                     Op::UpsertPluginSetting {
                         host,

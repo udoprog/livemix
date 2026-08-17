@@ -375,6 +375,26 @@ impl ConfigField {
         ConfigField::Height,
     ];
 
+    /// Where a plugin stands in its chain, which is everything its row used to
+    /// carry apart from its kind.
+    ///
+    /// These share a table with the plugin's *parameters* and are told apart by
+    /// being in this list. That is safe rather than merely tidy: no descriptor
+    /// names a bare `insertion`, `ord`, `enabled` or `output` — the equalizer's
+    /// `output.gain` is a different key — and a plugin refuses a setting its
+    /// descriptor does not name, so a request naming one of these is already
+    /// refused and the structure has one door into it.
+    ///
+    /// `kind` is not here, for the reason `direction` is not in
+    /// [`ConfigField::PORT_ROW`]: it decides which plugin is instantiated at
+    /// all, so it is the one value with no safe default.
+    pub const PLUGIN_ROW: [ConfigField; 4] = [
+        ConfigField::Insertion,
+        ConfigField::Ord,
+        ConfigField::Enabled,
+        ConfigField::Output,
+    ];
+
     /// Everything one lane keeps in `tracks_config`, which is everything about
     /// it except the two targets — the tap and the feed — that stay columned
     /// because each is a discriminant and a foreign key rather than a value.
