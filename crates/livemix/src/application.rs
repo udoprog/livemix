@@ -448,6 +448,14 @@ where
             // borrowed thread outlives the borrow. Owning the thread is also what
             // makes the deadline below the only wait there is, since the runtime
             // never has to be shut down around it.
+            // Asked here rather than where a device is made, which is on the
+            // audio thread: the answer is a `stat`, and a device names an icon
+            // only when livemix has actually installed one — see
+            // `install::installed_icon` for why naming one that is not there is
+            // worse than naming none. Once per launch, so `--install` run since
+            // takes effect on the next one.
+            let icon = crate::install::installed_icon();
+
             thread::Builder::new()
                 .name(AUDIO_THREAD.to_owned())
                 .spawn({
@@ -462,8 +470,12 @@ where
                         let _ = started.send(realtime::Thread::current());
 
                         let result = (|| -> Result<()> {
-                            let mut audio_backend =
-                                AudioBackend::new(&audio_shutdown, &audio_notify, &audio_client)?;
+                            let mut audio_backend = AudioBackend::new(
+                                &audio_shutdown,
+                                &audio_notify,
+                                &audio_client,
+                                icon,
+                            )?;
 
                             audio_backend.run()
                         })();

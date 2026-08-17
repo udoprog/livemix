@@ -127,6 +127,9 @@ struct Bridge {
     /// Where each side's ports sit in the mixer's own tables.
     input_slots: Slots,
     output_slots: Slots,
+    /// The icon a device names itself by, when livemix has actually installed
+    /// one. Resolved once, off this thread; see `device_props`.
+    icon: Option<String>,
 }
 
 impl Bridge {
@@ -252,7 +255,7 @@ impl Bridge {
 
         let mut properties = Properties::new();
 
-        for (key, value) in device_props(port, direction, &p.name, p.kind) {
+        for (key, value) in device_props(port, direction, &p.name, p.kind, self.icon.as_deref()) {
             properties.insert(key, &value);
         }
 
@@ -726,12 +729,46 @@ where
     Ok(())
 }
 
+/// The identifier a device is known by in the graph: `livemix.<port name>`.
+///
+/// **Both halves earn their place.** The prefix is what tells a patchbay row, a
+/// `pactl` listing and a stored default apart from whatever else on the machine
+/// happens to be called *microphone*; the port's own name is what the hand that
+/// made it recognises. A name is not a description, so it is folded to the
+/// alphanumerics and the hyphens every other device on the system spells itself
+/// with (`alsa_input.usb-…`) rather than carrying the spaces and punctuation a
+/// strip may be called by.
+///
+/// A channel nobody has named, or one named entirely in punctuation, falls back
+/// to its identifier: a device that ends up called `livemix.` is one nothing can
+/// be aimed at, and two of them are the same device twice.
+fn device_node_name(port: ApiPortId, port_name: &str) -> String {
+    let mut slug = String::with_capacity(port_name.len());
+
+    for c in port_name.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.extend(c.to_lowercase());
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+
+    let slug = slug.trim_matches('-');
+
+    if slug.is_empty() {
+        return format!("livemix.{port}");
+    }
+
+    format!("livemix.{slug}")
+}
+
 fn device_props(
     port: ApiPortId,
     direction: Direction,
     port_name: &str,
     kind: Kind,
-) -> [(&'static str, String); 9] {
+    icon: Option<&str>,
+) -> Vec<(&'static str, String)> {
     // A channel nobody has named still has to be findable in a device list, and
     // an empty name there is a row with nothing in it.
     let name = if port_name.is_empty() {
@@ -740,9 +777,14 @@ fn device_props(
         port_name.to_owned()
     };
 
-    [
-        (prop::NODE_NAME.as_str(), name.clone()),
-        (prop::NODE_DESCRIPTION.as_str(), name),
+    let mut props = vec![
+        (prop::NODE_NAME.as_str(), device_node_name(port, port_name)),
+        // **What a device list actually shows, and it says whose it is.** The
+        // strip's own name comes first because that is what the hand that made
+        // it is looking for; the mixer's name follows, because a row called
+        // *to discord* among a machine's sound cards says nothing about where it
+        // came from or what turns it off.
+        (prop::NODE_DESCRIPTION.as_str(), format!("{name} (livemix)")),
         (
             prop::MEDIA_CLASS.as_str(),
             match direction {
@@ -772,7 +814,20 @@ fn device_props(
         // choose again elsewhere. The port identifier rather than a bare flag,
         // so a node in the graph can be traced back to the strip it stands for.
         (LIVEMIX_PORT, port.to_string()),
-    ]
+    ];
+
+    // **Named only when it is actually installed**, which is the rule
+    // `Autostart::with_icon` follows and for the same reason: an icon *name* is
+    // a theme lookup, and a desktop handed one it cannot resolve draws the
+    // broken-image placeholder rather than falling back to the generic device
+    // icon it would have drawn for a device that named none. See
+    // `install::installed_icon`, which is asked once at startup — this runs on
+    // the audio thread, where a question for the file system does not belong.
+    if let Some(icon) = icon {
+        props.push((prop::DEVICE_ICON_NAME.as_str(), icon.to_owned()));
+    }
+
+    props
 }
 
 /// The local PipeWire ports backing one livemix port.
@@ -1079,10 +1134,15 @@ unsafe impl Send for AudioBackend<'_> {}
 
 impl<'a> AudioBackend<'a> {
     /// Construct a new audio backend.
+    /// The `icon` is the theme name a device publishes, or `None` where livemix
+    /// has not installed one. Resolved by the caller because the answer is a
+    /// question for the file system and this is the thread that must not ask
+    /// one; see `device_props`.
     pub(crate) fn new(
         shutdown: &'a EventFd,
         notify: &'a EventFd,
         client: &'a SharedClient,
+        icon: Option<String>,
     ) -> Result<Self> {
         let poll = Poll::new()?;
 
@@ -1117,6 +1177,7 @@ impl<'a> AudioBackend<'a> {
                 to_device: HashMap::new(),
                 input_slots: Slots::default(),
                 output_slots: Slots::default(),
+                icon,
             },
             inner: Processor::new(),
             shutdown_token,
@@ -1369,6 +1430,15 @@ impl<'a> AudioBackend<'a> {
                     // see `LIVEMIX_GROUP`. Set here rather than only on the
                     // devices, because a group needs both ends to name it.
                     properties.insert(prop::NODE_GROUP, LIVEMIX_GROUP);
+
+                    // The same icon the devices name, and for the same reason:
+                    // this node is what a patchbay draws the whole mixer as, and
+                    // it is the one row there that is livemix itself rather than
+                    // one of its channels. Named only when it is installed; see
+                    // `device_props`.
+                    if let Some(icon) = &self.bridge.icon {
+                        properties.insert(prop::DEVICE_ICON_NAME, icon);
+                    }
 
                     self.stream.create_object("client-node", &properties)?;
                 }
@@ -2237,7 +2307,9 @@ impl Bridge {
                     if host != node_id {
                         let node = stream.node_mut(host)?;
 
-                        for (key, value) in device_props(id, direction, &p.name, p.kind) {
+                        for (key, value) in
+                            device_props(id, direction, &p.name, p.kind, self.icon.as_deref())
+                        {
                             host_changed |= node.set_prop(key, &value);
                         }
                     }
@@ -3936,7 +4008,7 @@ mod tests {
     #[test]
     fn a_device_publishes_the_class_its_direction_implies() {
         let class = |direction| {
-            device_props(ApiPortId::new(1), direction, "mic", Kind::Mono)
+            device_props(ApiPortId::new(1), direction, "mic", Kind::Mono, None)
                 .into_iter()
                 .find(|(key, _)| *key == prop::MEDIA_CLASS.as_str())
                 .map(|(_, value)| value)
@@ -3948,10 +4020,21 @@ mod tests {
 
     /// A device is found in a list by its name, so a channel nobody has named
     /// still needs one: an empty `node.description` is a row with nothing in it.
+    ///
+    /// **And what it is called says whose it is.** A row called *Talkback* among
+    /// a machine's sound cards says nothing about where it came from or what
+    /// turns it off, so the mixer's name follows the strip's — the strip's
+    /// first, because that is what the hand that made it is looking for.
     #[test]
     fn a_device_is_named_after_its_port_and_never_after_nothing() {
         let named = |name| {
-            let props = device_props(ApiPortId::new(9), Direction::Output, name, Kind::Stereo);
+            let props = device_props(
+                ApiPortId::new(9),
+                Direction::Output,
+                name,
+                Kind::Stereo,
+                None,
+            );
 
             props
                 .into_iter()
@@ -3960,18 +4043,79 @@ mod tests {
                 .expect("a device says what it is called")
         };
 
-        assert_eq!(named("Talkback"), "Talkback");
+        assert_eq!(named("Talkback"), "Talkback (livemix)");
         assert!(
-            !named("").is_empty(),
+            !named("").starts_with(" ("),
             "a channel nobody has named still needs one in a device list"
         );
 
         // And the width it publishes is the strip's, which is what makes a
         // stereo channel arrive as one device rather than two.
-        let props = device_props(ApiPortId::new(9), Direction::Output, "x", Kind::Stereo);
+        let props = device_props(
+            ApiPortId::new(9),
+            Direction::Output,
+            "x",
+            Kind::Stereo,
+            None,
+        );
 
         assert!(props.contains(&(prop::AUDIO_CHANNELS.as_str(), "2".to_owned())));
         assert!(props.contains(&(prop::AUDIO_POSITION.as_str(), "FL,FR".to_owned())));
+    }
+
+    /// **The identifier is the mixer's name and the strip's**, folded to what a
+    /// device name is spelled with everywhere else on the machine.
+    ///
+    /// It is what a patchbay row, a `pactl` listing and a stored default are all
+    /// keyed on, so it has to say livemix — and it has to stay a name rather
+    /// than becoming a description, which is why the spaces and punctuation a
+    /// strip may be called by do not survive it.
+    #[test]
+    fn a_device_is_identified_as_livemixs() {
+        let name = |port, given| {
+            device_props(
+                ApiPortId::new(port),
+                Direction::Output,
+                given,
+                Kind::Mono,
+                None,
+            )
+            .into_iter()
+            .find(|(key, _)| *key == prop::NODE_NAME.as_str())
+            .map(|(_, value)| value)
+            .expect("a device has a name")
+        };
+
+        assert_eq!(name(1, "to discord"), "livemix.to-discord");
+        assert_eq!(name(1, "AG06  /  main"), "livemix.ag06-main");
+
+        // A name that is nothing but punctuation folds away to nothing, and a
+        // device called `livemix.` is one nothing can be aimed at — two of them
+        // are the same device twice.
+        assert_ne!(name(1, "***"), name(2, "***"));
+        assert_ne!(name(1, ""), name(2, ""));
+    }
+
+    /// An icon is *named* rather than carried, so a name nothing resolves is a
+    /// broken picture where saying nothing would have left the desktop's own.
+    /// See `install::installed_icon`, which is what decides.
+    #[test]
+    fn a_device_names_an_icon_only_when_there_is_one() {
+        let icon = |installed| {
+            device_props(
+                ApiPortId::new(1),
+                Direction::Output,
+                "mic",
+                Kind::Mono,
+                installed,
+            )
+            .into_iter()
+            .find(|(key, _)| *key == prop::DEVICE_ICON_NAME.as_str())
+            .map(|(_, value)| value)
+        };
+
+        assert_eq!(icon(Some("livemix")).as_deref(), Some("livemix"));
+        assert_eq!(icon(None), None);
     }
 
     /// **A device is on the mixer's clock, and one constant is what says so.**
@@ -3984,7 +4128,13 @@ mod tests {
     /// not a broken build or a silent port, it is a click every few minutes.
     #[test]
     fn a_device_is_scheduled_with_the_mixer() {
-        let props = device_props(ApiPortId::new(3), Direction::Input, "call", Kind::Mono);
+        let props = device_props(
+            ApiPortId::new(3),
+            Direction::Input,
+            "call",
+            Kind::Mono,
+            None,
+        );
 
         assert!(props.contains(&(prop::NODE_GROUP.as_str(), LIVEMIX_GROUP.to_owned())));
     }
