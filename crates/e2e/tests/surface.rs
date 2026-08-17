@@ -22,8 +22,8 @@ const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIP: &str = "strip[data-target-type='port']";
 const PORT_MUTE: &str = "strip[data-target-type='port'] [data-test='mute']";
 
-/// The status bar button that makes a surface, and the window one appears in.
-const ADD_SURFACE: &str = "[data-test='status-add-surface']";
+/// The windows-menu row that makes a surface, and the window one appears in.
+const ADD_SURFACE: &str = "status-add-surface";
 const SURFACE_WINDOW: &str = "[data-window^='surface:']";
 const SURFACE: &str = "[data-test='surface']";
 
@@ -417,7 +417,7 @@ async fn a_control_can_be_added_to_a_surface_that_already_exists() -> Result<()>
         driver.wait_page("page-mix").await?;
         add_input(driver).await?;
 
-        driver.find_one_by(ADD_SURFACE).await?.click().await?;
+        driver.open_window(ADD_SURFACE).await?;
         driver.wait_count(SURFACE_WINDOW, 1).await?;
         driver.wait_count(CELL, 0).await?;
 

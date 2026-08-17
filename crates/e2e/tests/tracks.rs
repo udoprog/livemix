@@ -7,8 +7,9 @@
 
 use e2e::prelude::*;
 
-/// The status bar's tracks button, and the grid button in the window it opens.
-const TRACKS_BUTTON: &str = "[data-test='status-tracks']";
+/// The tracks row of the status bar's windows menu, and the grid button in the
+/// window it opens.
+const TRACKS_ENTRY: &str = "status-tracks";
 const GRID_BUTTON: &str = "[data-test='grid']";
 
 /// The menu that button opens: one row per stop offered, and the field beside
@@ -55,7 +56,7 @@ fn retype(text: &str) -> String {
 async fn a_grid_can_be_any_interval_in_seconds() -> Result<()> {
     e2e::run(async |driver, _| {
         driver.wait_page("page-mix").await?;
-        driver.find_one_by(TRACKS_BUTTON).await?.click().await?;
+        driver.open_window(TRACKS_ENTRY).await?;
 
         driver.find_one_by(GRID_BUTTON).await?.click().await?;
         driver.wait_count(GRID_CUSTOM, 1).await?;
@@ -118,7 +119,7 @@ async fn a_named_button_takes_the_room_the_glyph_beside_it_does_not() -> Result<
 
         driver.press_nth(STRIP_RECORD, 0).await?;
 
-        driver.find_one_by(TRACKS_BUTTON).await?.click().await?;
+        driver.open_window(TRACKS_ENTRY).await?;
         driver.wait_count(LANE_HEAD, 1).await?;
 
         // Everything a lane can be told, at every height; a right-click on the
@@ -194,7 +195,7 @@ async fn import_take(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Re
     driver.find_one_by(EDIT).await?.click().await?;
     driver.press_nth(STRIP_RECORD, 0).await?;
 
-    driver.find_one_by(TRACKS_BUTTON).await?.click().await?;
+    driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
 
     let wav = session.write_wav("import.wav", 44_100, 44_100)?;

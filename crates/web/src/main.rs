@@ -2251,10 +2251,29 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     };
 
     // Everything livemix shows is a window, so everything it shows is opened
-    // from here. Icons rather than words because they are a fixed set that does
-    // not grow with the mix: a row of four is read at a glance where four
-    // labelled buttons is a menu bar.
+    // from here — as **one menu**, not as a row of glyphs.
+    //
+    // A row of icons is read at a glance for as long as it is short. Nine of
+    // them is not a row, it is a bar that has to be learned: each picture is the
+    // only thing saying what it opens, so the only way to find out is to hover
+    // every one of them in turn, and the readings beside it — the clock, the
+    // load, the transport — are crowded out by a set that has nothing to do with
+    // them. A menu says it in words, keeps the same pictures beside those words,
+    // groups them by what they are about, and costs the bar one button.
     let windows = use_context::<OpenWindows>().expect("Expected open windows in context");
+
+    let windows_open = use_state(|| false);
+    let windows_anchor = use_node_ref();
+
+    let on_windows = {
+        let windows_open = windows_open.clone();
+        Callback::from(move |_: MouseEvent| windows_open.set(!*windows_open))
+    };
+
+    let on_windows_close = {
+        let windows_open = windows_open.clone();
+        Callback::from(move |()| windows_open.set(false))
+    };
 
     // Another mixer, showing everything, for a tab to be narrowed down into.
     //
@@ -2267,8 +2286,10 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     let on_add_mix = {
         let windows = windows.clone();
         let mix_view = mix_view.clone();
+        let windows_open = windows_open.clone();
 
         Callback::from(move |_: MouseEvent| {
+            windows_open.set(false);
             windows.show(WindowKind::Mix(mix_view.add_view()));
         })
     };
@@ -2281,42 +2302,64 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     let on_add_surface = {
         let windows = windows.clone();
         let surface_view = surface_view.clone();
+        let windows_open = windows_open.clone();
 
         Callback::from(move |_: MouseEvent| {
+            windows_open.set(false);
             windows.show(WindowKind::Surface(surface_view.add_surface()));
         })
     };
 
-    // The icon is the window's own, not this button's: the thing you press and
-    // the thing that appears wear the same picture because there is only one
-    // answer to what that picture is.
-    // Opens; never closes. These are the four windows with nowhere else to be
-    // asked for, and more than one of them is a normal thing to want up at
-    // once: a press that put the last one away would be spending the button on
-    // undoing itself. A window is closed from its own titlebar, which is where
-    // closing anything else lives too.
-    let window_button = |id: WindowKind, hint: &'static str| {
-        // Lit by the window rather than by what it is showing: a links window
-        // narrowed to one port is the links window, so the button is lit and
-        // pressing it widens that window back to the whole side.
-        let open = windows.showing(id);
-        let onclick = {
-            let windows = windows.clone();
-            Callback::from(move |_: MouseEvent| windows.show(id))
-        };
-
+    // One row of the menu: what is opened, said in a word, with the window's own
+    // picture beside it and the whole of what it is a hover away.
+    //
+    // The icon is the window's own, not this row's: the thing you press and the
+    // thing that appears wear the same picture because there is only one answer
+    // to what that picture is. It is the ordinary `.menu-option` every other
+    // menu in the application is built from, so a window is picked here the same
+    // way a buffer size or a session is.
+    let window_row = |icon: &'static str,
+                      label: &'static str,
+                      hint: &'static str,
+                      active: bool,
+                      onclick: Callback<MouseEvent>| {
         html! {
-            // The glyph is the button. The status bar sizes what is in it, so a
-            // span wrapped round this one to give it a height would be an element
-            // that exists to restate the bar's own line.
-            <span
-                class={classes!("icon", "clickable", id.icon(), open.then_some("primary"))}
+            <button
+                type="button"
+                class={classes!("menu-option", active.then_some("active"))}
                 title={l10n.text(hint)}
-                aria-pressed={open.to_string()}
+                aria-pressed={active.to_string()}
                 data-test={hint}
                 {onclick}
-            />
+            >
+                <span class={classes!("icon", icon)} />
+                <span class="fill">{l10n.text(label)}</span>
+            </button>
         }
+    };
+
+    // Opens; never closes. These are the windows with nowhere else to be asked
+    // for, and more than one of them is a normal thing to want up at once: a
+    // press that put the last one away would be spending the row on undoing
+    // itself. A window is closed from its own titlebar, which is where closing
+    // anything else lives too.
+    let window_entry = |id: WindowKind, label: &'static str, hint: &'static str| {
+        // Marked by the window rather than by what it is showing: a links window
+        // narrowed to one port is the links window, so the row is marked and
+        // pressing it widens that window back to the whole side.
+        let open = windows.showing(id);
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            Callback::from(move |_: MouseEvent| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        window_row(id.icon(), label, hint, open, onclick)
     };
 
     let (icon, icon_color, title) = if props.connected {
@@ -2448,49 +2491,106 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             <TransportBar ready={props.ready} class="status-transport" shortcuts={true} />
 
             // **Only while something is soloed**, and blinking while it is; see
-            // `ClearSolo`. It stands with the readings rather than with the
-            // window buttons because that is what it is — a report that the mix
+            // `ClearSolo`. It stands with the readings rather than in the
+            // windows menu because that is what it is — a report that the mix
             // is not what it looks like — and it is the one reading here that
             // can be answered by pressing it.
             <ClearSolo ready={props.ready} />
 
             // The windows livemix can show that nothing else opens. A strip
             // opens its own effects and its own routes, and the analyzer follows
-            // what is being analyzed; these four have nowhere else to be asked
-            // for.
-            <span class="status-windows">
-                <span
-                    class={classes!("icon", "clickable", WindowKind::Mix(FIRST_VIEW).icon())}
-                    title={l10n.text("status-add-mix")}
-                    data-test="status-add-mix"
-                    onclick={on_add_mix}
-                />
+            // what is being analyzed; these have nowhere else to be asked for.
+            //
+            // A stack of panels, which is what the menu is a list of.
+            <span
+                ref={windows_anchor.clone()}
+                class="icon clickable rectangle-stack"
+                title={l10n.text("windows-open")}
+                data-test="status-windows"
+                aria-haspopup="menu"
+                aria-expanded={(*windows_open).to_string()}
+                onclick={on_windows}
+            />
 
-                <span
-                    class={classes!(
-                        "icon",
-                        "clickable",
-                        WindowKind::Surface(SurfaceId::EMPTY).icon(),
-                    )}
-                    title={l10n.text("status-add-surface")}
-                    data-test="status-add-surface"
-                    onclick={on_add_surface}
-                />
+            if *windows_open {
+                <ContextMenu
+                    icon="rectangle-stack"
+                    prompt={l10n.text("windows-prompt")}
+                    help={l10n.text("windows-help")}
+                    anchor={windows_anchor.clone()}
+                    on_close={on_windows_close}
+                >
+                    // **What is worked on**, in the order a desk is built: the
+                    // mix, a surface of the controls worth reaching for, and the
+                    // tape. Each is a thing to be in front of rather than a
+                    // panel consulted beside one, which is also why all three
+                    // dock in the centre.
+                    <span class="form-hint">{l10n.text("windows-working")}</span>
+                    <div class="menu-list">
+                        {window_row(
+                            WindowKind::Mix(FIRST_VIEW).icon(),
+                            "windows-add-mix",
+                            "status-add-mix",
+                            false,
+                            on_add_mix,
+                        )}
+                        {window_row(
+                            WindowKind::Surface(SurfaceId::EMPTY).icon(),
+                            "windows-add-surface",
+                            "status-add-surface",
+                            false,
+                            on_add_surface,
+                        )}
+                        {window_entry(WindowKind::Tracks, "window-tracks", "status-tracks")}
+                    </div>
 
-                {window_button(WindowKind::Settings, "status-settings")}
-                {window_button(
-                    WindowKind::Graph(GraphFilter::side(Direction::Input)),
-                    "status-graph-inputs",
-                )}
-                {window_button(WindowKind::Routing(RoutingFilter::default()), "status-routing")}
-                {window_button(WindowKind::Sidechains, "status-sidechains")}
-                {window_button(WindowKind::Tracks, "status-tracks")}
-                {window_button(WindowKind::Inspector, "status-inspector")}
-                {window_button(
-                    WindowKind::Graph(GraphFilter::side(Direction::Output)),
-                    "status-graph-outputs",
-                )}
-            </span>
+                    // **Routing is its own section**, and it is the one section
+                    // here with an order that means something: what the graph
+                    // sends in, what livemix does with it, where it goes out.
+                    // Read down, it is the path a signal takes through the
+                    // machine, which is the same reading the two sides of the
+                    // patchbay are docked left and right to give. A sidechain is
+                    // wiring too — it is where a detector listens and where an
+                    // effect's second output is delivered — so it belongs to
+                    // this question rather than beside the settings.
+                    <span class="form-hint">{l10n.text("windows-routing")}</span>
+                    <div class="menu-list">
+                        {window_entry(
+                            WindowKind::Graph(GraphFilter::side(Direction::Input)),
+                            "window-graph-inputs",
+                            "status-graph-inputs",
+                        )}
+                        {window_entry(
+                            WindowKind::Routing(RoutingFilter::default()),
+                            "window-routing",
+                            "status-routing",
+                        )}
+                        {window_entry(
+                            WindowKind::Graph(GraphFilter::side(Direction::Output)),
+                            "window-graph-outputs",
+                            "status-graph-outputs",
+                        )}
+                        {window_entry(
+                            WindowKind::Sidechains,
+                            "window-sidechains",
+                            "status-sidechains",
+                        )}
+                    </div>
+
+                    // What livemix says about itself, and what it is set to.
+                    // Neither is mixed with, which is the whole of why they are
+                    // last.
+                    <span class="form-hint">{l10n.text("windows-about")}</span>
+                    <div class="menu-list">
+                        {window_entry(
+                            WindowKind::Inspector,
+                            "window-inspector",
+                            "status-inspector",
+                        )}
+                        {window_entry(WindowKind::Settings, "window-settings", "status-settings")}
+                    </div>
+                </ContextMenu>
+            }
 
             // Pushed to the far end of the bar: which session this browser is
             // looking through and which language it is reading are choices about

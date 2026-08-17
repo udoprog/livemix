@@ -378,11 +378,7 @@ async fn the_matrix_makes_and_breaks_a_link() -> Result<()> {
         open_plugin(driver, COMPRESSOR).await?;
         driver.wait_count(SIDECHAIN, 1).await?;
 
-        driver
-            .find_one_by("[data-test='status-sidechains']")
-            .await?
-            .click()
-            .await?;
+        driver.open_window("status-sidechains").await?;
 
         // One column for the one detector, and a row per input port. The cell
         // where the compressor meets the strip it runs on is not offered.
@@ -447,11 +443,7 @@ async fn the_matrix_taps_a_plugin_output_into_ports() -> Result<()> {
         open_plugin(driver, REVERB).await?;
         driver.wait_count(EDITOR, 1).await?;
 
-        driver
-            .find_one_by("[data-test='status-sidechains']")
-            .await?
-            .click()
-            .await?;
+        driver.open_window("status-sidechains").await?;
 
         // Three outputs against two destinations, and nothing routed yet.
         driver.wait_count(TAP_ROW, 3).await?;

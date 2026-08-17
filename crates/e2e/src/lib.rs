@@ -650,6 +650,26 @@ impl TestDriver {
     // status bar or from the strip that owns it, so a test presses the same
     // thing a hand would.
 
+    /// Open one of the windows the status bar offers, named by its `data-test`.
+    ///
+    /// Two presses rather than one: the status bar carries a single button now,
+    /// and the windows it can open are rows of the menu behind it. A helper
+    /// rather than the pair written out at each of the dozen call sites,
+    /// because the shape of that gesture is exactly the sort of thing that
+    /// changes again.
+    ///
+    /// Both presses go through [`Self::press_nth`], which re-finds what it is
+    /// pressing: the menu is rendered through the portal after the button's own
+    /// render, so the row can appear a frame later than the press that asked
+    /// for it.
+    pub async fn open_window(&self, test: &str) -> Result<()> {
+        tracing::info!(test, "Opening a window from the status bar");
+
+        self.press_nth("[data-test='status-windows']", 0).await?;
+        self.press_nth(By::Css(&format!("[data-test='{test}']")), 0)
+            .await
+    }
+
     common!();
 }
 

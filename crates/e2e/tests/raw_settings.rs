@@ -13,8 +13,9 @@
 
 use e2e::prelude::*;
 
-/// The status bar's settings button, and the tab that opens this page.
-const SETTINGS_BUTTON: &str = "[data-test='status-settings']";
+/// The settings row of the status bar's windows menu, and the tab that opens
+/// this page.
+const SETTINGS_ENTRY: &str = "status-settings";
 const RAW_TAB: &str = "[data-test='settings-tab-raw']";
 
 /// The rows: one table per scope that has anything in it, a key and an editable
@@ -73,7 +74,7 @@ fn retype(text: &str) -> String {
 /// for the session to hold something.
 async fn open_raw(driver: &e2e::TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;
-    driver.find_one_by(SETTINGS_BUTTON).await?.click().await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(RAW_TAB).await?.click().await?;
     driver.wait_count(RAW_TABLE, 1).await?;
     Ok(())

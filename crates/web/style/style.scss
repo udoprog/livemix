@@ -399,13 +399,11 @@ status {
     }
 }
 
-// The windows the status bar can open, kept together so they read as one set.
-.status-windows {
-    display: flex;
-    align-items: center;
-    flex-direction: row;
-    gap: $text-gap;
-}
+// There is no rule for the windows the status bar can open, and that is the
+// point: they were a run of nine glyphs kept together by one, and they are one
+// button opening one `.context-menu` now. What lays the menu out is
+// `.menu-list` and `.menu-option`, which every other menu in the application is
+// already built from.
 
 // Pushed to the far end of the bar, however few or many indicators precede it:
 // what is in here is a choice about this browser rather than a reading from the

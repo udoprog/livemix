@@ -15,10 +15,10 @@
 
 use e2e::prelude::*;
 
-/// The status bar's settings button, and the window it opens. Settings is not
-/// part of the layout livemix ships, which is what makes it worth opening: a
-/// session that has never been arranged cannot have it.
-const SETTINGS_BUTTON: &str = "[data-test='status-settings']";
+/// The settings row of the status bar's windows menu, and the window it opens.
+/// Settings is not part of the layout livemix ships, which is what makes it
+/// worth opening: a session that has never been arranged cannot have it.
+const SETTINGS_ENTRY: &str = "status-settings";
 const SETTINGS_WINDOW: &str = "[data-window='settings']";
 
 /// The session picker, and the button in it that makes one.
@@ -67,7 +67,7 @@ async fn joining_a_session_puts_the_surface_back() -> Result<()> {
 
         // Arrange the session that is being left into something the one being
         // joined cannot have arrived at by itself.
-        driver.find_one_by(SETTINGS_BUTTON).await?.click().await?;
+        driver.open_window(SETTINGS_ENTRY).await?;
         driver.wait_count(SETTINGS_WINDOW, 1).await?;
 
         driver.find_one_by(SESSION_SELECT).await?.click().await?;
@@ -205,7 +205,7 @@ async fn a_session_comes_back_to_the_arrangement_it_was_left_in() -> Result<()> 
 
         // Arrange the default session into something a session nobody has
         // arranged cannot be mistaken for.
-        driver.find_one_by(SETTINGS_BUTTON).await?.click().await?;
+        driver.open_window(SETTINGS_ENTRY).await?;
         driver.wait_count(SETTINGS_WINDOW, 1).await?;
 
         driver.find_one_by(SESSION_SELECT).await?.click().await?;

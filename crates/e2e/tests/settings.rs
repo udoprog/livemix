@@ -6,8 +6,9 @@
 
 use e2e::prelude::*;
 
-/// The status bar's settings button, and the tabs that open two of the pages.
-const SETTINGS_BUTTON: &str = "[data-test='status-settings']";
+/// The settings row of the status bar's windows menu, and the tabs that open
+/// two of the pages.
+const SETTINGS_ENTRY: &str = "status-settings";
 const SOLO_TAB: &str = "[data-test='settings-tab-solo']";
 const TRACKS_TAB: &str = "[data-test='settings-tab-tracks']";
 
@@ -29,7 +30,7 @@ const RETURN: &str = "[data-test='tracks-return']";
 async fn a_binary_setting_is_one_button_that_says_its_state() -> Result<()> {
     e2e::run(async |driver, _| {
         driver.wait_page("page-mix").await?;
-        driver.find_one_by(SETTINGS_BUTTON).await?.click().await?;
+        driver.open_window(SETTINGS_ENTRY).await?;
         driver.find_one_by(SOLO_TAB).await?.click().await?;
 
         // One control for the setting, not two.
@@ -67,7 +68,7 @@ async fn a_binary_setting_is_one_button_that_says_its_state() -> Result<()> {
 async fn every_page_draws_the_same_switch() -> Result<()> {
     e2e::run(async |driver, _| {
         driver.wait_page("page-mix").await?;
-        driver.find_one_by(SETTINGS_BUTTON).await?.click().await?;
+        driver.open_window(SETTINGS_ENTRY).await?;
         driver.find_one_by(TRACKS_TAB).await?.click().await?;
 
         driver.wait_count(RETURN, 1).await?;

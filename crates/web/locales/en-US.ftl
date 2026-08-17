@@ -13,10 +13,22 @@ status-dsp-tight = The slowest recent cycle used { $percent }% of the { $budget 
 status-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has: the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
 status-dsp-glitches = { $count } cycles dropped in the last minute. Click for details.
 status-add-mix = Open another mixer, showing everything, to narrow into a tab of its own
-status-settings = Settings
+status-settings = Settings: everything about livemix that is set rather than mixed
 status-routing = Routing: how the ports and buses are wired to each other through buses
 status-graph-inputs = Inputs: what the rest of the graph sends into livemix
 status-graph-outputs = Outputs: where livemix sends what it has mixed
+
+# The one menu the windows above are opened from. The names here are what is
+# opened; the hints beside them (the `status-*` lines) are what it is for.
+windows-open = Open a window
+windows-prompt = Windows
+windows-help = Everything livemix shows is a window. A strip opens its own effects and its own routes, and the analyzer follows what is being analyzed; these are the ones with nowhere else to be asked for.
+windows-working = Worked on
+windows-routing = Routing
+windows-about = About livemix
+# Both make a new one every time, so neither is ever marked as already open.
+windows-add-mix = New mixer
+windows-add-surface = New control surface
 status-clock = Buffer size: click to pick one, which is applied to the graph straight away
 status-clock-at = Buffer size, currently { $frames }; click to pick another, which is applied to the graph straight away
 

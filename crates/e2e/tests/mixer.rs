@@ -549,11 +549,7 @@ async fn the_status_bar_opens_another_mixer() -> Result<()> {
             .wait_count("[data-window^='mix:'] .window-title-text", 1)
             .await?;
 
-        driver
-            .find_one_by("[data-test='status-add-mix']")
-            .await?
-            .click()
-            .await?;
+        driver.open_window("status-add-mix").await?;
 
         // Two now, taking turns in the centre.
         driver.wait_count(".window-tabs .tab", 2).await?;
@@ -592,6 +588,84 @@ async fn the_status_bar_opens_another_mixer() -> Result<()> {
             .find_one_by(".window-tabs .tab.active")
             .await?
             .click()
+            .await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Every window the status bar can open is a **named row of one menu**, grouped
+/// by what it is about, and a row says in words what its picture opens.
+///
+/// This is the whole of what the change bought, so it is what is asserted: the
+/// bar carries one button rather than nine glyphs, the rows read as names, and
+/// routing is a section of its own with the signal's own order down it. A run of
+/// icons would still have passed a test that only checked that the windows can
+/// be opened.
+///
+/// The last look is the one worth having: a row is *marked* once its window is
+/// up, which is what the lit glyph used to say and is the only thing in the menu
+/// that has to be read back out of the model.
+#[tokio::test]
+#[tracing::instrument]
+async fn the_status_bar_opens_every_window_from_one_menu() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // One button, and nothing else in the bar standing for a window.
+        driver.wait_count("[data-test='status-windows']", 1).await?;
+        driver.wait_count(".context-menu", 0).await?;
+
+        driver.press_nth("[data-test='status-windows']", 0).await?;
+
+        // Three sections, and routing is one of them by itself.
+        driver
+            .wait_texts(
+                ".context-menu .form-hint",
+                ["Worked on", "Routing", "About livemix"],
+            )
+            .await?;
+
+        // Every row, in the order the sections above put them. Read down, the
+        // routing four are the path a signal takes: in, through, out, and the
+        // wiring around a detector.
+        driver
+            .wait_texts(
+                ".context-menu .menu-option",
+                [
+                    "New mixer",
+                    "New control surface",
+                    "Tracks",
+                    "Inputs",
+                    "Routing",
+                    "Outputs",
+                    "Sidechains",
+                    "Inspector",
+                    "Settings",
+                ],
+            )
+            .await?;
+
+        // Nothing is marked yet: none of these windows is part of the layout
+        // livemix ships.
+        driver.wait_count(".context-menu .menu-option.active", 0).await?;
+
+        driver
+            .press_nth("[data-test='status-routing']", 0)
+            .await?;
+
+        // The press opens the window and takes the menu with it.
+        driver.wait_count("[data-window^='routing:']", 1).await?;
+        driver.wait_count(".context-menu", 0).await?;
+
+        // And the row for it is marked the next time the menu is opened, which
+        // is the model being read back rather than the press being remembered.
+        driver.press_nth("[data-test='status-windows']", 0).await?;
+        driver
+            .wait_texts(".context-menu .menu-option.active", ["Routing"])
             .await?;
 
         Ok(())
@@ -667,11 +741,7 @@ async fn the_last_mixer_can_be_closed() -> Result<()> {
         driver.wait_count("workspace", 0).await?;
 
         // And the status bar brings one back, which is the only way left.
-        driver
-            .find_one_by("[data-test='status-add-mix']")
-            .await?
-            .click()
-            .await?;
+        driver.open_window("status-add-mix").await?;
 
         driver.wait_count("workspace", 1).await?;
         Ok(())
@@ -697,11 +767,7 @@ async fn a_maximized_window_covers_the_workspace() -> Result<()> {
         driver.wait_page("page-mix").await?;
 
         // A second window, so there is something behind the first to cover.
-        driver
-            .find_one_by("[data-test='status-settings']")
-            .await?
-            .click()
-            .await?;
+        driver.open_window("status-settings").await?;
 
         driver.wait_count("[data-window='settings']", 1).await?;
 
@@ -711,11 +777,7 @@ async fn a_maximized_window_covers_the_workspace() -> Result<()> {
 
         ensure!(width > 0.0 && height > 0.0, "the workspace has no size");
 
-        driver
-            .find_one_by("[data-test='status-add-mix']")
-            .await?
-            .click()
-            .await?;
+        driver.open_window("status-add-mix").await?;
 
         driver.wait_count(".window-tabs .tab", 2).await?;
 
@@ -775,11 +837,7 @@ async fn a_tab_dragged_along_its_row_is_replaced_by_its_ghost() -> Result<()> {
         driver.wait_page("page-mix").await?;
 
         // Two mixers, taking turns in the centre.
-        driver
-            .find_one_by("[data-test='status-add-mix']")
-            .await?
-            .click()
-            .await?;
+        driver.open_window("status-add-mix").await?;
 
         driver.wait_count(TABS, 2).await?;
 
@@ -856,11 +914,7 @@ async fn a_window_opened_over_a_maximized_one_joins_it() -> Result<()> {
         // Anything opened from the status bar. The settings dock to the side,
         // which is the case worth testing: without this it would open where the
         // maximized mixer is covering.
-        driver
-            .find_one_by("[data-test='status-settings']")
-            .await?
-            .click()
-            .await?;
+        driver.open_window("status-settings").await?;
 
         driver.wait_count("[data-window='settings']", 1).await?;
 
@@ -896,11 +950,7 @@ async fn the_playhead_reads_the_same_in_both_places() -> Result<()> {
         driver.wait_page("page-mix").await?;
 
         // The tracks window, so there are two of them on screen.
-        driver
-            .find_one_by("[data-test='status-tracks']")
-            .await?
-            .click()
-            .await?;
+        driver.open_window("status-tracks").await?;
 
         driver
             .wait_count("[data-test='transport-clock']", 2)
