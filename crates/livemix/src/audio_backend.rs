@@ -965,6 +965,26 @@ impl<'a> AudioBackend<'a> {
                         let node = self.stream.node_mut(node_id)?;
                         node.params.set_writable(id::Param::PROPS);
                         self.stream.client_node_set_active(node_id, true)?;
+
+                        // **Only the mixer's own node is `current_node`.**
+                        // `Stream::create_object` reports every client node
+                        // through this event, and a port standing as a node of
+                        // its own is one — so a device's creation claimed the
+                        // name the whole pass below is addressed against, and
+                        // the next `update_from_client` looked every livemix
+                        // port's local ids up in the *device's* port table.
+                        // That is `Port N not found in <direction> ports`, and
+                        // it took the audio thread with it a moment after the
+                        // switch was pressed.
+                        //
+                        // A device's node needs nothing here anyway:
+                        // `Bridge::open_device` is called from that same pass
+                        // and the ports, the properties and the scratch are all
+                        // built before it returns.
+                        if self.bridge.device_for_node(node_id).is_some() {
+                            continue;
+                        }
+
                         self.current_node = Some(node_id);
                         self.client.initialize();
                         self.bridge.update_from_client(
