@@ -246,39 +246,11 @@ impl Bridge {
     ) -> Result<usize> {
         let index = self.claim_device();
 
-        let name = if p.name.is_empty() {
-            format!("livemix-{port}")
-        } else {
-            p.name.clone()
-        };
-
         let mut properties = Properties::new();
 
-        properties.insert(prop::NODE_NAME, &name);
-        properties.insert(prop::NODE_DESCRIPTION, &name);
-        properties.insert(
-            prop::MEDIA_CLASS,
-            match direction {
-                Direction::Input => "Audio/Sink",
-                Direction::Output => "Audio/Source",
-            },
-        );
-        properties.insert(prop::MEDIA_TYPE, "Audio");
-        properties.insert(prop::AUDIO_CHANNELS, &p.kind.channels().to_string());
-        properties.insert(
-            prop::AUDIO_POSITION,
-            match p.kind {
-                Kind::Stereo => "FL,FR",
-                _ => "MONO",
-            },
-        );
-        // Nothing here is a sound card, and a session manager that is told so
-        // will not go looking for one to restore a volume from.
-        properties.insert(prop::NODE_VIRTUAL, "true");
-        // What says the node is livemix's, beyond a name a user chose and could
-        // choose again elsewhere. The port identifier rather than a bare flag,
-        // so a node in the graph can be traced back to the strip it stands for.
-        properties.insert(LIVEMIX_PORT, &port.to_string());
+        for (key, value) in device_props(port, direction, p) {
+            properties.insert(key, &value);
+        }
 
         let ObjectKind::Node(node) = stream.create_object("client-node", &properties)? else {
             bail!("Asked for a client node for {port} and was given something else");
@@ -330,6 +302,60 @@ impl Bridge {
 /// PipeWire defines: everything in `protocol::prop` is a key somebody else also
 /// writes.
 const LIVEMIX_PORT: &str = "livemix.port";
+
+/// Everything a device's node says about itself.
+///
+/// **One list, used to make the node and to restate it.** A port is renamed and
+/// re-widened from the same window the switch is on, and a device whose
+/// properties were only ever set at creation would go on offering the desktop
+/// the name the channel used to have — which is worse than never having been
+/// named, since it is a device list saying something that was true once.
+fn device_props(
+    port: ApiPortId,
+    direction: Direction,
+    p: &crate::shared::Port,
+) -> [(&'static str, String); 8] {
+    // A channel nobody has named still has to be findable in a device list, and
+    // an empty name there is a row with nothing in it.
+    let name = if p.name.is_empty() {
+        format!("livemix-{port}")
+    } else {
+        p.name.clone()
+    };
+
+    [
+        (prop::NODE_NAME.as_str(), name.clone()),
+        (prop::NODE_DESCRIPTION.as_str(), name),
+        (
+            prop::MEDIA_CLASS.as_str(),
+            match direction {
+                Direction::Input => "Audio/Sink",
+                Direction::Output => "Audio/Source",
+            }
+            .to_owned(),
+        ),
+        (prop::MEDIA_TYPE.as_str(), "Audio".to_owned()),
+        (
+            prop::AUDIO_CHANNELS.as_str(),
+            p.kind.channels().to_string(),
+        ),
+        (
+            prop::AUDIO_POSITION.as_str(),
+            match p.kind {
+                Kind::Stereo => "FL,FR",
+                _ => "MONO",
+            }
+            .to_owned(),
+        ),
+        // Nothing here is a sound card, and a session manager told so will not
+        // go looking for one to restore a volume from.
+        (prop::NODE_VIRTUAL.as_str(), "true".to_owned()),
+        // What says the node is livemix's, beyond a name a user chose and could
+        // choose again elsewhere. The port identifier rather than a bare flag,
+        // so a node in the graph can be traced back to the strip it stands for.
+        (LIVEMIX_PORT, port.to_string()),
+    ]
+}
 
 /// The local PipeWire ports backing one livemix port.
 #[derive(Clone)]
@@ -1632,6 +1658,19 @@ impl Bridge {
 
                         if port.props.insert(prop::AUDIO_CHANNEL, audio_channel) {
                             host_changed = true;
+                        }
+                    }
+
+                    // What a device's node says about itself is restated here
+                    // rather than only at creation: the name, the width and the
+                    // channel positions are all edited from the same window the
+                    // switch is on. Nothing is sent when they agree, which is
+                    // every pass but the one that moved something.
+                    if host != node_id {
+                        let node = stream.node_mut(host)?;
+
+                        for (key, value) in device_props(id, direction, p) {
+                            host_changed |= node.set_prop(key, &value);
                         }
                     }
 

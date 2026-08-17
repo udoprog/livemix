@@ -11,6 +11,7 @@ use anyhow::{Result, bail};
 use pod::{AsSlice, DynamicBuf, Object};
 use protocol::Properties;
 use protocol::consts::{self, Activation};
+use protocol::prop::Prop;
 use protocol::ffi;
 use protocol::flags::{self, Status};
 use protocol::id::{self, Param};
@@ -231,6 +232,22 @@ impl ClientNode {
     pub fn set_max_output_ports(&mut self, value: u32) {
         self.max_output_ports = value;
         self.modified = true;
+    }
+
+    /// Set one of the node's properties, answering whether it moved.
+    ///
+    /// A method rather than reaching into `props`, for the reason the two above
+    /// are: what the server is told is only re-sent when the node says it has
+    /// been modified, so a property written directly is one the graph never
+    /// hears about. Answering whether it changed is what lets a caller restate
+    /// its properties on every pass and still send nothing when they agree.
+    pub fn set_prop(&mut self, key: impl AsRef<Prop>, value: &str) -> bool {
+        if !self.props.insert(key, value) {
+            return false;
+        }
+
+        self.modified = true;
+        true
     }
 
     pub fn duration(&self) -> Option<u64> {
