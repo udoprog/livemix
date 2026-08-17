@@ -767,7 +767,15 @@ impl<'a> AudioBackend<'a> {
             // the eventfd it was woken for, so a sweep converges on its own;
             // the bound is there so that a descriptor which somehow stayed
             // readable would cost a few syscalls rather than the cycle.
+            //
+            // The interests each pass changed are applied before the next one,
+            // which is what makes that convergence true of the connection as
+            // well: its write interest is level-triggered and is dropped by the
+            // very flush that emptied the buffer, so a sweep that polled before
+            // applying it would be told the socket is writable for as long as
+            // the bound allowed.
             for _ in 0..POLL_SWEEPS {
+                self.stream.sync_interest(&self.poll)?;
                 self.n = self.poll.poll(&mut self.events, 0)?;
 
                 if self.n == 0 {

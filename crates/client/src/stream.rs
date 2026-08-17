@@ -553,6 +553,21 @@ impl Stream {
             return Ok(Some(StreamEvent::Process(ClientNodeId::new(raw_id))));
         }
 
+        self.sync_interest(poll)?;
+        Ok(None)
+    }
+
+    /// Put every interest this stream has changed into the poll set.
+    ///
+    /// Separate from [`Stream::run`] because a caller that polls again before
+    /// coming back — one gathering everything a cycle signalled before it
+    /// processes any of it — has to be able to apply an interest without also
+    /// draining the events behind it. An interest left unapplied is a poll that
+    /// keeps answering with what has already been served: the connection's
+    /// write interest is level-triggered and is dropped by the flush that
+    /// emptied the buffer, so a poll made before that reaches the kernel says
+    /// the socket is writable and there is nothing left to write.
+    pub fn sync_interest(&mut self, poll: &Poll) -> Result<()> {
         // Before the additions, so a token freed by a destroyed node and handed
         // straight back out cannot be registered and then unregistered in one
         // pass.
@@ -582,7 +597,7 @@ impl Stream {
             poll.modify(fd, token, interest)?;
         }
 
-        Ok(None)
+        Ok(())
     }
 
     #[tracing::instrument(skip(self))]

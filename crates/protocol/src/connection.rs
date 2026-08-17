@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use pod::IntoRaw;
 use pod::{AsSlice, Pod};
-use system::{ChangeInterest, Interest, RecvBuf, SendBuf, UnixStream};
+use system::{ChangeInterest, Interest, RecvBuf, SendBuf, UnixStream, WouldBlock};
 use tracing::Level;
 
 use crate::types::Header;
@@ -102,7 +102,18 @@ impl Connection {
     /// changed and should be updated with the main loop.
     pub fn send(&mut self, outgoing: &mut SendBuf) -> Result<(), Error> {
         match self.socket.write(outgoing) {
-            Ok((0, _)) => Err(Error::new(ErrorKind::RemoteClosed)),
+            // **Writing nothing is only a closed remote when there was
+            // something to write.** A flush with an empty buffer writes zero
+            // bytes and is the ordinary answer to a `POLLOUT` that arrives
+            // after the last one was already served — the interest is
+            // level-triggered and is only dropped once the loop gets around to
+            // applying it — and a socket that could take nothing *right now*
+            // has said so with `WouldBlock`. What is left is a socket which
+            // accepted none of a non-empty buffer without blocking, which is
+            // the peer having gone.
+            Ok((0, WouldBlock::No)) if !outgoing.is_empty() => {
+                Err(Error::new(ErrorKind::RemoteClosed))
+            }
             Ok(..) => Ok(()),
             Err(e) => Err(Error::new(ErrorKind::SendFailed(e))),
         }
