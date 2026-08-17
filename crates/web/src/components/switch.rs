@@ -32,8 +32,10 @@ pub(crate) struct Props {
 /// So the control says only which of the two states it is in, and what those
 /// states *mean* is left to whatever names the setting — a form row's label and
 /// the hint behind it. A genuine choice between two named things (the zoom
-/// focus, a tap point) stays a run: what tells the two apart is whether one of
-/// the options is the absence of the other.
+/// focus) stays a run: what tells the two apart is whether one of the options is
+/// the absence of the other. Past a handful of named things a run is the wrong
+/// control again, for the room it takes rather than for what it says; that is
+/// [`crate::components::TapSelect`]'s argument.
 ///
 /// It is a component rather than a helper on the one page that first needed it,
 /// so that the next surface with something to switch wears this and not a

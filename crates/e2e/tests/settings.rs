@@ -2,7 +2,9 @@
 //!
 //! Nothing here asserts what a setting *does* — that is the mixer's business and
 //! is tested where the mix is. What is worth holding is the shape: a setting
-//! that is on or off is one button, and it says which of the two it is.
+//! that is on or off is one button and it says which of the two it is, and a
+//! setting with several named answers is one button saying which of *them* it
+//! is, with the rest in the menu it opens.
 
 use e2e::prelude::*;
 
@@ -15,6 +17,22 @@ const TRACKS_TAB: &str = "[data-test='settings-tab-tracks']";
 /// Two of the settings that used to be a pair of buttons apiece.
 const EXCLUSIVE: &str = "[data-test='solo-exclusive']";
 const RETURN: &str = "[data-test='tracks-return']";
+
+/// A tap point as a form row: the one button that says where the tap is, and
+/// the four points behind it. Named on the page rather than in the menu, since
+/// the whole claim is that the menu is not on the page until it is asked for.
+const SOLO_TAP: &str = "[data-test='solo-tap']";
+const CONFIG_METER: &str = "[data-test='config-meter']";
+const TAP_POINTS: &str = ".form-toggle-tap";
+const TAP_POINT_ACTIVE: &str = ".form-toggle-tap.active";
+const TAP_POINT_OTHER: &str = ".form-toggle-tap:not(.active)";
+
+/// The mixer's Edit toggle and what it reveals, for the one test here that
+/// needs a strip to open an edit window on.
+const MIX_EDIT: &str = "[data-test='mix-edit']";
+const ADD_INPUT: &str = "[data-test='add-input']";
+const PORT_STRIP: &str = "strip[data-target-type='port']";
+const STRIP_CONFIG: &str = "strip[data-target-type='port'] [data-test='config']";
 
 /// A setting that is on or off is **one** control, not a run of two agreeing to
 /// disagree, and the one control says which state it is in.
@@ -80,6 +98,104 @@ async fn every_page_draws_the_same_switch() -> Result<()> {
             "the tracks page draws a control of its own rather than the shared \
              switch: {class:?}"
         );
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// A setting with several named answers is **one** button saying which of them
+/// it is, and the rest are behind it.
+///
+/// The run of four was the shape before, and the argument against it is the room
+/// it takes rather than what it says: three of the four are always wrong, they
+/// stand in a form whose other rows are one control each, and the column ends up
+/// as wide as the longest point's name whether or not anybody is choosing. So
+/// the form row answers with the answer, exactly as the strip's own tap does,
+/// and this is that button with its text — a strip's rail is one control wide
+/// and a form's control column is not.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_tap_point_is_one_button_with_the_points_behind_it() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+        driver.open_window(SETTINGS_ENTRY).await?;
+        driver.find_one_by(SOLO_TAB).await?.click().await?;
+
+        // One control for the setting, and the points are not on the page.
+        driver.wait_count(SOLO_TAP, 1).await?;
+        driver.wait_count(TAP_POINTS, 0).await?;
+
+        // What it reads now, taken off the button rather than off the model:
+        // the button saying where the tap is without being pressed is the whole
+        // of what makes one button enough.
+        let before = driver.find_one_by(SOLO_TAP).await?.text().await?;
+
+        ensure!(
+            !before.is_empty(),
+            "the tap button names no point at all: {before:?}"
+        );
+
+        // The four, with the one it is at lit.
+        driver.find_one_by(SOLO_TAP).await?.click().await?;
+        driver.wait_count(TAP_POINTS, 4).await?;
+        driver.wait_count(TAP_POINT_ACTIVE, 1).await?;
+
+        // Choosing another closes the menu behind it and moves the button.
+        driver.press_nth(TAP_POINT_OTHER, 0).await?;
+        driver.wait_count(TAP_POINTS, 0).await?;
+
+        driver
+            .wait_until("the tap button to name the point just chosen", async || {
+                Ok(driver.find_one_by(SOLO_TAP).await?.text().await? != before)
+            })
+            .await?;
+
+        // And it is still the one control afterwards.
+        driver.wait_count(SOLO_TAP, 1).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// The same widget on the strip's edit window, which is where the meter's own
+/// tap is set. One button and one menu, shared, rather than a run of four here
+/// and a button on the strip disagreeing about how the question is asked.
+#[tokio::test]
+#[tracing::instrument]
+async fn the_edit_window_draws_the_same_tap_button() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // A port to have a meter, and the cog on its strip to set it from.
+        driver.find_one_by(MIX_EDIT).await?.click().await?;
+        driver.find_one_by(ADD_INPUT).await?.click().await?;
+        driver.wait_count(PORT_STRIP, 1).await?;
+        driver.find_one_by(MIX_EDIT).await?.click().await?;
+
+        driver.find_one_by(STRIP_CONFIG).await?.click().await?;
+        driver.wait_count(CONFIG_METER, 1).await?;
+        driver.wait_count(TAP_POINTS, 0).await?;
+
+        let before = driver.find_one_by(CONFIG_METER).await?.text().await?;
+
+        driver.find_one_by(CONFIG_METER).await?.click().await?;
+        driver.wait_count(TAP_POINTS, 4).await?;
+        driver.wait_count(TAP_POINT_ACTIVE, 1).await?;
+
+        driver.press_nth(TAP_POINT_OTHER, 0).await?;
+        driver.wait_count(TAP_POINTS, 0).await?;
+
+        driver
+            .wait_until("the meter's tap button to name the new point", async || {
+                Ok(driver.find_one_by(CONFIG_METER).await?.text().await? != before)
+            })
+            .await?;
 
         Ok(())
     })

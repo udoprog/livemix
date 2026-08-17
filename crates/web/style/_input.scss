@@ -569,3 +569,35 @@ input {
         --icon-color: currentColor;
     }
 }
+
+// **A button showing a value, and opening a menu of the others.** A field
+// wearing a button's clothes: the buffer size, a tap point — anything with more
+// named answers than a run of toggles can stand in a form without becoming the
+// widest thing on the page. What it says is the answer; the rest are behind it,
+// which is what the caret at its end promises.
+//
+// `.btn.` rather than a bare class for the reason `.btn.plugin-pick` is: `.btn`
+// centres what is in it and is emitted after every module, so a bare selector
+// asking for `space-between` ties with it and loses, which is what had the value
+// and the caret bunched in the middle of a button sized to hold them apart.
+.btn.value-select {
+    justify-content: space-between;
+
+    background-color: $input-background-color;
+    color: $text-color;
+    cursor: pointer;
+
+    @include ring($border-color);
+
+    > .icon {
+        height: 1em;
+    }
+
+    // Sized off its own height for the reason it is in the run of toggles this
+    // button stands in place of, and tinted with the text beside it so the two
+    // read as one answer.
+    > .tap {
+        height: 1.5em;
+        --icon-color: currentColor;
+    }
+}

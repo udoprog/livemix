@@ -103,6 +103,9 @@ pub(crate) use self::color_input::ColorInput;
 mod switch;
 pub(crate) use self::switch::Switch;
 
+mod tap_select;
+pub(crate) use self::tap_select::TapSelect;
+
 mod format;
 pub(crate) use self::format::Format;
 

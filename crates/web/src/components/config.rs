@@ -6,7 +6,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ChannelSelect, ColorInput, DcaRides, Dcas, KindSelect};
+use crate::components::{ChannelSelect, ColorInput, DcaRides, Dcas, KindSelect, TapSelect};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Help, OpenWindows};
@@ -295,12 +295,22 @@ impl Component for Config {
         });
 
         let insertion_field = insertion.map(|insertion| {
-            let on_insertion = ctx.link().callback(Msg::SetInsertion);
+            let onchange = ctx.link().callback(Msg::SetInsertion);
+            let hint = self.l10n.text("config-insertion-hint");
 
+            // No `help` on the menu: a form row explains itself behind the mark
+            // beside its label, and the same sentence in both places is the
+            // setting saying itself twice.
             self.setting(
                 "config-insertion",
-                self.l10n.text("config-insertion-hint"),
-                insertion_toggle(insertion, on_insertion),
+                hint,
+                html! {
+                    <TapSelect
+                        current={insertion}
+                        prompt={self.l10n.text("config-insertion")}
+                        test="config-insertion"
+                        {onchange} />
+                },
                 // What routing a channel somewhere ordinarily means: the source
                 // as it finally leaves the strip. See `BusInput::default`.
                 ctx.link()
@@ -312,22 +322,23 @@ impl Component for Config {
         // only offers the two fader-relative points. A DCA has no meter at all,
         // so the field is absent rather than present and inert.
         let meter_field = meter.map(|meter| {
-            let (toggle, hint) = if meter_effects {
-                (
-                    insertion_toggle(meter, on_meter),
-                    self.l10n.text("config-meter-hint-effects"),
-                )
+            let hint = self.l10n.text(if meter_effects {
+                "config-meter-hint-effects"
             } else {
-                (
-                    fader_toggle(meter, on_meter),
-                    self.l10n.text("config-meter-hint"),
-                )
-            };
+                "config-meter-hint"
+            });
 
             self.setting(
                 "config-meter",
                 hint,
-                toggle,
+                html! {
+                    <TapSelect
+                        current={meter}
+                        effects={meter_effects}
+                        prompt={self.l10n.text("config-meter")}
+                        test="config-meter"
+                        onchange={on_meter} />
+                },
                 // Where every insertion in livemix defaults to: the finished
                 // signal as it leaves the strip.
                 ctx.link()

@@ -19,23 +19,9 @@
 // status bar: a row of ten numbers has to shrink to fit, and a number too small
 // to aim at is not a choice. The rest are in the menu this opens.
 //
-// `.btn.` for the same reason `.btn.plugin-pick` is: `.btn` centres what is in
-// it and is emitted after every module, so a bare `.clock-select` asking for
-// `space-between` ties with it and loses, which is what had the size and the
-// caret bunched in the middle of a button sized to hold them apart.
-.btn.clock-select {
-    justify-content: space-between;
-
-    background-color: $input-background-color;
-    color: $text-color;
-    cursor: pointer;
-
-    @include ring($border-color);
-
-    > .icon {
-        height: 1em;
-    }
-}
+// It wears `.btn.value-select` (`style/_input.scss`), which is that shape said
+// once: a form button showing a value with the alternatives behind it. A tap
+// point is the same question with different answers.
 
 // A menu of sizes. Its rows are `.menu-option`s like every other menu's, so all
 // that is left here is how wide the list stands; without which a menu of

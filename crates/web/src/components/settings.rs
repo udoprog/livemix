@@ -30,7 +30,7 @@ use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::Switch;
+use crate::components::{Switch, TapSelect};
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::MeterConfig;
@@ -1003,7 +1003,7 @@ impl Settings {
                     <button
                         ref={self.sizes_anchor.clone()}
                         type="button"
-                        class="btn clock-select fill"
+                        class="btn value-select fill"
                         aria-haspopup="menu"
                         aria-expanded={sizes_open.to_string()}
                         onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!sizes_open))}
@@ -1380,19 +1380,6 @@ impl Settings {
         let solo = ctx.props().solo;
         let link = ctx.link();
 
-        let taps = Insertion::ALL.iter().copied().map(|insertion| {
-            // Both halves have to agree, exactly as the per-strip meter toggle
-            // decides it; `Unknown` answers the same as `PostFader` to both.
-            let active = solo.insertion.is_post_fader() == insertion.is_post_fader()
-                && solo.insertion.has_effects() == insertion.has_effects();
-
-            self.choice(
-                insertion.label().to_owned(),
-                active,
-                link.callback(move |()| Msg::SetSolo(insertion)),
-            )
-        });
-
         let ports = self.global.ports().borrow();
 
         let monitors = ports
@@ -1484,8 +1471,16 @@ impl Settings {
                     </>
                 }, Some(link.callback(move |()| Msg::SetSoloMode(fresh.mode))))}
 
+                // The same button the strip's own tap is, and the same menu
+                // behind it: it is the same four points on the same strip, so a
+                // second way of naming them here would be two vocabularies for
+                // one set of places.
                 {self.setting("solo-tap", "solo-tap-hint", html! {
-                    <div class="segmented-column">{ for taps }</div>
+                    <TapSelect
+                        current={solo.insertion}
+                        prompt={self.l10n.text("solo-tap")}
+                        test="solo-tap"
+                        onchange={link.callback(Msg::SetSolo)} />
                 }, Some(link.callback(move |()| Msg::SetSolo(fresh.insertion))))}
 
                 {self.setting(
