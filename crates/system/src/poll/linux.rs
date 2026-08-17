@@ -9,6 +9,13 @@ use libc::{
 
 use crate::poll::{Interest, PollEvent, Token};
 
+/// The most events one [`Poll::poll`] will take from the kernel.
+///
+/// The scratch it reads into is on the stack, so this is what a call costs
+/// whether or not anything is ready; a caller's own array is what actually
+/// decides how many it gets.
+pub const MAX_EVENTS: usize = 16;
+
 /// A poll structure.
 pub struct Poll {
     fd: OwnedFd,
@@ -118,10 +125,16 @@ impl Poll {
     }
 
     /// Poll for the next events.
+    ///
+    /// At most [`MAX_EVENTS`] are taken from the kernel per call, and never more
+    /// than `out` can hold — a caller that wants a whole wakeup at once has to
+    /// pass an array as long as it expects, since a batch cut short here leaves
+    /// the rest to the *next* call, which for anything ordering its work within
+    /// one wakeup is a different thing entirely.
     pub fn poll(&self, out: &mut [PollEvent], timeout: i32) -> io::Result<usize> {
         // SAFETY: We're ensuring safety through type invariants.
         unsafe {
-            let mut events = [mem::zeroed(); 4];
+            let mut events = [mem::zeroed(); MAX_EVENTS];
             let len = events.len().min(out.len());
 
             let ready = epoll_wait(

@@ -303,6 +303,21 @@ impl Bridge {
 /// writes.
 const LIVEMIX_PORT: &str = "livemix.port";
 
+/// How many descriptors one wakeup takes at a time.
+///
+/// A cycle signals every node livemix runs — the mixer and one per port standing
+/// as a node of its own — so a batch that is smaller than the desk splits a
+/// cycle's wakeups across two of them, and a device on the wrong side of that
+/// split is read a block late however carefully the run is ordered. Sized for a
+/// desk with room to spare rather than for the one node this used to be; it is
+/// an array on the stack of the audio thread, so the whole of what it costs is
+/// its own size.
+const POLL_EVENTS: usize = 16;
+
+/// How many times a wakeup will sweep for more before giving up and processing
+/// what it has. See `AudioBackend::run`.
+const POLL_SWEEPS: usize = 4;
+
 /// The scheduling group every node of livemix's own is in.
 ///
 /// **This is what makes the scratch handoff a question of latency rather than of
@@ -650,7 +665,7 @@ pub struct AudioBackend<'a> {
     notify: &'a EventFd,
     client: &'a SharedClient,
     current_node: Option<ClientNodeId>,
-    events: [PollEvent; 4],
+    events: [PollEvent; POLL_EVENTS],
     recv: RecvBuf,
     stream: Stream,
     poll: Poll,
@@ -683,7 +698,7 @@ impl<'a> AudioBackend<'a> {
         let notify_token = stream.token()?;
         poll.add(notify.as_raw_fd(), notify_token, Interest::READ)?;
 
-        let events = [PollEvent::EMPTY; 4];
+        let events = [PollEvent::EMPTY; POLL_EVENTS];
         let recv = RecvBuf::new();
 
         Ok(AudioBackend {
@@ -728,6 +743,40 @@ impl<'a> AudioBackend<'a> {
 
             if self.stream_drive()? {
                 return Ok(());
+            }
+
+            // **Notice everything a cycle has already signalled before any of it
+            // is processed**, so the run of nodes handed to `run_stream` is the
+            // whole of what is ready rather than however much of it fitted in
+            // one `epoll_wait`. The order within that run is then ours to pick,
+            // which is what puts an input device ahead of the mixer; a device
+            // whose wakeup arrived in the *next* batch would have missed the
+            // reordering entirely and been read a block late.
+            //
+            // **Sweeping is not waiting, and the difference is the whole of why
+            // this is safe.** Each pass takes what is readable *now* and returns
+            // at once when there is nothing, so the thread never blocks on a
+            // node that has not been signalled. It must not: an input device is
+            // signalled when the application feeding it has produced, and an
+            // application that is late is exactly the case livemix's own node is
+            // asynchronous in order to survive. Waiting for one would trade a
+            // block of delay on a single channel for the mixer missing its own
+            // deadline — every channel, and an xrun rather than a lag.
+            //
+            // Bounded because it is on the audio thread. `handle_read` drains
+            // the eventfd it was woken for, so a sweep converges on its own;
+            // the bound is there so that a descriptor which somehow stayed
+            // readable would cost a few syscalls rather than the cycle.
+            for _ in 0..POLL_SWEEPS {
+                self.n = self.poll.poll(&mut self.events, 0)?;
+
+                if self.n == 0 {
+                    break;
+                }
+
+                if self.stream_drive()? {
+                    return Ok(());
+                }
             }
         }
     }
