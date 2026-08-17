@@ -163,6 +163,35 @@ CREATE TABLE bus_output_links (
     PRIMARY KEY (bus_id, to_port)
 ) STRICT;
 
+-- A **direct out**: one input port delivered straight to an output port, with
+-- no bus in between.
+--
+-- A bus is a *mix*, and a mix is the wrong shape for a channel that is only
+-- going one place: it costs a bus, a name, a fader nobody rides and two links to
+-- say what one link says. A desk has had a direct out per channel since long
+-- before it had a matrix, and this is that.
+--
+-- **It carries no fader and no tap point**, which is why it is `bus_output_links`
+-- with the bus taken out rather than `bus_input_links` with the bus taken out.
+-- What rides it is the source strip's own fader, so the strip on the surface is
+-- the one that moves it; the alternative is a level that exists nowhere on
+-- screen. And it takes the source as it finally leaves the strip, which is what
+-- routing a channel somewhere ordinarily means — a route reading somewhere
+-- earlier is a deliberate choice, and the two things that want one (a monitor
+-- mix, a recording) are a bus and a track, both of which already ask where they
+-- read.
+--
+-- So: a row per pairing, both ends cascading, and a `channels` map that assigns
+-- nothing delivering nothing, which is how the last tick of a route unticks it.
+CREATE TABLE port_output_links (
+    from_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
+    to_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
+    channels INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (from_port, to_port)
+) STRICT;
+
+CREATE INDEX port_output_links_to ON port_output_links (to_port);
+
 -- A fader that carries no signal, only the strips assigned to it. Its gain
 -- multiplies theirs and its mute, solo and solo safe are theirs; it has no
 -- channel layout because there is nothing passing through it to have one.

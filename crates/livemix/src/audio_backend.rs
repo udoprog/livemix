@@ -31,8 +31,8 @@ use system::{EventFd, Interest, Poll, PollEvent, RecvBuf, Token};
 use crate::SharedClient;
 use crate::mixer::{
     Acquire, Acquired, Analysis, Balance, BusData, BusId, BusInputMix, BusOutputMix, Clock,
-    Deliveries, Delivery, Dynamics, Format, PROCESS_ARENA_BYTES, PortChannel, PortIndex, Processor,
-    Scratch, Transport, entry,
+    Deliveries, Delivery, DirectOutMix, Dynamics, Format, PROCESS_ARENA_BYTES, PortChannel,
+    PortIndex, Processor, Scratch, Transport, entry,
 };
 use crate::plugins::{ConfigKey, Inserts};
 use std::sync::atomic::AtomicU64;
@@ -1171,6 +1171,19 @@ impl Bridge {
                         }
                     }
 
+                    // An output port that is gone is no longer a destination for
+                    // anything delivered to it directly. The other direction
+                    // needs nothing: a direct out is held on its *source*, so
+                    // `InputPort::clear` above has already taken those.
+                    if direction == Direction::Output {
+                        for input in &mut mixer.inputs {
+                            if let Some(direct) = input.outputs.get_mut(slot) {
+                                *direct = DirectOutMix::default();
+                                input.rebuild_direct();
+                            }
+                        }
+                    }
+
                     // A port that is gone routes nothing, on whichever side of
                     // the bus it sat. The slot itself is kept: a later port can
                     // reuse it, and its own event is what enables it again.
@@ -1363,6 +1376,53 @@ impl Bridge {
                     data.channels = channels;
 
                     bus_data.rebuild_routes();
+                }
+                ClientEvent::PortOutputUpdated(from_port, to_port) => {
+                    // Keyed on the slot of each port, which is the local port of
+                    // its first channel and stays put across layout changes —
+                    // the same indexing both sides of a bus use.
+                    let Some(from_slot) = self
+                        .to_port
+                        .get(&from_port)
+                        .filter(|m| m.direction == Direction::Input)
+                        .and_then(PortMapping::slot)
+                    else {
+                        continue;
+                    };
+
+                    let Some(to_slot) = self
+                        .to_port
+                        .get(&to_port)
+                        .filter(|m| m.direction == Direction::Output)
+                        .and_then(PortMapping::slot)
+                    else {
+                        continue;
+                    };
+
+                    let shared = client.shared();
+                    let ports = shared.ports().lock();
+
+                    let Some(&channels) = ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
+                    else {
+                        continue;
+                    };
+
+                    drop(ports);
+
+                    let Some(input) = mixer.inputs.get_mut(from_slot) else {
+                        continue;
+                    };
+
+                    let data = entry(&mut input.outputs, to_slot);
+                    data.port = to_port;
+                    // Routed as soon as there is a row. Whether it delivers
+                    // anything is its map against the two widths in play, which
+                    // the cycle resolves; precomputing it here would go stale
+                    // the moment either width changed.
+                    data.routed = true;
+                    data.channels = channels;
+
+                    input.rebuild_direct();
                 }
                 ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
                     attach.push(host)

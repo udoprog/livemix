@@ -1317,6 +1317,7 @@ impl Processor {
     /// point any of them can change.
     pub(crate) fn refresh_feeds(&mut self) {
         let Processor {
+            inputs,
             outputs,
             buses,
             taps,
@@ -1338,11 +1339,95 @@ impl Processor {
             }
         }
 
+        // A direct out reaches an output port without a bus, and so is a reason
+        // to walk one exactly as a bus destination is. Keyed on output slot for
+        // the same reason.
+        for input in inputs.iter() {
+            for &slot in input.output_slots.iter() {
+                if let Some(d) = outputs.get_mut(slot) {
+                    d.fed = true;
+                }
+            }
+        }
+
         // A tap names its destination by api identifier, since it is aimed at a
         // port rather than at whatever slot that port happens to occupy.
         for port in taps.destinations() {
             for d in outputs.iter_mut().filter(|d| d.id == port) {
                 d.fed = true;
+            }
+        }
+    }
+
+    /// Phase 3¼: sum every direct out into the output port it names.
+    ///
+    /// A direct out is an input port delivered straight to an output port with
+    /// no bus in between; see [`api::DIRECT_OUT_INSERTION`]. It sums into the
+    /// destination's accumulator exactly as a bus's own destination does, so it
+    /// runs in the same window: after [`Self::acquire_outputs`] has zeroed the
+    /// accumulators and before [`Self::write_outputs`] reads them.
+    ///
+    /// **It carries no gain of its own.** What rides it is the source strip's
+    /// fader, folded in by [`InputPort::source_ramp`] exactly as it is for a
+    /// send — so a direct out fades out with the strip's mute, and an in-place
+    /// solo dims it by dimming the fader it is taken after, with nothing here
+    /// needing to know that solo exists.
+    pub(crate) fn deliver_direct(&mut self) {
+        let Processor {
+            inputs, outputs, ..
+        } = self;
+
+        for input in inputs.iter() {
+            if input.output_slots.is_empty() || !input.active {
+                continue;
+            }
+
+            // A muted source contributes nothing anywhere, including through its
+            // pre-fader routes, which is the rule `BusData::mix` states for a
+            // send. One still fading into a mute is not muted yet and keeps
+            // being delivered, so what leaves is the fade rather than a cut.
+            if input.dynamics.is_muted() {
+                continue;
+            }
+
+            let source_channels = input.channels.len();
+
+            for &slot in input.output_slots.iter() {
+                let (Some(output), Some(direct)) =
+                    (outputs.get_mut(slot), input.outputs.get(slot))
+                else {
+                    continue;
+                };
+
+                // An output that takes no part in this cycle — its buffer was
+                // busy, or nothing can reach it at all — is skipped, exactly as
+                // a bus destination is; see [`OutputPort::ready`].
+                if !output.ready {
+                    continue;
+                }
+
+                let at = api::DIRECT_OUT_INSERTION;
+                let (start, end) = input.source_ramp(at);
+                let output_channels = output.channels.len();
+                let delivery = direct.channels.resolve(source_channels, output_channels);
+
+                for d in 0..output_channels {
+                    let Some(out) = output.channels.get_mut(d) else {
+                        continue;
+                    };
+
+                    if !out.active {
+                        continue;
+                    }
+
+                    for s in (0..source_channels).filter(|&s| delivery.get(s, d)) {
+                        let Some(block) = input.source_block(at, s) else {
+                            continue;
+                        };
+
+                        math::add_ramp(&mut out.buffer, block, start, end);
+                    }
+                }
             }
         }
     }
@@ -1842,6 +1927,7 @@ impl Processor {
             self.acquire_outputs(alloc, transport, &mut acquired)
         )?;
         time_it!(mix_buses, self.mix_buses(&spectrum_config));
+        time_it!(deliver_direct, self.deliver_direct());
         time_it!(deliver_taps, self.deliver_taps());
         time_it!(
             write_outputs,

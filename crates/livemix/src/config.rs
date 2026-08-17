@@ -190,6 +190,10 @@ pub(crate) struct Port {
     /// Whether this port is somewhere the solo cue is heard. Only meaningful for
     /// an output port; an input port leaves it off.
     pub(crate) monitor: bool,
+    /// The output ports this one is delivered to directly, with no bus in
+    /// between, each with the channel assignment that is the whole of what such
+    /// a link is. Only meaningful for an input port.
+    pub(crate) outputs: BTreeMap<PortId, ChannelMap>,
 }
 
 impl Port {
@@ -222,7 +226,7 @@ impl Port {
     }
 
     pub(crate) fn to_shared(&self) -> shared::Port {
-        shared::Port::from_state(
+        let mut port = shared::Port::from_state(
             self.direction,
             self.id,
             self.order,
@@ -242,7 +246,12 @@ impl Port {
             self.analyze,
             self.meter,
             self.monitor,
-        )
+        );
+
+        // Carried across rather than passed in: `from_state` takes the columns
+        // of the `ports` row, and a direct out is a row in a table of its own.
+        port.outputs = self.outputs.iter().map(|(&to, &c)| (to, c)).collect();
+        port
     }
 }
 

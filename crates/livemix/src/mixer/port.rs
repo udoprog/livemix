@@ -1,11 +1,31 @@
 //! Livemix ports, and the mapping between them and the PipeWire ports that
 //! back their individual channels.
 
-use api::{Insertion, PortId as ApiPortId};
+use api::{ChannelMap, Insertion, PortId as ApiPortId};
 
 use crate::plugins::Inserts;
 
 use super::{Analysis, Balance, Dynamics, Polarity, PortChannel, PortIndex, Scratch, Trim};
+
+/// One direct out leaving an input port: its signal delivered straight to an
+/// output port, with no bus in between.
+///
+/// Shaped exactly like [`super::BusOutputMix`], because it is the same thing
+/// with the bus taken out, and indexed by *output slot* for the same reason both
+/// sides of a bus are: a route is then found without a search and survives the
+/// destination changing its channel layout.
+#[derive(Default, Clone)]
+pub(crate) struct DirectOutMix {
+    /// The api-level identifier of the destination port.
+    pub(crate) port: ApiPortId,
+    /// Whether this slot is a destination at all, as opposed to a port that
+    /// merely shares its index.
+    pub(crate) routed: bool,
+    /// Which source channels feed which destination channels. A map that
+    /// assigns nothing delivers nothing, which the mix resolves rather than
+    /// this flag.
+    pub(crate) channels: ChannelMap,
+}
 
 /// The processing state of one livemix input port.
 #[derive(Default)]
@@ -74,6 +94,13 @@ pub(crate) struct InputPort {
     /// [`Insertion::tap_index`] is signal order, so this is one comparison
     /// rather than a rule restated at each of the three readers below.
     pub(crate) post_at: Insertion,
+    /// Every output port this one has ever been routed to directly, indexed by
+    /// output slot; see [`DirectOutMix`].
+    pub(crate) outputs: Vec<DirectOutMix>,
+    /// The output slots that actually carry one, rebuilt on the control plane so
+    /// the cycle never walks a slot that routes nothing. The sparse counterpart
+    /// of `outputs`, exactly as `BusData::output_slots` is of its own.
+    pub(crate) output_slots: Vec<usize>,
 }
 
 impl InputPort {
@@ -182,6 +209,22 @@ impl InputPort {
         self.inserts.clear();
         self.dry_ready = false;
         self.post_ready = false;
+        self.outputs.clear();
+        self.output_slots.clear();
+    }
+
+    /// Recompute the sparse list of destinations this port is routed to
+    /// directly. See [`super::BusData::rebuild_routes`], which this is the port
+    /// side of.
+    pub(crate) fn rebuild_direct(&mut self) {
+        self.output_slots.clear();
+        self.output_slots.extend(
+            self.outputs
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| o.routed)
+                .map(|(slot, _)| slot),
+        );
     }
 }
 

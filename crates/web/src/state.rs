@@ -661,9 +661,29 @@ pub(crate) struct Port {
     pub(crate) record: bool,
     /// The knob associated with the port.
     pub(crate) fader: Fader,
+    /// The output ports this one is delivered to directly, with no bus in
+    /// between, keyed by destination, each holding the channel assignment that
+    /// is the whole of what such a link is. Only an input port has any.
+    ///
+    /// Held on the source, exactly as the server holds it: a direct out is one
+    /// more thing this strip feeds, and the destination has nothing of its own
+    /// for it to hang off.
+    pub(crate) outputs: HashMap<PortId, ChannelMap>,
 }
 
 impl Port {
+    /// The assignments a direct out shows in the routing matrix: what it
+    /// actually delivers, or nothing at all where there is no route.
+    ///
+    /// The counterpart of [`Bus::output_delivery`], resolved against the two
+    /// port widths in play rather than against a bus's.
+    pub(crate) fn direct_delivery(&self, to: &Port) -> ChannelMap {
+        match self.outputs.get(&to.id) {
+            Some(channels) => channels.resolve(self.kind.channels(), to.kind.channels()),
+            None => ChannelMap::NONE,
+        }
+    }
+
     /// Apply one configuration value. See [`Bus::set_config`].
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
@@ -2304,6 +2324,38 @@ impl Global {
             Message::UpdatingRouting,
             api::SetBusOutputChannelsRequest {
                 bus_id,
+                to_port,
+                channels,
+            },
+        );
+    }
+
+    /// Reassign which of an input port's channels are delivered straight to
+    /// which of an output port's, with no bus in between.
+    ///
+    /// The three jobs in order, exactly as every other mutator here: apply,
+    /// emit, send. A direct out is held on its source, so the topic is the
+    /// source's — the matrix reads the route off that row.
+    #[inline]
+    pub(crate) fn set_port_output_channels(
+        &self,
+        from_port: PortId,
+        to_port: PortId,
+        channels: ChannelMap,
+    ) {
+        let changed = match self.ports().borrow_mut().get_mut(&from_port) {
+            Some(port) => set(port.outputs.entry(to_port).or_default(), Some(channels)),
+            None => false,
+        };
+
+        if changed {
+            self.port_changed(Change::One(from_port));
+        }
+
+        self.send(
+            Message::UpdatingRouting,
+            api::SetPortOutputChannelsRequest {
+                from_port,
                 to_port,
                 channels,
             },
@@ -4780,7 +4832,7 @@ impl PartialEq<Global> for Global {
 mod tests {
     use api::{Channel, DcaId, Direction, Insertion, Kind, Polarity, PortId, Style};
 
-    use super::{Dca, Entry, Fader, Global, Port};
+    use super::{Dca, Entry, Fader, Global, HashMap, Port};
     use crate::error::ErrorSink;
 
     fn global() -> Global {
@@ -4809,6 +4861,7 @@ mod tests {
                 solo_safe: false,
                 record: false,
                 fader: Fader::default(),
+                outputs: HashMap::new(),
             }),
         };
 

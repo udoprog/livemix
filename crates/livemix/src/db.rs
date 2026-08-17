@@ -232,6 +232,8 @@ struct Read {
     >,
     #[sql = "SELECT bus_id, to_port, channels FROM bus_output_links"]
     select_bus_output_links: TypedStatement<(), (BusId, PortId, ChannelMap)>,
+    #[sql = "SELECT from_port, to_port, channels FROM port_output_links"]
+    select_port_output_links: TypedStatement<(), (PortId, PortId, ChannelMap)>,
     #[sql = "SELECT id, ord, gain, mute, solo, solo_safe FROM dcas"]
     select_dcas: TypedStatement<(), (DcaId, i64, f64, i64, i64, i64)>,
     #[sql = "SELECT dca_id, key, value FROM dcas_config"]
@@ -565,6 +567,12 @@ struct Write {
     #[sql = "ON CONFLICT(bus_id, to_port) DO UPDATE SET channels = excluded.channels"]
     upsert_bus_output_link: TypedStatement<(BusId, PortId, ChannelMap), ()>,
 
+    // A direct out: the bus output link above with the bus taken out, which is
+    // the whole of what one is.
+    #[sql = "INSERT INTO port_output_links (from_port, to_port, channels) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(from_port, to_port) DO UPDATE SET channels = excluded.channels"]
+    upsert_port_output_link: TypedStatement<(PortId, PortId, ChannelMap), ()>,
+
     // A DCA carries no signal, so its row is nothing but a fader: no kind, no
     // meter, no analyzer.
     #[sql = "INSERT INTO dcas (id, ord, gain, mute, solo, solo_safe) VALUES (?, ?, ?, ?, ?, ?)"]
@@ -852,6 +860,11 @@ enum Op {
         to: PortId,
         channels: ChannelMap,
     },
+    UpsertPortOutput {
+        from: PortId,
+        to: PortId,
+        channels: ChannelMap,
+    },
     UpsertGraphLink {
         id: GraphLinkId,
         port: PortId,
@@ -990,6 +1003,10 @@ enum Key {
     /// Rows naming two things, so they come after both of them.
     BusInput(BusId, PortId),
     BusOutput(BusId, PortId),
+    /// A direct out, which names two ports. After [`Key::Port`] for the reason
+    /// the two above are after [`Key::Bus`]: both ends have to be down before a
+    /// row referencing them can be.
+    PortOutput(PortId, PortId),
     /// Membership, whose tense is the assignment itself: [`Tense::Removed`] is a
     /// strip taken back out from under a DCA, not a DCA that has gone.
     DcaTarget(DcaId, DcaTarget),
@@ -1091,6 +1108,9 @@ impl Pending {
                 }
                 ClientEvent::BusOutputUpdated(bus_id, port) => {
                     (Key::BusOutput(bus_id, port), Tense::Present)
+                }
+                ClientEvent::PortOutputUpdated(from, to) => {
+                    (Key::PortOutput(from, to), Tense::Present)
                 }
                 ClientEvent::GraphLinkUpdated(id) => (Key::GraphLink(id), Tense::Present),
                 ClientEvent::GraphLinkRemoved(id) => (Key::GraphLink(id), Tense::Removed),
@@ -1675,6 +1695,22 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 });
             }
         }
+        Key::PortOutput(from, to) => {
+            let ports = state.ports().lock();
+
+            // Read back against both ends, which is the point of resolving at
+            // the deadline rather than at drain time: removing either port drops
+            // the direct out from shared state without an event of its own, and
+            // an insert naming a port this batch has just deleted is a foreign
+            // key failure that takes the whole transaction with it.
+            if !ports.contains_key(&to) {
+                return;
+            }
+
+            if let Some(&channels) = ports.get(&from).and_then(|p| p.outputs.get(&to)) {
+                ops.push(Op::UpsertPortOutput { from, to, channels });
+            }
+        }
         Key::DcaTarget(dca_id, target) => {
             // Read back like everything else here, and it matters more than it
             // looks: removing a DCA drops its assignments in shared state
@@ -1858,6 +1894,7 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
         | Key::DcaOrder
         | Key::BusInput(..)
         | Key::BusOutput(..)
+        | Key::PortOutput(..)
         | Key::Chain(..)
         | Key::TrackConfig(..)
         | Key::TrackOrder
@@ -1880,6 +1917,26 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
 
     for p in ports.values() {
         ops.push(port_op(p));
+    }
+
+    // A direct out carries nothing a knob drag can move, and is re-stated with
+    // the ports for the reason a bus's destinations are re-stated with the bus:
+    // one pass writes everything the strip is. Held to a second loop so that
+    // every `ports` row of this batch is written before anything referencing
+    // one — the batch is applied in order, and both ends of a direct out are
+    // ports.
+    for p in ports.values() {
+        for (&to, &channels) in p.outputs.iter() {
+            if !ports.contains_key(&to) {
+                continue;
+            }
+
+            ops.push(Op::UpsertPortOutput {
+                from: p.id,
+                to,
+                channels,
+            });
+        }
     }
 
     drop(ports);
@@ -2267,6 +2324,9 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 channels,
             } => {
                 w.upsert_bus_output_link.execute((bus_id, to, channels))?;
+            }
+            Op::UpsertPortOutput { from, to, channels } => {
+                w.upsert_port_output_link.execute((from, to, channels))?;
             }
             Op::UpsertGraphLink {
                 id,
@@ -2706,7 +2766,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
             // patched, or a port that changed direction) is read as off rather
             // than becoming a monitor nothing can hear.
             monitor: monitor != 0 && direction == Direction::Output,
-            // Read on both directions, unlike `monitor` and `polarity`: an
+            // Filled in from `port_output_links` below, which is a table of its
+            // own rather than a column here.
+            outputs: BTreeMap::new(),
         });
     }
 
@@ -2720,6 +2782,21 @@ fn load_all(r: &mut Read) -> Result<Config> {
         };
 
         port.set_config(key, &value);
+    }
+
+    // A direct out is held on its source, so a row whose source is gone has
+    // nowhere to land and is dropped — the same forgiveness every other orphaned
+    // reference gets here. The destination is not checked: an output port that
+    // is missing is a route the mixer simply never resolves, and forgetting the
+    // row would throw away a wiring decision over a port that may come back.
+    let mut q = r.select_port_output_links.query()?;
+
+    while let Some((from, to, channels)) = q.next()? {
+        let Some(port) = ports.iter_mut().find(|p| p.id == from) else {
+            continue;
+        };
+
+        port.outputs.insert(to, channels);
     }
 
     let mut buses = BTreeMap::new();
@@ -4119,6 +4196,7 @@ mod tests {
             c.execute("INSERT INTO buses (id) VALUES (1)")?;
             c.execute("INSERT INTO bus_input_links (bus_id, from_port) VALUES (1, 1)")?;
             c.execute("INSERT INTO bus_output_links (bus_id, to_port) VALUES (1, 2)")?;
+            c.execute("INSERT INTO port_output_links (from_port, to_port) VALUES (1, 2)")?;
         }
 
         let config = db.load().await?;
@@ -4155,6 +4233,10 @@ mod tests {
             .expect("output link persisted");
 
         assert_eq!(bo.channels, ChannelMap::AUTO);
+
+        // A direct out folds by the same unset map a bus destination does: the
+        // two are the same row with the bus taken out.
+        assert_eq!(p.outputs[&PortId::new(2)], ChannelMap::AUTO);
         Ok(())
     }
 
@@ -4657,6 +4739,15 @@ mod tests {
                         rule: Rule::equals("node.name", "node"),
                         enabled: true,
                     },
+                    // A direct out from the port about to go, which names it at
+                    // *both* ends here: the same row is the one thing in this
+                    // schema whose source and destination are the same kind of
+                    // thing, so one cascade has to reach it twice over.
+                    Op::UpsertPortOutput {
+                        from: PortId::new(10),
+                        to: PortId::new(20),
+                        channels: ChannelMap::AUTO,
+                    },
                 ],
             )?;
         }
@@ -4666,6 +4757,12 @@ mod tests {
         assert_eq!(config.buses[&BusId::new(1)].outputs.len(), 1);
         assert_eq!(config.dcas[&DcaId::new(5)].targets.len(), 1);
         assert_eq!(config.graph_links.len(), 1);
+
+        fn direct(config: &Config) -> usize {
+            config.ports.iter().map(|p| p.outputs.len()).sum()
+        }
+
+        assert_eq!(direct(&config), 1);
 
         // Removing port 10 cascades through the foreign keys to the bus input
         // link, the DCA assignment and the graph link that reference it. None of
@@ -4691,6 +4788,7 @@ mod tests {
             "dca assignment cascaded"
         );
         assert!(config.graph_links.is_empty(), "graph link cascaded");
+        assert_eq!(direct(&config), 0, "direct out cascaded");
         assert_eq!(config.ports.len(), 1, "the unrelated port remains");
         assert_eq!(config.buses.len(), 1, "the bus remains");
 

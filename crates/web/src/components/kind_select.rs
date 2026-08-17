@@ -26,10 +26,20 @@ pub(crate) fn KindSelect(props: &Props) -> Html {
 
     html! {
         <>
-            <span class={mono_classes} onclick={on_mono} title={l10n.text("kind-mono-hint")}>
+            <span
+                class={mono_classes}
+                data-test="kind-mono"
+                onclick={on_mono}
+                title={l10n.text("kind-mono-hint")}
+            >
                 {l10n.text("kind-mono")}
             </span>
-            <span class={stereo_classes} onclick={on_stereo} title={l10n.text("kind-stereo-hint")}>
+            <span
+                class={stereo_classes}
+                data-test="kind-stereo"
+                onclick={on_stereo}
+                title={l10n.text("kind-stereo-hint")}
+            >
                 {l10n.text("kind-stereo")}
             </span>
         </>

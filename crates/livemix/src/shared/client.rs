@@ -108,6 +108,10 @@ pub enum ClientEvent {
     BusInputUpdated(BusId, PortId),
     /// A destination the bus mix is delivered to was added or changed.
     BusOutputUpdated(BusId, PortId),
+    /// A direct out — an input port delivered straight to an output port, with
+    /// no bus in between — was added or changed. The input is named first,
+    /// which is the way the signal travels and the order the row is keyed in.
+    PortOutputUpdated(PortId, PortId),
     /// A graph link has been added or updated.
     GraphLinkUpdated(GraphLinkId),
     /// A graph link has been removed.
@@ -500,6 +504,15 @@ impl SharedClient {
 
         for port in shared.ports().lock().values() {
             push(ClientEvent::PortUpdated(port.id));
+        }
+
+        // A pass of its own, after every port has been named: a direct out joins
+        // two of them, and the destination is as likely to come later in the map
+        // than the source as earlier.
+        for port in shared.ports().lock().values() {
+            for &to in port.outputs.keys() {
+                push(ClientEvent::PortOutputUpdated(port.id, to));
+            }
         }
 
         for bus in shared.buses().lock().values() {

@@ -329,6 +329,7 @@ impl Rig {
             buses: Vec::new(),
             routes: Vec::new(),
             sends: Vec::new(),
+            directs: Vec::new(),
             analyzed: Vec::new(),
             plugins: Vec::new(),
             active: Vec::new(),
@@ -909,6 +910,8 @@ pub struct Builder {
     buses: Vec<Kind>,
     routes: Vec<(usize, usize, ChannelMap, Insertion)>,
     sends: Vec<(usize, usize, ChannelMap)>,
+    /// Direct outs: an input straight to an output, no bus in between.
+    directs: Vec<(usize, usize, ChannelMap)>,
     analyzed: Vec<Target>,
     plugins: Vec<(Target, Insertion)>,
     active: Vec<(Target, Insertion, usize)>,
@@ -970,6 +973,19 @@ impl Builder {
     /// Deliver a bus to an output port with an explicit channel assignment.
     pub fn send_map(mut self, bus: usize, output: usize, map: ChannelMap) -> Self {
         self.sends.push((bus, output, map));
+        self
+    }
+
+    /// Deliver an input port straight to an output port, with no bus in
+    /// between.
+    pub fn direct(mut self, input: usize, output: usize) -> Self {
+        self.directs.push((input, output, ChannelMap::default()));
+        self
+    }
+
+    /// The same with an explicit channel assignment.
+    pub fn direct_map(mut self, input: usize, output: usize, map: ChannelMap) -> Self {
+        self.directs.push((input, output, map));
         self
     }
 
@@ -1109,6 +1125,13 @@ impl Builder {
             let slot = outputs[output].slot;
             let port = ApiPortId::new(output as u64 + 1);
             attach_send(&mut mixer, bus, slot, port, map);
+        }
+
+        for (input, output, map) in self.directs {
+            let from = inputs[input].slot;
+            let slot = outputs[output].slot;
+            let port = ApiPortId::new(output as u64 + 1);
+            attach_direct(&mut mixer, from, slot, port, map);
         }
 
         for (index, (target, insertion, kind, makeup_db)) in self.builtins.iter().enumerate() {
@@ -1447,4 +1470,23 @@ fn attach_send(
     dest.port = port;
     dest.routed = true;
     dest.channels = channels;
+}
+
+/// A direct out: the same as [`attach_send`] with the bus taken out.
+fn attach_direct(
+    mixer: &mut Processor,
+    from: usize,
+    slot: usize,
+    port: ApiPortId,
+    channels: ChannelMap,
+) {
+    let Some(input) = mixer.inputs.get_mut(from) else {
+        return;
+    };
+
+    let dest = entry(&mut input.outputs, slot);
+    dest.port = port;
+    dest.routed = true;
+    dest.channels = channels;
+    input.rebuild_direct();
 }

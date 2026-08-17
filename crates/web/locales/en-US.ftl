@@ -662,6 +662,9 @@ routing-only = Open a window showing only the routes related to `{ $name }`
 routing-only-bus = Open a window showing only the routes for this bus
 routing-stereo = stereo
 routing-stereo-hint = This bus mixes two channels
+# The direct matrix: an input straight to an output, with no bus in between.
+routing-direct = Direct
+routing-direct-hint = Straight from an input to an output, at that input's own fader. No bus, so nothing to name and no master to ride.
 graph-filter-port = Show only this port
 graph-no-links = No live links
 graph-no-ports = No ports available

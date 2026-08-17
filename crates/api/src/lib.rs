@@ -251,6 +251,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPortOutputChannels;
+    impl Endpoint for SetPortOutputChannels {
+        impl Request for SetPortOutputChannelsRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type AddGraphLink;
     impl Endpoint for AddGraphLink {
         impl Request for AddGraphLinkRequest;
@@ -1561,7 +1567,11 @@ impl Sidechain {
 pub struct PluginTap {
     /// Which of the plugin's outputs this carries, as its descriptor indexes
     /// them. Output `0` is the main signal, which also carries on down the
-    /// chain: tapping it is a legitimate direct out rather than a mistake.
+    /// chain: tapping it is legitimate rather than a mistake — it is that
+    /// signal taken where the *plugin* is, which the strip's fader never
+    /// reaches. (A [`PortOutputUpdatedEvent`] is the other thing called a direct
+    /// out, and it is the opposite: it leaves at the end of the strip and does
+    /// carry the fader.)
     pub output: u8,
     /// The output port it is delivered to.
     pub port: PortId,
@@ -1590,6 +1600,30 @@ impl PluginTap {
         !self.port.is_empty()
     }
 }
+
+/// Where a direct out reads its source: as the channel finally leaves the strip.
+///
+/// A **direct out** is one input port delivered straight to an output port, with
+/// no bus in between; see [`PortOutputUpdatedEvent`]. It is the link a mixing
+/// desk has had for far longer than it has had a matrix, and it exists because a
+/// bus is a *mix*: sending one channel to one destination through one is a bus
+/// nobody named, a master fader nobody rides and two links where one would do —
+/// which is the ordinary case on a desktop, the microphone that goes to the call
+/// and nowhere else.
+///
+/// It carries **no fader**: what rides it is the source strip's own, which is
+/// the one on the surface. A level of its own would be a level with no strip
+/// anywhere to move it — the argument [`PluginTap`] makes about a bus, from the
+/// other end.
+///
+/// And it carries **no tap point**, which is why this is a constant rather than
+/// a column. A route takes the source as it finally leaves the strip; anything
+/// earlier is a deliberate choice rather than what routing a channel somewhere
+/// ordinarily means, and the two things that want one — a monitor mix and a
+/// recording — are a bus and a track, both of which already ask where they read.
+/// A stored field nothing on any surface could set would be a setting claimed
+/// and not offered.
+pub const DIRECT_OUT_INSERTION: Insertion = Insertion::PostFaderEffects;
 
 impl Insertion {
     /// Every insertion point, in signal order. `Unknown` is a decoding sentinel
@@ -3494,6 +3528,23 @@ pub struct BusOutputUpdatedEvent {
     pub channels: ChannelMap,
 }
 
+/// One **direct out** — an input delivered straight to an output, with no bus in
+/// between — has changed.
+///
+/// Shaped exactly like [`BusOutputUpdatedEvent`], and that is the whole idea: a
+/// direct out carries no fader and no tap point, so a channel assignment is all
+/// there is to say about one. See [`DIRECT_OUT_INSERTION`] for what it reads and
+/// why that is a constant.
+#[derive(Debug, Encode, Decode)]
+pub struct PortOutputUpdatedEvent {
+    /// The input port the signal is taken from.
+    pub from_port: PortId,
+    /// The output port it is delivered to.
+    pub to_port: PortId,
+    /// Which source channels feed which channels of the destination.
+    pub channels: ChannelMap,
+}
+
 /// Remove a port.
 #[derive(Debug, Encode, Decode)]
 pub struct PortRemovedEvent {
@@ -4840,6 +4891,22 @@ pub struct SetBusOutputChannelsRequest {
     pub channels: ChannelMap,
 }
 
+/// Set which source channels feed which channels of an output port, straight,
+/// with no bus in between. See [`PortOutputUpdatedEvent`].
+///
+/// The whole of what a direct out is, so this makes one and breaks one: a map
+/// that assigns nothing delivers nothing, exactly as it does for a bus's own
+/// destination.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortOutputChannelsRequest {
+    /// The input port the signal is taken from.
+    pub from_port: PortId,
+    /// The output port it is delivered to.
+    pub to_port: PortId,
+    /// The channel assignment to set.
+    pub channels: ChannelMap,
+}
+
 /// Set the pre/post-fader point a bus input reads its source at.
 #[derive(Debug, Encode, Decode)]
 pub struct SetBusInputInsertionRequest {
@@ -5578,6 +5645,10 @@ pub enum StateEvent {
     BusInputUpdated(BusInputUpdatedEvent),
     /// A destination the bus mix is delivered to has been updated.
     BusOutputUpdated(BusOutputUpdatedEvent),
+    /// A direct out — an input delivered straight to an output, with no bus in
+    /// between — has been updated.
+    #[musli(Text, name = "port-output-updated")]
+    PortOutputUpdated(PortOutputUpdatedEvent),
     /// A DCA has been added or changed.
     #[musli(Text, name = "dca-updated")]
     DcaUpdated(DcaUpdatedEvent),
@@ -5720,6 +5791,7 @@ impl StateEvent {
             StateEvent::BusRemoved(_) => "bus-removed",
             StateEvent::BusInputUpdated(_) => "bus-input-updated",
             StateEvent::BusOutputUpdated(_) => "bus-output-updated",
+            StateEvent::PortOutputUpdated(_) => "port-output-updated",
             StateEvent::DcaUpdated(_) => "dca-updated",
             StateEvent::DcaConfigUpdated(_) => "dca-config-updated",
             StateEvent::DcaRemoved(_) => "dca-removed",

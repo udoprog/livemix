@@ -1,8 +1,8 @@
 //! The mixer core: the realtime processing path.
 //!
 //! Everything here runs inside one graph cycle, which is strictly linear:
-//! `read_inputs` -> `acquire_outputs` -> `mix_buses` -> `deliver_taps` ->
-//! `write_outputs`. No allocation happens on this path; every buffer is
+//! `read_inputs` -> `acquire_outputs` -> `mix_buses` -> `deliver_direct` ->
+//! `deliver_taps` -> `write_outputs`. No allocation happens on this path; every buffer is
 //! provisioned to the advertised quantum limit on the control plane, and
 //! cycle-local metadata comes from a bump arena that is reset per cycle.
 //!
@@ -58,7 +58,7 @@ pub(crate) use self::buffers::{PortChannel, Scratch};
 pub(crate) use self::bus::{BusData, BusId, BusInputMix, BusOutputMix};
 pub(crate) use self::capture::{Captures, WantedCapture};
 pub(crate) use self::playback::{Playbacks, WantedPlayback};
-pub(crate) use self::port::{ChannelIndex, InputPort, OutputPort};
+pub(crate) use self::port::{ChannelIndex, DirectOutMix, InputPort, OutputPort};
 pub(crate) use self::processor::Processor;
 pub(crate) use self::sidechain::Sidechains;
 pub(crate) use self::solo::SoloBus;

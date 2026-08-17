@@ -148,6 +148,10 @@ impl Changed {
             api::StateEvent::BusConfigUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
             api::StateEvent::BusInputUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
             api::StateEvent::BusOutputUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
+            // Held on the source, so that is what changed. The destination
+            // draws nothing of its own from a direct out — the matrix reads the
+            // route off the source's row.
+            api::StateEvent::PortOutputUpdated(e) => Changed::Port(Change::One(e.from_port)),
             api::StateEvent::DcaUpdated(e) => Changed::Dca(Change::One(e.dca_id)),
             api::StateEvent::DcaRemoved(e) => Changed::Dca(Change::One(e.dca_id)),
             api::StateEvent::DcaConfigUpdated(e) => Changed::Dca(Change::One(e.dca_id)),
@@ -889,6 +893,9 @@ impl Component for App {
                                     solo_safe,
                                     record,
                                     fader: Fader { gain, mute, solo },
+                                    // Direct outs follow as their own events,
+                                    // exactly as the name and colours do.
+                                    outputs: HashMap::new(),
                                 });
 
                                 // Inserting sorts, having just put one in.
@@ -1386,6 +1393,25 @@ impl Component for App {
                         }
 
                         bus.outputs.insert(to_port, state::BusOutput { channels });
+                    }
+                    api::StateEvent::PortOutputUpdated(api::PortOutputUpdatedEvent {
+                        from_port,
+                        to_port,
+                        channels,
+                    }) => {
+                        let mut ports = self.global.ports().borrow_mut();
+
+                        let Some(port) = ports.get_mut(&from_port) else {
+                            return false;
+                        };
+
+                        // See `PortUpdated`: the bulk re-state repeats every
+                        // direct out on every knob change anywhere.
+                        if port.outputs.get(&to_port) == Some(&channels) {
+                            return false;
+                        }
+
+                        port.outputs.insert(to_port, channels);
                     }
                     api::StateEvent::PortsOrdered(api::PortsOrderedEvent { orders }) => {
                         let mut ports = self.global.ports().borrow_mut();

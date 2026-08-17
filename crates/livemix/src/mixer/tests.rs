@@ -60,6 +60,90 @@ fn unity_passthrough_is_bit_exact() {
     assert_eq!(rig.published(0, 0), &block[..]);
 }
 
+/// **A direct out needs no bus at all**, and is bit exact through the same path
+/// the bus one is.
+///
+/// This is the whole of the feature: an input port summed into an output port's
+/// accumulator with nothing in between, at the source's own fader.
+#[test]
+fn a_direct_out_reaches_the_output_without_a_bus() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .build();
+
+    let block = ramp_block(64);
+    rig.feed(0, &block);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &block[..]);
+}
+
+/// **The source's own fader is what rides a direct out.** There is no second one
+/// anywhere, which is the whole reason a direct out is drawn as a tick rather
+/// than as a strip.
+#[test]
+fn a_direct_out_carries_the_source_fader() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.set_gain(Target::Input(0), 0.5);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+}
+
+/// A direct out and a bus feeding the same output are two paths that sum, which
+/// is what makes "direct" an addition to the mix rather than a mode of it.
+///
+/// Also the folding rule, on both: with no explicit map a mono source reaches
+/// both sides of a stereo destination, and it does so by the same
+/// [`ChannelMap`] resolution a bus destination uses.
+#[test]
+fn a_direct_out_sums_with_the_bus_feeding_the_same_output() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Stereo)
+        .route(0, 0)
+        .send(0, 0)
+        .direct(1, 0)
+        .build();
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
+    assert_eq!(rig.published(0, 1), &vec![0.75f32; 64][..]);
+}
+
+/// A map that assigns nothing delivers nothing, which is how the last tick of a
+/// direct out unticks it — exactly as it is for a bus destination.
+#[test]
+fn a_direct_out_that_assigns_nothing_delivers_nothing() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .direct_map(0, 0, ChannelMap::NONE)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+}
+
 /// A bus is a mix: two sources land on the same bus channel and are summed.
 #[test]
 fn bus_sums_its_sources() {
@@ -2041,15 +2125,21 @@ fn a_chain_pointed_at_the_dry_output_carries_it_on() {
     );
 }
 
-/// A tap of output `0` is a direct out: the plugin's main output, taken where it
-/// leaves the plugin rather than where it leaves the strip.
+/// A tap of output `0` leaves the strip where the *plugin* is rather than where
+/// the strip ends, so the fader never reaches it.
 ///
 /// The one output no plugin renders into scratch, because it has already
 /// produced it into the block it was handed. Asserted through the fader, which
-/// is what makes it a *direct* out: the strip is pulled right down and the tap
+/// is what proves where it was taken: the strip is pulled right down and the tap
 /// is unmoved.
+///
+/// Not to be confused with a **direct out** (`port_output_links`), which is an
+/// input port delivered straight to an output port and does carry the source
+/// fader; see `a_direct_out_carries_the_source_fader`. The two are opposite
+/// answers to "does the strip move this", so they are worth telling apart by
+/// name.
 #[test]
-fn a_direct_out_is_taken_ahead_of_the_strip_fader() {
+fn a_tap_of_the_main_output_is_taken_ahead_of_the_strip_fader() {
     use api::PluginKind;
 
     let mut rig = Rig::builder()

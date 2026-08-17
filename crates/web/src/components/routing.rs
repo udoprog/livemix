@@ -38,6 +38,15 @@ pub(crate) enum Cell {
         from: usize,
         to: usize,
     },
+    /// A source channel delivered straight to a destination channel, with no
+    /// bus in between. Two ports rather than a bus and a port, which is the
+    /// whole of what makes a direct out a different kind of tick.
+    Direct {
+        source: PortId,
+        port: PortId,
+        from: usize,
+        to: usize,
+    },
 }
 
 /// One run of an axis: the port a stretch of channels belongs to, and how many
@@ -189,8 +198,34 @@ impl Component for Routing {
                 let buses = self.global.buses().borrow();
                 let ports = self.global.ports().borrow();
 
+                // A direct out joins two ports, so it is resolved on its own
+                // rather than through the bus the other two share.
+                if let Cell::Direct {
+                    source,
+                    port,
+                    from,
+                    to,
+                } = cell
+                {
+                    let (Some(source), Some(port)) = (ports.get(&source), ports.get(&port)) else {
+                        return false;
+                    };
+
+                    let shown = source.direct_delivery(port);
+                    let channels = shown.with(from, to, !shown.get(from, to));
+                    let (source_id, port_id) = (source.id, port.id);
+
+                    drop(buses);
+                    drop(ports);
+
+                    self.global
+                        .set_port_output_channels(source_id, port_id, channels);
+                    return true;
+                }
+
                 let (bus, port) = match cell {
                     Cell::Input { bus, port, .. } | Cell::Output { bus, port, .. } => (bus, port),
+                    Cell::Direct { .. } => return false,
                 };
 
                 let (Some(bus), Some(port)) = (buses.get(&bus), ports.get(&port)) else {
@@ -199,11 +234,13 @@ impl Component for Routing {
 
                 let shown = match cell {
                     Cell::Input { .. } => bus.input_delivery(port),
-                    Cell::Output { .. } => bus.output_delivery(port),
+                    _ => bus.output_delivery(port),
                 };
 
                 let (from, to) = match cell {
-                    Cell::Input { from, to, .. } | Cell::Output { from, to, .. } => (from, to),
+                    Cell::Input { from, to, .. }
+                    | Cell::Output { from, to, .. }
+                    | Cell::Direct { from, to, .. } => (from, to),
                 };
 
                 let channels = shown.with(from, to, !shown.get(from, to));
@@ -216,7 +253,7 @@ impl Component for Routing {
                     Cell::Input { .. } => self
                         .global
                         .set_bus_input_channels(bus_id, port_id, channels),
-                    Cell::Output { .. } => self
+                    _ => self
                         .global
                         .set_bus_output_channels(bus_id, port_id, channels),
                 }
@@ -251,6 +288,210 @@ impl Component for Routing {
             .flat_map(|p| p.channels().map(move |channel| (p, channel)))
             .collect::<Vec<_>>();
 
+        // **A stereo thing is named once, over the channels it is made of.**
+        // "Main L" beside "Main R" is the name read twice and the side read
+        // last, where what is being picked between those two columns is which
+        // side of one bus. So the name stands over the run as one band, and each
+        // channel is left saying only which of them it is.
+        //
+        // The same grouping the patchbay gives the ports of one node, and the
+        // same on both axes and for both kinds of thing: a bus is a run of
+        // columns on the way in and a run of rows on the way out, and an input
+        // port and an output port are runs of the other one. A mono one is a run
+        // of one, which has nothing to group: its band *is* its channel, so it
+        // keeps its name and no head is drawn over it.
+        //
+        // See `.matrix-shade`, which is what makes a run one rectangle in that
+        // thing's colour rather than a row of bands the same colour.
+        //
+        // Worked out once for the window rather than once per bus: the two axes
+        // are the same axes in every matrix here, direct outs included.
+        let input_runs = runs(&inputs);
+        let output_runs = runs(&outputs);
+
+        // The two columns of names, empty. Every row here says which of the two
+        // each of its name cells stands in (`.matrix-run`, `.matrix-name`)
+        // rather than leaving it to the flow: a grid is as wide as the wider of
+        // the two matrices in it, so the shorter one's rows leave room that
+        // auto-placement will happily fill with the row below.
+        let run_cell = || html! { <section class="matrix-cell matrix-run" /> };
+        let name_cell = || html! { <section class="matrix-cell matrix-name" /> };
+
+        // A spacer among the ticks, which are placed by the flow: a run with one
+        // channel has no head to stand over it, and the heads after it still
+        // have to land on their own columns.
+        let spacer = || html! { <section class="matrix-cell" /> };
+
+        // The destinations, across the top. One row, shared by the direct matrix
+        // and by every bus's output half, since all of them are routed onto the
+        // same set of output ports. Drawn only if any destination has channels
+        // to be grouped; a run of one contributes the empty cell that carries
+        // the heads after it into the right columns.
+        let output_head = || {
+            output_runs.iter().any(|r| r.span > 1).then(|| {
+                html! {
+                    <section class="matrix-row matrix-split">
+                        {run_cell()}
+                        {name_cell()}
+
+                        {for output_runs.iter().map(|r| if r.span > 1 {
+                            self.column_head(
+                                ctx,
+                                &r.port.name,
+                                r.port.style,
+                                r.span,
+                                Some(RoutingFilter::port(Direction::Output, r.port.id)),
+                            )
+                        } else {
+                            spacer()
+                        })}
+                    </section>
+                }
+            })
+        };
+
+        // The row of destination channels the ticks stand under, shared for the
+        // same reason the head above it is. `split` says whether the break
+        // between two matrices falls here, which it does whenever the head that
+        // would otherwise carry it was not drawn.
+        let output_channels_row = |split: bool| {
+            html! {
+                <section class={classes!("matrix-row", split.then_some("matrix-split"))}>
+                    {run_cell()}
+                    <section class="matrix-cell matrix-name matrix-corner">
+                        <span class="matrix-axis">{self.l10n.text("matrix-out")}</span>
+                    </section>
+
+                    {for outputs.iter().enumerate().map(|(index, &(to, to_channel))| {
+                        html! {
+                            <section
+                                class={classes!(
+                                    "matrix-cell",
+                                    "matrix-col",
+                                    "matrix-shade",
+                                    (to.kind.channels() > 1).then_some("matrix-shade-row"),
+                                    (to_channel > 0).then_some("matrix-shade-column"),
+                                )}
+                                style={to.style.port_style()}
+                                key={index}
+                            >
+                                <Channel
+                                    vertical=true
+                                    onclick={(to.kind.channels() == 1).then(|| {
+                                        let to_id = to.id;
+
+                                        ctx.link().callback(move |()| Msg::ShowRoutes(
+                                            RoutingFilter::port(Direction::Output, to_id)
+                                        ))
+                                    })}
+                                    style={to.style}
+                                    source={SampleSource::Port(to.id)}
+                                    channel={to_channel}
+                                    title={self.l10n.msg("routing-only", &args([("name", to.name.as_str())]))}>
+                                    <span class="name">{to.channel_side(to_channel)}</span>
+                                </Channel>
+                            </section>
+                        }
+                    })}
+                </section>
+            }
+        };
+
+        // **The shortest path there is, drawn first.** A direct out is an input
+        // delivered straight to an output with no bus in between, so it is one
+        // matrix rather than two stacked: there is no mix in the middle for the
+        // two halves to be independent across.
+        //
+        // Hidden while the window is filtered to a bus, which is the one filter
+        // a direct out cannot satisfy — it has no bus to be shown under.
+        let direct = filter_bus.is_none().then(|| {
+            let head = output_head();
+            let width = 2 + outputs.len();
+
+            let rows = input_runs.iter().map(|run| {
+                let from = run.port;
+                let from_id = from.id;
+                let filter = RoutingFilter::port(Direction::Input, from_id);
+
+                let rows = (0..run.span).map(|channel| html! {
+                    <section class="matrix-row">
+                        if run.span > 1 {
+                            if channel == 0 {
+                                {self.side_head(ctx, &from.name, from.style, run.span, Some(filter))}
+                            }
+                        } else {
+                            {run_cell()}
+                        }
+
+                        <section
+                            class={classes!(
+                                "matrix-cell",
+                                "matrix-side",
+                                "matrix-name",
+                                "matrix-shade",
+                                (run.span > 1).then_some("matrix-shade-column"),
+                                (channel > 0).then_some("matrix-shade-row"),
+                            )}
+                            style={from.style.port_style()}
+                        >
+                            <Channel
+                                onclick={(run.span == 1).then(|| ctx.link().callback(
+                                    move |()| Msg::ShowRoutes(filter)
+                                ))}
+                                style={from.style}
+                                source={SampleSource::Port(from_id)}
+                                channel={channel}
+                                title={self.l10n.msg("routing-only", &args([("name", from.name.as_str())]))}>
+                                {from.channel_side(channel)}
+                            </Channel>
+                        </section>
+
+                        {for outputs.iter().map(|&(to, to_channel)| {
+                            let checked = from.direct_delivery(to).get(channel, to_channel);
+
+                            let onclick = press(Cell::Direct {
+                                source: from_id,
+                                port: to.id,
+                                from: channel,
+                                to: to_channel,
+                            });
+
+                            html! {
+                                <section class="matrix-cell route" data-test="routing-direct-cell">
+                                    <Toggle {checked} {onclick} />
+                                </section>
+                            }
+                        })}
+                    </section>
+                }).collect::<Vec<_>>();
+
+                html! { <>{for rows}</> }
+            }).collect::<Vec<_>>();
+
+            html! {
+                <div class="rows">
+                    // Named and explained on hover, exactly as the bus titles
+                    // below explain their `stereo` chip: a sentence set under
+                    // the name would be the widest thing in the window and would
+                    // decide how wide the grid under it is drawn.
+                    <h4 class="matrix-title">
+                        <span title={self.l10n.text("routing-direct-hint")}>
+                            {self.l10n.text("routing-direct")}
+                        </span>
+                    </h4>
+
+                    <section
+                        class="matrix"
+                        data-test="routing-direct"
+                        style={format!("grid-template-columns: repeat({width}, max-content);")}>
+                        {head.clone()}
+                        {output_channels_row(head.is_none())}
+                        {for rows}
+                    </section>
+                </div>
+            }
+        });
+
         let buses = buses.values().flat_map(|bus| {
             if let Some(filter_bus) = filter_bus
                 && bus.id != filter_bus {
@@ -259,24 +500,6 @@ impl Component for Routing {
 
             let bus_id = bus.id;
             let channels = bus.channels().len();
-
-            // **A stereo thing is named once, over the channels it is made
-            // of.** "Main L" beside "Main R" is the name read twice and the side
-            // read last, where what is being picked between those two columns is
-            // which side of one bus. So the name stands over the run as one
-            // band, and each channel is left saying only which of them it is.
-            //
-            // The same grouping the patchbay gives the ports of one node, and
-            // the same on both axes and for both kinds of thing: a bus is a run
-            // of columns on the way in and a run of rows on the way out, and an
-            // input port and an output port are runs of the other one. A mono
-            // one is a run of one, which has nothing to group: its band *is* its
-            // channel, so it keeps its name and no head is drawn over it.
-            //
-            // See `.matrix-shade`, which is what makes a run one rectangle in
-            // that thing's colour rather than a row of bands the same colour.
-            let input_runs = runs(&inputs);
-            let output_runs = runs(&outputs);
 
             // Two columns of names, exactly as the patchbay has: what a run is,
             // and which channel of it a row stands for.
@@ -294,20 +517,6 @@ impl Component for Routing {
             // fact said twice in two shapes.
             let width = 2 + channels.max(outputs.len());
 
-            // The two columns of names, empty. Every row here says which of the
-            // two each of its name cells stands in (`.matrix-run`,
-            // `.matrix-name`) rather than leaving it to the flow: the grid is as
-            // wide as the wider of the two matrices in it, so the shorter one's
-            // rows leave room that auto-placement will happily fill with the row
-            // below.
-            let run_cell = || html! { <section class="matrix-cell matrix-run" /> };
-            let name_cell = || html! { <section class="matrix-cell matrix-name" /> };
-
-            // A spacer among the ticks, which are placed by the flow: a run with
-            // one channel has no head to stand over it, and the heads after it
-            // still have to land on their own columns.
-            let spacer = || html! { <section class="matrix-cell" /> };
-
             // The bus, across the top, over the channels being routed into it.
             // A row of its own above the channel heads, and only where there is
             // more than one channel for it to stand over.
@@ -319,28 +528,10 @@ impl Component for Routing {
                 </section>
             });
 
-            // The destinations, across the top of the lower matrix. Drawn as a
-            // row only if any of them has channels to be grouped; a run of one
-            // contributes the empty cell that carries the heads after it into
-            // the right columns.
-            let output_head = output_runs.iter().any(|r| r.span > 1).then(|| html! {
-                <section class="matrix-row matrix-split">
-                    {run_cell()}
-                    {name_cell()}
-
-                    {for output_runs.iter().map(|r| if r.span > 1 {
-                        self.column_head(
-                            ctx,
-                            &r.port.name,
-                            r.port.style,
-                            r.span,
-                            Some(RoutingFilter::port(Direction::Output, r.port.id)),
-                        )
-                    } else {
-                        spacer()
-                    })}
-                </section>
-            });
+            // The destinations, across the top of the lower matrix. The same row
+            // the direct matrix above is read against, since both are routed
+            // onto the same set of output ports.
+            let output_head = output_head();
 
             let out_rows = bus.channels().map(|bus_channel| {
                 let ticks = outputs.iter().map(|&(to, to_channel)| {
@@ -507,47 +698,7 @@ impl Component for Routing {
                     // The break between the two matrices goes on whichever row
                     // begins the lower one: with the destinations grouped that
                     // is their head row, and without it the row of channels.
-                    <section class={classes!(
-                        "matrix-row",
-                        output_head.is_none().then_some("matrix-split"),
-                    )}>
-                        {run_cell()}
-                        <section class="matrix-cell matrix-name matrix-corner">
-                            <span class="matrix-axis">{self.l10n.text("matrix-out")}</span>
-                        </section>
-
-                        {for outputs.iter().enumerate().map(|(index, &(to, to_channel))| {
-                            html! {
-                                <section
-                                    class={classes!(
-                                        "matrix-cell",
-                                        "matrix-col",
-                                        "matrix-shade",
-                                        (to.kind.channels() > 1).then_some("matrix-shade-row"),
-                                        (to_channel > 0).then_some("matrix-shade-column"),
-                                    )}
-                                    style={to.style.port_style()}
-                                    key={index}
-                                >
-                                    <Channel
-                                        vertical=true
-                                        onclick={(to.kind.channels() == 1).then(|| {
-                                            let to_id = to.id;
-
-                                            ctx.link().callback(move |()| Msg::ShowRoutes(
-                                                RoutingFilter::port(Direction::Output, to_id)
-                                            ))
-                                        })}
-                                        style={to.style}
-                                        source={SampleSource::Port(to.id)}
-                                        channel={to_channel}
-                                        title={self.l10n.msg("routing-only", &args([("name", to.name.as_str())]))}>
-                                        <span class="name">{to.channel_side(to_channel)}</span>
-                                    </Channel>
-                                </section>
-                            }
-                        })}
-                    </section>
+                    {output_channels_row(output_head.is_none())}
 
                     {for out_rows}
                 </section>
@@ -579,8 +730,11 @@ impl Component for Routing {
             Some(content)
         });
 
+        let buses = buses.collect::<Vec<_>>();
+
         html! {
             <div class="rows">
+                {direct}
                 {for buses}
             </div>
         }

@@ -1227,6 +1227,15 @@ impl<'a> SharedState<'a> {
         let mut ports = self.inner.ports.lock();
 
         if ports.remove(&port_id).is_some() {
+            // And into every direct out aimed at it. The ones *leaving* it went
+            // with the port itself, since they are held on the source; these are
+            // the other end, and the database's own foreign key takes them the
+            // same way. Done under the lock the removal already holds, before it
+            // is given up.
+            for port in ports.values_mut() {
+                port.outputs.remove(&port_id);
+            }
+
             drop(ports);
             self.notify(ClientEvent::PortRemoved(port_id));
 
@@ -3977,6 +3986,42 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::BusOutputUpdated(bus_id, port));
     }
 
+    /// Set which source channels feed which channels of an output port
+    /// directly, with no bus in between.
+    ///
+    /// The whole of making and breaking a direct out: a row that assigns nothing
+    /// delivers nothing, exactly as a bus output link does.
+    ///
+    /// **Both ends have to exist and be the right way round.** A direct out
+    /// leaves an input and arrives at an output; a pairing that is neither is a
+    /// row nothing in the mixer could ever act on, and the audio thread would
+    /// silently drop it — which looks exactly like a route that does not work.
+    pub(crate) fn set_port_output_channels(
+        &self,
+        from_port: PortId,
+        to_port: PortId,
+        channels: ChannelMap,
+    ) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            if ports.get(&to_port).map(|p| p.direction) != Some(Direction::Output) {
+                return;
+            }
+
+            let Some(from) = ports
+                .get_mut(&from_port)
+                .filter(|p| p.direction == Direction::Input)
+            else {
+                return;
+            };
+
+            from.outputs.insert(to_port, channels);
+        }
+
+        self.notify(ClientEvent::PortOutputUpdated(from_port, to_port));
+    }
+
     /// Set where a bus's meter (and analyzer) taps its signal.
     pub(crate) fn set_bus_meter_insertion(&self, bus_id: BusId, meter: Insertion) {
         let mut buses = self.inner.buses.lock();
@@ -6484,6 +6529,17 @@ pub struct Port {
     /// into it, so it is the one property of a port that changes what a *different*
     /// strip's routing does. Only an output port can be one.
     pub(crate) monitor: bool,
+    /// The output ports this one is delivered to directly, with no bus in
+    /// between, keyed by destination, each holding the channel assignment that
+    /// is the whole of what such a link is. Only an input port has any; see
+    /// [`api::PortOutputUpdatedEvent`].
+    ///
+    /// On the source rather than in a map of its own, because that is where the
+    /// signal is: a direct out is one more thing this strip feeds, beside the
+    /// sends that leave it, and the destination has no state of its own to hang
+    /// it off. It is also what makes removing a port take its direct outs with
+    /// it without anything having to walk a second table.
+    pub(crate) outputs: HashMap<PortId, ChannelMap>,
     /// Whether this strip is armed for recording.
     ///
     /// Half of what decides whether a take is captured; the other half is the
@@ -6580,6 +6636,7 @@ impl Port {
             analyze,
             meter_insertion,
             monitor,
+            outputs: HashMap::new(),
             // Derived from the lanes tapping this strip, never given; see
             // `Port::record` and `SharedState::sync_strip_record`.
             record: false,

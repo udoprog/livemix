@@ -660,6 +660,16 @@ async fn handler(
 
                     server.broadcast(bus_output_event(bus_id, to_port, bo))?;
                 }
+                ClientEvent::PortOutputUpdated(from_port, to_port) => {
+                    let ports = shared.ports().lock();
+
+                    let Some(&channels) = ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
+                    else {
+                        continue;
+                    };
+
+                    server.broadcast(port_output_event(from_port, to_port, channels))?;
+                }
                 ClientEvent::PortsReordered => {
                     let ports = shared.ports().lock();
 
@@ -936,6 +946,15 @@ async fn handler(
                     if let Some(value) = p.config(field) {
                         server.broadcast(port_config_event(p.id, field, value))?;
                     }
+                }
+            }
+
+            // A pass of its own, after every port has been stated: a direct out
+            // joins two of them, and a client that has not been told about the
+            // destination has nothing to draw the route against.
+            for p in ports.values() {
+                for (&to, &channels) in p.outputs.iter() {
+                    server.broadcast(port_output_event(p.id, to, channels))?;
                 }
             }
 
@@ -1274,6 +1293,20 @@ async fn handler(
             bus_id,
             to_port,
             channels: bo.channels,
+        })
+    }
+
+    /// The wire form of one direct out: an input delivered straight to an
+    /// output, with no bus in between.
+    fn port_output_event(
+        from_port: api::PortId,
+        to_port: api::PortId,
+        channels: api::ChannelMap,
+    ) -> api::StateEvent {
+        api::StateEvent::PortOutputUpdated(api::PortOutputUpdatedEvent {
+            from_port,
+            to_port,
+            channels,
         })
     }
 
@@ -1934,6 +1967,19 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.set_bus_output_channels(request.bus_id, request.to_port, request.channels);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPortOutputChannels => {
+                let Some(request) = incoming.read::<api::SetPortOutputChannelsRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_port_output_channels(
+                    request.from_port,
+                    request.to_port,
+                    request.channels,
+                );
 
                 outgoing.write(api::Empty);
             }
