@@ -552,6 +552,21 @@ impl MixConfig {
         next
     }
 
+    /// The same view aimed at another strip's routes.
+    ///
+    /// Only the aim moves: the pages are turned back, since a run of one strip's
+    /// routes and a run of another's are different runs and page three of the
+    /// first says nothing about the second — the same reason `with_page_size`
+    /// clears them. What the view *shows* and what it hides is kept, because it
+    /// is the same panel being read.
+    pub(crate) fn with_feeding(&self, feeding: Feeding) -> Self {
+        Self {
+            feeding: Some(feeding),
+            pages: BTreeMap::new(),
+            ..self.clone()
+        }
+    }
+
     /// The same view showing `page_size` strips at a time, back at the top of
     /// every run.
     ///
@@ -684,18 +699,28 @@ impl MixConfigs {
         self.views.keys().copied().collect()
     }
 
-    /// The view given over to one target's sends, if there is one.
+    /// The view given over to routes, if there is one.
+    ///
+    /// **One view, whatever it is aimed at.** A press naming a strip's routes is
+    /// a press naming what to *look at*, and the answer is the same panel with
+    /// something else in it — exactly what `WindowKind::same_window` says for the
+    /// routing, rules and links windows, and it arrives here for free because a
+    /// mixer window is named after its view. One per (strip, direction) is a
+    /// stored `mix[0x…]` row and a `window[0x…]` row for every strip a hand has
+    /// ever pressed, each with a page size and a set of hidden strips nobody
+    /// chose, and a column of tabs that grows for as long as the desk is worked
+    /// on.
     ///
     /// **Found rather than remembered**, which is the same rule
-    /// `ui::window::WindowManager::find` keeps for windows: the view *is* the
-    /// one showing those sends, so there is nowhere else for "which mixer is
-    /// that bus's" to be written and nothing that can come to disagree with it.
-    /// The lowest id wins where somehow there are two, so the answer does not
-    /// depend on the order a map happens to iterate in.
-    pub(crate) fn sends(&self, feeding: Feeding) -> Option<MixViewId> {
+    /// `ui::window::WindowManager::find` keeps for windows: the view *is* the one
+    /// showing routes, so there is nowhere else for "which mixer is that" to be
+    /// written and nothing that can come to disagree with it. The lowest id wins
+    /// where somehow there are two, so the answer does not depend on the order a
+    /// map happens to iterate in.
+    pub(crate) fn sends(&self) -> Option<MixViewId> {
         self.views
             .iter()
-            .filter(|(_, config)| config.feeding == Some(feeding))
+            .filter(|(_, config)| config.feeding.is_some())
             .map(|(&id, _)| id)
             .min()
     }
@@ -889,15 +914,22 @@ impl MixView {
         self.set_config(id, self.configs.get(id).with_page(group, page));
     }
 
-    /// The mixer showing one target's sends, if there is one. See
-    /// [`MixConfigs::sends`].
+    /// The mixer showing routes, if there is one. See [`MixConfigs::sends`].
     #[inline]
-    pub(crate) fn sends(&self, feeding: Feeding) -> Option<MixViewId> {
-        self.configs.sends(feeding)
+    pub(crate) fn sends(&self) -> Option<MixViewId> {
+        self.configs.sends()
     }
 
-    /// The mixer given over to one bus's or DCA's sends, making one if there is
+    /// The mixer given over to routes, aimed at `feeding` and made if there is
     /// none. The window that shows it is opened by the caller.
+    ///
+    /// **One window, re-aimed rather than one per strip.** A press naming a
+    /// strip's routes navigates the panel that is already there, which is the
+    /// same answer `Press::Retarget` gives the routing and rules windows; here it
+    /// falls out of the view being found rather than counted, since a mixer
+    /// window is named after its view. Everything about *where* that panel is —
+    /// its dock, its place in the column, its size — is therefore kept across
+    /// the press, which is the whole point: the run changed, not the panel.
     ///
     /// It writes as it answers, which is the only way round it can be: a view is
     /// a *stored* setting, and the window that will show it is named after the
@@ -907,7 +939,16 @@ impl MixView {
     /// announced here and sent, and the browser that pressed the button does not
     /// wait for the round trip to draw what it asked for.
     pub(crate) fn sends_view(&self, feeding: Feeding) -> MixViewId {
-        if let Some(id) = self.sends(feeding) {
+        if let Some(id) = self.sends() {
+            let config = self.configs.get(id);
+
+            // Only when it moved: a second press on the same strip is a press
+            // asking to see what is already on screen, and writing the row again
+            // would put a mixer's own settings through the transaction for it.
+            if config.feeding != Some(feeding) {
+                self.set_config(id, config.with_feeding(feeding));
+            }
+
             return id;
         }
 

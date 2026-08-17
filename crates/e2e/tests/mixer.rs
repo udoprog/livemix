@@ -86,6 +86,20 @@ const PORT_RECEIVES: &str = "strip[data-target-type='port'] \
 const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
      //strip/channel/span[not(@class)]";
 
+/// Every tab standing for a mixer. A box holding one window draws no tab strip
+/// at all, so none of these is one mixer and two of them is two.
+const MIX_TABS: &str = "[data-tab^='mix:']";
+
+/// What the routes mixer calls itself in its own titlebar.
+///
+/// Read here rather than off the heading inside it, which is the same sentence
+/// the other way round: a run with nothing in it — a strip whose routes are all
+/// unwired, seen while the surface is locked — leaves that heading standing in a
+/// box with no height, and WebDriver reads the text of anything that is not
+/// *displayed* as empty. The titlebar is drawn whatever is under it.
+const ROUTES_TITLE: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
+     //*[@class='window-title-text']";
+
 /// One group's pages, and the one it is turned to. They stand at the head of the
 /// run they page rather than in its heading.
 const PAGE: &str = "[data-test='mix-page']";
@@ -343,11 +357,11 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
             )
             .await?;
 
-        // **And read from the other end it is the same link.** Pressing the
-        // output port's receives opens a mixer of its own, which comes up in
-        // front of the one showing the sends — so what is on screen is that one,
-        // and the direct out is in it: drawn while this mixer is still *locked*,
-        // which is only true because it is wired. One link, two strips.
+        // **And read from the other end it is the same link.** The pencil goes
+        // back down first: there is one routes mixer and it is re-aimed rather
+        // than replaced, so the lock is the same lock and an unlocked panel
+        // would offer every route that *could* be rather than the ones that are.
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
         driver.press_nth(PORT_RECEIVES, 0).await?;
 
         driver
@@ -419,6 +433,57 @@ async fn an_input_ports_sends_survive_the_lock() -> Result<()> {
         driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
         driver.wait_count(INPUT_STRIPS, 1).await?;
         driver.wait_texts(By::XPath(ROUTE_NAMES), ["main"]).await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// **One routes mixer, aimed somewhere else.**
+///
+/// A press naming a strip's routes is a press naming what to *look at*, so the
+/// answer is the panel that is already there with something else in it — the
+/// same reading `WindowKind::same_window` gives the routing, rules and links
+/// windows. One per strip was a stored view and a stored window for every strip
+/// a hand had ever pressed, each with a page size and a set of hidden strips
+/// nobody chose, stacking up as tabs for as long as the desk was worked on.
+///
+/// Counted in *tabs*, because that is the only thing that tells one box holding
+/// two windows from one box holding one: a window behind another is not
+/// rendered, so the panel would look the same either way.
+#[tokio::test]
+#[tracing::instrument]
+async fn one_mixer_shows_whichever_routes_were_asked_for() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.press_nth("[data-test='add-input']", 0).await?;
+        driver.wait_count(INPUT_PORTS, 1).await?;
+        driver.press_nth("[data-test='add-input']", 0).await?;
+        driver.wait_count(INPUT_PORTS, 2).await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+
+        driver.press_nth(PORT_SENDS, 0).await?;
+        driver
+            .wait_texts(By::XPath(ROUTES_TITLE), ["Sends · input1"])
+            .await?;
+
+        // The second press re-aims it. One panel, in the place the first one was
+        // put, showing the other port's run.
+        driver.press_nth(PORT_SENDS, 1).await?;
+        driver
+            .wait_texts(By::XPath(ROUTES_TITLE), ["Sends · input2"])
+            .await?;
+        driver.wait_count(MIX_TABS, 0).await?;
+
+        // And the other direction is the same window again, not a third one.
+        driver.press_nth(BUS_SOURCES, 0).await?;
+        driver
+            .wait_texts(By::XPath(ROUTES_TITLE), ["Receives · main"])
+            .await?;
+        driver.wait_count(MIX_TABS, 0).await?;
         Ok(())
     })
     .await?;

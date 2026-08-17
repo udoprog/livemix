@@ -504,23 +504,32 @@ impl App {
         true
     }
 
-    /// Close the mixer showing one bus's or DCA's sends, and forget the view it
-    /// was showing, when there is no longer anything to send to.
+    /// Close the routes mixer, and forget the view it was showing, when what it
+    /// is aimed at is no longer there.
     ///
-    /// Both halves, because the pair is what a sends mixer *is*: a view saying
-    /// which target it shows and a window named after that view. Left behind,
+    /// Both halves, because the pair is what a routes mixer *is*: a view saying
+    /// which strip it shows and a window named after that view. Left behind,
     /// the view is a stored row that comes back on the next join and reopens a
     /// mixer for a bus that is not there; and because `Mix` sends a section
     /// whose target has gone back to the inputs, what it would come back as is
     /// a second copy of the desk's inputs with nothing saying why.
     ///
+    /// There is one such mixer whatever it is aimed at, so this asks what it is
+    /// showing rather than asking for the mixer that shows one strip: a panel
+    /// re-aimed at something else is not one to close, and closing it would take
+    /// the run somebody is reading with it.
+    ///
     /// The view goes through `Msg::SetMixConfig` rather than being dropped
     /// here, so it is written and announced exactly like every other change to a
     /// mixer instead of by a second path that would have to agree with that one.
     fn close_sends(&mut self, ctx: &Context<Self>, feeding: Feeding) -> bool {
-        let Some(view) = self.mix.sends(feeding) else {
+        let Some(view) = self.mix.sends() else {
             return false;
         };
+
+        if self.mix.get(view).feeding != Some(feeding) {
+            return false;
+        }
 
         ctx.link()
             .send_message(Msg::SetMixConfig(self.mix.without(view)));
