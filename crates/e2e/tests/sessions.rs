@@ -58,6 +58,17 @@ const EDIT: &str = "[data-test='mix-edit']";
 const EDIT_BAR: &str = "mix-edit-bar";
 const ADD_INPUT: &str = "[data-test='add-input']";
 
+/// What a mixer is called, and where that shows. The name is a `mix[0x…]` row,
+/// so it is the session's, which makes the titlebar the cheapest place to read
+/// whether a session-scoped setting actually moved with the join.
+const MIX_NAME: &str = "[data-test='mix-name']";
+const MIX_TITLE: &str = "[data-window^='mix:'] .window-title-text";
+
+/// One more panel the status bar can put on a surface, so that a session can be
+/// arranged into something no other session would arrive at by itself.
+const INSPECTOR_ENTRY: &str = "status-inspector";
+const INSPECTOR_WINDOW: &str = "[data-window='inspector']";
+
 #[tokio::test]
 #[tracing::instrument]
 async fn joining_a_session_puts_the_surface_back() -> Result<()> {
@@ -266,6 +277,165 @@ async fn a_removed_session_leaves_the_picker_that_removed_it() -> Result<()> {
         // was in the one that has gone, and the picker offers it alone.
         driver.find_one_by(SESSION_SELECT).await?.click().await?;
         driver.wait_count(SESSION_OPTIONS, 1).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// What a mixer is called is stored against the session showing it, so a join
+/// has to move it: the window that comes back is the same window, in the same
+/// box, and only the row behind it has changed.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_mixer_is_named_by_the_session_showing_it() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+        driver.wait_texts(MIX_TITLE, ["Mixer"]).await?;
+
+        // Naming is an edit, so it is offered only while the surface is
+        // unlocked.
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.wait_count(EDIT_BAR, 1).await?;
+        driver.find_one_by(MIX_NAME).await?.send_keys("Alpha").await?;
+        driver.wait_texts(MIX_TITLE, ["Alpha"]).await?;
+
+        // A session nobody has arranged has no name for its mixer either.
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.find_one_by(SESSION_ADD).await?.click().await?;
+        driver.wait_count(SESSION_WINDOW, 1).await?;
+        driver.wait_texts(MIX_TITLE, ["Mixer"]).await?;
+
+        // And the one that was named comes back named.
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.wait_count(SESSION_OPTIONS, 2).await?;
+        driver
+            .find_one_by(SESSION_JOIN_OTHER)
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_texts(MIX_TITLE, ["Alpha"]).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// The surface a join puts up is one that can still be worked: a window asked
+/// for after the switch opens, and it is the *new* session that keeps it.
+#[tokio::test]
+#[tracing::instrument]
+async fn the_surface_a_join_puts_up_can_still_be_worked() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.find_one_by(SESSION_ADD).await?.click().await?;
+        driver.wait_count(SESSION_WINDOW, 1).await?;
+
+        // Asked for after the join rather than before it.
+        driver.open_window(SETTINGS_ENTRY).await?;
+        driver.wait_count(SETTINGS_WINDOW, 1).await?;
+
+        // Unlocking a mixer that came up with the new session, which is the
+        // other half of "still be worked": the lock is not stored, so this is
+        // the window responding rather than a row being read.
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.wait_count(EDIT_BAR, 1).await?;
+        driver.find_one_by(ADD_INPUT).await?.click().await?;
+        driver
+            .wait_count("strip[data-target-type='port']", 1)
+            .await?;
+
+        // And back to the default session, which never had the settings up.
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.wait_count(SESSION_OPTIONS, 2).await?;
+        driver
+            .find_one_by(SESSION_JOIN_OTHER)
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count(SETTINGS_WINDOW, 0).await?;
+        driver.wait_count(MIX_WINDOW, 1).await?;
+
+        // The port is the desk's, not the session's, so it is still on the
+        // mixer this join put up.
+        driver
+            .wait_count("strip[data-target-type='port']", 1)
+            .await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Coming *back* to the default session, and then leaving it again.
+///
+/// The default is a session like any other, and it is the switch worth asking
+/// about: every browser starts in it, so it is the one with an arrangement to
+/// lose, and it is the only one that is joined without ever having been made.
+///
+/// Both sides are arranged here, which is what the tests above do not do: the
+/// session being left has rows of its own, so what is written on the way out and
+/// what is read on the way in are both in play, in both directions.
+///
+/// One panel each, and they are different panels. Two would say less than it
+/// looks: a window opens as a *tab* of the box already in its dock, so a second
+/// panel in the same dock hides the first and `data-window` names only the one
+/// in front.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_session_is_left_and_come_back_to_in_both_directions() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // The default, arranged into something a session nobody has touched
+        // cannot be mistaken for.
+        driver.open_window(INSPECTOR_ENTRY).await?;
+        driver.wait_count(INSPECTOR_WINDOW, 1).await?;
+
+        // A session of its own. Asking for one opens it to be named, so it
+        // arrives arranged differently without anything else being pressed.
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.find_one_by(SESSION_ADD).await?.click().await?;
+        driver.wait_count(SESSION_WINDOW, 1).await?;
+        driver.wait_count(INSPECTOR_WINDOW, 0).await?;
+        driver.wait_count(MIX_WINDOW, 1).await?;
+
+        // Back to the default, which is the switch this is about.
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.wait_count(SESSION_OPTIONS, 2).await?;
+        driver
+            .find_one_by(SESSION_JOIN_OTHER)
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count(INSPECTOR_WINDOW, 1).await?;
+        driver.wait_count(SESSION_WINDOW, 0).await?;
+        driver.wait_count(MIX_WINDOW, 1).await?;
+
+        // And out to the custom one again, which must have kept what it was
+        // left showing and picked up nothing on the way past.
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.wait_count(SESSION_OPTIONS, 2).await?;
+        driver
+            .find_one_by(SESSION_JOIN_OTHER)
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count(SESSION_WINDOW, 1).await?;
+        driver.wait_count(INSPECTOR_WINDOW, 0).await?;
+        driver.wait_count(MIX_WINDOW, 1).await?;
 
         Ok(())
     })
