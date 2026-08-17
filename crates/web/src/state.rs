@@ -223,6 +223,9 @@ pub(crate) struct Bus {
     /// Whether this strip is armed for recording. Beside the fader rather than
     /// in it, for the reason `solo_safe` is.
     pub(crate) record: bool,
+    /// Whether the desktop offers this strip as a volume control. A keyed
+    /// setting rather than a column, so it arrives through [`Bus::set_config`].
+    pub(crate) desktop: bool,
     /// The sources feeding the bus, keyed by input port.
     pub(crate) inputs: HashMap<PortId, BusInput>,
     /// The destinations the mix is delivered to, keyed by output port.
@@ -242,6 +245,7 @@ impl Bus {
         match field {
             ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
+            ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             _ => false,
         }
     }
@@ -315,6 +319,9 @@ pub(crate) struct Dca {
     /// Whether the DCA is solo safe, which exempts every strip under it. See
     /// [`Bus::solo_safe`] for why it is not in the fader.
     pub(crate) solo_safe: bool,
+    /// Whether the desktop offers this strip as a volume control. See
+    /// [`Bus::desktop`].
+    pub(crate) desktop: bool,
 }
 
 impl Dca {
@@ -328,6 +335,7 @@ impl Dca {
         match field {
             ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
+            ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             _ => false,
         }
     }
@@ -661,6 +669,9 @@ pub(crate) struct Port {
     pub(crate) record: bool,
     /// The knob associated with the port.
     pub(crate) fader: Fader,
+    /// Whether the desktop offers this strip as a volume control. See
+    /// [`Bus::desktop`].
+    pub(crate) desktop: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, keyed by destination, each holding the channel assignment that
     /// is the whole of what such a link is. Only an input port has any.
@@ -694,6 +705,7 @@ impl Port {
             ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
             ConfigField::Channel => set(&mut self.channel, api::as_channel(value)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
+            ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             _ => false,
         }
     }
@@ -4860,6 +4872,7 @@ mod tests {
                 monitor: false,
                 solo_safe: false,
                 record: false,
+                desktop: false,
                 fader: Fader::default(),
                 outputs: HashMap::new(),
             }),
@@ -4905,6 +4918,7 @@ mod tests {
                     targets: Default::default(),
                     fader: Fader::default(),
                     solo_safe: false,
+                    desktop: false,
                 }),
             };
 

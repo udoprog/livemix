@@ -58,6 +58,8 @@ pub use self::rule::{
 mod graph;
 pub use self::graph::{GlobalId, GraphNode, GraphPort, Props};
 
+pub mod fader;
+
 api::define! {
     pub type UpdateState;
     impl Endpoint for UpdateState {
@@ -944,6 +946,75 @@ impl DcaTarget {
             DcaTarget::Port { id } => ControlTarget::Port { id },
             DcaTarget::Bus { id } => ControlTarget::Bus { id },
         }
+    }
+}
+
+/// A strip livemix offers to the desktop as a volume control.
+///
+/// [`ControlTarget`] minus the send, and a type of its own for the reason
+/// [`DcaTarget`] is one: a send is a route into a bus rather than a channel
+/// anybody would look for in a panel. What a desktop volume widget is *for* is
+/// the handful of things a user thinks of as "the sound" — a microphone, the
+/// speakers, a group — and every one of those is a strip with a fader of its
+/// own. Offering the sends as well would fill the panel with the mixer's
+/// internals.
+///
+/// Its text form is what names one over D-Bus (`se.tedro.Livemix.Tray`), where
+/// there is no room for a tagged enum: `port:1`, `bus:2`, `dca:3`. Parsed back
+/// through [`FromStr`], so the panel's press and the mixer's model name the same
+/// strip.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, tag = "type")]
+pub enum DesktopTarget {
+    #[musli(Text, name = "port")]
+    Port { id: PortId },
+    #[musli(Text, name = "bus")]
+    Bus { id: BusId },
+    #[musli(Text, name = "dca")]
+    Dca { id: DcaId },
+}
+
+impl DesktopTarget {
+    /// The control target this names, which is the same strip seen from the side
+    /// that carries its fader — and so what [`UpdateStateRequest`] moves.
+    #[inline]
+    pub fn control_target(self) -> ControlTarget {
+        match self {
+            DesktopTarget::Port { id } => ControlTarget::Port { id },
+            DesktopTarget::Bus { id } => ControlTarget::Bus { id },
+            DesktopTarget::Dca { id } => ControlTarget::Dca { id },
+        }
+    }
+}
+
+impl fmt::Display for DesktopTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DesktopTarget::Port { id } => write!(f, "port:{id}"),
+            DesktopTarget::Bus { id } => write!(f, "bus:{id}"),
+            DesktopTarget::Dca { id } => write!(f, "dca:{id}"),
+        }
+    }
+}
+
+impl FromStr for DesktopTarget {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let (kind, id) = s.split_once(':').ok_or(())?;
+
+        Ok(match kind {
+            "port" => DesktopTarget::Port {
+                id: id.parse().map_err(|_| ())?,
+            },
+            "bus" => DesktopTarget::Bus {
+                id: id.parse().map_err(|_| ())?,
+            },
+            "dca" => DesktopTarget::Dca {
+                id: id.parse().map_err(|_| ())?,
+            },
+            _ => return Err(()),
+        })
     }
 }
 

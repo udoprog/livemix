@@ -640,7 +640,16 @@ where
                 _ = systray_tick.tick(), if systray.is_some() => {
                     if let Some(systray) = &systray {
                         systray.set_status(systray_status(&client));
+                        systray.set_controls(systray_controls(&client));
                     }
+                }
+                // A press on a panel slider, which is one more client moving a
+                // fader. Cancel-safe (see `systray::Handle::command`), so it
+                // belongs here rather than in a task of its own — and being
+                // here is what lets it act on the same shared state everything
+                // else in this loop does, with no lock held across an await.
+                command = maybe_command(systray.as_ref()) => {
+                    systray_command(&client, command);
                 }
                 result = serve.as_mut() => {
                     tracing::info!("Web frontend shut down");
@@ -819,4 +828,86 @@ fn systray_status(client: &SharedClient) -> systray::Status {
         graph,
         glitches: timings.health.total(),
     }
+}
+
+/// The tray's next command, or a future that never resolves where there is no
+/// tray.
+///
+/// A `select!` arm has to be a future either way, and `if systray.is_some()`
+/// only guards arms whose future can be *built* regardless. `pending()` is the
+/// honest reading of "this can never happen here", and it costs the loop
+/// nothing: a future that never wakes is never polled again.
+///
+/// **A closed channel becomes `pending()` too, and that is not tidiness.** A
+/// tray that could not start drops its sender, so `command` would answer `None`
+/// at once — and the loop re-enters this `select!` every turn, so an arm that
+/// resolves immediately for ever is a spin at whatever rate the runtime can
+/// manage. Which is precisely the case a headless machine is in.
+async fn maybe_command(systray: Option<&systray::Handle>) -> systray::Command {
+    let Some(systray) = systray else {
+        return std::future::pending().await;
+    };
+
+    match systray.command().await {
+        Some(command) => command,
+        None => std::future::pending().await,
+    }
+}
+
+/// The strips the desktop is offered as volume controls.
+///
+/// Read whole on the tray's own tick rather than announced on a change, for the
+/// reason the status above is: a panel is not a mixing surface, what it wants is
+/// where the slider is *now*, and a fader being dragged in a browser moves
+/// faster than a panel can be told.
+///
+/// **The gain becomes a slider position here and nowhere else**
+/// (`api::fader::gain_to_slider`), which is what keeps a panel and a strip from
+/// showing the same channel in two places: the taper is livemix's, so the
+/// conversion is livemix's too.
+fn systray_controls(client: &SharedClient) -> Vec<systray::Control> {
+    client
+        .shared()
+        .desktop_controls()
+        .into_iter()
+        .map(|c| systray::Control {
+            id: c.target.to_string(),
+            name: c.name,
+            volume: api::fader::gain_to_slider(c.state.gain),
+            mute: c.state.mute,
+            solo: c.state.solo,
+        })
+        .collect()
+}
+
+/// Act on what the desktop asked of a control.
+///
+/// Every one of the three goes through `update_state`, which is the request a
+/// fader on the surface moves through: a panel is one more client, so a slider
+/// dragged in it takes exactly the path a slider dragged in a browser does —
+/// including the coalescing that keeps a drag to one database write and one
+/// re-broadcast per burst.
+///
+/// The re-broadcast that follows is attributed to *this* client, which is not a
+/// browser, so every browser hears it — which is what has to happen: the press
+/// was made in the panel and nothing on any screen knows about it yet.
+///
+/// A name the mixer no longer knows is dropped. It is not a caller doing
+/// anything wrong — it is a panel a moment behind a strip that has just been
+/// removed — and the next tick puts the panel right.
+fn systray_command(client: &SharedClient, command: systray::Command) {
+    let Ok(target) = command.id().parse::<api::DesktopTarget>() else {
+        tracing::debug!("Tray named a strip that does not parse: {command:?}");
+        return;
+    };
+
+    client
+        .shared()
+        .update_state(target.control_target(), |state| match command {
+            systray::Command::SetVolume { volume, .. } => {
+                state.gain = api::fader::slider_to_gain(volume);
+            }
+            systray::Command::SetMute { mute, .. } => state.mute = mute,
+            systray::Command::SetSolo { solo, .. } => state.solo = solo,
+        });
 }

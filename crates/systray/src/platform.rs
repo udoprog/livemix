@@ -8,6 +8,7 @@
 //! pub(crate) async fn run(
 //!     tray: &Tray,
 //!     status: &mut watch::Receiver<Status>,
+//!     controls: &mut watch::Receiver<Vec<Control>>,
 //! ) -> anyhow::Result<()>;
 //! ```
 //!
@@ -16,6 +17,11 @@
 //! Returning `Err` is how a backend says the platform could not give it an icon
 //! at all; that is reported and otherwise ignored, since a mixer with no tray is
 //! still a mixer.
+//!
+//! `controls` is the second half of that, and the one a backend may decline: the
+//! strips the desktop is offered as volume sliders, and `Tray::command` is how a
+//! press on one is passed back. A platform with nowhere to draw a slider simply
+//! never reads it, exactly as one with no menu never draws a menu.
 //!
 //! Everything else is already decided for it: `Tray::open` opens the web UI,
 //! `Tray::quit` asks the application to stop, `Status` renders itself to a

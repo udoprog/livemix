@@ -7,9 +7,9 @@ use ::client::GraphSettings;
 use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
-    DcaId, DcaTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels,
-    PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId,
-    Sidechain, SnippetId, Style, TrackId, TrackTarget,
+    DcaId, DcaTarget, DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion, Kind,
+    MeterLevels, PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget,
+    SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget,
 };
 use musli::{Decode, Encode};
 use musli_web::api::ChannelId;
@@ -171,6 +171,10 @@ impl Shared {
                 b.meter,
                 b.analyze,
             );
+
+            // Keyed rather than columned, so it is carried across here for the
+            // reason a direct out is: `from_state` takes the `buses` row.
+            bus.desktop = b.desktop;
 
             for (&port, data) in &b.inputs {
                 bus.inputs.insert(port, data.to_shared());
@@ -3825,6 +3829,68 @@ impl<'a> SharedState<'a> {
         }
     }
 
+    /// Every strip the desktop is being offered, in the order the surface draws
+    /// them, with what its fader is doing.
+    ///
+    /// **Read whole, once a second, rather than announced on a change.** The
+    /// panel is not a mixing surface: what it is asked for is where the slider
+    /// is *now*, and a gain being dragged in a browser moves faster than a panel
+    /// can be told. It is the same clock, and the same argument, that the tray's
+    /// own status rides.
+    pub(crate) fn desktop_controls(&self) -> Vec<DesktopControl> {
+        let mut out = Vec::new();
+
+        // **Sorted within each kind and concatenated, never sorted whole.** The
+        // three kinds number their `order` from zero independently, so one sort
+        // across the lot would interleave the ports, the buses and the DCAs by
+        // numbers that mean nothing to each other. Ports, then buses, then DCAs
+        // is the order the surface itself is read in.
+        //
+        // The identifier breaks a tie, which is what keeps two strips sharing an
+        // order from swapping places between reads: these come out of a
+        // `HashMap`, so without it the panel would appear to shuffle itself once
+        // a second.
+        fn group(out: &mut [DesktopControl]) {
+            out.sort_by_key(|c| (c.order, c.target));
+        }
+
+        for port in self.inner.ports.lock().values().filter(|p| p.desktop) {
+            out.push(DesktopControl {
+                target: DesktopTarget::Port { id: port.id },
+                order: port.order,
+                name: port.name.clone(),
+                state: port.state,
+            });
+        }
+
+        let ports = out.len();
+        group(&mut out[..]);
+
+        for bus in self.inner.buses.lock().values().filter(|b| b.desktop) {
+            out.push(DesktopControl {
+                target: DesktopTarget::Bus { id: bus.id },
+                order: bus.order,
+                name: bus.name.clone(),
+                state: bus.state,
+            });
+        }
+
+        let buses = out.len();
+        group(&mut out[ports..]);
+
+        for dca in self.inner.dcas.lock().values().filter(|d| d.desktop) {
+            out.push(DesktopControl {
+                target: DesktopTarget::Dca { id: dca.id },
+                order: dca.order,
+                name: dca.name.clone(),
+                state: dca.state,
+            });
+        }
+
+        group(&mut out[buses..]);
+        out
+    }
+
     /// Exempt a strip from an in-place solo, or stop exempting it.
     ///
     /// One mutator for all four kinds of strip, because [`ControlTarget`] names
@@ -4950,6 +5016,27 @@ impl Default for BusInput {
     }
 }
 
+/// One strip as the desktop is offered it: a name, a fader and the two switches
+/// beside it.
+///
+/// A flattened reading rather than a borrow of the strip, because it crosses two
+/// boundaries that a borrow cannot: it is taken under three locks at once, and
+/// what consumes it is the tray, on another thread, a moment later. There is
+/// nothing here the panel does not draw — no meter, no channel layout, no
+/// identity beyond the one string that names the strip over D-Bus.
+#[derive(Debug, Clone)]
+pub struct DesktopControl {
+    /// Which strip, and what names it over the bus.
+    pub(crate) target: DesktopTarget,
+    /// Where the surface puts it, which is what the panel is ordered by.
+    pub(crate) order: u32,
+    /// What the strip is called.
+    pub(crate) name: String,
+    /// The fader, its mute and its solo, exactly as every other strip carries
+    /// them.
+    pub(crate) state: State,
+}
+
 /// One destination the bus mix is delivered to.
 ///
 /// The mix has already passed the bus fader and both of its chains by the
@@ -5037,6 +5124,9 @@ pub struct Bus {
     pub(crate) meter_insertion: Insertion,
     /// Whether frequency-domain analysis is enabled for this bus's links.
     pub(crate) analyze: bool,
+    /// Whether the desktop offers this strip as a volume control. See
+    /// [`api::DesktopTarget`].
+    pub(crate) desktop: bool,
     /// The sources feeding the bus, keyed by input port.
     pub(crate) inputs: HashMap<PortId, BusInput>,
     /// The destinations the mix is delivered to, keyed by output port.
@@ -5096,6 +5186,7 @@ impl Bus {
                 _ => false,
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
+            ConfigField::Desktop => set_desktop(&mut self.desktop, value),
             // A bus is a mix rather than a place in the graph, so it has no
             // channel; anything else is not its configuration at all.
             _ => false,
@@ -5107,6 +5198,7 @@ impl Bus {
         let value = match field {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
+            ConfigField::Desktop => return desktop_config(self.desktop),
             _ => return None,
         };
 
@@ -5139,6 +5231,8 @@ impl Bus {
             balance,
             meter_insertion,
             analyze,
+            // Keyed rather than columned; see `Port::from_state`.
+            desktop: false,
             // Derived from the lanes tapping this strip, never given: see
             // `Bus::record` and `SharedState::sync_strip_record`.
             record: false,
@@ -5172,6 +5266,9 @@ pub struct Dca {
     /// its mute and solo. A DCA is a fader like any other, so it carries the
     /// same [`State`] a port or a bus does.
     pub(crate) state: State,
+    /// Whether the desktop offers this strip as a volume control. See
+    /// [`api::DesktopTarget`].
+    pub(crate) desktop: bool,
     /// The strips under it.
     pub(crate) targets: BTreeSet<DcaTarget>,
     /// Lock-free mirror of `state` read by the audio backend.
@@ -5209,6 +5306,8 @@ impl Dca {
             name,
             style,
             state,
+            // Keyed rather than columned; see `Port::from_state`.
+            desktop: false,
             targets,
             control: AtomicState::shared(state),
         }
@@ -5230,6 +5329,7 @@ impl Dca {
                 _ => false,
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
+            ConfigField::Desktop => set_desktop(&mut self.desktop, value),
             // A DCA is a fader and nothing else: no channel, no layout.
             _ => false,
         }
@@ -5240,6 +5340,7 @@ impl Dca {
         let value = match field {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
+            ConfigField::Desktop => return desktop_config(self.desktop),
             _ => return None,
         };
 
@@ -6529,6 +6630,9 @@ pub struct Port {
     /// into it, so it is the one property of a port that changes what a *different*
     /// strip's routing does. Only an output port can be one.
     pub(crate) monitor: bool,
+    /// Whether the desktop offers this strip as a volume control. See
+    /// [`api::DesktopTarget`].
+    pub(crate) desktop: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, keyed by destination, each holding the channel assignment that
     /// is the whole of what such a link is. Only an input port has any; see
@@ -6636,6 +6740,9 @@ impl Port {
             analyze,
             meter_insertion,
             monitor,
+            // Keyed rather than columned, so it arrives through `set_config`
+            // exactly as the name and the colours do.
+            desktop: false,
             outputs: HashMap::new(),
             // Derived from the lanes tapping this strip, never given; see
             // `Port::record` and `SharedState::sync_strip_record`.
@@ -6679,6 +6786,7 @@ impl Port {
                 _ => false,
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
+            ConfigField::Desktop => set_desktop(&mut self.desktop, value),
             // Anything else is not a port's configuration.
             _ => false,
         }
@@ -6690,11 +6798,39 @@ impl Port {
             ConfigField::Name => self.name.clone(),
             ConfigField::Channel => self.channel.as_prop_value().into_owned(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
+            ConfigField::Desktop => return desktop_config(self.desktop),
             _ => return None,
         };
 
         Some(ConfigValue::Text(value))
     }
+}
+
+/// Apply a stored `desktop` value, answering whether it moved.
+///
+/// A row of the wrong shape leaves the strip as it was, which is the rule every
+/// keyed setting here follows: a database written by a newer build stays
+/// readable, and what it holds is kept rather than corrected.
+fn set_desktop(current: &mut bool, value: &ConfigValue) -> bool {
+    match value.as_bool() {
+        Some(desktop) if desktop != *current => {
+            *current = desktop;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// How a `desktop` flag is stored: an integer, present either way.
+///
+/// **Off is a `0` and not the absence of the row.** Nothing here removes a
+/// keyed row — `present_ops` resolves a key to a value and writes it, and a
+/// `None` writes nothing at all — so a flag that vanished when it was turned off
+/// would leave the stored `1` standing and the strip would come back in the
+/// panel after a restart. It is the same reading a colour takes, where "no
+/// colour" is a transparent one written down rather than a missing row.
+fn desktop_config(desktop: bool) -> Option<ConfigValue> {
+    Some(ConfigValue::Int(i64::from(desktop)))
 }
 
 /// A persistent link between a livemix port and an external PipeWire port.
@@ -6905,6 +7041,59 @@ mod tests {
         state.set_strip_record(target, false);
         assert!(!armed(tracks[0]));
         assert!(!armed(second));
+    }
+
+    /// **What the desktop is offered is a keyed setting**, so it is written and
+    /// read through the same door the name and the colours are, and off is a
+    /// stored `0` rather than a missing row.
+    ///
+    /// That last part is the one worth a test: nothing here removes a keyed row,
+    /// so a flag that vanished when it was turned off would leave the stored `1`
+    /// standing and the strip would come back in the panel after a restart.
+    #[test]
+    fn a_strip_is_offered_to_the_desktop_by_a_keyed_setting() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let key = api::ConfigField::Desktop.key();
+
+        let stored = || {
+            state
+                .buses()
+                .lock()
+                .get(&bus_id)
+                .and_then(|b| b.config(api::ConfigField::Desktop))
+        };
+
+        // livemix ships the main bus offered: a mixer nobody has arranged has
+        // exactly one thing a panel could sensibly stand for.
+        assert_eq!(stored(), Some(api::ConfigValue::Int(1)));
+
+        let offered = || {
+            state
+                .desktop_controls()
+                .into_iter()
+                .map(|c| c.target)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(offered(), vec![api::DesktopTarget::Bus { id: bus_id }]);
+
+        state.set_bus_config(bus_id, key, api::ConfigValue::Int(0));
+
+        assert_eq!(offered(), Vec::new());
+        assert_eq!(
+            stored(),
+            Some(api::ConfigValue::Int(0)),
+            "off is written down; a missing row would leave the stored 1 standing"
+        );
+
+        // And a value of the wrong shape leaves the strip as it was, which is
+        // what every other keyed setting here does with one.
+        state.set_bus_config(bus_id, key, api::ConfigValue::Text(String::from("yes")));
+        assert_eq!(offered(), Vec::new());
     }
 
     /// The strip's own switch is the answer to "is anything here armed", and is

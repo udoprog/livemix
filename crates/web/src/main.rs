@@ -893,8 +893,11 @@ impl Component for App {
                                     solo_safe,
                                     record,
                                     fader: Fader { gain, mute, solo },
-                                    // Direct outs follow as their own events,
-                                    // exactly as the name and colours do.
+                                    // Both follow as their own events, exactly
+                                    // as the name and colours do: a direct out
+                                    // is a link of its own, and `desktop` is a
+                                    // keyed setting rather than a column.
+                                    desktop: false,
                                     outputs: HashMap::new(),
                                 });
 
@@ -955,7 +958,8 @@ impl Component for App {
                                 moved
                             }
                             Entry::Vacant(e) => {
-                                // Name and colours follow as their own events.
+                                // Name, colours and `desktop` follow as their
+                                // own events: all three are keyed settings.
                                 e.insert(state::Bus {
                                     id: bus_id,
                                     order,
@@ -967,6 +971,7 @@ impl Component for App {
                                     balance,
                                     solo_safe,
                                     record,
+                                    desktop: false,
                                     fader: Fader { gain, mute, solo },
                                     inputs: HashMap::new(),
                                     outputs: HashMap::new(),
@@ -1065,6 +1070,7 @@ impl Component for App {
                                     style: api::Style::default(),
                                     targets: BTreeSet::new(),
                                     solo_safe,
+                                    desktop: false,
                                     fader: Fader { gain, mute, solo },
                                 });
 

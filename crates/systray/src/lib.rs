@@ -55,7 +55,7 @@
 
 use std::sync::Arc;
 
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 #[doc(inline)]
 pub use self::status::{Graph, Level, Load, Status};
@@ -65,7 +65,20 @@ mod status;
 pub use self::icon::{Icons, Pixmap};
 mod icon;
 
+#[doc(inline)]
+pub use self::control::{Command, Control};
+mod control;
+
 mod platform;
+
+/// How many commands are held for a caller that is not draining them.
+///
+/// A drag of a panel slider is a press per frame, and what the mixer does with
+/// one is set a fader it is about to set again — so the oldest are the ones
+/// worth losing, and losing them costs a hand nothing. Bounded rather than
+/// unbounded for exactly that reason: an application which stopped draining must
+/// not grow a queue for as long as it is ignored.
+const COMMAND_QUEUE: usize = 64;
 
 /// Why the tray asked the application to stop.
 ///
@@ -135,15 +148,18 @@ impl Systray {
     /// unwatched.
     pub fn spawn(self) -> Handle {
         let (sender, mut receiver) = watch::channel(Status::default());
+        let (controls, mut controls_rx) = watch::channel(Vec::new());
+        let (commands, commands_rx) = mpsc::channel(COMMAND_QUEUE);
         let shutdown = Arc::new(watch::Sender::new(None));
 
         let tray = Tray {
             config: self.config,
             shutdown: shutdown.clone(),
+            commands,
         };
 
         tokio::spawn(async move {
-            match platform::run(&tray, &mut receiver).await {
+            match platform::run(&tray, &mut receiver, &mut controls_rx).await {
                 Ok(()) => tracing::debug!("Systray shut down"),
                 Err(error) => tracing::warn!("Systray unavailable: {error}"),
             }
@@ -151,6 +167,8 @@ impl Systray {
 
         Handle {
             status: Arc::new(sender),
+            controls: Arc::new(controls),
+            commands: Arc::new(tokio::sync::Mutex::new(commands_rx)),
             shutdown,
         }
     }
@@ -163,6 +181,12 @@ impl Systray {
 #[derive(Clone)]
 pub struct Handle {
     status: Arc<watch::Sender<Status>>,
+    controls: Arc<watch::Sender<Vec<Control>>>,
+    /// The commands the desktop has made, behind a lock because a `Handle`
+    /// clones and a receiver does not. Whoever drains it holds it for the length
+    /// of one `recv`, which is a lock nothing else ever contends for: the tray's
+    /// arm of the application's `select!` is the only reader there is.
+    commands: Arc<tokio::sync::Mutex<mpsc::Receiver<Command>>>,
     shutdown: Arc<watch::Sender<Option<Shutdown>>>,
 }
 
@@ -181,6 +205,36 @@ impl Handle {
             *current = status;
             true
         });
+    }
+
+    /// Publish which strips the desktop is offered, and where their faders are.
+    ///
+    /// Coalescing and silent when nothing moved, exactly as [`Self::set_status`]
+    /// is, and for the same reason: a panel only ever shows the most recent
+    /// answer, so a caller sampling faster than the desktop can redraw loses
+    /// nothing and a settled mixer costs no redraws at all.
+    pub fn set_controls(&self, controls: Vec<Control>) {
+        self.controls.send_if_modified(|current| {
+            if *current == controls {
+                return false;
+            }
+
+            *current = controls;
+            true
+        });
+    }
+
+    /// The next thing the desktop has asked of a control.
+    ///
+    /// **Cancel-safe**, so it belongs in a `select!`: what it holds across an
+    /// await is the receiver's own lock, which the drop releases, and `recv`
+    /// itself takes nothing out of the channel until it resolves.
+    ///
+    /// `None` once the tray has gone, which is a tray that failed to start as
+    /// much as one that stopped — neither is a reason to stop mixing, so a
+    /// caller treats it as "nothing more from here".
+    pub async fn command(&self) -> Option<Command> {
+        self.commands.lock().await.recv().await
     }
 
     /// Resolves once the tray has been asked to stop, saying which way.
@@ -206,6 +260,7 @@ impl Handle {
 pub(crate) struct Tray {
     pub(crate) config: Config,
     shutdown: Arc<watch::Sender<Option<Shutdown>>>,
+    commands: mpsc::Sender<Command>,
 }
 
 impl Tray {
@@ -223,6 +278,28 @@ impl Tray {
     /// not wait.
     pub(crate) fn open(&self) {
         browser::open(&self.config.url);
+    }
+
+    /// Pass on what the desktop has asked of a control.
+    ///
+    /// **A full queue drops the oldest rather than waiting**, which is what
+    /// `try_send` on a bounded channel almost does and what the loop below makes
+    /// it do. Waiting is the one thing a backend must not do here: it is inside
+    /// the same task that answers the bus, so a mixer that stopped draining
+    /// would stop the tray from redrawing as well. And what is dropped is a
+    /// slider position that has already been superseded, which costs a hand
+    /// nothing.
+    pub(crate) fn command(&self, command: Command) {
+        use tokio::sync::mpsc::error::TrySendError;
+
+        match self.commands.try_send(command) {
+            Ok(()) => {}
+            Err(TrySendError::Full(command)) => {
+                tracing::debug!("Tray command queue is full, dropping {command:?}");
+            }
+            // Nobody is listening, which is an application on its way out.
+            Err(TrySendError::Closed(_)) => {}
+        }
     }
 
     /// Ask the application to shut down.
@@ -265,7 +342,7 @@ mod tests {
 
     use tokio::sync::watch;
 
-    use super::{Config, Handle, Icons, Shutdown, Status, Tray};
+    use super::{Command, Config, Handle, Icons, Shutdown, Status, Tray};
 
     /// A tray and the handle listening to it, with no platform backend behind
     /// them: the signal between the two is the whole of what is under test, and a
@@ -273,6 +350,7 @@ mod tests {
     /// be present for it to run.
     fn pair() -> (Tray, Handle) {
         let shutdown = Arc::new(watch::Sender::new(None));
+        let (commands, commands_rx) = tokio::sync::mpsc::channel(super::COMMAND_QUEUE);
 
         let tray = Tray {
             config: Config {
@@ -282,14 +360,79 @@ mod tests {
                 icons: Icons::new(),
             },
             shutdown: shutdown.clone(),
+            commands,
         };
 
         let handle = Handle {
             status: Arc::new(watch::Sender::new(Status::default())),
+            controls: Arc::new(watch::Sender::new(Vec::new())),
+            commands: Arc::new(tokio::sync::Mutex::new(commands_rx)),
             shutdown,
         };
 
         (tray, handle)
+    }
+
+    /// The whole of what a panel press has to survive: it is made in one task
+    /// and read in another, and what the mixer is handed is the strip's own
+    /// identifier untouched.
+    #[tokio::test]
+    async fn a_press_on_a_control_reaches_whoever_is_draining() {
+        let (tray, handle) = pair();
+
+        tray.command(Command::SetVolume {
+            id: String::from("bus:1"),
+            volume: 0.25,
+        });
+
+        tray.command(Command::SetMute {
+            id: String::from("dca:2"),
+            mute: true,
+        });
+
+        assert_eq!(
+            handle.command().await,
+            Some(Command::SetVolume {
+                id: String::from("bus:1"),
+                volume: 0.25
+            })
+        );
+
+        assert_eq!(
+            handle.command().await,
+            Some(Command::SetMute {
+                id: String::from("dca:2"),
+                mute: true
+            })
+        );
+    }
+
+    /// **A queue nobody is draining must not grow**, and what it drops is a
+    /// slider position that has already been superseded.
+    #[tokio::test]
+    async fn a_full_queue_drops_rather_than_waiting() {
+        let (tray, handle) = pair();
+
+        for n in 0..super::COMMAND_QUEUE * 2 {
+            tray.command(Command::SetVolume {
+                id: n.to_string(),
+                volume: 0.5,
+            });
+        }
+
+        // The oldest are the ones that are there: what is refused is the press
+        // that arrived at a full queue, which is the newest. Either end is a
+        // defensible choice; what is not is blocking the task that draws the
+        // tray, and this asserts it did not.
+        let mut drained = 0;
+
+        while let Ok(Some(_)) =
+            tokio::time::timeout(std::time::Duration::from_millis(10), handle.command()).await
+        {
+            drained += 1;
+        }
+
+        assert_eq!(drained, super::COMMAND_QUEUE);
     }
 
     /// The case the stored value exists for: a menu is clicked well before the

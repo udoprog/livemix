@@ -53,6 +53,14 @@ fields! {
     Channel = "channel",
     Color = "color",
     TextColor = "text-color",
+    // Whether the desktop offers this strip as a volume control: a slider in the
+    // panel with the mute and the solo beside it. See `api::DesktopTarget`.
+    //
+    // Keyed rather than a column on each of the three tables, which is what the
+    // keyed tables are *for*: it is a fact about what the strip is rather than
+    // about how it is mixed, nothing on the audio path reads it, and the one
+    // thing it costs a `ports_config` row is a row.
+    Desktop = "desktop",
 
     // Shared dynamics parameters.
     Attack = "attack",
@@ -184,19 +192,21 @@ impl ConfigField {
     pub const CACHE: [ConfigField; 2] = [ConfigField::Timings, ConfigField::History];
 
     /// The configuration a port carries, in the order a dialog lays it out.
-    pub const PORT: [ConfigField; 4] = [
+    pub const PORT: [ConfigField; 5] = [
         ConfigField::Name,
         ConfigField::Channel,
         ConfigField::Color,
         ConfigField::TextColor,
+        ConfigField::Desktop,
     ];
 
     /// The configuration a bus carries. A bus is a mix rather than a place in
     /// the graph, so it has no channel.
-    pub const BUS: [ConfigField; 3] = [
+    pub const BUS: [ConfigField; 4] = [
         ConfigField::Name,
         ConfigField::Color,
         ConfigField::TextColor,
+        ConfigField::Desktop,
     ];
 
     /// The configuration a session carries: what it is called, and the colours
@@ -210,10 +220,11 @@ impl ConfigField {
     /// The configuration a DCA carries. A DCA carries no signal at all, so it
     /// has neither a channel nor a layout: it is a name, a colour pair, and a
     /// fader.
-    pub const DCA: [ConfigField; 3] = [
+    pub const DCA: [ConfigField; 4] = [
         ConfigField::Name,
         ConfigField::Color,
         ConfigField::TextColor,
+        ConfigField::Desktop,
     ];
 
     /// The configuration a recording track carries: what it is called, and the

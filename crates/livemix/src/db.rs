@@ -2766,6 +2766,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
             // patched, or a port that changed direction) is read as off rather
             // than becoming a monitor nothing can hear.
             monitor: monitor != 0 && direction == Direction::Output,
+            // Filled in from `ports_config` below, keyed rather than columned.
+            desktop: false,
             // Filled in from `port_output_links` below, which is a table of its
             // own rather than a column here.
             outputs: BTreeMap::new(),
@@ -2820,6 +2822,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 solo_safe: solo_safe != 0,
                 meter,
                 analyze: analyze != 0,
+                // Filled in from `buses_config` below, keyed rather than
+                // columned.
+                desktop: false,
                 inputs: BTreeMap::new(),
                 outputs: BTreeMap::new(),
             },
@@ -2895,6 +2900,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 mute: mute != 0,
                 solo: solo != 0,
                 solo_safe: solo_safe != 0,
+                // Filled in from `dcas_config` below, keyed rather than
+                // columned.
+                desktop: false,
                 targets: BTreeSet::new(),
             },
         );

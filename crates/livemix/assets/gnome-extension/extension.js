@@ -14,11 +14,13 @@
 
 import Gio from 'gi://Gio';
 import St from 'gi://St';
+import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import * as Slider from 'resource:///org/gnome/shell/ui/slider.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 /* The tray's own name, one below livemix's. `se.tedro.Livemix` is the
@@ -40,9 +42,22 @@ const IFACE = `
     <property name="Summary" type="s" access="read"/>
     <property name="Graph" type="s" access="read"/>
     <property name="Glitches" type="s" access="read"/>
+    <property name="Controls" type="a(ssdbb)" access="read"/>
     <method name="Open"/>
     <method name="Restart"/>
     <method name="Quit"/>
+    <method name="SetVolume">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="volume" type="d" direction="in"/>
+    </method>
+    <method name="SetMute">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="mute" type="b" direction="in"/>
+    </method>
+    <method name="SetSolo">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="solo" type="b" direction="in"/>
+    </method>
   </interface>
 </node>`;
 
@@ -52,6 +67,103 @@ const LivemixProxy = Gio.DBusProxy.makeProxyWrapper(IFACE);
  * newer livemix naming a band this extension has never heard of is still a
  * livemix worth showing. */
 const LEVELS = ['unknown', 'clear', 'tight', 'over'];
+
+/* One strip livemix has offered the desktop: a slider, and the two switches a
+ * volume widget has always had beside one.
+ *
+ * The shell's own `Slider` rather than a bar drawn here, so it is dragged, keyed
+ * and scrolled exactly as the system volume is — a livemix channel in this menu
+ * should not be a different kind of control from the one directly above it.
+ *
+ * **What the slider carries is a fraction of the fader's travel, not a gain.**
+ * The taper is livemix's own (`api::fader`), so the conversion is livemix's too;
+ * this file has no opinion about decibels and must not acquire one, or the panel
+ * and the mixing surface would put the same channel in two places.
+ *
+ * Mute and solo are icon buttons on the same row rather than menu items of their
+ * own: they are switches *belonging to* this slider, and a row of three is how
+ * every volume widget on this desktop is read. */
+const ControlItem = GObject.registerClass(
+class ControlItem extends PopupMenu.PopupBaseMenuItem {
+    _init(control, handlers) {
+        /* Not activatable: the row is three controls, and a press meant for one
+         * of them must not also be a press on the row that would close the
+         * menu. */
+        super._init({activate: false, reactive: true});
+
+        this._id = control.id;
+        this._handlers = handlers;
+        /* Set while the slider is being written *to*, so the change it emits in
+         * response is not sent straight back as a press. Without it every
+         * refresh from the mixer bounces one back and the two chase each other
+         * for as long as anything is moving. */
+        this._writing = false;
+
+        this._label = new St.Label({
+            text: control.name,
+            yAlign: Clutter.ActorAlign.CENTER,
+        });
+        this._label.add_style_class_name('livemix-control-name');
+        this.add_child(this._label);
+
+        this._slider = new Slider.Slider(0);
+        this._slider.x_expand = true;
+        this._slider.connect('notify::value', () => {
+            if (this._writing) {
+                return;
+            }
+
+            this._handlers.onVolume(this._id, this._slider.value);
+        });
+        this.add_child(this._slider);
+
+        this._mute = this._toggle('Mute', () => this._handlers.onMute(this._id, !this._muted));
+        this._solo = this._toggle('Solo', () => this._handlers.onSolo(this._id, !this._soloed));
+
+        this.setControl(control);
+    }
+
+    /* A small square button that lights when it is on, which is what both of
+     * these are. Text rather than an icon: `Mute` and `Solo` are the words on
+     * the strip in livemix, and a picture would be a second vocabulary for the
+     * same two switches. */
+    _toggle(label, onclick) {
+        const button = new St.Button({
+            label,
+            styleClass: 'livemix-control-toggle',
+            yAlign: Clutter.ActorAlign.CENTER,
+            canFocus: true,
+        });
+
+        button.connect('clicked', onclick);
+        this.add_child(button);
+        return button;
+    }
+
+    /* The strip as the mixer now holds it. Called on every refresh, so it must
+     * be cheap and must not answer back; see `_writing`. */
+    setControl(control) {
+        this._label.text = control.name;
+
+        this._writing = true;
+        this._slider.value = control.volume;
+        this._writing = false;
+
+        this._muted = control.mute;
+        this._soloed = control.solo;
+
+        this._lit(this._mute, control.mute);
+        this._lit(this._solo, control.solo);
+    }
+
+    _lit(button, on) {
+        if (on) {
+            button.add_style_pseudo_class('active');
+        } else {
+            button.remove_style_pseudo_class('active');
+        }
+    }
+});
 
 const Indicator = GObject.registerClass(
 class Indicator extends PanelMenu.Button {
@@ -73,6 +185,22 @@ class Indicator extends PanelMenu.Button {
             this.menu.addMenuItem(item);
             return item;
         });
+
+        /* The sliders, in a section of their own so the run can be rebuilt
+         * without disturbing the readouts above it or the actions below. It is
+         * *above* the readouts' separator and below the readouts themselves:
+         * what somebody opens this menu for is the volume, and what is above it
+         * is the reading the volume is set against. */
+        this._controlsSeparator = new PopupMenu.PopupSeparatorMenuItem();
+        this.menu.addMenuItem(this._controlsSeparator);
+
+        this._controls = new PopupMenu.PopupMenuSection();
+        this.menu.addMenuItem(this._controls);
+
+        /* Keyed by the mixer's own identifier, so a refresh moves the sliders
+         * that are already there rather than rebuilding the run: a slider torn
+         * down and remade under a pointer is a drag that stops halfway. */
+        this._items = new Map();
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
@@ -104,6 +232,44 @@ class Indicator extends PanelMenu.Button {
         this._lines.forEach((item, i) => {
             item.label.text = text[i] ?? '';
         });
+    }
+
+    /* The strips livemix is offering, in its own order.
+     *
+     * Reconciled rather than rebuilt: an item already showing a strip is handed
+     * the new reading, one that is new is made, and one whose strip is gone is
+     * destroyed. That is what keeps a slider being dragged from being replaced
+     * underneath the pointer — the mixer publishes these once a second, and a
+     * drag lasts longer than that. */
+    setControls(controls, handlers) {
+        const seen = new Set();
+
+        for (const control of controls) {
+            seen.add(control.id);
+
+            const existing = this._items.get(control.id);
+
+            if (existing) {
+                existing.setControl(control);
+                continue;
+            }
+
+            const item = new ControlItem(control, handlers);
+            this._items.set(control.id, item);
+            this._controls.addMenuItem(item);
+        }
+
+        for (const [id, item] of this._items) {
+            if (!seen.has(id)) {
+                item.destroy();
+                this._items.delete(id);
+            }
+        }
+
+        /* Nothing offered is nothing to separate: a mixer nobody has arranged
+         * shows the readouts and the actions, with no gap between them where a
+         * missing section used to be. */
+        this._controlsSeparator.visible = this._items.size > 0;
     }
 
     connectActions(onOpen, onRestart, onQuit) {
@@ -232,5 +398,16 @@ export default class LivemixExtension extends Extension {
             this._proxy.Summary ?? '',
             this._proxy.Graph ?? '',
             this._proxy.Glitches ?? '');
+
+        /* `a(ssdbb)` arrives as an array of arrays, positionally. Named here
+         * once so nothing below is reading `control[2]` and hoping. */
+        const controls = (this._proxy.Controls ?? []).map(
+            ([id, name, volume, mute, solo]) => ({id, name, volume, mute, solo}));
+
+        this._indicator.setControls(controls, {
+            onVolume: (id, volume) => this._proxy?.SetVolumeRemote(id, volume, report),
+            onMute: (id, mute) => this._proxy?.SetMuteRemote(id, mute, report),
+            onSolo: (id, solo) => this._proxy?.SetSoloRemote(id, solo, report),
+        });
     }
 }

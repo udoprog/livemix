@@ -78,6 +78,8 @@ pub(crate) enum Msg {
     SetMonitor(bool),
     /// Exempt this strip from an in-place solo, or stop exempting it.
     SetSoloSafe(bool),
+    /// Offer this strip to the desktop as a volume control, or take it back.
+    SetDesktop(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -245,6 +247,14 @@ impl Component for Config {
             Msg::SetSoloSafe(solo_safe) => {
                 self.global
                     .set_solo_safe(ctx.props().target.control_target(), solo_safe);
+                false
+            }
+            Msg::SetDesktop(desktop) => {
+                self.set_config_value(
+                    ctx,
+                    ConfigField::Desktop,
+                    ConfigValue::Int(i64::from(desktop)),
+                );
                 false
             }
         }
@@ -508,6 +518,42 @@ impl Component for Config {
             )
         });
 
+        // **Which strips the desktop draws as volume sliders.**
+        //
+        // Here for the reason solo safe is: it is a decision about what the desk
+        // *is*, made once when a channel is patched, not something mixed on. And
+        // per strip rather than a list on the settings page, because the
+        // question is asked *of* a strip — this one, the one already on screen —
+        // and a page listing every channel with a tick beside it would be the
+        // same answer given somewhere that cannot see what it is about.
+        //
+        // A send is not offered: it is a route into a bus rather than a channel
+        // anybody would look for in a panel, which is what `api::DesktopTarget`
+        // says and what makes this absent rather than inert there.
+        let desktop_field = self.desktop(ctx).map(|desktop| {
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::SetDesktop(!desktop));
+
+            self.setting(
+                "config-desktop",
+                self.l10n.text("config-desktop-hint"),
+                html! {
+                    <button
+                        type="button"
+                        class={classes!("form-toggle", desktop.then_some("active"))}
+                        data-test="config-desktop"
+                        aria-pressed={desktop.to_string()}
+                        {onclick}
+                    >
+                        <span class={classes!("icon", if desktop { "computer-desktop" } else { "no-symbol" })} />
+                        <span>{self.l10n.text(if desktop { "config-desktop-on" } else { "config-desktop-off" })}</span>
+                    </button>
+                },
+                ctx.link().callback(|()| Msg::SetDesktop(false)),
+            )
+        });
+
         // Which DCAs ride this strip, set beside the groups it is in for the
         // same reason and read as the other half of the same question: a group
         // moves this fader, a DCA scales what passes it.
@@ -553,6 +599,7 @@ impl Component for Config {
                 {trim_field}
                 {insertion_field}
                 {solo_safe_field}
+                {desktop_field}
                 {rides_field}
                 {dcas_field}
             </div>
@@ -670,6 +717,20 @@ impl Config {
     /// by the same door. Answers for a send as well as for the three things
     /// [`Config::identity`] knows about: a send carries a solo switch, so it
     /// carries this.
+    /// Whether the desktop is being offered this strip as a volume control.
+    ///
+    /// `None` for a send, which is the one target that is not offered at all;
+    /// see [`api::DesktopTarget`]. Read off the model on every render, like
+    /// everything else here.
+    fn desktop(&self, ctx: &Context<Self>) -> Option<bool> {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.desktop),
+            ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.desktop),
+            ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.desktop),
+            ConfigTarget::BusInput(..) => None,
+        }
+    }
+
     fn solo_safe(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.solo_safe),
@@ -692,8 +753,12 @@ impl Config {
     /// Each key travels on its own, so changing a colour says only that the
     /// colour changed rather than restating everything the target is.
     fn set_config(&mut self, ctx: &Context<Self>, field: ConfigField, value: String) {
-        let value = ConfigValue::Text(value);
+        self.set_config_value(ctx, field, ConfigValue::Text(value));
+    }
 
+    /// The same, for a setting that is not text: `desktop` is a toggle, stored
+    /// as the integer every other toggle in a keyed table is.
+    fn set_config_value(&mut self, ctx: &Context<Self>, field: ConfigField, value: ConfigValue) {
         match ctx.props().target {
             ConfigTarget::Port(port_id) => self.global.set_port_config(port_id, field.key(), value),
             ConfigTarget::Bus(bus_id) => self.global.set_bus_config(bus_id, field.key(), value),

@@ -32,7 +32,7 @@ use tokio_dbus::{ObjectPath, Signature};
 use tokio_dbus_runtime::{Connection, Error, Incoming, NameOwnerChanged, Result, Value};
 
 use crate::status::{Level, Status};
-use crate::{Pixmap, Tray};
+use crate::{Command, Control, Pixmap, Tray};
 
 /// The generated bindings, in a module of their own so that the one thing they
 /// warn about can be scoped to them.
@@ -86,11 +86,39 @@ const GLITCHES: i32 = 5;
 const RESTART: i32 = 7;
 const QUIT: i32 = 8;
 
-pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> AnyResult<()> {
+/// Where the per-control entries begin, and how many each takes.
+///
+/// A block per control rather than one identifier handed out as needed: the ids
+/// then follow from a control's *position*, so the menu can be rebuilt from the
+/// controls on every read exactly as the readouts above it are, and there is no
+/// second table mapping ids to strips that could come to disagree with the
+/// first. The base is far above the fixed entries so the two sets can never
+/// collide however many lines are added up there.
+const CONTROL_BASE: i32 = 100;
+const CONTROL_STRIDE: i32 = 4;
+
+/// How far one notch of the scroll wheel moves a fader, as a fraction of its
+/// travel.
+///
+/// A twentieth, which is the step a desktop volume key takes and about the
+/// finest thing a wheel can be aimed at. It is a fraction of the *travel* rather
+/// than a number of decibels, so a notch near the top is the fine adjustment a
+/// fader's taper makes it and a notch near the bottom is the coarse one.
+const SCROLL_STEP: f64 = 0.05;
+
+pub(crate) async fn run(
+    tray: &Tray,
+    status: &mut watch::Receiver<Status>,
+    controls: &mut watch::Receiver<Vec<Control>>,
+) -> AnyResult<()> {
     let mut conn = Connection::session_bus().await?;
     tracing::debug!("Systray connected as {}", conn.unique_name());
 
-    let mut item = Item::new(tray, *status.borrow_and_update());
+    let mut item = Item::new(
+        tray,
+        *status.borrow_and_update(),
+        controls.borrow_and_update().clone(),
+    );
 
     // Hosts which predate registration by object path look the item up by this
     // name, so the shape of it matters.
@@ -137,6 +165,13 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
 
                 Wake::Status
             }
+            result = controls.changed() => {
+                if result.is_err() {
+                    break;
+                }
+
+                Wake::Controls
+            }
         };
 
         match wake {
@@ -173,6 +208,7 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
             // name for is one to ignore rather than one to stop over.
             Wake::Incoming(_) => {}
             Wake::Status => item.set_status(*status.borrow_and_update()),
+            Wake::Controls => item.set_controls(controls.borrow_and_update().clone()),
         }
 
         item.flush(&mut conn).await?;
@@ -197,6 +233,7 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
 enum Wake {
     Incoming(Incoming),
     Status,
+    Controls,
 }
 
 /// Ask the watcher to start tracking this item, reporting rather than failing
@@ -227,6 +264,14 @@ fn wire(pixmaps: &[Pixmap]) -> Vec<(i32, i32, Vec<u8>)> {
 struct Item<'a> {
     tray: &'a Tray,
     status: Status,
+    /// The strips the desktop is offered, in the order the surface draws them.
+    controls: Vec<Control>,
+    /// What a host has been told the *shape* of the menu is.
+    ///
+    /// Bumped when the set of controls changes, which is the one thing that adds
+    /// and removes lines: everything else here only ever relabels itself. A host
+    /// re-reads the layout when this moves, which is what `LayoutUpdated` says.
+    revision: u32,
     pending: Vec<Emit>,
     running: bool,
 }
@@ -239,6 +284,9 @@ enum Emit {
     NewStatus,
     /// The menu entries whose labels now read differently.
     Updated(Vec<i32>),
+    /// The menu has a different number of lines, so a host has to read it again
+    /// rather than being told which labels moved.
+    Layout,
     /// The properties of `se.tedro.Livemix.Tray` which now read differently.
     Properties(Vec<tray::Property>),
 }
@@ -274,12 +322,85 @@ static LINES: [Line; 3] = [
 ];
 
 impl<'a> Item<'a> {
-    fn new(tray: &'a Tray, status: Status) -> Self {
+    fn new(tray: &'a Tray, status: Status, controls: Vec<Control>) -> Self {
         Self {
             tray,
             status,
+            controls,
+            revision: 1,
             pending: Vec::new(),
             running: true,
+        }
+    }
+
+    /// Take a new set of controls, and work out what the host has to be told.
+    ///
+    /// **Two different announcements, and which one depends on whether the
+    /// *shape* moved.** A fader that moved relabels a line, which is an
+    /// `ItemsPropertiesUpdated` and costs a host nothing; a strip offered or
+    /// taken back adds or removes lines, which no relabelling can express, so
+    /// the revision moves and the host reads the menu again.
+    fn set_controls(&mut self, controls: Vec<Control>) {
+        let previous = mem::replace(&mut self.controls, controls);
+
+        // The identifiers *and* their order, since the ids the menu hands out
+        // follow from position: the same strips in a different order is a
+        // different menu.
+        let reshaped = previous.len() != self.controls.len()
+            || previous
+                .iter()
+                .zip(&self.controls)
+                .any(|(a, b)| a.id != b.id);
+
+        if reshaped {
+            self.revision = self.revision.wrapping_add(1);
+            self.pending.push(Emit::Layout);
+        } else {
+            let updated = self
+                .controls
+                .iter()
+                .zip(&previous)
+                .enumerate()
+                .filter(|(_, (now, before))| now != before)
+                .flat_map(|(index, _)| control_ids(index))
+                .collect::<Vec<_>>();
+
+            if !updated.is_empty() {
+                self.pending.push(Emit::Updated(updated));
+            }
+        }
+
+        if previous != self.controls {
+            self.pending
+                .push(Emit::Properties(vec![tray::Property::Controls]));
+        }
+    }
+
+    /// The control one menu identifier belongs to, and which of its lines it is.
+    fn control_at(&self, id: i32) -> Option<(&Control, i32)> {
+        let offset = id.checked_sub(CONTROL_BASE).filter(|o| *o >= 0)?;
+        let control = self.controls.get((offset / CONTROL_STRIDE) as usize)?;
+        Some((control, offset % CONTROL_STRIDE))
+    }
+
+    /// Move a control by `delta` notches of a scroll wheel.
+    ///
+    /// The *first* control, which is the one at the top of the surface: an icon
+    /// has one wheel and a panel with several sliders in it has to pick, so it
+    /// picks the one a desk would call the master. Nothing happens where nothing
+    /// is offered, which is the ordinary state of a mixer nobody has arranged.
+    fn nudge(&self, delta: i32) {
+        let Some(control) = self.controls.first() else {
+            return;
+        };
+
+        let volume = (control.volume + f64::from(delta) * SCROLL_STEP).clamp(0.0, 1.0);
+
+        if volume != control.volume {
+            self.tray.command(Command::SetVolume {
+                id: control.id.clone(),
+                volume,
+            });
         }
     }
 
@@ -364,6 +485,13 @@ impl<'a> Item<'a> {
                 // `properties_invalidated` is deliberately never used: every
                 // property here is a string this process is already holding, so
                 // there is never a reason to make a reader come back and ask.
+                Emit::Layout => {
+                    dbusmenu::Signal::LayoutUpdated {
+                        revision: self.revision,
+                        parent: ROOT,
+                    }
+                    .emit(conn, MENU_PATH)?;
+                }
                 Emit::Properties(properties) => {
                     tray::properties_changed(self, conn, TRAY_PATH, &properties).await?;
                 }
@@ -388,7 +516,7 @@ impl<'a> Item<'a> {
     /// nothing but a rendering of the status, so a tree would be a copy of the
     /// status that could disagree with it.
     fn entries(&self) -> Vec<Entry> {
-        vec![
+        let mut entries = vec![
             Entry::new(OPEN, format!("Open {}", self.tray.config.title)),
             Entry::separator(2),
             Entry::readout(LOAD, self.status.summary()),
@@ -397,13 +525,31 @@ impl<'a> Item<'a> {
             // which is also the order in which one is acted on after the other.
             Entry::readout(BUFFER, self.status.graph_text()),
             Entry::readout(GLITCHES, self.status.glitches_text()),
-            Entry::separator(6),
-            // Beside quit rather than in a group of its own: they are the two
-            // ways to end this run, and which one is wanted is read by comparing
-            // them against each other.
-            Entry::new(RESTART, String::from("Restart")),
-            Entry::new(QUIT, String::from("Quit")),
-        ]
+        ];
+
+        // **The controls, as far as a dbusmenu can carry one.**
+        //
+        // A menu has no slider — there is no such item type — so what is here is
+        // the level as a *reading* and the two switches as checkmarks. The level
+        // itself is moved by the wheel over the icon, which is what every other
+        // volume tray on this desktop answers to; see [`Item::scroll`]. livemix's
+        // own GNOME extension draws the real slider, because there it can.
+        for (index, control) in self.controls.iter().enumerate() {
+            let [head, level, mute, solo] = control_ids(index);
+
+            entries.push(Entry::separator(head));
+            entries.push(Entry::readout(level, control.reading()));
+            entries.push(Entry::check(mute, String::from("Mute"), control.mute));
+            entries.push(Entry::check(solo, String::from("Solo"), control.solo));
+        }
+
+        entries.push(Entry::separator(6));
+        // Beside quit rather than in a group of its own: they are the two ways
+        // to end this run, and which one is wanted is read by comparing them
+        // against each other.
+        entries.push(Entry::new(RESTART, String::from("Restart")));
+        entries.push(Entry::new(QUIT, String::from("Quit")));
+        entries
     }
 
     fn entry(&self, id: i32) -> Option<Entry> {
@@ -411,6 +557,28 @@ impl<'a> Item<'a> {
     }
 
     fn clicked(&mut self, id: i32) {
+        // The controls first: their identifiers are a range rather than
+        // constants, so they cannot be arms of the match below.
+        if let Some((control, line)) = self.control_at(id) {
+            let command = match line {
+                CONTROL_MUTE => Command::SetMute {
+                    id: control.id.clone(),
+                    mute: !control.mute,
+                },
+                CONTROL_SOLO => Command::SetSolo {
+                    id: control.id.clone(),
+                    solo: !control.solo,
+                },
+                // The separator naming the strip and the level under it are
+                // readouts: pressed, they do nothing, which is what `enabled:
+                // false` already tells the host.
+                _ => return,
+            };
+
+            self.tray.command(command);
+            return;
+        }
+
         match id {
             OPEN => self.tray.open(),
             // Both end the loop, which is what releases the bus names on the way
@@ -446,7 +614,20 @@ impl StatusNotifierItemServer for Item<'_> {
         Ok(())
     }
 
-    async fn scroll(&mut self, _delta: i32, _orientation: String) -> Result<()> {
+    /// **The wheel over the icon is the volume**, which is what every other tray
+    /// on this desktop that stands for a sound does.
+    ///
+    /// A dbusmenu has no slider item, so this is the only way an SNI host can
+    /// give one at all — and it is the gesture a hand already reaches for. Both
+    /// orientations are taken: a wheel that only answered vertically would be
+    /// silent on a trackpad's horizontal scroll for no reason a user could see.
+    ///
+    /// The delta is a count of notches on some hosts and a pixel distance on
+    /// others, so it is reduced to a *direction*: one notch per event, which is
+    /// what makes the same flick move the fader by the same amount whichever
+    /// host is drawing the icon.
+    async fn scroll(&mut self, delta: i32, _orientation: String) -> Result<()> {
+        self.nudge(delta.signum());
         Ok(())
     }
 
@@ -564,6 +745,38 @@ impl TrayServer for Item<'_> {
         Ok(self.status.glitches_text())
     }
 
+    async fn controls(&mut self) -> Result<Vec<(String, String, f64, bool, bool)>> {
+        Ok(self
+            .controls
+            .iter()
+            .map(|c| (c.id.clone(), c.name.clone(), c.volume, c.mute, c.solo))
+            .collect())
+    }
+
+    /// The three setters below take an identifier the panel was handed rather
+    /// than an index, so a press that arrives just after the set changed names a
+    /// strip rather than whatever now stands in its place. A name the mixer no
+    /// longer knows is dropped there rather than answered with an error: it is
+    /// not a caller doing something wrong, it is a menu being a moment behind.
+    async fn set_volume(&mut self, id: String, volume: f64) -> Result<()> {
+        self.tray.command(Command::SetVolume {
+            id,
+            volume: volume.clamp(0.0, 1.0),
+        });
+
+        Ok(())
+    }
+
+    async fn set_mute(&mut self, id: String, mute: bool) -> Result<()> {
+        self.tray.command(Command::SetMute { id, mute });
+        Ok(())
+    }
+
+    async fn set_solo(&mut self, id: String, solo: bool) -> Result<()> {
+        self.tray.command(Command::SetSolo { id, solo });
+        Ok(())
+    }
+
     /// The same arms the menu's own entries reach, rather than a second copy of
     /// what opening, restarting and quitting mean.
     async fn open(&mut self) -> Result<()> {
@@ -613,7 +826,7 @@ impl DbusmenuServer for Item<'_> {
             (entry.id, entry.properties(&property_names), Vec::new())
         };
 
-        Ok((REVISION, layout))
+        Ok((self.revision, layout))
     }
 
     async fn get_group_properties(
@@ -698,10 +911,49 @@ impl DbusmenuServer for Item<'_> {
     }
 }
 
-/// The revision a host uses to tell whether the *shape* of the menu has changed
-/// under it. This menu has one shape and only ever relabels itself, so the
-/// revision is fixed and `LayoutUpdated` is never emitted.
-const REVISION: u32 = 1;
+// The revision a host uses to tell whether the *shape* of the menu has changed
+// under it is `Item::revision`. It used to be a constant, because the menu had
+// one shape and only ever relabelled itself; a strip being offered to the
+// desktop, or taken back, is the one thing that adds and removes lines, so it
+// moves and `LayoutUpdated` goes out with it.
+
+/// Which line of a control's block an identifier is, as an offset from its base.
+///
+/// The head is a separator rather than a label, and the level under it names the
+/// strip: a menu is read down, so the name and the number it is at belong on one
+/// line rather than two, and what separates one control from the next is a rule.
+const CONTROL_HEAD: i32 = 0;
+const CONTROL_LEVEL: i32 = 1;
+const CONTROL_MUTE: i32 = 2;
+const CONTROL_SOLO: i32 = 3;
+
+/// The four menu identifiers belonging to the control at `index`.
+///
+/// Derived from the position rather than handed out, so the menu is rebuilt from
+/// the controls exactly as the readouts above it are and there is no second
+/// table to keep in step. Returned together because every caller wants the
+/// block: building the entries, and saying which of them a change touched.
+fn control_ids(index: usize) -> [i32; CONTROL_STRIDE as usize] {
+    let base = CONTROL_BASE + index as i32 * CONTROL_STRIDE;
+    [
+        base + CONTROL_HEAD,
+        base + CONTROL_LEVEL,
+        base + CONTROL_MUTE,
+        base + CONTROL_SOLO,
+    ]
+}
+
+impl Control {
+    /// What this strip reads as on one line of a menu: its name, and where its
+    /// fader is as a percentage of its travel.
+    ///
+    /// A percentage rather than decibels, because this is a *panel*: what a
+    /// desktop volume widget has always said is how far up it is, and the
+    /// decibels are on the strip in the mixer for whoever wants them.
+    fn reading(&self) -> String {
+        format!("{}  {}%", self.name, (self.volume * 100.0).round() as i64)
+    }
+}
 
 /// One line of the menu.
 struct Entry {
@@ -715,6 +967,8 @@ enum Kind {
     Separator,
     /// A line which only reports something, greyed and inert.
     Readout,
+    /// A line that is on or off, drawn with a checkmark beside it.
+    Check(bool),
 }
 
 impl Entry {
@@ -731,6 +985,14 @@ impl Entry {
             id,
             label,
             kind: Kind::Readout,
+        }
+    }
+
+    fn check(id: i32, label: String, checked: bool) -> Self {
+        Self {
+            id,
+            label,
+            kind: Kind::Check(checked),
         }
     }
 
@@ -763,8 +1025,15 @@ impl Entry {
 
         insert("label", Value::String(self.label.clone()));
 
-        if let Kind::Readout = self.kind {
-            insert("enabled", Value::Bool(false));
+        match self.kind {
+            Kind::Readout => insert("enabled", Value::Bool(false)),
+            // `toggle-state` is `1`, `0` or `-1` for indeterminate, which this
+            // never is: a strip is muted or it is not.
+            Kind::Check(checked) => {
+                insert("toggle-type", Value::String(String::from("checkmark")));
+                insert("toggle-state", Value::I32(i32::from(checked)));
+            }
+            Kind::Standard | Kind::Separator => {}
         }
 
         out

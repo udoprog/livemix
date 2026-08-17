@@ -87,6 +87,12 @@ impl Config {
                 solo_safe: false,
                 meter: Insertion::PostFaderEffects,
                 analyze: false,
+                // **The main bus is the one thing livemix ships offered to the
+                // desktop.** A mixer nobody has arranged is a mixer whose main
+                // output is the only thing a panel could sensibly stand for, and
+                // a volume widget that starts empty is one nothing tells you how
+                // to fill.
+                desktop: true,
                 inputs: BTreeMap::new(),
                 outputs: BTreeMap::new(),
             },
@@ -190,6 +196,8 @@ pub(crate) struct Port {
     /// Whether this port is somewhere the solo cue is heard. Only meaningful for
     /// an output port; an input port leaves it off.
     pub(crate) monitor: bool,
+    /// Whether the desktop offers this strip as a volume control.
+    pub(crate) desktop: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, each with the channel assignment that is the whole of what such
     /// a link is. Only meaningful for an input port.
@@ -221,6 +229,11 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => {
                 self.style.set_config(field, value);
             }
+            ConfigField::Desktop => {
+                if let Some(desktop) = value.as_bool() {
+                    self.desktop = desktop;
+                }
+            }
             _ => {}
         }
     }
@@ -249,8 +262,10 @@ impl Port {
         );
 
         // Carried across rather than passed in: `from_state` takes the columns
-        // of the `ports` row, and a direct out is a row in a table of its own.
+        // of the `ports` row, and neither of these is one — a direct out is a
+        // row in a table of its own, and `desktop` is a keyed setting.
         port.outputs = self.outputs.iter().map(|(&to, &c)| (to, c)).collect();
+        port.desktop = self.desktop;
         port
     }
 }
@@ -267,6 +282,8 @@ pub(crate) struct Dca {
     pub(crate) solo: bool,
     /// Whether the DCA is solo safe, which exempts every strip under it.
     pub(crate) solo_safe: bool,
+    /// Whether the desktop offers this strip as a volume control.
+    pub(crate) desktop: bool,
     /// The strips under it. A set rather than a list: a strip is either under a
     /// DCA or it is not, and being under it twice would double its gain.
     pub(crate) targets: BTreeSet<DcaTarget>,
@@ -288,13 +305,18 @@ impl Dca {
             ConfigField::Color | ConfigField::TextColor => {
                 self.style.set_config(field, value);
             }
+            ConfigField::Desktop => {
+                if let Some(desktop) = value.as_bool() {
+                    self.desktop = desktop;
+                }
+            }
             _ => {}
         }
     }
 
     #[inline]
     pub(crate) fn to_shared(&self) -> shared::Dca {
-        shared::Dca::from_state(
+        let mut dca = shared::Dca::from_state(
             self.id,
             self.order,
             self.name.clone(),
@@ -306,7 +328,11 @@ impl Dca {
                 solo_safe: self.solo_safe,
             },
             self.targets.clone(),
-        )
+        );
+
+        // Keyed rather than columned; see `Port::to_shared`.
+        dca.desktop = self.desktop;
+        dca
     }
 }
 
@@ -408,6 +434,8 @@ pub(crate) struct Bus {
     pub(crate) meter: Insertion,
     /// Whether frequency-domain analysis is enabled for the bus's links.
     pub(crate) analyze: bool,
+    /// Whether the desktop offers this strip as a volume control.
+    pub(crate) desktop: bool,
     /// The sources feeding the bus, keyed by input port.
     pub(crate) inputs: BTreeMap<PortId, BusInput>,
     /// The destinations the bus mix is delivered to, keyed by output port.
@@ -429,6 +457,11 @@ impl Bus {
             }
             ConfigField::Color | ConfigField::TextColor => {
                 self.style.set_config(field, value);
+            }
+            ConfigField::Desktop => {
+                if let Some(desktop) = value.as_bool() {
+                    self.desktop = desktop;
+                }
             }
             _ => {}
         }

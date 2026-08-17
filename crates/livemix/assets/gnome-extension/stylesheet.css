@@ -10,3 +10,32 @@
     padding-top: 2px;
     padding-bottom: 2px;
 }
+
+/*
+ * One offered strip: a name, a slider and the two switches beside it. The name
+ * is given a fixed width so a run of them lines up — a column of sliders that
+ * each began at a different place would be a set of unrelated controls rather
+ * than one desk read down.
+ */
+.livemix-control-name {
+    min-width: 6em;
+    max-width: 10em;
+}
+
+/*
+ * Mute and solo. Words rather than pictures, because those are the words on the
+ * strip in livemix, and sized by the label so the pair reads as one run.
+ * Everything about how they *look* is the shell's own: this only says which of
+ * them is on, and lets the theme decide what on looks like.
+ */
+.livemix-control-toggle {
+    margin-left: 6px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.85em;
+}
+
+.livemix-control-toggle:active,
+.livemix-control-toggle:checked {
+    background-color: rgba(255, 255, 255, 0.15);
+}
