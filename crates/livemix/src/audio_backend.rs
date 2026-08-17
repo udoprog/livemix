@@ -338,7 +338,6 @@ const POLL_SWEEPS: usize = 4;
 /// was, so this changes nothing until a device exists.
 const LIVEMIX_GROUP: &str = "livemix";
 
-
 /// Everything a device's node says about itself.
 ///
 /// **One list, used to make the node and to restate it.** A port is renamed and
@@ -1108,9 +1107,7 @@ impl<'a> AudioBackend<'a> {
                                     .shared()
                                     .update_graph_clock(|clock| clock.format = name);
 
-                                if let Some(index) =
-                                    self.bridge.transport_index(node_id, port_id)
-                                {
+                                if let Some(index) = self.bridge.transport_index(node_id, port_id) {
                                     self.inner.set_format(
                                         client_direction(direction),
                                         index,
@@ -2201,7 +2198,8 @@ impl Bridge {
                     let shared = client.shared();
                     let ports = shared.ports().lock();
 
-                    let Some(&channels) = ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
+                    let Some(&channels) =
+                        ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
                     else {
                         continue;
                     };

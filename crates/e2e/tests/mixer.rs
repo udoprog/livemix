@@ -240,9 +240,13 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
         // One input and one output, so there is something on both sides.
         driver.find_one_by(EDIT).await?.click().await?;
         driver.press_nth("[data-test='add-input']", 0).await?;
-        driver.wait_count("strip[data-target-type='port']", 1).await?;
+        driver
+            .wait_count("strip[data-target-type='port']", 1)
+            .await?;
         driver.press_nth("[data-test='add-output']", 0).await?;
-        driver.wait_count("strip[data-target-type='port']", 2).await?;
+        driver
+            .wait_count("strip[data-target-type='port']", 2)
+            .await?;
         driver.find_one_by(EDIT).await?.click().await?;
 
         // **Each port offers exactly one direction**, and the bus offers both.
@@ -282,7 +286,10 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
 
         // Wiring the direct out from here is one press, and it says so at once.
         driver
-            .press_nth("strip[data-target-type='direct'] [data-test='strip-link']", 0)
+            .press_nth(
+                "strip[data-target-type='direct'] [data-test='strip-link']",
+                0,
+            )
             .await?;
 
         driver
@@ -766,11 +773,11 @@ async fn the_status_bar_opens_every_window_from_one_menu() -> Result<()> {
 
         // Nothing is marked yet: none of these windows is part of the layout
         // livemix ships.
-        driver.wait_count(".context-menu .menu-option.active", 0).await?;
-
         driver
-            .press_nth("[data-test='status-routing']", 0)
+            .wait_count(".context-menu .menu-option.active", 0)
             .await?;
+
+        driver.press_nth("[data-test='status-routing']", 0).await?;
 
         // The press opens the window and takes the menu with it.
         driver.wait_count("[data-window^='routing:']", 1).await?;

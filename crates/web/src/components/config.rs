@@ -261,7 +261,11 @@ impl Component for Config {
                 false
             }
             Msg::SetDevice(device) => {
-                self.set_config_value(ctx, ConfigField::Device, ConfigValue::Int(i64::from(device)));
+                self.set_config_value(
+                    ctx,
+                    ConfigField::Device,
+                    ConfigValue::Int(i64::from(device)),
+                );
                 false
             }
         }

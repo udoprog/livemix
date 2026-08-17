@@ -117,7 +117,9 @@ async fn only_a_port_can_stand_as_its_own_device() -> Result<()> {
         // behind the edit lock, like every other change to the arrangement.
         driver.find_one_by(EDIT).await?.click().await?;
         driver.find_one_by(ADD_INPUT).await?.click().await?;
-        driver.wait_count("strip[data-target-type='port']", 1).await?;
+        driver
+            .wait_count("strip[data-target-type='port']", 1)
+            .await?;
         driver.find_one_by(EDIT).await?.click().await?;
 
         driver.find_one_by(PORT_CONFIG).await?.click().await?;

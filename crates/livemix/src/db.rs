@@ -594,7 +594,10 @@ enum Op {
     /// A port's row, which is its identifier and the side of the graph it is
     /// on. What it *is* rides `UpsertPortConfig` beside it, one op per key;
     /// see [`api::ConfigField::PORT_ROW`].
-    UpsertPort { id: PortId, direction: Direction },
+    UpsertPort {
+        id: PortId,
+        direction: Direction,
+    },
     /// One of a port's configuration values. Keyed rather than columned, so
     /// adding a setting adds no variant here.
     UpsertPortConfig {
@@ -604,7 +607,9 @@ enum Op {
     },
     RemovePort(PortId),
     /// A bus's row, which is nothing but its identifier; see [`Op::UpsertPort`].
-    UpsertBus { id: BusId },
+    UpsertBus {
+        id: BusId,
+    },
     UpsertBusConfig {
         id: BusId,
         key: ConfigKey,
@@ -612,7 +617,9 @@ enum Op {
     },
     RemoveBus(BusId),
     /// A DCA's row, which is nothing but its identifier.
-    UpsertDca { id: DcaId },
+    UpsertDca {
+        id: DcaId,
+    },
     UpsertDcaConfig {
         id: DcaId,
         key: ConfigKey,
@@ -2390,7 +2397,6 @@ fn recording_op(r: &crate::shared::Recording) -> Op {
     }
 }
 
-
 /// The row for one source feeding a bus, as both the event path and the bulk
 /// re-sync write it.
 fn bus_input_op(bus_id: BusId, from: PortId, bi: &crate::shared::BusInput) -> Op {
@@ -2592,10 +2598,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 solo: false,
                 solo_safe: false,
                 // The never-written sentinel rather than `Insertion::default()`:
-            // what a missing key reads as has to be what the column's `DEFAULT
-            // 0` read as, or a strip nobody has touched moves its own tap point
-            // on the upgrade.
-            meter: Insertion::Unknown,
+                // what a missing key reads as has to be what the column's `DEFAULT
+                // 0` read as, or a strip nobody has touched moves its own tap point
+                // on the upgrade.
+                meter: Insertion::Unknown,
                 analyze: false,
                 desktop: false,
                 inputs: BTreeMap::new(),
@@ -3823,9 +3829,7 @@ mod tests {
             ("port_plugins", 3),
             ("bus_plugins", 3),
         ] {
-            let mut q = c.prepare(format!(
-                "SELECT count(*) FROM pragma_table_info('{table}')"
-            ))?;
+            let mut q = c.prepare(format!("SELECT count(*) FROM pragma_table_info('{table}')"))?;
             assert_eq!(
                 q.next::<i64>()?,
                 Some(columns),

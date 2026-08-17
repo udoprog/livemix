@@ -1393,8 +1393,7 @@ impl Processor {
             let source_channels = input.channels.len();
 
             for &slot in input.output_slots.iter() {
-                let (Some(output), Some(direct)) =
-                    (outputs.get_mut(slot), input.outputs.get(slot))
+                let (Some(output), Some(direct)) = (outputs.get_mut(slot), input.outputs.get(slot))
                 else {
                     continue;
                 };

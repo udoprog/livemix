@@ -535,10 +535,7 @@ impl Mix {
         Some(match key {
             StripKey::Port(direction, id) => {
                 let ports = self.global.ports().borrow();
-                (
-                    ports.get(&id)?.name.clone(),
-                    Group::Ports(direction).icon(),
-                )
+                (ports.get(&id)?.name.clone(), Group::Ports(direction).icon())
             }
             StripKey::Bus(id) => {
                 let buses = self.global.buses().borrow();

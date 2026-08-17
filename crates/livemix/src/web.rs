@@ -663,7 +663,8 @@ async fn handler(
                 ClientEvent::PortOutputUpdated(from_port, to_port) => {
                     let ports = shared.ports().lock();
 
-                    let Some(&channels) = ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
+                    let Some(&channels) =
+                        ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
                     else {
                         continue;
                     };

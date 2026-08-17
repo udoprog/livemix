@@ -1440,9 +1440,7 @@ impl Component for Strip {
                     }
                     StripTarget::Bus(bus_id) => self.global.set_bus_balance(bus_id, balance),
                     // Neither has a knob to have been turned; see `Look::fader`.
-                    StripTarget::Dca(_)
-                    | StripTarget::BusOut(..)
-                    | StripTarget::Direct(..) => {}
+                    StripTarget::Dca(_) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {}
                 }
 
                 false
@@ -1467,9 +1465,7 @@ impl Component for Strip {
                         self.global.set_bus_input_analyze(bus_id, port, analyze)
                     }
                     StripTarget::Bus(bus_id) => self.global.set_bus_analyze(bus_id, analyze),
-                    StripTarget::Dca(_)
-                    | StripTarget::BusOut(..)
-                    | StripTarget::Direct(..) => {}
+                    StripTarget::Dca(_) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {}
                 }
 
                 false
@@ -1500,9 +1496,7 @@ impl Component for Strip {
                         self.global.set_bus_input_meter(bus_id, port, meter)
                     }
                     StripTarget::Bus(bus_id) => self.global.set_bus_meter(bus_id, meter),
-                    StripTarget::Dca(_)
-                    | StripTarget::BusOut(..)
-                    | StripTarget::Direct(..) => {}
+                    StripTarget::Dca(_) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {}
                 }
 
                 false
@@ -1547,9 +1541,9 @@ impl Component for Strip {
                     }
                     // A route is not a strip with routes of its own; the
                     // buttons are not drawn on one.
-                    StripTarget::Send(..)
-                    | StripTarget::BusOut(..)
-                    | StripTarget::Direct(..) => return false,
+                    StripTarget::Send(..) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {
+                        return false;
+                    }
                 };
 
                 let view = self.view.sends_view(feeding);
