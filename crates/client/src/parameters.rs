@@ -89,6 +89,13 @@ impl Parameters {
     ///
     /// This overrides all values for the parameter and marks the collection as
     /// modified.
+    ///
+    /// **Overriding means the previous values are dropped**, which is what tells
+    /// this apart from [`Parameters::push`] beside it and is the whole of why
+    /// both exist. It used to append either way, so a parameter restated — a
+    /// format renegotiated, a volume followed as a fader moves — grew the list
+    /// by one every time and shipped every value it had ever held on each
+    /// update.
     #[inline]
     pub fn set<V, S>(&mut self, id: id::Param, values: V) -> Result<()>
     where
@@ -97,6 +104,7 @@ impl Parameters {
         S: AsSlice,
     {
         let e = self.data.entry(id).or_default();
+        e.values.clear();
 
         for param in values {
             let param = PortParam::from(param);
@@ -108,7 +116,46 @@ impl Parameters {
         }
 
         e.flags |= flags::ParamFlags::READ;
+        // **A value that moved says so by flipping the serial bit.** PipeWire
+        // decides a param has changed by comparing the *flags* it was last told
+        // and nothing else (`node_info` in `impl-node.c`), so a param restated
+        // at read/write with a new value inside it is one every reader goes on
+        // holding the old value of: the update lands, `update_params` stores it,
+        // and nobody is told to read it again. `SPA_PARAM_INFO_SERIAL` is the
+        // bit that exists for exactly this, and toggling is the whole of what it
+        // means — it is a difference to be noticed rather than a state.
+        e.flags ^= flags::ParamFlags::SERIAL;
         self.modified = true;
+        Ok(())
+    }
+
+    /// Take a value the *server* has set on this parameter.
+    ///
+    /// The values are replaced exactly as [`Parameters::set`] replaces them, and
+    /// nothing else moves: no serial to flip, and nothing marked modified. This
+    /// is not a value to announce — the server is where it came from, and
+    /// telling it back is at best a wasted round trip and at worst an update
+    /// whose serial cancels out the one the *answer* is carrying, which is a
+    /// change that lands and is never noticed.
+    #[inline]
+    pub fn accept<V, S>(&mut self, id: id::Param, values: V) -> Result<()>
+    where
+        V: IntoIterator<IntoIter: ExactSizeIterator>,
+        PortParam<S>: From<V::Item>,
+        S: AsSlice,
+    {
+        let e = self.data.entry(id).or_default();
+        e.values.clear();
+
+        for param in values {
+            let param = PortParam::from(param);
+
+            e.values.push(PortParam::with_flags(
+                param.value.as_ref().to_owned()?,
+                param.flags,
+            ));
+        }
+
         Ok(())
     }
 
@@ -145,7 +192,7 @@ impl Parameters {
 
         e.values.clear();
         // If we remove a parameter it is no longer readable.
-        e.flags ^= flags::ParamFlags::READ;
+        e.flags = e.flags.without(flags::ParamFlags::READ);
 
         self.modified = true;
         removed
@@ -184,5 +231,104 @@ impl Default for Parameters {
     #[inline]
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use anyhow::Result;
+    use protocol::{flags, id};
+
+    use super::Parameters;
+
+    /// **Setting a parameter replaces it, and says it moved.**
+    ///
+    /// Both halves were missing and both are invisible until something restates
+    /// a parameter rather than stating it once: the values were appended, so a
+    /// volume followed as a fader moves shipped every value it had ever held;
+    /// and the flags never changed, so PipeWire — which decides a parameter
+    /// moved by comparing exactly those — went on serving the first one.
+    #[test]
+    fn a_parameter_restated_replaces_itself_and_says_so() -> Result<()> {
+        let mut params = Parameters::new();
+        params.set_writable(id::Param::PROPS);
+
+        let mut seen = Vec::new();
+        let mut pod = pod::array();
+
+        for volume in [0.25f32, 0.5, 1.0] {
+            params.set(
+                id::Param::PROPS,
+                [pod.clear_mut()
+                    .embed_object(id::ObjectType::PROPS, id::Param::PROPS, |obj| {
+                        obj.property(id::Prop::VOLUME).write(volume)?;
+                        Ok(())
+                    })?],
+            )?;
+
+            assert_eq!(params.get(id::Param::PROPS).len(), 1);
+
+            let (_, flags) = params
+                .flags()
+                .find(|&(id, _)| id == id::Param::PROPS)
+                .expect("no flags for the parameter");
+
+            assert!(flags.contains(flags::ParamFlags::READ));
+            assert!(flags.contains(flags::ParamFlags::WRITE));
+            seen.push(flags.contains(flags::ParamFlags::SERIAL));
+        }
+
+        // The serial is a difference rather than a state, so what is asserted is
+        // that no two updates in a row carry the same one.
+        assert_eq!(seen, [true, false, true]);
+        Ok(())
+    }
+
+    /// A value the *server* set is not one to announce back, so it moves neither
+    /// the serial nor the modified flag — otherwise the answer this client is
+    /// about to give carries a serial that cancels the one it just took.
+    #[test]
+    fn a_parameter_accepted_is_not_a_parameter_to_announce() -> Result<()> {
+        let mut params = Parameters::new();
+        let mut pod = pod::array();
+
+        params.set(
+            id::Param::PROPS,
+            [pod.clear_mut()
+                .embed_object(id::ObjectType::PROPS, id::Param::PROPS, |obj| {
+                    obj.property(id::Prop::VOLUME).write(1.0f32)?;
+                    Ok(())
+                })?],
+        )?;
+
+        assert!(params.take_modified());
+
+        let before = params
+            .flags()
+            .find(|&(id, _)| id == id::Param::PROPS)
+            .map(|(_, flags)| flags);
+
+        params.accept(
+            id::Param::PROPS,
+            [pod.clear_mut()
+                .embed_object(id::ObjectType::PROPS, id::Param::PROPS, |obj| {
+                    obj.property(id::Prop::VOLUME).write(0.5f32)?;
+                    Ok(())
+                })?],
+        )?;
+
+        assert_eq!(params.get(id::Param::PROPS).len(), 1);
+        assert!(!params.take_modified());
+        assert_eq!(
+            params
+                .flags()
+                .find(|&(id, _)| id == id::Param::PROPS)
+                .map(|(_, flags)| flags),
+            before
+        );
+
+        Ok(())
     }
 }

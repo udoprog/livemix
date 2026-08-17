@@ -240,7 +240,15 @@ impl SizedWritable for f32 {
 
     #[inline]
     fn write_sized(&self, mut writer: impl Writer) -> Result<(), Error> {
-        writer.write(&[self.to_bits(), 0])
+        // **Its own four bytes and no more.** A pod standing on its own is
+        // padded to eight by whoever is building it (`PaddedPod::write_sized`),
+        // which is where padding belongs, because an **array** packs its
+        // children and pads only once at the end. Writing a padding word here
+        // made every float in an array take eight bytes while the array's own
+        // header went on saying four, so a reader counted two children per float
+        // and found a zero beside each one: a mono channel volume read as a
+        // stereo pair with the right channel silent.
+        writer.write(&[self.to_bits()])
     }
 }
 

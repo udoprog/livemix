@@ -1632,7 +1632,11 @@ impl Stream {
 
         let what = if let Some(obj) = st.field()?.read_option()? {
             tracing::trace!(?id, "set");
-            node.params.set(id, [obj.read_object()?.to_owned()?]);
+            // Accepted rather than set: this is the server's own word, so there
+            // is nothing to announce back and nothing to mark modified. See
+            // `Parameters::accept`, and `Bridge::apply_device_props` for what a
+            // client does with one — which is to answer with what it *did*.
+            node.params.accept(id, [obj.read_object()?.to_owned()?])?;
             NodeUpdateWhat::SetNodeParam(id)
         } else {
             tracing::trace!(?id, "remove");

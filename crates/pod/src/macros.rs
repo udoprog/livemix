@@ -484,6 +484,30 @@ macro_rules! __flags {
                     self.0 == 0
                 }
 
+                /// The same set with `other` taken out of it, whether or not it
+                /// was there.
+                ///
+                /// Said with a name rather than with `^=`, which toggles: taking
+                /// a flag away and flipping it are different acts, and the one
+                /// that reads as an operator is the one that was being used for
+                /// both.
+                ///
+                /// # Examples
+                ///
+                /// ```
+                #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
+                ///
+                #[doc = concat!(" let flags = ", stringify!($ty), "::", stringify!($example0), ";")]
+                #[doc = concat!(" let flags = flags.without(", stringify!($ty), "::", stringify!($example0), ");")]
+                #[doc = concat!(" assert!(!flags.contains(", stringify!($ty), "::", stringify!($example0), "));")]
+                #[doc = concat!(" let flags = flags.without(", stringify!($ty), "::", stringify!($example0), ");")]
+                #[doc = concat!(" assert!(!flags.contains(", stringify!($ty), "::", stringify!($example0), "));")]
+                /// ```
+                #[inline]
+                pub fn without(self, other: Self) -> Self {
+                    Self(self.0 & !other.0)
+                }
+
                 #[doc = concat!(" Convert the flags to a raw ", stringify!($repr), " value.")]
                 #[inline]
                 $vis fn into_raw(self) -> $repr {
@@ -651,7 +675,15 @@ macro_rules! __flags {
                 }
             }
 
-            /// Unset value to the flags with a bitwise or assign operation.
+            /// Toggle flags with a bitwise exclusive-or assign operation.
+            ///
+            /// **This toggles rather than clears**, which is what the operator
+            /// says and what it did not do: it was written as `&= !rhs`, so
+            /// `flags ^= X` took X away whether or not it was there and could
+            /// never put it back. A caller wanting that reads better saying so
+            /// (`without`), and one that actually wanted a toggle — a serial bit
+            /// whose whole meaning is that it differs from last time — got a
+            /// value that never moved and no way to tell.
             ///
             /// # Examples
             ///
@@ -662,11 +694,13 @@ macro_rules! __flags {
             #[doc = concat!(" assert!(flags.contains(", stringify!($ty), "::", stringify!($example0), "));")]
             #[doc = concat!(" flags ^= ", stringify!($ty), "::", stringify!($example0), ";")]
             #[doc = concat!(" assert!(!flags.contains(", stringify!($ty), "::", stringify!($example0), "));")]
+            #[doc = concat!(" flags ^= ", stringify!($ty), "::", stringify!($example0), ";")]
+            #[doc = concat!(" assert!(flags.contains(", stringify!($ty), "::", stringify!($example0), "));")]
             /// ```
             impl core::ops::BitXorAssign for $ty {
                 #[inline]
                 fn bitxor_assign(&mut self, rhs: Self) {
-                    self.0 &= !rhs.0;
+                    self.0 ^= rhs.0;
                 }
             }
 

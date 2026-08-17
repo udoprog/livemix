@@ -534,3 +534,40 @@ fn decode_bytes_array() -> Result<(), Error> {
     assert_eq!(array.len(), 0);
     Ok(())
 }
+
+/// **An array packs its children**, so a run of an odd number of four-byte ones
+/// is as long as it says it is.
+///
+/// `f32` used to write a padding word of its own, which is the builder's job and
+/// only correct for a pod standing alone: every float in an array took eight
+/// bytes while the header went on saying four, so a reader found twice as many
+/// children as were written with a zero beside each. What that looked like in
+/// practice was a mono `channelVolumes` read as a silent stereo pair.
+#[test]
+fn an_array_of_floats_is_as_long_as_it_says() {
+    use crate::Type;
+
+    for len in 1..=4 {
+        let mut pod = crate::array();
+
+        pod.as_mut()
+            .write_array(Type::FLOAT, |array| {
+                for n in 0..len {
+                    array.write(n as f32)?;
+                }
+
+                Ok(())
+            })
+            .unwrap();
+
+        let mut array = pod.as_ref().read_array().unwrap();
+        assert_eq!(array.len(), len);
+
+        for n in 0..len {
+            let value = array.next().unwrap().unwrap();
+            assert_eq!(value.read_sized::<f32>().unwrap(), n as f32);
+        }
+
+        assert!(array.is_empty());
+    }
+}

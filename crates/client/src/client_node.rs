@@ -430,8 +430,20 @@ impl ClientNode {
     }
 
     /// Take and return the modified state of the node.
+    ///
+    /// **The parameters are part of it**, because they are part of what an
+    /// update carries: `client_node_update` sends the whole param list, so a
+    /// param that moved is a node that moved. Left out, a param *restated* — a
+    /// volume followed as a fader moves — was written into the collection,
+    /// announced to nobody, and served to the next reader as whatever it said
+    /// when something else happened to mark the node dirty. It is the same trap
+    /// [`ClientNode::set_prop`] exists to close, one field along.
+    ///
+    /// Both are taken whatever the first answers, so neither flag can be left
+    /// standing to fire an update nothing asked for.
     #[inline]
     pub(super) fn take_modified(&mut self) -> bool {
-        mem::take(&mut self.modified)
+        let params = self.params.take_modified();
+        mem::take(&mut self.modified) | params
     }
 }

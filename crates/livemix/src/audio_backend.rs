@@ -12,7 +12,9 @@ use api::{
     ChainHost, ChannelMap, ConfigValue, GraphLinkId, Insertion, Kind, PluginId,
     PortId as ApiPortId, TrackId, TrackTarget,
 };
-use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
+use client::events::{
+    ObjectKind, RemovePortParamEvent, SetNodeParamEvent, SetPortParamEvent, StreamEvent,
+};
 use client::memory::Region;
 use client::{
     ClientNode, ClientNodeId, Direction, GlobalId, GraphLinkObjectId, Mixes, Port, PortId,
@@ -37,7 +39,9 @@ use crate::mixer::{
 use crate::plugins::{ConfigKey, Inserts};
 use std::sync::atomic::AtomicU64;
 
-use crate::shared::{AtomicState, AtomicTrack, ClientEvent, RuntimeLink, Timings};
+use crate::shared::{
+    AtomicState, AtomicTrack, ClientEvent, RuntimeLink, SharedState, State, Timings,
+};
 
 const WANTED_BUFFER_SAMPLES: u32 = 128;
 const WANTED_DEFAULT_RATE: u32 = 48000;
@@ -266,6 +270,8 @@ impl Bridge {
             scratch: Vec::new(),
             frames: 0,
             peers: false,
+            control: Some(p.control.clone()),
+            published: None,
         };
 
         device.resize(p.kind.channels());
@@ -273,6 +279,204 @@ impl Bridge {
         self.devices[index] = Some(device);
         self.to_device.insert(port, index);
         Ok(index)
+    }
+
+    /// Say where this device's fader is, in the words the desktop's own volume
+    /// control reads.
+    ///
+    /// **A device node stands for exactly one strip, so its volume is that
+    /// strip's fader** — which is what makes this expressible at all. The livemix
+    /// node stands for the whole desk and has no such answer, so it publishes
+    /// none; a slider on it would have to mean one of thirty channels.
+    ///
+    /// `Props` is writable as well as readable, and that is the point: a
+    /// desktop mixer is one more client of the fader, exactly as the tray's
+    /// slider is. What crosses is a **gain** rather than a slider position,
+    /// which is the opposite of the tray (`api::fader`) and right for the same
+    /// reason: `SPA_PROP_channelVolumes` is defined as a linear gain, and every
+    /// reader of it draws that on a taper of its own. A position would be
+    /// livemix's taper applied twice.
+    ///
+    /// `volume` is stated beside `channelVolumes` because the two are read by
+    /// different consumers and a reader that finds one and not the other reports
+    /// silence; `mute` is the strip's own, since a desktop mute and a strip mute
+    /// are one question.
+    fn publish_device_props(
+        &mut self,
+        index: usize,
+        stream: &mut Stream,
+        state: State,
+    ) -> Result<()> {
+        let Some(device) = self.devices.get_mut(index).and_then(Option::as_mut) else {
+            return Ok(());
+        };
+
+        let Some(node_id) = device.node else {
+            return Ok(());
+        };
+
+        let channels = device.scratch.len().max(1);
+        device.published = Some(state);
+
+        let node = stream.node_mut(node_id)?;
+        let mut pod = pod::array();
+
+        node.params.set(
+            id::Param::PROPS,
+            [pod.clear_mut()
+                .embed_object(id::ObjectType::PROPS, id::Param::PROPS, |obj| {
+                    obj.property(id::Prop::VOLUME).write(state.gain)?;
+                    obj.property(id::Prop::MUTE).write(state.mute)?;
+                    obj.property(id::Prop::CHANNEL_VOLUMES)
+                        .write_array(Type::FLOAT, |array| {
+                            for _ in 0..channels {
+                                array.write(state.gain)?;
+                            }
+
+                            Ok(())
+                        })?;
+                    Ok(())
+                })?],
+        )?;
+
+        node.params.set_writable(id::Param::PROPS);
+        stream.node_updated(node_id);
+        Ok(())
+    }
+
+    /// Follow every device's fader, saying so only when one has moved.
+    ///
+    /// Once per wakeup rather than on an event, because there is no event: gain
+    /// and mute are knob-rate, so they are written into the lock-free cell and
+    /// coalesced behind a dirty flag, and nothing wakes the audio thread for
+    /// them. What this costs when nothing has moved is one relaxed load and one
+    /// comparison per device.
+    fn sync_device_props(&mut self, stream: &mut Stream) -> Result<()> {
+        for index in 0..self.devices.len() {
+            let Some(device) = self.devices.get(index).and_then(Option::as_ref) else {
+                continue;
+            };
+
+            let Some(control) = &device.control else {
+                continue;
+            };
+
+            let state = control.load();
+
+            // Only the two a volume is: a solo is not something the desktop has
+            // a word for, and restating the node for one would be a message per
+            // press of a button nothing out there draws.
+            if device
+                .published
+                .is_some_and(|p| p.gain == state.gain && p.mute == state.mute)
+            {
+                continue;
+            }
+
+            self.publish_device_props(index, stream, state)?;
+        }
+
+        Ok(())
+    }
+
+    /// Take a volume set from outside and put it through the strip's own fader.
+    ///
+    /// The same door the tray's slider goes through, and for the same reason: a
+    /// desktop mixer is one more client of the mix rather than a second path
+    /// into it, so what it moves is the fader everything else already reads.
+    ///
+    /// `channelVolumes` wins where both are given, because that is what actually
+    /// carries a per-channel setting and what every desktop mixer writes; the
+    /// loudest channel is taken, since livemix has one fader per strip and a
+    /// balance beside it that this must not silently overwrite.
+    fn apply_device_props(
+        &mut self,
+        node_id: ClientNodeId,
+        shared: &SharedState,
+        stream: &mut Stream,
+    ) -> Result<()> {
+        let Some(index) = self.device_for_node(node_id) else {
+            return Ok(());
+        };
+
+        let Some(device) = self.devices.get(index).and_then(Option::as_ref) else {
+            return Ok(());
+        };
+
+        let port = device.port;
+        let control = device.control.clone();
+        let Some(state) = device.published else {
+            return Ok(());
+        };
+
+        let node = stream.node(node_id)?;
+        let mut gain = None;
+        let mut mute = None;
+
+        for param in node.params.get(id::Param::PROPS) {
+            let mut obj = param.value.as_ref();
+
+            while !obj.is_empty() {
+                let property = obj.property()?;
+
+                match property.key::<id::Prop>() {
+                    id::Prop::VOLUME => {
+                        let value = property.value().read_sized::<f32>()?;
+                        gain.get_or_insert(value);
+                    }
+                    id::Prop::CHANNEL_VOLUMES => {
+                        let mut array = property.value().read_array()?;
+                        let mut loudest = None::<f32>;
+
+                        while let Some(value) = array.next()? {
+                            let value = value.read_sized::<f32>()?;
+                            loudest = Some(loudest.map_or(value, |l: f32| l.max(value)));
+                        }
+
+                        if let Some(loudest) = loudest {
+                            gain = Some(loudest);
+                        }
+                    }
+                    id::Prop::MUTE => {
+                        mute = Some(property.value().read_sized::<bool>()?);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let gain = gain.unwrap_or(state.gain);
+        let mute = mute.unwrap_or(state.mute);
+
+        if gain == state.gain && mute == state.mute {
+            return Ok(());
+        }
+
+        shared.update_state(api::ControlTarget::Port { id: port }, |update| {
+            update.gain = gain;
+            update.mute = mute;
+        });
+
+        // **And say what was done with it**, which is the half without which the
+        // slider does not move. What a client node reports is what it last
+        // *announced*: the request itself changes nothing on the server's copy,
+        // so a node that applied a volume and said nothing was one every desktop
+        // mixer went on drawing at the old value — including the one whose hand
+        // was on it, which is a slider that springs back.
+        //
+        // Read out of the strip rather than echoed, so what is reported is what
+        // the fader actually took. This is also what keeps the pass that follows
+        // the fader from announcing it a second time.
+        let state = control.map_or(
+            State {
+                gain,
+                mute,
+                ..state
+            },
+            |control| control.load(),
+        );
+
+        self.publish_device_props(index, stream, state)
     }
 
     /// Take a device's node back out of the graph.
@@ -542,6 +746,24 @@ struct Device {
     /// because that is the only side that can see. See `Transport::has_peers`,
     /// which is what it is for.
     peers: bool,
+    /// The strip's own lock-free control cell, which is what the node's volume
+    /// *is*.
+    ///
+    /// Held rather than looked up, so following a fader is a relaxed load per
+    /// wakeup instead of the `ports` mutex; the same cell and the same reason
+    /// the mixer holds one. `None` between asking for the node and the pass that
+    /// attaches the port to it.
+    control: Option<Arc<AtomicState>>,
+    /// The gain and mute this node last told the graph about.
+    ///
+    /// **What is published is compared against, not what is read.** A desktop
+    /// mixer is a client of the fader like any other, so the node has to restate
+    /// itself whenever the fader moves — and a fader moves at knob rate, which
+    /// queues no event at all (it writes the cell above and sets a dirty flag),
+    /// so there is nothing to be woken by and the only way to notice is to look.
+    /// Looking is two loads; *saying* so is a message, and this is what keeps
+    /// one from being sent per cycle.
+    published: Option<State>,
 }
 
 impl Device {
@@ -738,6 +960,15 @@ impl<'a> AudioBackend<'a> {
 
         loop {
             self.run_stream(&mut alloc)?;
+
+            // Say where every device's fader is, if it has moved. Here rather
+            // than on an event because there is no event to hang it on: gain and
+            // mute are knob-rate, so the surface writes the lock-free cell and
+            // coalesces behind a dirty flag, and nothing wakes this thread for
+            // them. See `Bridge::sync_device_props`, which is two loads per
+            // device when nothing has moved.
+            self.bridge.sync_device_props(&mut self.stream)?;
+
             self.n = self.poll.poll(&mut self.events, -1)?;
 
             if self.stream_drive()? {
@@ -1154,6 +1385,23 @@ impl<'a> AudioBackend<'a> {
                         self.inner
                             .set_format(client_direction(direction), index, None);
                     }
+                }
+                // **The desktop's own volume control, arriving.** A port
+                // standing as a node of its own is a sink or a source as far as
+                // the desktop is concerned, so it is drawn with a slider in
+                // KDE's audio applet, in `wpctl`, in `pavucontrol` — and a
+                // slider that moves nothing is worse than none. See
+                // `Bridge::apply_device_props` for which way the values go.
+                StreamEvent::SetNodeParam(SetNodeParamEvent {
+                    node_id,
+                    param: id::Param::PROPS,
+                    ..
+                }) => {
+                    self.bridge.apply_device_props(
+                        node_id,
+                        &self.client.shared(),
+                        &mut self.stream,
+                    )?;
                 }
                 StreamEvent::GraphNodeAdded(_)
                 | StreamEvent::GraphNodeRemoved(_)
@@ -1825,9 +2073,18 @@ impl Bridge {
                     // The scratch the two process callbacks meet in is sized on
                     // the control plane, here, so a cycle only ever writes into
                     // capacity it already has.
-                    if let Some(device) = mapping.device.and_then(|d| self.device_mut(d)) {
-                        device.channels.clone_from(&mapping.channels);
-                        device.resize(wanted);
+                    if let Some(index) = mapping.device {
+                        if let Some(device) = self.device_mut(index) {
+                            device.channels.clone_from(&mapping.channels);
+                            device.resize(wanted);
+                            device.control = Some(p.control.clone());
+                        }
+
+                        // Stated here as well as when the node is made, because
+                        // a width that changed is a different `channelVolumes`
+                        // and a strip made a device while its fader was down is
+                        // one the desktop would otherwise draw at unity.
+                        self.publish_device_props(index, stream, p.state)?;
                     }
 
                     let slot = mapping.slot;
@@ -3560,6 +3817,8 @@ mod tests {
             scratch: Vec::new(),
             frames: 0,
             peers: false,
+            control: None,
+            published: None,
         };
 
         device.resize(2);
