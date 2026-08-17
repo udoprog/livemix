@@ -245,6 +245,8 @@ impl Bridge {
         self.devices[index] = Some(device);
         self.to_device.insert(port, index);
 
+        tracing::info!(?port, ?direction, ?node, "Opened a device node for a strip");
+
         // Its ports are built by the pass that called this, and the links to
         // them once the registry has answered with their globals; see
         // `Bridge::reconcile_device_links`.
@@ -603,6 +605,7 @@ impl Bridge {
             stream.destroy_node(node)?;
         }
 
+        tracing::info!(port = ?device.port, "Closed a strip's device node");
         Ok(())
     }
 
@@ -694,6 +697,8 @@ impl Bridge {
             device.links.push(None);
             changed = true;
 
+            tracing::debug!(?id, ?local, ?aux_local, "Built a device channel");
+
             // A port that has just appeared has no global yet, so the link it
             // wants is asked for by the reconcile pass rather than here.
             self.graph.dirty = true;
@@ -733,6 +738,39 @@ impl Bridge {
         }
 
         Ok(())
+    }
+
+    /// Where the rest of the graph should reach one channel of a strip: its
+    /// device node when it has one, and the livemix node otherwise.
+    ///
+    /// **A device node is the strip's public face, and an external link belongs
+    /// on it.** The port on the livemix node is livemix's own wiring once a
+    /// device stands beside it — it is what the auxiliary port is linked to, and
+    /// nothing else should be attaching there. Wiring both would be the same
+    /// audio arriving twice on the way in, and on the way out a peer taking the
+    /// mix straight from the mixer while the device it was told to use carried
+    /// the same block a second time.
+    ///
+    /// The direction never changes: a device's desktop-facing ports face the
+    /// same way the strip does, which is what its media class promises.
+    fn strip_endpoint(
+        &self,
+        port: ApiPortId,
+        channel: usize,
+        node_id: ClientNodeId,
+        stream: &Stream,
+    ) -> Option<(GlobalId, GlobalId)> {
+        let mapping = self.to_port.get(&port)?;
+
+        let (node, local) = match mapping.device.and_then(|index| self.device(index)) {
+            Some(device) => (device.node?, *device.channels.get(channel)?),
+            None => (node_id, *mapping.channels.get(channel)?),
+        };
+
+        Some((
+            stream.node_global(node)?,
+            stream.own_port_global(node, mapping.direction, local)?,
+        ))
     }
 
     /// Make the link each of a device's auxiliary ports wants to the livemix
@@ -1532,13 +1570,11 @@ impl<'a> AudioBackend<'a> {
             return Ok(());
         };
 
-        // Which side is read and which is written, said once: everything below
-        // is the same walk whichever way round a device is.
-        let (from, to) = match device.direction {
-            Direction::Input => (Direction::Input, Direction::Output),
-            Direction::Output => (Direction::Output, Direction::Input),
-        };
-
+        // **A node reads its input ports and writes its output ports**, whichever
+        // way round the device is; what the direction decides is which of its
+        // two sets is which. A sink is handed audio by the desktop and passes it
+        // to the mixer, so it reads the desktop-facing ports; a source is the
+        // same sentence backwards and reads the auxiliaries the mixer feeds.
         let (sources, sinks) = match device.direction {
             Direction::Input => (&device.channels, &device.aux),
             Direction::Output => (&device.aux, &device.channels),
@@ -1547,7 +1583,7 @@ impl<'a> AudioBackend<'a> {
         let mut peers = false;
 
         for (&source, &sink) in sources.iter().zip(sinks) {
-            let Ok(out) = node.ports.get(to, sink) else {
+            let Ok(out) = node.ports.get(Direction::Output, sink) else {
                 continue;
             };
 
@@ -1573,7 +1609,7 @@ impl<'a> AudioBackend<'a> {
                 std::slice::from_raw_parts_mut(region.as_mut_ptr().cast::<f32>(), len)
             };
 
-            if let Ok(input) = node.ports.get(from, source) {
+            if let Ok(input) = node.ports.get(Direction::Input, source) {
                 // Summed rather than taken, for the reason the mixer sums an
                 // input port: a sink is something several applications may be
                 // playing to at once, and each is a mix of its own.
@@ -3240,11 +3276,6 @@ impl Bridge {
     /// conversion, one answer.
     fn reconcile_graph_links(&mut self, node_id: ClientNodeId, stream: &mut Stream) -> Result<()> {
         // Every rule's own end is a port of the livemix node, so this is
-        // resolved once for all of them.
-        let Some(our_node_global) = stream.node_global(node_id) else {
-            return Ok(());
-        };
-
         // Snapshot desired links so `created`/`by_object` can be mutated
         // freely.
         let wants = self
@@ -3257,25 +3288,14 @@ impl Bridge {
         for (glid, want) in wants {
             // Our own end of the link, if it is enabled and the channel it
             // attaches to has been echoed by the registry yet.
-            //
-            // Always the livemix node: a rule wires the *strip*, and a strip's
-            // channels are ports of that node whether or not it also stands in
-            // the graph as a device. It used to have to be resolved per port,
-            // because making a device moved the port onto the device's node and
-            // a link naming two objects that are not on the same node is one
-            // PipeWire refuses.
-            let own_port_global = want
+            let own = want
                 .enabled
-                .then(|| self.to_port.get(&want.port))
-                .flatten()
-                .and_then(|m| {
-                    let local = *m.channels.get(want.channel as usize)?;
-                    stream.own_port_global(node_id, m.direction, local)
-                });
+                .then(|| self.strip_endpoint(want.port, want.channel as usize, node_id, stream))
+                .flatten();
 
             // Every external port this link should currently connect to. Empty
             // when disabled or our own port isn't ready.
-            let matches = if own_port_global.is_some() {
+            let matches = if own.is_some() {
                 self.matching_ports(&want.rule, want.direction)
             } else {
                 Vec::new()
@@ -3303,7 +3323,7 @@ impl Bridge {
             }
 
             // Create a link for each newly matching external port.
-            if let Some(own_port_global) = own_port_global {
+            if let Some((our_node_global, own_port_global)) = own {
                 for (ext_node_global, ext_port_global) in matches {
                     let already = self
                         .graph
