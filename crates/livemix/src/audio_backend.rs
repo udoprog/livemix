@@ -1125,9 +1125,9 @@ fn device_props(
     icon: Option<&str>,
 ) -> Vec<(&'static str, String)> {
     let description = if port_name.is_empty() {
-        format!("Livemix {port}")
+        format!("{port}")
     } else {
-        format!("Livemix {port_name}")
+        format!("{port_name}")
     };
 
     let mut props = vec![
@@ -4329,8 +4329,7 @@ mod tests {
     ///
     /// **And what it is called says whose it is.** A row called *Talkback* among
     /// a machine's sound cards says nothing about where it came from or what
-    /// turns it off, so the mixer's name follows the strip's — the strip's
-    /// first, because that is what the hand that made it is looking for.
+    /// turns it off, so the mixer's name leads and the strip's follows it.
     #[test]
     fn a_device_is_named_after_its_port_and_never_after_nothing() {
         let named = |name| {
@@ -4349,9 +4348,14 @@ mod tests {
                 .expect("a device says what it is called")
         };
 
-        assert_eq!(named("Talkback"), "Talkback (livemix)");
-        assert!(
-            !named("").starts_with(" ("),
+        assert_eq!(named("Talkback"), "Livemix Talkback");
+
+        // The mixer's name alone is not a name: it is every unnamed channel's
+        // row, spelled identically. The identifier stands in so the row is still
+        // something a hand can pick out of a device list.
+        assert_ne!(
+            named("").trim_end(),
+            "Livemix",
             "a channel nobody has named still needs one in a device list"
         );
 
