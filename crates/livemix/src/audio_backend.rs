@@ -289,12 +289,24 @@ impl Bridge {
         };
 
         let Some(node_id) = device.node else {
+            tracing::debug!(target: "livemix::device", index, "publish_device_format: no node");
             return Ok(());
         };
 
         if device.format == Some((rate, channels)) {
+            tracing::debug!(
+                target: "livemix::device",
+                index, ?node_id, rate, channels,
+                "publish_device_format: unchanged, not restated"
+            );
             return Ok(());
         }
+
+        tracing::debug!(
+            target: "livemix::device",
+            index, ?node_id, rate, channels, was = ?device.format,
+            "publish_device_format: stating format"
+        );
 
         device.format = Some((rate, channels));
 
@@ -378,6 +390,121 @@ impl Bridge {
                 },
             )?],
         )?;
+
+        stream.node_updated(node_id);
+        Ok(())
+    }
+
+    /// Answer a session manager that has just configured this device.
+    ///
+    /// **This is the other half of advertising `EnumPortConfig`.** Saying a node
+    /// *can* be configured is a promise that it will say so when it has been:
+    /// WirePlumber's `si-audio-adapter` reads `EnumFormat`, picks a layout,
+    /// writes `PortConfig` — and then waits for the node to restate what is now
+    /// in force before it will build a session item for it. livemix advertised
+    /// the first half and dropped the write on the floor (`SetNodeParam` was
+    /// matched for `Props` alone), so the item was never configured, nothing was
+    /// ever linked to the device, and the failed configure took WirePlumber's
+    /// whole routing pass with it — every application on the machine, not just
+    /// this strip, stopped being able to start or resume playback.
+    ///
+    /// Nothing is *applied*, and that is not a shortcut: a strip's width and
+    /// rate are livemix's own, `dsp` is the only mode offered, and the ports are
+    /// already standing in exactly that shape. What was asked for is what is
+    /// already the case, so the answer is to restate it — through
+    /// [`Bridge::publish_device_format`], which is the one writer of these three
+    /// params and whose `set` bumps `SPA_PARAM_INFO_SERIAL`. Without that serial
+    /// the restatement is a message nobody is told to read.
+    ///
+    /// **The answer it waits for is new ports, not a new param.** Restating
+    /// `PortConfig` is not enough and neither is any acknowledgement livemix
+    /// could invent: `si_audio_adapter_set_ports_format` stores its transition,
+    /// writes the param, and its own comment says *"the task finishes with new
+    /// ports being emitted -> on_node_ports_changed"*. The skip-without-waiting
+    /// path compares the request against WirePlumber's **own** cached mode and
+    /// format, which are empty on a freshly made item, so a first configure
+    /// always waits. A node whose ports never move never finishes it.
+    ///
+    /// So the ports are torn down and built again. That is not a trick to
+    /// produce a signal — it is what an adapter genuinely does when it is
+    /// reconfigured, and it is safe here because the manager suspends the node
+    /// before writing the param. Only the **desktop-facing** side is rebuilt:
+    /// the auxiliaries are livemix's own wiring to the mixer, no session manager
+    /// has an opinion about them, and taking them down would drop the internal
+    /// links for nothing.
+    ///
+    /// Each port keeps the name and channel it had, so what the desktop draws
+    /// does not flicker; only the identity the graph knows it by is new, which
+    /// is precisely the part that has to change to be noticed.
+    fn apply_device_config(&mut self, node_id: ClientNodeId, stream: &mut Stream) -> Result<()> {
+        let Some(index) = self.device_for_node(node_id) else {
+            return Ok(());
+        };
+
+        let Some(device) = self.devices.get(index).and_then(Option::as_ref) else {
+            return Ok(());
+        };
+
+        let direction = device.direction;
+        let channels = device.channels.clone();
+        let rate = device.format.map_or(WANTED_DEFAULT_RATE, |(rate, _)| rate);
+
+        // A device whose ports are not built yet has nothing to re-emit; the
+        // pass that builds them is itself the change the manager is waiting for.
+        if channels.is_empty() {
+            return Ok(());
+        }
+
+        tracing::debug!(
+            target: "livemix::device",
+            index, ?node_id, ?channels, rate,
+            "Re-emitting a device's ports for a session manager that configured it"
+        );
+
+        let node = stream.node_mut(node_id)?;
+        let mut rebuilt = Vec::with_capacity(channels.len());
+
+        // **The new ports are made before the old ones are taken away**, and the
+        // order is the whole of whether this works. `Ports::remove` queues an id
+        // for destruction *and* hands it straight back to `Ports::insert` to be
+        // used again — so removing first gave the replacement the very id that
+        // was about to be destroyed, and the destroy won: the node was left a
+        // sink with no input ports at all, which is what WirePlumber then
+        // reported as "Failed to create links because of wrong ports". Building
+        // first leaves the recycler empty, so each replacement is a genuinely new
+        // port — which is also exactly the change the manager is waiting to see.
+        for &local in &channels {
+            // Carried off the old port before it goes, so the new one is the
+            // same channel of the same strip by every name a peer reads.
+            let carried: Vec<(String, String)> = {
+                let mut carried = Vec::new();
+
+                if let Ok(port) = node.ports.get(direction, local) {
+                    for (key, value) in port.props.iter() {
+                        carried.push((key.as_str().to_owned(), value.to_owned()));
+                    }
+                }
+
+                carried
+            };
+
+            let port = node.ports.insert(direction)?;
+
+            for (key, value) in carried {
+                port.props.insert(key, &value);
+            }
+
+            add_port_params(port, rate)?;
+            rebuilt.push(port.id);
+        }
+
+        for &local in &channels {
+            node.ports.remove(direction, local);
+        }
+
+        if let Some(device) = self.devices.get_mut(index).and_then(Option::as_mut) {
+            device.channels = rebuilt;
+        }
 
         stream.node_updated(node_id);
         Ok(())
@@ -1821,6 +1948,27 @@ impl<'a> AudioBackend<'a> {
                         &self.client.shared(),
                         &mut self.stream,
                     )?;
+                }
+                // **A session manager configuring the device**, and `PortConfig`
+                // alone is the write that asks for an answer. `Format` arrives
+                // just before it and is a statement about the node rather than a
+                // question about its ports — answering that one too rebuilt the
+                // ports twice per configure, and the second rebuild pulled the
+                // ports out from under the adapter that had just resolved them
+                // ("Failed to create links because of wrong ports"). See
+                // `Bridge::apply_device_config`.
+                StreamEvent::SetNodeParam(SetNodeParamEvent {
+                    node_id,
+                    param: id::Param::PORT_CONFIG,
+                    ..
+                }) => {
+                    self.bridge.apply_device_config(node_id, &mut self.stream)?;
+                }
+                // Anything else the server writes is stored by the stream and
+                // needs no answer; logged so the next one that does need an
+                // answer is not silent for as long as `PortConfig` was.
+                StreamEvent::SetNodeParam(SetNodeParamEvent { node_id, param, .. }) => {
+                    tracing::debug!(target: "livemix::device", ?node_id, ?param, "Unhandled node param");
                 }
                 StreamEvent::GraphNodeAdded(_)
                 | StreamEvent::GraphNodeRemoved(_)
