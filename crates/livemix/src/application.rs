@@ -51,6 +51,91 @@ const AUDIO_THREAD: &str = "audio-backend";
 /// than a backend that has stopped answering.
 const AUDIO_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// **A daemon going away is not livemix going away.**
+///
+/// `systemctl --user restart pipewire`, a crash, an update replacing the socket:
+/// each of these ends the connection the audio backend is built on, and the
+/// thread comes back with an error. That used to be the end of the process —
+/// which is the wrong answer twice over, because the desk itself is still here
+/// (every fader, every route, every take on disk) and because the daemon is
+/// usually back within a second or two.
+///
+/// So a backend that stops is *started again*, on a backoff, and the mixer keeps
+/// its state across the gap. It is deliberately not endless: a machine with no
+/// PipeWire at all would otherwise sit in a loop forever, saying so once a
+/// second, and there is nothing for a mixer to do there.
+struct AudioRestart {
+    /// How long to wait before the next attempt.
+    delay: Duration,
+    /// How many are left before livemix gives up and stops.
+    left: u32,
+    /// When the backend that is running now was started, which is what decides
+    /// whether it *worked*; see [`AudioRestart::started`].
+    since: time::Instant,
+}
+
+impl AudioRestart {
+    /// The first wait, short enough that a daemon restart is not noticed as a
+    /// pause and long enough not to spin while the socket is still going away.
+    const FIRST: Duration = Duration::from_millis(250);
+    /// The longest wait between attempts. Past this, waiting longer only makes
+    /// the recovery worse for the case the backoff exists to survive.
+    const LONGEST: Duration = Duration::from_secs(8);
+    /// How many attempts in a row may fail. With the doubling above this is
+    /// about half a minute of trying, which covers a daemon being restarted and
+    /// does not cover one that is not installed.
+    const ATTEMPTS: u32 = 8;
+    /// How long a backend has to last to count as having worked.
+    ///
+    /// **Measured rather than reported**, because the two failures worth telling
+    /// apart look identical from here: a backend that ran for an hour and then
+    /// lost its daemon is a fresh incident, and one that fell over immediately
+    /// eight times is the same incident happening again. A backend that got as
+    /// far as running for this long connected, negotiated and processed, so the
+    /// next failure starts its own count.
+    const SETTLED: Duration = Duration::from_secs(30);
+
+    fn new() -> Self {
+        Self {
+            delay: Self::FIRST,
+            left: Self::ATTEMPTS,
+            since: time::Instant::now(),
+        }
+    }
+
+    /// Note that a backend has just been started.
+    fn started(&mut self) {
+        self.since = time::Instant::now();
+    }
+
+    /// Answer how long to wait before trying again, or `None` once there is no
+    /// trying left.
+    ///
+    /// The count is reset first if the backend that just stopped had been
+    /// running long enough to have worked.
+    fn next(&mut self) -> Option<Duration> {
+        if self.since.elapsed() >= Self::SETTLED {
+            self.delay = Self::FIRST;
+            self.left = Self::ATTEMPTS;
+        }
+
+        self.left = self.left.checked_sub(1)?;
+
+        let delay = self.delay;
+        self.delay = (self.delay * 2).min(Self::LONGEST);
+        Some(delay)
+    }
+}
+
+/// Whatever became of one audio thread, waited for.
+///
+/// A named function rather than the `async` block this was, because there are
+/// two places that wait now — the first backend and every one after it — and two
+/// `async` blocks are two *types*, where the fuse holding them is one.
+async fn audio_finished(has_finished: oneshot::Receiver<Result<()>>) -> Result<()> {
+    has_finished.await.context("audio thread panicked")?
+}
+
 /// How a run of the mixer ended.
 ///
 /// Every way out of [`Application::run`] takes the same road (the audio backend
@@ -432,61 +517,91 @@ where
         // from what is wanted: see `sync_realtime`.
         let realtime_default = self.realtime;
 
+        // Asked here rather than where a device is made, which is on the audio
+        // thread: the answer is a `stat`, and a device names an icon only when
+        // livemix has actually installed one — see `install::installed_icon` for
+        // why naming one that is not there is worse than naming none. Once per
+        // launch, so `--install` run since takes effect on the next one, and once
+        // for *every* attempt at a backend rather than per attempt.
+        let icon = crate::install::installed_icon();
+
+        // How long to wait before the next attempt at a backend, and how many are
+        // left. Both are reset the moment one runs for long enough to have
+        // worked; see [`AudioRestart`].
+        let mut restarts = AudioRestart::new();
+        let mut restart = pin!(Fuse::<time::Sleep>::empty());
+
+        // Starting the audio thread, which is done again each time the daemon
+        // takes one away. Everything it needs is cloned per attempt: a thread is
+        // the one thing here that cannot be restarted, only replaced.
+        let start_audio = {
+            let audio_shutdown = audio_shutdown.clone();
+            let audio_notify = audio_notify.clone();
+            let audio_client = audio_client.clone();
+            let icon = icon.clone();
+
+            move || -> Result<(
+                oneshot::Receiver<realtime::Thread>,
+                oneshot::Receiver<Result<()>>,
+            )> {
+                // Reported in two parts because they are wanted at two different
+                // times: what the thread is called is wanted immediately, so that
+                // its priority can be set while it is still connecting, and what
+                // became of it is wanted at the very end.
+                let (started, has_started) = oneshot::channel();
+                let (finished, has_finished) = oneshot::channel();
+
+                // A thread of its own rather than a blocking task, which is what
+                // this was. A blocking task is a thread the runtime lends out and
+                // takes back, and neither half of that suits a mixer: the pool
+                // decides how many there are and reuses them for whatever asks
+                // next, so it is not something to hand a scheduling policy to: a
+                // priority raised on a borrowed thread outlives the borrow.
+                // Owning the thread is also what makes the deadline below the
+                // only wait there is, since the runtime never has to be shut down
+                // around it.
+                thread::Builder::new()
+                    .name(AUDIO_THREAD.to_owned())
+                    .spawn({
+                        let audio_shutdown = audio_shutdown.clone();
+                        let audio_notify = audio_notify.clone();
+                        let audio_client = audio_client.clone();
+                        let icon = icon.clone();
+
+                        move || {
+                            // Before anything else this thread does. Only a
+                            // thread can name itself to a scheduler, and
+                            // everything below it here waits on PipeWire, so a
+                            // name sent after the connection would be a mixer
+                            // running at ordinary priority for as long as the
+                            // daemon took to answer.
+                            let _ = started.send(realtime::Thread::current());
+
+                            let result = (|| -> Result<()> {
+                                let mut audio_backend = AudioBackend::new(
+                                    &audio_shutdown,
+                                    &audio_notify,
+                                    &audio_client,
+                                    icon,
+                                )?;
+
+                                audio_backend.run()
+                            })();
+
+                            // Nobody waiting is a shutdown that gave up on this
+                            // thread and has already said so, which is not a
+                            // second thing to report.
+                            let _ = finished.send(result);
+                        }
+                    })
+                    .context("spawning the audio thread")?;
+
+                Ok((has_started, has_finished))
+            }
+        };
+
         if !self.without_audio {
-            // Reported in two parts because they are wanted at two different
-            // times: what the thread is called is wanted immediately, so that its
-            // priority can be set while it is still connecting, and what became of
-            // it is wanted at the very end.
-            let (started, has_started) = oneshot::channel();
-            let (finished, has_finished) = oneshot::channel();
-
-            // A thread of its own rather than a blocking task, which is what this
-            // was. A blocking task is a thread the runtime lends out and takes
-            // back, and neither half of that suits a mixer: the pool decides how
-            // many there are and reuses them for whatever asks next, so it is not
-            // something to hand a scheduling policy to: a priority raised on a
-            // borrowed thread outlives the borrow. Owning the thread is also what
-            // makes the deadline below the only wait there is, since the runtime
-            // never has to be shut down around it.
-            // Asked here rather than where a device is made, which is on the
-            // audio thread: the answer is a `stat`, and a device names an icon
-            // only when livemix has actually installed one — see
-            // `install::installed_icon` for why naming one that is not there is
-            // worse than naming none. Once per launch, so `--install` run since
-            // takes effect on the next one.
-            let icon = crate::install::installed_icon();
-
-            thread::Builder::new()
-                .name(AUDIO_THREAD.to_owned())
-                .spawn({
-                    let audio_shutdown = audio_shutdown.clone();
-
-                    move || {
-                        // Before anything else this thread does. Only a thread can
-                        // name itself to a scheduler, and everything below it here
-                        // waits on PipeWire, so a name sent after the connection
-                        // would be a mixer running at ordinary priority for as long
-                        // as the daemon took to answer.
-                        let _ = started.send(realtime::Thread::current());
-
-                        let result = (|| -> Result<()> {
-                            let mut audio_backend = AudioBackend::new(
-                                &audio_shutdown,
-                                &audio_notify,
-                                &audio_client,
-                                icon,
-                            )?;
-
-                            audio_backend.run()
-                        })();
-
-                        // Nobody waiting is a shutdown that gave up on this thread
-                        // and has already said so, which is not a second thing to
-                        // report.
-                        let _ = finished.send(result);
-                    }
-                })
-                .context("spawning the audio thread")?;
+            let (has_started, has_finished) = start_audio()?;
 
             audio_thread = Some(
                 has_started
@@ -494,10 +609,7 @@ where
                     .context("audio thread went away before it started")?,
             );
 
-            audio.set(Fuse::new(async move {
-                has_finished.await.context("audio thread panicked")??;
-                Ok::<_, anyhow::Error>(())
-            }));
+            audio.set(Fuse::new(audio_finished(has_finished)));
         }
 
         let client = shared.notify_client();
@@ -669,11 +781,73 @@ where
                     exit = Exit::Quit;
                     break;
                 },
+                // **The backend going is not the mixer going.** A daemon restart
+                // ends the connection every backend is built on, and the thread
+                // comes back with whatever the socket said. The desk is all still
+                // here — the faders, the routes, the takes on disk — so what
+                // happens is another backend, after a wait; see [`AudioRestart`].
+                //
+                // A clean return is treated the same way. It only happens when
+                // the backend was *asked* to stop, and the only thing that asks
+                // is the shutdown below the loop, which is not reached from here.
                 result = audio.as_mut() => {
-                    tracing::info!("Audio backend shut down");
-                    result?;
-                    exit = Exit::Quit;
-                    break;
+                    match result {
+                        Ok(()) => tracing::warn!("{AUDIO_THREAD} stopped"),
+                        Err(error) => tracing::error!("{AUDIO_THREAD} stopped: {error:?}"),
+                    }
+
+                    // What livemix can see of the graph went with the connection
+                    // that could see it. Said now rather than when a new backend
+                    // comes up, so a patchbay is not left listing the devices of
+                    // a daemon that has gone.
+                    shared.shared().clear_graph();
+
+                    // Nothing left to raise or lower until there is a thread
+                    // again, and the next one is a different thread: what was
+                    // applied to the last one is not something to compare
+                    // against.
+                    audio_thread = None;
+                    realtime_applied = None;
+
+                    let Some(delay) = restarts.next() else {
+                        tracing::error!(
+                            "{AUDIO_THREAD} could not be started again; giving up"
+                        );
+
+                        exit = Exit::Quit;
+                        break;
+                    };
+
+                    tracing::info!("Starting {AUDIO_THREAD} again in {delay:?}");
+                    restart.set(Fuse::new(time::sleep(delay)));
+                },
+                // The wait between attempts. An attempt that cannot even spawn a
+                // thread is the process being out of them, which is not something
+                // waiting fixes.
+                () = restart.as_mut() => {
+                    let (has_started, has_finished) = start_audio()?;
+
+                    audio_thread = Some(
+                        has_started
+                            .await
+                            .context("audio thread went away before it started")?,
+                    );
+
+                    restarts.started();
+
+                    audio.set(Fuse::new(audio_finished(has_finished)));
+
+                    // The new thread starts at ordinary priority, whatever the
+                    // last one was left at, so this is not an echo of a setting
+                    // that has not moved — it is the only thing that raises it.
+                    if let Some(thread) = audio_thread {
+                        sync_realtime(
+                            thread,
+                            &client,
+                            realtime_default,
+                            &mut realtime_applied,
+                        ).await;
+                    }
                 },
             }
         }
@@ -922,4 +1096,78 @@ fn systray_command(client: &SharedClient, command: systray::Command) {
             systray::Command::SetMute { mute, .. } => state.mute = mute,
             systray::Command::SetSolo { solo, .. } => state.solo = solo,
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A daemon restart must not take the mixer with it, and a machine with no
+    /// daemon at all must not be tried forever.**
+    ///
+    /// Both halves are this one policy, which is why it is worth a test on its
+    /// own: the half that survives a `systemctl restart pipewire` is the same
+    /// code as the half that stops a headless box from logging a failed
+    /// connection every second until somebody notices.
+    /// Put the running backend's start back by `ran_for`, which is the one thing
+    /// these tests cannot wait for.
+    ///
+    /// Reaching into the field rather than pausing tokio's clock, so this needs
+    /// no runtime and no `test-util`: what is being tested is the policy, and how
+    /// long a backend lasted is an input to it like any other.
+    fn ran_for(restarts: &mut AudioRestart, ran_for: Duration) {
+        restarts.since = time::Instant::now() - ran_for;
+    }
+
+    #[test]
+    fn a_backend_is_tried_again_a_bounded_number_of_times() {
+        let mut restarts = AudioRestart::new();
+
+        // The wait doubles, and stops doubling.
+        assert_eq!(restarts.next(), Some(AudioRestart::FIRST));
+        assert_eq!(restarts.next(), Some(AudioRestart::FIRST * 2));
+        assert_eq!(restarts.next(), Some(AudioRestart::FIRST * 4));
+
+        // And there is an end to it. Whatever is left, taking it leaves nothing.
+        while restarts.next().is_some() {}
+
+        assert_eq!(
+            restarts.next(),
+            None,
+            "a backend that never comes up is tried a bounded number of times"
+        );
+    }
+
+    /// **A backend that ran is not the same incident as one that never came up.**
+    ///
+    /// Read off how long it lasted rather than reported, because the two are
+    /// indistinguishable from the outside: both are a thread coming back with an
+    /// error. A mixer that ran for an hour and then lost its daemon has to get
+    /// the whole allowance again, or a long-lived process would spend it a
+    /// failure at a time over a week and then refuse to come back at all.
+    #[test]
+    fn a_backend_that_worked_gets_the_whole_allowance_again() {
+        let mut restarts = AudioRestart::new();
+
+        assert_eq!(restarts.next(), Some(AudioRestart::FIRST));
+        assert_eq!(restarts.next(), Some(AudioRestart::FIRST * 2));
+
+        // One that came up and ran.
+        ran_for(&mut restarts, AudioRestart::SETTLED);
+
+        assert_eq!(
+            restarts.next(),
+            Some(AudioRestart::FIRST),
+            "a backend that settled starts the count over"
+        );
+
+        // And one that did not, which does not.
+        ran_for(&mut restarts, AudioRestart::SETTLED / 2);
+
+        assert_eq!(
+            restarts.next(),
+            Some(AudioRestart::FIRST * 2),
+            "a backend that fell over immediately carries on where it left off"
+        );
+    }
 }

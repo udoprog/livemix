@@ -4750,6 +4750,39 @@ impl<'a> SharedState<'a> {
             self.notify(ClientEvent::GraphPortRemoved(id));
         }
     }
+
+    /// Forget the whole of the graph, because there is no longer anything
+    /// looking at it.
+    ///
+    /// **What the patchbay shows is what livemix can *see*, and a backend that
+    /// has gone can see nothing.** The alternative is a page listing the devices
+    /// of a daemon that is no longer running, with rules that appear to match
+    /// them — and then, when a backend comes back, a second copy of every node
+    /// beside the first, since the pass that publishes them diffs against a
+    /// snapshot the new backend has not got. It reports itself from nothing, the
+    /// same way a fresh start does.
+    ///
+    /// Ports first, then nodes, which is the order everything downstream is
+    /// built on: a port names a node, and a port whose node has gone is half a
+    /// row.
+    pub(crate) fn clear_graph(&self) {
+        let ports = std::mem::take(&mut *self.inner.graph_ports.lock());
+
+        for id in ports.into_keys() {
+            self.notify(ClientEvent::GraphPortRemoved(id));
+        }
+
+        let nodes = std::mem::take(&mut *self.inner.graph_nodes.lock());
+
+        for id in nodes.into_keys() {
+            self.notify(ClientEvent::GraphNodeRemoved(id));
+        }
+
+        // The links livemix had made are gone with the connection that made
+        // them. They are republished whole rather than diffed, so an empty list
+        // is the whole of saying so.
+        self.set_runtime_links(Vec::new());
+    }
 }
 
 pub(super) struct Inner {
