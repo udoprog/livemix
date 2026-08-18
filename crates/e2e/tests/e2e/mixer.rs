@@ -591,6 +591,13 @@ pub async fn one_mixer_shows_whichever_routes_were_asked_for(
 /// what it is handed is the finished mix and there is nothing before it left to
 /// read — so that strip carries no such button, which is the rule every other
 /// control here follows.
+///
+/// **It stands on the route's own rail**, beside the meter's tap, rather than
+/// behind the menu every other strip keeps its tap in. A route is not a strip
+/// whose tap is set once and left: where it reads decides what actually travels,
+/// and a send taken from before a take is played in carries the strip without
+/// it — a bus that is silent while the strip's meter moves, with the one control
+/// that explains it two presses away on a strip drawn only in a run of routes.
 #[tracing::instrument(skip_all)]
 pub async fn a_route_says_where_it_is_taken_from(
     driver: &mut TestDriver,
@@ -611,13 +618,28 @@ pub async fn a_route_says_where_it_is_taken_from(
     driver.wait_count(SENDS_TITLE, 1).await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
-    // One at a time, because a tap point is a setting and settings live in
-    // the strip's own menu — and only one menu is ever up.
-    for menu in [SEND_MENU, DIRECT_MENU] {
-        driver.press_nth(menu, 0).await?;
-        driver.wait_count(SOURCE_TAP, 1).await?;
-        driver.close_menu().await?;
+    // Both routes say where they are taken from, each on its own rail and
+    // without anything being opened first — which is the whole point of it
+    // being there.
+    for kind in ["bus-input", "direct"] {
+        driver
+            .wait_count(&format!("strip[data-target-type='{kind}'] {SOURCE_TAP}"), 1)
+            .await?;
     }
+
+    // And on the one route that has a meter of its own, the meter's tap stands
+    // beside it, so the two different questions are read side by side. A direct
+    // out has none: it carries no fader and no meter, only the far end's.
+    driver
+        .wait_count(
+            "strip[data-target-type='bus-input'] [data-test='meter-tap']",
+            1,
+        )
+        .await?;
+
+    driver
+        .wait_count("strip[data-target-type='direct'] [data-test='meter-tap']", 0)
+        .await?;
 
     // Wired first, so that what follows survives the surface being locked:
     // choosing a point on a route that is not wired says what it *will*
@@ -638,31 +660,29 @@ pub async fn a_route_says_where_it_is_taken_from(
         )
         .await?;
 
-    // Moving one is a press and a point: the menu behind the tap button is
-    // the same four the meter's own tap offers, and the button then draws
-    // the one chosen. Two popovers deep, which is what a setting inside a
-    // menu is.
-    driver.strip_menu(DIRECT_MENU, 0, "source-tap").await?;
+    // Moving one is a press and a point: the menu behind the tap is the same
+    // four the meter's own tap offers, and the button then draws the one
+    // chosen. One popover deep now rather than two, which is the difference
+    // between a control a hand finds and one it has to be told about.
+    const DIRECT_SOURCE: &str = "strip[data-target-type='direct'] [data-test='source-tap']";
+
+    driver.press_nth(DIRECT_SOURCE, 0).await?;
 
     driver.wait_count(TAP_POINTS, 4).await?;
     driver.press_nth(TAP_POINTS, 0).await?;
 
     driver
-        .wait_count(&format!("{SOURCE_TAP} .tap.pre"), 1)
+        .wait_count(&format!("{DIRECT_SOURCE} .tap.pre"), 1)
         .await?;
-
-    driver.close_menu().await?;
 
     // And it survives the round trip, which is what says the column reached
     // the database under the name both ends spell it with.
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
 
-    driver.press_nth(DIRECT_MENU, 0).await?;
     driver
-        .wait_count(&format!("{SOURCE_TAP} .tap.pre"), 1)
+        .wait_count(&format!("{DIRECT_SOURCE} .tap.pre"), 1)
         .await?;
-    driver.close_menu().await?;
 
     // A bus's destination has none: what it delivers is the finished mix.
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
@@ -673,6 +693,14 @@ pub async fn a_route_says_where_it_is_taken_from(
         .wait_count("strip[data-target-type='bus-output']", 1)
         .await?;
 
+    driver
+        .wait_count(
+            &format!("strip[data-target-type='bus-output'] {SOURCE_TAP}"),
+            0,
+        )
+        .await?;
+
+    // Nor behind its menu, which is the other place a tap can be.
     driver.press_nth(BUS_OUT_MENU, 0).await?;
     driver.wait_count(SOURCE_TAP, 0).await?;
     Ok(())
@@ -708,14 +736,14 @@ pub async fn hiding_a_strip_shows_on_the_surface_that_asked(
     Ok(())
 }
 
-/// **The two questions a strip is read for, on one line**: where the fader has
+/// **The two questions a strip is read for, a row each**: where the fader has
 /// been pushed, and how loud that came out.
 ///
-/// Both stand on a ground at control height, so the line reads as part of the
-/// run of buttons above it rather than as a caption somebody put there — which
-/// is what a bare bold number between two rows of blocks was. Neither says `dB`:
-/// there is not room for it twice on a strip sixty-four pixels wide, and the
-/// fader's own scale says it an inch below.
+/// Both stand on a ground at control height, so they read as part of the run of
+/// buttons above them rather than as a caption somebody put there — which is
+/// what a bare bold number between two rows of blocks was. Neither says `dB`:
+/// there is no room for it on a strip sixty-four pixels wide, and the fader's
+/// own scale says it an inch below.
 ///
 /// The peak's *band* is asserted at silence only, which is all a suite running
 /// livemix without audio can see; where the bands meet is `meter::peak_band`'s

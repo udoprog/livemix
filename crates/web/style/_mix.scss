@@ -189,13 +189,20 @@ strip {
     // of blocks, which reads as a caption somebody put there rather than as part
     // of the run — the same complaint `reading` was written for, and this is that
     // mixin doing its job in the one place that had not been given it.
+    // **A row each.** Side by side they were two readings sharing sixty-four
+    // pixels, and a real one is `-12.3` rather than the `0.0` a fresh desk
+    // shows: the pair fits at rest and stops fitting the moment either of them
+    // means anything.
+    //
+    // A column rather than two rows written out, so the gap between them is the
+    // one the strip already puts between its rows and neither reading has to
+    // know about the other.
     >readouts {
         display: flex;
+        flex-direction: column;
         gap: $padding-xs;
 
         > * {
-            flex: 1 1 0;
-            min-width: 0;
             // Centred, unlike a reading in a form: these are read *down* a run
             // of twenty strips rather than along a line of controls, and a
             // column of numbers pushed to their right edges is a column that
@@ -203,11 +210,10 @@ strip {
             justify-content: center;
             text-align: center;
 
-            // **Neither says `dB`.** A strip is sixty-four pixels wide and there
-            // are two of these on the line; the unit is on the fader's own scale
-            // an inch below, said once for both of them, and spelled out here it
-            // is two characters of unit per three of reading. The hint on each
-            // says what it is in words.
+            // **Neither says `dB`.** The unit is on the fader's own scale an
+            // inch below, said once for both of them; spelled out on a strip
+            // this narrow it is two characters of unit per three of reading.
+            // The hint on each says what it is in words.
             padding: 0 $padding-xs;
             font-size: $font-size-sm;
         }

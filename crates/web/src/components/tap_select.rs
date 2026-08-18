@@ -1,7 +1,7 @@
 use api::Insertion;
 use yew::prelude::*;
 
-use crate::components::{ControlAddress, fader_toggle, insertion_toggle, tap_glyph};
+use crate::components::{Block, ControlAddress, fader_toggle, insertion_toggle, tap_glyph};
 use crate::ui::ContextMenu;
 
 #[derive(Properties, Clone, PartialEq)]
@@ -37,6 +37,23 @@ pub(crate) struct Props {
     /// that have one.
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
+    /// Drawn as a strip's block rather than as a form's button: the glyph alone,
+    /// tinted by the purpose named here.
+    ///
+    /// **A strip's rail is one control wide**, so a tap standing in one is its
+    /// picture and nothing else — which is what a tap on a strip always was
+    /// before it moved into the menu, and what a surface cell still draws. Its
+    /// presence is the mode, because what it carries is the only thing that
+    /// differs beyond the shape: `meter-tap` is tinted with the analyzer it
+    /// reads for, `source-tap` with the routes it decides.
+    ///
+    /// The menu behind it is the very same menu. That is the whole point of
+    /// this being one component: the tap in a form, the tap in a strip's menu
+    /// and the tap on its rail are one control drawn at three widths, and a
+    /// near-copy is how two of them come to disagree about what the four points
+    /// are.
+    #[prop_or_default]
+    pub(crate) purpose: Option<&'static str>,
 }
 
 /// Where a signal is tapped, as the one button saying where it is tapped now.
@@ -93,11 +110,26 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
         })
     };
 
-    html! {
-        <>
-            // The shape a form already has for this: the buffer size on the
-            // clock page is the same button, showing what is set with the rest
-            // behind it. See `.btn.value-select`.
+    // On a rail, the glyph alone on a block; in a form, the button that carries
+    // its answer. Same menu either way; see `Props::purpose`.
+    let button = match props.purpose {
+        Some(purpose) => {
+            let mut block = Block::new(purpose, purpose, props.prompt.clone())
+                .body(tap_glyph(current))
+                .active(*open)
+                .anchor(anchor.clone())
+                .onclick(onclick);
+
+            if let Some(address) = props.address {
+                block = block.address(address);
+            }
+
+            block.render()
+        }
+        // The shape a form already has for this: the buffer size on the clock
+        // page is the same button, showing what is set with the rest behind it.
+        // See `.btn.value-select`.
+        None => html! {
             <button
                 ref={anchor.clone()}
                 type="button"
@@ -113,6 +145,12 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
                 <span class="fill">{current.label()}</span>
                 <span class="icon chevron-down" />
             </button>
+        },
+    };
+
+    html! {
+        <>
+            {button}
 
             if *open {
                 <ContextMenu

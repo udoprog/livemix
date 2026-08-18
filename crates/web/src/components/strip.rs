@@ -2299,6 +2299,52 @@ impl Component for Strip {
             }
         });
 
+        // **A route's two taps stand on its own rail**, and not only behind its
+        // menu.
+        //
+        // Only a route's: everything else on a desk is a strip whose tap is set
+        // once and left, which is what the menu is for. A route is not that —
+        // where it reads decides what actually travels, so a send taken from
+        // before a take is played in carries the strip without it, and the
+        // symptom is a bus that is silent while the strip's own meter moves.
+        // Behind a menu, on a strip drawn only in a run of routes, that is a
+        // control nobody finds.
+        //
+        // Both of them, because side by side is what says they are different
+        // questions: one is where this route's own level is read, the other is
+        // which point of the source travels. The glyph alone, which is what a
+        // tap on a rail has always been — the menu is where it carries its name.
+        let rail_taps = look.source.map(|source| {
+            let meter = look.meter.map(|meter| {
+                html! {
+                    <TapSelect
+                        current={meter}
+                        effects={look.meter_effects}
+                        prompt={self.l10n.text("strip-meter-tap-title")}
+                        help={self.l10n.text(if look.meter_effects {
+                            "config-meter-hint-effects"
+                        } else {
+                            "config-meter-hint"
+                        })}
+                        address={ControlAddress::Strip(target, StripControl::Tap)}
+                        purpose="meter-tap"
+                        onchange={presses.set_meter.clone()} />
+                }
+            });
+
+            html! {
+                <row>
+                    {meter}
+                    <TapSelect
+                        current={source}
+                        prompt={self.l10n.text("strip-source-tap-title")}
+                        help={self.l10n.text("strip-source-tap-hint")}
+                        purpose="source-tap"
+                        onchange={presses.set_source.clone()} />
+                </row>
+            }
+        });
+
         // What a strip's signal runs through, in the order it runs through it.
         // Always on show: an effect nobody can see is one nobody remembers is
         // on, and the count on the FX button says how many without saying
@@ -2822,12 +2868,32 @@ impl Component for Strip {
                         </div>
                     }
 
-                    // The two tap points, which are two different questions
-                    // asked with one vocabulary; see each of them above.
-                    if meter.is_some() || source.is_some() {
+                    // **Two taps, two questions, two headings.**
+                    //
+                    // They are the same four points drawn with the same widget,
+                    // which is why they stood under one — and what they decide
+                    // could hardly be further apart. One is where this strip's
+                    // own level is *read*; the other is which point of the source
+                    // strip actually *travels* down this route, which is to say
+                    // whether the bus at the far end hears anything at all.
+                    //
+                    // Under one heading they were two identical buttons with
+                    // nothing between them saying which was which, and the one
+                    // that matters is the second.
+                    if meter.is_some() {
                         <div class="menu-field">
-                            <span class="form-hint">{self.l10n.text("strip-taps")}</span>
+                            <span class="form-hint">
+                                {self.l10n.text("strip-meter-tap-title")}
+                            </span>
                             {meter}
+                        </div>
+                    }
+
+                    if source.is_some() {
+                        <div class="menu-field">
+                            <span class="form-hint">
+                                {self.l10n.text("strip-source-tap-heading")}
+                            </span>
                             {source}
                         </div>
                     }
@@ -2868,6 +2934,15 @@ impl Component for Strip {
                 {name_band}
                 {row(link_row)}
                 {row([menu])}
+
+                // A route's two taps, at the head of the strip because that is
+                // where the route reads and because it is the half of a strip
+                // that is always on screen: everything below the fader is cut
+                // off by a panel shorter than the fader is tall, which a routes
+                // mixer sharing a dock very often is — and a control put there
+                // to be found is one that has to be in view to be found.
+                {rail_taps}
+
                 {row(plugins)}
                 {chain}
                 {row(switches.into_iter().flatten())}
@@ -2878,12 +2953,12 @@ impl Component for Strip {
                 // there is nothing to read out and nothing to move. The meter
                 // below stays, because a route is read *by* what it carries.
                 //
-                // **The two questions a strip is read for, side by side**: where
+                // **The two questions a strip is read for, a row each**: where
                 // the fader has been pushed, and how loud that came out. They
-                // stand on the ground a control does at control height, so the
-                // line reads as part of the run of buttons above it rather than
-                // as a caption that happens to have been put there — which is
-                // what a bare bold number between two rows of blocks was.
+                // stand on the ground a control does at control height, so they
+                // read as part of the run of buttons above them rather than as a
+                // caption that happens to have been put there — which is what a
+                // bare bold number between two rows of blocks was.
                 if look.fader.is_some() {
                     <readouts>
                         <readout
@@ -2942,10 +3017,10 @@ impl Component for Strip {
                     }
                 </controls>
 
-                // The bottom row: what is analyzed. Where it and the meter above
-                // read from is one press further in, on the menu, because it is
-                // a point set once and left where a strip's own controls are the
-                // ones a hand goes to while a mix is running.
+                // The bottom row: what is analyzed. Where a strip that is not a
+                // route reads from is one press further in, on the menu, because
+                // it is a point set once and left where a strip's own controls
+                // are the ones a hand goes to while a mix is running.
                 {row([analyze])}
             </strip>
 

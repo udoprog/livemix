@@ -196,7 +196,6 @@ strip-menu = Everything else about this strip
 # which is where a menu puts what cannot be pressed again to undo it.
 strip-open = Open
 strip-head = Head of the strip
-strip-taps = Read from
 strip-surface = On this mixer
 strip-shown-name = Shown
 strip-config = Configure metering & routing
@@ -252,11 +251,18 @@ strip-solo-label = S
 strip-analyze = Toggle realtime analyzer (RTA)
 strip-record = Arm this channel for recording
 strip-record-label = R
+# The heading of the section holding the meter's tap, and the button in it. One
+# key for both: the section and the menu the button opens are the same question
+# asked twice, and two spellings of it would be two things to keep in step.
 strip-meter-tap-title = Meter & analyzer
-# The other tap on a route strip: where the route itself reads the strip it is
-# taken from, as opposed to where the meter beside it reads.
+# The other tap on a route strip, and its own section. A different question from
+# the meter's and worth its own heading: that one is where this strip's level is
+# *read*, this one is which point of the source strip actually travels — which is
+# to say whether the far end hears anything at all. Under one heading with the
+# meter's they were two identical buttons with nothing saying which was which.
+strip-source-tap-heading = Taken from
 strip-source-tap-title = Where this route is taken
-strip-source-tap-hint = Where on the source strip this route reads: relative to its fader, and to the effects on that side of it.
+strip-source-tap-hint = Which of the source strip's four points travels down this route: relative to its fader, and to the effects on that side of it. Anything that reaches the strip after this point — a plugin, or a take played in — does not travel.
 # The two readings on one line under the switches: where the fader has been
 # pushed, and how loud that came out. Neither says dB — the fader's own scale
 # does, an inch below — so these are what say which is which.
