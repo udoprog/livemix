@@ -984,6 +984,9 @@ pub struct Db {
     /// drives it so that [`Op`], the schema order and [`apply_ops`] stay one
     /// unit of knowledge; see [`Db::flush`].
     pending: Arc<Mutex<Pending>>,
+    /// Whether a database with nothing in it is given the desk livemix ships;
+    /// see [`Db::without_default_desk`].
+    desk: bool,
 }
 
 impl Db {
@@ -1047,7 +1050,21 @@ impl Db {
         Ok(Db {
             pool: Arc::new(pool),
             pending: Arc::new(Mutex::new(Pending::default())),
+            desk: true,
         })
+    }
+
+    /// Initialise an empty database with the bare default — the one session and
+    /// the `main` bus — instead of the desk livemix ships.
+    ///
+    /// **The opt-out is the browser suite's.** A test asks what livemix is
+    /// holding, so it has to be holding nothing beyond what the test itself put
+    /// there; four channels and their routing would be four strips every
+    /// selector had to be written around. The shipped desk is what everything
+    /// else gets, so forgetting to ask for it is not a way of losing it.
+    pub fn without_default_desk(mut self) -> Self {
+        self.desk = false;
+        self
     }
 
     /// Load the full configuration. A completely empty database is initialised
@@ -1057,7 +1074,12 @@ impl Db {
         let mut config = blocking::spawn("db-load", move || load_all(&mut r)).await??;
 
         if config.ports.is_empty() && config.buses.is_empty() && config.dcas.is_empty() {
-            let config = Config::new();
+            let config = if self.desk {
+                Config::default_desk()
+            } else {
+                Config::new()
+            };
+
             self.persist_initial(&config).await?;
             return Ok(config);
         }
@@ -1222,10 +1244,50 @@ impl Db {
             bus_ops(&b.to_shared(), &mut ops);
         }
 
-        // A default configuration has no ports, but this is also the only place
-        // that writes one whole, so it states them the same way it states buses.
+        // Ports the same way, and after the buses only because that is the order
+        // `Key` puts them in; neither references the other.
         for p in &config.ports {
             port_ops(&p.to_shared(), &mut ops);
+        }
+
+        // Routing after both of its ends: a link names a bus and a port, and a
+        // row naming either before it is down fails the foreign key. This is
+        // what makes the desk livemix ships a desk rather than a handful of
+        // strips that happen to be there.
+        for b in config.buses.values() {
+            for (&from, i) in &b.inputs {
+                ops.push(Op::UpsertBusInput {
+                    bus_id: b.id,
+                    from,
+                    enabled: i.enabled,
+                    gain: f64::from(i.gain),
+                    balance: f64::from(i.balance),
+                    mute: i.mute,
+                    solo: i.solo,
+                    solo_safe: i.solo_safe,
+                    analyze: i.analyze,
+                    meter: i.meter,
+                    insertion: i.insertion,
+                    channels: i.channels,
+                });
+            }
+
+            ops.extend(b.outputs.iter().map(|(&to, o)| Op::UpsertBusOutput {
+                bus_id: b.id,
+                to,
+                channels: o.channels,
+            }));
+        }
+
+        // And a direct out, which is the same delivery with the bus taken out.
+        // A default configuration has none, but this is the only place that
+        // writes a configuration whole.
+        for p in &config.ports {
+            ops.extend(p.outputs.iter().map(|(&to, &output)| Op::UpsertPortOutput {
+                from: p.id,
+                to,
+                output,
+            }));
         }
 
         // Assignments last: a DCA target references both the DCA and the strip,
@@ -3168,7 +3230,7 @@ mod tests {
     /// beside it down as well.
     #[tokio::test]
     async fn an_assignment_whose_dca_went_away_is_not_written() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
         let shared = Shared::from_config(&config)?;
@@ -3328,7 +3390,7 @@ mod tests {
     /// does not take the write connection to say so.
     #[tokio::test]
     async fn a_flush_with_nothing_pending_writes_nothing() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let shared = Shared::from_config(&config)?;
         let client = shared.notify_client();
@@ -3349,7 +3411,7 @@ mod tests {
     /// this outright rather than quietly.
     #[tokio::test]
     async fn a_port_created_and_routed_in_one_batch_writes() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
         let shared = Shared::from_config(&config)?;
@@ -3388,7 +3450,7 @@ mod tests {
     /// pointed at whichever port happens to be first.
     #[tokio::test]
     async fn a_lane_stores_its_tap_and_its_feed_apart() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
         let shared = Shared::from_config(&config)?;
@@ -3454,7 +3516,7 @@ mod tests {
     /// rows plus a cursor kept elsewhere would be two that can be written apart.
     #[tokio::test]
     async fn the_edit_history_and_its_cursor_survive_a_restart() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
         let shared = Shared::from_config(&config)?;
@@ -3519,7 +3581,7 @@ mod tests {
     /// unplugged would quietly take its recordings with it on the next start.
     #[tokio::test]
     async fn a_detached_lane_and_its_takes_survive_a_restart() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
         let shared = Shared::from_config(&config)?;
@@ -3556,7 +3618,7 @@ mod tests {
     /// imported take and being played.
     #[tokio::test]
     async fn a_recording_says_what_its_file_holds() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
         let shared = Shared::from_config(&config)?;
@@ -3618,7 +3680,7 @@ mod tests {
     /// is the assertion that the two agree.
     #[tokio::test]
     async fn a_take_moved_between_lanes_is_written_to_the_new_one() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
         let shared = Shared::from_config(&config)?;
@@ -3665,7 +3727,7 @@ mod tests {
     /// behind.
     #[tokio::test]
     async fn a_failed_batch_leaves_nothing_behind() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
         db.load().await?;
 
         let key = ConfigField::Meters.key();
@@ -3714,20 +3776,88 @@ mod tests {
         let config = db.load().await?;
         assert_eq!(config.buses.len(), 1, "default config has a single bus");
         let first_id = *config.buses.keys().next().unwrap();
+        check_default_desk(&config);
         drop(db);
 
-        // Re-opening must read back the persisted default bus rather than
-        // generating a new one.
+        // Re-opening must read back the persisted default rather than
+        // generating a new one — every part of it, since a strip written
+        // without the routing that reaches it is a desk that is silent until
+        // somebody wires it by hand.
         let db = Db::open(&path)?;
         let reloaded = db.load().await?;
         assert_eq!(reloaded.buses.len(), 1);
         assert_eq!(*reloaded.buses.keys().next().unwrap(), first_id);
+        check_default_desk(&reloaded);
+
+        let before = desk(&config);
+        assert_eq!(before, desk(&reloaded), "the desk came back as it went down");
         Ok(())
+    }
+
+    /// The shipped desk as the two halves of this test compare it: every strip
+    /// by direction and name, and what the bus is wired to on either side.
+    fn desk(config: &Config) -> (Vec<(Direction, String)>, Vec<PortId>, Vec<PortId>) {
+        let mut ports = config
+            .ports
+            .iter()
+            .map(|p| (p.direction, p.name.clone()))
+            .collect::<Vec<_>>();
+
+        ports.sort();
+
+        let bus = config.buses.values().next().expect("a main bus");
+
+        (
+            ports,
+            bus.inputs.keys().copied().collect(),
+            bus.outputs.keys().copied().collect(),
+        )
+    }
+
+    fn check_default_desk(config: &Config) {
+        let mut inputs = config
+            .ports
+            .iter()
+            .filter(|p| p.direction == Direction::Input)
+            .collect::<Vec<_>>();
+
+        inputs.sort_by_key(|p| p.order);
+
+        assert_eq!(
+            inputs.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["Ch 1", "Ch 2", "Ch 3", "Ch 4"]
+        );
+
+        let styles = inputs.iter().map(|p| p.style).collect::<BTreeSet<_>>();
+        assert_eq!(styles.len(), 4, "each channel is drawn in its own colour");
+
+        let outputs = config
+            .ports
+            .iter()
+            .filter(|p| p.direction == Direction::Output)
+            .collect::<Vec<_>>();
+
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0].name, "main");
+
+        let bus = config.buses.values().next().expect("a main bus");
+
+        assert!(
+            inputs
+                .iter()
+                .all(|p| bus.inputs.get(&p.id).is_some_and(|i| i.enabled)),
+            "every channel is summed into the main bus"
+        );
+
+        assert!(
+            bus.outputs.contains_key(&outputs[0].id),
+            "the main bus is delivered to the main output"
+        );
     }
 
     #[tokio::test]
     async fn json_config_roundtrips_by_key() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
         db.load().await?;
 
         let payload =
@@ -4085,7 +4215,7 @@ mod tests {
     /// one place and in a readable order.
     #[tokio::test]
     async fn session_settings_lists_both_halves_of_a_sessions_configuration() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
         db.load().await?;
 
         {
@@ -4278,7 +4408,7 @@ mod tests {
 
     #[tokio::test]
     async fn port_roundtrips_through_sql() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
 
         {
             let mut w = db.pool.clone().exclusive().await?;
@@ -4398,7 +4528,7 @@ mod tests {
 
     #[tokio::test]
     async fn plugins_roundtrip_on_both_kinds_of_host() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
 
         let port_host = ChainHost::Port {
             id: PortId::new(10),
@@ -4487,7 +4617,7 @@ mod tests {
     /// with it rather than being left behind by an op that only ever writes.
     #[tokio::test]
     async fn plugin_outputs_and_taps_roundtrip() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
 
         let host = ChainHost::Port {
             id: PortId::new(10),
@@ -4667,7 +4797,7 @@ mod tests {
 
     #[tokio::test]
     async fn bus_state_roundtrips() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
 
         {
             let mut w = db.pool.clone().exclusive().await?;
@@ -4702,7 +4832,7 @@ mod tests {
 
     #[tokio::test]
     async fn deleting_a_port_cascades_to_dependents() -> Result<()> {
-        let db = Db::open(memory_db())?;
+        let db = Db::open(memory_db())?.without_default_desk();
 
         {
             let mut w = db.pool.clone().exclusive().await?;

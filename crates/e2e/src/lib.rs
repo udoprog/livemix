@@ -113,8 +113,12 @@ const WINDOW: (u32, u32) = (1600, 1000);
 /// asks what livemix is holding, so it has to be holding nothing to begin with,
 /// and there is no way to empty one that is as certain as not having started it
 /// yet.
-pub(crate) async fn run_one(browser: &mut Browser, start: crate::harness::Start) -> Result<()> {
-    let mut session = Session::new().await?;
+pub(crate) async fn run_one(
+    browser: &mut Browser,
+    start: crate::harness::Start,
+    setup: crate::harness::Setup,
+) -> Result<()> {
+    let mut session = Session::new(setup).await?;
 
     let mut errors = String::new();
 
@@ -825,7 +829,12 @@ impl Session {
     /// It is also what keeps a run honest. Left to their defaults both of these
     /// are the *developer's own* — their `livemix.db` and their recordings
     /// folder — read from, written to, and left changed for the next run.
-    pub(crate) async fn new() -> Result<Self> {
+    ///
+    /// **And it starts from the bare default, not the desk livemix ships**,
+    /// unless the test asked for one (`harness::Setup::desk`). Four channels and
+    /// the routing between them would be four strips every selector in the suite
+    /// had to be written around, for a fixture only one test is about.
+    pub(crate) async fn new(setup: crate::harness::Setup) -> Result<Self> {
         let (tx, rx) = oneshot::channel::<()>();
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -840,8 +849,12 @@ impl Session {
         // rather than as long as the server.
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let db = livemix::Db::open(format!("file:e2e-{id}-{port}?mode=memory&cache=shared"))
+        let mut db = livemix::Db::open(format!("file:e2e-{id}-{port}?mode=memory&cache=shared"))
             .context("opening this session's database")?;
+
+        if !setup.desk {
+            db = db.without_default_desk();
+        }
 
         // Opened here and handed over, so a test asking what was written down is
         // looking at the same pool livemix is writing through.

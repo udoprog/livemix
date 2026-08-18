@@ -20,6 +20,10 @@
 //! says out loud — where a `#[test]` nobody remembers is simply a test that
 //! runs, and there is nothing to notice.
 //!
+//! A test needing something other than a bare livemix names it in parentheses —
+//! each word a field of [`e2e::harness::Setup`] — so what is different about that
+//! test is stated here rather than buried in it.
+//!
 //! ```text
 //! cargo test -p e2e                       # everything
 //! cargo test -p e2e -- mixer::            # whatever the filter matches
@@ -29,6 +33,7 @@
 //! ```
 
 mod buses;
+mod defaults;
 mod faders;
 mod mixer;
 mod persistence;
@@ -46,6 +51,9 @@ e2e::harness! {
         delete_bus,
         a_strip_is_offered_to_the_desktop_and_taken_back,
         only_a_port_can_stand_as_its_own_device,
+    },
+    defaults::{
+        a_fresh_livemix_comes_up_as_a_desk(desk),
     },
     faders::{
         solo_does_not_move_the_fader,

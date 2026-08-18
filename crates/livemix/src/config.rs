@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
-    RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget,
+    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, ConfigValue, DcaId,
+    DcaTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity,
+    PortId, RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget,
 };
 
 use crate::shared;
@@ -47,8 +47,33 @@ pub(crate) struct Config {
     pub(crate) recordings: BTreeMap<RecordingId, Recording>,
 }
 
+/// The colours the four channels a fresh livemix ships with are drawn in, band
+/// and name together.
+///
+/// Stated rather than derived, because what these are for is telling four strips
+/// apart at a glance: a hash over the name would be arbitrary where four
+/// well-separated hues are not, and a fifth channel the user adds gets no colour
+/// at all rather than one that happens to collide. The hues are the analyzer's
+/// (`components/rta.rs`), so a desk and its traces read as one palette.
+const CHANNEL_STYLES: [Style; 4] = [
+    Style::new(Color::new(0x4f, 0xc3, 0xf7, 0xff), CHANNEL_TEXT),
+    Style::new(Color::new(0xff, 0x8a, 0x65, 0xff), CHANNEL_TEXT),
+    Style::new(Color::new(0x81, 0xc7, 0x84, 0xff), CHANNEL_TEXT),
+    Style::new(Color::new(0xba, 0x68, 0xc8, 0xff), CHANNEL_TEXT),
+];
+
+/// The name on a seeded channel's band. One colour for all four: the bands are
+/// light enough that the name has to be dark on every one of them, and a text
+/// colour that follows the band would be four values saying the same thing.
+const CHANNEL_TEXT: Color = Color::new(0x10, 0x14, 0x18, 0xff);
+
 impl Config {
-    /// Construct a new default config with a single `main` bus.
+    /// The least a configuration can be: the session that always exists, and the
+    /// `main` bus everything is eventually mixed into.
+    ///
+    /// What a livemix that has just been initialised actually comes up with is
+    /// [`Config::default_desk`]; this is the same configuration with nothing
+    /// arranged on it, which is what the browser suite starts each test from.
     pub(crate) fn new() -> Self {
         let mut config = Self {
             config: BTreeMap::new(),
@@ -72,32 +97,143 @@ impl Config {
 
         let main_bus_id = BusId::random();
 
-        config.buses.insert(
-            main_bus_id,
-            Bus {
-                id: main_bus_id,
-                name: String::from("main"),
-                style: Style::default(),
-                order: 0,
-                kind: Kind::Stereo,
+        let main = Bus {
+            id: main_bus_id,
+            name: String::from("main"),
+            style: Style::default(),
+            order: 0,
+            kind: Kind::Stereo,
+            gain: 1.0,
+            balance: 0.0,
+            mute: false,
+            solo: false,
+            solo_safe: false,
+            meter: Insertion::PostFaderEffects,
+            analyze: false,
+            // **The main bus is the one thing livemix ships offered to the
+            // desktop.** A mixer nobody has arranged is a mixer whose main
+            // output is the only thing a panel could sensibly stand for, and
+            // a volume widget that starts empty is one nothing tells you how
+            // to fill.
+            desktop: true,
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::new(),
+        };
+
+        config.buses.insert(main_bus_id, main);
+        config
+    }
+
+    /// The desk a freshly initialised livemix comes up with: four mono input
+    /// channels, each in a colour of its own, summed into the `main` bus and
+    /// delivered from there to a stereo `main` output.
+    ///
+    /// **A mixer with nothing in it cannot be learned from.** What somebody
+    /// opening livemix for the first time needs to see is signal arriving
+    /// somewhere and leaving somewhere else — and a send, a bus and an output
+    /// are each a thing they would otherwise have to know the name of before
+    /// they could make it.
+    ///
+    /// Written whole by [`crate::Db::persist_initial`], so anything added here
+    /// has to be something that path states; the routing on either side of the
+    /// bus is why it states bus links at all.
+    pub(crate) fn default_desk() -> Self {
+        let mut config = Self::new();
+
+        // The bus [`Config::new`] just put there, taken by reference so that
+        // what the desk is wired into stays the one bus rather than a second
+        // one named the same.
+        let main = config
+            .buses
+            .values_mut()
+            .next()
+            .expect("`Config::new` puts the main bus there");
+
+        // The one place the mix leaves for. Stereo, because that is what the
+        // main bus is and a narrower destination would fold the mix on the way
+        // out of a desk nobody has configured yet.
+        let main_out_id = PortId::random();
+
+        let mut ports = vec![Port {
+            direction: Direction::Output,
+            id: main_out_id,
+            order: 0,
+            channel: Channel::Mono,
+            kind: Kind::Stereo,
+            style: Style::default(),
+            name: String::from("main"),
+            gain: 1.0,
+            trim: 1.0,
+            polarity: Polarity::FLAT,
+            balance: 0.0,
+            mute: false,
+            solo: false,
+            solo_safe: false,
+            analyze: false,
+            meter: Insertion::PostFaderEffects,
+            monitor: false,
+            desktop: false,
+            device: false,
+            outputs: BTreeMap::new(),
+        }];
+
+        for (i, style) in CHANNEL_STYLES.into_iter().enumerate() {
+            let id = PortId::random();
+
+            ports.push(Port {
+                direction: Direction::Input,
+                id,
+                order: i as u32,
+                channel: Channel::Mono,
+                kind: Kind::Mono,
+                style,
+                name: format!("Ch {}", i + 1),
                 gain: 1.0,
+                trim: 1.0,
+                polarity: Polarity::FLAT,
                 balance: 0.0,
                 mute: false,
                 solo: false,
                 solo_safe: false,
-                meter: Insertion::PostFaderEffects,
                 analyze: false,
-                // **The main bus is the one thing livemix ships offered to the
-                // desktop.** A mixer nobody has arranged is a mixer whose main
-                // output is the only thing a panel could sensibly stand for, and
-                // a volume widget that starts empty is one nothing tells you how
-                // to fill.
-                desktop: true,
-                inputs: BTreeMap::new(),
+                meter: Insertion::PostFaderEffects,
+                monitor: false,
+                desktop: false,
+                device: false,
+                // Wired through the bus rather than straight to the output: a
+                // direct out has no fader of its own and no place in the mix,
+                // which is the opposite of what a channel strip is for.
                 outputs: BTreeMap::new(),
+            });
+
+            // `ChannelMap::AUTO` on both sides of the bus, so a channel widened
+            // later follows the layout instead of keeping a map that was drawn
+            // for the width it used to have.
+            main.inputs.insert(
+                id,
+                BusInput {
+                    enabled: true,
+                    gain: 1.0,
+                    balance: 0.0,
+                    mute: false,
+                    solo: false,
+                    solo_safe: false,
+                    analyze: false,
+                    meter: Insertion::PostFaderEffects,
+                    insertion: Insertion::PostFaderEffects,
+                    channels: ChannelMap::AUTO,
+                },
+            );
+        }
+
+        main.outputs.insert(
+            main_out_id,
+            BusOutput {
+                channels: ChannelMap::AUTO,
             },
         );
 
+        config.ports = ports;
         config
     }
 }

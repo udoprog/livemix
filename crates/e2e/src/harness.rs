@@ -54,6 +54,22 @@ pub type TestFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
 /// its own could not be handed one that already exists.
 pub type Start = for<'a> fn(&'a mut crate::TestDriver, &'a mut crate::Session) -> TestFuture<'a>;
 
+/// What one test wants of the livemix started for it.
+///
+/// **Everything is off here, and a test says what it needs.** A default is the
+/// state the assertions in a test are written against, so a suite whose default
+/// grew a strip would be a suite where a selector that used to find one thing
+/// silently finds two. Each field is named in the `harness!` list beside the
+/// test that asks for it, so what is different about that test is stated where
+/// the test is declared rather than inside it.
+#[derive(Default, Clone, Copy)]
+pub struct Setup {
+    /// Start from the desk livemix ships — four channels routed into `main` —
+    /// rather than from the bare default of one session and one bus. See
+    /// `livemix::Db::without_default_desk`.
+    pub desk: bool,
+}
+
 /// Whether the browser is drawn where somebody can watch it.
 ///
 /// A process-wide answer because it *is* one: the flag is on the run, not on any
@@ -83,6 +99,7 @@ pub struct Suite {
 struct Test {
     name: String,
     start: Start,
+    setup: Setup,
 }
 
 impl Default for Suite {
@@ -99,10 +116,11 @@ impl Suite {
     }
 
     /// Declare one test.
-    pub fn add(&mut self, name: impl Into<String>, start: Start) {
+    pub fn add(&mut self, name: impl Into<String>, start: Start, setup: Setup) {
         self.tests.push(Test {
             name: name.into(),
             start,
+            setup,
         });
     }
 
@@ -275,7 +293,7 @@ async fn worker(queue: Rc<RefCell<VecDeque<Test>>>, report: Rc<RefCell<Report>>)
     let mut browser = None;
 
     loop {
-        let Some(Test { name, start }) = queue.borrow_mut().pop_front() else {
+        let Some(Test { name, start, setup }) = queue.borrow_mut().pop_front() else {
             break;
         };
 
@@ -284,7 +302,7 @@ async fn worker(queue: Rc<RefCell<VecDeque<Test>>>, report: Rc<RefCell<Report>>)
             None => crate::Browser::open().await?,
         };
 
-        let result = crate::run_one(&mut open, start).await;
+        let result = crate::run_one(&mut open, start, setup).await;
 
         if result.is_ok() {
             browser = Some(open);
@@ -397,16 +415,23 @@ impl Options {
 /// function that nobody declares is dead code and the compiler says so, where a
 /// `#[test]` nobody remembers is simply a test that runs.
 ///
+/// A test that needs something other than the bare server names it in
+/// parentheses; each word is a field of [`Setup`], so a word that is not one is
+/// a compile error naming the field that does not exist.
+///
 /// ```ignore
 /// e2e::harness! {
 ///     mixer::{a_thing, another_thing},
 ///     buses::{and_a_third},
+///     defaults::{what_livemix_ships_with(desk)},
 /// }
 /// ```
 #[macro_export]
 macro_rules! harness {
     (
-        $($module:ident :: { $($test:ident),* $(,)? }),* $(,)?
+        $($module:ident :: {
+            $($test:ident $(($($setup:ident),* $(,)?))?),* $(,)?
+        }),* $(,)?
     ) => {
         fn main() -> ! {
             let mut suite = $crate::harness::Suite::new();
@@ -428,6 +453,12 @@ macro_rules! harness {
                             }
 
                             start
+                        },
+                        {
+                            #[allow(unused_mut)]
+                            let mut setup = $crate::harness::Setup::default();
+                            $($(setup.$setup = true;)*)?
+                            setup
                         },
                     );
                 )*
