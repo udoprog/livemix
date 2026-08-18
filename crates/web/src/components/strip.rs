@@ -41,7 +41,7 @@ use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::state::{BusInput, Change, Fader, Listener};
-use crate::ui::{Carry, ContextMenu, GraphFilter, OpenWindows, Over, RoutingFilter, WindowKind};
+use crate::ui::{Carry, ContextMenu, GraphFilter, OpenWindows, Over, RoutingFilter, RulesFilter, WindowKind};
 use crate::wheel::Notch;
 
 const MAX_STRING: &str = "1000";
@@ -298,6 +298,32 @@ impl StripTarget {
         }
     }
 
+    /// The rules behind this strip's links, for the strips that have any.
+    ///
+    /// **Beside [`Self::routes`] rather than inside it.** The patchbay is what a
+    /// port is wired to *now* and the rules are what it asks to be wired to,
+    /// which is the difference between a reading and a setting: a device that is
+    /// unplugged has no links and still has its rules, and that is exactly when
+    /// somebody wants them. Reaching them meant opening the patchbay and finding
+    /// the button in it.
+    ///
+    /// Only a port has any. A bus is not wired to the graph at all, and a route
+    /// is a link *inside* livemix — what either of them shows is the far end's,
+    /// which is where every other button on those strips already points.
+    #[inline]
+    fn rules(self) -> Option<WindowKind> {
+        let port = match self {
+            StripTarget::Port(_, id) => id,
+            StripTarget::Send(_, port) => port,
+            StripTarget::Bus(_)
+            | StripTarget::Dca(_)
+            | StripTarget::BusOut(..)
+            | StripTarget::Direct(..) => return None,
+        };
+
+        Some(WindowKind::Rules(RulesFilter::port(port)))
+    }
+
     /// Whether a signal actually passes through this strip.
     ///
     /// A DCA is the one that none does: it moves other faders and carries
@@ -373,6 +399,9 @@ pub(crate) enum Msg {
     /// wired.
     OpenConfig,
     OpenRoutes,
+    /// And the rules behind those links, which is the same question asked of
+    /// what the port *asks* for rather than of what it currently has.
+    OpenRules,
     /// Show what feeds this strip, or what it feeds, in a mixer of its own.
     ///
     /// One message with a direction rather than two, because the two presses
@@ -1150,6 +1179,7 @@ struct Presses {
     confirm_remove: Callback<()>,
     config: Callback<MouseEvent>,
     routes: Callback<MouseEvent>,
+    rules: Callback<MouseEvent>,
     /// The two directions a strip is looked along: what feeds it, and what it
     /// feeds. Made here rather than per render for the reason every other press
     /// is; see [`Presses`].
@@ -1251,6 +1281,7 @@ impl Presses {
             confirm_remove: link.callback(|()| Msg::ConfirmRemove),
             config: link.callback(|_: MouseEvent| Msg::OpenConfig),
             routes: link.callback(|_: MouseEvent| Msg::OpenRoutes),
+            rules: link.callback(|_: MouseEvent| Msg::OpenRules),
             receives: link.callback(|_: MouseEvent| Msg::ShowRoutes(Flow::Receives)),
             sends: link.callback(|_: MouseEvent| Msg::ShowRoutes(Flow::Sends)),
             plugins: link.callback(|_: MouseEvent| Msg::TogglePlugins(None)),
@@ -1674,6 +1705,16 @@ impl Component for Strip {
                 // asking to see that strip's wiring, and a window already up on
                 // another strip's is not an answer to that.
                 if let Some(window) = target.routes() {
+                    self.windows.show(window);
+                }
+
+                self.menu_open = false;
+                true
+            }
+            // The other half of the same question, and the same press: what this
+            // strip asks to be wired to, rather than what it is wired to now.
+            Msg::OpenRules => {
+                if let Some(window) = target.rules() {
                     self.windows.show(window);
                 }
 
@@ -2116,6 +2157,26 @@ impl Component for Strip {
                     .icon(window.icon())
                     .onclick(presses.routes.clone()),
                 self.l10n.text("strip-routes-name"),
+            )
+        });
+
+        // **And the rules behind those links**, directly under the button that
+        // shows the links themselves — which is the only thing they are two of
+        // rather than one: what a port is wired to *now*, and what it asks to be
+        // wired to. A rule outlives the device it names, so the case that most
+        // wants it is exactly the one where the patchbay has nothing to show,
+        // and reaching it meant opening the patchbay anyway and finding the
+        // button in it.
+        //
+        // The icon is the rules window's own, like every other button here that
+        // opens something: a button and the thing it produces wearing different
+        // pictures is the button lying about itself.
+        let rules = target.rules().map(|window| {
+            named(
+                Block::new("rules", "rules", self.l10n.text("strip-rules"))
+                    .icon(window.icon())
+                    .onclick(presses.rules.clone()),
+                self.l10n.text("strip-rules-name"),
             )
         });
 
@@ -2881,6 +2942,7 @@ impl Component for Strip {
                     <div class="menu-list">
                         {row([config])}
                         {row(routes)}
+                        {row(rules)}
                         {row(receives)}
                         {row(sends)}
                     </div>

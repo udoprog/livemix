@@ -204,6 +204,12 @@ strip-config = Configure metering & routing
 strip-config-name = Settings
 strip-routes = Show where this is wired
 strip-routes-name = Routing
+# The other half of that question, on the row under it: what the port is wired to
+# now, and what it asks to be wired to. A rule outlives the device it names, so
+# the case that most wants this is the one where the patchbay has nothing to
+# show — and reaching it meant opening the patchbay anyway.
+strip-rules = Show the rules behind this channel's links
+strip-rules-name = Rules
 strip-remove = Remove
 strip-remove-prompt = Remove?
 strip-remove-hint = Remove { $name } from the surface

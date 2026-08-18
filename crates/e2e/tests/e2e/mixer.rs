@@ -792,6 +792,48 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
     Ok(())
 }
 
+/// **A channel's rules are one press from its strip**, on the row under the one
+/// that shows its links.
+///
+/// The two are halves of one question — what a port is wired to *now*, and what
+/// it asks to be wired to — and only the first had a way in. A rule outlives the
+/// device it names, so the case that most wants the second is exactly the one
+/// where the patchbay has nothing to show, and reaching it meant opening the
+/// patchbay anyway and finding the button in it.
+///
+/// Narrowed to the strip it was opened from, which is the whole of what "its
+/// rules" means: `RulesFilter::Port` is part of the window's identity.
+#[tracing::instrument(skip_all)]
+pub async fn a_strips_menu_opens_its_own_rules(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.wait_count("[data-window^='rules:']", 0).await?;
+
+    driver.strip_menu(By::XPath(PORT_MENUS), 0, "rules").await?;
+
+    // Narrowed to this port, so it says which channel it is about rather than
+    // listing every rule there is. Read off the tab, which is where a window
+    // sharing a box carries its name: the rules dock centre with the mixer.
+    driver.wait_count("[data-window^='rules:']", 1).await?;
+    driver
+        .wait_texts(".window-tabs .tab.active .tab-text", ["Rules · input1"])
+        .await?;
+
+    // A bus is not wired to the graph at all, so its strip offers none.
+    driver.raise_tab("Mixer").await?;
+    driver.press_nth(BUS_MENU, 0).await?;
+    driver.wait_count("[data-test='rules']", 0).await?;
+    Ok(())
+}
+
 /// **A mixer given over to a run of routes is that run and nothing else.**
 ///
 /// The run stands where the inputs would, and the rest of the desk used to stand
