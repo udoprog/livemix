@@ -159,6 +159,31 @@ pub async fn a_named_button_takes_the_room_the_glyph_beside_it_does_not(
              the row is still dividing itself equally"
     );
 
+    // **And every button in the menu is the same height as every other.**
+    //
+    // A `.menu-list` is a flex column, so a block standing alone in one is a
+    // flex item and shrinks — and a menu with a `max-height` squashes whatever
+    // will give on its way to scrolling. Import was two thirds the height of the
+    // buttons around it, which is a control quietly the wrong shape rather than
+    // one that is missing, so it is measured rather than looked at.
+    let mut heights = Vec::new();
+
+    for block in driver.find_all(By::Css(".context-menu block")).await? {
+        heights.push((
+            block.attr("data-test").await?,
+            block.prop("offsetHeight").await?.parse::<f64>()?,
+        ));
+    }
+
+    ensure!(!heights.is_empty(), "the menu drew no buttons");
+
+    for (test, at) in &heights {
+        ensure!(
+            (at - height).abs() <= 2.0,
+            "{test:?} is {at}px where the buttons around it are {height}px"
+        );
+    }
+
     Ok(())
 }
 

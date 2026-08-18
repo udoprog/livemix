@@ -161,6 +161,21 @@ row:has(> block.fill) {
     justify-content: center;
 }
 
+// **A block standing alone in a menu keeps its height.**
+//
+// A `.menu-list` is a flex column, so a block in one is a flex item — and a flex
+// item shrinks. The menu it is in has a `max-height` and scrolls, and what a
+// column does on the way to scrolling is squash whatever will give: the lane
+// menu's Import came out two thirds the height of every other button in the same
+// menu, which is a control that is quietly the wrong shape rather than one that
+// is missing.
+//
+// `row-fitted` already says this for the blocks that stand in a `row`; this says
+// it for the ones that are a row by themselves.
+.context-menu .menu-list > block {
+    flex: 0 0 auto;
+}
+
 // **A block in a menu carries a name beside its glyph.** A strip's rail is one
 // control wide, so a button there is its picture and nothing else; a menu has a
 // line per button and can say which is which. The same argument
