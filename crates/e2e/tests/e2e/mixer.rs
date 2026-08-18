@@ -125,23 +125,23 @@ const BUS_OUT_MENU: &str = "strip[data-target-type='bus-output'] [data-test='str
 const PAGE: &str = "[data-test='mix-page']";
 const PAGE_ACTIVE: &str = "[data-test='mix-page'].active";
 
-/// The row holding both of the presses about whether a strip is on the surface
-/// at all: hidden from this view, or taken off the mixer entirely.
+/// The menu button on an input strip, and on a send strip.
 ///
-/// Named by what is *in* it rather than by a class of its own, because every
-/// line of a strip is the same `row` (which is the point of the row), and
-/// what tells this one apart is that it holds those two.
-const PORT_TOOLS: &str = "strip[data-target-type='port'] \
-     row:has([data-test='strip-shown']):has([data-test='strip-remove'])";
-
-/// The same row on a send strip. See [`PORT_TOOLS`].
-const SEND_TOOLS: &str = "strip[data-target-type='bus-input'] \
-     row:has([data-test='strip-shown']):has([data-test='strip-remove'])";
+/// Both presses about whether a strip is on the surface at all — hidden from
+/// this view, or taken off the mixer entirely — live behind it now: they are
+/// decisions about the arrangement, made once and left, and the column is for
+/// what a hand goes to while a mix is running.
+const PORT_TOOLS: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const SEND_TOOLS: &str = "strip[data-target-type='bus-input'] [data-test='strip-menu']";
 
 /// Locked, a mixer is faders. Everything that says what it *shows* (the name,
-/// the group toggles, the page size, and the eye on each strip) belongs to the
-/// arrangement rather than to the mix, so it appears with the edit lock and goes
-/// with it.
+/// the group toggles, the page size, and the eye each strip carries in its own
+/// menu) belongs to the arrangement rather than to the mix, so it appears with
+/// the edit lock and goes with it.
+///
+/// The eye is read out of the strip's menu, which is where it lives: it is a
+/// decision about the arrangement made once and left, and the column is for what
+/// a hand goes to while a mix is running.
 #[tracing::instrument(skip_all)]
 pub async fn what_a_view_shows_is_said_only_while_unlocked(
     driver: &mut TestDriver,
@@ -150,21 +150,32 @@ pub async fn what_a_view_shows_is_said_only_while_unlocked(
     driver.wait_page("page-mix").await?;
 
     driver.wait_count(EDIT_BAR, 0).await?;
+
+    // Locked, the menu is up and there is no eye in it.
+    driver.strip_menu(BUS_MENU, 0, "config").await?;
+    driver.close_menu().await?;
+
+    driver.press_nth(BUS_MENU, 0).await?;
     driver.wait_count(STRIP_SHOWN, 0).await?;
+    driver.close_menu().await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
-
     driver.wait_count(EDIT_BAR, 1).await?;
-    // One eye per strip on the surface, so at least the bus has one.
-    ensure!(
-        !driver.find_all(By::Css(STRIP_SHOWN)).await?.is_empty(),
-        "no strip offered to be hidden"
-    );
+
+    // Unlocked, the same menu offers it — and the eye and the bin it arrives
+    // with are buttons like everything else in there.
+    driver.press_nth(BUS_MENU, 0).await?;
+    driver.wait_count(STRIP_SHOWN, 1).await?;
+    driver.wait_count("[data-test='strip-remove']", 1).await?;
+    every_block_is_a_button(driver).await?;
+    driver.close_menu().await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
 
     driver.wait_count(EDIT_BAR, 0).await?;
+    driver.press_nth(BUS_MENU, 0).await?;
     driver.wait_count(STRIP_SHOWN, 0).await?;
+    driver.close_menu().await?;
     Ok(())
 }
 
@@ -676,17 +687,57 @@ pub async fn hiding_a_strip_shows_on_the_surface_that_asked(
     driver.wait_page("page-mix").await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
+    // In the strip's own menu, which is where every decision about the
+    // arrangement now lives.
+    driver.press_nth(BUS_MENU, 0).await?;
+
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver
         .wait_count("[data-test='strip-shown'].hidden", 0)
         .await?;
-
     driver.find_one_by(STRIP_SHOWN).await?.click().await?;
 
     // Marked here and now, without waiting for a report that is never coming.
+    // The menu stays up: a press that *sets* something leaves it standing.
     driver
         .wait_count("[data-test='strip-shown'].hidden", 1)
         .await?;
+    Ok(())
+}
+
+/// **Removing a strip is asked about, from inside the menu that armed it.**
+///
+/// The bin used to be a row at the top of the column, one line above the name
+/// and two above the mutes — the one press on a strip that cannot be pressed
+/// again to undo it, sitting where the hand is already working. It is the last
+/// row of the strip's menu now, and the prompt has to land *over* that menu:
+/// both are drawn through the portal at the root of the document and both stand
+/// at the same height off the page, so the one written last is the one on top.
+#[tracing::instrument(skip_all)]
+pub async fn removing_a_strip_is_asked_about_from_its_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    driver.press_nth(PORT_TOOLS, 0).await?;
+    driver.find_one_by("[data-test='strip-remove']").await?.click().await?;
+
+    // The question, and what it costs — which is the whole reason it is asked.
+    driver.wait_count("[data-test='confirm-cost']", 1).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    driver
+        .find_one_by("[data-test='strip-remove-confirm']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(INPUT_PORTS, 0).await?;
     Ok(())
 }
 
@@ -930,15 +981,12 @@ pub async fn a_send_strip_keeps_the_controls_an_input_strip_has(
         .wait_count("strip[data-target-type='port']", 1)
         .await?;
 
-    // What the input strip offers while unlocked, and that the eye and the
-    // bin share one row rather than costing the strip a row each.
-    driver.wait_count(PORT_TOOLS, 1).await?;
-    driver
-        .wait_count(
-            "strip[data-target-type='port'] [data-test='strip-remove']",
-            1,
-        )
-        .await?;
+    // What the input strip offers while unlocked, both of them in its own
+    // menu rather than costing the column a row.
+    driver.press_nth(PORT_TOOLS, 0).await?;
+    driver.wait_count(STRIP_SHOWN, 1).await?;
+    driver.wait_count("[data-test='strip-remove']", 1).await?;
+    driver.close_menu().await?;
 
     driver.strip_menu(BUS_MENU, 0, "receives").await?;
 
@@ -948,20 +996,11 @@ pub async fn a_send_strip_keeps_the_controls_an_input_strip_has(
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
     driver.wait_count(INPUT_STRIPS, 1).await?;
 
-    // And the same strip in the sends mixer offers exactly the same.
-    driver.wait_count(SEND_TOOLS, 1).await?;
-    driver
-        .wait_count(
-            "strip[data-target-type='bus-input'] [data-test='strip-shown']",
-            1,
-        )
-        .await?;
-    driver
-        .wait_count(
-            "strip[data-target-type='bus-input'] [data-test='strip-remove']",
-            1,
-        )
-        .await?;
+    // And the same strip in the sends mixer offers exactly the same, out of
+    // the same menu.
+    driver.press_nth(SEND_TOOLS, 0).await?;
+    driver.wait_count(STRIP_SHOWN, 1).await?;
+    driver.wait_count("[data-test='strip-remove']", 1).await?;
 
     Ok(())
 }
@@ -1464,19 +1503,29 @@ pub async fn a_strips_settings_are_behind_its_menu(
             .await?;
     }
 
-    // **And every one of them is drawn as a button.** A `block` whose purpose
-    // has no tint of its own has no ground, no hover and no lit state, which on
-    // a strip's rail is merely dull and in a menu — where a block carries its
-    // name — reads as a line of text among the buttons. That is what "Fed by"
-    // and "Feeds" were.
-    //
-    // Asked of every block in the menu rather than of those two, because the
-    // failure is a *missing* rule: a control added later is exactly as likely to
-    // arrive without one, and a test naming the two that did would not notice.
-    for block in driver.find_all(By::Css(".context-menu block")).await? {
+    every_block_is_a_button(driver).await?;
+
+    Ok(())
+}
+
+/// **Every block in the open menu is drawn as a button.**
+///
+/// A `block` whose purpose has no tint of its own has no ground, no hover and no
+/// lit state. On a strip's rail that is merely dull; in a menu, where a block
+/// carries its name beside its glyph, it is a line of text among the buttons.
+/// That is what "Fed by", "Feeds" and the eye were.
+///
+/// Asked of every block rather than of those three, because the failure is a
+/// *missing* rule: a control added later is exactly as likely to arrive without
+/// one, and a check naming the ones that did would not notice.
+async fn every_block_is_a_button(driver: &TestDriver) -> Result<()> {
+    let blocks = driver.find_all(By::Css(".context-menu block")).await?;
+    ensure!(!blocks.is_empty(), "the menu is not open");
+
+    for block in blocks {
         let ground = block.css("background-color").await?;
 
-        assert!(
+        ensure!(
             !ground.is_empty() && !ground.contains("rgba(0, 0, 0, 0)"),
             "a block in the menu has no ground: {ground:?} on {:?}",
             block.attr("data-test").await?,

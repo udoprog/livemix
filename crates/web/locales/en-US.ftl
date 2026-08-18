@@ -184,9 +184,15 @@ strip-name-drag = { " " }(drag to reorder)
 # what stands in the column itself is what a hand goes to while a mix is
 # running.
 strip-menu = Everything else about this strip
-# Its two headed sections: what arrives, and where things are read from.
+# Its headed sections, in the order they are read: what this strip opens, what
+# arrives, where things are read from, and whether this mixer draws it at all.
+# The one press that removes the strip everywhere stands after them, unheaded,
+# which is where a menu puts what cannot be pressed again to undo it.
+strip-open = Open
 strip-head = Head of the strip
 strip-taps = Read from
+strip-surface = On this mixer
+strip-shown-name = Shown
 strip-config = Configure metering & routing
 strip-config-name = Settings
 strip-routes = Show where this is wired

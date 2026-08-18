@@ -2015,6 +2015,9 @@ impl Component for Strip {
             .onclick(presses.link.clone())
         });
 
+        // Whether this view draws the strip at all. **In the menu, not on the
+        // strip**: it is a decision about the arrangement, made once and left,
+        // and the column is for what a hand goes to while a mix is running.
         let visibility = look.shown.map(|shown| {
             let block = Block::new(
                 "shown",
@@ -2033,26 +2036,35 @@ impl Component for Strip {
             // than the block being tinted: the strip beside it is already faded,
             // and tinting the button too would read as the button being the
             // thing that is wrong.
-            if shown { block } else { block.extra("hidden") }
+            let block = if shown { block } else { block.extra("hidden") };
+
+            named(block, self.l10n.text("strip-shown-name"))
         });
 
-        // Taking the strip off the surface. Only while the surface is unlocked,
+        // Taking the strip off the desk. Only while the surface is unlocked,
         // which is what `reorder` says: the same state that lets a strip be
-        // dragged out of its place lets it be taken off the surface entirely. At
-        // the very top, above the name, so that a row of strips has its
-        // destructive control in one line well away from the faders and the
-        // mutes underneath.
+        // dragged out of its place lets it be taken away entirely.
+        //
+        // **Last in the menu and on its own.** It was a bin at the top of the
+        // column, one row above the name and two above the mutes, which is the
+        // one press here that cannot be pressed again to undo it sitting where
+        // the hand is already working. The menu is a press away, the row is
+        // separated from everything above it, and the prompt still says what it
+        // costs; see [`Confirm`].
         let remove = look.reorder.map(|_| {
-            Block::new(
-                "remove",
-                "strip-remove",
-                self.l10n
-                    .msg("strip-remove-hint", &args([("name", look.name.as_str())])),
+            named(
+                Block::new(
+                    "remove",
+                    "strip-remove",
+                    self.l10n
+                        .msg("strip-remove-hint", &args([("name", look.name.as_str())])),
+                )
+                .icon("trash")
+                .active(self.confirm_remove)
+                .anchor(self.remove_anchor.clone())
+                .onclick(presses.arm_remove.clone()),
+                self.l10n.text("strip-remove"),
             )
-            .icon("trash")
-            .active(self.confirm_remove)
-            .anchor(self.remove_anchor.clone())
-            .onclick(presses.arm_remove.clone())
         });
 
         // **What the strip *is* and where it is *wired*.** Both open a window
@@ -2781,6 +2793,10 @@ impl Component for Strip {
                     anchor={self.menu_anchor.clone()}
                     on_close={presses.close_menu.clone()}
                 >
+                    // **Everything that opens something about this strip**, in
+                    // the order the signal is asked about: what it is, how it is
+                    // wired, and then the two ends of that wiring.
+                    <span class="form-hint">{self.l10n.text("strip-open")}</span>
                     <div class="menu-list">
                         {row([config])}
                         {row(routes)}
@@ -2807,6 +2823,25 @@ impl Component for Strip {
                             {source}
                         </div>
                     }
+
+                    // **Whether this mixer draws the strip at all**, which is a
+                    // question about the view and about nothing else: every
+                    // other mixer of the same session goes on showing it.
+                    if visibility.is_some() {
+                        <div class="menu-field">
+                            <span class="form-hint">{self.l10n.text("strip-surface")}</span>
+                            <div class="menu-list">{row(visibility)}</div>
+                        </div>
+                    }
+
+                    // And the strip's own end, in a section of its own at the
+                    // bottom: this is the one press in the menu that takes
+                    // something away from every mixer at once, and menus put
+                    // that last for the same reason every other application
+                    // does.
+                    if remove.is_some() {
+                        <div class="menu-list">{row(remove)}</div>
+                    }
                 </ContextMenu>
             }
         });
@@ -2824,7 +2859,6 @@ impl Component for Strip {
             <strip data-test="strip" data-target-type={target.kind()} class={classes} {ondragover} {ondrop}>
                 {name_band}
                 {row(link_row)}
-                {row(visibility.into_iter().chain(remove))}
                 {row([menu])}
                 {row(plugins)}
                 {chain}
@@ -2884,6 +2918,11 @@ impl Component for Strip {
                 {row([analyze])}
             </strip>
 
+            // The prompt is armed from a row *inside* the menu now, so both are
+            // up at once. Both are drawn through the portal at the root of the
+            // document rather than where they are written, which is what keeps
+            // the question reachable over the menu that asked it; see
+            // `mixer::removing_a_strip_is_asked_about_from_its_menu`.
             {confirm}
             {strip_menu}
             </>

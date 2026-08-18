@@ -70,6 +70,7 @@ e2e::harness! {
         a_strips_settings_are_behind_its_menu,
         a_long_name_is_fitted_to_the_strip,
         hiding_a_strip_shows_on_the_surface_that_asked,
+        removing_a_strip_is_asked_about_from_its_menu,
         a_paged_group_names_its_pages_beside_the_strips,
         a_turned_page_is_remembered_across_a_reload,
         send_to_fader_is_remembered_across_a_reload,

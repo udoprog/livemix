@@ -333,15 +333,26 @@ block.remove {
     @include block-variant($danger-color, $hover: true);
 }
 
-// Whether this view draws the strip at all, and whether the strip is wired to
-// whatever the mixer is showing the sends of. Both are about the surface rather
-// than the sound, so neither is tinted like a control: they carry no colour of
-// their own until there is something to say.
-block.shown,
+// Whether the strip is wired to whatever the mixer is showing the sends of.
+// About the surface rather than the sound, so it is not tinted like a control:
+// it carries no colour of its own until there is something to say, and it stands
+// in a run of route strips where the tick is the whole of the reading.
 block.link {
     &:hover {
         background: $hover-background-color;
     }
+}
+
+// Whether *this mixer* draws the strip at all, which is the same kind of
+// question the two above are: about the surface and how it is worked on, never
+// about the signal.
+//
+// It used to be ungrounded beside `block.link`, which was right where it stood —
+// at the top of a strip's column, among faders that gave it its context. It is
+// in the strip's own menu now, where a block carries its name, and an ungrounded
+// block there is a line of text among the buttons.
+block.shown {
+    @include block-variant($primary-color, $hover: true);
 }
 
 // A strip hidden in this view is still drawn while the surface is unlocked, and
