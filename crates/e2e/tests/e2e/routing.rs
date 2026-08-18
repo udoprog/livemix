@@ -53,43 +53,40 @@ async fn add_ports(driver: &TestDriver, inputs: usize, outputs: usize) -> Result
 /// The count is asserted as well as the state, because the direct matrix is the
 /// one grid here whose two axes are both ports: a matrix that had quietly grown
 /// the buses' own rows would still pass an "it turned on" check.
-#[tokio::test]
-#[tracing::instrument]
-async fn a_direct_out_is_one_tick_between_two_ports() -> Result<()> {
-    e2e::run(async |driver, _| {
-        driver.wait_page("page-mix").await?;
-        add_ports(driver, 1, 1).await?;
+#[tracing::instrument(skip_all)]
+pub async fn a_direct_out_is_one_tick_between_two_ports(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
 
-        driver.open_window("status-routing").await?;
-        driver.wait_count(DIRECT, 1).await?;
+    driver.open_window("status-routing").await?;
+    driver.wait_count(DIRECT, 1).await?;
 
-        // One source channel against one destination channel, and nothing
-        // routed until it is pressed.
-        driver.wait_count(DIRECT_CELL, 1).await?;
-        driver.wait_count(DIRECT_OFF, 1).await?;
+    // One source channel against one destination channel, and nothing
+    // routed until it is pressed.
+    driver.wait_count(DIRECT_CELL, 1).await?;
+    driver.wait_count(DIRECT_OFF, 1).await?;
 
-        driver.press_nth(DIRECT_CELL, 0).await?;
-        driver.wait_count(DIRECT_ON, 1).await?;
+    driver.press_nth(DIRECT_CELL, 0).await?;
+    driver.wait_count(DIRECT_ON, 1).await?;
 
-        // **And it is the server's, not the page's.** A reload is the only way
-        // to ask what was actually stored; the browser that made the edit is
-        // showing its own local copy until then.
-        //
-        // Waited for by the matrix rather than by `data-page`: that is written
-        // by the *mixer*, and the routing window docks centre, so it comes back
-        // in front of the mixer in the box they share and the mixer never
-        // renders. The thing waited for is the thing asserted either way.
-        driver.reload().await?;
-        driver.wait_count(DIRECT_ON, 1).await?;
+    // **And it is the server's, not the page's.** A reload is the only way
+    // to ask what was actually stored; the browser that made the edit is
+    // showing its own local copy until then.
+    //
+    // Waited for by the matrix rather than by `data-page`: that is written
+    // by the *mixer*, and the routing window docks centre, so it comes back
+    // in front of the mixer in the box they share and the mixer never
+    // renders. The thing waited for is the thing asserted either way.
+    driver.reload().await?;
+    driver.wait_count(DIRECT_ON, 1).await?;
 
-        // Unticking the last cell is how a direct out is broken, exactly as it
-        // is for a bus's own destination — there is no separate switch.
-        driver.press_nth(DIRECT_CELL, 0).await?;
-        driver.wait_count(DIRECT_OFF, 1).await?;
-
-        Ok(())
-    })
-    .await?;
+    // Unticking the last cell is how a direct out is broken, exactly as it
+    // is for a bus's own destination — there is no separate switch.
+    driver.press_nth(DIRECT_CELL, 0).await?;
+    driver.wait_count(DIRECT_OFF, 1).await?;
 
     Ok(())
 }
@@ -99,39 +96,36 @@ async fn a_direct_out_is_one_tick_between_two_ports() -> Result<()> {
 ///
 /// This is what makes a direct out a *routing* rather than a connection: a left
 /// input can be sent to a right output without touching the other three.
-#[tokio::test]
-#[tracing::instrument]
-async fn a_direct_out_is_routed_a_channel_at_a_time() -> Result<()> {
-    e2e::run(async |driver, _| {
-        driver.wait_page("page-mix").await?;
-        add_ports(driver, 1, 1).await?;
+#[tracing::instrument(skip_all)]
+pub async fn a_direct_out_is_routed_a_channel_at_a_time(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
 
-        // Both ports made stereo, from the edit window each strip's menu opens.
-        for index in 0..2 {
-            driver
-                .strip_menu(
-                    &format!("{PORT_STRIPS} [data-test='strip-menu']"),
-                    index,
-                    "config",
-                )
-                .await?;
-            driver.press_nth("[data-test='kind-stereo']", 0).await?;
-        }
+    // Both ports made stereo, from the edit window each strip's menu opens.
+    for index in 0..2 {
+        driver
+            .strip_menu(
+                &format!("{PORT_STRIPS} [data-test='strip-menu']"),
+                index,
+                "config",
+            )
+            .await?;
+        driver.press_nth("[data-test='kind-stereo']", 0).await?;
+    }
 
-        driver.open_window("status-routing").await?;
+    driver.open_window("status-routing").await?;
 
-        // Two by two.
-        driver.wait_count(DIRECT_CELL, 4).await?;
-        driver.wait_count(DIRECT_OFF, 4).await?;
+    // Two by two.
+    driver.wait_count(DIRECT_CELL, 4).await?;
+    driver.wait_count(DIRECT_OFF, 4).await?;
 
-        // Left in to right out, and nothing else.
-        driver.press_nth(DIRECT_CELL, 1).await?;
-        driver.wait_count(DIRECT_ON, 1).await?;
-        driver.wait_count(DIRECT_OFF, 3).await?;
-
-        Ok(())
-    })
-    .await?;
+    // Left in to right out, and nothing else.
+    driver.press_nth(DIRECT_CELL, 1).await?;
+    driver.wait_count(DIRECT_ON, 1).await?;
+    driver.wait_count(DIRECT_OFF, 3).await?;
 
     Ok(())
 }

@@ -1,0 +1,141 @@
+//! The browser suite, and the one list saying what is in it.
+//!
+//! `crates/e2e` drives a real Firefox through geckodriver. Nothing in the
+//! application announces anything to the driver — every test repeats an
+//! observation until it agrees or the deadline passes — so what is waited for is
+//! what is asserted. That rule is the suite's; this file is only about *running*
+//! it.
+//!
+//! # One binary, one list
+//!
+//! Every test is a plain `pub async fn` and is named once, here. Cargo would
+//! otherwise compile each `tests/*.rs` into a binary of its own and libtest
+//! would run the functions in it on a thread per core — which decided, on the
+//! suite's behalf, that sixteen browsers may be alive at once on a workstation.
+//! Nothing here computes; a test drives a browser over a socket and waits. So
+//! the run is one thread, and how many browsers are up is a number somebody
+//! chose. See [`e2e::harness`].
+//!
+//! A test nobody declares is a `pub` function nobody calls, which the compiler
+//! says out loud — where a `#[test]` nobody remembers is simply a test that
+//! runs, and there is nothing to notice.
+//!
+//! ```text
+//! cargo test -p e2e                       # everything
+//! cargo test -p e2e -- mixer::            # whatever the filter matches
+//! cargo test -p e2e -- --parallel 2       # two browsers at a time
+//! cargo test -p e2e -- --headed sessions  # and watch it happen
+//! cargo test -p e2e -- --list             # what is there
+//! ```
+
+mod buses;
+mod faders;
+mod mixer;
+mod persistence;
+mod raw_settings;
+mod routing;
+mod sessions;
+mod settings;
+mod sidechain;
+mod surface;
+mod tracks;
+
+e2e::harness! {
+    buses::{
+        rename_bus,
+        delete_bus,
+        a_strip_is_offered_to_the_desktop_and_taken_back,
+        only_a_port_can_stand_as_its_own_device,
+    },
+    faders::{
+        solo_does_not_move_the_fader,
+    },
+    mixer::{
+        what_a_view_shows_is_said_only_while_unlocked,
+        sends_open_in_a_mixer_of_their_own_and_are_wired_from_there,
+        every_channel_shows_what_it_sends_to_and_what_feeds_it,
+        an_input_ports_sends_survive_the_lock,
+        one_mixer_shows_whichever_routes_were_asked_for,
+        a_route_says_where_it_is_taken_from,
+        a_strips_settings_are_behind_its_menu,
+        hiding_a_strip_shows_on_the_surface_that_asked,
+        a_paged_group_names_its_pages_beside_the_strips,
+        a_turned_page_is_remembered_across_a_reload,
+        send_to_fader_is_remembered_across_a_reload,
+        a_send_strip_is_the_same_height_as_the_strips_beside_it,
+        a_send_strip_keeps_the_controls_an_input_strip_has,
+        strips_fill_the_height_of_the_window_they_are_in,
+        the_status_bar_opens_another_mixer,
+        the_status_bar_opens_every_window_from_one_menu,
+        the_last_mixer_can_be_closed,
+        the_playhead_reads_the_same_in_both_places,
+        a_maximized_window_covers_the_workspace,
+        a_window_opened_over_a_maximized_one_joins_it,
+        a_tab_dragged_along_its_row_is_replaced_by_its_ghost,
+    },
+    persistence::{
+        an_arrangement_reaches_the_database_while_livemix_is_running,
+    },
+    raw_settings::{
+        the_raw_page_lists_the_stored_keys,
+        a_stored_payload_can_be_edited_and_saved,
+        enter_stores_the_payload_being_edited,
+        a_stored_setting_can_be_forgotten,
+    },
+    routing::{
+        a_direct_out_is_one_tick_between_two_ports,
+        a_direct_out_is_routed_a_channel_at_a_time,
+    },
+    sessions::{
+        joining_a_session_puts_the_surface_back,
+        a_new_session_can_be_named_by_whoever_made_it,
+        rejoining_the_session_already_joined_leaves_the_surface_alone,
+        a_session_comes_back_to_the_arrangement_it_was_left_in,
+        a_removed_session_leaves_the_picker_that_removed_it,
+        a_mixer_is_named_by_the_session_showing_it,
+        the_surface_a_join_puts_up_can_still_be_worked,
+        a_session_is_left_and_come_back_to_in_both_directions,
+    },
+    settings::{
+        a_binary_setting_is_one_button_that_says_its_state,
+        every_page_draws_the_same_switch,
+        a_tap_point_is_one_button_with_the_points_behind_it,
+        the_edit_window_draws_the_same_tap_button,
+    },
+    sidechain::{
+        only_a_detector_is_offered_a_sidechain,
+        a_plugin_is_not_offered_the_strip_it_runs_on,
+        keying_a_compressor_off_another_port_says_so,
+        a_link_carries_where_it_is_tapped,
+        the_matrix_makes_and_breaks_a_link,
+        the_matrix_taps_a_plugin_output_into_ports,
+        only_a_plugin_with_several_outputs_chooses_one,
+        a_link_is_stored_and_comes_back,
+    },
+    surface::{
+        a_right_click_puts_a_control_on_a_surface,
+        a_second_right_click_is_the_browsers,
+        a_right_click_over_nothing_offers_nothing,
+        a_cell_and_the_control_it_names_are_one_control,
+        a_cell_is_drawn_as_the_control_allows,
+        a_cell_is_addressable_while_the_surface_is_unlocked,
+        a_control_can_be_taken_back_off_a_surface,
+        a_control_can_be_added_to_a_surface_that_already_exists,
+        a_control_inside_the_strips_menu_can_still_be_taken,
+        a_surface_comes_back_with_what_was_put_on_it,
+        a_surface_is_arranged_only_while_it_is_unlocked,
+        a_surface_reads_in_the_rows_it_is_given,
+        the_bin_takes_a_control_off_the_surface,
+        a_plugin_parameter_carries_an_address,
+    },
+    tracks::{
+        a_grid_can_be_any_interval_in_seconds,
+        a_named_button_takes_the_room_the_glyph_beside_it_does_not,
+        a_wav_can_be_brought_onto_a_lane,
+        a_take_names_the_file_it_plays_and_who_else_plays_it,
+        a_take_sends_the_playhead_to_either_end_from_one_run,
+        a_lane_says_what_it_records_the_way_a_take_says_what_it_holds,
+        home_and_end_move_the_playhead_to_the_ends_of_the_tape,
+        removing_a_lane_is_asked_about_before_it_happens,
+    },
+}

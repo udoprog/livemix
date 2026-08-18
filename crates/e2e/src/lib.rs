@@ -1,4 +1,3 @@
-use std::error::Error;
 use std::fmt::Write;
 use std::net::SocketAddr;
 use std::panic::{self, AssertUnwindSafe};
@@ -17,120 +16,117 @@ use tokio::task::JoinHandle;
 use tokio::time::{self, Duration};
 
 mod dist;
+pub mod harness;
 
 pub mod prelude {
     pub use anyhow::{Context, Result, anyhow, bail, ensure};
     pub use thirtyfour::prelude::*;
+
+    /// The two things every test is handed, so its signature can be written
+    /// without a `use` per file saying so.
+    pub use crate::{Session, TestDriver};
 }
 
-/// Run the given closure inside of the end to end test environment.
+/// One browser, kept for as long as there are tests to run in it.
 ///
-/// The server keeps nothing: a test that wants to see what reached the disk
-/// asks for a database with [`run_persisted`].
-pub async fn run(f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()>) -> Result<()> {
-    run_inner(None, f).await
-}
-
-/// The same, with a database at `db` for the server to write to.
+/// **The expensive thing here is Firefox starting**, and nothing in a test's
+/// setup requires a fresh one: each test is served by a livemix of its own on a
+/// port of its own, and a port is a *different origin*, so the page, its state
+/// and even its local storage are new the moment the browser is pointed at it.
+/// Starting one per test was three quarters of the suite's wall clock spent
+/// proving that Firefox can start.
 ///
-/// The one thing the rest of the suite cannot observe. Everything else here is
-/// read off the page, which says what the *server* is holding; whether any of it
-/// was ever written down is a different question, and the only way to ask it is
-/// to read the file while livemix is still running (see
-/// [`livemix::session_settings`]).
-pub async fn run_persisted(
-    db: impl AsRef<std::path::Path>,
-    f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()>,
-) -> Result<()> {
-    run_inner(Some(db.as_ref().to_owned()), f).await
+/// What does have to be undone between tests is what the last one did to the
+/// window, which is [`Self::reset`]. A test that leaves the browser in a state
+/// this cannot answer for is a test that failed, and the harness throws the
+/// browser away on a failure rather than handing the next test something it
+/// cannot describe.
+pub(crate) struct Browser {
+    geckodriver: GeckoDriver,
+    driver: TestDriver,
+    /// Whatever geckodriver has said since it was last read, kept here so the
+    /// buffers are not reallocated per test.
+    stdout: String,
+    stderr: String,
 }
 
-async fn run_inner(
-    db: Option<std::path::PathBuf>,
-    f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()>,
-) -> Result<()> {
-    _ = tracing_subscriber::fmt::try_init();
+impl Browser {
+    /// Start a geckodriver and the one browser it drives.
+    pub(crate) async fn open() -> Result<Self> {
+        let mut stdout = String::new();
+        let geckodriver = GeckoDriver::new(&mut stdout).await?;
 
-    let mut buf_stdout = String::new();
-    let mut buf_stderr = String::new();
-    let mut geckodriver = GeckoDriver::new(&mut buf_stdout).await?;
+        tracing::info!("Geckodriver address: {:?}", geckodriver.address);
 
-    tracing::info!("Geckodriver address: {:?}", geckodriver.address);
+        let mut caps = DesiredCapabilities::firefox();
 
-    let (driver, mut session) = Session::new(geckodriver.address, db).await?;
-    let mut driver = TestDriver {
-        inner: driver,
-        wait_timeout: WAIT_TIMEOUT,
-        load_timeout: LOAD_TIMEOUT,
-    };
-
-    let mut timeout = pin!(time::sleep(TEST_TIMEOUT));
-
-    let result = {
-        let task = AssertUnwindSafe(f(&mut driver, &mut session)).catch_unwind();
-
-        let mut task = pin!(task);
-
-        loop {
-            tokio::select! {
-                _ = timeout.as_mut() => {
-                    break Err("test timed out");
-                }
-                result = task.as_mut() => {
-                    break Ok(result);
-                }
-                result = geckodriver.io(&mut buf_stdout, &mut buf_stderr) => {
-                    let (a, b) = result?;
-
-                    if a == 0 && b == 0 {
-                        break Err("geckodriver output ended");
-                    }
-
-                    if !buf_stdout.is_empty() {
-                        tracing::info!("geckodriver stdout: {}", buf_stdout.trim());
-                    }
-
-                    if !buf_stderr.is_empty() {
-                        tracing::warn!("geckodriver stderr: {}", buf_stderr.trim());
-                    }
-                }
-            }
+        // Headless unless the run asked to watch it; see `harness::headed`.
+        // Which is a fact about the *run* and not about any session, so it is
+        // asked here rather than carried through every test body to reach the
+        // one line that wants it.
+        if !crate::harness::headed() {
+            caps.add_arg("--headless")?;
         }
-    };
 
-    let TestDriver { inner: driver, .. } = driver;
+        let driver = WebDriver::new(&format!("http://{}", geckodriver.address), caps).await?;
 
-    let driver_result = driver.quit().await;
-    let session_result = session.quit().await;
+        Ok(Self {
+            geckodriver,
+            driver: TestDriver {
+                inner: driver,
+                wait_timeout: WAIT_TIMEOUT,
+                load_timeout: LOAD_TIMEOUT,
+            },
+            stdout,
+            stderr: String::new(),
+        })
+    }
 
-    geckodriver.kill().await?;
-    _ = geckodriver.wait().await?;
+    /// Put the window back the way a test expects to find it and go to `url`.
+    ///
+    /// The size is set every time rather than only after the tests that change
+    /// it: a test that reads a layout has to be told what room it has, and
+    /// "whatever the last test left" is exactly the sort of dependence between
+    /// tests that a shared browser could otherwise introduce.
+    async fn reset(&mut self, url: &str) -> Result<()> {
+        self.driver.set_window_size(WINDOW.0, WINDOW.1).await?;
+        self.driver.inner.goto(url).await?;
+        Ok(())
+    }
 
-    let panic_result = match result {
-        Ok(result) => result,
-        Err(error) => bail!(error),
-    };
+    /// Take the browser and its driver down.
+    pub(crate) async fn close(mut self) -> Result<()> {
+        let result = self.driver.inner.quit().await;
+        self.geckodriver.kill().await?;
+        _ = self.geckodriver.wait().await?;
+        result?;
+        Ok(())
+    }
+}
 
-    let result = match panic_result {
-        Ok(result) => result,
-        Err(error) => panic::resume_unwind(error),
-    };
+/// The window every test starts with; see [`Browser::reset`].
+const WINDOW: (u32, u32) = (1600, 1000);
+
+/// Start a livemix for one test, run it, and take the server down again.
+///
+/// The browser is the caller's and outlives this; the server does not. A test
+/// asks what livemix is holding, so it has to be holding nothing to begin with,
+/// and there is no way to empty one that is as certain as not having started it
+/// yet.
+pub(crate) async fn run_one(browser: &mut Browser, start: crate::harness::Start) -> Result<()> {
+    let mut session = Session::new().await?;
 
     let mut errors = String::new();
 
+    let result = match browser.reset(&session.url()).await {
+        Ok(()) => drive_one(browser, &mut session, start).await,
+        Err(error) => Err(error),
+    };
+
+    let session_result = session.quit().await;
+
     if let Err(error) = result {
         writeln!(errors, "Test error: {error}")?;
-
-        let mut source = error.source();
-
-        while let Some(e) = source.take() {
-            writeln!(errors, "  Caused by: {e}")?;
-            source = e.source();
-        }
-    }
-
-    if let Err(error) = driver_result {
-        writeln!(errors, "Driver error: {error}")?;
 
         let mut source = error.source();
 
@@ -156,6 +152,67 @@ async fn run_inner(
     }
 
     Ok(())
+}
+
+/// The test itself, against a deadline and with geckodriver's output being read
+/// the whole time.
+///
+/// A panic is caught and re-raised on the other side of the teardown: a test
+/// that panics must still give its server back, or the run leaks one livemix per
+/// failure and the next test's port is the only thing that stops them colliding.
+async fn drive_one(
+    browser: &mut Browser,
+    session: &mut Session,
+    start: crate::harness::Start,
+) -> Result<()> {
+    let mut timeout = pin!(time::sleep(TEST_TIMEOUT));
+
+    // Taken apart rather than borrowed whole: the test holds the driver for as
+    // long as it runs, and geckodriver's pipes have to be read the whole time or
+    // they fill up and stop the process writing into them.
+    let Browser {
+        geckodriver,
+        driver,
+        stdout,
+        stderr,
+    } = browser;
+
+    let outcome = {
+        let task = AssertUnwindSafe(start(driver, session)).catch_unwind();
+        let mut task = pin!(task);
+
+        loop {
+            tokio::select! {
+                _ = timeout.as_mut() => {
+                    break Err("test timed out");
+                }
+                result = task.as_mut() => {
+                    break Ok(result);
+                }
+                result = geckodriver.io(stdout, stderr) => {
+                    let (a, b) = result?;
+
+                    if a == 0 && b == 0 {
+                        break Err("geckodriver output ended");
+                    }
+
+                    if !stdout.is_empty() {
+                        tracing::info!("geckodriver stdout: {}", stdout.trim());
+                    }
+
+                    if !stderr.is_empty() {
+                        tracing::warn!("geckodriver stderr: {}", stderr.trim());
+                    }
+                }
+            }
+        }
+    };
+
+    match outcome {
+        Ok(Ok(result)) => result,
+        Ok(Err(panicked)) => panic::resume_unwind(panicked),
+        Err(error) => bail!(error),
+    }
 }
 
 /// How often a pending observation is repeated.
@@ -730,72 +787,70 @@ impl TestDriver {
 }
 
 /// A handle to a livemix server running without an audio backend.
+///
+/// **One per test, and started fresh.** A test asks what livemix is holding, so
+/// it has to be holding nothing to begin with — and there is no way to empty a
+/// server that is as certain as not having started it yet. This is the part of
+/// the setup the harness does *not* reuse; the browser is [`Browser`].
 pub struct Session {
     tx: oneshot::Sender<()>,
     app: JoinHandle<Result<livemix::Exit>>,
-    /// Where this session's takes were written, removed when it ends.
-    tracks: std::path::PathBuf,
+    /// Where the browser reaches this server.
+    port: u16,
+    /// This session's own working directory: its database and its takes, taken
+    /// away when it ends.
+    dir: std::path::PathBuf,
 }
 
 impl Session {
-    /// Construct a new session.
-    async fn new(address: SocketAddr, db: Option<std::path::PathBuf>) -> Result<(WebDriver, Self)> {
+    /// Start a livemix, serving the suite's own frontend.
+    pub(crate) async fn new() -> Result<Self> {
         let (tx, rx) = oneshot::channel::<()>();
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
 
         let port = listener.local_addr()?.port();
 
-        // Built once per run into a directory of its own, so what is under test
-        // is the frontend built from the code under test rather than whatever
-        // was last left in `crates/web/dist`; see [`crate::dist`].
-        // Where takes go. **Never the platform's own**, which is the developer's
-        // recordings folder: a suite that writes into the directory it is
-        // testing against leaves files behind for the next run and for the next
-        // test, and its results stop meaning anything. The same reason the
-        // database below is per session; see `with_config_path`.
+        // Everything this session writes, in one place: its database and its
+        // takes. **Never the platform's own** — neither the developer's
+        // recordings folder nor their `livemix.db`. A suite that writes into the
+        // directories it is testing against leaves files behind for the next run
+        // and for the next test, and its results stop meaning anything: tests
+        // that passed on a clean machine failed on one that had been used.
         //
         // Under `target/`, which is disposable, and named per session so two
-        // tests running side by side cannot see each other's takes. Removed on
-        // the way out, and a run that was killed leaves at most a few files in
-        // a directory cargo already owns.
-        let tracks = std::env::current_dir()?
-            .join("target")
-            .join("e2e-tracks")
-            .join(port.to_string());
+        // tests running side by side cannot see each other's rows or takes.
+        // Removed on the way out, and a run that was killed leaves at most a few
+        // files in a directory cargo already owns.
+        //
+        // A file rather than `:memory:`, which is what this was: the database is
+        // what a handful of tests are *about* (whether an arrangement reached the
+        // disk at all), and one shape for every session is one less way for the
+        // suite to differ from itself. It costs a few kilobytes of `/tmp` per
+        // test and no measurable time, since the writes are rate-limited to one
+        // a second anyway.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
 
-        let _ = std::fs::remove_dir_all(&tracks);
+        // The build's own target directory, asked for the way `dist` asks: the
+        // current directory of a test binary is the *crate* it belongs to, so
+        // hanging this off that made a second `crates/e2e/target/` beside the
+        // real one, which nothing cleans and nothing expects.
+        let dir = dist::target_dir()?
+            .join("e2e-sessions")
+            .join(format!("{id}-{port}"));
 
-        let mut app = livemix::Application::new(listener)
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+
+        let app = livemix::Application::new(listener)
             .without_audio()
-            .with_tracks_dir(&tracks)
-            .with_serve_dir(dist::dist().await?);
-
-        // A file only for the persistence test, which is the one that asks what
-        // was actually written down. Everything else gets a database of its own
-        // **in memory**.
-        //
-        // Not merely for speed. Left unset this fell back to the default
-        // configuration path, which is the developer's own `livemix.db`: a run
-        // read whatever was in it, wrote to it, and left its sessions and ports
-        // behind for the next run and for the next test. Tests that passed on a
-        // clean machine failed on one that had been used, and the suite could
-        // not be trusted to be telling the truth about the code.
-        //
-        // Named per session so tests running side by side cannot see each
-        // other's rows, and `cache=shared` because the pool opens several
-        // connections and a plain `:memory:` would give each of them a private,
-        // empty database.
-        app = match db {
-            Some(db) => app.with_config_path(db),
-            None => {
-                static NEXT: AtomicU64 = AtomicU64::new(0);
-                let id = NEXT.fetch_add(1, Ordering::Relaxed);
-                app.with_config_path(format!("file:e2e-{id}-{port}?mode=memory&cache=shared"))
-            }
-        };
-
-        let app = app
+            .with_tracks_dir(dir.join("tracks"))
+            .with_config_path(dir.join("config.db"))
+            // Built once per run into a directory of its own, so what is under
+            // test is the frontend built from the code under test rather than
+            // whatever was last left in `crates/web/dist`; see [`crate::dist`].
+            .with_serve_dir(dist::dist().await?)
             // A test only ever ends a session, never restarts one, so the sender
             // going away is the same answer as it being used.
             .with_shutdown(async move {
@@ -805,35 +860,33 @@ impl Session {
 
         let app = tokio::spawn(async move { app.run().await });
 
-        let mut caps = DesiredCapabilities::firefox();
-
-        let headless = if let Some(headless) = std::env::var_os("E2E_HEADLESS") {
-            headless != "0" && headless != "false"
-        } else {
-            true
-        };
-
-        if headless {
-            caps.add_arg("--headless")?;
-        }
-
-        let driver = WebDriver::new(&format!("http://{address}"), caps).await?;
-
-        driver.goto(format!("http://localhost:{port}")).await?;
-
-        let session = Self { tx, app, tracks };
-
-        Ok((driver, session))
+        Ok(Self { tx, app, port, dir })
     }
 
-    /// Quite the session.
-    async fn quit(self) -> Result<()> {
+    /// Where the browser is pointed for this session.
+    pub(crate) fn url(&self) -> String {
+        format!("http://localhost:{}", self.port)
+    }
+
+    /// Quit the session.
+    pub(crate) async fn quit(self) -> Result<()> {
         let _ = self.tx.send(());
         self.app.await??;
 
         // After the server has stopped, so nothing is still writing into it.
-        let _ = std::fs::remove_dir_all(&self.tracks);
+        let _ = std::fs::remove_dir_all(&self.dir);
         Ok(())
+    }
+
+    /// This session's own configuration database.
+    ///
+    /// **The one thing the rest of the suite cannot observe.** Everything else
+    /// is read off the page, which says what the *server* is holding; whether
+    /// any of it was ever written down is a different question, and the only way
+    /// to ask it is to read this file while livemix is still running (see
+    /// [`livemix::session_settings`]).
+    pub fn db(&self) -> std::path::PathBuf {
+        self.dir.join("config.db")
     }
 
     /// Write a 16-bit mono WAV of `frames` frames into this session's own
@@ -873,8 +926,9 @@ impl Session {
             wav.extend_from_slice(&sample.to_le_bytes());
         }
 
-        std::fs::create_dir_all(&self.tracks)?;
-        let path = self.tracks.join(name);
+        let tracks = self.tracks_dir();
+        std::fs::create_dir_all(&tracks)?;
+        let path = tracks.join(name);
         std::fs::write(&path, &wav)?;
         Ok(path)
     }
@@ -884,8 +938,8 @@ impl Session {
     /// A test that imports one asks here rather than guessing: the directory is
     /// per session precisely so that no test can be told where another's files
     /// are.
-    pub fn tracks_dir(&self) -> &std::path::Path {
-        &self.tracks
+    pub fn tracks_dir(&self) -> std::path::PathBuf {
+        self.dir.join("tracks")
     }
 }
 

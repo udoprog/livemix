@@ -82,27 +82,24 @@ async fn open_raw(driver: &e2e::TestDriver) -> Result<()> {
 
 /// The keys are the ones actually stored, spelled as they are stored: `layout`
 /// for the workspace, and a `window[0x…]` for each window in it.
-#[tokio::test]
-#[tracing::instrument]
-async fn the_raw_page_lists_the_stored_keys() -> Result<()> {
-    e2e::run(async |driver, _| {
-        open_raw(driver).await?;
+#[tracing::instrument(skip_all)]
+pub async fn the_raw_page_lists_the_stored_keys(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_raw(driver).await?;
 
-        let keys = driver.find_all_texts(RAW_KEY).await?;
+    let keys = driver.find_all_texts(RAW_KEY).await?;
 
-        ensure!(
-            keys.iter().any(|key| key == "layout"),
-            "the workspace is not listed: {keys:?}"
-        );
+    ensure!(
+        keys.iter().any(|key| key == "layout"),
+        "the workspace is not listed: {keys:?}"
+    );
 
-        ensure!(
-            keys.iter().any(|key| key.starts_with("window[0x")),
-            "a window is stored under a key of its own, and none is listed: {keys:?}"
-        );
-
-        Ok(())
-    })
-    .await?;
+    ensure!(
+        keys.iter().any(|key| key.starts_with("window[0x")),
+        "a window is stored under a key of its own, and none is listed: {keys:?}"
+    );
 
     Ok(())
 }
@@ -111,53 +108,50 @@ async fn the_raw_page_lists_the_stored_keys() -> Result<()> {
 /// it reaches the model and the server alike, and a value that is not JSON is
 /// refused where there is somewhere to say so, rather than being dropped by the
 /// server without a word.
-#[tokio::test]
-#[tracing::instrument]
-async fn a_stored_payload_can_be_edited_and_saved() -> Result<()> {
-    e2e::run(async |driver, _| {
-        open_raw(driver).await?;
+#[tracing::instrument(skip_all)]
+pub async fn a_stored_payload_can_be_edited_and_saved(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_raw(driver).await?;
 
-        // Nothing has been refused, so nothing is marked.
-        driver.wait_count(INVALID, 0).await?;
+    // Nothing has been refused, so nothing is marked.
+    driver.wait_count(INVALID, 0).await?;
 
-        // Half-typed JSON is refused where there is somewhere to say so, rather
-        // than being dropped by the server without a word. The draft stays: it
-        // is what somebody is in the middle of typing.
-        let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
-        field.send_keys(&retype("{\"version\"")).await?;
-        driver.wait_count(INVALID, 1).await?;
+    // Half-typed JSON is refused where there is somewhere to say so, rather
+    // than being dropped by the server without a word. The draft stays: it
+    // is what somebody is in the middle of typing.
+    let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
+    field.send_keys(&retype("{\"version\"")).await?;
+    driver.wait_count(INVALID, 1).await?;
 
-        // Something other than what is stored, so that what comes back proves
-        // the write rather than the value having always been that. Typing does
-        // not store it; the press does.
-        let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
-        field.send_keys(&retype(NOTED)).await?;
-        driver.wait_count(INVALID, 0).await?;
-        driver.find_one_by_xpath(LAYOUT_SAVE).await?.click().await?;
+    // Something other than what is stored, so that what comes back proves
+    // the write rather than the value having always been that. Typing does
+    // not store it; the press does.
+    let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
+    field.send_keys(&retype(NOTED)).await?;
+    driver.wait_count(INVALID, 0).await?;
+    driver.find_one_by_xpath(LAYOUT_SAVE).await?.click().await?;
 
-        // And it survives the page being thrown away, which is the only way to
-        // ask what the *server* holds rather than what this browser drew.
-        //
-        // Nothing is pressed on the way back. The window was open on this page
-        // when the reload happened, so it comes back open on it, and pressing
-        // to get here would arrange the workspace, which writes the very row
-        // being checked. That is not the page misbehaving: `layout` is the
-        // window manager's, and a value typed into it stands until the manager
-        // next has something to say about the workspace.
-        driver.reload().await?;
-        driver.wait_page("page-mix").await?;
-        driver.wait_count(RAW_TABLE, 1).await?;
+    // And it survives the page being thrown away, which is the only way to
+    // ask what the *server* holds rather than what this browser drew.
+    //
+    // Nothing is pressed on the way back. The window was open on this page
+    // when the reload happened, so it comes back open on it, and pressing
+    // to get here would arrange the workspace, which writes the very row
+    // being checked. That is not the page misbehaving: `layout` is the
+    // window manager's, and a value typed into it stands until the manager
+    // next has something to say about the workspace.
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(RAW_TABLE, 1).await?;
 
-        driver
-            .wait_until("the stored payload to be what was saved", async || {
-                let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
-                Ok(field.value().await? == NOTED)
-            })
-            .await?;
-
-        Ok(())
-    })
-    .await?;
+    driver
+        .wait_until("the stored payload to be what was saved", async || {
+            let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
+            Ok(field.value().await? == NOTED)
+        })
+        .await?;
 
     Ok(())
 }
@@ -165,31 +159,28 @@ async fn a_stored_payload_can_be_edited_and_saved() -> Result<()> {
 /// Enter in the field stores it, which is what submitting a one-line field is.
 /// The same write the button makes, so it is asked of the server the same way:
 /// by throwing the page away and reading back what comes.
-#[tokio::test]
-#[tracing::instrument]
-async fn enter_stores_the_payload_being_edited() -> Result<()> {
-    e2e::run(async |driver, _| {
-        open_raw(driver).await?;
+#[tracing::instrument(skip_all)]
+pub async fn enter_stores_the_payload_being_edited(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_raw(driver).await?;
 
-        let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
-        field
-            .send_keys(&format!("{}{ENTER}", retype(ENTERED)))
-            .await?;
+    let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
+    field
+        .send_keys(&format!("{}{ENTER}", retype(ENTERED)))
+        .await?;
 
-        driver.reload().await?;
-        driver.wait_page("page-mix").await?;
-        driver.wait_count(RAW_TABLE, 1).await?;
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(RAW_TABLE, 1).await?;
 
-        driver
-            .wait_until("the stored payload to be what Enter stored", async || {
-                let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
-                Ok(field.value().await? == ENTERED)
-            })
-            .await?;
-
-        Ok(())
-    })
-    .await?;
+    driver
+        .wait_until("the stored payload to be what Enter stored", async || {
+            let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
+            Ok(field.value().await? == ENTERED)
+        })
+        .await?;
 
     Ok(())
 }
@@ -198,41 +189,38 @@ async fn enter_stores_the_payload_being_edited() -> Result<()> {
 /// any more needs, and it is gone from the browser that asked, not only from
 /// everybody else's. That is the local-update rule: a change this client made is
 /// never reported back to it.
-#[tokio::test]
-#[tracing::instrument]
-async fn a_stored_setting_can_be_forgotten() -> Result<()> {
-    e2e::run(async |driver, _| {
-        open_raw(driver).await?;
+#[tracing::instrument(skip_all)]
+pub async fn a_stored_setting_can_be_forgotten(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_raw(driver).await?;
 
-        let before = driver.find_all_texts(RAW_KEY).await?;
+    let before = driver.find_all_texts(RAW_KEY).await?;
 
-        ensure!(
-            before.iter().any(|key| key == "layout"),
-            "nothing to forget: {before:?}"
-        );
+    ensure!(
+        before.iter().any(|key| key == "layout"),
+        "nothing to forget: {before:?}"
+    );
 
-        driver
-            .find_one_by_xpath(LAYOUT_REMOVE)
-            .await?
-            .click()
-            .await?;
+    driver
+        .find_one_by_xpath(LAYOUT_REMOVE)
+        .await?
+        .click()
+        .await?;
 
-        driver
-            .wait_until("the row to go from the table that removed it", async || {
-                let keys = driver.find_all_texts(RAW_KEY).await?;
-                Ok(!keys.iter().any(|key| key == "layout"))
-            })
-            .await?;
+    driver
+        .wait_until("the row to go from the table that removed it", async || {
+            let keys = driver.find_all_texts(RAW_KEY).await?;
+            Ok(!keys.iter().any(|key| key == "layout"))
+        })
+        .await?;
 
-        // The row went, not the table: the windows are still listed.
-        ensure!(
-            !driver.find_all(By::Css(RAW_REMOVE)).await?.is_empty(),
-            "the table went with the row"
-        );
-
-        Ok(())
-    })
-    .await?;
+    // The row went, not the table: the windows are still listed.
+    ensure!(
+        !driver.find_all(By::Css(RAW_REMOVE)).await?.is_empty(),
+        "the table went with the row"
+    );
 
     Ok(())
 }

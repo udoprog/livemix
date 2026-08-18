@@ -59,6 +59,34 @@ pub(crate) async fn dist() -> Result<&'static Path> {
     Ok(dist.as_path())
 }
 
+/// The build's own target directory, which is where everything the suite leaves
+/// behind goes.
+///
+/// Asked of cargo rather than resolved from the current directory: a test
+/// binary's is the *crate* it belongs to, not the workspace, so `./target` from
+/// here is a second target directory beside the real one that nothing cleans.
+pub(crate) fn target_dir() -> Result<PathBuf> {
+    if let Some(target) = std::env::var_os("CARGO_TARGET_DIR") {
+        return Ok(PathBuf::from(target));
+    }
+
+    Ok(workspace_root()?.join("target"))
+}
+
+/// The workspace root, which is where `Trunk.toml` is and what trunk resolves
+/// every path in it against.
+///
+/// Two levels up from this crate, and taken from cargo rather than from the
+/// current directory, which is the crate under test for `cargo test -p e2e` and
+/// the root for `cargo test --workspace`.
+fn workspace_root() -> Result<PathBuf> {
+    Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .context("locating the workspace root")?
+        .to_owned())
+}
+
 async fn build() -> Result<PathBuf> {
     if let Some(given) = std::env::var_os("E2E_DIST") {
         let given = PathBuf::from(given);
@@ -74,23 +102,11 @@ async fn build() -> Result<PathBuf> {
         return Ok(given);
     }
 
-    // The workspace root, which is where `Trunk.toml` is and what trunk resolves
-    // every path in it against. Two levels up from this crate, and taken from
-    // cargo rather than from the current directory, which is the crate under
-    // test for `cargo test -p e2e` and the root for `cargo test --workspace`.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .context("locating the workspace root")?
-        .to_owned();
+    let root = workspace_root()?;
 
     // Beside everything else built here, so it is `cargo clean`'s to remove and
     // nobody has to know it exists.
-    let dist = match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(target) => PathBuf::from(target),
-        None => root.join("target"),
-    }
-    .join("e2e-dist");
+    let dist = target_dir()?.join("e2e-dist");
 
     tracing::info!(dist = %dist.display(), "building the frontend");
 

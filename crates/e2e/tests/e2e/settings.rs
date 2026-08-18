@@ -1,0 +1,198 @@
+//! The settings pages, and the shape the controls on them take.
+//!
+//! Nothing here asserts what a setting *does* — that is the mixer's business and
+//! is tested where the mix is. What is worth holding is the shape: a setting
+//! that is on or off is one button and it says which of the two it is, and a
+//! setting with several named answers is one button saying which of *them* it
+//! is, with the rest in the menu it opens.
+
+use e2e::prelude::*;
+
+/// The settings row of the status bar's windows menu, and the tabs that open
+/// two of the pages.
+const SETTINGS_ENTRY: &str = "status-settings";
+const SOLO_TAB: &str = "[data-test='settings-tab-solo']";
+const TRACKS_TAB: &str = "[data-test='settings-tab-tracks']";
+
+/// Two of the settings that used to be a pair of buttons apiece.
+const EXCLUSIVE: &str = "[data-test='solo-exclusive']";
+const RETURN: &str = "[data-test='tracks-return']";
+
+/// A tap point as a form row: the one button that says where the tap is, and
+/// the four points behind it. Named on the page rather than in the menu, since
+/// the whole claim is that the menu is not on the page until it is asked for.
+const SOLO_TAP: &str = "[data-test='solo-tap']";
+const CONFIG_METER: &str = "[data-test='config-meter']";
+const TAP_POINTS: &str = ".form-toggle-tap";
+const TAP_POINT_ACTIVE: &str = ".form-toggle-tap.active";
+const TAP_POINT_OTHER: &str = ".form-toggle-tap:not(.active)";
+
+/// The mixer's Edit toggle and what it reveals, for the one test here that
+/// needs a strip to open an edit window on.
+const MIX_EDIT: &str = "[data-test='mix-edit']";
+const ADD_INPUT: &str = "[data-test='add-input']";
+const PORT_STRIP: &str = "strip[data-target-type='port']";
+
+/// A setting that is on or off is **one** control, not a run of two agreeing to
+/// disagree, and the one control says which state it is in.
+///
+/// Worth a test because the failure is silent in the way this frontend's are: a
+/// switch that draws the same whichever way it is set still looks like a
+/// settings page, and there is nothing on screen that says the press did
+/// anything. The state read back is `aria-pressed`, which is what an assistive
+/// technology reads as well — a control whose state is only a colour is one
+/// neither this nor a screen reader can ask about.
+#[tracing::instrument(skip_all)]
+pub async fn a_binary_setting_is_one_button_that_says_its_state(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(SOLO_TAB).await?.click().await?;
+
+    // One control for the setting, not two.
+    driver.wait_count(EXCLUSIVE, 1).await?;
+
+    let before = driver.find_one_by(EXCLUSIVE).await?.pressed().await?;
+
+    driver.press_nth(EXCLUSIVE, 0).await?;
+
+    // The state, read off the very control that was pressed. This is the
+    // assertion worth making here rather than anywhere else: the server
+    // never reports a change back to the browser that made it, so the local
+    // write is the only record this switch has of where it was left.
+    driver
+        .wait_until("the switch to say it has changed state", async || {
+            Ok(driver.find_one_by(EXCLUSIVE).await?.pressed().await? != before)
+        })
+        .await?;
+
+    // And it is still the one control afterwards.
+    driver.wait_count(EXCLUSIVE, 1).await?;
+
+    Ok(())
+}
+
+/// The same shape on another page, because the switch is one control shared by
+/// every on/off setting rather than a shape each page happens to have arrived
+/// at.
+#[tracing::instrument(skip_all)]
+pub async fn every_page_draws_the_same_switch(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(TRACKS_TAB).await?.click().await?;
+
+    driver.wait_count(RETURN, 1).await?;
+
+    let class = driver.find_one_by(RETURN).await?.attr("class").await?;
+
+    ensure!(
+        class.split_whitespace().any(|name| name == "form-switch"),
+        "the tracks page draws a control of its own rather than the shared \
+             switch: {class:?}"
+    );
+
+    Ok(())
+}
+
+/// A setting with several named answers is **one** button saying which of them
+/// it is, and the rest are behind it.
+///
+/// The run of four was the shape before, and the argument against it is the room
+/// it takes rather than what it says: three of the four are always wrong, they
+/// stand in a form whose other rows are one control each, and the column ends up
+/// as wide as the longest point's name whether or not anybody is choosing. So
+/// the form row answers with the answer, exactly as the strip's own tap does,
+/// and this is that button with its text — a strip's rail is one control wide
+/// and a form's control column is not.
+#[tracing::instrument(skip_all)]
+pub async fn a_tap_point_is_one_button_with_the_points_behind_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(SOLO_TAB).await?.click().await?;
+
+    // One control for the setting, and the points are not on the page.
+    driver.wait_count(SOLO_TAP, 1).await?;
+    driver.wait_count(TAP_POINTS, 0).await?;
+
+    // What it reads now, taken off the button rather than off the model:
+    // the button saying where the tap is without being pressed is the whole
+    // of what makes one button enough.
+    let before = driver.find_one_by(SOLO_TAP).await?.text().await?;
+
+    ensure!(
+        !before.is_empty(),
+        "the tap button names no point at all: {before:?}"
+    );
+
+    // The four, with the one it is at lit.
+    driver.find_one_by(SOLO_TAP).await?.click().await?;
+    driver.wait_count(TAP_POINTS, 4).await?;
+    driver.wait_count(TAP_POINT_ACTIVE, 1).await?;
+
+    // Choosing another closes the menu behind it and moves the button.
+    driver.press_nth(TAP_POINT_OTHER, 0).await?;
+    driver.wait_count(TAP_POINTS, 0).await?;
+
+    driver
+        .wait_until("the tap button to name the point just chosen", async || {
+            Ok(driver.find_one_by(SOLO_TAP).await?.text().await? != before)
+        })
+        .await?;
+
+    // And it is still the one control afterwards.
+    driver.wait_count(SOLO_TAP, 1).await?;
+
+    Ok(())
+}
+
+/// The same widget on the strip's edit window, which is where the meter's own
+/// tap is set. One button and one menu, shared, rather than a run of four here
+/// and a button on the strip disagreeing about how the question is asked.
+#[tracing::instrument(skip_all)]
+pub async fn the_edit_window_draws_the_same_tap_button(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // A port to have a meter, and the cog on its strip to set it from.
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+
+    driver
+        .strip_menu(
+            "strip[data-target-type='port'] [data-test='strip-menu']",
+            0,
+            "config",
+        )
+        .await?;
+    driver.wait_count(CONFIG_METER, 1).await?;
+    driver.wait_count(TAP_POINTS, 0).await?;
+
+    let before = driver.find_one_by(CONFIG_METER).await?.text().await?;
+
+    driver.find_one_by(CONFIG_METER).await?.click().await?;
+    driver.wait_count(TAP_POINTS, 4).await?;
+    driver.wait_count(TAP_POINT_ACTIVE, 1).await?;
+
+    driver.press_nth(TAP_POINT_OTHER, 0).await?;
+    driver.wait_count(TAP_POINTS, 0).await?;
+
+    driver
+        .wait_until("the meter's tap button to name the new point", async || {
+            Ok(driver.find_one_by(CONFIG_METER).await?.text().await? != before)
+        })
+        .await?;
+
+    Ok(())
+}

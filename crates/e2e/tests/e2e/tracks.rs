@@ -1,0 +1,522 @@
+//! The tracks window, and the settings that decide what a take is placed
+//! against.
+//!
+//! Nothing here records anything: `e2e::run` starts livemix `without_audio`, so
+//! there is no graph to capture from. What can be asked of it is everything
+//! about the ruler, which is drawn from settings rather than from audio.
+
+use e2e::prelude::*;
+
+/// The tracks row of the status bar's windows menu, and the grid button in the
+/// window it opens.
+const TRACKS_ENTRY: &str = "status-tracks";
+const GRID_BUTTON: &str = "[data-test='grid']";
+
+/// The menu that button opens: one row per stop offered, and the field beside
+/// them for anything else.
+const GRID_STOP: &str = "[data-test='grid-stop']";
+const GRID_STOP_ON: &str = "[data-test='grid-stop'].active";
+const GRID_CUSTOM: &str = "[data-test='grid-custom']";
+
+/// Making the first lane, which is a press on the *mixer*: a channel that is
+/// armed records, so arming one is what makes a lane for it. The tracks window
+/// has nothing to add a lane with until there is one, since a window with no
+/// lanes is a window with no column of heads to put the next one at the foot of.
+const EDIT: &str = "[data-test='mix-edit']";
+const ADD_INPUT: &str = "[data-test='add-input']";
+const PORT_STRIPS: &str = "strip[data-target-type='port']";
+const STRIP_RECORD: &str = "strip[data-target-type='port'] [data-test='record']";
+const LANE_HEAD: &str = "[data-test='lane-head']";
+
+/// The pair on the lane menu that says what it records: which strip, and where
+/// on it.
+const MENU_SOURCE: &str = "[data-test='lane-menu-source']";
+const MENU_POINT: &str = "[data-test='lane-menu-point']";
+
+/// Replace what a field holds: End, enough backspaces to clear the longest
+/// interval, then the text. The same gesture `raw_settings` uses, and for the
+/// same reason — `clear()` sets the value behind the page's back, and the next
+/// render puts back what the page still believes is there.
+fn retype(text: &str) -> String {
+    format!("\u{e010}{}{text}", "\u{e003}".repeat(12))
+}
+
+/// A grid is any interval in seconds, not only one of the stops the menu offers.
+///
+/// The stops are the ones worth reaching for; a run of them with no way past it
+/// is a setting that only works for the material somebody happened to think of.
+///
+/// What is asserted is the *stops*, not the field: a number typed into a field
+/// that never reaches the setting looks exactly like a field that works, and the
+/// stops are lit from the stored grid. So an interval typed here lighting the
+/// stop that means the same thing is the round trip through the model, and it is
+/// read without the menu having to be closed to ask.
+#[tracing::instrument(skip_all)]
+pub async fn a_grid_can_be_any_interval_in_seconds(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+
+    driver.find_one_by(GRID_BUTTON).await?.click().await?;
+    driver.wait_count(GRID_CUSTOM, 1).await?;
+
+    // An interval that *is* one of the stops, typed rather than pressed.
+    // The stop lighting up is the model having taken it.
+    driver
+        .find_one_by(GRID_CUSTOM)
+        .await?
+        .send_keys(&retype("2"))
+        .await?;
+
+    driver.wait_texts(GRID_STOP_ON, ["2s"]).await?;
+
+    // And one that is not. No stop can be lit, because none of them is what
+    // is in force — which is exactly the case the field exists for.
+    driver
+        .find_one_by(GRID_CUSTOM)
+        .await?
+        .send_keys(&retype("0.75"))
+        .await?;
+
+    driver.wait_count(GRID_STOP_ON, 0).await?;
+
+    // The stops are still all there: none of this removed the quick way to
+    // the usual answers.
+    driver.wait_count(GRID_STOP, 7).await?;
+
+    Ok(())
+}
+
+/// A row of buttons where one of them carries a *name* is sized by what its
+/// buttons hold, not by dividing the line equally.
+///
+/// A half each is right on a strip, where every button is a glyph. It is wrong
+/// here: the name is as long as it is and the glyph beside it is a square
+/// whatever happens, so an equal share clipped "Main out" into half a menu while
+/// the caret next to it sat in four times the room it needed.
+///
+/// Measured rather than eyeballed because it fails *quietly*: both buttons are
+/// there, both work, and the only thing wrong is that one of them cannot be
+/// read.
+#[tracing::instrument(skip_all)]
+pub async fn a_named_button_takes_the_room_the_glyph_beside_it_does_not(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // A channel, and the arm that makes a lane for it. Adding strips is
+    // behind the mixer's edit lock, like everything else about what the
+    // surface holds; arming is not, since it is mixed on.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.press_nth(STRIP_RECORD, 0).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    // Everything a lane can be told, at every height; a right-click on the
+    // head is what asks.
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(MENU_SOURCE, 1).await?;
+
+    let source = driver
+        .find_one_by(MENU_SOURCE)
+        .await?
+        .prop("offsetWidth")
+        .await?
+        .parse::<f64>()?;
+
+    // Two of them — the tap and the feed — drawn to the same rule, so the
+    // first stands for both.
+    let points = driver.find_all(By::Css(MENU_POINT)).await?;
+
+    ensure!(
+        points.len() == 2,
+        "a lane has two points, and the menu drew {}",
+        points.len()
+    );
+
+    let point = points[0].prop("offsetWidth").await?.parse::<f64>()?;
+    let height = points[0].prop("offsetHeight").await?.parse::<f64>()?;
+
+    // The glyph keeps the square every icon-only button in the application
+    // is, whatever the menu around it is doing.
+    ensure!(
+        (point - height).abs() <= 2.0,
+        "the tap button is {point}x{height}, so it is not the icon-only \
+             width every other glyph button has"
+    );
+
+    ensure!(
+        source > point * 1.5,
+        "the named button is {source}px against the glyph's {point}px, so \
+             the row is still dividing itself equally"
+    );
+
+    Ok(())
+}
+
+/// The lane menu's Import, the picker it opens, and the take it lands.
+const LANE_MENU_IMPORT: &str = "[data-test='lane-menu-import']";
+const IMPORT_FILE: &str = "[data-test='import-file']";
+const TAKE: &str = "[data-test='take']";
+
+/// What a take's file holds, and what its lane records, each drawn with the same
+/// read-only run of three readings.
+const TAKE_FORMAT: &str = "[data-test='take-format']";
+const LANE_FORMAT: &str = "[data-test='lane-format']";
+const FORMAT_FIELD: &str = ".format-field";
+
+/// Make a lane, and bring a 16-bit mono WAV onto it.
+///
+/// **The only way a take exists in a browser test.** `e2e::run` starts livemix
+/// `without_audio`, so there is no graph to capture from and nothing to record —
+/// which makes importing both the thing under test and the way everything else
+/// about a take is reached.
+async fn import_take(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // A channel, and the arm that makes a lane for it.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth(STRIP_RECORD, 0).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    let wav = session.write_wav("import.wav", 44_100, 44_100)?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+
+    // The picker is the browser's own dialog, which nothing can drive; what
+    // WebDriver does instead is hand the input a path, which is the same thing
+    // the dialog would have done.
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+
+    // The server names the take, so this browser hears about it the way every
+    // other one does — unattributed, like every creation.
+    driver.wait_count(TAKE, 1).await?;
+    Ok(())
+}
+
+/// **A WAV livemix did not record can be brought onto a lane**, and what comes
+/// back is what the header said rather than what livemix would have written.
+///
+/// Sixteen-bit mono at 44.1 kHz is deliberately none of livemix's own defaults —
+/// it records 32-bit float at the graph's rate — so every one of the three
+/// fields is read from the file rather than assumed. That is the whole of what
+/// an import has to get right: the bytes are stored untouched, and the row
+/// beside them is the only description there is.
+#[tracing::instrument(skip_all)]
+pub async fn a_wav_can_be_brought_onto_a_lane(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+
+    // What it says about itself is what the file said, not what livemix
+    // would have written. Read as one run of three, because that is what it
+    // is: a description of some audio, not three settings.
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_FORMAT, 1).await?;
+
+    let said = driver
+        .find_all_texts(&format!("{TAKE_FORMAT} {FORMAT_FIELD}"))
+        .await?
+        .join(" ");
+
+    ensure!(
+        said.contains("44100") && said.contains("16-bit int"),
+        "the take does not say what its header said: {said:?}"
+    );
+
+    // **And nothing here can be typed into.** The format of a file is a fact
+    // about the file; a field offering to change it would be a surface
+    // claiming something it cannot do.
+    driver
+        .wait_count(&format!("{TAKE_FORMAT} input"), 0)
+        .await?;
+
+    Ok(())
+}
+
+/// What a take *is*, in its own menu: the file, how many takes play it, and the
+/// way to get at the file from outside livemix.
+const TAKE_RECORDING: &str = "[data-test='take-recording']";
+const TAKE_USERS: &str = "[data-test='take-users']";
+const TAKE_COPY_PATH: &str = "[data-test='take-copy-path']";
+
+/// **A take says which file it plays, and how many takes are playing it.**
+///
+/// Both were one dimmed line of prose with a middle dot in it, which read as a
+/// caption rather than as the two facts it is — and the filename, the one thing
+/// there somebody wants to take away, was the least legible part of the menu.
+///
+/// The count is worth its own field because it is what you need before removing
+/// a take: with company, a removal is a row going away; alone, it takes the
+/// audio with it.
+#[tracing::instrument(skip_all)]
+pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_RECORDING, 1).await?;
+
+    // A machine-readable value as well as a readable one, which is what a
+    // `<data>` carries: the two say the same thing, and the attribute is
+    // what makes it more than a caption.
+    let recording = driver.find_one_by(TAKE_RECORDING).await?;
+    let name = recording.text().await?;
+
+    ensure!(
+        name.ends_with(".wav"),
+        "the take does not name a file: {name:?}"
+    );
+
+    ensure!(
+        recording.attr("value").await? == name,
+        "the value and the text disagree about what the file is called"
+    );
+
+    // One take on it so far, said as a count rather than as a clause.
+    driver.wait_texts(TAKE_USERS, ["1"]).await?;
+
+    // And the way out of livemix with it. The clipboard itself is the
+    // browser's and is refused over plain HTTP, so what is asserted is that
+    // the affordance is there and says where the file is.
+    let copy = driver.find_one_by(TAKE_COPY_PATH).await?;
+
+    ensure!(
+        copy.attr("title").await?.contains("Copy"),
+        "the copy button does not say what it does"
+    );
+
+    // The path it offers is the file inside the directory livemix reported,
+    // which is the only answer there is for a browser on another machine.
+    ensure!(
+        recording.attr("title").await?.ends_with(&name),
+        "the path does not end in the file it names"
+    );
+
+    Ok(())
+}
+
+/// The playhead's reading, wherever a transport bar is drawn.
+const CLOCK: &str = "[data-test='transport-clock']";
+
+/// Home and End, as global keys.
+const HOME: &str = "\u{e011}";
+const END: &str = "\u{e010}";
+
+/// Wait until **every** transport reading says `expected`.
+///
+/// There is more than one on screen — the status bar's and the tracks window's
+/// head are the same component in two places — and they are drawn from one
+/// model, so a test that accepted either would be one that could not see them
+/// disagree. Which is exactly the failure this is here for.
+async fn clock_reads(driver: &e2e::TestDriver, expected: &str) -> Result<()> {
+    driver
+        .wait_until(format!("every clock to read {expected}"), async || {
+            let texts = driver.find_all_texts(CLOCK).await?;
+            Ok(!texts.is_empty() && texts.iter().all(|t| t == expected))
+        })
+        .await
+}
+
+/// **Home and End move the playhead to the two ends of the tape**, from
+/// anywhere: they are about where the tape is, and the bar that says where the
+/// tape is is always mounted.
+///
+/// End is the far end of the *material* rather than of the view, so it means the
+/// same thing whatever the timeline is zoomed to — which is why it is asked of
+/// the takes and not of the ruler.
+///
+/// The reading is asserted rather than the model, because the two disagreeing is
+/// the bug that came with this: the seek generation moved on the server before
+/// the position did, so a browser watching the generation settled on a frame
+/// that still said where the playhead had been. It jumped, snapped back, and
+/// jumped again.
+#[tracing::instrument(skip_all)]
+pub async fn home_and_end_move_the_playhead_to_the_ends_of_the_tape(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+
+    // A second of audio at 44.1 kHz, and the graph is not running, so the
+    // reading is against the fallback of 48 kHz: 44100 frames is 0.91875
+    // seconds, which is 919 milliseconds rounded.
+    let body = driver.find_one_by("body").await?;
+    body.send_keys(END).await?;
+
+    clock_reads(driver, "0:00:00.919").await?;
+
+    // And back to the start, which is where Home always is.
+    let body = driver.find_one_by("body").await?;
+    body.send_keys(HOME).await?;
+
+    clock_reads(driver, "0:00:00.000").await?;
+
+    Ok(())
+}
+
+/// The pair that sends the playhead to a take's two ends.
+const TO_START: &str = "[data-test='playhead-to-start']";
+const TO_END: &str = "[data-test='playhead-to-end']";
+
+/// **The two ends of a take are one question with two answers**, so they are one
+/// run of two buttons and not two rows of a list.
+///
+/// Asserted on the geometry rather than on the markup: what makes a pair read as
+/// a pair is that they sit side by side and share an edge, and a test that
+/// looked for a class would go on passing if they were stacked again in a
+/// container that happened to keep it.
+#[tracing::instrument(skip_all)]
+pub async fn a_take_sends_the_playhead_to_either_end_from_one_run(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TO_START, 1).await?;
+
+    let start = driver.find_one_by(TO_START).await?;
+    let end = driver.find_one_by(TO_END).await?;
+
+    let top = start.prop("offsetTop").await?.parse::<f64>()?;
+    let other = end.prop("offsetTop").await?.parse::<f64>()?;
+
+    ensure!(
+        top == other,
+        "the two ends are on different lines ({top} against {other}), so \
+             they read as two unrelated acts"
+    );
+
+    // Side by side and sharing an edge, which is what makes a run a run.
+    let left = start.prop("offsetLeft").await?.parse::<f64>()?;
+    let width = start.prop("offsetWidth").await?.parse::<f64>()?;
+    let right = end.prop("offsetLeft").await?.parse::<f64>()?;
+
+    ensure!(
+        (left + width - right).abs() <= 1.0,
+        "there is a gap between the two ends: {left}+{width} against {right}"
+    );
+
+    // And pressing one moves the playhead there, which is the whole point of
+    // the pair. The take was imported at the start, so its end is where End
+    // itself goes.
+    driver.find_one_by(TO_END).await?.click().await?;
+    clock_reads(driver, "0:00:00.919").await?;
+
+    Ok(())
+}
+
+/// **A lane says what it records at, drawn with the take's own component.**
+///
+/// Every part of it follows from somewhere else — the rate is the graph's, the
+/// width is that of the strip being tapped, and everything livemix captures is
+/// float — so there is nothing to set, and the whole point of having it on
+/// screen beside a take's is that the two can be compared.
+///
+/// Read as a run of three rather than three fields, because that is what makes
+/// them line up: what is asserted is that the *same* component drew both.
+#[tracing::instrument(skip_all)]
+pub async fn a_lane_says_what_it_records_the_way_a_take_says_what_it_holds(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(LANE_FORMAT, 1).await?;
+
+    // Three readings, the same three a take's file is described with.
+    driver
+        .wait_count(&format!("{LANE_FORMAT} {FORMAT_FIELD}"), 3)
+        .await?;
+
+    let said = driver
+        .find_all_texts(&format!("{LANE_FORMAT} {FORMAT_FIELD}"))
+        .await?
+        .join(" ");
+
+    // The strip is a mono input, and livemix records float.
+    ensure!(
+        said.contains("32-bit float"),
+        "a lane records float, whatever it is tapping: {said:?}"
+    );
+
+    ensure!(
+        said.contains('1'),
+        "a lane records the width of the strip it taps: {said:?}"
+    );
+
+    // Nothing here is settable either.
+    driver
+        .wait_count(&format!("{LANE_FORMAT} input"), 0)
+        .await?;
+
+    Ok(())
+}
+
+/// The lane's bin, and the prompt it puts up.
+const LANE_REMOVE: &str = "[data-test='lane-menu-remove']";
+const LANE_REMOVE_CONFIRM: &str = "[data-test='lane-remove-confirm']";
+
+/// **A lane is not removed by the press that asks for it.**
+///
+/// A lane takes every take on it with it, and the last take on a recording takes
+/// the audio — which is the one thing in this model that cannot be made again.
+/// So the bin arms a question, and the question says what it costs rather than
+/// asking whether you are sure: sure is something the presser already decided.
+#[tracing::instrument(skip_all)]
+pub async fn removing_a_lane_is_asked_about_before_it_happens(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(LANE_REMOVE).await?.click().await?;
+
+    // The lane is still there, and the question is up.
+    driver.wait_count(LANE_REMOVE_CONFIRM, 1).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    // What it costs, said rather than left to be found out.
+    let cost = driver.find_one_by("[data-test='confirm-cost']").await?;
+
+    ensure!(
+        !cost.text().await?.is_empty(),
+        "the prompt asks without saying what it takes with it"
+    );
+
+    driver
+        .find_one_by(LANE_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
+    // And now it is gone, with its take.
+    driver.wait_count(LANE_HEAD, 0).await?;
+    driver.wait_count(TAKE, 0).await?;
+
+    Ok(())
+}

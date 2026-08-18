@@ -3,6 +3,16 @@ name = "e2e"
 edition = "2024"
 publish = false
 
+# **This crate has one test target and it is the suite.** Without this, `cargo
+# test -p e2e` also builds a libtest binary for the library and one for its
+# doctests, and hands *them* whatever was typed after `--` — so `--parallel 2`
+# is refused by a harness that was never meant to see it, before the suite has
+# run at all. There is nothing in the library to test that the suite does not
+# already test by using it.
+[lib]
+test = false
+doctest = false
+
 [dependencies]
 tracing = "0.1.41"
 tracing-subscriber = "0.3.19"
@@ -21,3 +31,12 @@ futures-util = { version = "0.3.31", default-features = false, features = ["std"
 # livemix wrote rather than what it is showing.
 api = { path = "../api" }
 tempfile = "3.20.0"
+
+# One binary and one entrypoint, in place of libtest's one-binary-per-file and
+# its thread per core. Every test here is a browser, a geckodriver and a server,
+# so how many run at once is a decision the suite has to make for itself rather
+# than inherit from how many cores the machine has; see `tests/e2e/main.rs`.
+[[test]]
+name = "e2e"
+path = "tests/e2e/main.rs"
+harness = false

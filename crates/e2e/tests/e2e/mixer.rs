@@ -1,0 +1,1463 @@
+//! What one mixer shows is the mixer's own, and it is said while the surface is
+//! unlocked.
+//!
+//! Both of these go through the edit lock, because that is where every decision
+//! about the arrangement now lives: which strips a view holds, and which inputs
+//! feed a bus. Locked, the surface is faders and nothing else.
+
+use e2e::prelude::*;
+
+/// The mixer's Edit toggle, in its titlebar.
+const EDIT: &str = "[data-test='mix-edit']";
+
+/// The row that says what this view shows. Only up while unlocked.
+const EDIT_BAR: &str = "mix-edit-bar";
+
+/// The eye on each strip, which is the same rule: only while unlocked.
+const STRIP_SHOWN: &str = "[data-test='strip-shown']";
+
+/// The one bus strip, its own menu button — which is where both directions a
+/// strip is looked along now live — and the heading of the section those strips
+/// take over.
+const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+const BUS_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
+const SENDS_TITLE: &str = "[data-test='sends-title']";
+
+/// The Edit toggle of the mixer showing a bus's sends, and its close button,
+/// both named through the window they are in.
+///
+/// A sends mixer is a mixer of its **own**, so once one is up there are two
+/// pencils on screen and neither of them is "the" pencil: each guards the
+/// arrangement under its own titlebar, which is the whole reason the lock is
+/// asked per view. The window is found by what it is showing, since its
+/// identifier is drawn at random and is not something a test can spell.
+const SENDS_EDIT: &str =
+    "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='mix-edit']";
+
+const SENDS_CLOSE: &str =
+    "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='window-close']";
+
+/// The Edit toggle of the mixer showing what *feeds* a strip, told from the one
+/// showing what it sends to by its heading rather than by its identifier, which
+/// is drawn at random. Two mixers of routes can be up at once, one per
+/// direction, which is exactly what has to be told apart.
+const RECEIVES_EDIT: &str = "//*[@data-window][.//*[@data-test='sends-title']\
+     [contains(text(),'receives from')]]//*[@data-test='mix-edit']";
+
+/// The bus strip on the desk, and its menu button, in the mixer that is *not*
+/// showing a bus's sends.
+///
+/// Scoped for the same reason the two above are, from the other side: a sends
+/// mixer draws the bus it is showing as well, so once one is up every plain
+/// strip selector matches twice. Before one is up this still names the only
+/// mixer there is, so it reads the same either way.
+const MAIN_BUS_MENU: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
+     //strip[@data-target-type='bus']//*[@data-test='strip-menu']";
+
+/// The bus strip inside the sends mixer, which is the one a send strip is read
+/// *beside*. Strips line up within the run they are in; two mixers are two
+/// windows of whatever height each has been given, so across them there is
+/// nothing to line up with.
+const SENDS_BUS: &str =
+    "//*[@data-window][.//*[@data-test='sends-title']]//strip[@data-target-type='bus']";
+
+/// Every input strip, and the link button each carries while sends are being
+/// wired up.
+const INPUT_STRIPS: &str = "strip[data-target-type='bus-input']";
+const STRIP_LINK: &str = "[data-test='strip-link']";
+
+/// The input strips themselves, as opposed to the sends standing in their place.
+const INPUT_PORTS: &str = "strip[data-target-type='port']";
+
+/// The menu button on a port strip **of the desk**, which is where both
+/// directions a strip is looked along now live.
+///
+/// It used to be the two buttons themselves, taken by `not(.unavailable)` —
+/// which also happened to say *which* strip was being pressed, since only an
+/// input offers sends and only an output offers receives. A menu button is the
+/// same button on every strip, so what tells them apart here is the order the
+/// ports were made in, which is what every test below already decides.
+///
+/// Scoped to the mixer that is not showing routes for the reason
+/// [`MAIN_BUS_MENU`] is: a routes window draws the strip it is *about* at the
+/// head of its run, so once one is up every port-strip selector matches there
+/// too and an index counts strips in two windows at once.
+const PORT_MENUS: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
+     //strip[@data-target-type='port']//*[@data-test='strip-menu']";
+
+/// What every strip in a route section calls itself, in the order the run is
+/// drawn in. Scoped to the window showing routes for the reason the two above
+/// are: the desk is still on screen behind it and every plain strip selector
+/// matches there too. The name band holds a glyph and a name, and only the
+/// second of them is a bare `span`.
+const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
+     //strip/channel/span[not(@class)]";
+
+/// Every tab standing for a mixer. A box holding one window draws no tab strip
+/// at all, so none of these is one mixer and two of them is two.
+const MIX_TABS: &str = "[data-tab^='mix:']";
+
+/// What the routes mixer calls itself in its own titlebar.
+///
+/// Read here rather than off the heading inside it, which is the same sentence
+/// the other way round: a run with nothing in it — a strip whose routes are all
+/// unwired, seen while the surface is locked — leaves that heading standing in a
+/// box with no height, and WebDriver reads the text of anything that is not
+/// *displayed* as empty. The titlebar is drawn whatever is under it.
+const ROUTES_TITLE: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
+     //*[@class='window-title-text']";
+
+/// Where a route is taken from the strip it leaves, and the four points its menu
+/// offers. The button draws the point it is at, so the class on the glyph is the
+/// answer without opening anything — and it lives in the route strip's own menu
+/// now, so only the one whose menu is up is on the page.
+const SOURCE_TAP: &str = "[data-test='source-tap']";
+const TAP_POINTS: &str = ".form-toggle-tap";
+
+/// The menu button on each of the three kinds of route strip, which is where a
+/// route says where it is taken from.
+const SEND_MENU: &str = "strip[data-target-type='bus-input'] [data-test='strip-menu']";
+const DIRECT_MENU: &str = "strip[data-target-type='direct'] [data-test='strip-menu']";
+const BUS_OUT_MENU: &str = "strip[data-target-type='bus-output'] [data-test='strip-menu']";
+
+/// One group's pages, and the one it is turned to. They stand at the head of the
+/// run they page rather than in its heading.
+const PAGE: &str = "[data-test='mix-page']";
+const PAGE_ACTIVE: &str = "[data-test='mix-page'].active";
+
+/// The row holding both of the presses about whether a strip is on the surface
+/// at all: hidden from this view, or taken off the mixer entirely.
+///
+/// Named by what is *in* it rather than by a class of its own, because every
+/// line of a strip is the same `row` (which is the point of the row), and
+/// what tells this one apart is that it holds those two.
+const PORT_TOOLS: &str = "strip[data-target-type='port'] \
+     row:has([data-test='strip-shown']):has([data-test='strip-remove'])";
+
+/// The same row on a send strip. See [`PORT_TOOLS`].
+const SEND_TOOLS: &str = "strip[data-target-type='bus-input'] \
+     row:has([data-test='strip-shown']):has([data-test='strip-remove'])";
+
+/// Locked, a mixer is faders. Everything that says what it *shows* (the name,
+/// the group toggles, the page size, and the eye on each strip) belongs to the
+/// arrangement rather than to the mix, so it appears with the edit lock and goes
+/// with it.
+#[tracing::instrument(skip_all)]
+pub async fn what_a_view_shows_is_said_only_while_unlocked(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.wait_count(EDIT_BAR, 0).await?;
+    driver.wait_count(STRIP_SHOWN, 0).await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.wait_count(EDIT_BAR, 1).await?;
+    // One eye per strip on the surface, so at least the bus has one.
+    ensure!(
+        !driver.find_all(By::Css(STRIP_SHOWN)).await?.is_empty(),
+        "no strip offered to be hidden"
+    );
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.wait_count(EDIT_BAR, 0).await?;
+    driver.wait_count(STRIP_SHOWN, 0).await?;
+    Ok(())
+}
+
+/// Send to fader: pressing a bus's sources button opens a mixer of its own,
+/// showing the sends feeding that bus and saying whose they are. Unlocked, every
+/// input is there whether or not it is routed, each with the button that makes
+/// the route.
+///
+/// A mixer rather than the inputs section given over in place, which is what it
+/// used to be: a desk shows you the sends *and* the inputs, and a section that
+/// has to be handed back is one you cannot work either side of.
+#[tracing::instrument(skip_all)]
+pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // The surface ships with one bus and no ports, so there is an input to
+    // make before there is a send to make.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver
+        .find_one_by("[data-test='add-input']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("strip[data-target-type='port']", 1)
+        .await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // Nothing is sending yet, so the section is the inputs and has no title
+    // naming a bus.
+    driver.wait_count(SENDS_TITLE, 0).await?;
+
+    driver.strip_menu(BUS_MENU, 0, "receives").await?;
+
+    // The section is now the bus's, and says so.
+    driver.wait_count(SENDS_TITLE, 1).await?;
+
+    let title = driver
+        .find_one_by(SENDS_TITLE)
+        .await?
+        .prop("textContent")
+        .await?;
+    ensure!(
+        title.contains("main"),
+        "sends are not titled by the bus: {title}"
+    );
+
+    // Locked there is nothing routed, so nothing to ride. Unlocking puts
+    // every input there with the button that would route it — and it is
+    // *this* mixer's lock, not the one the inputs are drawn under.
+    driver.wait_count(INPUT_STRIPS, 0).await?;
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+    // The input is offered even though nothing routes it yet, carrying the
+    // button that would.
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+    driver.wait_count(STRIP_LINK, 1).await?;
+
+    // Read from the bus's side, the far end of a send is its *source*, so
+    // that is what it is called here. The same link is called "main" in the
+    // run read from the port's side; one send, two names, neither of them
+    // the strip the run is already titled after. The bus itself is drawn
+    // below the run, which is what a send is read beside.
+    driver
+        .wait_texts(By::XPath(ROUTE_NAMES), ["main", "input1"])
+        .await?;
+
+    // Pressing it routes the send, and the button says so at once.
+    driver.find_one_by(STRIP_LINK).await?.click().await?;
+    driver
+        .wait_count("[data-test='strip-link'].active", 1)
+        .await?;
+
+    // Routed, so it survives the surface being locked.
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+    // And pressing it again takes the route back out, which is the half
+    // that was missing: the button has to work both ways.
+    driver.find_one_by(STRIP_LINK).await?.click().await?;
+    driver
+        .wait_count("[data-test='strip-link'].active", 0)
+        .await?;
+
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+    driver.wait_count(INPUT_STRIPS, 0).await?;
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+    // Pressing the bus again only ever *opens*, like every press that names
+    // what to look at: a window already up is not an answer to close it.
+    // The inputs never went anywhere, so there is nothing to hand back.
+    driver
+        .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "receives")
+        .await?;
+    driver.wait_count(SENDS_TITLE, 1).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    // It is closed from its own titlebar, like any other window.
+    driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
+    driver.wait_count(SENDS_TITLE, 0).await?;
+    Ok(())
+}
+
+/// **Every channel is between two sets of strips, and both are on offer.**
+///
+/// The gesture that used to be a bus's alone now reads either way and for any
+/// channel: an input port says what it sends to, an output port says what feeds
+/// it, and a bus does both. Which side a strip offers is decided by which side
+/// has an answer — nothing inside livemix feeds an input port, and an output
+/// port feeds nothing inside it, so the button on that side is *absent* rather
+/// than opening an empty run.
+///
+/// The routes drawn are the fader-less kind, which is the other half of the
+/// change: a bus destination and a direct out carry no level, so what the strip
+/// shows is the far end's name and meter and the one button that wires it.
+#[tracing::instrument(skip_all)]
+pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // One input and one output, so there is something on both sides.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver
+        .wait_count("strip[data-target-type='port']", 1)
+        .await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver
+        .wait_count("strip[data-target-type='port']", 2)
+        .await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // **Every channel strip offers both**, one press in: the two directions
+    // live in the strip's own menu now, which is where everything about a
+    // strip that is set once and left has gone. What differs is which of
+    // them has an answer — an input only sends, an output only receives, and
+    // a bus does both — and the side with none is drawn *unavailable* rather
+    // than left out, so one strip's menu is the same shape as the next's.
+    //
+    // Read a strip at a time because only one menu is ever up; the run
+    // itself is what the strips said before this moved, and what is worth
+    // holding is that neither side is ever simply missing.
+    for (menu, index, empty) in [
+        (INPUT_PORTS, 0, "receives"),
+        (INPUT_PORTS, 1, "sends"),
+        (BUS_STRIPS, 0, ""),
+    ] {
+        driver
+            .press_nth(&format!("{menu} [data-test='strip-menu']"), index)
+            .await?;
+
+        driver.wait_count("[data-test='sends']", 1).await?;
+        driver.wait_count("[data-test='receives']", 1).await?;
+        driver
+            .wait_count(
+                "[data-test='sends'].unavailable",
+                usize::from(empty == "sends"),
+            )
+            .await?;
+        driver
+            .wait_count(
+                "[data-test='receives'].unavailable",
+                usize::from(empty == "receives"),
+            )
+            .await?;
+
+        driver.close_menu().await?;
+    }
+
+    // What the input sends to: the bus, and the output port it could feed
+    // directly. Both are offered while the surface is unlocked, each with
+    // the button that would wire it.
+    driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
+
+    driver.wait_count(SENDS_TITLE, 1).await?;
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+    // The send into the bus, which has a fader, and the direct out, which
+    // has none. Both are drawn; only the first is a `bus-input`.
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+    driver
+        .wait_count("strip[data-target-type='direct']", 1)
+        .await?;
+
+    // **And each is named after the far end**, which is the whole of what
+    // the run says: read from the source's side, a send is the *bus* it
+    // feeds. Named after the source instead, every strip here would carry
+    // the name of the one port the section is already titled after, with
+    // nothing anywhere saying which bus any of them went to.
+    driver
+        .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main", "output1"])
+        .await?;
+
+    // **A route rides the far end's fader**, which is the only level there
+    // is: the model carries no gain on a link, and what moves a direct out
+    // is the source strip's own. So the fader, the mute and the solo are
+    // there and they are that strip's — which is what the address on them
+    // says, and is why a surface holding that fader recognises it here.
+    driver
+        .wait_count("strip[data-target-type='direct'] .thumb", 1)
+        .await?;
+    driver
+        .wait_count("strip[data-target-type='direct'] [data-test='mute']", 1)
+        .await?;
+    driver
+        .wait_count("strip[data-target-type='direct'] [data-test='solo']", 1)
+        .await?;
+
+    let control = driver
+        .find_one_by("strip[data-target-type='direct'] .thumb")
+        .await?
+        .attr("data-control")
+        .await?;
+
+    ensure!(
+        control.starts_with("po:") && control.ends_with("/gain"),
+        "a direct out read from the source's side rides the destination \
+             port's own fader, and says so: {control}"
+    );
+
+    // Wiring the direct out from here is one press, and it says so at once.
+    driver
+        .press_nth(
+            "strip[data-target-type='direct'] [data-test='strip-link']",
+            0,
+        )
+        .await?;
+
+    driver
+        .wait_count(
+            "strip[data-target-type='direct'] [data-test='strip-link'].active",
+            1,
+        )
+        .await?;
+
+    // **And read from the other end it is the same link.** The pencil goes
+    // back down first: there is one routes mixer and it is re-aimed rather
+    // than replaced, so the lock is the same lock and an unlocked panel
+    // would offer every route that *could* be rather than the ones that are.
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+    driver
+        .strip_menu(By::XPath(PORT_MENUS), 1, "receives")
+        .await?;
+
+    driver
+        .wait_texts(SENDS_TITLE, ["output1 receives from"])
+        .await?;
+
+    driver
+        .wait_count("strip[data-target-type='direct']", 1)
+        .await?;
+
+    // The bus is not routed to this output, so locked there is nothing to
+    // show for it; unlocking offers it with the button that would wire it.
+    driver
+        .wait_count("strip[data-target-type='bus-output']", 0)
+        .await?;
+
+    driver.press_nth(By::XPath(RECEIVES_EDIT), 0).await?;
+    driver
+        .wait_count("strip[data-target-type='bus-output']", 1)
+        .await?;
+
+    // **Every one of the four runs is wired from the strip standing in it**,
+    // which is the whole of what unlocking a route section is for: the bus's
+    // delivery into this output is made here, with the same button the send
+    // and the direct out carry.
+    driver
+        .press_nth(
+            "strip[data-target-type='bus-output'] [data-test='strip-link']",
+            0,
+        )
+        .await?;
+
+    driver
+        .wait_count(
+            "strip[data-target-type='bus-output'] [data-test='strip-link'].active",
+            1,
+        )
+        .await?;
+
+    // And it is the same link seen from the bus's own side, which is the
+    // fourth run: the panel is re-aimed and the route is already there,
+    // drawn while it is *locked* because it is wired.
+    driver.press_nth(By::XPath(RECEIVES_EDIT), 0).await?;
+
+    // Either bus strip on screen will do: a routes window draws the bus it
+    // is showing as well, and both are the same bus, so both menus hold the
+    // same press.
+    driver.strip_menu(BUS_MENU, 0, "sends").await?;
+
+    driver.wait_texts(SENDS_TITLE, ["main sends to"]).await?;
+    driver
+        .wait_count("strip[data-target-type='bus-output']", 1)
+        .await?;
+
+    Ok(())
+}
+
+/// **A route that is wired survives the surface being locked, read from either
+/// end.** The bus's own side of that is asserted above; this is the same link
+/// seen from the input port feeding it, which is the reading with no test until
+/// now.
+///
+/// Locked, a route section is what is *there* — so a send that has just been
+/// wired has to still be drawn once the pencil goes back down. It is the whole
+/// of what that section is for: the sends a channel actually has, with the
+/// faders that ride them.
+#[tracing::instrument(skip_all)]
+pub async fn an_input_ports_sends_survive_the_lock(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver
+        .wait_count("strip[data-target-type='port']", 1)
+        .await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
+
+    driver.wait_count(SENDS_TITLE, 1).await?;
+
+    // Nothing is routed yet, and the mixer opens locked, so the run is
+    // empty. Unlocking offers the bus with the button that would wire it.
+    driver.wait_count(INPUT_STRIPS, 0).await?;
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+
+    driver.press_nth(STRIP_LINK, 0).await?;
+    driver
+        .wait_count("[data-test='strip-link'].active", 1)
+        .await?;
+
+    // Routed, so it stays once the pencil goes back down — still named after
+    // the bus it feeds, which is the only thing on it that says where it
+    // goes.
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+    driver
+        .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main"])
+        .await?;
+    Ok(())
+}
+
+/// **One routes mixer, aimed somewhere else.**
+///
+/// A press naming a strip's routes is a press naming what to *look at*, so the
+/// answer is the panel that is already there with something else in it — the
+/// same reading `WindowKind::same_window` gives the routing, rules and links
+/// windows. One per strip was a stored view and a stored window for every strip
+/// a hand had ever pressed, each with a page size and a set of hidden strips
+/// nobody chose, stacking up as tabs for as long as the desk was worked on.
+///
+/// Counted in *tabs*, because that is the only thing that tells one box holding
+/// two windows from one box holding one: a window behind another is not
+/// rendered, so the panel would look the same either way.
+#[tracing::instrument(skip_all)]
+pub async fn one_mixer_shows_whichever_routes_were_asked_for(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
+    driver
+        .wait_texts(By::XPath(ROUTES_TITLE), ["Sends · input1"])
+        .await?;
+
+    // The second press re-aims it. One panel, in the place the first one was
+    // put, showing the other port's run.
+    driver.strip_menu(By::XPath(PORT_MENUS), 1, "sends").await?;
+    driver
+        .wait_texts(By::XPath(ROUTES_TITLE), ["Sends · input2"])
+        .await?;
+    driver.wait_count(MIX_TABS, 0).await?;
+
+    // And the other direction is the same window again, not a third one.
+    driver.strip_menu(BUS_MENU, 0, "receives").await?;
+    driver
+        .wait_texts(By::XPath(ROUTES_TITLE), ["Receives · main"])
+        .await?;
+    driver.wait_count(MIX_TABS, 0).await?;
+    Ok(())
+}
+
+/// **Where a route is taken from is the route's own, and it is set where the
+/// route is drawn.**
+///
+/// A send and a direct out are each taken off a *strip*, and a strip has four
+/// points; which one travels is the ordinary pre/post-fader question every desk
+/// asks of a send. A bus's destination is the one route with no answer, because
+/// what it is handed is the finished mix and there is nothing before it left to
+/// read — so that strip carries no such button, which is the rule every other
+/// control here follows.
+#[tracing::instrument(skip_all)]
+pub async fn a_route_says_where_it_is_taken_from(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // What the input sends to: the bus, and the output it could feed
+    // directly. Both are taken off this strip, so both say where.
+    driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
+    driver.wait_count(SENDS_TITLE, 1).await?;
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+    // One at a time, because a tap point is a setting and settings live in
+    // the strip's own menu — and only one menu is ever up.
+    for menu in [SEND_MENU, DIRECT_MENU] {
+        driver.press_nth(menu, 0).await?;
+        driver.wait_count(SOURCE_TAP, 1).await?;
+        driver.close_menu().await?;
+    }
+
+    // Wired first, so that what follows survives the surface being locked:
+    // choosing a point on a route that is not wired says what it *will*
+    // read and leaves it unwired, which is the whole reason the row it makes
+    // assigns nothing. The link is one of the presses that stayed on the
+    // strip: it is what a hand is doing while the routes are on screen.
+    driver
+        .press_nth(
+            "strip[data-target-type='direct'] [data-test='strip-link']",
+            0,
+        )
+        .await?;
+
+    driver
+        .wait_count(
+            "strip[data-target-type='direct'] [data-test='strip-link'].active",
+            1,
+        )
+        .await?;
+
+    // Moving one is a press and a point: the menu behind the tap button is
+    // the same four the meter's own tap offers, and the button then draws
+    // the one chosen. Two popovers deep, which is what a setting inside a
+    // menu is.
+    driver.strip_menu(DIRECT_MENU, 0, "source-tap").await?;
+
+    driver.wait_count(TAP_POINTS, 4).await?;
+    driver.press_nth(TAP_POINTS, 0).await?;
+
+    driver
+        .wait_count(&format!("{SOURCE_TAP} .tap.pre"), 1)
+        .await?;
+
+    driver.close_menu().await?;
+
+    // And it survives the round trip, which is what says the column reached
+    // the database under the name both ends spell it with.
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    driver.press_nth(DIRECT_MENU, 0).await?;
+    driver
+        .wait_count(&format!("{SOURCE_TAP} .tap.pre"), 1)
+        .await?;
+    driver.close_menu().await?;
+
+    // A bus's destination has none: what it delivers is the finished mix.
+    driver.strip_menu(BUS_MENU, 0, "sends").await?;
+    driver.wait_texts(SENDS_TITLE, ["main sends to"]).await?;
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+    driver
+        .wait_count("strip[data-target-type='bus-output']", 1)
+        .await?;
+
+    driver.press_nth(BUS_OUT_MENU, 0).await?;
+    driver.wait_count(SOURCE_TAP, 0).await?;
+    Ok(())
+}
+
+/// Hiding a strip has to show on the surface that asked for it, immediately.
+/// This is the local-update rule: a change this client made is never reported
+/// back to it, so a mutator that does not apply it here is a button that does
+/// nothing.
+#[tracing::instrument(skip_all)]
+pub async fn hiding_a_strip_shows_on_the_surface_that_asked(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.wait_count(STRIP_SHOWN, 1).await?;
+    driver
+        .wait_count("[data-test='strip-shown'].hidden", 0)
+        .await?;
+
+    driver.find_one_by(STRIP_SHOWN).await?.click().await?;
+
+    // Marked here and now, without waiting for a report that is never coming.
+    driver
+        .wait_count("[data-test='strip-shown'].hidden", 1)
+        .await?;
+    Ok(())
+}
+
+/// A paged group says which strips are on each page and is turned by pressing
+/// one, beside the strips rather than in the heading above them. The buttons are
+/// a way *between* pages rather than part of the arrangement, so unlike the edit
+/// bar they stay once the surface is locked again.
+#[tracing::instrument(skip_all)]
+pub async fn a_paged_group_names_its_pages_beside_the_strips(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // Five inputs at four to a page, so the last page holds the one left
+    // over and has to say so. One at a time: the slot is redrawn as each
+    // port arrives, and a press aimed at the node it replaced is a press
+    // that lands nowhere.
+    for expected in 1..=5 {
+        driver
+            .find_one_by("[data-test='add-input']")
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count(INPUT_PORTS, expected).await?;
+    }
+
+    // Unpaged, there is nothing to turn.
+    driver.wait_count(PAGE, 0).await?;
+
+    driver
+        .find_one_by("[data-test='page-size-4']")
+        .await?
+        .click()
+        .await?;
+
+    // Two pages, each named for the strips on it, and the last one for the
+    // one strip left over rather than for the four slots it had room for.
+    driver.wait_texts(PAGE, ["1–4", "5"]).await?;
+
+    driver.wait_count(INPUT_PORTS, 4).await?;
+    driver.wait_count(PAGE_ACTIVE, 1).await?;
+
+    // The last page holds the one strip it is named after.
+    driver.find_all(By::Css(PAGE)).await?[1].click().await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    // Locked, the surface is faders, but a fader on another page is still
+    // reachable, so the column stays where the edit bar goes.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(EDIT_BAR, 0).await?;
+    driver.wait_count(PAGE, 2).await?;
+
+    driver.find_all(By::Css(PAGE)).await?[0].click().await?;
+    driver.wait_count(INPUT_PORTS, 4).await?;
+    Ok(())
+}
+
+/// Which page a run is turned to is part of what the view shows, so it is
+/// stored with the rest of it: a session is one arrangement looked at from
+/// however many screens are on it, and a page turned on one of them is not a
+/// fact about that browser.
+#[tracing::instrument(skip_all)]
+pub async fn a_turned_page_is_remembered_across_a_reload(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // Five at four to a page, so there is a second page to be on. One at a
+    // time: the slot is redrawn as each port arrives.
+    for expected in 1..=5 {
+        driver
+            .find_one_by("[data-test='add-input']")
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count(INPUT_PORTS, expected).await?;
+    }
+
+    driver
+        .find_one_by("[data-test='page-size-4']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(PAGE, ["1–4", "5"]).await?;
+    driver.find_all(By::Css(PAGE)).await?[1].click().await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    // Back on the page it was left on, holding the one strip that page is
+    // named after, and not on the first, which is where a surface that had
+    // forgotten would come up.
+    driver.wait_texts(PAGE, ["1–4", "5"]).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    // Turning back is remembered the same way round.
+    driver.find_all(By::Css(PAGE)).await?[0].click().await?;
+    driver.wait_count(INPUT_PORTS, 4).await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(INPUT_PORTS, 4).await?;
+
+    Ok(())
+}
+
+/// What a mixer's inputs section has been given over to is part of what that
+/// view *shows*, so it is stored with the rest of it rather than held as
+/// interaction state beside the lock: a mixer given over to a bus's sends is
+/// being used that way for as long as that bus is being worked on, and a surface
+/// that came back showing its inputs is a surface that forgot what it was set
+/// to.
+///
+/// A reload is the only way to ask what the *server* holds: everything drawn
+/// after an edit is this browser's own copy, since a change is never reported
+/// back to whoever made it.
+#[tracing::instrument(skip_all)]
+pub async fn send_to_fader_is_remembered_across_a_reload(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // One input, so the section has something in it either way and what
+    // comes back is not simply an empty column both times.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver
+        .find_one_by("[data-test='add-input']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.wait_count(SENDS_TITLE, 0).await?;
+    driver.strip_menu(BUS_MENU, 0, "receives").await?;
+    driver.wait_count(SENDS_TITLE, 1).await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    // The sends mixer comes back, because what it is showing is stored with
+    // the rest of what a view shows and the window is named after it. The
+    // inputs come back too: they were never given up, which is the point of
+    // the sends being a mixer of their own.
+    driver.wait_count(SENDS_TITLE, 1).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    // Closing it takes both halves: the window, and the view it was named
+    // after. Left behind, the view is read again on the next join and a
+    // mixer reopens for a bus nobody asked about.
+    driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
+    driver.wait_count(SENDS_TITLE, 0).await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    driver.wait_count(SENDS_TITLE, 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    Ok(())
+}
+
+/// A strip drawn in the sends section is still a strip: it stands beside the
+/// bus strips in the group next to it, so it has to be the same height as them.
+/// What makes that true is the chain rail, which every strip keeps and which
+/// expands to take up whatever controls that strip does not have.
+#[tracing::instrument(skip_all)]
+pub async fn a_send_strip_is_the_same_height_as_the_strips_beside_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // One input to send from, then the sends section showing it.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver
+        .find_one_by("[data-test='add-input']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("strip[data-target-type='port']", 1)
+        .await?;
+    driver.strip_menu(BUS_MENU, 0, "receives").await?;
+
+    // Unlocked, so the unrouted input is drawn: this is about how tall a
+    // send strip is, and there has to be one to measure.
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+
+    let send = driver
+        .find_one_by(INPUT_STRIPS)
+        .await?
+        .prop("offsetHeight")
+        .await?;
+
+    let bus = driver
+        .find_one_by_xpath(SENDS_BUS)
+        .await?
+        .prop("offsetHeight")
+        .await?;
+
+    ensure!(
+        send == bus && !send.is_empty(),
+        "a send strip is {send}px beside a bus strip of {bus}px"
+    );
+
+    Ok(())
+}
+
+/// A send strip is the input port's own strip, so it is still an input strip: it
+/// can be hidden from the view and taken off the surface, just as it can in the
+/// inputs column. Losing those made the same port removable in one mixer and not
+/// in the other, which is a surface lying about what it is showing.
+#[tracing::instrument(skip_all)]
+pub async fn a_send_strip_keeps_the_controls_an_input_strip_has(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver
+        .find_one_by("[data-test='add-input']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("strip[data-target-type='port']", 1)
+        .await?;
+
+    // What the input strip offers while unlocked, and that the eye and the
+    // bin share one row rather than costing the strip a row each.
+    driver.wait_count(PORT_TOOLS, 1).await?;
+    driver
+        .wait_count(
+            "strip[data-target-type='port'] [data-test='strip-remove']",
+            1,
+        )
+        .await?;
+
+    driver.strip_menu(BUS_MENU, 0, "receives").await?;
+
+    // The sends mixer comes up locked, and locked it draws only what is
+    // routed — which is nothing yet. Its own pencil is what puts every input
+    // there with the button that would route it.
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+
+    // And the same strip in the sends mixer offers exactly the same.
+    driver.wait_count(SEND_TOOLS, 1).await?;
+    driver
+        .wait_count(
+            "strip[data-target-type='bus-input'] [data-test='strip-shown']",
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            "strip[data-target-type='bus-input'] [data-test='strip-remove']",
+            1,
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// No mixer is special: another is opened from the status bar, which is the
+/// only thing that can work once the workspace is empty, and two of them share
+/// the centre as tabs.
+#[tracing::instrument(skip_all)]
+pub async fn the_status_bar_opens_another_mixer(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // One mixer, so the centre has nothing to tab between.
+    driver.wait_count(".window-tabs .tab", 0).await?;
+
+    // And with no tab naming it, the panel names itself.
+    driver
+        .wait_count("[data-window^='mix:'] .window-title-text", 1)
+        .await?;
+
+    driver.open_window("status-add-mix").await?;
+
+    // Two now, taking turns in the centre.
+    driver.wait_count(".window-tabs .tab", 2).await?;
+
+    // The one in front is named on its tab, so its titlebar does not name it
+    // a second time directly underneath. The titlebar itself stays — it is
+    // what the buttons and the grab handle are — which is why this counts the
+    // name rather than the row.
+    driver
+        .wait_count("[data-window^='mix:'] .window-title-text", 0)
+        .await?;
+    driver
+        .wait_count("[data-window^='mix:'] .window-title", 1)
+        .await?;
+
+    // And pressing the one that is not showing brings it forward.
+    //
+    // This is worth asserting because it broke *silently* and looked like
+    // nothing at all: the press raised the window its tab named and was
+    // then caught on the way up by the box the strip was drawn inside,
+    // which raised whatever was already in front and put it straight back.
+    // The tabs were there, they were tinted, and they did nothing.
+    let background = driver
+        .find_one_by(".window-tabs .tab:not(.active) .tab-text")
+        .await?;
+    let name = background.text().await?;
+    background.click().await?;
+
+    driver
+        .wait_texts(".window-tabs .tab.active .tab-text", [name.as_str()])
+        .await?;
+
+    // And the surface can be closed like any other window, first one
+    // included: back to a single tabless mixer.
+    driver
+        .find_one_by(".window-tabs .tab.active")
+        .await?
+        .click()
+        .await?;
+
+    Ok(())
+}
+
+/// Every window the status bar can open is a **named row of one menu**, grouped
+/// by what it is about, and a row says in words what its picture opens.
+///
+/// This is the whole of what the change bought, so it is what is asserted: the
+/// bar carries one button rather than nine glyphs, the rows read as names, and
+/// routing is a section of its own with the signal's own order down it. A run of
+/// icons would still have passed a test that only checked that the windows can
+/// be opened.
+///
+/// The last look is the one worth having: a row is *marked* once its window is
+/// up, which is what the lit glyph used to say and is the only thing in the menu
+/// that has to be read back out of the model.
+#[tracing::instrument(skip_all)]
+pub async fn the_status_bar_opens_every_window_from_one_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // One button, and nothing else in the bar standing for a window.
+    driver.wait_count("[data-test='status-windows']", 1).await?;
+    driver.wait_count(".context-menu", 0).await?;
+
+    driver.press_nth("[data-test='status-windows']", 0).await?;
+
+    // Three sections, and routing is one of them by itself.
+    driver
+        .wait_texts(
+            ".context-menu .form-hint",
+            ["Worked on", "Routing", "About livemix"],
+        )
+        .await?;
+
+    // Every row, in the order the sections above put them. Read down, the
+    // routing four are the path a signal takes: in, through, out, and the
+    // wiring around a detector.
+    driver
+        .wait_texts(
+            ".context-menu .menu-option",
+            [
+                "New mixer",
+                "New control surface",
+                "Tracks",
+                "Inputs",
+                "Routing",
+                "Outputs",
+                "Sidechains",
+                "Inspector",
+                "Settings",
+            ],
+        )
+        .await?;
+
+    // Nothing is marked yet: none of these windows is part of the layout
+    // livemix ships.
+    driver
+        .wait_count(".context-menu .menu-option.active", 0)
+        .await?;
+
+    driver.press_nth("[data-test='status-routing']", 0).await?;
+
+    // The press opens the window and takes the menu with it.
+    driver.wait_count("[data-window^='routing:']", 1).await?;
+    driver.wait_count(".context-menu", 0).await?;
+
+    // And the row for it is marked the next time the menu is opened, which
+    // is the model being read back rather than the press being remembered.
+    driver.press_nth("[data-test='status-windows']", 0).await?;
+    driver
+        .wait_texts(".context-menu .menu-option.active", ["Routing"])
+        .await?;
+
+    Ok(())
+}
+
+/// A fader's travel is the whole point of a mixer, so a strip takes the height
+/// of the window it is in rather than the height of its own controls.
+///
+/// This is worth a test because it breaks *silently*: the strips still render,
+/// still work, and simply end up stubs in a window with room to spare. It broke
+/// when the workspace stopped being a grid whose one row was `1fr` and became a
+/// flex column, where filling has to be asked for.
+#[tracing::instrument(skip_all)]
+pub async fn strips_fill_the_height_of_the_window_they_are_in(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    // Taller than the strips need, so that "sized by content" and "sized by
+    // the window" are two different answers.
+    driver.set_window_size(1280, 1400).await?;
+    driver.wait_page("page-mix").await?;
+
+    let inner = driver
+        .find_one_by("workspace")
+        .await?
+        .prop("clientHeight")
+        .await?
+        .parse::<f64>()?;
+
+    let groups = driver
+        .find_one_by("groups")
+        .await?
+        .prop("offsetHeight")
+        .await?
+        .parse::<f64>()?;
+
+    ensure!(inner > 0.0, "the surface has no height at all");
+
+    // The strips take everything the workspace has but its own padding.
+    ensure!(
+        groups / inner > 0.9,
+        "the strips come to {groups}px in a {inner}px surface, so they are \
+             sized by their own controls rather than by the window"
+    );
+
+    Ok(())
+}
+
+/// Every mixer closes, the last one included. It was unconditionally present
+/// for a while, so the close button took it out of the open set and the render
+/// put it straight back: a button that did nothing.
+#[tracing::instrument(skip_all)]
+pub async fn the_last_mixer_can_be_closed(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.wait_count("workspace", 1).await?;
+
+    driver
+        .find_one_by(".window .window-btn[title='Close']")
+        .await?
+        .click()
+        .await?;
+
+    // Gone, and the workspace with it.
+    driver.wait_count("workspace", 0).await?;
+
+    // And the status bar brings one back, which is the only way left.
+    driver.open_window("status-add-mix").await?;
+
+    driver.wait_count("workspace", 1).await?;
+    Ok(())
+}
+
+/// A maximized window is drawn over the whole workspace, so nothing else in it
+/// can be seen.
+///
+/// **Measured, because the failure is a sliver.** A box laid out inside its own
+/// dock covers that dock and leaves the rest of the row showing, which looks
+/// like a maximize that half worked — and which of the two it is depends on
+/// which dock the window happened to be in, so it is exactly the kind of thing
+/// that passes a glance.
+#[tracing::instrument(skip_all)]
+pub async fn a_maximized_window_covers_the_workspace(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    // A second window, so there is something behind the first to cover.
+    driver.open_window("status-settings").await?;
+
+    driver.wait_count("[data-window='settings']", 1).await?;
+
+    let row = driver.find_one_by(".workspace-row").await?;
+    let width = row.prop("clientWidth").await?.parse::<f64>()?;
+    let height = row.prop("clientHeight").await?.parse::<f64>()?;
+
+    ensure!(width > 0.0 && height > 0.0, "the workspace has no size");
+
+    driver.open_window("status-add-mix").await?;
+
+    driver.wait_count(".window-tabs .tab", 2).await?;
+
+    driver
+        .press_nth("[data-window^='mix:'] [data-test='window-maximize']", 0)
+        .await?;
+
+    driver.wait_count(".window-maximized", 1).await?;
+
+    let box_ = driver.find_one_by(".window-maximized").await?;
+    let covered_w = box_.prop("offsetWidth").await?.parse::<f64>()?;
+    let covered_h = box_.prop("offsetHeight").await?.parse::<f64>()?;
+
+    ensure!(
+        covered_w >= width && covered_h >= height,
+        "a maximized window is {covered_w}x{covered_h} in a {width}x{height} \
+             workspace, so what is behind it is still on screen"
+    );
+
+    // **And it paints what it covers.** Covering the room is only half of
+    // it: a box is a tab strip and a panel, and only the panel has a
+    // background of its own — so a maximized box with tabs was a band of
+    // nothing across the top through which the titlebar of the window
+    // behind could be read. Which is exactly what "still visible" looked
+    // like, and exactly what a rectangle comparison cannot see.
+    let ground = box_.css("background-color").await?;
+
+    ensure!(
+        !ground.contains("rgba(0, 0, 0, 0)") && ground != "transparent",
+        "a maximized window has no ground of its own ({ground}), so what is \
+             behind its tab strip shows through it"
+    );
+
+    Ok(())
+}
+
+/// The tabs of a box, and the ghost of where a dragged one would land.
+const TABS: &str = ".window-tabs .tab";
+const TAB_GHOST: &str = ".window-tabs .tab-ghost";
+const TAB_TEXT: &str = ".window-tabs .tab:not(.tab-ghost) .tab-text";
+const FIRST_TAB: &str = ".window-tabs .tab:first-child";
+
+/// **A tab being dragged along its own row gives its place to its own ghost.**
+///
+/// The ghost says where the drop lands; the tab says where it is now. Both at
+/// once is one tab drawn twice, in a row that is a tab longer than it can end up
+/// — and the thing being aimed along is that row. Aimed at another box, the tab
+/// stays where it is, because a drag moves nothing until it is dropped.
+#[tracing::instrument(skip_all)]
+pub async fn a_tab_dragged_along_its_row_is_replaced_by_its_ghost(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // Two mixers, taking turns in the centre.
+    driver.open_window("status-add-mix").await?;
+
+    driver.wait_count(TABS, 2).await?;
+
+    let names = driver.find_all_texts(TAB_TEXT).await?;
+    ensure!(names.len() == 2, "expected two tabs: {names:?}");
+
+    // Nothing is being dragged, so there is no ghost.
+    driver.wait_count(TAB_GHOST, 0).await?;
+
+    // The first tab, carried past the second. Held down, so what the row
+    // draws mid-gesture is what is being asked about.
+    let width = driver
+        .find_one_by(FIRST_TAB)
+        .await?
+        .prop("offsetWidth")
+        .await?
+        .parse::<f64>()?;
+
+    driver
+        .find_one_by(FIRST_TAB)
+        .await?
+        .drag_by(width as i64 + 8, 0)
+        .await?;
+
+    // One ghost, and still two tabs in the row: the one that is not moving,
+    // and the ghost standing where the one that is would land.
+    driver.wait_count(TAB_GHOST, 1).await?;
+    driver.wait_count(TABS, 2).await?;
+
+    // Which is to say the tab being carried is *not* also drawn. It was, and
+    // the row read as three things for a box that holds two.
+    let showing = driver.find_all_texts(TAB_TEXT).await?;
+
+    ensure!(
+        showing.len() == 1 && showing[0] == names[1],
+        "the tab being dragged is still in the row: {showing:?}"
+    );
+
+    driver.drop_held().await?;
+
+    // Dropped, the row is two tabs again and in the other order.
+    driver.wait_count(TAB_GHOST, 0).await?;
+    driver
+        .wait_texts(TAB_TEXT, [names[1].as_str(), names[0].as_str()])
+        .await?;
+
+    Ok(())
+}
+
+/// **A window opened while one is maximized joins it as a tab.**
+///
+/// A maximized box is drawn over the whole workspace, so a window placed into a
+/// dock behind one opens where nothing can be seen: the press does something and
+/// the something is invisible until the box is un-maximized, which reads exactly
+/// like a button that does nothing.
+#[tracing::instrument(skip_all)]
+pub async fn a_window_opened_over_a_maximized_one_joins_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    // One mixer in the centre, maximized, and nothing else open.
+    driver.wait_count(".window-tabs .tab", 0).await?;
+    driver
+        .press_nth("[data-window^='mix:'] [data-test='window-maximize']", 0)
+        .await?;
+    driver.wait_count(".window-maximized", 1).await?;
+
+    // Anything opened from the status bar. The settings dock to the side,
+    // which is the case worth testing: without this it would open where the
+    // maximized mixer is covering.
+    driver.open_window("status-settings").await?;
+
+    driver.wait_count("[data-window='settings']", 1).await?;
+
+    // In the maximized box, taking turns with the mixer.
+    driver
+        .wait_count(".window-maximized .window-tabs .tab", 2)
+        .await?;
+
+    // And there is still exactly one box drawn over the workspace, rather
+    // than a second one stacked on top of it.
+    driver.wait_count(".window-maximized", 1).await?;
+
+    Ok(())
+}
+
+/// **The playhead reads the same wherever it is drawn.**
+///
+/// It is one component in two places — the head of the tracks window and the
+/// status bar — which is exactly the claim that was false on sight: the bar made
+/// everything in it bold, so the same reading came out as two different controls
+/// depending on which one you were looking at.
+///
+/// Asserted on the computed style rather than on the markup, because that is
+/// where the difference was: nothing about the component differed at all.
+#[tracing::instrument(skip_all)]
+pub async fn the_playhead_reads_the_same_in_both_places(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // The tracks window, so there are two of them on screen.
+    driver.open_window("status-tracks").await?;
+
+    driver
+        .wait_count("[data-test='transport-clock']", 2)
+        .await?;
+
+    let clocks = driver
+        .find_all(By::Css("[data-test='transport-clock']"))
+        .await?;
+
+    let mut seen = Vec::new();
+
+    for clock in &clocks {
+        let mut style = Vec::new();
+
+        for property in ["font-weight", "font-family", "font-size", "color"] {
+            style.push(clock.css(property).await?);
+        }
+
+        seen.push(style);
+    }
+
+    ensure!(
+        seen.windows(2).all(|pair| pair[0] == pair[1]),
+        "the playhead is set differently depending on where it is drawn: {seen:?}"
+    );
+
+    // And it is set apart from the text around it, which is what a reading
+    // has to be: the bar no longer shouts, so this has to say so itself.
+    let weight = seen
+        .first()
+        .and_then(|style| style.first())
+        .cloned()
+        .unwrap_or_default();
+
+    ensure!(
+        weight.parse::<u32>().is_ok_and(|weight| weight > 400),
+        "the playhead is set in the body weight, so it reads as prose: {weight:?}"
+    );
+
+    Ok(())
+}
+
+/// **A strip is what a hand reaches for while a mix is running, and nothing
+/// else.**
+///
+/// A strip is a column the width of a fader, read across a run of twenty of
+/// them, so every button standing in it is one more thing to look past to find
+/// the mute. What it keeps is the fader, mute, solo, arm, the analyzer, the
+/// effects rail and the surface's own eye and bin; what it is *set up* with —
+/// what it is, where it is wired, what feeds it, its polarity, trim, balance and
+/// where it is metered — is one press further in.
+///
+/// Asserted from both sides, because only one of them is the point: a control
+/// that had quietly stayed on the strip as well would pass a test that only
+/// looked in the menu.
+#[tracing::instrument(skip_all)]
+pub async fn a_strips_settings_are_behind_its_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    /// Everything that moved, by the `data-test` each carries wherever it is
+    /// drawn. The trim is a `rotary`, and a mono input has exactly the one.
+    const MOVED: [&str; 6] = [
+        "config", "routes", "receives", "sends", "polarity", "rotary",
+    ];
+
+    /// The tap point, which is drawn as the settings widget in a menu rather
+    /// than as the bare glyph a strip's rail has room for.
+    const METER_TAP: &str = "meter-tap";
+
+    const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // The strip itself carries one of them: the button that opens the rest.
+    driver.wait_count(PORT_MENU, 1).await?;
+
+    for test in MOVED.into_iter().chain([METER_TAP]) {
+        driver
+            .wait_count(&format!("strip [data-test='{test}']"), 0)
+            .await?;
+    }
+
+    // And what it opens holds every one of them.
+    driver.press_nth(PORT_MENU, 0).await?;
+
+    for test in MOVED.into_iter().chain([METER_TAP]) {
+        driver
+            .wait_count(&format!(".context-menu [data-test='{test}']"), 1)
+            .await?;
+    }
+
+    Ok(())
+}
