@@ -1,4 +1,5 @@
 @use 'sass:color';
+@use 'sass:math';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -200,68 +201,40 @@ strip {
     >readouts {
         display: flex;
         flex-direction: column;
-        gap: $padding-xs;
 
-        > * {
-            // Centred, unlike a reading in a form: these are read *down* a run
-            // of twenty strips rather than along a line of controls, and a
-            // column of numbers pushed to their right edges is a column that
-            // does not line up when one of them is `-∞`.
-            justify-content: center;
-            text-align: center;
+        >readout {
+            @include reading;
+            @include block-variant($text-color, $hover: true);
 
-            // **Neither says `dB`.** The unit is on the fader's own scale an
-            // inch below, said once for both of them; spelled out on a strip
-            // this narrow it is two characters of unit per three of reading.
-            // The hint on each says what it is in words.
-            padding: 0 $padding-xs;
-            font-size: $font-size-sm;
+            height: math.div($input-height, 2);
+            border-radius: 0;
+
+            @include on-mobile {
+                height: math.div($input-height-touch, 2);
+            }
+
+            &:first-child {
+                border-top-left-radius: $border-radius;
+                border-top-right-radius: $border-radius;
+            }
+
+            &:last-child {
+                border-bottom-left-radius: $border-radius;
+                border-bottom-right-radius: $border-radius;
+            }
+
+            &.under {
+                @include block-variant($success-color);
+            }
+
+            &.warn {
+                @include block-variant($warning-color);
+            }
+
+            &.over {
+                @include block-variant($danger-color);
+            }
         }
-    }
-
-    // How far the fader has been pushed, in decibels, and a press to put it back
-    // to unity.
-    //
-    // `reading`'s shape and typography, on the ground a *button* stands on:
-    // `reading`'s own is the window's colour, which is right for a clock in a
-    // toolbar and invisible on a strip — a strip is drawn on that colour, so
-    // what stood here was bold text floating between two rows of blocks. It is
-    // also the one reading in the application that is pressable, so it takes the
-    // hover with it.
-    >readouts > readout {
-        @include reading;
-        @include block-variant($text-color, $hover: true);
-    }
-}
-
-// What the peak marker — the white line floating in the meter — is at, in
-// decibels.
-//
-// **A reading with a colour, and the colour is the reading.** The number says
-// where the loudest of the last moment landed and the ground says what that
-// means: fine, close to the ceiling, or over it. Which is why the bands are two
-// thresholds rather than a gradient — the whole point of it is to be answerable
-// without being read.
-//
-// Tinted with `block-variant`, which is how every button on the strip is tinted:
-// this stands in a run of them and a second recipe for "a control in the danger
-// colour" is two of them drifting apart.
-//
-// Placed here rather than beside the meters in `_controls.scss` because it is
-// laid out by the strip that holds it; what it *is* is the `reading` above.
-peak-readout {
-    @include reading;
-
-    &.under {
-        @include block-variant($success-color);
-    }
-
-    &.warn {
-        @include block-variant($warning-color);
-    }
-
-    &.over {
-        @include block-variant($danger-color);
     }
 }
 

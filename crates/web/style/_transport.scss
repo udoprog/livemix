@@ -25,6 +25,7 @@
 // control from the other. What it says about itself now is only how wide it is.
 .transport-clock {
     @include reading;
+    @include control-height;
 
     // `h:mm:ss.mmm` — the whole reading, so the controls beside it do not slide
     // as the hours tick over.

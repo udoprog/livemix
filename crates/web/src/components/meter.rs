@@ -138,6 +138,10 @@ struct Motion {
     /// The bar, in knob units.
     level: f32,
     peak: PeakMarker,
+    /// Which reset of this target's marker the one above is holding; see
+    /// [`crate::GlobalSamples::reset_peak`]. Noticed on the next frame, which
+    /// every meter is already drawing.
+    epoch: u32,
 }
 
 pub(crate) enum Msg {
@@ -204,11 +208,30 @@ impl MeterCore {
     /// asked twice would move the bar twice as fast. Every shape of meter holds
     /// a core of its own, which is what lets them ask independently and still
     /// agree — same samples, same settings, same elapsed frame.
-    fn advance_position(&self, incoming: f32) -> (f32, Option<f32>) {
+    ///
+    /// `source` is what the marker's resets are counted against, and is the
+    /// only reason the level's own source is named here: a press on one readout
+    /// drops the marker every shape reading that target is holding, and each of
+    /// them notices by the count having moved rather than by being told.
+    fn advance_position(&self, source: Option<SampleTarget>, incoming: f32) -> (f32, Option<f32>) {
         let target = gain::from_gain(incoming, gain::FADER_STEPS) as f32;
 
         let mut motion = self.motion.borrow_mut();
-        let Motion { clock, level, peak } = &mut *motion;
+        let Motion {
+            clock,
+            level,
+            peak,
+            epoch,
+        } = &mut *motion;
+
+        if let Some(source) = source {
+            let latest = self.samples.peak_epoch(source);
+
+            if *epoch != latest {
+                *epoch = latest;
+                peak.reset();
+            }
+        }
 
         let elapsed = clock.tick();
         *level = self
@@ -225,8 +248,8 @@ impl MeterCore {
     }
 
     /// The same, as percentages of the meter's travel.
-    fn advance(&self, incoming: f32) -> (f32, Option<f32>) {
-        let (level, peak) = self.advance_position(incoming);
+    fn advance(&self, source: Option<SampleTarget>, incoming: f32) -> (f32, Option<f32>) {
+        let (level, peak) = self.advance_position(source, incoming);
         let percent = |value: f32| (value / SPAN * 100.0).clamp(0.0, 100.0);
         (percent(level), peak.map(percent))
     }
@@ -284,14 +307,15 @@ impl Component for Meter {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let levels = self.core.levels(ctx.props().sample_source.target());
+        let source = ctx.props().sample_source.target();
+        let levels = self.core.levels(source);
 
         let level = match ctx.props().channel {
             Some(channel) => levels.channel(channel),
             None => levels.peak(),
         };
 
-        let (bar, peak) = self.core.advance(level);
+        let (bar, peak) = self.core.advance(source, level);
 
         // The cover masks the meter from the top down, so it is the inverse of
         // the bar.
@@ -352,7 +376,7 @@ impl Component for LineMeter {
             None => levels.peak(),
         };
 
-        let (bar, peak) = self.core.advance(level);
+        let (bar, peak) = self.core.advance(Some(ctx.props().target), level);
 
         html! {
             <line-meter class={&ctx.props().class}>
@@ -426,28 +450,69 @@ pub(crate) struct PeakReadoutProps {
 /// otherwise read.
 pub(crate) struct PeakReadout {
     core: MeterCore,
+    /// Built once, because it carries nothing: this renders on every meter
+    /// frame, and a callback made in `view` would be a new one sixty times a
+    /// second for a press that is always the same press.
+    onclick: Callback<MouseEvent>,
+}
+
+/// [`PeakReadout`]'s own messages: the core's, and the one press it has.
+///
+/// A wrapper rather than a variant added to [`Msg`], which the other two shapes
+/// share and neither of which has anything to reset — [`MeterCore::create`]
+/// already asks only that the core's messages convert *into* the component's,
+/// which is exactly this.
+pub(crate) enum PeakMsg {
+    Core(Msg),
+    /// Drop the marker, here and in every other meter reading this target.
+    Reset,
+}
+
+impl From<Msg> for PeakMsg {
+    #[inline]
+    fn from(msg: Msg) -> Self {
+        Self::Core(msg)
+    }
 }
 
 impl Component for PeakReadout {
-    type Message = Msg;
+    type Message = PeakMsg;
     type Properties = PeakReadoutProps;
 
     fn create(ctx: &Context<Self>) -> Self {
         Self {
             core: MeterCore::create(ctx),
+            onclick: ctx.link().callback(|_: MouseEvent| PeakMsg::Reset),
         }
     }
 
-    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
-        self.core.update(msg)
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+        match msg {
+            PeakMsg::Core(msg) => self.core.update(msg),
+            PeakMsg::Reset => {
+                // **The target's, not this readout's.** A held peak belongs to
+                // what was measured, and the number here and the line floating
+                // in the meter beside it are that one reading drawn twice; a
+                // reset that cleared only what was pressed would leave the two
+                // disagreeing.
+                if let Some(target) = ctx.props().sample_source.target() {
+                    self.core.samples.reset_peak(target);
+                }
+
+                // Nothing to redraw *for*: the marker is read on the next frame,
+                // which this is already drawing.
+                false
+            }
+        }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let levels = self.core.levels(ctx.props().sample_source.target());
+        let source = ctx.props().sample_source.target();
+        let levels = self.core.levels(source);
 
         // The loudest channel, which is what the marker beside a stereo fader
         // reads: a strip has one of these and two meters.
-        let (_, peak) = self.core.advance_position(levels.peak());
+        let (_, peak) = self.core.advance_position(source, levels.peak());
 
         // No marker is nothing having been loud enough to leave one, which reads
         // as silence rather than as a blank: the band beside it is a reading and
@@ -459,13 +524,14 @@ impl Component for PeakReadout {
         let band = peak_band(gain::db(gain));
 
         html! {
-            <peak-readout
-                class={classes!(band, ctx.props().class.clone())}
+            <readout
+                class={classes!("clickable", band, ctx.props().class.clone())}
                 data-test="peak"
                 title={ctx.props().title.clone()}
+                onclick={&self.onclick}
             >
                 {gain::to_db(gain).to_string()}
-            </peak-readout>
+            </readout>
         }
     }
 }

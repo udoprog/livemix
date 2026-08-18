@@ -81,6 +81,7 @@ tutorial-panel {
 // here to press.
 .tutorial-page {
     @include reading;
+    @include control-height;
 
     min-width: 4ch;
 }

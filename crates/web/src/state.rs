@@ -1583,12 +1583,25 @@ where
 
 struct GlobalSamplesState {
     samples: RefCell<Samples>,
+    /// How many times each target's peak marker has been dropped.
+    ///
+    /// **A counter compared by both sides**, like the transport's seek
+    /// generation and a lane's arrangement: a marker is *ballistics*, held in
+    /// whichever component is drawing it, and one target is drawn by several at
+    /// once — the strip's meter, its readout, a surface cell. A reset that only
+    /// reached the thing pressed would drop the number and leave the line
+    /// floating above it, which is one reading disagreeing with itself.
+    ///
+    /// So nothing is pushed anywhere: this moves, and every meter notices on
+    /// its next frame, which it is already drawing.
+    peak_resets: RefCell<HashMap<SampleTarget, u32>>,
 }
 
 impl GlobalSamplesState {
     pub(crate) fn new() -> Self {
         Self {
             samples: RefCell::new(Samples::new()),
+            peak_resets: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -1616,6 +1629,29 @@ impl GlobalSamples {
     #[inline]
     pub(crate) fn samples(&self) -> &RefCell<Samples> {
         &self.state.samples
+    }
+
+    /// Drop the peak marker every meter reading `target` is holding.
+    ///
+    /// The press is on one readout and the answer is the target's, because a
+    /// held peak *is* the target's: the number and the line in the meter beside
+    /// it are the same reading drawn twice.
+    pub(crate) fn reset_peak(&self, target: SampleTarget) {
+        let mut resets = self.state.peak_resets.borrow_mut();
+        let epoch = resets.entry(target).or_default();
+        *epoch = epoch.wrapping_add(1);
+    }
+
+    /// How many times `target`'s marker has been dropped. Compared rather than
+    /// read: what a meter does about it is notice that the number has moved.
+    #[inline]
+    pub(crate) fn peak_epoch(&self, target: SampleTarget) -> u32 {
+        self.state
+            .peak_resets
+            .borrow()
+            .get(&target)
+            .copied()
+            .unwrap_or(0)
     }
 }
 

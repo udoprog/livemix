@@ -216,6 +216,19 @@ impl PeakMarker {
 
         Some(self.value)
     }
+
+    /// Drop the marker, so the next frame takes whatever the bar is at.
+    ///
+    /// **Back to the default rather than down to the bar**, which is what makes
+    /// this one line: a marker that has seen nothing sits below anything it can
+    /// be shown, so the very next `advance` takes the level outright. Dropping
+    /// it *to* a level would need the level, and the whole point of clearing a
+    /// held peak is that it is a press with nothing to say about where the
+    /// signal is now.
+    #[inline]
+    pub(crate) fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// The browser's monotonic clock, sampled once per drawn frame.
@@ -311,6 +324,38 @@ mod tests {
         peak.advance(-60.0, 0.6, PeakHold::Short, Release::Fast, SPAN);
         assert!(peak.value < -10.0);
         assert!(peak.value >= -60.0);
+    }
+
+    /// **A marker cleared by hand takes the level it is given next**, rather
+    /// than going on holding the loudest moment of whatever has already
+    /// happened.
+    ///
+    /// The point of clearing a held peak is to ask the question again from here
+    /// — you have changed something and want to know what it does now — so a
+    /// reset that merely restarted the hold, leaving the old value in place,
+    /// would answer the previous question more slowly.
+    #[test]
+    fn a_cleared_peak_marker_starts_again_from_the_level() {
+        let mut peak = PeakMarker::default();
+
+        assert_eq!(
+            peak.advance(-3.0, 0.0, PeakHold::Long, Release::Fast, SPAN),
+            Some(-3.0)
+        );
+
+        // Well inside a long hold, so nothing has begun to fall.
+        assert_eq!(
+            peak.advance(-40.0, 0.5, PeakHold::Long, Release::Fast, SPAN),
+            Some(-3.0)
+        );
+
+        peak.reset();
+
+        assert_eq!(
+            peak.advance(-40.0, 0.016, PeakHold::Long, Release::Fast, SPAN),
+            Some(-40.0),
+            "a cleared marker takes the next level outright"
+        );
     }
 
     #[test]

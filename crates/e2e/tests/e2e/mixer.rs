@@ -840,6 +840,26 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
         .wait_count(&format!("{READOUTS} [data-test='peak'].under"), 1)
         .await?;
 
+    // **The peak is pressable, and says so.** A held marker is the one reading
+    // here that goes stale — it is the loudest moment of whatever has already
+    // happened — so clearing it is how the question gets asked again from now.
+    // What is asserted is the affordance and that the press lands: a suite
+    // running livemix without audio never sees a peak above silence, so there
+    // is no marker for it to be seen falling from.
+    driver
+        .wait_count(&format!("{READOUTS} [data-test='peak'].clickable"), 1)
+        .await?;
+
+    driver
+        .find_one_by(&format!("{READOUTS} [data-test='peak']"))
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count(&format!("{READOUTS} [data-test='peak'].under"), 1)
+        .await?;
+
     // And both stand on a ground, which is the whole of what "not a caption"
     // means here.
     // Both are a `readout` — the position and the peak are the same reading
