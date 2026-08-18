@@ -256,7 +256,12 @@ strip-record-label = R
 # The heading of the section holding the meter's tap, and the button in it. One
 # key for both: the section and the menu the button opens are the same question
 # asked twice, and two spellings of it would be two things to keep in step.
-strip-meter-tap-title = Meter & analyzer
+#
+# **A heading says the question, not the thing.** With the value beneath it the
+# pair reads as a sentence — *metered from post-fader* — and it lines up with the
+# route's tap below it, which is the same shape asked about something else. It
+# said "Read from" over both of them, which named neither and covered both.
+strip-meter-tap-title = Metered from
 # The other tap on a route strip, and its own section. A different question from
 # the meter's and worth its own heading: that one is where this strip's level is
 # *read*, this one is which point of the source strip actually travels — which is
@@ -626,11 +631,14 @@ tracks-take-detail = { $track } at { $at }, { $len } long
 
 
 # The sections of a track's own menu, and of a take's.
+# The two directions through a lane, headed as the one pair they are: what it
+# records, and what it plays. They were "Records" and "Playback", a verb and a
+# noun for two halves of one question.
 tracks-menu-tap = Records
 tracks-menu-lane = This track
 tracks-menu-playhead = Playhead
 tracks-menu-stack = Stack
-tracks-menu-feed = Playback
+tracks-menu-feed = Plays
 
 # Where a lane is heard, as opposed to where it records from. The two are the
 # same until you say otherwise, which is what the first of these says.
