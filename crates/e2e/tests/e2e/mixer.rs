@@ -100,27 +100,15 @@ const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
 /// at all, so none of these is one mixer and two of them is two.
 const MIX_TABS: &str = "[data-tab^='mix:']";
 
-/// What the routes mixer calls itself in its own titlebar.
-///
-/// Read here rather than off the heading inside it, which is the same sentence
-/// the other way round: a run with nothing in it — a strip whose routes are all
-/// unwired, seen while the surface is locked — leaves that heading standing in a
-/// box with no height, and WebDriver reads the text of anything that is not
-/// *displayed* as empty. The titlebar is drawn whatever is under it.
-const ROUTES_TITLE: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
-     //*[@class='window-title-text']";
-
 /// Where a route is taken from the strip it leaves, and the four points its menu
 /// offers. The button draws the point it is at, so the class on the glyph is the
-/// answer without opening anything — and it lives in the route strip's own menu
-/// now, so only the one whose menu is up is on the page.
+/// answer without opening anything — and it stands on the route's own rail, so
+/// every route on screen has one.
 const SOURCE_TAP: &str = "[data-test='source-tap']";
 const TAP_POINTS: &str = ".form-toggle-tap";
 
-/// The menu button on each of the three kinds of route strip, which is where a
-/// route says where it is taken from.
-const SEND_MENU: &str = "strip[data-target-type='bus-input'] [data-test='strip-menu']";
-const DIRECT_MENU: &str = "strip[data-target-type='direct'] [data-test='strip-menu']";
+/// The menu button on the one kind of route strip with no such tap: what a bus
+/// delivers is the finished mix, so there is nothing before it left to read.
 const BUS_OUT_MENU: &str = "strip[data-target-type='bus-output'] [data-test='strip-menu']";
 
 /// One group's pages, and the one it is turned to. They stand at the head of the

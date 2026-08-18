@@ -2614,6 +2614,23 @@ impl Bridge {
                     // since every event in this loop can touch it.
                     node_changed |= host_changed;
 
+                    // **And the rules are asked again.**
+                    //
+                    // A rule's own end is resolved through `strip_endpoint`,
+                    // which answers for a *channel of this port* — so a port
+                    // that just widened has an end that did not exist a moment
+                    // ago, and one that narrowed has lost one. Neither is a
+                    // graph event and neither touches the desired set, so
+                    // nothing else here dirties the reconciler: a stereo port
+                    // taken to mono and back came up with its second channel
+                    // unwired, holding a rule that named exactly what it should
+                    // have been wired to. Whether it *is* wired is the
+                    // reconciler's answer, and this is what asks for it.
+                    //
+                    // Coalesced like every other reason to reconcile, so an edit
+                    // that touches a dozen ports still costs one pass.
+                    self.graph.dirty = true;
+
                     // And the device beside it, which is a node of its own with
                     // its own two sets of ports to keep in step.
                     if let Some(index) = mapping.device {

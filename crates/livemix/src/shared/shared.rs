@@ -402,6 +402,14 @@ impl<'a> SharedState<'a> {
     /// gives a thing that has just been created. Nobody can be holding a newer
     /// copy of that, so there is nothing for the report to arrive over the top
     /// of, and the client that asked has no other way of learning it.
+    ///
+    /// **And for a cascade**, which is the same thing said about a removal: a
+    /// client that narrows a port asks for the *port*, and what goes with it is
+    /// livemix's own answer to that. Attributed, the browser that asked is the
+    /// one place the removal never reaches — so it keeps a link the server no
+    /// longer has, offers it for editing, and every edit lands on
+    /// `set_graph_link_rule` finding nothing and reporting nothing. A rule that
+    /// is on screen and does nothing whatsoever.
     #[inline]
     fn notify_created(&self, event: ClientEvent) {
         self.restate_arrangement(&event);
@@ -1255,6 +1263,13 @@ impl<'a> SharedState<'a> {
 
             // Cascade: drop any graph links that referenced this port so shared
             // state stays consistent with the database cascade.
+            //
+            // **Reported unattributed**, like a creation and for the same
+            // reason: the client asked for the *port*, and which links go with
+            // it is livemix's own answer. Attributed, the browser that asked is
+            // the one place the removal never reaches — so it keeps links
+            // pointing at a port it has already dropped, and a rules window
+            // named after one of them can never be pruned.
             let removed = {
                 let mut graph_links = self.inner.graph_links.lock();
                 let removed = graph_links
@@ -1271,7 +1286,7 @@ impl<'a> SharedState<'a> {
             };
 
             for id in removed {
-                self.notify(ClientEvent::GraphLinkRemoved(id));
+                self.notify_created(ClientEvent::GraphLinkRemoved(id));
             }
 
             // Cascade into every bus that routed the port, mirroring the
@@ -1316,9 +1331,24 @@ impl<'a> SharedState<'a> {
         self.inner.plugins.lock().remove(&host);
     }
 
-    /// Remove the given port.
+    /// Edit a port, reporting it if the edit changed anything.
+    ///
+    /// **Narrowing a port keeps the rules on the channel it loses.** It used to
+    /// delete them — a stereo port taken to mono lost its right-hand rules
+    /// outright — which is the opposite of what the rules window says about a
+    /// channel that is not there (`rules-channel-absent`: *these rules are kept,
+    /// and take effect again if it comes back*), and it is the wrong answer for
+    /// the same reason a rule may name a device that is unplugged: a rule is
+    /// written against a graph that moves, and a port going mono for an
+    /// afternoon is exactly that.
+    ///
+    /// Nothing has to be torn down here for that to be safe. A rule's own end is
+    /// resolved per channel (`Bridge::strip_endpoint`), so a rule naming a
+    /// channel the port has not got resolves to nothing, and
+    /// `reconcile_graph_links` takes its links down and puts them back when the
+    /// channel returns — the same path an unplugged device already takes.
     pub(crate) fn update_port(&self, port_id: PortId, edit: impl FnOnce(&mut Port) -> bool) {
-        let channels = {
+        {
             let mut ports = self.inner.ports.lock();
 
             let Some(port) = ports.get_mut(&port_id) else {
@@ -1328,34 +1358,9 @@ impl<'a> SharedState<'a> {
             if !edit(port) {
                 return;
             }
-
-            port.kind.channels()
-        };
+        }
 
         self.notify(ClientEvent::PortUpdated(port_id));
-
-        // Narrowing a port (stereo -> mono) drops channels that graph links may
-        // still be attached to, so those links go with them rather than
-        // silently pointing at a channel that no longer exists.
-        let removed = {
-            let mut graph_links = self.inner.graph_links.lock();
-
-            let removed = graph_links
-                .iter()
-                .filter(|(_, gl)| gl.port == port_id && gl.channel as usize >= channels)
-                .map(|(&id, _)| id)
-                .collect::<Vec<_>>();
-
-            for id in &removed {
-                graph_links.remove(id);
-            }
-
-            removed
-        };
-
-        for id in removed {
-            self.notify(ClientEvent::GraphLinkRemoved(id));
-        }
     }
 
     /// Enable or disable spectrum analysis for a port.
@@ -7387,6 +7392,52 @@ mod tests {
             Some(None),
             "and the lane is still there, holding whatever is on it"
         );
+    }
+
+    /// **Narrowing a port keeps the rules on the channel it loses.**
+    ///
+    /// It used to delete them: a stereo port taken to mono lost its right-hand
+    /// rules outright, so taking it back to stereo came up with that channel
+    /// unwired and nothing anywhere saying what had gone. That is the opposite
+    /// of what the rules window tells you about a channel that is not there —
+    /// *these rules are kept, and take effect again if it comes back* — and it
+    /// is wrong for the same reason a rule may name a device that is unplugged:
+    /// a rule is written against a graph that moves.
+    ///
+    /// Nothing has to be torn down for that to be safe. A rule's own end is
+    /// resolved per channel, so one naming a channel the port has not got
+    /// resolves to nothing and `reconcile_graph_links` takes its links down —
+    /// the same path an unplugged device already takes.
+    #[test]
+    fn a_narrowed_port_keeps_the_rules_on_the_channel_it_lost() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Stereo);
+        let port_id = *state.ports().lock().keys().next().unwrap();
+
+        state.add_graph_link(port_id, 0, api::Rule::All { rules: Vec::new() });
+        state.add_graph_link(port_id, 1, api::Rule::All { rules: Vec::new() });
+
+        let channels = |state: &super::SharedState| {
+            let links = state.graph_links().lock();
+            let mut channels = links
+                .values()
+                .filter(|gl| gl.port == port_id)
+                .map(|gl| gl.channel)
+                .collect::<Vec<_>>();
+            channels.sort_unstable();
+            channels
+        };
+
+        assert_eq!(channels(&state), [0, 1]);
+
+        state.set_port_kind(port_id, api::Kind::Mono);
+        assert_eq!(channels(&state), [0, 1], "the rule survives the narrowing");
+
+        state.set_port_kind(port_id, api::Kind::Stereo);
+        assert_eq!(channels(&state), [0, 1], "and is there when it comes back");
     }
 
     /// **A strip going away detaches its lanes rather than taking them with
