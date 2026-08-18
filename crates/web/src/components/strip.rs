@@ -2199,18 +2199,25 @@ impl Component for Strip {
             [mute, solo]
         });
 
-        // Arming, beside mute and solo because it is the same kind of thing: a
-        // switch that decides what happens to this strip's signal rather than
-        // what it sounds like. Absent on a strip with nothing to capture, which
-        // is the rule every other control here follows — a button that does
-        // nothing still asks to be read.
+        // Arming, on a **row of its own** under mute and solo.
+        //
+        // Those two are a pair — one question about this strip's signal asked
+        // two ways, initialled alike and read together — and a third button
+        // sharing their line made it a run of three across a strip sixty-four
+        // pixels wide, where two barely fit. A row divides its line equally
+        // (`components::row`), so what the third one cost was a third of each of
+        // them.
+        //
+        // And it is not one of the pair: this is the one switch here whose
+        // consequence is a file rather than a sound, which is also why it is
+        // drawn as a circle among two letters and tinted in neither of their
+        // colours. Absent on a strip with nothing to capture, which is the rule
+        // every other control here follows.
         let record = look.record.map(|record| {
             Block::new("record", "record", self.l10n.text("strip-record"))
-                // The record circle, not a letter. It stands among mute and
-                // solo, which are initialled, and the argument for matching them
-                // was that a picture among two letters reads as a different kind
-                // of control — which is true, and is the point: this is the one
-                // switch here whose consequence is a file rather than a sound.
+                // The record circle, not a letter, even though mute and solo
+                // above it are initialled: a picture among two letters reads as
+                // a different kind of control, which is the point.
                 //
                 // It also has to be this. A control surface already draws it as
                 // a record circle (`control.rs`), and the whole claim a surface
@@ -2862,7 +2869,8 @@ impl Component for Strip {
                 {row([menu])}
                 {row(plugins)}
                 {chain}
-                {row(switches.into_iter().flatten().chain(record))}
+                {row(switches.into_iter().flatten())}
+                {row(record)}
 
                 // The reading and the fader itself go together, and go together
                 // with the switches above: a route has no level of its own, so

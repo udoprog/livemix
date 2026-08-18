@@ -1488,6 +1488,27 @@ pub async fn a_strips_settings_are_behind_its_menu(
     // The strip itself carries one of them: the button that opens the rest.
     driver.wait_count(PORT_MENU, 1).await?;
 
+    // **Mute and solo are a pair; arming is not one of them.** A row divides
+    // its line equally between the blocks in it, so a third button on that line
+    // cost each of the other two a third of a strip sixty-four pixels wide —
+    // and what it bought was a switch whose consequence is a file rather than a
+    // sound sitting between the two that are asked together.
+    driver
+        .wait_count(
+            "strip[data-target-type='port'] \
+             row:has([data-test='mute']):has([data-test='solo'])",
+            1,
+        )
+        .await?;
+
+    driver
+        .wait_count(
+            "strip[data-target-type='port'] \
+             row:has([data-test='record']):not(:has([data-test='mute']))",
+            1,
+        )
+        .await?;
+
     for test in MOVED.into_iter().chain([METER_TAP]) {
         driver
             .wait_count(&format!("strip [data-test='{test}']"), 0)
