@@ -1583,6 +1583,19 @@ pub async fn a_strips_settings_are_behind_its_menu(
 
     every_block_is_a_button(driver).await?;
 
+    // **The head of the strip stands on one axis.** Its polarity buttons and its
+    // trim knob are one section under one heading, and a knob takes its share of
+    // the line and centres itself in it — so a row of blocks left where the
+    // reading starts put the two controls of one section on different axes.
+    let polarity = driver
+        .find_one_by(".context-menu .menu-field row:has([data-test='polarity'])")
+        .await?;
+
+    ensure!(
+        polarity.css("justify-content").await? == "center",
+        "the polarity row is not centred in its field"
+    );
+
     Ok(())
 }
 

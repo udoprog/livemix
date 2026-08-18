@@ -149,6 +149,18 @@ row:has(> block.fill) {
     justify-content: start;
 }
 
+// **Except in a field, where the controls are centred under their label.**
+//
+// A `.menu-field` is a heading and the controls it names — the head of a strip
+// is its polarity and its trim — and a knob is not sized by `row-fitted`: it
+// takes its share of the line and centres itself in it (`row > .rotary`). So a
+// row of blocks left where the reading starts and a knob centred in the same
+// column are two controls in one section standing on different axes, which is
+// what the head of the strip looked like.
+.context-menu .menu-field row {
+    justify-content: center;
+}
+
 // **A block in a menu carries a name beside its glyph.** A strip's rail is one
 // control wide, so a button there is its picture and nothing else; a menu has a
 // line per button and can say which is which. The same argument
