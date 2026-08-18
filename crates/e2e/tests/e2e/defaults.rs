@@ -102,7 +102,9 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
 
     // And the far end of the desk: the bus is delivered to the output port. The
     // routes window is a singleton and is re-aimed rather than replaced, so this
-    // is the same panel asked a second question.
+    // is the same panel asked a second question — asked of the bus on the desk,
+    // which the routes panel opened as a tab in front of.
+    driver.raise_tab("Mixer").await?;
     driver.strip_menu(By::XPath(BUS_MENU), 0, "sends").await?;
 
     driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;

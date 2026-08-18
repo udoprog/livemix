@@ -4011,36 +4011,19 @@ impl WindowManager {
 
     /// Where a window lands the first time it is opened.
     ///
-    /// The kind's own answer, except for the one window whose dock is not a fact
-    /// about its kind: a mixer given over to a bus's or a DCA's sends is not the
-    /// surface, it is a panel *beside* it, and opening it in the centre would
-    /// put it in the tabs with the mixer it was opened from, one behind the
-    /// other, which is exactly the two-things-at-once this replaced a section
-    /// with. The left dock, so it reads into the surface from the side the
-    /// signal comes in on.
+    /// **The kind's own answer, for every kind.** A routes mixer used to be the
+    /// exception — forced into the left dock, so it read into the surface from
+    /// the side the signal comes in on — and what that cost was a panel a strip
+    /// wide holding a run of strips, taking its width out of the mixer it was
+    /// answering about. It docks centre with every other mixer now and opens as
+    /// a tab of the box the one that opened it is already in, which is where a
+    /// second view of the same desk belongs: the two take turns rather than
+    /// dividing the room.
     ///
-    /// Asked of the view rather than stored on the window, because the view is
-    /// what says a mixer is a sends mixer, and a second place saying so is a
-    /// second place to disagree.
-    ///
-    /// Which means this is only right for as long as the view has arrived by
-    /// the time the window is placed. A press writes the view and *then* opens
-    /// the window ([`MixView::sends_view`], which writes as it answers because
-    /// the window is named after the id it hands back), but the two reach this
-    /// component as two contexts rather than as one edit, so the order they
-    /// are provided in is what carries that. See the provider stack in
-    /// `main.rs`: `MixView` wraps `OpenWindows` for this reason and no other.
-    /// Read the other way round, every sends mixer is fresh (closing one takes
-    /// its view with it, so the id is never seen twice) and every one of them
-    /// docks centre, in the tabs with the mixer it was opened from, which is
-    /// the two-things-at-once this replaced a section with.
+    /// Nothing is left here but the delegation, and that is worth keeping as a
+    /// method: `misplaced` asks it rather than the kind directly, so where a
+    /// window *opens* stays one answer even when it stops being the kind's.
     fn dock_for(&self, kind: WindowKind) -> DockSide {
-        if let WindowKind::Mix(view) = kind
-            && self.view.feeding(view).is_some()
-        {
-            return DockSide::Left;
-        }
-
         kind.default_dock()
     }
 
@@ -4049,9 +4032,9 @@ impl WindowManager {
     /// one.
     ///
     /// Asked of [`Self::dock_for`] rather than of the kind's own answer, because
-    /// that is what decides where a window opens: a mixer given over to a bus's
-    /// sends opens on the left where its kind says centre, and it has not been
-    /// moved by being where it was put.
+    /// that is what decides where a window opens, and the two need not be the
+    /// same: a window whose dock is a fact about what it is *showing* rather
+    /// than about its kind has not been moved by being where it was put.
     ///
     /// Where it is, and never how big it is: a panel is resized by dragging its
     /// edge or the seam beside it, and counting that would put the button on

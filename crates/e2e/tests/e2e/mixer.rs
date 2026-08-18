@@ -270,13 +270,23 @@ pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
     // Pressing the bus again only ever *opens*, like every press that names
     // what to look at: a window already up is not an answer to close it.
     // The inputs never went anywhere, so there is nothing to hand back.
+    //
+    // The desk is brought forward first: the routes mixer opened as a tab
+    // beside it, so it is behind one now.
+    driver.raise_tab("Mixer").await?;
     driver
         .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "receives")
         .await?;
     driver.wait_count(SENDS_TITLE, 1).await?;
+
+    // And the desk behind it is untouched — read by bringing it forward, since
+    // the two now take turns in one box rather than dividing the workspace.
+    driver.raise_tab("Mixer").await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
 
-    // It is closed from its own titlebar, like any other window.
+    // It is closed from its own titlebar, like any other window — which means
+    // bringing it back to the front first.
+    driver.raise_tab("Fed by · main").await?;
     driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
     driver.wait_count(SENDS_TITLE, 0).await?;
     Ok(())
@@ -421,6 +431,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     // than replaced, so the lock is the same lock and an unlocked panel
     // would offer every route that *could* be rather than the ones that are.
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+    driver.raise_tab("Mixer").await?;
     driver
         .strip_menu(By::XPath(PORT_MENUS), 1, "receives")
         .await?;
@@ -467,9 +478,9 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     // drawn while it is *locked* because it is wired.
     driver.press_nth(By::XPath(RECEIVES_EDIT), 0).await?;
 
-    // Either bus strip on screen will do: a routes window draws the bus it
-    // is showing as well, and both are the same bus, so both menus hold the
-    // same press.
+    // Asked of the bus on the desk, which is behind the routes tab now: the
+    // two take turns in one box, so it is brought forward first.
+    driver.raise_tab("Mixer").await?;
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
 
     driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
@@ -539,13 +550,18 @@ pub async fn an_input_ports_sends_survive_the_lock(
 /// nobody chose, stacking up as tabs for as long as the desk was worked on.
 ///
 /// Counted in *tabs*, because that is the only thing that tells one box holding
-/// two windows from one box holding one: a window behind another is not
-/// rendered, so the panel would look the same either way.
+/// two windows from one holding three: a window behind another is not rendered,
+/// so the panel would look the same either way. A routes mixer docks centre with
+/// the mixer it was opened from, so two is the answer throughout — the desk and
+/// the one panel being re-aimed — and what it is aimed at is read off the tab
+/// that is up, which is where a tabbed window carries its name.
 #[tracing::instrument(skip_all)]
 pub async fn one_mixer_shows_whichever_routes_were_asked_for(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
+    const ACTIVE_TAB: &str = ".window-tabs .tab.active .tab-text";
+
     driver.wait_page("page-mix").await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
@@ -555,25 +571,26 @@ pub async fn one_mixer_shows_whichever_routes_were_asked_for(
     driver.wait_count(INPUT_PORTS, 2).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
+    // One mixer, so the box it is in has nothing to take turns with and draws
+    // no tab strip at all.
+    driver.wait_count(MIX_TABS, 0).await?;
+
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
-    driver
-        .wait_texts(By::XPath(ROUTES_TITLE), ["Feeds · input1"])
-        .await?;
+    driver.wait_texts(ACTIVE_TAB, ["Feeds · input1"]).await?;
+    driver.wait_count(MIX_TABS, 2).await?;
 
     // The second press re-aims it. One panel, in the place the first one was
-    // put, showing the other port's run.
+    // put, showing the other port's run — so still two tabs and not three.
+    driver.raise_tab("Mixer").await?;
     driver.strip_menu(By::XPath(PORT_MENUS), 1, "sends").await?;
-    driver
-        .wait_texts(By::XPath(ROUTES_TITLE), ["Feeds · input2"])
-        .await?;
-    driver.wait_count(MIX_TABS, 0).await?;
+    driver.wait_texts(ACTIVE_TAB, ["Feeds · input2"]).await?;
+    driver.wait_count(MIX_TABS, 2).await?;
 
     // And the other direction is the same window again, not a third one.
+    driver.raise_tab("Mixer").await?;
     driver.strip_menu(BUS_MENU, 0, "receives").await?;
-    driver
-        .wait_texts(By::XPath(ROUTES_TITLE), ["Fed by · main"])
-        .await?;
-    driver.wait_count(MIX_TABS, 0).await?;
+    driver.wait_texts(ACTIVE_TAB, ["Fed by · main"]).await?;
+    driver.wait_count(MIX_TABS, 2).await?;
     Ok(())
 }
 
@@ -679,7 +696,9 @@ pub async fn a_route_says_where_it_is_taken_from(
         .wait_count(&format!("{DIRECT_SOURCE} .tap.pre"), 1)
         .await?;
 
-    // A bus's destination has none: what it delivers is the finished mix.
+    // A bus's destination has none: what it delivers is the finished mix. Asked
+    // of the bus on the desk, which is behind the routes tab.
+    driver.raise_tab("Mixer").await?;
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
     driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
@@ -1035,15 +1054,19 @@ pub async fn send_to_fader_is_remembered_across_a_reload(
     driver.wait_page("page-mix").await?;
 
     // The sends mixer comes back, because what it is showing is stored with
-    // the rest of what a view shows and the window is named after it. The
-    // inputs come back too: they were never given up, which is the point of
-    // the sends being a mixer of their own.
+    // the rest of what a view shows and the window is named after it.
     driver.wait_count(SENDS_TITLE, 1).await?;
+
+    // The inputs come back too: they were never given up, which is the point
+    // of the sends being a mixer of their own. Behind the routes tab it shares
+    // a box with, so it is brought forward to be read.
+    driver.raise_tab("Mixer").await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
 
     // Closing it takes both halves: the window, and the view it was named
     // after. Left behind, the view is read again on the next join and a
     // mixer reopens for a bus nobody asked about.
+    driver.raise_tab("Fed by · main").await?;
     driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
     driver.wait_count(SENDS_TITLE, 0).await?;
 

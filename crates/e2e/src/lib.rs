@@ -755,6 +755,45 @@ impl TestDriver {
             .await
     }
 
+    /// Bring the window whose tab reads `name` to the front of the box it shares.
+    ///
+    /// **Only the front window of a box is drawn**, so every selector naming
+    /// something inside one of the others finds nothing until this has run. A
+    /// window opens as a tab of whatever is already in its dock — a routes mixer
+    /// opens beside the mixer it was opened from — so a test that presses a
+    /// strip on the desk and then reads one in the routes panel has to say which
+    /// it means at each step.
+    ///
+    /// Named by what the tab *says* rather than by `data-tab`, because the case
+    /// that needs telling apart is two windows of the same kind: both mixers are
+    /// `mix:` windows and only their names differ.
+    ///
+    /// Silent when no tab reads that, which includes there being no tab strip at
+    /// all: one window in a box has nothing to take turns with, and a test that
+    /// raises before opening anything is asking for something already true.
+    pub async fn raise_tab(&self, name: &str) -> Result<()> {
+        const TABS: &str = ".window-tabs .tab";
+
+        // Every tab read before any of them is pressed, and then pressed by
+        // index: the press re-renders the strip, so a handle taken before it and
+        // used after it is stale — which is what `press_nth` exists to answer.
+        let mut at = None;
+
+        for (index, tab) in self.find_all(By::Css(TABS)).await?.iter().enumerate() {
+            if tab.text().await? == name {
+                at = Some(index);
+                break;
+            }
+        }
+
+        let Some(at) = at else {
+            return Ok(());
+        };
+
+        tracing::trace!(name, at, "Raising a tabbed window");
+        self.press_nth(TABS, at).await
+    }
+
     /// Put down whatever menu is up, the way a hand does: press the page behind
     /// it.
     ///
