@@ -25,12 +25,18 @@ tokio = { version = "1", features = ["full", "net"] }
 livemix = { path = "../livemix" }
 anyhow = "1.0.99"
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
+# The runner's own arguments. Hand-rolled once and already growing the shapes a
+# parser has: a flag with a value, an alias for cargo's spelling of it, and the
+# handful of libtest flags that are taken and ignored.
+clap = { version = "4.5", features = ["derive"] }
+# The one file this suite puts on a disk, and it is not livemix's: an import goes
+# through a file input, which the browser opens itself. See `Session::write_wav`.
+tempfile = "3.20.0"
 
 [dev-dependencies]
-# Only the persistence test needs these: it is the one test that reads what
+# Only the persistence test needs this: it is the one test that reads what
 # livemix wrote rather than what it is showing.
 api = { path = "../api" }
-tempfile = "3.20.0"
 
 # One binary and one entrypoint, in place of libtest's one-binary-per-file and
 # its thread per core. Every test here is a browser, a geckodriver and a server,

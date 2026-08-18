@@ -36,7 +36,8 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
+use clap::Parser;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
 /// One test's own future, borrowing the browser and the server it was handed.
@@ -124,12 +125,7 @@ impl Suite {
     }
 
     fn try_run(self) -> Result<bool> {
-        let options = Options::parse()?;
-
-        if options.help {
-            print!("{HELP}");
-            return Ok(true);
-        }
+        let options = Options::parse();
 
         let chosen = self
             .tests
@@ -154,7 +150,13 @@ impl Suite {
             .enable_all()
             .build()?;
 
-        runtime.block_on(drive(chosen, &options))
+        runtime.block_on(async move {
+            // Once, and before anything is started: every session is served the
+            // same directory, and a build the first test tripped over would look
+            // like that test being slow. See [`crate::dist`].
+            crate::dist::build().await?;
+            drive(chosen, &options).await
+        })
     }
 }
 
@@ -177,7 +179,7 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
     let queue = Rc::new(RefCell::new(VecDeque::from(tests)));
     let report = Rc::new(RefCell::new(Report::default()));
 
-    let workers = (0..options.parallel.min(total.max(1)))
+    let workers = (0..usize::from(options.parallel).min(total.max(1)))
         .map(|_| worker(queue.clone(), report.clone()))
         .collect::<FuturesUnordered<_>>();
 
@@ -307,103 +309,73 @@ async fn worker(queue: Rc<RefCell<VecDeque<Test>>>, report: Rc<RefCell<Report>>)
 /// one thread, and every livemix server it starts runs on that thread too — each
 /// with a meter frame at 60fps and a poll every second — so sixteen sessions is
 /// a thousand wakeups a second before a single test has been driven anywhere. At
-/// four the thread keeps up and a test takes about as long as it does alone;
-/// past that the whole run slows down together, which is exactly the shape of
-/// failure the old suite kept stretching its timeouts to cover.
+/// a handful the thread keeps up and a test takes about as long as it does
+/// alone; past that the whole run slows down together, which is exactly the
+/// shape of failure the old suite kept stretching its timeouts to cover.
 ///
 /// It is a default and not a limit. `--parallel` is the knob, and a machine with
 /// room to spare should be told so.
-const DEFAULT_PARALLEL: usize = 2;
+const DEFAULT_PARALLEL: u16 = 2;
 
 /// What the run was asked for.
+///
+/// **The flags cargo's habits leave behind are accepted and ignored** rather
+/// than refused — `cargo test -- --nocapture` is what a hand types, and failing
+/// on it would be the runner being pedantic about a request it already grants,
+/// since nothing here captures anything. They are hidden from `--help`, which is
+/// about what this runner *offers*.
+#[derive(Parser)]
+#[command(
+    name = "e2e",
+    about = "The livemix browser suite.",
+    long_about = "The livemix browser suite.\n\n\
+        Also read: E2E_HEADED, which --headed overrides, E2E_DIST to serve a \
+        frontend that is already built rather than building one, and the usual \
+        RUST_LOG.",
+    disable_version_flag = true
+)]
 struct Options {
-    /// How many tests may be in flight at once.
-    parallel: usize,
-    /// Draw the browser where it can be watched.
-    headed: bool,
-    /// Say what would run and run nothing.
-    list: bool,
-    help: bool,
-    /// Substrings a test's name must contain, or exact names under `--exact`.
-    /// Empty means every test.
+    /// Run only the tests whose name contains this. With none, everything runs.
+    #[arg(value_name = "FILTER")]
     filters: Vec<String>,
+
+    /// How many tests to run at once.
+    ///
+    /// Every test is a browser and a livemix, and the orchestrator is one thread
+    /// that hosts every one of those servers, so this is the knob that decides
+    /// whether it can keep up.
+    #[arg(
+        short = 'j',
+        long,
+        alias = "test-threads",
+        default_value_t = DEFAULT_PARALLEL,
+        value_parser = clap::value_parser!(u16).range(1..),
+    )]
+    parallel: u16,
+
+    /// Draw the browser rather than running it headless.
+    #[arg(long)]
+    headed: bool,
+
+    /// Take each FILTER as a whole name rather than a substring.
+    #[arg(long)]
     exact: bool,
+
+    /// Print what would run, and run nothing.
+    #[arg(long)]
+    list: bool,
+
+    #[arg(long, hide = true)]
+    nocapture: bool,
+    #[arg(long, hide = true)]
+    show_output: bool,
+    #[arg(short, long, hide = true)]
+    quiet: bool,
+    #[arg(long, hide = true, value_name = "FORMAT")]
+    format: Option<String>,
 }
 
-const HELP: &str = "\
-The livemix browser suite.
-
-Usage: e2e [OPTIONS] [FILTER]...
-
-A FILTER selects the tests whose name contains it; with none, everything runs.
-
-Options:
-  -j, --parallel <N>     How many tests to run at once (default: 4). Every test
-                         is a browser and a livemix, and the orchestrator is one
-                         thread that hosts every one of those servers, so this is
-                         the knob that decides whether it can keep up.
-      --headed           Draw the browser rather than running it headless.
-      --exact            Take each FILTER as a whole name rather than a
-                         substring.
-      --list             Print what would run, and run nothing.
-  -h, --help             Print this.
-
-Also read: E2E_HEADED, which --headed overrides, E2E_DIST to serve a frontend
-that is already built, and the usual RUST_LOG.
-
-  --test-threads <N> is accepted as a spelling of --parallel, and --nocapture,
-  --show-output and --format are accepted and ignored, so that the habits cargo
-  test leaves behind do not fail the run.
-";
-
 impl Options {
-    fn parse() -> Result<Self> {
-        let mut options = Self {
-            parallel: DEFAULT_PARALLEL.min(
-                std::thread::available_parallelism()
-                    .map_or(DEFAULT_PARALLEL, std::num::NonZeroUsize::get),
-            ),
-            headed: false,
-            list: false,
-            help: false,
-            filters: Vec::new(),
-            exact: false,
-        };
-
-        let mut args = std::env::args().skip(1);
-
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "-h" | "--help" => options.help = true,
-                "--headed" => options.headed = true,
-                "--list" => options.list = true,
-                "--exact" => options.exact = true,
-                // Whatever cargo's own habits leave on the command line. Taken
-                // and ignored rather than refused: `cargo test -- --nocapture`
-                // is what a hand types, and failing on it would be the runner
-                // being pedantic about a request it already grants — nothing
-                // here captures anything.
-                "--nocapture" | "--show-output" | "--quiet" | "-q" => {}
-                "--format" => {
-                    _ = args.next();
-                }
-                "-j" | "--parallel" | "--test-threads" => {
-                    let Some(value) = args.next() else {
-                        bail!("{arg} wants a number after it");
-                    };
-
-                    options.parallel = value.parse::<usize>()?.max(1);
-                }
-                other if other.starts_with('-') => {
-                    bail!("unknown option {other}; try --help");
-                }
-                filter => options.filters.push(filter.to_owned()),
-            }
-        }
-
-        Ok(options)
-    }
-
     fn wants(&self, name: &str) -> bool {
         if self.filters.is_empty() {
             return true;

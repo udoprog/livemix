@@ -40,7 +40,7 @@ pub async fn an_arrangement_reaches_the_database_while_livemix_is_running(
     // Nothing has been arranged yet, so there is no layout to read. Asserted
     // rather than assumed: a database that already held one would make the
     // wait below pass without anything having been written.
-    let before = livemix::session_settings(&db, api::SessionId::DEFAULT).await?;
+    let before = livemix::session_settings(db, api::SessionId::DEFAULT).await?;
 
     ensure!(
         !before.iter().any(|(key, _)| key.matches("layout")),
@@ -63,7 +63,7 @@ pub async fn an_arrangement_reaches_the_database_while_livemix_is_running(
     // one after waiting for the other is a test that fails whenever the two
     // land in different batches.
     loop {
-        let rows = livemix::session_settings(&db, api::SessionId::DEFAULT).await?;
+        let rows = livemix::session_settings(db, api::SessionId::DEFAULT).await?;
 
         let marker = rows.iter().any(|(key, _)| key.matches("layout"));
         let window = rows.iter().any(|(key, _)| api::window_of(key).is_some());

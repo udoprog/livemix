@@ -797,13 +797,34 @@ pub struct Session {
     app: JoinHandle<Result<livemix::Exit>>,
     /// Where the browser reaches this server.
     port: u16,
-    /// This session's own working directory: its database and its takes, taken
-    /// away when it ends.
-    dir: std::path::PathBuf,
+    /// This session's own database, which is a name rather than a place; see
+    /// [`Session::db`].
+    db: String,
+    /// Somewhere to put a file the *browser* has to open, made only if a test
+    /// asks for one and taken away with the session; see [`Session::write_wav`].
+    fixtures: std::sync::OnceLock<tempfile::TempDir>,
 }
+
+/// Where this session's takes are named.
+///
+/// A path that means nothing to any filesystem, because nothing here goes near
+/// one: takes are kept in memory (`livemix::storage::Memory`), and every session
+/// has a store of its own, so one name serves all of them.
+const TRACKS: &str = "/livemix-takes";
 
 impl Session {
     /// Start a livemix, serving the suite's own frontend.
+    ///
+    /// **Nothing this session holds is on disk.** The configuration is a SQLite
+    /// database in memory and the takes are in a `livemix::storage::Memory`;
+    /// there is no directory to make, none to remove, and a run that is killed
+    /// leaves nothing behind. What is being tested is livemix, and nothing here
+    /// doubts that a filesystem works — every line above those four operations
+    /// runs exactly as it does for somebody using the mixer.
+    ///
+    /// It is also what keeps a run honest. Left to their defaults both of these
+    /// are the *developer's own* — their `livemix.db` and their recordings
+    /// folder — read from, written to, and left changed for the next run.
     pub(crate) async fn new() -> Result<Self> {
         let (tx, rx) = oneshot::channel::<()>();
 
@@ -811,46 +832,25 @@ impl Session {
 
         let port = listener.local_addr()?.port();
 
-        // Everything this session writes, in one place: its database and its
-        // takes. **Never the platform's own** — neither the developer's
-        // recordings folder nor their `livemix.db`. A suite that writes into the
-        // directories it is testing against leaves files behind for the next run
-        // and for the next test, and its results stop meaning anything: tests
-        // that passed on a clean machine failed on one that had been used.
-        //
-        // Under `target/`, which is disposable, and named per session so two
-        // tests running side by side cannot see each other's rows or takes.
-        // Removed on the way out, and a run that was killed leaves at most a few
-        // files in a directory cargo already owns.
-        //
-        // A file rather than `:memory:`, which is what this was: the database is
-        // what a handful of tests are *about* (whether an arrangement reached the
-        // disk at all), and one shape for every session is one less way for the
-        // suite to differ from itself. It costs a few kilobytes of `/tmp` per
-        // test and no measurable time, since the writes are rate-limited to one
-        // a second anyway.
+        // Named per session so two tests running side by side cannot see each
+        // other's rows, and `cache=shared` because the pool opens several
+        // connections and a plain `:memory:` would give each of them a private,
+        // empty database — which is also what lets the persistence test read
+        // this one while livemix is still holding it. It exists for exactly as
+        // long as a connection to it does, so it goes when the server does.
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-
-        // The build's own target directory, asked for the way `dist` asks: the
-        // current directory of a test binary is the *crate* it belongs to, so
-        // hanging this off that made a second `crates/e2e/target/` beside the
-        // real one, which nothing cleans and nothing expects.
-        let dir = dist::target_dir()?
-            .join("e2e-sessions")
-            .join(format!("{id}-{port}"));
-
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
+        let db = format!("file:e2e-{id}-{port}?mode=memory&cache=shared");
 
         let app = livemix::Application::new(listener)
             .without_audio()
-            .with_tracks_dir(dir.join("tracks"))
-            .with_config_path(dir.join("config.db"))
-            // Built once per run into a directory of its own, so what is under
-            // test is the frontend built from the code under test rather than
-            // whatever was last left in `crates/web/dist`; see [`crate::dist`].
-            .with_serve_dir(dist::dist().await?)
+            .with_tracks_dir(TRACKS)
+            .with_storage(livemix::storage::Memory::new())
+            .with_config_path(&db)
+            // Built once for the whole run, so what is under test is the
+            // frontend built from the code under test rather than whatever was
+            // last left in `crates/web/dist`; see [`crate::dist`].
+            .with_serve_dir(dist::dist()?)
             // A test only ever ends a session, never restarts one, so the sender
             // going away is the same answer as it being used.
             .with_shutdown(async move {
@@ -860,7 +860,13 @@ impl Session {
 
         let app = tokio::spawn(async move { app.run().await });
 
-        Ok(Self { tx, app, port, dir })
+        Ok(Self {
+            tx,
+            app,
+            port,
+            db,
+            fixtures: std::sync::OnceLock::new(),
+        })
     }
 
     /// Where the browser is pointed for this session.
@@ -872,9 +878,6 @@ impl Session {
     pub(crate) async fn quit(self) -> Result<()> {
         let _ = self.tx.send(());
         self.app.await??;
-
-        // After the server has stopped, so nothing is still writing into it.
-        let _ = std::fs::remove_dir_all(&self.dir);
         Ok(())
     }
 
@@ -883,14 +886,25 @@ impl Session {
     /// **The one thing the rest of the suite cannot observe.** Everything else
     /// is read off the page, which says what the *server* is holding; whether
     /// any of it was ever written down is a different question, and the only way
-    /// to ask it is to read this file while livemix is still running (see
+    /// to ask it is to read the database while livemix is still running (see
     /// [`livemix::session_settings`]).
-    pub fn db(&self) -> std::path::PathBuf {
-        self.dir.join("config.db")
+    ///
+    /// A SQLite URI rather than a path — the database is in memory — which is
+    /// the same string livemix was opened with and reaches the same rows through
+    /// the shared cache.
+    pub fn db(&self) -> &str {
+        &self.db
     }
 
-    /// Write a 16-bit mono WAV of `frames` frames into this session's own
-    /// directory, and answer where it landed.
+    /// Write a 16-bit mono WAV of `frames` frames somewhere the *browser* can
+    /// open it, and answer where it landed.
+    ///
+    /// **The one file this suite puts on a disk**, and it is not livemix's: an
+    /// import goes through a `<input type="file">`, which Firefox opens itself.
+    /// Everything on the far side of that — the bytes livemix is handed, the
+    /// take it makes, the file it keeps — is in memory like the rest of the
+    /// session. The directory is made on the first ask and goes when the session
+    /// does, so a run that imports nothing writes nothing at all.
     ///
     /// **Written out by hand rather than through a library**, because a test
     /// that builds its fixture with the same crate the code under test reads it
@@ -926,20 +940,18 @@ impl Session {
             wav.extend_from_slice(&sample.to_le_bytes());
         }
 
-        let tracks = self.tracks_dir();
-        std::fs::create_dir_all(&tracks)?;
-        let path = tracks.join(name);
+        if self.fixtures.get().is_none() {
+            let _ = self.fixtures.set(tempfile::tempdir()?);
+        }
+
+        let dir = self
+            .fixtures
+            .get()
+            .context("making somewhere to put a fixture")?;
+
+        let path = dir.path().join(name);
         std::fs::write(&path, &wav)?;
         Ok(path)
-    }
-
-    /// Where this session writes its takes.
-    ///
-    /// A test that imports one asks here rather than guessing: the directory is
-    /// per session precisely so that no test can be told where another's files
-    /// are.
-    pub fn tracks_dir(&self) -> std::path::PathBuf {
-        self.dir.join("tracks")
     }
 }
 

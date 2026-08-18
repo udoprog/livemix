@@ -13,50 +13,66 @@
 //! ([`livemix::Application::with_serve_dir`]) now, so the suite builds its own
 //! and points every session at it.
 //!
+//! ## Once, before anything runs
+//!
+//! [`build`] is called once by the runner, ahead of the first test, and every
+//! session is then handed [`dist`]. It used to be lazy — behind a `OnceCell` the
+//! first session to ask would trip — which was the only way to do it while cargo
+//! was compiling a binary per test file, and is one more thing to reason about
+//! now that the suite is one binary with one entrypoint. A build somebody is
+//! waiting on is also a build worth seeing happen, rather than one that appears
+//! to be the first test being slow.
+//!
+//! ## In release
+//!
+//! Not to be thorough about what is shipped, but because it is **what the tests
+//! wait for**: a debug wasm build is several times slower to instantiate and
+//! several times slower to run, and every test here begins by waiting for a page
+//! to come up and then repeats an observation until it agrees. The build itself
+//! is the expensive half of the trade and it is paid once, into a directory
+//! cargo already caches.
+//!
 //! ## Why not a temporary directory
 //!
-//! Because there is no such thing as "this run" to hang one off. Cargo compiles
-//! `tests/*.rs` into one binary each — eight of them here — so a directory made
-//! by a `static` in this file is per *process*, and eight of them are made. Worse,
-//! a `static` is never dropped, so the guard that would remove one never runs:
-//! it is 28 MB of `/tmp` per test file per run, accumulating until the machine is
-//! rebooted.
-//!
-//! So it is one directory beside the build it came from, rewritten in place. It
-//! is still distinct from `crates/web/dist`, which was the thing that mattered —
-//! nothing the suite serves is anything a hand put there.
-//!
-//! ## Once per binary
-//!
-//! Tests within one binary share a process and run concurrently, so the build is
-//! behind a [`OnceCell`]: the first session to ask runs `trunk`, and the rest
-//! wait on that same build rather than starting a second into the same
-//! directory. It is an async cell because the wait is on a subprocess, and
-//! blocking a runtime thread for a wasm build would stall every other test's
-//! server.
-//!
-//! Cargo runs the test *binaries* one after another, so the eight builds do not
-//! overlap. Each is a no-op `cargo build` plus a copy, since the expensive part
-//! lives in the shared target directory and is incremental. A runner that runs
-//! binaries concurrently (`cargo nextest`) would have them writing one directory
-//! at once; set `E2E_DIST` there.
+//! Because the point is to be *distinct from* `crates/web/dist` — nothing the
+//! suite serves should be anything a hand put there — not to be gone afterwards.
+//! One directory beside the build it came from, rewritten in place, is cached
+//! between runs and is `cargo clean`'s to remove.
 //!
 //! Setting `E2E_DIST` to a directory skips the build entirely and serves that
-//! instead, which is also how to iterate on one failing test against a frontend
+//! instead, which is how to iterate on one failing test against a frontend
 //! already built.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result, bail};
 use tokio::process::Command;
-use tokio::sync::OnceCell;
 
-static DIST: OnceCell<PathBuf> = OnceCell::const_new();
+static DIST: OnceLock<PathBuf> = OnceLock::new();
 
-/// Where this suite's frontend is, building it if nothing has yet.
-pub(crate) async fn dist() -> Result<&'static Path> {
-    let dist = DIST.get_or_try_init(build).await?;
+/// Where this suite's frontend is.
+///
+/// Panics if [`build`] has not run, which is a runner that has been rearranged
+/// without reading this: the build is not something to discover halfway through
+/// a test.
+pub(crate) fn dist() -> Result<&'static Path> {
+    let dist = DIST
+        .get()
+        .context("the frontend has not been built; see `dist::build`")?;
+
     Ok(dist.as_path())
+}
+
+/// Build the frontend, once, for the whole run.
+pub(crate) async fn build() -> Result<()> {
+    if DIST.get().is_some() {
+        return Ok(());
+    }
+
+    let dist = resolve().await?;
+    let _ = DIST.set(dist);
+    Ok(())
 }
 
 /// The build's own target directory, which is where everything the suite leaves
@@ -87,7 +103,7 @@ fn workspace_root() -> Result<PathBuf> {
         .to_owned())
 }
 
-async fn build() -> Result<PathBuf> {
+async fn resolve() -> Result<PathBuf> {
     if let Some(given) = std::env::var_os("E2E_DIST") {
         let given = PathBuf::from(given);
 
@@ -98,7 +114,7 @@ async fn build() -> Result<PathBuf> {
             );
         }
 
-        tracing::debug!(dist = %given.display(), "serving the frontend named by E2E_DIST");
+        println!("serving the frontend from {}", given.display());
         return Ok(given);
     }
 
@@ -108,11 +124,14 @@ async fn build() -> Result<PathBuf> {
     // nobody has to know it exists.
     let dist = target_dir()?.join("e2e-dist");
 
-    tracing::debug!(dist = %dist.display(), "building the frontend");
+    println!("building the frontend into {}", dist.display());
 
     let status = Command::new("trunk")
         .current_dir(&root)
         .arg("build")
+        // See this module's own documentation: this is what the tests spend
+        // their time waiting for, not what they are checking.
+        .arg("--release")
         .arg("--dist")
         .arg(&dist)
         .status()
