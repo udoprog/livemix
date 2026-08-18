@@ -98,7 +98,7 @@ async fn build() -> Result<PathBuf> {
             );
         }
 
-        tracing::info!(dist = %given.display(), "serving the frontend named by E2E_DIST");
+        tracing::debug!(dist = %given.display(), "serving the frontend named by E2E_DIST");
         return Ok(given);
     }
 
@@ -108,7 +108,7 @@ async fn build() -> Result<PathBuf> {
     // nobody has to know it exists.
     let dist = target_dir()?.join("e2e-dist");
 
-    tracing::info!(dist = %dist.display(), "building the frontend");
+    tracing::debug!(dist = %dist.display(), "building the frontend");
 
     let status = Command::new("trunk")
         .current_dir(&root)

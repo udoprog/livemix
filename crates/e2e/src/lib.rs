@@ -197,7 +197,7 @@ async fn drive_one(
                     }
 
                     if !stdout.is_empty() {
-                        tracing::info!("geckodriver stdout: {}", stdout.trim());
+                        tracing::trace!("geckodriver stdout: {}", stdout.trim());
                     }
 
                     if !stderr.is_empty() {
@@ -309,7 +309,7 @@ macro_rules! common {
         ) -> Result<()> {
             let by = by.into_by();
 
-            tracing::info!(?by, ?expected, "Waiting for texts");
+            tracing::trace!(?by, ?expected, "Waiting for texts");
 
             self.wait_until(format_args!("{by} to read {expected:?}"), async || {
                 Ok(self.find_all_texts(by.clone()).await? == expected)
@@ -325,7 +325,7 @@ macro_rules! common {
         pub async fn wait_count(&self, by: impl IntoBy, expected: usize) -> Result<()> {
             let by = by.into_by();
 
-            tracing::info!(?by, expected, "Waiting for count");
+            tracing::trace!(?by, expected, "Waiting for count");
 
             self.wait_until(format_args!("{by} to match {expected} nodes"), async || {
                 Ok(self.find_all(by.clone()).await?.len() == expected)
@@ -367,7 +367,7 @@ macro_rules! common {
         pub async fn find_one_by(&self, by: impl IntoBy) -> Result<TestElement> {
             let by = by.into_by();
 
-            tracing::info!(?by, "Finding one element");
+            tracing::trace!(?by, "Finding one element");
 
             let deadline = time::Instant::now() + self.wait_timeout;
 
@@ -409,7 +409,7 @@ macro_rules! common {
             by: impl Into<By>,
         ) -> Result<Vec<TestElement>> {
             let by = by.into();
-            tracing::info!(?by, "Finding all elements");
+            tracing::trace!(?by, "Finding all elements");
 
             let task = self.inner.find_all(by.clone());
             let sleep = time::sleep(timeout);
@@ -435,7 +435,7 @@ pub struct TestElement {
 impl TestElement {
     /// Click the element.
     pub async fn click(&self) -> Result<()> {
-        tracing::info!("Clicking element");
+        tracing::trace!("Clicking element");
         self.inner.click().await?;
         Ok(())
     }
@@ -448,7 +448,7 @@ impl TestElement {
     /// button, and it is aimed at the element rather than at a point so the
     /// press lands where the control is however the surface has been arranged.
     pub async fn context_click(&self) -> Result<()> {
-        tracing::info!("Context-clicking element");
+        tracing::trace!("Context-clicking element");
 
         // Brought on screen first. An ordinary click is aimed at an element and
         // the driver scrolls to it on the way; an action chain is aimed at a
@@ -480,7 +480,7 @@ impl TestElement {
     /// other half of it. WebDriver keeps its input state per session, so the two
     /// commands are one gesture.
     pub async fn drag_by(&self, dx: i64, dy: i64) -> Result<()> {
-        tracing::info!(dx, dy, "Dragging element");
+        tracing::trace!(dx, dy, "Dragging element");
 
         self.inner.scroll_into_view().await?;
 
@@ -503,7 +503,7 @@ impl TestElement {
 
     /// Get the text contents for this element.
     pub async fn text(&self) -> Result<String> {
-        tracing::info!("Getting element text");
+        tracing::trace!("Getting element text");
         Ok(self.inner.text().await?)
     }
 
@@ -513,7 +513,7 @@ impl TestElement {
     /// the browser does not consider displayed, which a heading over an empty
     /// section can be. `textContent` is what the element says regardless.
     pub async fn prop(&self, name: &str) -> Result<String> {
-        tracing::info!(name, "Getting element property");
+        tracing::trace!(name, "Getting element property");
         Ok(self.inner.prop(name).await?.unwrap_or_default())
     }
 
@@ -524,7 +524,7 @@ impl TestElement {
     /// application wrote there, which for the `data-` names is the whole point
     /// of writing them.
     pub async fn attr(&self, name: &str) -> Result<String> {
-        tracing::info!(name, "Getting element attribute");
+        tracing::trace!(name, "Getting element attribute");
         Ok(self.inner.attr(name).await?.unwrap_or_default())
     }
 
@@ -535,7 +535,7 @@ impl TestElement {
     /// where it was meant to, and reading the rule back would be asking the
     /// stylesheet to agree with itself.
     pub async fn css(&self, name: &str) -> Result<String> {
-        tracing::info!(name, "Getting element style");
+        tracing::trace!(name, "Getting element style");
         Ok(self.inner.css_value(name).await?)
     }
 
@@ -545,20 +545,20 @@ impl TestElement {
     /// ever the former, because nothing writes a moved fader back into the
     /// markup it was rendered from.
     pub async fn value(&self) -> Result<String> {
-        tracing::info!("Getting element value");
+        tracing::trace!("Getting element value");
         Ok(self.inner.prop("value").await?.unwrap_or_default())
     }
 
     /// Clear the element contents.
     pub async fn clear(&self) -> Result<()> {
-        tracing::info!("Clearing element text");
+        tracing::trace!("Clearing element text");
         self.inner.clear().await?;
         Ok(())
     }
 
     /// Send the specified input targeting the element.
     pub async fn send_keys(&self, keys: &str) -> Result<()> {
-        tracing::info!(?keys, "Sending keys to element");
+        tracing::trace!(?keys, "Sending keys to element");
         self.inner.send_keys(keys).await?;
         Ok(())
     }
@@ -593,7 +593,7 @@ impl TestDriver {
     /// and a surface that is sized by its content looks identical to one that
     /// is sized by its window.
     pub async fn set_window_size(&self, width: u32, height: u32) -> Result<()> {
-        tracing::info!(width, height, "Sizing the window");
+        tracing::trace!(width, height, "Sizing the window");
         self.inner.set_window_rect(0, 0, width, height).await?;
         Ok(())
     }
@@ -603,7 +603,7 @@ impl TestDriver {
     /// On the driver rather than on an element, because by now the pointer is
     /// over something else entirely — which is the point of the drag.
     pub async fn drop_held(&self) -> Result<()> {
-        tracing::info!("Releasing a held drag");
+        tracing::trace!("Releasing a held drag");
         self.inner.action_chain().release().perform().await?;
         Ok(())
     }
@@ -641,7 +641,7 @@ impl TestDriver {
     pub async fn press_nth(&self, by: impl IntoBy, index: usize) -> Result<()> {
         let by = by.into_by();
 
-        tracing::info!(?by, index, "Pressing element");
+        tracing::trace!(?by, index, "Pressing element");
 
         let deadline = time::Instant::now() + self.wait_timeout;
 
@@ -672,7 +672,7 @@ impl TestDriver {
     /// test that never reloads cannot tell a stored setting from one that only
     /// ever existed on screen.
     pub async fn reload(&self) -> Result<()> {
-        tracing::info!("Reloading the page");
+        tracing::trace!("Reloading the page");
         self.inner.refresh().await?;
         Ok(())
     }
@@ -689,7 +689,7 @@ impl TestDriver {
     /// the only one that is waiting for a browser to start rather than for a
     /// page that is up to agree.
     pub async fn wait_page(&self, page: &str) -> Result<()> {
-        tracing::info!(page, "Waiting for page");
+        tracing::trace!(page, "Waiting for page");
 
         let selector = format!("body[data-page='{page}']");
 
@@ -720,7 +720,7 @@ impl TestDriver {
     /// render, so the row can appear a frame later than the press that asked
     /// for it.
     pub async fn open_window(&self, test: &str) -> Result<()> {
-        tracing::info!(test, "Opening a window from the status bar");
+        tracing::trace!(test, "Opening a window from the status bar");
 
         self.press_nth("[data-test='status-windows']", 0).await?;
         self.press_nth(By::Css(&format!("[data-test='{test}']")), 0)
@@ -743,7 +743,7 @@ impl TestDriver {
     /// whatever opened it, so nothing in one is a descendant of the strip it
     /// belongs to, and only one strip's menu is ever up.
     pub async fn strip_menu(&self, button: impl IntoBy, index: usize, test: &str) -> Result<()> {
-        tracing::info!(index, test, "Pressing a row of a strip's menu");
+        tracing::trace!(index, test, "Pressing a row of a strip's menu");
 
         self.press_nth(button, index).await?;
 
@@ -765,7 +765,7 @@ impl TestDriver {
     /// menu to another's is pressing a button nothing can reach, and WebDriver
     /// refuses it as intercepted rather than waiting for it to clear.
     pub async fn close_menu(&self) -> Result<()> {
-        tracing::info!("Closing whatever menu is up");
+        tracing::trace!("Closing whatever menu is up");
 
         let open = self.find_all(By::Css(".context-catcher")).await?;
 
