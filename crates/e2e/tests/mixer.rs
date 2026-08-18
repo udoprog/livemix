@@ -16,9 +16,11 @@ const EDIT_BAR: &str = "mix-edit-bar";
 /// The eye on each strip, which is the same rule: only while unlocked.
 const STRIP_SHOWN: &str = "[data-test='strip-shown']";
 
-/// The one bus strip, the button that shows what feeds it, and the heading of
-/// the section those strips take over.
-const BUS_SOURCES: &str = "strip[data-target-type='bus'] [data-test='receives']";
+/// The one bus strip, its own menu button — which is where both directions a
+/// strip is looked along now live — and the heading of the section those strips
+/// take over.
+const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+const BUS_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
 const SENDS_TITLE: &str = "[data-test='sends-title']";
 
 /// The Edit toggle of the mixer showing a bus's sends, and its close button,
@@ -42,15 +44,15 @@ const SENDS_CLOSE: &str =
 const RECEIVES_EDIT: &str = "//*[@data-window][.//*[@data-test='sends-title']\
      [contains(text(),'receives from')]]//*[@data-test='mix-edit']";
 
-/// The bus strip on the desk, and the sources button on it, in the mixer that is
-/// *not* showing a bus's sends.
+/// The bus strip on the desk, and its menu button, in the mixer that is *not*
+/// showing a bus's sends.
 ///
 /// Scoped for the same reason the two above are, from the other side: a sends
 /// mixer draws the bus it is showing as well, so once one is up every plain
 /// strip selector matches twice. Before one is up this still names the only
 /// mixer there is, so it reads the same either way.
-const MAIN_BUS_SOURCES: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
-     //strip[@data-target-type='bus']//*[@data-test='receives']";
+const MAIN_BUS_MENU: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
+     //strip[@data-target-type='bus']//*[@data-test='strip-menu']";
 
 /// The bus strip inside the sends mixer, which is the one a send strip is read
 /// *beside*. Strips line up within the run they are in; two mixers are two
@@ -67,22 +69,21 @@ const STRIP_LINK: &str = "[data-test='strip-link']";
 /// The input strips themselves, as opposed to the sends standing in their place.
 const INPUT_PORTS: &str = "strip[data-target-type='port']";
 
-/// The two directions on a port strip **of the desk**, taking the one that is
-/// *offered*.
+/// The menu button on a port strip **of the desk**, which is where both
+/// directions a strip is looked along now live.
 ///
-/// Every channel strip carries both, so an index alone would name whichever
-/// strip happened to be drawn first and hit an unavailable button as often as
-/// not. The one without `.unavailable` is the input's sends and the output's
-/// receives, which is exactly what each of these is here to press.
+/// It used to be the two buttons themselves, taken by `not(.unavailable)` —
+/// which also happened to say *which* strip was being pressed, since only an
+/// input offers sends and only an output offers receives. A menu button is the
+/// same button on every strip, so what tells them apart here is the order the
+/// ports were made in, which is what every test below already decides.
 ///
 /// Scoped to the mixer that is not showing routes for the reason
-/// [`MAIN_BUS_SOURCES`] is: a routes window draws the strip it is *about* at the
+/// [`MAIN_BUS_MENU`] is: a routes window draws the strip it is *about* at the
 /// head of its run, so once one is up every port-strip selector matches there
 /// too and an index counts strips in two windows at once.
-const PORT_SENDS: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
-     //strip[@data-target-type='port']//*[@data-test='sends'][not(contains(@class,'unavailable'))]";
-const PORT_RECEIVES: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
-     //strip[@data-target-type='port']//*[@data-test='receives'][not(contains(@class,'unavailable'))]";
+const PORT_MENUS: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
+     //strip[@data-target-type='port']//*[@data-test='strip-menu']";
 
 /// What every strip in a route section calls itself, in the order the run is
 /// drawn in. Scoped to the window showing routes for the reason the two above
@@ -108,12 +109,16 @@ const ROUTES_TITLE: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
 
 /// Where a route is taken from the strip it leaves, and the four points its menu
 /// offers. The button draws the point it is at, so the class on the glyph is the
-/// answer without opening anything.
+/// answer without opening anything — and it lives in the route strip's own menu
+/// now, so only the one whose menu is up is on the page.
 const SOURCE_TAP: &str = "[data-test='source-tap']";
 const TAP_POINTS: &str = ".form-toggle-tap";
 
-/// The bus strip's own sends button, on the desk.
-const BUS_SENDS: &str = "strip[data-target-type='bus'] [data-test='sends']";
+/// The menu button on each of the three kinds of route strip, which is where a
+/// route says where it is taken from.
+const SEND_MENU: &str = "strip[data-target-type='bus-input'] [data-test='strip-menu']";
+const DIRECT_MENU: &str = "strip[data-target-type='direct'] [data-test='strip-menu']";
+const BUS_OUT_MENU: &str = "strip[data-target-type='bus-output'] [data-test='strip-menu']";
 
 /// One group's pages, and the one it is turned to. They stand at the head of the
 /// run they page rather than in its heading.
@@ -198,7 +203,7 @@ async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there() -> Result
         // naming a bus.
         driver.wait_count(SENDS_TITLE, 0).await?;
 
-        driver.find_one_by(BUS_SOURCES).await?.click().await?;
+        driver.strip_menu(BUS_MENU, 0, "receives").await?;
 
         // The section is now the bus's, and says so.
         driver.wait_count(SENDS_TITLE, 1).await?;
@@ -259,9 +264,7 @@ async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there() -> Result
         // what to look at: a window already up is not an answer to close it.
         // The inputs never went anywhere, so there is nothing to hand back.
         driver
-            .find_one_by_xpath(MAIN_BUS_SOURCES)
-            .await?
-            .click()
+            .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "receives")
             .await?;
         driver.wait_count(SENDS_TITLE, 1).await?;
         driver.wait_count(INPUT_PORTS, 1).await?;
@@ -306,24 +309,44 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
             .await?;
         driver.find_one_by(EDIT).await?.click().await?;
 
-        // **Every channel strip carries both buttons**, so a run of them can be
-        // read across: three strips, three of each. What differs is which of
+        // **Every channel strip offers both**, one press in: the two directions
+        // live in the strip's own menu now, which is where everything about a
+        // strip that is set once and left has gone. What differs is which of
         // them has an answer — an input only sends, an output only receives, and
         // a bus does both — and the side with none is drawn *unavailable* rather
-        // than left out, which would have moved every button beside it.
-        driver.wait_count("strip [data-test='sends']", 3).await?;
-        driver.wait_count("strip [data-test='receives']", 3).await?;
-        driver
-            .wait_count("strip [data-test='sends'].unavailable", 1)
-            .await?;
-        driver
-            .wait_count("strip [data-test='receives'].unavailable", 1)
-            .await?;
+        // than left out, so one strip's menu is the same shape as the next's.
+        //
+        // Read a strip at a time because only one menu is ever up; the run
+        // itself is what the strips said before this moved, and what is worth
+        // holding is that neither side is ever simply missing.
+        for (menu, index, empty) in [
+            (INPUT_PORTS, 0, "receives"),
+            (INPUT_PORTS, 1, "sends"),
+            (BUS_STRIPS, 0, ""),
+        ] {
+            driver
+                .press_nth(&format!("{menu} [data-test='strip-menu']"), index)
+                .await?;
+
+            driver.wait_count("[data-test='sends']", 1).await?;
+            driver.wait_count("[data-test='receives']", 1).await?;
+            driver
+                .wait_count("[data-test='sends'].unavailable", usize::from(empty == "sends"))
+                .await?;
+            driver
+                .wait_count(
+                    "[data-test='receives'].unavailable",
+                    usize::from(empty == "receives"),
+                )
+                .await?;
+
+            driver.close_menu().await?;
+        }
 
         // What the input sends to: the bus, and the output port it could feed
         // directly. Both are offered while the surface is unlocked, each with
         // the button that would wire it.
-        driver.press_nth(By::XPath(PORT_SENDS), 0).await?;
+        driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
 
         driver.wait_count(SENDS_TITLE, 1).await?;
         driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
@@ -391,7 +414,9 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
         // than replaced, so the lock is the same lock and an unlocked panel
         // would offer every route that *could* be rather than the ones that are.
         driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
-        driver.press_nth(By::XPath(PORT_RECEIVES), 0).await?;
+        driver
+            .strip_menu(By::XPath(PORT_MENUS), 1, "receives")
+            .await?;
 
         driver
             .wait_texts(SENDS_TITLE, ["output1 receives from"])
@@ -434,9 +459,11 @@ async fn every_channel_shows_what_it_sends_to_and_what_feeds_it() -> Result<()> 
         // fourth run: the panel is re-aimed and the route is already there,
         // drawn while it is *locked* because it is wired.
         driver.press_nth(By::XPath(RECEIVES_EDIT), 0).await?;
-        driver
-            .press_nth("strip[data-target-type='bus'] [data-test='sends']", 0)
-            .await?;
+
+        // Either bus strip on screen will do: a routes window draws the bus it
+        // is showing as well, and both are the same bus, so both menus hold the
+        // same press.
+        driver.strip_menu(BUS_MENU, 0, "sends").await?;
 
         driver.wait_texts(SENDS_TITLE, ["main sends to"]).await?;
         driver
@@ -472,7 +499,7 @@ async fn an_input_ports_sends_survive_the_lock() -> Result<()> {
             .await?;
         driver.find_one_by(EDIT).await?.click().await?;
 
-        driver.press_nth(By::XPath(PORT_SENDS), 0).await?;
+        driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
 
         driver.wait_count(SENDS_TITLE, 1).await?;
 
@@ -527,21 +554,21 @@ async fn one_mixer_shows_whichever_routes_were_asked_for() -> Result<()> {
         driver.wait_count(INPUT_PORTS, 2).await?;
         driver.find_one_by(EDIT).await?.click().await?;
 
-        driver.press_nth(By::XPath(PORT_SENDS), 0).await?;
+        driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
         driver
             .wait_texts(By::XPath(ROUTES_TITLE), ["Sends · input1"])
             .await?;
 
         // The second press re-aims it. One panel, in the place the first one was
         // put, showing the other port's run.
-        driver.press_nth(By::XPath(PORT_SENDS), 1).await?;
+        driver.strip_menu(By::XPath(PORT_MENUS), 1, "sends").await?;
         driver
             .wait_texts(By::XPath(ROUTES_TITLE), ["Sends · input2"])
             .await?;
         driver.wait_count(MIX_TABS, 0).await?;
 
         // And the other direction is the same window again, not a third one.
-        driver.press_nth(BUS_SOURCES, 0).await?;
+        driver.strip_menu(BUS_MENU, 0, "receives").await?;
         driver
             .wait_texts(By::XPath(ROUTES_TITLE), ["Receives · main"])
             .await?;
@@ -577,16 +604,23 @@ async fn a_route_says_where_it_is_taken_from() -> Result<()> {
 
         // What the input sends to: the bus, and the output it could feed
         // directly. Both are taken off this strip, so both say where.
-        driver.press_nth(By::XPath(PORT_SENDS), 0).await?;
+        driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
         driver.wait_count(SENDS_TITLE, 1).await?;
         driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
-        driver.wait_count(SOURCE_TAP, 2).await?;
+        // One at a time, because a tap point is a setting and settings live in
+        // the strip's own menu — and only one menu is ever up.
+        for menu in [SEND_MENU, DIRECT_MENU] {
+            driver.press_nth(menu, 0).await?;
+            driver.wait_count(SOURCE_TAP, 1).await?;
+            driver.close_menu().await?;
+        }
 
         // Wired first, so that what follows survives the surface being locked:
         // choosing a point on a route that is not wired says what it *will*
         // read and leaves it unwired, which is the whole reason the row it makes
-        // assigns nothing.
+        // assigns nothing. The link is one of the presses that stayed on the
+        // strip: it is what a hand is doing while the routes are on screen.
         driver
             .press_nth(
                 "strip[data-target-type='direct'] [data-test='strip-link']",
@@ -601,45 +635,42 @@ async fn a_route_says_where_it_is_taken_from() -> Result<()> {
             )
             .await?;
 
-        // Moving one is a press and a point: the menu is the same four the
-        // meter's own tap offers, and the button then draws the one chosen.
-        driver
-            .press_nth(
-                "strip[data-target-type='direct'] [data-test='source-tap']",
-                0,
-            )
-            .await?;
+        // Moving one is a press and a point: the menu behind the tap button is
+        // the same four the meter's own tap offers, and the button then draws
+        // the one chosen. Two popovers deep, which is what a setting inside a
+        // menu is.
+        driver.strip_menu(DIRECT_MENU, 0, "source-tap").await?;
 
         driver.wait_count(TAP_POINTS, 4).await?;
         driver.press_nth(TAP_POINTS, 0).await?;
 
         driver
-            .wait_count(
-                "strip[data-target-type='direct'] [data-test='source-tap'] .tap.pre",
-                1,
-            )
+            .wait_count(&format!("{SOURCE_TAP} .tap.pre"), 1)
             .await?;
+
+        driver.close_menu().await?;
 
         // And it survives the round trip, which is what says the column reached
         // the database under the name both ends spell it with.
         driver.reload().await?;
         driver.wait_page("page-mix").await?;
 
+        driver.press_nth(DIRECT_MENU, 0).await?;
         driver
-            .wait_count(
-                "strip[data-target-type='direct'] [data-test='source-tap'] .tap.pre",
-                1,
-            )
+            .wait_count(&format!("{SOURCE_TAP} .tap.pre"), 1)
             .await?;
+        driver.close_menu().await?;
 
         // A bus's destination has none: what it delivers is the finished mix.
-        driver.press_nth(BUS_SENDS, 0).await?;
+        driver.strip_menu(BUS_MENU, 0, "sends").await?;
         driver.wait_texts(SENDS_TITLE, ["main sends to"]).await?;
         driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
         driver
             .wait_count("strip[data-target-type='bus-output']", 1)
             .await?;
+
+        driver.press_nth(BUS_OUT_MENU, 0).await?;
         driver.wait_count(SOURCE_TAP, 0).await?;
         Ok(())
     })
@@ -823,7 +854,7 @@ async fn send_to_fader_is_remembered_across_a_reload() -> Result<()> {
         driver.find_one_by(EDIT).await?.click().await?;
 
         driver.wait_count(SENDS_TITLE, 0).await?;
-        driver.find_one_by(BUS_SOURCES).await?.click().await?;
+        driver.strip_menu(BUS_MENU, 0, "receives").await?;
         driver.wait_count(SENDS_TITLE, 1).await?;
 
         driver.reload().await?;
@@ -876,7 +907,7 @@ async fn a_send_strip_is_the_same_height_as_the_strips_beside_it() -> Result<()>
         driver
             .wait_count("strip[data-target-type='port']", 1)
             .await?;
-        driver.find_one_by(BUS_SOURCES).await?.click().await?;
+        driver.strip_menu(BUS_MENU, 0, "receives").await?;
 
         // Unlocked, so the unrouted input is drawn: this is about how tall a
         // send strip is, and there has to be one to measure.
@@ -938,7 +969,7 @@ async fn a_send_strip_keeps_the_controls_an_input_strip_has() -> Result<()> {
             )
             .await?;
 
-        driver.find_one_by(BUS_SOURCES).await?.click().await?;
+        driver.strip_menu(BUS_MENU, 0, "receives").await?;
 
         // The sends mixer comes up locked, and locked it draws only what is
         // routed — which is nothing yet. Its own pencil is what puts every input
@@ -1425,6 +1456,65 @@ async fn the_playhead_reads_the_same_in_both_places() -> Result<()> {
             weight.parse::<u32>().is_ok_and(|weight| weight > 400),
             "the playhead is set in the body weight, so it reads as prose: {weight:?}"
         );
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// **A strip is what a hand reaches for while a mix is running, and nothing
+/// else.**
+///
+/// A strip is a column the width of a fader, read across a run of twenty of
+/// them, so every button standing in it is one more thing to look past to find
+/// the mute. What it keeps is the fader, mute, solo, arm, the analyzer, the
+/// effects rail and the surface's own eye and bin; what it is *set up* with —
+/// what it is, where it is wired, what feeds it, its polarity, trim, balance and
+/// where it is metered — is one press further in.
+///
+/// Asserted from both sides, because only one of them is the point: a control
+/// that had quietly stayed on the strip as well would pass a test that only
+/// looked in the menu.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_strips_settings_are_behind_its_menu() -> Result<()> {
+    /// Everything that moved, by the `data-test` each carries wherever it is
+    /// drawn. The trim is a `rotary`, and a mono input has exactly the one.
+    const MOVED: [&str; 6] = ["config", "routes", "receives", "sends", "polarity", "rotary"];
+
+    /// The tap point, which is drawn as the settings widget in a menu rather
+    /// than as the bare glyph a strip's rail has room for.
+    const METER_TAP: &str = "meter-tap";
+
+    const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.press_nth("[data-test='add-input']", 0).await?;
+        driver.wait_count(INPUT_PORTS, 1).await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+
+        // The strip itself carries one of them: the button that opens the rest.
+        driver.wait_count(PORT_MENU, 1).await?;
+
+        for test in MOVED.into_iter().chain([METER_TAP]) {
+            driver
+                .wait_count(&format!("strip [data-test='{test}']"), 0)
+                .await?;
+        }
+
+        // And what it opens holds every one of them.
+        driver.press_nth(PORT_MENU, 0).await?;
+
+        for test in MOVED.into_iter().chain([METER_TAP]) {
+            driver
+                .wait_count(&format!(".context-menu [data-test='{test}']"), 1)
+                .await?;
+        }
 
         Ok(())
     })

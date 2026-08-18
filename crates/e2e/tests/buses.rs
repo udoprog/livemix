@@ -6,8 +6,10 @@ use e2e::prelude::*;
 /// The name label on the one bus strip.
 const BUS_NAMES: &str = "strip[data-target-type='bus'] channel span:not(.icon)";
 
-/// The config button on the one bus strip.
-const BUS_CONFIG: &str = "strip[data-target-type='bus'] [data-test='config']";
+/// The one bus strip. What it *is* — its name, its colours, whether the desktop
+/// is offered it — is behind its own menu, which is where everything about a
+/// strip that is set once and left now lives.
+const BUS_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
 
 /// The name field in the config window. A window rather than a modal now, so it
 /// is named rather than reached through the overlay that used to cover the page.
@@ -28,8 +30,8 @@ const CONFIG_DEVICE_ON: &str = "[data-test='config-device'][aria-pressed='true']
 const EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
 
-/// The config button on a port strip.
-const PORT_CONFIG: &str = "strip[data-target-type='port'] [data-test='config']";
+/// A port strip, read the same way.
+const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 
 #[tokio::test]
 #[tracing::instrument]
@@ -39,7 +41,7 @@ async fn rename_bus() -> Result<()> {
 
         driver.wait_texts(BUS_NAMES, ["main"]).await?;
 
-        driver.find_one_by(BUS_CONFIG).await?.click().await?;
+        driver.strip_menu(BUS_MENU, 0, "config").await?;
 
         // The name commits on enter as well as on blur. `\u{e007}` rather than a
         // newline: WebDriver only reads the pressed key off that code point, and
@@ -68,7 +70,7 @@ async fn rename_bus() -> Result<()> {
 async fn a_strip_is_offered_to_the_desktop_and_taken_back() -> Result<()> {
     e2e::run(async |driver, _| {
         driver.wait_page("page-mix").await?;
-        driver.find_one_by(BUS_CONFIG).await?.click().await?;
+        driver.strip_menu(BUS_MENU, 0, "config").await?;
 
         // livemix ships the main bus offered: a mixer nobody has arranged has
         // exactly one thing a panel could sensibly stand for.
@@ -79,7 +81,7 @@ async fn a_strip_is_offered_to_the_desktop_and_taken_back() -> Result<()> {
 
         driver.reload().await?;
         driver.wait_page("page-mix").await?;
-        driver.find_one_by(BUS_CONFIG).await?.click().await?;
+        driver.strip_menu(BUS_MENU, 0, "config").await?;
 
         // Still out. A `desktop` flag that vanished when it was turned off would
         // leave the stored `1` standing and the strip would be back.
@@ -109,7 +111,7 @@ async fn only_a_port_can_stand_as_its_own_device() -> Result<()> {
         driver.wait_page("page-mix").await?;
 
         // The bus is on the surface already: it answers `desktop` and not this.
-        driver.find_one_by(BUS_CONFIG).await?.click().await?;
+        driver.strip_menu(BUS_MENU, 0, "config").await?;
         driver.wait_count(CONFIG_DESKTOP, 1).await?;
         driver.wait_count(CONFIG_DEVICE, 0).await?;
 
@@ -122,7 +124,7 @@ async fn only_a_port_can_stand_as_its_own_device() -> Result<()> {
             .await?;
         driver.find_one_by(EDIT).await?.click().await?;
 
-        driver.find_one_by(PORT_CONFIG).await?.click().await?;
+        driver.strip_menu(PORT_MENU, 0, "config").await?;
 
         // A port answers both, and starts on the livemix node: a mixer that
         // published a node per channel would fill the desktop's device list with
@@ -136,7 +138,7 @@ async fn only_a_port_can_stand_as_its_own_device() -> Result<()> {
 
         driver.reload().await?;
         driver.wait_page("page-mix").await?;
-        driver.find_one_by(PORT_CONFIG).await?.click().await?;
+        driver.strip_menu(PORT_MENU, 0, "config").await?;
 
         // Still its own device. The flag is a keyed row in `ports_config` rather
         // than a column, so this is also what says the key survived the round
@@ -158,7 +160,7 @@ async fn delete_bus() -> Result<()> {
 
         driver.wait_texts(BUS_NAMES, ["main"]).await?;
 
-        driver.find_one_by(BUS_CONFIG).await?.click().await?;
+        driver.strip_menu(BUS_MENU, 0, "config").await?;
 
         // Removing is a titlebar tool on the config window, and it arms a
         // confirmation rather than acting on the first press.

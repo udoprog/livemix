@@ -149,14 +149,33 @@ row:has(> block.fill) {
     justify-content: start;
 }
 
+// **A block in a menu carries a name beside its glyph.** A strip's rail is one
+// control wide, so a button there is its picture and nothing else; a menu has a
+// line per button and can say which is which. The same argument
+// `components::TapSelect` makes for carrying its label in a form, and the gap is
+// what a picture and a word need between them — a strip's blocks never have
+// both, so `block` itself states none.
+//
+// Only the named ones: an unnamed block in a menu keeps the square every
+// icon-only button in the application is, and padding inside a fixed width would
+// come out of the glyph.
+.context-menu block.fill {
+    gap: $text-gap;
+    padding: 0 $padding;
+}
+
 // What each block *is*, one line per purpose, and the shape they share is
 // `block`'s above.
 //
 // What the strip is and where it is wired are a pair of neighbouring buttons
 // that both open a window about this strip, so they are tinted the same and told
 // apart by their icons, each of which is the icon of the window it opens.
+// The menu that holds both of them now stands where they did and opens the same
+// kind of thing — something to read about this strip rather than something that
+// changes what it sounds like — so it is tinted with them.
 block.config,
 block.routes,
+block.menu,
 block.plugins {
     @include block-variant($text-color, $hover: true);
 }

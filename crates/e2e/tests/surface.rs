@@ -645,3 +645,70 @@ async fn a_plugin_parameter_carries_an_address() -> Result<()> {
 
     Ok(())
 }
+
+/// **A control in a menu is still a control.**
+///
+/// A strip is a column the width of a fader, so everything about it that is set
+/// once and left — its polarity, its trim, its balance, where it is metered —
+/// moved into a menu of its own. Every one of those is a control a surface can
+/// borrow, and a surface borrows by right-clicking the control *where it lives*.
+///
+/// That gesture is one document-level listener, and a menu's backdrop is a Yew
+/// handler above it, so the press stopping at the backdrop is exactly what
+/// declutter would have cost: a strip that reads better and four controls that
+/// can no longer be put anywhere. Worth a test because nothing about it is
+/// visible — the button draws the same either way, and the only symptom is a
+/// right-click that does nothing.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_control_inside_the_strips_menu_can_still_be_taken() -> Result<()> {
+    /// The strip's menu button, and the trim knob that is now behind it.
+    const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const TRIM: &str = ".rotary[data-control]";
+
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+        add_input(driver).await?;
+
+        // Not on the strip, which is the whole point of the move.
+        driver.wait_count(TRIM, 0).await?;
+
+        driver.press_nth(STRIP_MENU, 0).await?;
+        driver.wait_count(TRIM, 1).await?;
+
+        // And it says which control it is, wherever it is drawn.
+        let address = driver.find_one_by(TRIM).await?.attr("data-control").await?;
+
+        ensure!(
+            address.ends_with("/trim"),
+            "the trim in a strip's menu is addressed as {address:?}"
+        );
+
+        // The gesture itself: a right-click over it offers it, through the
+        // backdrop the menu put over the page.
+        driver.find_one_by(TRIM).await?.context_click().await?;
+        driver.wait_count(MENU, 1).await?;
+
+        driver.find_one_by(ADD_TO_NEW).await?.click().await?;
+        driver.wait_count(SURFACE_WINDOW, 1).await?;
+        driver.wait_count(CELL, 1).await?;
+
+        // What landed is the trim and not something else that happened to be
+        // under the pointer.
+        let taken = driver
+            .find_one_by(CONTROL)
+            .await?
+            .attr("data-control")
+            .await?;
+
+        ensure!(
+            taken == address,
+            "the surface took {taken:?}, not {address:?}"
+        );
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}

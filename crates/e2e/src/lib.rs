@@ -670,6 +670,62 @@ impl TestDriver {
             .await
     }
 
+    /// Press one row of a strip's own menu, opening the menu first.
+    ///
+    /// A strip is a column the width of a fader, so everything about it that is
+    /// *set once and left* — what it is, where it is wired, what feeds it, its
+    /// polarity, trim, balance and tap points — is a press further in. This is
+    /// that pair of presses, and it is a helper for the reason
+    /// [`Self::open_window`] is: where the line between the two is drawn will
+    /// move again, and a dozen call sites should not each have to be told.
+    ///
+    /// `button` names the strip's own menu button and `index` says which of them
+    /// — whatever a caller already uses to tell one strip from another, CSS or
+    /// XPath. The **row** is found without any of that in front of it: a menu is
+    /// drawn through the portal at the root of the document rather than inside
+    /// whatever opened it, so nothing in one is a descendant of the strip it
+    /// belongs to, and only one strip's menu is ever up.
+    pub async fn strip_menu(&self, button: impl IntoBy, index: usize, test: &str) -> Result<()> {
+        tracing::info!(index, test, "Pressing a row of a strip's menu");
+
+        self.press_nth(button, index).await?;
+
+        self.press_nth(By::Css(&format!("[data-test='{test}']")), 0)
+            .await
+    }
+
+    /// Put down whatever menu is up, the way a hand does: press the page behind
+    /// it.
+    ///
+    /// **Aimed at a corner of the viewport rather than at the backdrop**, which
+    /// covers the whole page: an ordinary press lands on an element's *centre*,
+    /// and the centre of the backdrop is as often as not the menu standing in
+    /// the middle of it. What that hits is a row of the menu, which is a press
+    /// on something.
+    ///
+    /// Needed because the backdrop is what makes a menu a menu: it swallows the
+    /// press that dismisses it, so a test that goes straight from one strip's
+    /// menu to another's is pressing a button nothing can reach, and WebDriver
+    /// refuses it as intercepted rather than waiting for it to clear.
+    pub async fn close_menu(&self) -> Result<()> {
+        tracing::info!("Closing whatever menu is up");
+
+        let open = self.find_all(By::Css(".context-catcher")).await?;
+
+        if open.is_empty() {
+            return Ok(());
+        }
+
+        self.inner
+            .action_chain()
+            .move_to(4, 4)
+            .click()
+            .perform()
+            .await?;
+
+        self.wait_count(".context-catcher", 0).await
+    }
+
     common!();
 }
 

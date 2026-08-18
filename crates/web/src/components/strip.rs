@@ -34,8 +34,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
-    MixViewId, PluginPicker, Readout, Rotary, SampleSource, StripControl, StripKey, fader_toggle,
-    insertion_toggle, row, tap_glyph,
+    MixViewId, PluginPicker, Readout, Rotary, SampleSource, StripControl, StripKey, TapSelect, row,
 };
 use crate::gain;
 use crate::knob::Knob;
@@ -414,15 +413,12 @@ pub(crate) enum Msg {
     ArmRemove(bool),
     /// Remove this strip, having been asked twice.
     ConfirmRemove,
-    /// Open or dismiss the menu of points this strip's meter can read at, and
-    /// the press on the button itself, which does whichever is not the case.
-    OpenMeter(bool),
-    ToggleMeter,
-    /// The same pair for the route's own tap: where *this route* reads the strip
-    /// it is taken from, which is a different signal from the one the meter
-    /// beside it is watching.
-    OpenSource(bool),
-    ToggleSource,
+    /// Open or dismiss this strip's own menu — everything about the strip that
+    /// is not something a hand reaches for while a mix is running.
+    OpenMenu(bool),
+    ToggleMenu,
+    /// Move where *this route* reads the strip it is taken from, which is a
+    /// different signal from the one the meter beside it is watching.
     SetSource(Insertion),
 }
 
@@ -1086,16 +1082,12 @@ pub(crate) struct Strip {
     /// know where to put itself.
     confirm_remove: bool,
     remove_anchor: NodeRef,
-    /// Whether the meter's tap-point menu is up, and the button it hangs off.
+    /// Whether this strip's menu is up, and the button it hangs off.
+    ///
     /// Local for the same reason the removal prompt is: it belongs to *this*
     /// strip's own button, and nothing outside the strip can say where that is.
-    meter_open: bool,
-    meter_anchor: NodeRef,
-    /// The same for the *route's* own tap-point menu, which is a different
-    /// question about a different signal: where this route reads the strip it
-    /// is taken from, as opposed to where the meter beside it reads.
-    source_open: bool,
-    source_anchor: NodeRef,
+    menu_open: bool,
+    menu_anchor: NodeRef,
     /// Every press on this strip that is the same press whatever the strip is
     /// showing, made once.
     presses: Presses,
@@ -1147,16 +1139,13 @@ struct Presses {
     solo: Callback<MouseEvent>,
     analyze: Callback<MouseEvent>,
     record: Callback<MouseEvent>,
-    /// The meter's tap point: the button that opens the menu, the menu's own
-    /// dismissal, and the point it reports back.
-    meter: Callback<MouseEvent>,
-    close_meter: Callback<()>,
+    /// The strip's own menu: the button that opens it, and its dismissal.
+    menu: Callback<MouseEvent>,
+    close_menu: Callback<()>,
+    /// The two tap points the menu holds, each reporting the point it was moved
+    /// to. Separate because they are separate questions: where this strip's own
+    /// level is *read*, and where a route takes the strip it hangs off.
     set_meter: Callback<Insertion>,
-    /// The same three for the route's own tap point. A separate menu because it
-    /// is a separate question: where a *route* reads the strip it is taken from,
-    /// rather than where the meter beside it reads.
-    source: Callback<MouseEvent>,
-    close_source: Callback<()>,
     set_source: Callback<Insertion>,
     /// The strip's own drag, by its name band, and the rail's end-of-drag.
     drag_start: Callback<DragEvent>,
@@ -1248,11 +1237,9 @@ impl Presses {
             solo: link.callback(|_: MouseEvent| Msg::ToggleSolo),
             analyze: link.callback(|_: MouseEvent| Msg::ToggleAnalyze),
             record: link.callback(|_: MouseEvent| Msg::ToggleRecord),
-            meter: link.callback(|_: MouseEvent| Msg::ToggleMeter),
-            close_meter: link.callback(|()| Msg::OpenMeter(false)),
+            menu: link.callback(|_: MouseEvent| Msg::ToggleMenu),
+            close_menu: link.callback(|()| Msg::OpenMenu(false)),
             set_meter: link.callback(Msg::SetMeter),
-            source: link.callback(|_: MouseEvent| Msg::ToggleSource),
-            close_source: link.callback(|()| Msg::OpenSource(false)),
             set_source: link.callback(Msg::SetSource),
             drag_start: link.callback(|e: DragEvent| {
                 // A drag that carries nothing never starts in Firefox.
@@ -1459,10 +1446,8 @@ impl Component for Strip {
             add_anchor: NodeRef::default(),
             confirm_remove: false,
             remove_anchor: NodeRef::default(),
-            meter_open: false,
-            meter_anchor: NodeRef::default(),
-            source_open: false,
-            source_anchor: NodeRef::default(),
+            menu_open: false,
+            menu_anchor: NodeRef::default(),
             presses: Presses::new(link),
         }
     }
@@ -1653,7 +1638,15 @@ impl Component for Strip {
                 // over it: one of them, aimed at whatever was last pressed, and
                 // it stays where it was docked.
                 self.windows.edit(target.config());
-                false
+
+                // **A press that opens a window takes the menu with it.** The
+                // menu is a popover over the workspace, and the window it just
+                // asked for is behind it; leaving it up is one press standing
+                // between a hand and the thing it asked to see. The settings the
+                // menu holds are the other way round — a polarity flipped per
+                // channel, a knob turned — so those leave it standing.
+                self.menu_open = false;
+                true
             }
             Msg::OpenRoutes => {
                 // Opens rather than toggles: pressing it on a different strip is
@@ -1663,7 +1656,8 @@ impl Component for Strip {
                     self.windows.show(window);
                 }
 
-                false
+                self.menu_open = false;
+                true
             }
             // A mixer of its own, opened beside the surface, rather than this
             // mixer's inputs section given over to it.
@@ -1709,7 +1703,8 @@ impl Component for Strip {
 
                 let view = self.view.sends_view(feeding);
                 self.windows.show(WindowKind::Mix(view));
-                false
+                self.menu_open = false;
+                true
             }
             Msg::ToggleShown => {
                 let Some(shown) = self.look.as_ref().and_then(|look| look.shown) else {
@@ -1942,20 +1937,12 @@ impl Component for Strip {
                 target.key().remove(&self.global);
                 true
             }
-            Msg::OpenMeter(open) => {
-                self.meter_open = open;
+            Msg::OpenMenu(open) => {
+                self.menu_open = open;
                 true
             }
-            Msg::ToggleMeter => {
-                self.meter_open = !self.meter_open;
-                true
-            }
-            Msg::OpenSource(open) => {
-                self.source_open = open;
-                true
-            }
-            Msg::ToggleSource => {
-                self.source_open = !self.source_open;
+            Msg::ToggleMenu => {
+                self.menu_open = !self.menu_open;
                 true
             }
             // **Where a route reads is the route's, so which mutator it is
@@ -1974,8 +1961,7 @@ impl Component for Strip {
                     _ => return false,
                 }
 
-                self.source_open = false;
-                true
+                false
             }
         }
     }
@@ -2068,10 +2054,14 @@ impl Component for Strip {
             .onclick(presses.arm_remove.clone())
         });
 
-        // What the strip *is* and where it is *wired*, as a pair. Both open a
-        // window about this strip, so they are read together and drawn
-        // together; a row each would be two rows spent saying the same thing
-        // twice.
+        // **What the strip *is* and where it is *wired*.** Both open a window
+        // about this strip, so they are read together and drawn together.
+        //
+        // Both carry their name here, where on the strip they were a pair of
+        // bare glyphs: they live in the menu now, and a menu has the room to say
+        // which button is which. Same argument `components::TapSelect` makes for
+        // carrying its label in a form — the strip's rail is one control wide
+        // and nothing else is.
         //
         // The cog is the same icon the settings window is opened with, so "this
         // opens settings" looks the same wherever it appears. The routes button
@@ -2079,14 +2069,20 @@ impl Component for Strip {
         // output's, or the routing matrix for a bus), because a button and the
         // thing it produces wearing different pictures is the button lying about
         // itself.
-        let config = Block::new("config", "config", self.l10n.text("strip-config"))
-            .icon("adjustments-vertical")
-            .onclick(presses.config.clone());
+        let config = named(
+            Block::new("config", "config", self.l10n.text("strip-config"))
+                .icon("adjustments-vertical")
+                .onclick(presses.config.clone()),
+            self.l10n.text("strip-config-name"),
+        );
 
         let routes = target.routes().map(|window| {
-            Block::new("routes", "routes", self.l10n.text("strip-routes"))
-                .icon(window.icon())
-                .onclick(presses.routes.clone())
+            named(
+                Block::new("routes", "routes", self.l10n.text("strip-routes"))
+                    .icon(window.icon())
+                    .onclick(presses.routes.clone()),
+                self.l10n.text("strip-routes-name"),
+            )
         });
 
         // **What is on the other end of this strip, either way.** What feeds it
@@ -2102,8 +2098,12 @@ impl Component for Strip {
         // then says what it would open, or why it cannot, in its own hint — a
         // button that is drawn and does nothing has to be able to say so.
         //
-        // A DCA's receiving side is its assignments, and its hints say that
-        // rather than describing the DCA as a bus.
+        // **One sentence for all six readings.** Every hint here is "a mixer of
+        // what feeds this / what this feeds", and every refusal is "there is
+        // nothing inside livemix on that side; the patchbay is where it is". A
+        // DCA is the one that is neither fed nor feeding — what it has is the
+        // strips it rides — so it says *that* in the same shape rather than
+        // being described as a bus.
         let receives = look.receives.map(|enabled| {
             let title = self.l10n.text(match (target, enabled) {
                 (StripTarget::Dca(_), _) => "strip-rides-show",
@@ -2111,10 +2111,18 @@ impl Component for Strip {
                 (_, false) => "strip-receives-none",
             });
 
-            Block::new("receives", "receives", title)
-                .icon("arrow-right-end-on-rectangle")
-                .unavailable(!enabled)
-                .onclick(presses.receives.clone())
+            let name = self.l10n.text(match target {
+                StripTarget::Dca(_) => "strip-rides-name",
+                _ => "strip-receives-name",
+            });
+
+            named(
+                Block::new("receives", "receives", title)
+                    .icon("arrow-right-end-on-rectangle")
+                    .unavailable(!enabled)
+                    .onclick(presses.receives.clone()),
+                name,
+            )
         });
 
         let sends = look.sends.map(|enabled| {
@@ -2124,10 +2132,13 @@ impl Component for Strip {
                 (_, false) => "strip-sends-none",
             });
 
-            Block::new("sends", "sends", title)
-                .icon("arrow-right-start-on-rectangle")
-                .unavailable(!enabled)
-                .onclick(presses.sends.clone())
+            named(
+                Block::new("sends", "sends", title)
+                    .icon("arrow-right-start-on-rectangle")
+                    .unavailable(!enabled)
+                    .onclick(presses.sends.clone()),
+                self.l10n.text("strip-sends-name"),
+            )
         });
 
         // A fader with no chain host has no inserts to open: a bus route is a
@@ -2217,53 +2228,55 @@ impl Component for Strip {
         };
 
         // Where the meter and the analyzer beside it read. A strip with nothing
-        // passing through it has no point to place, so the button is absent
-        // rather than there and inert, the same rule every other control on a
-        // strip follows.
+        // passing through it has no point to place, so the row is absent rather
+        // than there and inert, the same rule every other control on a strip
+        // follows.
         //
-        // The glyph *is* the answer: each of the four draws the same strip
-        // (fader, a star for that side's effects) and differs only in where
-        // the caret marking the tap sits. So the button says where it currently
-        // reads without being pressed, and the menu it opens is the same four
-        // pictures with one of them lit.
+        // **`TapSelect`, because this is a setting now.** It was the glyph
+        // alone, which is what a tap point is *on a strip* — the rail is one
+        // control wide. In the menu there is room for the point's name beside
+        // its picture, which is the shape a tap point already takes in the edit
+        // window and on the solo page, down to the menu the caret opens. It
+        // carries the strip's address all the same, so a surface can still take
+        // the tap for its own.
         let meter = look.meter.map(|meter| {
-            Block::new(
-                "meter-tap",
-                "meter-tap",
-                self.l10n.msg(
-                    "strip-meter-tap",
-                    &args([("point", meter.label().to_owned())]),
-                ),
-            )
-            .body(tap_glyph(meter))
-            .active(self.meter_open)
-            .anchor(self.meter_anchor.clone())
-            .address(ControlAddress::Strip(target, StripControl::Tap))
-            .onclick(presses.meter.clone())
+            html! {
+                <TapSelect
+                    current={meter}
+                    effects={look.meter_effects}
+                    prompt={self.l10n.text("strip-meter-tap-title")}
+                    help={self.l10n.text(if look.meter_effects {
+                        "config-meter-hint-effects"
+                    } else {
+                        "config-meter-hint"
+                    })}
+                    address={ControlAddress::Strip(target, StripControl::Tap)}
+                    test="meter-tap"
+                    onchange={presses.set_meter.clone()} />
+            }
         });
 
         // **Where the route itself reads**, which is the other tap on a strip
         // like this and a different question from the one above: that one is
         // where this strip's own level is *read*, this one is which of the
-        // source strip's four points actually travels. Same button, same glyph
+        // source strip's four points actually travels. Same widget, same glyph
         // and same menu, because it is the same four points — and a second
         // vocabulary for one set of points is two pictures of one thing.
+        //
+        // Always the four, never the fader-relative two: a route reads a
+        // *strip*, and a strip has chains whatever the route hanging off it has.
         //
         // Only a route has one, and only a route with a choice: a bus's
         // destination is handed the finished mix.
         let source = look.source.map(|source| {
-            Block::new(
-                "source-tap",
-                "source-tap",
-                self.l10n.msg(
-                    "strip-source-tap",
-                    &args([("point", source.label().to_owned())]),
-                ),
-            )
-            .body(tap_glyph(source))
-            .active(self.source_open)
-            .anchor(self.source_anchor.clone())
-            .onclick(presses.source.clone())
+            html! {
+                <TapSelect
+                    current={source}
+                    prompt={self.l10n.text("strip-source-tap-title")}
+                    help={self.l10n.text("strip-source-tap-hint")}
+                    test="source-tap"
+                    onchange={presses.set_source.clone()} />
+            }
         });
 
         // What a strip's signal runs through, in the order it runs through it.
@@ -2731,76 +2744,77 @@ impl Component for Strip {
             }
         });
 
-        // The points this strip's meter can be moved to, drawn with the same
-        // toggles the edit window uses rather than a second set that could come
-        // to disagree with them about which point is which.
-        let meter_menu = look.meter.filter(|_| self.meter_open).map(|meter| {
-            let on_change = presses.set_meter.clone();
-
+        // **Everything about this strip that is not reached for mid-mix.**
+        //
+        // A strip is a column the width of a fader, read across a run of twenty
+        // of them, and every button standing in it is one more thing to look
+        // past to find the mute. So what stays on the strip is what a hand
+        // actually goes to while a mix is running — the fader, mute, solo, arm,
+        // the analyzer, the effects rail, and the surface's own eye and bin —
+        // and everything that is *set once and left* moves in here.
+        //
+        // The controls themselves are the same controls: the same blocks, the
+        // same knobs carrying the same addresses, the same tap points. Only the
+        // room they are given differs, which is why they carry their names here
+        // and only their glyphs on the strip.
+        let strip_menu = self.menu_open.then(|| {
             html! {
                 <ContextMenu
-                    // The point the meter reads *now*, drawn with the same
-                    // glyph the button that would move it there wears. A pin
-                    // stood here, which says "a place" and not which one; and
-                    // this menu is opened from a button already showing the tap,
-                    // so the heading was the one picture on screen disagreeing
-                    // with the rest.
-                    glyph={tap_glyph(meter)}
-                    // A prompt rather than a label: this is a heading over a
-                    // list of points, not a question with an answer; see
-                    // `plugin_picker`. The sentence that used to stand under it
-                    // is behind the mark beside it, because the menu is as wide
-                    // as its widest line and that line was the explanation
-                    // rather than any of the points being chosen between.
-                    prompt={self.l10n.text("strip-meter-tap-title")}
-                    help={self.l10n.text(if look.meter_effects {
-                        "config-meter-hint-effects"
-                    } else {
-                        "config-meter-hint"
-                    })}
-                    anchor={self.meter_anchor.clone()}
-                    on_close={presses.close_meter.clone()}
+                    icon="ellipsis-horizontal"
+                    // Headed by the strip's own name: a menu opened from one of
+                    // twenty identical columns has to say which one it is about,
+                    // and the name is what the strip is called everywhere else.
+                    prompt={look.name.clone()}
+                    anchor={self.menu_anchor.clone()}
+                    on_close={presses.close_menu.clone()}
                 >
-                    if look.meter_effects {
-                        {insertion_toggle(meter, on_change)}
-                    } else {
-                        {fader_toggle(meter, on_change)}
+                    <div class="menu-list">
+                        {row([config])}
+                        {row(routes)}
+                        {row(receives)}
+                        {row(sends)}
+                    </div>
+
+                    // The head of the strip: the two corrections applied to what
+                    // arrives, ahead of the meter and of every route.
+                    if look.polarity.is_some() || knobs.is_some() {
+                        <div class="menu-field">
+                            <span class="form-hint">{self.l10n.text("strip-head")}</span>
+                            {row(polarity)}
+                            {knobs}
+                        </div>
+                    }
+
+                    // The two tap points, which are two different questions
+                    // asked with one vocabulary; see each of them above.
+                    if meter.is_some() || source.is_some() {
+                        <div class="menu-field">
+                            <span class="form-hint">{self.l10n.text("strip-taps")}</span>
+                            {meter}
+                            {source}
+                        </div>
                     }
                 </ContextMenu>
             }
         });
 
-        // The same four points for the route's own tap, drawn with the same
-        // toggles for the reason the menu above uses them: a second set could
-        // come to disagree about which point is which. Always the four, never
-        // the fader-relative two — a route reads a *strip*, and a strip has
-        // chains whatever the route hanging off it has.
-        let source_menu = look.source.filter(|_| self.source_open).map(|source| {
-            html! {
-                <ContextMenu
-                    glyph={tap_glyph(source)}
-                    prompt={self.l10n.text("strip-source-tap-title")}
-                    help={self.l10n.text("strip-source-tap-hint")}
-                    anchor={self.source_anchor.clone()}
-                    on_close={presses.close_source.clone()}
-                >
-                    {insertion_toggle(source, presses.set_source.clone())}
-                </ContextMenu>
-            }
-        });
+        // What opens it. Where the cog and the routes button stood, which is
+        // where a hand already looks for "what else is there about this strip".
+        let menu = Block::new("menu", "strip-menu", self.l10n.text("strip-menu"))
+            .icon("ellipsis-horizontal")
+            .active(self.menu_open)
+            .anchor(self.menu_anchor.clone())
+            .onclick(presses.menu.clone());
 
         html! {
             <>
             <strip data-test="strip" data-target-type={target.kind()} class={classes} {ondragover} {ondrop}>
                 {name_band}
-                {row(polarity)}
                 {row(link_row)}
                 {row(visibility.into_iter().chain(remove))}
-                {row([config].into_iter().chain(routes))}
-                {row(receives.into_iter().chain(sends))}
+                {row([menu])}
                 {row(plugins)}
                 {chain}
-                {knobs}
                 {row(switches.into_iter().flatten().chain(record))}
 
                 // The reading and the fader itself go together, and go together
@@ -2850,18 +2864,33 @@ impl Component for Strip {
                     }
                 </controls>
 
-                // The bottom row: what is analyzed, and where both it and the
-                // meter above read from. They share a row because they share the
-                // point: moving the tap moves both.
-                {row([analyze].into_iter().chain(meter).chain(source))}
+                // The bottom row: what is analyzed. Where it and the meter above
+                // read from is one press further in, on the menu, because it is
+                // a point set once and left where a strip's own controls are the
+                // ones a hand goes to while a mix is running.
+                {row([analyze])}
             </strip>
 
             {confirm}
-            {meter_menu}
-            {source_menu}
+            {strip_menu}
             </>
         }
     }
+}
+
+/// The same block, carrying its name beside its glyph.
+///
+/// **A strip's rail is one control wide and a menu is not.** On the strip a
+/// button is its picture and nothing else, because eight of them have to fit
+/// across a fader; in the menu the same button has a line to itself and can say
+/// what it is. It is the argument [`TapSelect`] already makes about a tap point
+/// in a form, said once here for the buttons that moved off the strip with it.
+///
+/// [`Block::fill`] is what makes the name take the line: the glyph keeps the
+/// square every icon-only button in the application is, and the word takes the
+/// rest. See `row-fitted` in `style/_controls.scss`.
+fn named(block: Block, name: AttrValue) -> Block {
+    block.body(html! { <span class="fill">{name}</span> }).fill()
 }
 
 /// Push an owned position into a range element.

@@ -32,7 +32,6 @@ const TAP_POINT_OTHER: &str = ".form-toggle-tap:not(.active)";
 const MIX_EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIP: &str = "strip[data-target-type='port']";
-const STRIP_CONFIG: &str = "strip[data-target-type='port'] [data-test='config']";
 
 /// A setting that is on or off is **one** control, not a run of two agreeing to
 /// disagree, and the one control says which state it is in.
@@ -178,7 +177,13 @@ async fn the_edit_window_draws_the_same_tap_button() -> Result<()> {
         driver.wait_count(PORT_STRIP, 1).await?;
         driver.find_one_by(MIX_EDIT).await?.click().await?;
 
-        driver.find_one_by(STRIP_CONFIG).await?.click().await?;
+        driver
+            .strip_menu(
+                "strip[data-target-type='port'] [data-test='strip-menu']",
+                0,
+                "config",
+            )
+            .await?;
         driver.wait_count(CONFIG_METER, 1).await?;
         driver.wait_count(TAP_POINTS, 0).await?;
 

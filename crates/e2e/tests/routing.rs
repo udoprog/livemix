@@ -106,12 +106,15 @@ async fn a_direct_out_is_routed_a_channel_at_a_time() -> Result<()> {
         driver.wait_page("page-mix").await?;
         add_ports(driver, 1, 1).await?;
 
-        // Both ports made stereo, from the edit window each strip's cog opens.
+        // Both ports made stereo, from the edit window each strip's menu opens.
         for index in 0..2 {
             driver
-                .press_nth(&format!("{PORT_STRIPS} [data-test='config']"), index)
+                .strip_menu(
+                    &format!("{PORT_STRIPS} [data-test='strip-menu']"),
+                    index,
+                    "config",
+                )
                 .await?;
-
             driver.press_nth("[data-test='kind-stereo']", 0).await?;
         }
 

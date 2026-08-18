@@ -15,10 +15,10 @@ use std::time::Duration;
 use e2e::prelude::*;
 use tokio::time::{self, Instant};
 
-/// The config button on the one bus strip. Pressing it opens a window, which is
+/// The one bus strip, whose menu holds the settings row. Opening the window is
 /// the chattiest thing the layout has: it writes the `layout` marker and a
 /// `window[0x…]` row of that window's own.
-const BUS_CONFIG: &str = "strip[data-target-type='bus'] [data-test='config']";
+const BUS_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
 
 /// How long the write is given to land. Comfortably past the one-second rate
 /// limit without being so long that a genuinely stuck flush looks like a slow
@@ -44,7 +44,7 @@ async fn an_arrangement_reaches_the_database_while_livemix_is_running() -> Resul
             "a session nobody has arranged has no layout row: {before:?}"
         );
 
-        driver.find_one_by(BUS_CONFIG).await?.click().await?;
+        driver.strip_menu(BUS_MENU, 0, "config").await?;
 
         // Read the file, and read it *while livemix is still running*. Waiting
         // for the session to end instead would prove nothing about the deadline:

@@ -176,22 +176,36 @@ control-widget-meter = Meter
 
 strip-name-feeding = { $name } feeding { $bus }: the fader, mute and solo here are the send's, not { $name }'s
 strip-name-drag = { " " }(drag to reorder)
+# The menu holding everything about a strip that is set once and left, so that
+# what stands in the column itself is what a hand goes to while a mix is
+# running.
+strip-menu = Everything else about this strip
+# Its two headed sections: what arrives, and where things are read from.
+strip-head = Head of the strip
+strip-taps = Read from
 strip-config = Configure metering & routing
+strip-config-name = Settings
 strip-routes = Show where this is wired
+strip-routes-name = Routing
 strip-remove = Remove
 strip-remove-prompt = Remove?
 strip-remove-hint = Remove { $name } from the surface
 strip-remove-cascade = Removing { $name } takes its routes and its plugin chain with it.
-# The two directions a strip is looked along. "Send to fader" is what a desk
-# calls the first of them, and it is what the second is too, read the other way.
-strip-receives-show = Send to fader: open a mixer of every strip that feeds this one
-strip-sends-show = Open a mixer of every strip this one feeds
-strip-rides-show = Open a mixer of the strips this DCA is riding
-# The same pair where that side has nothing on it, drawn and not pressable so
+# The two directions a strip is looked along, which is one question asked twice
+# and is therefore worded once: a mixer of what feeds this, and a mixer of what
+# this feeds. A DCA is neither fed nor feeding — what it has is the strips it
+# rides — so it says that in the same shape rather than being called a bus.
+strip-receives-name = Fed by
+strip-sends-name = Feeds
+strip-rides-name = Rides
+strip-receives-show = Open a mixer of what feeds this strip
+strip-sends-show = Open a mixer of what this strip feeds
+strip-rides-show = Open a mixer of the strips this DCA rides
+# The same three where that side has nothing on it, drawn and not pressable so
 # that every strip is the same shape. What is on the far side there is the
 # graph, which the patchbay shows.
 strip-receives-none = Nothing inside livemix feeds an input; what does is in the patchbay
-strip-sends-none = An output feeds nothing inside livemix; what it feeds is in the patchbay
+strip-sends-none = Nothing inside livemix is fed by an output; what is, is in the patchbay
 strip-sends-none-dca = Nothing flows through a DCA: what it has is the strips it rides
 strip-fx = Plugin chain: { $count ->
         [one] { $count } enabled effect
@@ -221,11 +235,9 @@ strip-solo-label = S
 strip-analyze = Toggle realtime analyzer (RTA)
 strip-record = Arm this channel for recording
 strip-record-label = R
-strip-meter-tap = Metered { $point }: click to read somewhere else
 strip-meter-tap-title = Meter & analyzer
 # The other tap on a route strip: where the route itself reads the strip it is
 # taken from, as opposed to where the meter beside it reads.
-strip-source-tap = Taken { $point }: click to take it from somewhere else
 strip-source-tap-title = Where this route is taken
 strip-source-tap-hint = Where on the source strip this route reads: relative to its fader, and to the effects on that side of it.
 strip-gain-unity = Click to return the fader to unity

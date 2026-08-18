@@ -6,7 +6,8 @@
 //! It is drawn through the [`PortalHost`] rather than where it is written; see
 //! there for why, and for what a menu painted inside a window looks like.
 
-use web_sys::{HtmlElement, MouseEvent};
+use wasm_bindgen::JsCast;
+use web_sys::{Element, HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::error::ErrorSink;
@@ -184,8 +185,27 @@ impl Component for ContextMenu {
         //
         // `stop_propagation` all the same: the press must not reach whatever this
         // menu was opened from, which would answer it by opening itself again.
+        //
+        // **Except over a control, which owns its own right-click wherever it is
+        // drawn.** `components::ControlMenu` listens on the document, above the
+        // root every Yew handler is delegated from, so stopping the event here
+        // stops it reaching that listener too — and a control moved into a menu
+        // would quietly stop being something a surface can borrow. The strip's
+        // trim, balance, polarity and tap point are all in one now, so this is
+        // the difference between a menu that declutters a strip and one that
+        // disarms it. The menu still closes: the control's own menu opens at the
+        // pointer, and two stacked popovers over one press is one too many.
         let dismiss_right = Callback::from(move |e: MouseEvent| {
-            e.stop_propagation();
+            let over_control = e
+                .target()
+                .and_then(|target| target.dyn_into::<Element>().ok())
+                .and_then(|element| element.closest("[data-control]").ok().flatten())
+                .is_some();
+
+            if !over_control {
+                e.stop_propagation();
+            }
+
             on_close.emit(());
         });
 

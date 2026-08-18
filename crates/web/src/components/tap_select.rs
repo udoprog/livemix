@@ -1,7 +1,7 @@
 use api::Insertion;
 use yew::prelude::*;
 
-use crate::components::{fader_toggle, insertion_toggle, tap_glyph};
+use crate::components::{ControlAddress, fader_toggle, insertion_toggle, tap_glyph};
 use crate::ui::ContextMenu;
 
 #[derive(Properties, Clone, PartialEq)]
@@ -24,6 +24,15 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) help: Option<AttrValue>,
     pub(crate) onchange: Callback<Insertion>,
+    /// Which control this button *is*, for the surface to borrow and the
+    /// right-click menu to find by walking up from what was pressed.
+    ///
+    /// The same attribute [`crate::components::Block`] carries, and it is here
+    /// for the same reason: a strip's tap point is a control a surface can hold,
+    /// and it says so wherever it happens to be drawn. `None` on a form row that
+    /// is a setting and nothing a hand reaches for mid-mix — the solo page's.
+    #[prop_or_default]
+    pub(crate) address: Option<ControlAddress>,
     /// What a browser test presses it by. The setting's own key, on the pages
     /// that have one.
     #[prop_or_default]
@@ -95,6 +104,7 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
                 class="btn value-select fill"
                 aria-haspopup="menu"
                 aria-expanded={open.to_string()}
+                data-control={props.address.map(|a| a.to_token())}
                 data-test={props.test.clone()}
                 title={props.prompt.clone()}
                 {onclick}
