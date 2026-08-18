@@ -2538,6 +2538,51 @@ fn a_route_does_not_hear_a_take_played_in_past_its_own_tap() {
     assert_eq!(rig.published(0, 0), &vec![0.0f32; 128][..]);
 }
 
+/// **And the strip's own meter moves the whole time it is doing so**, which is
+/// what makes the rule above read as a fault rather than as a rule.
+///
+/// A meter taps `PostFaderEffects` by default and a send made before livemix's
+/// default moved reads `PostFader`, so a take played in at the end of the strip
+/// lands exactly where the meter is watching and one point past where the send
+/// reads. Every symptom of "the bus is not receiving data even though it is
+/// linked" is in here: a moving meter, a silent bus, and two channels that
+/// differ only in a number nobody chose.
+///
+/// Asserted together because apart they are two correct behaviours, and it is
+/// the pair that is worth recognising.
+#[test]
+fn a_take_past_a_sends_tap_moves_the_meter_and_not_the_bus() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        // Where a send made before `Insertion`'s default moved still sits.
+        .route_at(0, 0, Insertion::PostFader)
+        .send(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PostFaderEffects);
+    rig.set_transport(true, false);
+
+    let take = vec![0.5f32; 128];
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take], 128);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(
+        rig.published(0, 0),
+        &vec![0.0f32; 128][..],
+        "the send reads before the take is injected, so the bus carries nothing"
+    );
+
+    assert!(
+        rig.meter(Target::Input(0)).peak() > 0.0,
+        "and the strip's own meter, which taps where the take lands, is reading it"
+    );
+}
+
 /// **A lane records on its own arm, with no second flag to agree.**
 ///
 /// The strip's record button is a proxy for the lanes tapping it — it arms them
