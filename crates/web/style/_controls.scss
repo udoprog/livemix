@@ -173,9 +173,18 @@ row:has(> block.fill) {
 // The menu that holds both of them now stands where they did and opens the same
 // kind of thing — something to read about this strip rather than something that
 // changes what it sounds like — so it is tinted with them.
+//
+// **And the pair that says what is on the other end**, which shipped with no
+// variant at all: a purpose with none is a `block` with no ground, no hover and
+// no lit state, and in a menu — where a block carries its name — that reads as a
+// line of text among the buttons rather than as two of them. They are here
+// rather than tinted as routing, because what they open is a *window about this
+// strip*, which is exactly what the two above it in that menu open.
 block.config,
 block.routes,
 block.menu,
+block.receives,
+block.sends,
 block.plugins {
     @include block-variant($text-color, $hover: true);
 }

@@ -1464,6 +1464,25 @@ pub async fn a_strips_settings_are_behind_its_menu(
             .await?;
     }
 
+    // **And every one of them is drawn as a button.** A `block` whose purpose
+    // has no tint of its own has no ground, no hover and no lit state, which on
+    // a strip's rail is merely dull and in a menu — where a block carries its
+    // name — reads as a line of text among the buttons. That is what "Fed by"
+    // and "Feeds" were.
+    //
+    // Asked of every block in the menu rather than of those two, because the
+    // failure is a *missing* rule: a control added later is exactly as likely to
+    // arrive without one, and a test naming the two that did would not notice.
+    for block in driver.find_all(By::Css(".context-menu block")).await? {
+        let ground = block.css("background-color").await?;
+
+        assert!(
+            !ground.is_empty() && !ground.contains("rgba(0, 0, 0, 0)"),
+            "a block in the menu has no ground: {ground:?} on {:?}",
+            block.attr("data-test").await?,
+        );
+    }
+
     Ok(())
 }
 
