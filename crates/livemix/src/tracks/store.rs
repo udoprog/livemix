@@ -1114,7 +1114,7 @@ mod tests {
     use crate::shared::Shared;
 
     use super::super::{Format, Formats, RING_SECONDS, Ring};
-    use super::Store;
+    use super::{PeakWriter, Store, file};
 
     /// A lane tapping and feeding one stereo strip, which is what the control
     /// plane provisions for a track nobody has repointed.
@@ -1884,6 +1884,87 @@ mod tests {
 
         assert_ne!(arrangement(first), was_first, "the lane it left");
         assert_ne!(arrangement(second), was_second, "and the one it arrived on");
+
+        Ok(())
+    }
+
+    /// **A file is kept while anything names it, and removed once nothing
+    /// does.**
+    ///
+    /// The one operation on the storage that *destroys* something, and the only
+    /// thing standing between a mixer and a recordings directory that grows
+    /// forever. Worth a test of its own because nothing else reaches it: it runs
+    /// at startup and on the falling edge of record, so every other test here
+    /// meets it with nothing to collect and passes without it having done
+    /// anything at all.
+    ///
+    /// **A summary goes with the audio it summarises**, which is the other half
+    /// of it: the two are kept for exactly as long as each other, or they drift
+    /// apart.
+    ///
+    /// The case is the one the reaper is called for at startup — a run that
+    /// ended badly enough to leave files behind — rather than a take somebody
+    /// removed. A removed take is *still named*: it is one press from coming
+    /// back, so `snippet_files` counts what the undo history can reach, and a
+    /// reaper that collected it would make undo restore a row naming a file that
+    /// had gone.
+    #[tokio::test]
+    async fn a_file_nothing_names_is_reaped() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+
+        let state = rig.shared.shared();
+        let files = state.track_files();
+
+        // Both written the way a take that stopped leaves them: the audio, and
+        // the summary beside it.
+        let lay_down = |stem: &str| -> anyhow::Result<()> {
+            drop(file::create(
+                files.storage(),
+                &file::wav_path(files.directory(), stem),
+                48_000,
+                2,
+            )?);
+
+            file::store_peaks(
+                files.storage(),
+                files.directory(),
+                stem,
+                &PeakWriter::new(2).finish(),
+            )
+        };
+
+        // One a lane plays.
+        let (recording_id, _) = state
+            .begin_recording(track_id, 0, 48_000, 2, 0)
+            .expect("a recording");
+
+        let named = file::stem(0, recording_id);
+        state.name_recording(recording_id, file::wav_name(&named));
+        lay_down(&named)?;
+
+        // And one left behind by a run that ended badly: a file on the disk that
+        // no row has ever named.
+        let orphan = file::stem(0, api::RecordingId::random());
+        lay_down(&orphan)?;
+
+        assert_eq!(
+            files.storage().list(files.directory())?.len(),
+            4,
+            "two takes, audio and summary each"
+        );
+
+        rig.store.reap().await?;
+
+        let left = files.storage().list(files.directory())?;
+
+        assert_eq!(left.len(), 2, "the orphan's pair went and nothing else did");
+
+        assert!(
+            left.iter()
+                .all(|p| p.to_string_lossy().contains(named.as_str())),
+            "what is left is the take something names: {left:?}"
+        );
 
         Ok(())
     }

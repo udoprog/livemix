@@ -290,7 +290,15 @@ async fn run(args: Args) -> Result<Exit> {
     // said, and this is somebody having said. Read before the socket rather than
     // with the rest of the configuration, because it decides which socket there
     // is to open; see `livemix::server_config`.
-    let launched = match livemix::server_config(&db).await {
+    // Opened once, here, and handed to the application: the address has to be
+    // read before there is a socket to bind, and the application is given one
+    // already bound. This used to be a second open of the same database at every
+    // startup.
+    tracing::info!("Using database at {}", db.display());
+
+    let db = livemix::Db::open(&db).with_context(|| anyhow!("Opening {}", db.display()))?;
+
+    let launched = match db.server_config().await {
         Ok(config) => config.and_then(|config| config.bind),
         // A database that cannot be read here is one `Application::run` is about
         // to fail on properly, with a better message than this could give. What
@@ -326,9 +334,7 @@ async fn run(args: Args) -> Result<Exit> {
         browser::open(&url);
     }
 
-    let mut app = Application::new(listener)
-        .with_config_path(&db)
-        .with_launched_bind(launched);
+    let mut app = Application::new(listener, db).with_launched_bind(launched);
 
     if args.no_realtime {
         app = app.without_realtime();
@@ -384,7 +390,9 @@ async fn run(args: Args) -> Result<Exit> {
 /// integer into text: `ConfigValue` is dynamic the whole way down, and a reader
 /// working out what to send back needs to know which it is looking at.
 async fn dump_session(path: &Path, session_id: api::SessionId) -> Result<()> {
-    let settings = livemix::session_settings(path, session_id)
+    let settings = livemix::Db::open(path)
+        .with_context(|| anyhow!("Opening {}", path.display()))?
+        .session_settings(session_id)
         .await
         .with_context(|| anyhow!("Reading {}", path.display()))?;
 

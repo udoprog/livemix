@@ -103,35 +103,6 @@ fn read_target(kind: i64, port_id: Option<PortId>, bus_id: Option<BusId>) -> Opt
     }
 }
 
-/// Everything one session is set to, read straight out of a database file.
-///
-/// The way in from outside this crate, and deliberately the only one: it opens
-/// the database, answers the rows and closes it again, so it can be asked of a
-/// machine where livemix is not running. What comes back is the rows rather
-/// than the model built from them; see [`Db::session_settings`].
-pub async fn session_settings(
-    path: impl AsRef<Path>,
-    session_id: SessionId,
-) -> Result<Vec<(ConfigKey, ConfigValue)>> {
-    Db::open(path)?.session_settings(session_id).await
-}
-
-/// Where livemix was told to listen, read straight out of a database file.
-///
-/// The one setting that has to be known *before* the server exists, which is why
-/// it is read this way rather than out of the configuration [`Db::load`] builds:
-/// the address decides what socket to bind, and the socket is handed to the
-/// application already bound. So this opens the database, reads one row and
-/// closes it again, and the application opens it properly a moment later.
-///
-/// That is a second open of the same file at startup, and it is worth it for
-/// what it avoids: the alternative is the application binding its own socket,
-/// which would leave nothing able to name the URL until after `run` had started,
-/// and both the tray icon and the activation service need it before that.
-pub async fn server_config(path: &Path) -> Result<Option<api::ServerConfig>> {
-    Db::open(path)?.server_config().await
-}
-
 /// Read-only prepared statements.
 #[derive(Statements)]
 #[sql(read_only)]
@@ -998,8 +969,16 @@ impl Pending {
 }
 
 /// Handle to the configuration database.
+///
+/// Public, but only just: [`Db::open`] and [`Db::session_settings`] are the two
+/// things outside this crate can reach, and they are what asks a *running*
+/// livemix what it has actually written down. Everything else here is the
+/// crate's own. There was a free function that opened a database, read those
+/// rows and closed it again — which is a handle with the holding taken out, and
+/// a caller polling for a write to land reopened the whole thing every time it
+/// looked.
 #[derive(Clone)]
-pub(crate) struct Db {
+pub struct Db {
     pool: Arc<Pool<Read, Write>>,
     /// What is owed but not yet written. Held here rather than in the loop that
     /// drives it so that [`Op`], the schema order and [`apply_ops`] stay one
@@ -1020,7 +999,7 @@ impl Db {
     /// held until the pool has been built. Dropping it first would take the
     /// freshly migrated schema with it and leave the pool opening an empty
     /// database — a file would simply have been reopened.
-    pub(crate) fn open(path: impl AsRef<Path>) -> Result<Db> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Db> {
         let path = path.as_ref();
         let uri = is_uri(path);
 
@@ -1134,7 +1113,7 @@ impl Db {
     /// state from then on), but for looking at what a session is actually set
     /// to, which is otherwise spread over two tables and as many rows as the
     /// session has things on screen. See `select_session_settings`.
-    pub(crate) async fn session_settings(
+    pub async fn session_settings(
         &self,
         session_id: SessionId,
     ) -> Result<Vec<(ConfigKey, ConfigValue)>> {
@@ -1162,7 +1141,13 @@ impl Db {
     /// mean the same thing to the caller: nothing overrules how the process was
     /// started. A stored setting that cannot be read must not be a server that
     /// refuses to listen anywhere.
-    pub(crate) async fn server_config(&self) -> Result<Option<api::ServerConfig>> {
+    ///
+    /// **The one setting that has to be known before the server exists**, which
+    /// is why it is asked here rather than read out of the configuration
+    /// [`Db::load`] builds: the address decides what socket to bind, and the
+    /// application is handed one already bound. `main` opens the database, asks
+    /// this, and hands the same handle on.
+    pub async fn server_config(&self) -> Result<Option<api::ServerConfig>> {
         let mut r = self.pool.clone().shared().await?;
 
         let payload = blocking::spawn("db-server-config", move || {

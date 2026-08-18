@@ -39,10 +39,13 @@ mod shared;
 pub(crate) use shared::{Shared, SharedClient, SpectraFrame};
 
 mod config;
-pub(crate) use config::Config;
 
 mod db;
-pub(crate) use db::Db;
+/// A handle on the configuration database. Public for the one caller outside
+/// this crate that wants to see what a *running* livemix has written down:
+/// `Application::with_db` hands it the same handle, and it reads the rows
+/// through `Db::session_settings`.
+pub use db::Db;
 
 mod gain_sampler;
 pub(crate) use gain_sampler::GainSampler;
@@ -64,8 +67,6 @@ pub use self::storage::Storage;
 
 mod application;
 pub use self::application::{Application, Exit};
-
-pub use self::db::{server_config, session_settings};
 
 /// Putting livemix into the desktop's menu, and taking it back out.
 pub mod install;

@@ -797,9 +797,9 @@ pub struct Session {
     app: JoinHandle<Result<livemix::Exit>>,
     /// Where the browser reaches this server.
     port: u16,
-    /// This session's own database, which is a name rather than a place; see
-    /// [`Session::db`].
-    db: String,
+    /// This session's own database — the very handle livemix is using, not a
+    /// second connection to the same name; see [`Session::db`].
+    db: livemix::Db,
     /// Somewhere to put a file the *browser* has to open, made only if a test
     /// asks for one and taken away with the session; see [`Session::write_wav`].
     fixtures: std::sync::OnceLock<tempfile::TempDir>,
@@ -835,18 +835,20 @@ impl Session {
         // Named per session so two tests running side by side cannot see each
         // other's rows, and `cache=shared` because the pool opens several
         // connections and a plain `:memory:` would give each of them a private,
-        // empty database — which is also what lets the persistence test read
-        // this one while livemix is still holding it. It exists for exactly as
-        // long as a connection to it does, so it goes when the server does.
+        // empty database. It exists for exactly as long as a connection to it
+        // does, and the handle below is one, so it lasts as long as the session
+        // rather than as long as the server.
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let db = format!("file:e2e-{id}-{port}?mode=memory&cache=shared");
+        let db = livemix::Db::open(format!("file:e2e-{id}-{port}?mode=memory&cache=shared"))
+            .context("opening this session's database")?;
 
-        let app = livemix::Application::new(listener)
+        // Opened here and handed over, so a test asking what was written down is
+        // looking at the same pool livemix is writing through.
+        let app = livemix::Application::new(listener, db.clone())
             .without_audio()
             .with_tracks_dir(TRACKS)
             .with_storage(livemix::storage::Memory::new())
-            .with_config_path(&db)
             // Built once for the whole run, so what is under test is the
             // frontend built from the code under test rather than whatever was
             // last left in `crates/web/dist`; see [`crate::dist`].
@@ -881,18 +883,17 @@ impl Session {
         Ok(())
     }
 
-    /// This session's own configuration database.
+    /// This session's configuration database.
     ///
     /// **The one thing the rest of the suite cannot observe.** Everything else
     /// is read off the page, which says what the *server* is holding; whether
     /// any of it was ever written down is a different question, and the only way
-    /// to ask it is to read the database while livemix is still running (see
-    /// [`livemix::session_settings`]).
+    /// to ask it is to read the rows while livemix is still running.
     ///
-    /// A SQLite URI rather than a path — the database is in memory — which is
-    /// the same string livemix was opened with and reaches the same rows through
-    /// the shared cache.
-    pub fn db(&self) -> &str {
+    /// The very handle livemix was given, not a second connection to the same
+    /// name: one pool, one set of migrations, and no question about whether two
+    /// openers of an in-memory database are looking at the same rows.
+    pub fn db(&self) -> &livemix::Db {
         &self.db
     }
 

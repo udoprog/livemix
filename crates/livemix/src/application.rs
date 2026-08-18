@@ -13,7 +13,7 @@ use tokio::signal::ctrl_c;
 use tokio::sync::oneshot;
 use tokio::time;
 
-use crate::{AudioBackend, Config, Db, GainSampler, Shared, SharedClient, SpectrumSampler};
+use crate::{AudioBackend, Db, GainSampler, Shared, SharedClient, SpectrumSampler};
 
 /// How often the tray is told what the DSP is doing. The same rate a connected
 /// websocket is told at, since the two are read side by side and a tray which
@@ -213,7 +213,16 @@ impl Stopping {
 }
 
 pub struct Application<F = Pending<Exit>> {
-    config_path: Option<PathBuf>,
+    /// The configuration database, opened by whoever is starting the mixer.
+    ///
+    /// **Not optional and not a path.** It was a path this opened for itself,
+    /// which left every caller unable to look at the rows livemix was writing
+    /// and left `main` opening the same database twice at startup (the address
+    /// to bind has to be read before there is an application to read it). And
+    /// it was an `Option`, which said a mixer might have no persistence at all —
+    /// something nothing ever asked for, and a branch under every write on the
+    /// off-chance.
+    db: Db,
     listener: TcpListener,
     without_audio: bool,
     realtime: bool,
@@ -231,11 +240,12 @@ pub struct Application<F = Pending<Exit>> {
 }
 
 impl Application {
-    /// Construct a new application listening to the given socket.
+    /// Construct a new application listening to the given socket, keeping its
+    /// configuration in `db`.
     #[inline]
-    pub fn new(listener: TcpListener) -> Self {
+    pub fn new(listener: TcpListener, db: Db) -> Self {
         Self {
-            config_path: None,
+            db,
             listener,
             // A mixer is asked for because low latency is wanted, so this is the
             // default and not turning it on is the choice worth making
@@ -251,13 +261,6 @@ impl Application {
             storage: None,
             shutdown: std::future::pending(),
         }
-    }
-
-    /// Set a configuration path.
-    #[inline]
-    pub fn with_config_path(mut self, config_path: impl AsRef<Path>) -> Self {
-        self.config_path = Some(config_path.as_ref().to_owned());
-        self
     }
 
     /// Report what the DSP is doing to a system tray icon.
@@ -386,7 +389,7 @@ where
         U: Future<Output = Exit>,
     {
         Application {
-            config_path: self.config_path,
+            db: self.db,
             listener: self.listener,
             without_audio: self.without_audio,
             realtime: self.realtime,
@@ -404,21 +407,12 @@ where
         let systray = self.systray;
         let autostart = self.autostart;
 
-        let db = match &self.config_path {
-            Some(path) => {
-                tracing::info!("Using database at {}", path.display());
-                Some(Db::open(path).context("opening configuration database")?)
-            }
-            None => None,
-        };
+        let db = self.db;
 
-        let config = match &db {
-            Some(db) => db
-                .load()
-                .await
-                .context("loading configuration from database")?,
-            None => Config::new(),
-        };
+        let config = db
+            .load()
+            .await
+            .context("loading configuration from database")?;
 
         let shared = Shared::from_config(&config).context("setting up shared state from config")?;
 
@@ -435,7 +429,7 @@ where
         // positional, so an older build's bytes will not decode against a
         // `TimingSample` that has since grown a field, and refusing to start the
         // mixer over that would be absurd.
-        if let Some(db) = &db {
+        {
             match db.load_cache(api::ConfigField::Timings).await {
                 Ok(Some(value)) => match value.as_blob() {
                     Some(bytes) => match api::TimingsHistoryEvent::from_storage(bytes) {
@@ -714,23 +708,15 @@ where
                     break;
                 }
                 () = client.notified() => {
-                    match &db {
-                        Some(db) => {
-                            // Drained now and written later. The queue must not
-                            // be left to grow across the deadline: `sync_realtime`
-                            // below reads what this took out, and a setting
-                            // somebody typed must not wait on a fader's second.
-                            if db.drain(&client) && flush.is_empty() {
-                                let deadline = last_write
-                                    .map_or_else(time::Instant::now, |at| at + FLUSH_INTERVAL);
+                    // Drained now and written later. The queue must not be left
+                    // to grow across the deadline: `sync_realtime` below reads
+                    // what this took out, and a setting somebody typed must not
+                    // wait on a fader's second.
+                    if db.drain(&client) && flush.is_empty() {
+                        let deadline = last_write
+                            .map_or_else(time::Instant::now, |at| at + FLUSH_INTERVAL);
 
-                                flush.set(Fuse::new(time::sleep_until(deadline)));
-                            }
-                        }
-                        None => {
-                            while client.next().is_some() {}
-                            client.take_state_dirty();
-                        }
+                        flush.set(Fuse::new(time::sleep_until(deadline)));
                     }
 
                     // Read back rather than picked out of the drain above, which
@@ -743,9 +729,7 @@ where
                     }
                 }
                 () = flush.as_mut() => {
-                    if let Some(db) = &db {
-                        db.flush(&client).await.context("persisting configuration")?;
-                    }
+                    db.flush(&client).await.context("persisting configuration")?;
 
                     // Noted after the write rather than before it, so a write
                     // that took its time pushes the next deadline out by what it
@@ -918,7 +902,7 @@ where
         // Flush any events that arrived after the last notification, and
         // whatever the last deadline left owed. Written without waiting for one:
         // the loop is over, so there is no burst left to bound.
-        if let Some(db) = &db {
+        {
             db.drain(&client);
 
             if let Err(error) = db.flush(&client).await {
