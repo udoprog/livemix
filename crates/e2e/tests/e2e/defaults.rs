@@ -91,7 +91,7 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
     // the head of the run, so the send into the bus is the second name in it.
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
 
-    driver.wait_texts(SENDS_TITLE, ["Ch 1 sends to"]).await?;
+    driver.wait_texts(SENDS_TITLE, ["What Ch 1 feeds"]).await?;
     driver
         .wait_texts(By::XPath(ROUTE_NAMES), ["Ch 1", "main"])
         .await?;
@@ -105,7 +105,7 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
     // is the same panel asked a second question.
     driver.strip_menu(By::XPath(BUS_MENU), 0, "sends").await?;
 
-    driver.wait_texts(SENDS_TITLE, ["main sends to"]).await?;
+    driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
     driver
         .wait_count("strip[data-target-type='bus-output']", 1)
         .await?;

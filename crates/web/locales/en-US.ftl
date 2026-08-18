@@ -15,8 +15,10 @@ status-dsp-glitches = { $count } cycles dropped in the last minute. Click for de
 status-add-mix = Open another mixer, showing everything, to narrow into a tab of its own
 status-settings = Settings: everything about livemix that is set rather than mixed
 status-routing = Routing: how the ports and buses are wired to each other through buses
-status-graph-inputs = Inputs: what the rest of the graph sends into livemix
-status-graph-outputs = Outputs: where livemix sends what it has mixed
+# The two sides of the patchbay, which is one question asked both ways round, so
+# it is worded both ways round: same verb, ends swapped.
+status-graph-inputs = Inputs: what the rest of the graph feeds into livemix
+status-graph-outputs = Outputs: what livemix feeds back out into the graph
 
 # The one menu the windows above are opened from. The names here are what is
 # opened; the hints beside them (the `status-*` lines) are what it is for.
@@ -122,11 +124,14 @@ mix-page-drop = { " " }(drop a strip here to put it last on this page)
 mix-group-inputs = Inputs
 mix-group-outputs = Outputs
 mix-group-buses = Buses
-# The two directions a channel is looked along: what it feeds, and what feeds
-# it. One strip's routes, drawn where the inputs are.
-mix-group-sends = { $name } sends to
-mix-group-receives = { $name } receives from
-mix-group-rides = { $dca } is riding
+# The two directions a channel is looked along, in the words the buttons that
+# open them use: `strip-sends-name` and `strip-receives-name`. One question asked
+# both ways round, so it is worded both ways round and in no other words — a run
+# headed "X sends to" reached from a button saying "Feeds" is two vocabularies
+# for one thing, and the reader is left to work out that they are the same.
+mix-group-sends = What { $name } feeds
+mix-group-receives = What feeds { $name }
+mix-group-rides = What { $dca } rides
 mix-name-hint = What this mixer is called, which is what tells one tab from another
 mix-group-dcas = DCAs
 mix-add = Add
@@ -138,10 +143,11 @@ mix-add-dca-hint = Add a DCA: a fader that carries no signal, only the strips as
 # tab because a different one was opened.
 mix-untitled = Mixer
 # A mixer opened onto one strip's routes, or one DCA's assignments, which is a
-# panel beside the surface rather than another view of it.
-window-mix-sends = Sends · { $name }
-window-mix-receives = Receives · { $name }
-window-mix-rides = Riding · { $name }
+# panel beside the surface rather than another view of it. Titled with the word
+# on the button that opened it; see `mix-group-sends`.
+window-mix-sends = Feeds · { $name }
+window-mix-receives = Fed by · { $name }
+window-mix-rides = Rides · { $name }
 
 ## Control surface (surface.rs, control.rs, control_menu.rs)
 
@@ -213,10 +219,11 @@ strip-sends-show = Open a mixer of what this strip feeds
 strip-rides-show = Open a mixer of the strips this DCA rides
 # The same three where that side has nothing on it, drawn and not pressable so
 # that every strip is the same shape. What is on the far side there is the
-# graph, which the patchbay shows.
-strip-receives-none = Nothing inside livemix feeds an input; what does is in the patchbay
-strip-sends-none = Nothing inside livemix is fed by an output; what is, is in the patchbay
-strip-sends-none-dca = Nothing flows through a DCA: what it has is the strips it rides
+# graph, which the patchbay shows — said the same way round as the pair above,
+# so the two refusals read as one rule seen from either end.
+strip-receives-none = Nothing inside livemix feeds an input; what feeds this one is in the patchbay
+strip-sends-none = An output feeds nothing inside livemix; what this one feeds is in the patchbay
+strip-sends-none-dca = A DCA feeds nothing: what it has is the strips it rides
 strip-fx = Plugin chain: { $count ->
         [one] { $count } enabled effect
        *[other] { $count } enabled effects
@@ -257,8 +264,10 @@ strip-gain-unity = Fader position in dB. Click to return it to unity.
 strip-peak = The loudest this has been in dB, which is where the marker floating in the meter is
 strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the surface is unlocked.
 strip-show-hint = Show this strip in this mixer again
-strip-link-hint = Send this input to the bus, wired straight across: left to left, right to right, mono to both sides
-strip-unlink-hint = Stop sending this input to the bus
+# Wiring one of the routes in a run, said in the run's own words: this is the
+# button that makes what "Feeds" and "Fed by" list.
+strip-link-hint = Feed this into the bus, wired straight across: left to left, right to right, mono to both sides
+strip-unlink-hint = Stop feeding this into the bus
 
 
 
@@ -490,7 +499,7 @@ config-insertion-hint = Where this route reads the source: ahead of its fader or
 config-monitor = Monitor
 config-monitor-hint = Whether the solo cue is heard on this port. While anything is soloed, a monitor carries the cue instead of whatever is normally routed into it; the rest of the mix is untouched. Any number of outputs can be monitors.
 config-monitor-on = Carries the solo cue
-config-monitor-off = Not a monitor
+config-monitor-off = Does not carry the cue
 config-solo-safe = Solo safe
 config-solo-safe-hint = Whether an in-place solo leaves this strip standing, and whether it is in the cue whenever anything is soloed. A reverb return or a talkback wants both: a channel auditioned without its return is not what that channel sounds like, and a talkback that went away the moment anything was soloed would go away exactly when it was wanted. On a DCA this exempts every strip under it.
 config-solo-safe-on = Survives a solo
@@ -657,8 +666,10 @@ tracks-return-toggle = On stop, go back to where the pass began
 tracks-return = Return on stop
 tracks-return-hint = Where the playhead goes when you stop. Back to where the pass began is what you want when rehearsing the same passage; leaving it where it stopped is what you want when you are stopping in order to find a moment.
 status-inspector = Show what the graph publishes: every node, its ports, and their properties
+# One question asked both ways round, so it is worded both ways round: the same
+# verb every route in livemix is described with, ends swapped.
 sidechains-keys = What feeds a plugin
-sidechains-taps = Where a plugin's outputs go
+sidechains-taps = What a plugin feeds
 sidechains-own = A plugin cannot be keyed off the strip it runs on
 sidechains-tap-own = A plugin cannot be tapped into the port it runs on
 sidechains-hint = Pick a plugin to set where its key is tapped and which channels each of its links folds.
@@ -761,7 +772,7 @@ inspector-bookkeeping-hint = The properties that say which object this is to Pip
 
 toggle-by-rule = Connected by a rule that names other ports too. Open the rules to change it.
 toggle-connected = Connected: click to disconnect
-toggle-disconnected = Click to connect
+toggle-disconnected = Not connected: click to connect
 
 ## Toolbar / shared
 

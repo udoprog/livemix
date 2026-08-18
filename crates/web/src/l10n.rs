@@ -323,6 +323,50 @@ mod tests {
         }
     }
 
+    /// **One question is asked in one vocabulary.**
+    ///
+    /// Where a strip is wired is asked both ways round — what feeds it, and what
+    /// it feeds — and that pair is written in six places: the two buttons, the
+    /// two windows they open, the heading inside each, and the refusal drawn
+    /// where that side has nothing on it. It had drifted into three vocabularies
+    /// (*Fed by* on the button, *Sends · X* on the window it opened, *X sends
+    /// to* on the heading inside), which leaves the reader to work out that they
+    /// are the same thing.
+    ///
+    /// What is checked is the verb rather than the phrasing: the phrasings are
+    /// deliberately mirror images of each other and no containment test can say
+    /// so, but a heading that has gone back to *sends to* has stopped using the
+    /// word every other one of these uses, and that is exactly the drift.
+    #[test]
+    fn a_route_is_described_with_one_verb_wherever_it_is_described() {
+        let l10n = L10n::new(Locale::EN_US);
+        let args = args([("name", "X"), ("dca", "X")]);
+
+        for key in [
+            "strip-sends-name",
+            "strip-receives-name",
+            "strip-sends-show",
+            "strip-receives-show",
+            "strip-sends-none",
+            "strip-receives-none",
+            "window-mix-sends",
+            "window-mix-receives",
+            "mix-group-sends",
+            "mix-group-receives",
+            "strip-link-hint",
+            "strip-unlink-hint",
+            "sidechains-keys",
+            "sidechains-taps",
+        ] {
+            let text = l10n.msg(key, &args).to_lowercase();
+
+            assert!(
+                text.contains("feed") || text.contains("fed"),
+                "{key} does not describe a route as feeding: {text}"
+            );
+        }
+    }
+
     #[test]
     fn placeables_are_interpolated() {
         let l10n = L10n::new(Locale::EN_US);

@@ -38,11 +38,14 @@ const SENDS_CLOSE: &str =
     "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='window-close']";
 
 /// The Edit toggle of the mixer showing what *feeds* a strip, told from the one
-/// showing what it sends to by its heading rather than by its identifier, which
-/// is drawn at random. Two mixers of routes can be up at once, one per
-/// direction, which is exactly what has to be told apart.
+/// showing what it feeds by its heading rather than by its identifier, which is
+/// drawn at random. Two mixers of routes can be up at once, one per direction,
+/// which is exactly what has to be told apart.
+///
+/// The headings are `What feeds X` and `What X feeds`, one question asked both
+/// ways round, so what tells them apart is which word comes first.
 const RECEIVES_EDIT: &str = "//*[@data-window][.//*[@data-test='sends-title']\
-     [contains(text(),'receives from')]]//*[@data-test='mix-edit']";
+     [starts-with(text(),'What feeds ')]]//*[@data-test='mix-edit']";
 
 /// The bus strip on the desk, and its menu button, in the mixer that is *not*
 /// showing a bus's sends.
@@ -428,7 +431,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         .await?;
 
     driver
-        .wait_texts(SENDS_TITLE, ["output1 receives from"])
+        .wait_texts(SENDS_TITLE, ["What feeds output1"])
         .await?;
 
     driver
@@ -474,7 +477,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     // same press.
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
 
-    driver.wait_texts(SENDS_TITLE, ["main sends to"]).await?;
+    driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
     driver
         .wait_count("strip[data-target-type='bus-output']", 1)
         .await?;
@@ -559,21 +562,21 @@ pub async fn one_mixer_shows_whichever_routes_were_asked_for(
 
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
     driver
-        .wait_texts(By::XPath(ROUTES_TITLE), ["Sends · input1"])
+        .wait_texts(By::XPath(ROUTES_TITLE), ["Feeds · input1"])
         .await?;
 
     // The second press re-aims it. One panel, in the place the first one was
     // put, showing the other port's run.
     driver.strip_menu(By::XPath(PORT_MENUS), 1, "sends").await?;
     driver
-        .wait_texts(By::XPath(ROUTES_TITLE), ["Sends · input2"])
+        .wait_texts(By::XPath(ROUTES_TITLE), ["Feeds · input2"])
         .await?;
     driver.wait_count(MIX_TABS, 0).await?;
 
     // And the other direction is the same window again, not a third one.
     driver.strip_menu(BUS_MENU, 0, "receives").await?;
     driver
-        .wait_texts(By::XPath(ROUTES_TITLE), ["Receives · main"])
+        .wait_texts(By::XPath(ROUTES_TITLE), ["Fed by · main"])
         .await?;
     driver.wait_count(MIX_TABS, 0).await?;
     Ok(())
@@ -663,7 +666,7 @@ pub async fn a_route_says_where_it_is_taken_from(
 
     // A bus's destination has none: what it delivers is the finished mix.
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
-    driver.wait_texts(SENDS_TITLE, ["main sends to"]).await?;
+    driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
     driver
