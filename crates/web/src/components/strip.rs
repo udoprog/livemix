@@ -628,12 +628,15 @@ struct Look {
     /// Whether this strip can be taken off the desk entirely. See [`Look::shown`]
     /// for why this is not behind the lock either; the prompt is what guards it.
     removable: bool,
-    /// How the strip takes part in drag-to-reorder, or `None` while the surface
-    /// is locked and there is no dragging to be done.
+    /// How the strip takes part in drag-to-reorder, or `None` on a strip there
+    /// is nowhere to move: a route stands in a run that is the model's own.
     ///
-    /// This one *is* the lock's, and stays so: a drag is a gesture the surface
-    /// answers, and a strip that could be dragged out of its place by a hand
-    /// reaching for its fader is the reason the lock exists.
+    /// **Not gated on the edit lock either.** What a drag is taken hold of is
+    /// the *name band* — never the fader, never a switch — so there is no
+    /// gesture here for a hand reaching for a control to start by accident, and
+    /// putting two channels the right way round is not a decision that wants a
+    /// mode. It is also the one arrangement edit that cannot be got wrong in a
+    /// way that needs undoing: what it costs is a second drag.
     reorder: Option<Reorder>,
     /// Whether the surface this strip is on is unlocked.
     ///
@@ -1052,7 +1055,7 @@ impl Look {
         look.shown = (!route).then(|| view.config(id).shows(key));
         look.removable = !route;
 
-        look.reorder = (editing && !route).then(|| {
+        look.reorder = (!route).then(|| {
             if view.dragging() == Some(key) {
                 Reorder::Source
             } else if view.landing() == Some(Landing::Strip(key)) {
@@ -2696,8 +2699,10 @@ impl Component for Strip {
                 None => name.clone(),
             };
 
-            // Only a surface that has been unlocked can be rearranged, so the
-            // name only offers it when it is actually a handle.
+            // Only where there is somewhere to move to, so the name offers it
+            // exactly when it is a handle. Not the lock's: a drag is taken hold
+            // of by the name band and never by a control, so there is nothing
+            // here for a hand reaching for a fader to start by accident.
             let movable = look.reorder.is_some();
 
             if movable {
@@ -3052,6 +3057,7 @@ impl Component for Strip {
                     <readouts>
                         <readout
                             class="clickable"
+                            data-test="position"
                             title={self.l10n.text("strip-gain-unity")}
                             onclick={unary_gain.clone()}
                         >

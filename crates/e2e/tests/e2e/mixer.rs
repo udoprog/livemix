@@ -72,6 +72,23 @@ const STRIP_LINK: &str = "[data-test='strip-link']";
 /// The input strips themselves, as opposed to the sends standing in their place.
 const INPUT_PORTS: &str = "strip[data-target-type='port']";
 
+/// Every strip's name band, and the ones the browser will pick up.
+///
+/// The band is the drag handle and the whole of it: `draggable` is what decides
+/// whether a gesture starting there is a drag at all, so counting the marked
+/// bands against all of them says which strips can be moved without depending on
+/// a drag actually being driven — which WebDriver cannot do for HTML5
+/// drag-and-drop.
+const STRIP_BANDS: &str = "strip > channel";
+const STRIP_HANDLES: &str = "strip > channel[draggable='true']";
+
+/// The same two counted inside the mixer showing a strip's routes, where the
+/// answer differs: the strip the run is about carries a handle and the routes
+/// beside it do not. Scoped by window for the reason [`MAIN_BUS_MENU`] is.
+const SENDS_BANDS: &str = "//*[@data-window][.//*[@data-test='sends-title']]//strip/channel";
+const SENDS_HANDLES: &str =
+    "//*[@data-window][.//*[@data-test='sends-title']]//strip/channel[@draggable='true']";
+
 /// The menu button on a port strip **of the desk**, which is where both
 /// directions a strip is looked along now live.
 ///
@@ -162,6 +179,54 @@ pub async fn what_a_view_shows_is_said_only_while_unlocked(
 
     driver.find_one_by(EDIT).await?.click().await?;
     driver.wait_count(EDIT_BAR, 0).await?;
+    Ok(())
+}
+
+/// **Putting two channels the right way round is not a decision that wants a
+/// mode.** A strip is dragged into place on a locked surface, like every other
+/// mixer there is.
+///
+/// It is the one arrangement edit that needs no guard: a drag is taken hold of
+/// by the *name band* — never by a fader, never by a switch — so no hand
+/// reaching for a control can start one by accident, and the worst a wrong drop
+/// costs is a second drag. What the lock still guards is what a view *holds*:
+/// adding a strip, taking one off, hiding one from this mixer.
+///
+/// The handle is the assertion, since HTML5 drag-and-drop is not a gesture
+/// WebDriver can drive. A band the browser will not pick up is a strip that
+/// cannot be moved, whatever the handlers behind it say.
+#[tracing::instrument(skip_all)]
+pub async fn a_strip_is_dragged_into_place_without_unlocking(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // Locked: no edit bar, and the desk's six strips — four channels, the bus,
+    // and the output the mix leaves by — every one of them with a handle.
+    driver.wait_count(EDIT_BAR, 0).await?;
+    driver.wait_count(STRIP_BANDS, 6).await?;
+    driver.wait_count(STRIP_HANDLES, 6).await?;
+
+    // Unlocking adds nothing here, which is the point: the handle was never the
+    // lock's to give.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.wait_count(STRIP_HANDLES, 6).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(EDIT_BAR, 0).await?;
+
+    // A route is the exception, and stays one: it stands beside the strip whose
+    // routes are on show, in a run that is the model's own, so there is nowhere
+    // on the surface for it to be moved among. The bus's own strip is drawn at
+    // the head of that run and is still a strip, so the window holds two bands
+    // and one handle.
+    driver.strip_menu(By::XPath(MAIN_BUS_MENU), 0, "sends").await?;
+    driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
+
+    driver.wait_count(By::XPath(SENDS_BANDS), 2).await?;
+    driver.wait_count(By::XPath(SENDS_HANDLES), 1).await?;
+
     Ok(())
 }
 
@@ -764,7 +829,7 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
 
     const READOUTS: &str = "strip[data-target-type='port'] readouts";
 
-    // One line holding both, in that order.
+    // One column holding both, a row each, in that order.
     driver.wait_count(READOUTS, 1).await?;
     driver
         .wait_texts(&format!("{READOUTS} > *"), ["0.0", "-∞"])
@@ -777,8 +842,11 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
 
     // And both stand on a ground, which is the whole of what "not a caption"
     // means here.
+    // Both are a `readout` — the position and the peak are the same reading
+    // twice over and are drawn the same — so each is named by what it says
+    // rather than by its element.
     for selector in [
-        format!("{READOUTS} > readout"),
+        format!("{READOUTS} > [data-test='position']"),
         format!("{READOUTS} > [data-test='peak']"),
     ] {
         let ground = driver.find_one_by(&selector).await?.css("background-color").await?;

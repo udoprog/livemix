@@ -988,10 +988,9 @@ impl Mix {
     /// that is not on screen; the chevrons this replaces meant carrying a
     /// strip to the edge, turning the page, and picking it up again.
     ///
-    /// Turning a page is not arranging anything, so the column is here whether
-    /// or not the surface is unlocked. Only the dropping is behind the lock,
-    /// which costs nothing, since that is also the only state a strip can be
-    /// picked up in.
+    /// Neither turning a page nor dropping onto one is behind the edit lock,
+    /// for the same reason the drag itself is not: where a strip stands is not
+    /// what a *view* holds.
     fn page_column(&self, ctx: &Context<Self>, group: Group, page: usize, total: usize) -> Html {
         let config = self.view.config(ctx.props().view);
         let pages = config.pages(total);
@@ -1001,7 +1000,6 @@ impl Mix {
         }
 
         let link = ctx.link();
-        let editing = self.view.editing(ctx.props().view);
 
         let button = |to: usize| {
             let (from, until) = config.page_label(to, total)?;
@@ -1012,35 +1010,30 @@ impl Mix {
                 .l10n
                 .msg("mix-page-hint", &args([("from", from), ("to", until)]));
 
-            if editing {
-                title.push_str(&self.l10n.text("mix-page-drop"));
-            }
+            // A page is a drop target whenever a strip can be dragged, which is
+            // always: what is behind the lock is what a *view* holds, not the
+            // order the strips in it stand in.
+            title.push_str(&self.l10n.text("mix-page-drop"));
 
-            let (ondragover, ondragleave, ondrop) = if editing {
-                let ondragover = link.callback(move |event: DragEvent| {
-                    // Without this the browser refuses the drop outright.
-                    event.prevent_default();
-                    event.stop_propagation();
+            let ondragover = link.callback(move |event: DragEvent| {
+                // Without this the browser refuses the drop outright.
+                event.prevent_default();
+                event.stop_propagation();
 
-                    if let Some(transfer) = event.data_transfer() {
-                        transfer.set_drop_effect("move");
-                    }
+                if let Some(transfer) = event.data_transfer() {
+                    transfer.set_drop_effect("move");
+                }
 
-                    Msg::DragOverPage(group, to)
-                });
+                Msg::DragOverPage(group, to)
+            });
 
-                let ondragleave = link.callback(move |_: DragEvent| Msg::DragLeavePage(group, to));
+            let ondragleave = link.callback(move |_: DragEvent| Msg::DragLeavePage(group, to));
 
-                let ondrop = link.callback(move |event: DragEvent| {
-                    event.prevent_default();
-                    event.stop_propagation();
-                    Msg::DropOnPage(group, to)
-                });
-
-                (Some(ondragover), Some(ondragleave), Some(ondrop))
-            } else {
-                (None, None, None)
-            };
+            let ondrop = link.callback(move |event: DragEvent| {
+                event.prevent_default();
+                event.stop_propagation();
+                Msg::DropOnPage(group, to)
+            });
 
             let active = to == page;
 

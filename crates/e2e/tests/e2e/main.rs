@@ -62,6 +62,7 @@ e2e::harness! {
     },
     mixer::{
         what_a_view_shows_is_said_only_while_unlocked,
+        a_strip_is_dragged_into_place_without_unlocking(desk),
         sends_open_in_a_mixer_of_their_own_and_are_wired_from_there,
         every_channel_shows_what_it_sends_to_and_what_feeds_it,
         an_input_ports_sends_survive_the_lock,

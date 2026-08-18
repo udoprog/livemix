@@ -116,10 +116,11 @@ dsp-health-output-inactive-hint = An output port took no part in the cycle becau
 
 ## Mixer (mix.rs, including its toolbar)
 
-mix-edit-hint = Unlock the surface: add, remove and drag strips into place
+mix-edit-hint = Unlock the surface: name this view, add, remove and hide strips
 mix-editing-hint = Lock the surface again
 mix-page-hint = Show strips { $from } to { $to }
-# Appended to the above while the surface is unlocked, like strip-name-drag.
+# Appended to the above, like strip-name-drag: a strip can be dragged into place
+# whether or not the surface is unlocked.
 mix-page-drop = { " " }(drop a strip here to put it last on this page)
 mix-group-inputs = Inputs
 mix-group-outputs = Outputs
