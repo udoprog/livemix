@@ -1064,6 +1064,10 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
     // Every row, in the order the sections above put them. Read down, the
     // routing four are the path a signal takes: in, through, out, and the
     // wiring around a detector.
+    //
+    // The introduction is last and is the one row here that is not a window:
+    // there is no panel to open, so nothing marks it and pressing it puts the
+    // sheet over the workspace. See `tutorial.rs`.
     driver
         .wait_texts(
             ".context-menu .menu-option",
@@ -1077,6 +1081,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
                 "Sidechains",
                 "Inspector",
                 "Settings",
+                "Introduction",
             ],
         )
         .await?;

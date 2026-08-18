@@ -21,6 +21,10 @@ const DONE: &str = "[data-test='tutorial-done']";
 /// an overlay an overlay is that this cannot be reached while it is up.
 const EDIT: &str = "[data-test='mix-edit']";
 
+/// The windows menu, and the row in it that asks for the introduction back.
+const WINDOWS: &str = "[data-test='status-windows']";
+const SHOW_TUTORIAL: &str = "[data-test='status-tutorial']";
+
 /// **A livemix nobody has answered introduces itself**, and the introduction is
 /// prose with a picture in it rather than a paragraph of chrome.
 ///
@@ -97,6 +101,43 @@ pub async fn closing_is_for_now_and_answering_is_for_good(
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     driver.wait_count(TUTORIAL, 0).await?;
+
+    Ok(())
+}
+
+/// **Answered is not gone**: the windows menu asks for the introduction back.
+///
+/// It is the one row in that menu that does not stand for a window, and it shows
+/// the introduction *whole* — a reader who has answered it is owed nothing, so a
+/// press that only offered what was outstanding would offer nothing at all,
+/// which is exactly the reader most likely to press it.
+#[tracing::instrument(skip_all)]
+pub async fn the_introduction_can_be_asked_for_again(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // Answered, so nothing is owed and nothing is drawn.
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(TUTORIAL, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_TUTORIAL).await?.click().await?;
+
+    driver.wait_count(TUTORIAL, 1).await?;
+    driver.wait_texts(TITLE, ["Welcome to livemix"]).await?;
+
+    // And the press wears off with the sheet: closing it leaves it closed rather
+    // than putting it straight back on the next render.
+    driver.find_one_by(LATER).await?.click().await?;
+    driver.wait_count(TUTORIAL, 0).await?;
+
+    // Twice, because asking is a flag and a flag that was not cleared is one
+    // that answers only once.
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_TUTORIAL).await?.click().await?;
+    driver.wait_count(TUTORIAL, 1).await?;
 
     Ok(())
 }

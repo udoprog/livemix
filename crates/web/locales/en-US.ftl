@@ -29,6 +29,10 @@ windows-about = About livemix
 # Both make a new one every time, so neither is ever marked as already open.
 windows-add-mix = New mixer
 windows-add-surface = New control surface
+# The one row in this menu that is not a window: the introduction is drawn over
+# the workspace, so there is nothing to toggle and nothing to mark as open.
+windows-tutorial = Introduction
+status-tutorial = Read livemix's introduction again, from the beginning
 status-clock = Buffer size: click to pick one, which is applied to the graph straight away
 status-clock-at = Buffer size, currently { $frames }; click to pick another, which is applied to the graph straight away
 

@@ -10,6 +10,10 @@
 //! for good the moment it is answered; see [`crate::tutorial`] for how "for
 //! good" is stored.
 //!
+//! **There is one press all the same**, in the windows menu, and it asks for the
+//! introduction *whole* rather than for whatever is still owed — which is
+//! nothing at all for the reader most likely to press it.
+//!
 //! It draws itself through the portal for the reason every popover does: a
 //! floating window is a stacking context, and an overlay written inside one is
 //! painted underneath the window beside it.
@@ -26,6 +30,16 @@ use crate::ui::{PortalHost, markdown};
 pub(crate) struct Props {
     /// How much of the introduction has been read, as the root decoded it.
     pub(crate) config: TutorialConfig,
+    /// Whether somebody asked to read it again, from the windows menu.
+    ///
+    /// **Asked for, it shows every section rather than the ones still owed** —
+    /// what a reader who has answered it wants back is the introduction, not the
+    /// empty set of things they have not seen. It also overrules a sheet that
+    /// was put away a moment ago, which is the whole of what asking for it means.
+    pub(crate) asked: bool,
+    /// Say that the sheet is done, so a press that asked for it does not go on
+    /// asking. Emitted by both answers, since either takes it off the screen.
+    pub(crate) onclose: Callback<()>,
 }
 
 #[function_component]
@@ -41,32 +55,51 @@ pub(crate) fn Tutorial(props: &Props) -> Html {
     let page = use_state(|| 0usize);
     let closed = use_state(|| false);
 
-    let owed = tutorial::owed(&props.config);
+    // Asked for, the whole introduction; otherwise what is still owed. A reader
+    // who has answered it and wants it back is asking for the introduction, and
+    // the sections they have not seen are none of them.
+    let sections = if props.asked {
+        tutorial::sections().iter().collect::<Vec<_>>()
+    } else {
+        tutorial::owed(&props.config)
+    };
 
-    if *closed || owed.is_empty() {
+    if (*closed && !props.asked) || sections.is_empty() {
         return Html::default();
     }
 
     // A section list that shrank under a page already turned — somebody
     // answering this in another browser while it is open here — reads as the
     // last one rather than as nothing at all.
-    let at = (*page).min(owed.len() - 1);
-    let section: &Section = owed[at];
+    let at = (*page).min(sections.len() - 1);
+    let section: &Section = sections[at];
 
     let onclose = {
         let closed = closed.clone();
-        Callback::from(move |_: MouseEvent| closed.set(true))
+        let asked = props.onclose.clone();
+
+        Callback::from(move |_: MouseEvent| {
+            closed.set(true);
+            asked.emit(());
+        })
     };
 
     // **Answering it is one write and no bookkeeping**: the cutoff goes to what
     // this build ships and every section below it is answered with it. Applied,
     // announced and sent by `Global::set_config`, which is the only door an
     // application-level setting has.
+    //
+    // It also stops the *asking*: a sheet somebody opened from the menu is on
+    // screen because of the press and not because of the cutoff, so writing one
+    // without answering the other would leave it standing over its own answer.
     let ondone = {
         let global = global.clone();
         let config = props.config;
+        let asked = props.onclose.clone();
 
         Callback::from(move |_: MouseEvent| {
+            asked.emit(());
+
             let Ok(payload) = tutorial::read_everything(&config).encode() else {
                 return;
             };
@@ -83,7 +116,7 @@ pub(crate) fn Tutorial(props: &Props) -> Html {
     // A run of sections is paged rather than scrolled into one document: each
     // was written about one thing, and a reader who has already been told the
     // first is being shown the rest of them for the first time.
-    let pager = (owed.len() > 1).then(|| {
+    let pager = (sections.len() > 1).then(|| {
         html! {
             <span class="segmented">
                 <button
@@ -98,14 +131,14 @@ pub(crate) fn Tutorial(props: &Props) -> Html {
                 </button>
 
                 <span class="tutorial-page" data-test="tutorial-page">
-                    {format!("{}/{}", at + 1, owed.len())}
+                    {format!("{}/{}", at + 1, sections.len())}
                 </span>
 
                 <button
                     type="button"
-                    class={classes!("btn", (at + 1 == owed.len()).then_some("disabled"))}
+                    class={classes!("btn", (at + 1 == sections.len()).then_some("disabled"))}
                     data-test="tutorial-next"
-                    disabled={at + 1 == owed.len()}
+                    disabled={at + 1 == sections.len()}
                     onclick={turn(at + 1)}
                     title={l10n.text("tutorial-next")}
                 >

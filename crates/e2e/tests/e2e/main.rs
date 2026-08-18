@@ -155,5 +155,6 @@ e2e::harness! {
     tutorial::{
         the_introduction_is_shown_over_the_workspace(tutorial),
         closing_is_for_now_and_answering_is_for_good(tutorial),
+        the_introduction_can_be_asked_for_again(tutorial),
     },
 }

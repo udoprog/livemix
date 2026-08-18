@@ -51,6 +51,9 @@ enum Msg {
     /// An effect was picked up out of some chain, or put down again. See
     /// [`Carry`] for why this is the root's to hold.
     SetCarried(Option<Carried>),
+    /// Read the introduction again, or stop. The press that asks for it is in
+    /// the windows menu; the sheet itself is what says it is done.
+    ShowTutorial(bool),
     /// A press on something that stands for a window. What it asks for is the
     /// [`Press`]: a button standing for a window toggles it, while a press
     /// naming what to look at only ever opens.
@@ -308,6 +311,8 @@ struct App {
     onsetsurfaceediting: Callback<(SurfaceId, bool)>,
     onsetdrag: Callback<Option<Drag>>,
     onsetcarried: Callback<Option<Carried>>,
+    onshowtutorial: Callback<()>,
+    onclosetutorial: Callback<()>,
     /// Which of the windows that are opened by a press are open. View state, so
     /// it lives here rather than in the shared model: the mixer and the status
     /// bar open them and the window manager renders them, and this is what all
@@ -361,6 +366,11 @@ struct App {
     /// and the one of them that decides whether anything is drawn at all rather
     /// than how: see [`components::Tutorial`].
     tutorial: TutorialConfig,
+    /// Whether somebody asked to read the introduction *again*, which is the one
+    /// way it is shown that has nothing to do with the cutoff. Not stored, and
+    /// not derived from anything: it is a press, and it lasts until the sheet is
+    /// answered.
+    tutorial_asked: bool,
     /// What the mixer is showing. Decoded here because it is a stored setting
     /// like the others, and handed down so the surface and its toolbar are
     /// looking at one value rather than at a copy each.
@@ -647,6 +657,8 @@ impl Component for App {
             onsetsurfaceediting: link.callback(|(id, editing)| Msg::SetSurfaceEditing(id, editing)),
             onsetdrag: link.callback(Msg::SetDrag),
             onsetcarried: link.callback(Msg::SetCarried),
+            onshowtutorial: link.callback(|()| Msg::ShowTutorial(true)),
+            onclosetutorial: link.callback(|()| Msg::ShowTutorial(false)),
             open_windows: Rc::new(BTreeSet::new()),
             open_windows_revision: 0,
             carried: None,
@@ -661,6 +673,7 @@ impl Component for App {
             server: api::ServerConfig::default(),
             tracks: api::TracksConfig::default(),
             tutorial: TutorialConfig::default(),
+            tutorial_asked: false,
             mix: Rc::new(MixConfigs::default()),
             editing: Rc::new(BTreeSet::new()),
             surfaces: Rc::new(SurfaceConfigs::default()),
@@ -1937,6 +1950,14 @@ impl Component for App {
                 self.carried = carried;
                 true
             }
+            Msg::ShowTutorial(asked) => {
+                if self.tutorial_asked == asked {
+                    return false;
+                }
+
+                self.tutorial_asked = asked;
+                true
+            }
             Msg::PressWindow((id, press)) => {
                 let mut open = (*self.open_windows).clone();
 
@@ -2229,6 +2250,7 @@ impl Component for App {
                                 onclearerror={self.onclearerror.clone()}
                                 lang={self.l10n.lang()}
                                 onsetlang={self.onsetlang.clone()}
+                                onshowtutorial={self.onshowtutorial.clone()}
                                 graph={self.graph}
                                 session={self.session}
                                 onsetsession={self.onjoinsession.clone()}
@@ -2276,7 +2298,11 @@ impl Component for App {
                             // arrived would be one shown for a frame to
                             // somebody who had dismissed it a year ago.
                             if ready || self.ever_ready {
-                                <Tutorial config={self.tutorial} />
+                                <Tutorial
+                                    config={self.tutorial}
+                                    asked={self.tutorial_asked}
+                                    onclose={self.onclosetutorial.clone()}
+                                />
                             }
                         </section>
                     </ContextProvider<L10n>>
@@ -2311,6 +2337,11 @@ struct StatusBarProps {
     /// the mixer everyone is sharing.
     session: SessionId,
     onsetsession: Callback<SessionId>,
+    /// Read livemix's introduction again. The one row in the windows menu that
+    /// does not stand for a window: the sheet is drawn over the workspace rather
+    /// than docked in it, so there is no panel to open — see
+    /// [`components::Tutorial`].
+    onshowtutorial: Callback<()>,
 }
 
 #[function_component]
@@ -2373,6 +2404,18 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     let on_windows_close = {
         let windows_open = windows_open.clone();
         Callback::from(move |()| windows_open.set(false))
+    };
+
+    // A press that opens something takes the menu down with it, exactly as
+    // every other row in this menu does.
+    let on_show_tutorial = {
+        let windows_open = windows_open.clone();
+        let onshowtutorial = props.onshowtutorial.clone();
+
+        Callback::from(move |_: MouseEvent| {
+            windows_open.set(false);
+            onshowtutorial.emit(());
+        })
     };
 
     // Another mixer, showing everything, for a tab to be narrowed down into.
@@ -2688,6 +2731,22 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                             "status-inspector",
                         )}
                         {window_entry(WindowKind::Settings, "window-settings", "status-settings")}
+
+                        // **The one row here that is not a window.** The
+                        // introduction is drawn over the workspace rather than
+                        // docked in it, so there is nothing to toggle and
+                        // nothing to mark as open; what the press does is ask
+                        // for it, and the sheet is what says it is done.
+                        //
+                        // In this section because it is what livemix says about
+                        // itself, which is what this section is.
+                        {window_row(
+                            "academic-cap",
+                            "windows-tutorial",
+                            "status-tutorial",
+                            false,
+                            on_show_tutorial,
+                        )}
                     </div>
                 </ContextMenu>
             }
