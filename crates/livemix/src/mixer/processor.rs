@@ -932,26 +932,27 @@ impl Processor {
             // one more factor in a multiply that was happening anyway; there is
             // no branch per channel and no second pass over the block.
             //
-            // **The head of the strip is part of the strip**, so the first of
-            // the four points is taken here rather than in the walk below: a
-            // take played in at `PreFader` goes through trim, polarity and
-            // balance, and one recorded there holds none of them. That is the
-            // same symmetry the other three points already have — a take is
-            // heard through exactly what it was recorded through — said one
-            // stage earlier, and it is what `PreFader` on an input port has
-            // always claimed to mean: the signal as the strip received it.
+            // **The head of the strip happens first, and `PreFader` is after
+            // it.**
             //
-            // With these two lines in the walk below, this pass had already run
-            // by the time either was reached. A take came off the disk with the
-            // trim baked into it and was played back past the knob that set it,
-            // so trim and balance did nothing to a lane parked on the channel
-            // and a trim set wrongly during a take could never be taken back off
-            // it.
-            let track = TrackTarget::Port { id: *port_id };
-
-            capture_channels(captures, track, channels, duration, Insertion::PreFader);
-            play_channels(playbacks, track, channels, Insertion::PreFader, 1.0);
-
+            // Trim is the first gain a channel meets — it is what a preamp knob
+            // is — so everything that reads the strip reads it corrected: the
+            // meter, the pre-fader chain, every route, and the take recorded at
+            // the first of the four points.
+            //
+            // The capture and the injection are therefore taken *after* this
+            // pass rather than before it, and the pair is what makes the point
+            // mean one thing. Before it, `PreFader` meant two: the meter and the
+            // chain saw the trimmed signal and a take recorded there did not,
+            // and a take played back at the same point was put through the trim
+            // on the way out — so recording and playing one back was not the
+            // identity it is at every other point, it was the trim applied once.
+            //
+            // What this gives up is the knob still acting on a take already on
+            // the disk. That is the ordinary consequence of recording *after* a
+            // stage, and it is the relationship the other three points have with
+            // the fader and the chains: a take holds what it was recorded
+            // through, and is heard through what is left.
             let (trim_start, trim_end) = trim.ramp();
             let count = channels.len();
 
@@ -968,6 +969,13 @@ impl Processor {
 
                 math::scale_ramp(&mut c.buffer, start, end);
             }
+
+            // Capture reads before injection here as everywhere, so a lane
+            // parked on this point cannot record its own playback.
+            let track = TrackTarget::Port { id: *port_id };
+
+            capture_channels(captures, track, channels, duration, Insertion::PreFader);
+            play_channels(playbacks, track, channels, Insertion::PreFader, 1.0);
         }
 
         for d in inputs.iter_mut() {
@@ -1008,9 +1016,10 @@ impl Processor {
             // would be reading its own playback back.
             //
             // Three of the four points are here. `PreFader` is the exception and
-            // is taken in the head-of-strip pass above, ahead of trim, polarity
-            // and balance, so that all three act on a take played in there; see
-            // that pass.
+            // is taken in the head-of-strip pass above, *after* trim, polarity
+            // and balance, so that a take recorded there holds them and one
+            // played back there is not put through them a second time; see that
+            // pass.
 
             // The pre-fader chain sits where trim and balance leave off, so a
             // tap that sits after it, and every route that injects after it,

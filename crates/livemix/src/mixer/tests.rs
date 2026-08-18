@@ -2294,17 +2294,18 @@ fn a_track_plays_into_the_point_it_taps() {
     assert_eq!(rig.published(0, 0), &take[..]);
 }
 
-/// **The head of the strip is on the strip.** Trim, polarity and balance all
-/// act on a take played in at `PreFader`, exactly as they act on what arrives
-/// over a link — it is the one insertion point ahead of the three of them.
+/// **The head of the strip happens first, and `PreFader` is after it.**
 ///
-/// That is what makes the trim knob usable on a lane parked on a channel at all,
-/// and what lets a trim set wrongly during a take be taken back off it
-/// afterwards. It was the other way round: the head-of-strip pass ran before the
-/// walk that injects, so a take was played in past every knob at the top of the
-/// channel.
+/// Trim is the first gain a channel meets, so a take played in at the first of
+/// the four points is *not* put through it: the point is already past it, and
+/// what is injected there travels the rest of the strip as it stands.
+///
+/// It was the other way round — the injection was taken ahead of the head-of-
+/// strip pass — which made `PreFader` mean two different things at once: the
+/// meter and the pre-fader chain read the trimmed signal and a take recorded
+/// there did not.
 #[test]
-fn the_head_of_the_strip_rides_a_pre_fader_take() {
+fn a_pre_fader_take_is_played_in_past_the_head_of_the_strip() {
     let mut rig = Rig::builder()
         .input(Kind::Mono)
         .bus(Kind::Mono)
@@ -2325,16 +2326,23 @@ fn the_head_of_the_strip_rides_a_pre_fader_take() {
         rig.cycle().expect("cycle");
     }
 
-    assert_eq!(rig.published(0, 0), &vec![-0.25f32; 128][..]);
+    assert_eq!(
+        rig.published(0, 0),
+        &take[..],
+        "neither the trim nor the flip is applied to what is played in past them"
+    );
 }
 
-/// The other half of the same rule: a take recorded at `PreFader` holds none of
-/// the head of the strip, because that is what it will be played back through.
+/// The other half of the same rule: a take recorded at `PreFader` holds the head
+/// of the strip, because the point is after it.
 ///
-/// Recording it *with* the trim in it and playing it back *through* the trim is
-/// the trim applied twice, which is why these two are one change and not two.
+/// **Which is what makes recording and playing one back the identity** it is at
+/// every other point: the take holds the trim, and playing it in at the same
+/// point does not apply the trim again. Recorded ahead of the trim and played
+/// back through it, the round trip came out scaled — the one asymmetry among the
+/// four points.
 #[test]
-fn a_pre_fader_take_is_recorded_ahead_of_the_head_of_the_strip() {
+fn a_pre_fader_take_is_recorded_through_the_head_of_the_strip() {
     let mut rig = Rig::builder()
         .input(Kind::Mono)
         .bus(Kind::Mono)
@@ -2354,20 +2362,21 @@ fn a_pre_fader_take_is_recorded_ahead_of_the_head_of_the_strip() {
     rig.set_transport(true, true);
     rig.cycle().expect("cycle");
 
+    let trimmed = block.iter().map(|s| s * 0.5).collect::<Vec<_>>();
+
     let mut out = vec![0.0f32; 128];
     assert_eq!(taken.drain(&mut out), 128);
-    assert_eq!(out, block);
+    assert_eq!(out, trimmed, "the take holds the trim it was recorded through");
 
-    // And the trim is still doing its job on the way past, so this is the tap
-    // point having moved rather than the trim having stopped working.
-    let trimmed = block.iter().map(|s| s * 0.5).collect::<Vec<_>>();
+    // And what left the desk is the same signal, which is what says the take is
+    // the strip as everything downstream of the trim sees it.
     assert_eq!(rig.published(0, 0), &trimmed[..]);
 }
 
 /// Balance is the head of the strip too, so a stereo take played in at
-/// `PreFader` is placed by it.
+/// `PreFader` is past it as well.
 #[test]
-fn balance_places_a_pre_fader_take() {
+fn balance_does_not_place_a_pre_fader_take() {
     let mut rig = Rig::builder()
         .input(Kind::Stereo)
         .bus(Kind::Stereo)
@@ -2379,7 +2388,8 @@ fn balance_places_a_pre_fader_take() {
     let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
     rig.set_transport(true, false);
 
-    // Hard left: the right channel is pulled out from under the take.
+    // Hard left, which would pull the right channel out from under the take if
+    // the take were ahead of it.
     rig.set_balance(Target::Input(0), -1.0);
 
     let take = vec![0.5f32; 128];
@@ -2390,7 +2400,7 @@ fn balance_places_a_pre_fader_take() {
     }
 
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 128][..]);
-    assert_eq!(rig.published(0, 1), &vec![0.0f32; 128][..]);
+    assert_eq!(rig.published(0, 1), &vec![0.5f32; 128][..]);
 }
 
 /// **A track never records itself.**
