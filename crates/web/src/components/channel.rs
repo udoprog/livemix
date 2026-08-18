@@ -19,9 +19,28 @@
 //! than leaving a gap under the name.
 
 use api::Style;
+use unicode_width::UnicodeWidthStr;
 use yew::prelude::*;
 
 use crate::components::{LineMeter, Meter, SampleSource};
+
+/// How much room a name asks for, as the one custom property the stylesheet
+/// sizes it by.
+///
+/// **A band cannot be told in CSS how long the name in it is.** There is no
+/// selector for it and no unit that means "however many characters this is", so
+/// the length has to cross from here — and once it has, the *rule* is the
+/// stylesheet's: how a length becomes a size belongs beside the width it is
+/// being fitted into. See `strip channel > span` in `style/_mix.scss`.
+///
+/// Display width rather than a count of characters, so a name written in a
+/// script whose glyphs are twice as wide asks for twice the room, which is the
+/// truth about the room it needs. It is still a heuristic: what a glyph actually
+/// advances is the font's business and is not knowable here without measuring
+/// it, which is a layout pass per strip per render.
+pub(crate) fn name_length(name: &str) -> AttrValue {
+    AttrValue::from(format!("--name-len: {}", name.width().max(1)))
+}
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct ChannelProps {

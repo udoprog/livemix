@@ -58,6 +58,7 @@ e2e::harness! {
         one_mixer_shows_whichever_routes_were_asked_for,
         a_route_says_where_it_is_taken_from,
         a_strips_settings_are_behind_its_menu,
+        a_long_name_is_fitted_to_the_strip,
         hiding_a_strip_shows_on_the_surface_that_asked,
         a_paged_group_names_its_pages_beside_the_strips,
         a_turned_page_is_remembered_across_a_reload,

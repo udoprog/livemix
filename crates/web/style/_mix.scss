@@ -107,6 +107,36 @@ strip {
 
     width: $strip-width;
 
+    // **The name is fitted to the band rather than cut off at it.**
+    //
+    // A strip is `$strip-width` wide and the band takes its padding out of that,
+    // which leaves about six characters at the size the rest of the strip is set
+    // in: "main", "input1", and very little else anybody would actually call a
+    // channel. Everything longer was clipped mid-word, and a run of strips whose
+    // names all end at the same place is a run with no names on it.
+    //
+    // So the size falls as the name lengthens, down to `$font-size-xs`, and only
+    // what is past *that* is clipped — with an ellipsis, so a name that is still
+    // too long says so rather than appearing to be a shorter name.
+    //
+    // How long the name is comes from `components::name_length` as `--name-len`,
+    // because there is no CSS selector for it. The rule lives here because the
+    // width it is fitted into does: `1em` is the strip's own size, and the room
+    // is this band's, and neither of them is anything a component should be
+    // restating.
+    >channel>span:not(.icon) {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
+        font-size: clamp(
+            #{$font-size-xs},
+            calc(#{$strip-width - $padding-lg * 2} / (var(--name-len, 6) * #{$glyph-advance})),
+            1em
+        );
+    }
+
     // The strip being carried is dimmed rather than hidden, so the run it came
     // out of keeps its shape while the drag is under way.
     &.dragging {

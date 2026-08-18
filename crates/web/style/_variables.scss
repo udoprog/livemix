@@ -160,7 +160,17 @@ $plot-cursor-color: rgba($light-color, 0.55);
 
 $font-size: 18px;
 $font-size-sm: 12px;
+// **The smallest anything is set in, and it is a floor rather than a size.** A
+// name too long for the band it is in is set down to fit; past this it is
+// clipped instead, because a name nobody can read is not a name that fits.
+$font-size-xs: 8px;
 $monospace-font: "Fira Code", "Fira Mono", monospace;
+
+// **How wide a character is, as a share of the size it is set in.** The average
+// advance of the sans face this application reads in — which is the one thing a
+// stylesheet cannot ask for, and the reason fitting a name to a band is a
+// heuristic rather than a measurement. See `components::name_length`.
+$glyph-advance: 0.55;
 
 // ---------------------------------------------------------------------------
 // Metrics

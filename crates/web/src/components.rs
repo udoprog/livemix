@@ -42,7 +42,7 @@ mod toggle;
 pub(crate) use self::toggle::Toggle;
 
 mod channel;
-pub(crate) use self::channel::Channel;
+pub(crate) use self::channel::{Channel, name_length};
 
 mod ballistics;
 pub(crate) use self::ballistics::{Attack, Release};

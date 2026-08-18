@@ -1461,3 +1461,74 @@ pub async fn a_strips_settings_are_behind_its_menu(
 
     Ok(())
 }
+
+/// **A name too long for the band is set smaller, not cut off.**
+///
+/// A strip is sixty-four pixels wide, which is about six characters at the size
+/// the rest of it is set in: "main", "input1", and very little else somebody
+/// would actually call a channel. Everything longer used to be clipped
+/// mid-word — and a run of strips whose names all end at the same place is a run
+/// with no names on it.
+///
+/// Read off the *computed* size rather than off the markup, because half of the
+/// answer is the stylesheet's: what crosses from the frontend is only how long
+/// the name is (`components::name_length`), and a rule that stopped fitting it
+/// would leave that property standing and say nothing.
+#[tracing::instrument(skip_all)]
+pub async fn a_long_name_is_fitted_to_the_strip(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    /// The bus strip's name, and the field that renames it.
+    const BUS_NAME: &str = "strip[data-target-type='bus'] channel > span:not(.icon)";
+    const CONFIG_NAME: &str = "[data-test='config-name']";
+
+    /// Long enough to be past any reasonable fit, and a name somebody might
+    /// really give a bus.
+    const LONG: &str = "drums bus with everything on it";
+
+    /// The floor, which is `$font-size-xs`. A name nobody can read is not a name
+    /// that fits, so past this it is clipped instead — and this is what says the
+    /// fitting has a bottom rather than shrinking away to nothing.
+    const FLOOR: f64 = 8.0;
+
+    async fn size(driver: &TestDriver, selector: &str) -> Result<f64> {
+        let value = driver.find_one_by(selector).await?.css("font-size").await?;
+
+        value
+            .trim_end_matches("px")
+            .parse::<f64>()
+            .with_context(|| format!("reading a font size from {value:?}"))
+    }
+
+    driver.wait_page("page-mix").await?;
+    driver.wait_texts(BUS_NAME, ["main"]).await?;
+
+    // Four characters fit, so this is the size everything else on the strip is
+    // set in and nothing has been fitted yet.
+    let short = size(driver, BUS_NAME).await?;
+
+    driver.strip_menu(BUS_MENU, 0, "config").await?;
+
+    let field = driver.find_one_by(CONFIG_NAME).await?;
+    field.clear().await?;
+    field.send_keys(&format!("{LONG}\u{e007}")).await?;
+
+    driver.wait_texts(BUS_NAME, [LONG]).await?;
+
+    let long = size(driver, BUS_NAME).await?;
+
+    ensure!(
+        long < short,
+        "a name five times too long for the band is set at {long}px, the same as \
+         the {short}px a name that fits is given"
+    );
+
+    ensure!(
+        long >= FLOOR,
+        "the name is set at {long}px, which is past the floor a name stops \
+         shrinking at and starts being clipped at"
+    );
+
+    Ok(())
+}

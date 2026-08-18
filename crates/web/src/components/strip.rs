@@ -34,7 +34,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
-    MixViewId, PluginPicker, Readout, Rotary, SampleSource, StripControl, StripKey, TapSelect, row,
+    MixViewId, PluginPicker, Readout, Rotary, SampleSource, StripControl, StripKey, TapSelect,
+    name_length, row,
 };
 use crate::gain;
 use crate::knob::Knob;
@@ -2583,7 +2584,19 @@ impl Component for Strip {
                         <span class="icon arrow-down-circle" style={look.style.icon_style()} />
                     }
 
-                    <span>{name}</span>
+                    // **A strip is sixty-four pixels wide and a name is as long
+                    // as it is.** Six characters fit at the size everything else
+                    // on the strip is set in, which is "main" and "input1" and
+                    // very little else somebody would actually call a channel,
+                    // so a longer name was simply cut off — and a run of strips
+                    // whose names all end at the same clip is a run with no
+                    // names on it. It is set smaller instead, down to a floor,
+                    // and only what is past *that* is clipped.
+                    //
+                    // The length crosses as a custom property and the rule stays
+                    // in the stylesheet, where the width it is being fitted into
+                    // already lives; see `components::name_length`.
+                    <span style={name_length(&name)}>{name.clone()}</span>
                 </Channel>
             }
         };
