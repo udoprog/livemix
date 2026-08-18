@@ -423,11 +423,12 @@ CREATE INDEX bus_plugin_taps_to ON bus_plugin_taps (to_port);
 -- stereo file into a mono lane does not mix it down, it interleaves into the
 -- wrong stride and comes out garbled at half speed.
 --
--- **Muting and soloing are nowhere here, keyed or columned.** A lane plays back
--- *into* a strip, so what silences it and what auditions it are that strip's
--- mute and solo — already built, already the mixer's, and already what the
--- buttons on a lane head press. A second mute on the lane would be a second
--- answer to one question, and the audio thread would be applying two of them.
+-- **Muting and soloing are keyed rows, like a strip's** (`ConfigField::Mute`,
+-- `ConfigField::Solo` in `TRACK_ROW`). They are the *lane's* own and not the
+-- tapped strip's: silencing a channel takes what is live on it away with the
+-- takes, where silencing a lane is about which of the takes are being listened
+-- to. Soloing a lane is muting the other lanes and stops there — it never
+-- reaches the desk's own solo, which carries dim, cue and solo safe with it.
 CREATE TABLE tracks (
     id INTEGER PRIMARY KEY,
     kind INTEGER NOT NULL DEFAULT 0,
@@ -527,7 +528,14 @@ CREATE TABLE snippets (
     -- has to say which, and it is this rather than anything derived from where
     -- they sit. Highest wins, and both the playback walk and the lane draw in
     -- this order, so what is on top is what plays.
-    ord INTEGER NOT NULL DEFAULT 0
+    ord INTEGER NOT NULL DEFAULT 0,
+    -- Whether this take is silenced.
+    --
+    -- A muted take is not read from the disk at all, where a muted *lane* is a
+    -- fader pulled to nothing: a take is either part of what the lane plays or
+    -- it is not, which is the same question `recording` answers on the disk
+    -- side. Which is why muting one counts as an edit to the arrangement.
+    muted INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 CREATE INDEX snippets_track ON snippets (track_id);

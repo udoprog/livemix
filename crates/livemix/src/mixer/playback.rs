@@ -277,13 +277,29 @@ impl Playbacks {
     ) {
         self.starved = 0;
 
+        // **Soloing a lane is muting the others**, so what a lane's solo means
+        // cannot be answered by that lane alone. Decided once for the cycle,
+        // before any fader is moved, for the reason the desk's own solo is
+        // decided once in `advance_dynamics`: one answer for the whole cycle,
+        // never two lanes disagreeing about whether anything is soloed.
+        //
+        // A second relaxed load per lane per cycle, against a branch inside the
+        // loop that would have to be written the other way round anyway.
+        let soloing = self.tracks.iter().any(|t| t.control.load().soloed);
+
         for track in &mut self.tracks {
             let state = track.control.load();
 
-            // **The only level a lane has.** Muting it and soloing it are the
-            // tapped strip's, applied where that strip is walked — so nothing
-            // here has to know about either, and neither is applied twice.
-            track.gain.set_target(state.gain);
+            // **Mute is the fader's target, not a branch**, exactly as it is on
+            // a strip: a lane silenced fades out across the block rather than
+            // stepping at its boundary. Which is also what makes soloing free —
+            // it is the same target, decided by a different question.
+            //
+            // Mute wins over solo: a lane both muted and soloed is muted, the
+            // same way round a strip answers it.
+            let audible = !state.muted && (!soloing || state.soloed);
+
+            track.gain.set_target(if audible { state.gain } else { 0.0 });
 
             // The shared coefficient the cycle already worked out, like every
             // other fader here: a smoother that recomputed its own would be

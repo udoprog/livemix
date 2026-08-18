@@ -625,6 +625,13 @@ tracks-raise-label = Forward
 tracks-lower = Send the selected takes back
 tracks-lower-label = Back
 tracks-arm = Arm this track
+# The lane's own two switches, and deliberately not the channel's: muting a
+# channel takes what is live on it away with the takes, and the desk's solo
+# carries dim and cue with it. Both say "this track" so that the button on a
+# lane head cannot be read as the mixer's.
+tracks-mute = Silence this track's playback
+tracks-solo = Listen to this track alone, silencing the other tracks
+tracks-take-mute = Silence this take, so the lane plays what is under it
 tracks-add = Add a track
 tracks-add-label = Track
 tracks-gain = Playback level
@@ -643,6 +650,7 @@ tracks-take-detail = { $track } at { $at }, { $len } long
 # noun for two halves of one question.
 tracks-menu-tap = Records
 tracks-menu-lane = This track
+tracks-menu-heard = Heard
 tracks-menu-playhead = Playhead
 tracks-menu-stack = Stack
 tracks-menu-feed = Plays

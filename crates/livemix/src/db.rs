@@ -251,8 +251,9 @@ struct Read {
     >,
     #[sql = "SELECT track_id, key, value FROM tracks_config"]
     select_tracks_config: TypedStatement<(), (TrackId, ConfigKey, ConfigValue)>,
-    #[sql = "SELECT id, track_id, recording_id, at, offset, len, ord FROM snippets"]
-    select_snippets: TypedStatement<(), (SnippetId, TrackId, RecordingId, i64, i64, i64, i64)>,
+    #[sql = "SELECT id, track_id, recording_id, at, offset, len, ord, muted FROM snippets"]
+    select_snippets:
+        TypedStatement<(), (SnippetId, TrackId, RecordingId, i64, i64, i64, i64, i64)>,
     #[sql = "SELECT id, file, rate, channels, format, frames, started FROM recordings"]
     select_recordings:
         TypedStatement<(), (RecordingId, String, i64, i64, api::SampleFormat, i64, i64)>,
@@ -505,12 +506,14 @@ struct Write {
     // so which recording a take plays is part of what an edit writes. What it
     // can never do is change the recording itself — a take is a stretch of one,
     // and every edit here writes where that stretch begins and how long it is.
-    #[sql = "INSERT INTO snippets (id, track_id, recording_id, at, offset, len, ord)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO snippets (id, track_id, recording_id, at, offset, len, ord, muted)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET track_id = excluded.track_id,"]
     #[sql = "recording_id = excluded.recording_id, at = excluded.at,"]
-    #[sql = "offset = excluded.offset, len = excluded.len, ord = excluded.ord"]
-    upsert_snippet: TypedStatement<(SnippetId, TrackId, RecordingId, i64, i64, i64, i64), ()>,
+    #[sql = "offset = excluded.offset, len = excluded.len, ord = excluded.ord,"]
+    #[sql = "muted = excluded.muted"]
+    upsert_snippet:
+        TypedStatement<(SnippetId, TrackId, RecordingId, i64, i64, i64, i64, i64), ()>,
     #[sql = "DELETE FROM snippets WHERE id = ?"]
     delete_snippet: TypedStatement<(SnippetId,), ()>,
     // The file, and what it holds. `file` *is* updated here, unlike on a take:
@@ -701,6 +704,7 @@ enum Op {
         offset: i64,
         len: i64,
         ord: i64,
+        muted: i64,
     },
     RemoveSnippet(SnippetId),
     UpsertRecording {
@@ -1827,7 +1831,12 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
     let tracks = state.tracks().lock();
 
     for t in tracks.values() {
-        for field in [ConfigField::Gain, ConfigField::Armed] {
+        for field in [
+            ConfigField::Gain,
+            ConfigField::Armed,
+            ConfigField::Mute,
+            ConfigField::Solo,
+        ] {
             if let Some(value) = track_value(t, field) {
                 ops.push(Op::UpsertTrackConfig {
                     id: t.id,
@@ -2266,9 +2275,10 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 offset,
                 len,
                 ord,
+                muted,
             } => {
                 w.upsert_snippet
-                    .execute((id, track_id, recording_id, at, offset, len, ord))?;
+                    .execute((id, track_id, recording_id, at, offset, len, ord, muted))?;
             }
             Op::RemoveSnippet(id) => {
                 w.delete_snippet.execute((id,))?;
@@ -2413,6 +2423,11 @@ fn track_value(t: &crate::shared::Track, field: ConfigField) -> Option<ConfigVal
         ConfigField::Fold => ConfigValue::Int(t.fold.to_stored()),
         ConfigField::Armed => ConfigValue::Int(i64::from(t.state.armed)),
         ConfigField::Gain => ConfigValue::Float(f64::from(t.state.gain)),
+        // The lane's own, read off the struct like the two above: a client
+        // cannot set them through `config()`, and they carry the lock-free
+        // mirror the audio thread reads.
+        ConfigField::Mute => ConfigValue::Int(i64::from(t.state.muted)),
+        ConfigField::Solo => ConfigValue::Int(i64::from(t.state.soloed)),
         // The name, the colours and the height, which the shared model answers
         // for because a client does set them.
         field => t.config(field)?,
@@ -2455,6 +2470,7 @@ fn snippet_op(track_id: TrackId, s: &crate::shared::Snippet) -> Op {
         offset: s.offset as i64,
         len: s.len as i64,
         ord: i64::from(s.ord),
+        muted: i64::from(s.muted),
     }
 }
 
@@ -2912,6 +2928,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 fold: api::Fold::Refuse,
                 armed: false,
                 gain: 1.0,
+                muted: false,
+                soloed: false,
                 snippets: BTreeMap::new(),
             },
         );
@@ -2958,7 +2976,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_snippets.query()?;
 
-    while let Some((id, track_id, recording_id, at, offset, len, ord)) = q.next()? {
+    while let Some((id, track_id, recording_id, at, offset, len, ord, muted)) = q.next()? {
         // A take whose lane is gone is skipped, exactly as an orphan row is
         // everywhere else here. The schema's cascade means there should not be
         // one; the load does not depend on that being true.
@@ -2982,6 +3000,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 offset: offset.max(0) as u64,
                 len: len as u64,
                 ord: ord.max(0) as u32,
+                muted: muted != 0,
             },
         );
     }

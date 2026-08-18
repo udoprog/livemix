@@ -376,6 +376,8 @@ impl Rig {
         let control = crate::shared::AtomicTrack::shared(crate::shared::TrackState {
             armed: true,
             gain: 1.0,
+            muted: false,
+            soloed: false,
         });
 
         self.captures.push((id, track, at, control, Some(tx)));
@@ -399,6 +401,8 @@ impl Rig {
         let control = crate::shared::AtomicTrack::shared(crate::shared::TrackState {
             armed: false,
             gain: 1.0,
+            muted: false,
+            soloed: false,
         });
 
         self.playbacks.push((
@@ -415,6 +419,23 @@ impl Rig {
 
         self.restate_tracks();
         tx
+    }
+
+    /// Silence one of the lanes being played back, or solo it.
+    ///
+    /// Written straight into the lock-free cell, which is exactly what the
+    /// control plane does: a lane's switches are knob-rate, so nothing is
+    /// restated and the audio thread simply reads the new value on its next
+    /// poll. `lane` counts the calls to [`Rig::play`], in order.
+    pub fn lane_state(&self, lane: usize, muted: bool, soloed: bool) {
+        let Some(playback) = self.playbacks.get(lane) else {
+            return;
+        };
+
+        let mut state = playback.4.load();
+        state.muted = muted;
+        state.soloed = soloed;
+        playback.4.store(state);
     }
 
     /// Hand the mixer the tracks the rig has been given, as the control plane

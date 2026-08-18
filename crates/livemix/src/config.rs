@@ -861,9 +861,13 @@ pub(crate) struct Track {
     /// Whether this track is armed, which is the whole of what decides whether
     /// a take is captured.
     pub(crate) armed: bool,
-    /// A trim on playback, and the only level a lane carries: muting and
-    /// soloing it are the tapped strip's.
+    /// A trim on playback, and the only level a lane carries.
     pub(crate) gain: f32,
+    /// Whether this lane's playback is silenced, and whether it is the lane
+    /// being listened to. The lane's own, not the tapped strip's; see
+    /// `api::SetTrackStateRequest`.
+    pub(crate) muted: bool,
+    pub(crate) soloed: bool,
     /// How tall the lane is drawn, in pixels. Zero is "never set".
     pub(crate) height: u32,
     /// The takes on it, in identifier order. Which comes *first on the
@@ -941,6 +945,18 @@ impl Track {
                     self.gain = gain as f32;
                 }
             }
+            // The lane's own mute and solo, not the tapped strip's; see
+            // `api::SetTrackStateRequest`.
+            ConfigField::Mute => {
+                if let Some(muted) = value.as_bool() {
+                    self.muted = muted;
+                }
+            }
+            ConfigField::Solo => {
+                if let Some(soloed) = value.as_bool() {
+                    self.soloed = soloed;
+                }
+            }
             _ => {}
         }
     }
@@ -960,6 +976,8 @@ impl Track {
             shared::TrackState {
                 armed: self.armed,
                 gain: self.gain,
+                muted: self.muted,
+                soloed: self.soloed,
             },
             self.height,
             self.snippets
@@ -983,6 +1001,8 @@ pub(crate) struct Snippet {
     pub(crate) len: u64,
     /// Where it sits in its lane's stack; see the `snippets` table.
     pub(crate) ord: u32,
+    /// Whether it is silenced; see the `snippets` table.
+    pub(crate) muted: bool,
 }
 
 /// One recording as it was stored.
@@ -1030,6 +1050,7 @@ impl Snippet {
             offset: self.offset,
             len: self.len,
             ord: self.ord,
+            muted: self.muted,
             // Nothing loaded from the database is still being written: a take
             // that was in progress when the mixer stopped was finalized on the
             // way out, or was cut short by a crash and is whatever reached the

@@ -366,9 +366,16 @@ pub(crate) struct Track {
     /// Whether this track is armed. Captures only while the strip it taps is
     /// armed as well; see [`Port::record`].
     pub(crate) armed: bool,
-    /// The playback fader. A [`Fader`] like any other except that it carries no
-    /// solo — there is one solo, and it is the mixer's.
+    /// The playback fader, and the lane's own two switches.
+    ///
+    /// **Not the tapped strip's.** Silencing a channel takes what is live on it
+    /// away with the takes; silencing a lane is about which of the takes are
+    /// being listened to. And soloing a lane is muting the other lanes and
+    /// nothing more — the desk's own solo carries dim, cue and solo safe with
+    /// it, and never hears about this one. See [`api::SetTrackStateRequest`].
     pub(crate) gain: f32,
+    pub(crate) muted: bool,
+    pub(crate) soloed: bool,
     /// How tall the lane is drawn, in pixels. Zero takes the window's own.
     pub(crate) height: u32,
     /// The takes on it, keyed by identifier. Which comes *first on the timeline*
@@ -440,6 +447,9 @@ pub(crate) struct Snippet {
     /// Whether the take is still being written, in which case `len` is what has
     /// reached the disk so far and there is more coming.
     pub(crate) recording: bool,
+    /// Whether this take is silenced. A muted take is not read from the disk at
+    /// all; see [`api::SetSnippetMuteRequest`].
+    pub(crate) muted: bool,
 }
 
 /// Where a take lands in its lane's run when it is pushed `delta` places.
@@ -3557,18 +3567,22 @@ impl Global {
         }
     }
 
-    /// Move a track's playback fader, or mute it.
+    /// Move a track's playback fader, mute it, or solo it.
     ///
-    /// Both together, for the reason [`Global::update_state`] carries gain and
-    /// mute together: they are coalesced at knob rate, and the local copy is the
-    /// *only* record of where the control was left, because the re-broadcast
-    /// that follows is attributed and dropped by whoever asked.
-    pub(crate) fn set_track_state(&self, track_id: TrackId, gain: f32) {
-        let changed = self
-            .tracks()
-            .borrow_mut()
-            .get_mut(&track_id)
-            .is_some_and(|t| set(&mut t.gain, Some(gain)));
+    /// All three together, for the reason [`Global::update_state`] carries gain,
+    /// mute and solo together: they are coalesced at knob rate, and the local
+    /// copy is the *only* record of where the control was left, because the
+    /// re-broadcast that follows is attributed and dropped by whoever asked.
+    ///
+    /// **These are the lane's own switches**, not the tapped strip's; see
+    /// [`api::SetTrackStateRequest`].
+    pub(crate) fn set_track_state(&self, track_id: TrackId, gain: f32, muted: bool, soloed: bool) {
+        let changed = self.tracks().borrow_mut().get_mut(&track_id).is_some_and(|t| {
+            let mut changed = set(&mut t.gain, Some(gain));
+            changed |= set(&mut t.muted, Some(muted));
+            changed |= set(&mut t.soloed, Some(soloed));
+            changed
+        });
 
         if changed {
             self.track_changed(Change::One(track_id));
@@ -3576,7 +3590,37 @@ impl Global {
 
         self.send(
             Message::UpdatingMix,
-            api::SetTrackStateRequest { track_id, gain },
+            api::SetTrackStateRequest {
+                track_id,
+                gain,
+                muted,
+                soloed,
+            },
+        );
+    }
+
+    /// Silence one take, or let it play again.
+    ///
+    /// Applied here as it goes, like every other edit to a take: the report of
+    /// it is attributed and dropped by whoever asked, so the local copy is the
+    /// only record this surface will get.
+    pub(crate) fn set_snippet_mute(&self, snippet_id: SnippetId, muted: bool) {
+        if let Some(track_id) = self.track_of(snippet_id) {
+            let changed = self
+                .tracks()
+                .borrow_mut()
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+                .is_some_and(|s| set(&mut s.muted, Some(muted)));
+
+            if changed {
+                self.track_changed(Change::One(track_id));
+            }
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetSnippetMuteRequest { snippet_id, muted },
         );
     }
 

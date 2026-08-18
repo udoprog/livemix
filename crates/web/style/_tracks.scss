@@ -54,6 +54,7 @@
 // because it is the same kind of thing — a number the controls beside it move.
 .tracks-span {
     @include reading;
+    @include control-height;
 
     min-width: 5ch;
 }
@@ -599,6 +600,20 @@ span.tracks-name {
     }
 }
 
+// A lane nothing is heard from: muted, or silenced by another lane's solo.
+//
+// The takes are faded and the head is left alone. What has gone quiet is what
+// the lane *plays*, and the head is where the buttons that say so are — dimming
+// those would dim the very control you press to bring it back, and the pressed
+// mute is already lit. The takes are the picture of what is not being heard.
+//
+// Not the muted take's own fade said twice: a take muted on a silenced lane is
+// one reason it is quiet standing inside another, so the two multiply and it is
+// the faintest thing on the surface, which is right.
+.tracks-lane.muted .tracks-take {
+    opacity: 0.4;
+}
+
 .tracks-timeline {
     grid-column: 2;
     position: relative;
@@ -783,6 +798,20 @@ span.tracks-name {
             color.change($danger-color, $alpha: 0.35) 4px,
             color.change($danger-color, $alpha: 0.35) 8px
         );
+    }
+
+    // Silenced by hand, which is the one state here nothing is wrong about: the
+    // take is fine, it is not being read. So it is *dimmed* rather than hatched
+    // — the two hatches above are faults, and a hatch is the word this surface
+    // uses for "there is something the matter with this take". A muted take is
+    // still selectable, still draggable, still cuttable; it only goes quiet, and
+    // going quiet on a surface is going faint.
+    //
+    // The waveform goes with it rather than being left bright inside a faded
+    // box, since the waveform is most of what a take shows.
+    &.muted {
+        opacity: 0.4;
+        border-style: dashed;
     }
 }
 

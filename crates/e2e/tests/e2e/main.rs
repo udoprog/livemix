@@ -157,6 +157,7 @@ e2e::harness! {
         a_lane_says_what_it_records_the_way_a_take_says_what_it_holds,
         home_and_end_move_the_playhead_to_the_ends_of_the_tape,
         removing_a_lane_is_asked_about_before_it_happens,
+        a_lane_and_a_take_are_silenced_on_their_own,
     },
     tutorial::{
         the_introduction_is_shown_over_the_workspace(tutorial),

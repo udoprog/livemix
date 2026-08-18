@@ -545,3 +545,73 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
 
     Ok(())
 }
+
+/// The lane's own mute, the take's, and the strip's — three controls that are
+/// deliberately not each other.
+const LANE_MUTE: &str = "[data-test='lane-head'] [data-test='mute']";
+const LANE_MUTED: &str = ".tracks-lane.muted";
+const TAKE_MUTE: &str = "[data-test='take-mute']";
+const TAKE_MUTED: &str = "[data-test='take'].muted";
+const PORT_MUTE: &str = "strip[data-target-type='port'] [data-test='mute']";
+
+/// **A lane's mute is the lane's, and a take's is the take's.**
+///
+/// The button on a lane head used to press the *tapped strip's* mute, on the
+/// argument that a lane plays back into one and a second mute would be a second
+/// answer to one question. It is a different question wearing the same word:
+/// silencing a channel takes what is live on it away with the takes, where
+/// silencing a lane is about which of the takes you are listening to. So the
+/// assertion that matters here is the negative one — the channel is left alone.
+///
+/// And a take carries its own, because a lane holds a stack of them and one
+/// being in the way of another is the ordinary reason to reach for a mute at
+/// all. Both say so where they are drawn, since neither is visible in a fader:
+/// a muted take is not read from the disk, and nothing else on the surface
+/// would say that its waveform is a picture of audio going nowhere.
+#[tracing::instrument(skip_all)]
+pub async fn a_lane_and_a_take_are_silenced_on_their_own(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+
+    // Nothing is silenced to begin with.
+    driver.wait_count(LANE_MUTED, 0).await?;
+    driver.wait_count(TAKE_MUTED, 0).await?;
+
+    driver.find_one_by(LANE_MUTE).await?.click().await?;
+
+    // The lane says so as a whole, not only in the button: a button among
+    // several on a head is easy to read past down a column of lanes.
+    driver.wait_count(LANE_MUTED, 1).await?;
+
+    ensure!(
+        driver.find_one_by(LANE_MUTE).await?.pressed().await?,
+        "the lane's mute is not lit"
+    );
+
+    // **And the channel it plays into is untouched**, which is the whole of what
+    // moved. The mixer is a tab of the same box the tracks window opened into,
+    // so it is raised rather than looked for behind it.
+    driver.raise_tab("Mixer").await?;
+
+    ensure!(
+        !driver.find_one_by(PORT_MUTE).await?.pressed().await?,
+        "muting the lane muted the channel it plays into"
+    );
+
+    driver.raise_tab("Tracks").await?;
+
+    // A take of its own, on a lane that is heard: the two are separate
+    // switches, so the take is muted with the lane put back first.
+    driver.find_one_by(LANE_MUTE).await?.click().await?;
+    driver.wait_count(LANE_MUTED, 0).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_MUTE).await?.click().await?;
+
+    driver.wait_count(TAKE_MUTED, 1).await?;
+    driver.wait_count(LANE_MUTED, 0).await?;
+
+    Ok(())
+}

@@ -823,7 +823,14 @@ fn play(
                     // A take still being written has nothing to play back yet.
                     // Filtered here so the walk below is only over takes that
                     // can actually be read.
-                    .filter(|s| !s.recording)
+                    //
+                    // **A silenced take is filtered in the same breath**, and
+                    // that is what muting one *is*: the file is not read at
+                    // all, where a muted lane is a fader pulled to nothing. It
+                    // is the same question — whether this take is part of what
+                    // the lane plays — so it is answered in the same place, and
+                    // it is why `arrangement_of` hashes it.
+                    .filter(|s| !s.recording && !s.muted)
                     // A take whose recording this build has never heard of plays
                     // nothing, which is what an absent row has to mean: the
                     // alternative is a take pointed at a file nobody can name.

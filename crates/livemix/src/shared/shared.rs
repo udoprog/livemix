@@ -2355,15 +2355,22 @@ impl<'a> SharedState<'a> {
         self.write_strip_record(target, armed);
     }
 
-    /// Move a track's playback trim.
+    /// Move a track's playback trim, mute it, or solo it.
     ///
-    /// The only level a lane has: muting and soloing it are the tapped strip's,
-    /// and go through [`Self::update_state`] like any other strip's.
+    /// The three together for the reason [`Self::update_state`] takes them
+    /// together: they are one control read as one snapshot, and a mute that
+    /// arrived without the gain beside it would restate the gain from before
+    /// the drag that is still in progress.
+    ///
+    /// **A lane's mute and solo are the lane's own**, not the tapped strip's.
+    /// See [`api::SetTrackStateRequest`] for the distinction, and
+    /// `mixer::Playbacks::poll` for where soloing is resolved into muting every
+    /// other lane.
     ///
     /// Knob-rate, so it writes the lock-free mirror and sets the coalescing
     /// flag rather than queueing an event each: a drag is one batched write and
     /// one re-broadcast per burst, exactly as every other fader here is.
-    pub(crate) fn set_track_state(&self, track_id: TrackId, gain: f32) {
+    pub(crate) fn set_track_state(&self, track_id: TrackId, gain: f32, muted: bool, soloed: bool) {
         {
             let mut tracks = self.inner.tracks.lock();
 
@@ -2374,6 +2381,8 @@ impl<'a> SharedState<'a> {
             let state = TrackState {
                 armed: track.state.armed,
                 gain,
+                muted,
+                soloed,
             };
 
             if track.state == state {
@@ -2529,6 +2538,7 @@ impl<'a> SharedState<'a> {
                     len: 0,
                     ord,
                     recording: true,
+                    muted: false,
                 },
             );
         }
@@ -2618,6 +2628,7 @@ impl<'a> SharedState<'a> {
                     len: imported.frames,
                     ord,
                     recording: false,
+                    muted: false,
                 },
             );
         }
@@ -2859,6 +2870,9 @@ impl<'a> SharedState<'a> {
                 // what is there.
                 ord: snippet.ord.saturating_add(1),
                 recording: false,
+                // A copy of a silenced take is silenced: what is copied is the
+                // take, and whether it is being listened to is part of it.
+                muted: snippet.muted,
             };
 
             tracks.get_mut(&to)?.snippets.insert(copy_id, copy);
@@ -3247,6 +3261,42 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
     }
 
+    /// Silence one take, or let it play again.
+    ///
+    /// **Not remembered.** Every other edit here goes through [`Self::placed`]
+    /// and the history, because a take that has been moved, cut or removed
+    /// cannot be put back by looking at the lane. A mute can: the way back from
+    /// a switch is to press it again, and a step for it would put a press
+    /// between the hand and the edit it actually wanted undone.
+    ///
+    /// The lane is restated through the ordinary funnel, which is what tells
+    /// the disk side that the audio it has read ahead is from an arrangement
+    /// this take was in; see [`Self::restate_arrangement`].
+    pub(crate) fn set_snippet_mute(&self, snippet_id: SnippetId, muted: bool) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            if snippet.muted == muted {
+                return;
+            }
+
+            snippet.muted = muted;
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
     /// Cut a take in two at a point on the transport.
     ///
     /// Both halves go on naming the same file at different offsets: nothing is
@@ -3291,6 +3341,9 @@ impl<'a> SharedState<'a> {
                 // the lane.
                 ord: snippet.ord,
                 recording: false,
+                // Both halves of a cut are the take that was cut, silenced or
+                // not.
+                muted: snippet.muted,
             };
 
             snippet.len = head;
@@ -5474,12 +5527,22 @@ pub(crate) struct TrackState {
     /// a take is captured.
     pub(crate) armed: bool,
     /// A trim on playback, and the only level a lane carries.
-    ///
-    /// **Muting and soloing are the tapped strip's.** A lane plays back *into*
-    /// one, so what silences it and what auditions it are that strip's own
-    /// controls — which is what the buttons on a lane head press. A mute here
-    /// would be a second answer to one question, applied twice.
     pub(crate) gain: f32,
+    /// Whether this lane's playback is silenced.
+    ///
+    /// **The lane's own, not the tapped strip's.** Silencing a channel takes
+    /// what is live on it away with the takes; silencing a lane is about which
+    /// of the takes are being listened to. Applied at the lane's fader, which
+    /// is why it is here rather than folded into the strip's [`State`].
+    pub(crate) muted: bool,
+    /// Whether this lane is soloed among the lanes.
+    ///
+    /// **Soloing a lane is muting the others, and it stops there.** The desk's
+    /// own solo ([`api::SoloConfig`]) is a question asked across every strip and
+    /// carries dim, cue and solo safe with it; this is asked among lanes and
+    /// resolved where they are polled. Two things called solo, kept apart
+    /// deliberately.
+    pub(crate) soloed: bool,
 }
 
 impl Default for TrackState {
@@ -5494,6 +5557,8 @@ impl Default for TrackState {
         Self {
             armed: false,
             gain: 1.0,
+            muted: false,
+            soloed: false,
         }
     }
 }
@@ -5526,6 +5591,10 @@ fn arrangement_of(snippets: &BTreeMap<SnippetId, Snippet>) -> u64 {
         snippet.offset.hash(&mut hasher);
         snippet.len.hash(&mut hasher);
         snippet.ord.hash(&mut hasher);
+        // A take silenced is a take the disk side stops reading, which is an
+        // edit to what the lane plays like any other — and the read-ahead is
+        // from before it.
+        snippet.muted.hash(&mut hasher);
     }
 
     hasher.finish()
@@ -5614,6 +5683,8 @@ pub(crate) struct StoredTrack {
     fold: api::Fold,
     armed: bool,
     gain: f32,
+    muted: bool,
+    soloed: bool,
     height: u32,
     snippets: Vec<Snippet>,
 }
@@ -5644,6 +5715,8 @@ impl StoredTrack {
             fold: track.fold,
             armed: track.state.armed,
             gain: track.state.gain,
+            muted: track.state.muted,
+            soloed: track.state.soloed,
             height: track.height,
             snippets: track.snippets.values().cloned().collect(),
         }
@@ -5663,6 +5736,8 @@ impl StoredTrack {
             TrackState {
                 armed: self.armed,
                 gain: self.gain,
+                muted: self.muted,
+                soloed: self.soloed,
             },
             self.height,
             self.snippets.into_iter().map(|s| (s.id, s)).collect(),
@@ -5982,6 +6057,13 @@ pub struct Snippet {
     /// the mixer stopped is, by the time anything reads it back, simply a
     /// snippet. Nothing persists it, and a load reads every take as finished.
     pub(crate) recording: bool,
+    /// Whether this take is silenced.
+    ///
+    /// **Answered where `recording` is** — on the disk side, by not reading the
+    /// file at all — because both are the same question: whether this take is
+    /// part of what the lane plays. That is why it is in `arrangement_of`: the
+    /// audio already read ahead was read from an arrangement this take was in.
+    pub(crate) muted: bool,
 }
 
 /// One recording: a file on the disk, and what it holds.
@@ -6376,6 +6458,8 @@ impl AtomicState {
 }
 
 const ARMED_BIT: u64 = 1 << 32;
+const TRACK_MUTED_BIT: u64 = 1 << 33;
+const TRACK_SOLOED_BIT: u64 = 1 << 34;
 
 /// A lock-free mirror of a [`TrackState`].
 ///
@@ -6384,10 +6468,10 @@ const ARMED_BIT: u64 = 1 << 32;
 /// mutex or wake the backend, and only the latest value matters because the
 /// smoother interpolates towards it.
 ///
-/// A cell of its own rather than an [`AtomicState`] with two of its bits unused,
-/// because a track's switches are not a strip's: it has no solo (there is one
-/// solo, and it is the mixer's), and `armed` is a question no fader asks. Sharing
-/// the type would mean every reader deciding which two of the four bits meant
+/// A cell of its own rather than an [`AtomicState`], because a track's switches
+/// are not a strip's: `armed` is a question no fader asks, and a lane's solo is
+/// resolved among the lanes rather than through the desk's own solo routing.
+/// Sharing the type would mean every reader deciding which of the bits meant
 /// anything here.
 #[derive(Debug)]
 pub struct AtomicTrack {
@@ -6401,6 +6485,14 @@ impl AtomicTrack {
 
         if state.armed {
             bits |= ARMED_BIT;
+        }
+
+        if state.muted {
+            bits |= TRACK_MUTED_BIT;
+        }
+
+        if state.soloed {
+            bits |= TRACK_SOLOED_BIT;
         }
 
         bits
@@ -6428,6 +6520,8 @@ impl AtomicTrack {
         TrackState {
             gain: f32::from_bits(bits as u32),
             armed: bits & ARMED_BIT != 0,
+            muted: bits & TRACK_MUTED_BIT != 0,
+            soloed: bits & TRACK_SOLOED_BIT != 0,
         }
     }
 }

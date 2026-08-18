@@ -2517,6 +2517,97 @@ fn a_take_played_in_after_a_buss_effects_is_heard() {
     assert_eq!(rig.published(0, 0), &take[..]);
 }
 
+/// **A lane's mute is the lane's own**, and it silences what the lane plays
+/// without touching the strip it plays into.
+///
+/// It used to be the tapped strip's mute, which is a different question wearing
+/// the same word: silencing a channel takes what is live on it away with the
+/// takes. Here the output port is untouched and only the take goes.
+#[test]
+fn a_muted_lane_plays_nothing() {
+    let mut rig = Rig::builder().output(Kind::Mono).build();
+
+    let mut feed = rig.play(Target::Output(0), Insertion::PostFaderEffects);
+    rig.set_transport(true, false);
+
+    let take = vec![0.5f32; 128];
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take], 128);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.published(0, 0), &take[..], "the lane is heard");
+
+    rig.lane_state(0, true, false);
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take], 128);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(
+        rig.published(0, 0),
+        &vec![0.0f32; 128][..],
+        "a muted lane plays nothing"
+    );
+}
+
+/// **Soloing a lane is muting the other lanes**, and that is the whole of what
+/// it means: it never reaches the desk's own solo, which is a question asked of
+/// strips and carries dim, cue and solo safe with it.
+///
+/// Two lanes into one output, so what is asserted is the *sum* falling to one
+/// of them — a solo that silenced nothing would read as the pair, and one that
+/// silenced everything as nothing at all.
+#[test]
+fn soloing_a_lane_silences_the_others() {
+    let mut rig = Rig::builder().output(Kind::Mono).build();
+
+    let mut first = rig.play(Target::Output(0), Insertion::PostFaderEffects);
+    let mut second = rig.play(Target::Output(0), Insertion::PostFaderEffects);
+    rig.set_transport(true, false);
+
+    let one = vec![0.25f32; 128];
+    let two = vec![0.5f32; 128];
+
+    let run = |rig: &mut Rig, first: &mut _, second: &mut _| {
+        for _ in 0..SETTLE {
+            let _ = crate::tracks::Producer::write(first, &[&one], 128);
+            let _ = crate::tracks::Producer::write(second, &[&two], 128);
+            rig.cycle().expect("cycle");
+        }
+    };
+
+    run(&mut rig, &mut first, &mut second);
+
+    assert_eq!(
+        rig.published(0, 0),
+        &vec![0.75f32; 128][..],
+        "both lanes are heard"
+    );
+
+    rig.lane_state(0, false, true);
+    run(&mut rig, &mut first, &mut second);
+
+    assert_eq!(
+        rig.published(0, 0),
+        &vec![0.25f32; 128][..],
+        "only the soloed lane is heard"
+    );
+
+    // And a lane both muted and soloed is muted, the same way round a strip
+    // answers it — which with nothing else soloed leaves the desk silent.
+    rig.lane_state(0, true, true);
+    run(&mut rig, &mut first, &mut second);
+
+    assert_eq!(
+        rig.published(0, 0),
+        &vec![0.0f32; 128][..],
+        "mute wins over solo"
+    );
+}
+
 /// **A route hears a take played in at or before its own tap, and not after.**
 ///
 /// The boundary the three above sit on, pinned so it stays deliberate: a send

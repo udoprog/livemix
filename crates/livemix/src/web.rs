@@ -1207,6 +1207,8 @@ async fn handler(
             fold: t.fold,
             armed: t.state.armed,
             gain: t.state.gain,
+            muted: t.state.muted,
+            soloed: t.state.soloed,
         })
     }
 
@@ -1258,6 +1260,7 @@ async fn handler(
             len: s.len,
             ord: s.ord,
             recording: s.recording,
+            muted: s.muted,
         })
     }
 
@@ -2380,7 +2383,20 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_track_state(request.track_id, request.gain);
+                shared.set_track_state(
+                    request.track_id,
+                    request.gain,
+                    request.muted,
+                    request.soloed,
+                );
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetSnippetMute => {
+                let Some(request) = incoming.read::<api::SetSnippetMuteRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_snippet_mute(request.snippet_id, request.muted);
                 outgoing.write(api::Empty);
             }
             api::Request::RemoveTrack => {

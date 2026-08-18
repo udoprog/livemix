@@ -429,7 +429,11 @@ impl ConfigField {
     /// is deliberate rather than an oversight: an insertion has a safe default
     /// and a foreign key does not, so the one that can be read back wrongly is
     /// the one that stays where the schema can cascade it.
-    pub const TRACK_ROW: [ConfigField; 11] = [
+    /// `mute` and `solo` are the *lane's own*, not the tapped strip's: a lane
+    /// is a thing you silence and audition against the other lanes, which is a
+    /// different question from silencing the channel it plays into. See
+    /// [`crate::SetTrackStateRequest`].
+    pub const TRACK_ROW: [ConfigField; 13] = [
         ConfigField::Ord,
         ConfigField::Name,
         ConfigField::Color,
@@ -441,6 +445,8 @@ impl ConfigField {
         ConfigField::Fold,
         ConfigField::Armed,
         ConfigField::Gain,
+        ConfigField::Mute,
+        ConfigField::Solo,
     ];
 
     /// This field on its own, as a key.

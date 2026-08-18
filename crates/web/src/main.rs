@@ -1564,6 +1564,8 @@ impl Component for App {
                         fold,
                         armed,
                         gain,
+                        muted,
+                        soloed,
                     }) => {
                         let mut tracks = self.global.tracks().borrow_mut();
 
@@ -1584,6 +1586,8 @@ impl Component for App {
                                     && t.fold == fold
                                     && t.armed == armed
                                     && t.gain == gain
+                                    && t.muted == muted
+                                    && t.soloed == soloed
                                 {
                                     return false;
                                 }
@@ -1598,6 +1602,8 @@ impl Component for App {
                                 t.fold = fold;
                                 t.armed = armed;
                                 t.gain = gain;
+                                t.muted = muted;
+                                t.soloed = soloed;
                                 moved
                             }
                             Entry::Vacant(e) => {
@@ -1618,6 +1624,8 @@ impl Component for App {
                                     fold,
                                     armed,
                                     gain,
+                                    muted,
+                                    soloed,
                                     snippets: BTreeMap::new(),
                                 });
 
@@ -1671,6 +1679,7 @@ impl Component for App {
                         len,
                         ord,
                         recording,
+                        muted,
                     }) => {
                         let mut tracks = self.global.tracks().borrow_mut();
 
@@ -1686,6 +1695,7 @@ impl Component for App {
                             len,
                             ord,
                             recording,
+                            muted,
                         };
 
                         // A take that is still being written restates its length

@@ -661,7 +661,8 @@ pub(crate) enum Msg {
         right: bool,
         grab: f64,
     },
-    /// Solo the strip a lane taps, or take it out of solo.
+    /// Solo a lane among the lanes, or take it out of solo. Nothing to do with
+    /// the desk's solo; see `api::SetTrackStateRequest`.
     ToggleSolo(TrackId),
     /// Aim the lane a paste lands in.
     SelectTrack(TrackId),
@@ -705,7 +706,12 @@ pub(crate) enum Msg {
     /// time the setting moved.
     Zoom(i32, f64),
     ToggleArm(TrackId),
+    /// Silence a lane's playback, or let it play again.
     ToggleMute(TrackId),
+    /// Silence one take, or let it play again. A take rather than the lane it
+    /// is on: what a lane plays is a stack of them, and one of them being in
+    /// the way is the ordinary reason to reach for this.
+    ToggleTakeMute(SnippetId),
     SetGain(TrackId, f32),
     Remove(TrackId),
     /// Rename a lane, as it is typed.
@@ -1316,38 +1322,56 @@ impl Component for Tracks {
                 self.global.set_track_arm(track_id, !armed);
                 false
             }
-            // **Mute and solo are the tapped strip's, pressed from here.**
+            // **Mute and solo are the lane's own.**
             //
-            // A lane plays back *into* a strip, so what silences it and what
-            // auditions it are that strip's own controls — the ones the mixer
-            // draws, carrying the whole of livemix's solo with them. A lane
-            // that had its own would be a second answer to each question, and
-            // a hand would have to know which of the two it had reached for.
+            // They used to be the tapped strip's, on the argument that a lane
+            // plays back into one and a second mute would be a second answer to
+            // one question. It is a different question: a strip's mute silences
+            // the channel, live signal and all, where a lane's is about which of
+            // the takes you are listening to. Soloing a lane is muting the other
+            // lanes and stops there — the desk's own solo carries dim, cue and
+            // solo safe with it and is a question asked of strips.
             //
-            // The fader is carried whole, as `update_state` requires: it is
-            // knob-rate, so a request naming one of the three would restate the
-            // other two from whatever this surface last saw.
+            // The lane's state is carried whole, as `set_track_state` requires:
+            // it is knob-rate, so a request naming one of the three would
+            // restate the other two from whatever this surface last saw.
             Msg::ToggleMute(track_id) => {
-                let Some(target) = self.strip_fader(track_id) else {
+                let Some(state) = self.track_state(track_id) else {
                     return false;
                 };
 
-                let (control, fader) = target;
                 self.global
-                    .update_state(control, fader.gain, !fader.mute, fader.solo);
+                    .set_track_state(track_id, state.0, !state.1, state.2);
                 false
             }
             Msg::ToggleSolo(track_id) => {
-                let Some((control, fader)) = self.strip_fader(track_id) else {
+                let Some(state) = self.track_state(track_id) else {
                     return false;
                 };
 
                 self.global
-                    .update_state(control, fader.gain, fader.mute, !fader.solo);
+                    .set_track_state(track_id, state.0, state.1, !state.2);
                 false
             }
+            Msg::ToggleTakeMute(snippet_id) => {
+                let muted = self
+                    .global
+                    .tracks()
+                    .borrow()
+                    .values()
+                    .flat_map(|t| t.snippets.values())
+                    .find(|s| s.id == snippet_id)
+                    .is_some_and(|s| s.muted);
+
+                self.global.set_snippet_mute(snippet_id, !muted);
+                true
+            }
             Msg::SetGain(track_id, gain) => {
-                self.global.set_track_state(track_id, gain);
+                let Some(state) = self.track_state(track_id) else {
+                    return false;
+                };
+
+                self.global.set_track_state(track_id, gain, state.1, state.2);
                 false
             }
             Msg::ArmRemove(track_id) => {
@@ -4207,25 +4231,29 @@ impl Tracks {
             .pressed(track.armed)
             .onclick(link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)));
 
-        // **Mute and solo belong to the strip this lane taps**, drawn here and
-        // lit from there — see `Tracks::strip_fader`. A lane with no tap has
-        // nothing to press, so both are removed rather than drawn inert, which
-        // is what every surface here does with a control that cannot act.
-        let fader = self.strip_fader(track_id).map(|(_, fader)| fader);
-
-        let mute = fader.map(|fader| {
-            Block::new("mute", "mute", self.l10n.text("strip-mute"))
+        // **Mute and solo are the lane's own**, and they are about the takes:
+        // muting one silences what it plays, and soloing one silences every
+        // other lane. Neither reaches the strip it taps — silencing a channel
+        // would take what is live on it away with the takes, which is a
+        // different question asked with the same word; see `tracks-mute` and
+        // `api::SetTrackStateRequest`.
+        //
+        // Drawn on every lane, including a detached one: they are the lane's,
+        // and a lane waiting to be pointed at a strip is still a lane whose
+        // takes you can decide not to hear.
+        let mute = Some(
+            Block::new("mute", "mute", self.l10n.text("tracks-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
-                .pressed(fader.mute)
-                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleMute(track_id)))
-        });
+                .pressed(track.muted)
+                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleMute(track_id))),
+        );
 
-        let solo = fader.map(|fader| {
-            Block::new("solo", "solo", self.l10n.text("strip-solo"))
+        let solo = Some(
+            Block::new("solo", "solo", self.l10n.text("tracks-solo"))
                 .body(html! { { self.l10n.text("strip-solo-label") } })
-                .pressed(fader.solo)
-                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id)))
-        });
+                .pressed(track.soloed)
+                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id))),
+        );
 
         // **Where on the strip a lane taps is not on the head.** It is a setting
         // rather than something worked: a lane is pointed once when it is made
@@ -4310,6 +4338,12 @@ impl Tracks {
         let lane_class = classes!(
             "tracks-lane",
             (self.track == Some(track_id)).then_some("aimed"),
+            // **A lane nothing is being heard from is marked as a whole**, the
+            // button on its head being one control among several and easy to
+            // read past down a column of lanes. Soloing another lane is the
+            // same state arrived at from elsewhere, so it draws the same:
+            // what the mark says is "not heard", not "somebody pressed mute".
+            self.silenced(tracks, track).then_some("muted"),
         );
 
         // The head is a column of controls until there is no room for one row
@@ -4640,6 +4674,12 @@ impl Tracks {
             snippet.recording.then_some("recording"),
             stale.then_some("stale"),
             (!fits).then_some("mismatched"),
+            // **A take that is not heard says so where it is drawn**, since
+            // nothing else on the surface would: it is not read from the disk
+            // at all, so its waveform is a picture of audio that is not going
+            // anywhere. Marked rather than hidden — it is still a take, and
+            // still something to move, cut and put back.
+            snippet.muted.then_some("muted"),
         );
 
         let recording = snippet.recording;
@@ -5081,27 +5121,25 @@ impl Tracks {
 
         let link = ctx.link();
         let track_id = track.id;
-        let fader = self.strip_fader(track_id).map(|(_, fader)| fader);
-
         let icon = |name: &'static str| html! { <span class={classes!("icon", name)} /> };
 
         // **The head's own three, and literally the head's own three.** Same
         // element, same tint, same pressed state, same order — so what is learned
         // here is where to press on the head afterwards, which is the whole
         // reason a lane too short for buttons still has this menu.
-        let mute = fader.map(|fader| {
-            Block::new("mute", "lane-menu-mute", self.l10n.text("strip-mute"))
+        let mute = Some(
+            Block::new("mute", "lane-menu-mute", self.l10n.text("tracks-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
-                .pressed(fader.mute)
-                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleMute(track_id)))
-        });
+                .pressed(track.muted)
+                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleMute(track_id))),
+        );
 
-        let solo = fader.map(|fader| {
-            Block::new("solo", "lane-menu-solo", self.l10n.text("strip-solo"))
+        let solo = Some(
+            Block::new("solo", "lane-menu-solo", self.l10n.text("tracks-solo"))
                 .body(html! { { self.l10n.text("strip-solo-label") } })
-                .pressed(fader.solo)
-                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id)))
-        });
+                .pressed(track.soloed)
+                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id))),
+        );
 
         let arm = Block::new("record", "lane-menu-arm", self.l10n.text("tracks-arm"))
             .icon("record-circle")
@@ -5545,6 +5583,7 @@ impl Tracks {
         };
 
         let link = ctx.link();
+        let snippet_id = snippet.id;
         let start = snippet.at;
         let end = snippet.at.saturating_add(snippet.len);
         let icon = |name: &'static str| html! { <span class={classes!("icon", name)} /> };
@@ -5709,6 +5748,27 @@ impl Tracks {
                         )}
                     </div>
                 }
+
+                // **Whether this take is heard at all**, which is the take's own
+                // switch and not the lane's: a lane holds a stack of them, and
+                // one being in the way of another is the ordinary reason to
+                // reach for this. Silencing it stops the file being read rather
+                // than pulling a fader down, so a muted take costs nothing.
+                //
+                // First among the acts, because it is the one that is pressed
+                // and pressed again while listening — the others are edits.
+                <span class="form-hint">{self.l10n.text("tracks-menu-heard")}</span>
+                {row([
+                    menu_block(
+                        "mute",
+                        "take-mute",
+                        self.l10n.text("tracks-take-mute").to_string(),
+                        self.l10n.text("strip-mute-label").to_string(),
+                        icon("speaker-x-mark"),
+                        Some(snippet.muted),
+                        link.callback(move |_: MouseEvent| Msg::ToggleTakeMute(snippet_id)),
+                    ),
+                ])}
 
                 // **The same buttons a lane's menu wears**, and for the same
                 // reason: a glyph and a word or two, with the sentence saying
@@ -5932,24 +5992,29 @@ impl Tracks {
         self.source_name(track)
     }
 
-    /// The fader of the strip a lane taps, and how to address it.
+    /// Whether nothing is heard from this lane.
     ///
-    /// `None` for a lane with no tap, or one whose strip this copy has not
-    /// heard of: there is nothing to mute or solo, and the buttons are drawn
-    /// inert rather than pressing something else.
-    fn strip_fader(&self, track_id: TrackId) -> Option<(api::ControlTarget, crate::state::Fader)> {
-        let target = self.global.tracks().borrow().get(&track_id)?.target?;
+    /// **Muted, or soloed out**: soloing a lane is muting the others, so a lane
+    /// that is not soloed while another is is as silent as one somebody muted —
+    /// and the surface has no business drawing those two states differently,
+    /// since what a listener is asking is which lanes they can hear. Resolved
+    /// here rather than on the server for the same reason the mixer resolves its
+    /// own solo where it draws: it is a question about the run as a whole, and
+    /// the run is to hand.
+    fn silenced(&self, tracks: &ById<TrackId, Track>, track: &Track) -> bool {
+        track.muted || (!track.soloed && tracks.values().any(|t| t.soloed))
+    }
 
-        match target {
-            TrackTarget::Port { id } => {
-                let fader = self.global.ports().borrow().get(&id)?.fader;
-                Some((api::ControlTarget::Port { id }, fader))
-            }
-            TrackTarget::Bus { id } => {
-                let fader = self.global.buses().borrow().get(&id)?.fader;
-                Some((api::ControlTarget::Bus { id }, fader))
-            }
-        }
+    /// This lane's level and its two switches, as `set_track_state` takes them.
+    ///
+    /// Read together because they are sent together: the request is knob-rate
+    /// and carries all three, so one pressed on its own has to restate the
+    /// other two from the model rather than from whatever this surface last
+    /// drew.
+    fn track_state(&self, track_id: TrackId) -> Option<(f32, bool, bool)> {
+        let tracks = self.global.tracks().borrow();
+        let track = tracks.get(&track_id)?;
+        Some((track.gain, track.muted, track.soloed))
     }
 
     /// The strip a track taps, named.
@@ -6514,6 +6579,7 @@ mod tests {
             len,
             ord,
             recording: false,
+            muted: false,
         };
 
         // Three in a row, none touching: one row.

@@ -514,6 +514,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetSnippetMute;
+    impl Endpoint for SetSnippetMute {
+        impl Request for SetSnippetMuteRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type Undo;
     impl Endpoint for Undo {
         impl Request for UndoRequest;
@@ -4455,28 +4461,37 @@ pub struct SetTrackArmRequest {
     pub armed: bool,
 }
 
-/// Move a track's playback fader, or mute it.
+/// Move a track's playback fader, mute it, or solo it.
 ///
-/// The pair together for the reason [`UpdateStateRequest`] carries gain and mute
+/// All three together for the reason [`UpdateStateRequest`] carries them
 /// together: they are one control, they are coalesced at knob rate, and a mute
 /// that arrived without the gain beside it would restate the gain from before
 /// the drag that is still in progress.
 ///
-/// There is no solo. Solo is one global question with one answer
-/// ([`SoloConfig`]), and a second one across tracks would be a second thing
-/// called solo that does something else.
+/// **A lane's mute and solo are the lane's own, not the tapped strip's.** They
+/// used to be that strip's, on the argument that a lane plays back *into* one
+/// and a second mute would be a second answer to one question. It is a different
+/// question: silencing a channel takes what is live on it away as well, where
+/// silencing a lane is about which of the takes are being listened to. So this
+/// mutes the *playback*, at the lane's own fader, and the strip's mute is left
+/// saying what it always said.
+///
+/// **Soloing a lane is muting the others**, and it stops there — it is a
+/// question asked among lanes, where [`SoloConfig`]'s solo is asked across the
+/// desk and carries dim, cue and solo safe with it. Two things called solo, and
+/// the distance between them is why a lane's is applied at the lane's fader and
+/// never reaches the mixer's.
 #[derive(Debug, Encode, Decode)]
 pub struct SetTrackStateRequest {
     /// The track to update.
     pub track_id: TrackId,
     /// A trim on playback, and the only level a lane has.
-    ///
-    /// **Muting and soloing it are the tapped strip's**, and go out as an
-    /// ordinary [`UpdateStateRequest`] against that strip. A lane plays back
-    /// into one, so what silences it and what auditions it are already built and
-    /// already the mixer's; a second mute here would be a second answer to one
-    /// question.
     pub gain: f32,
+    /// Whether this lane's playback is silenced.
+    pub muted: bool,
+    /// Whether this lane is the one being listened to; every lane that is not
+    /// soloed while any lane is plays nothing.
+    pub soloed: bool,
 }
 
 /// Remove a track, and every take on it.
@@ -4636,6 +4651,20 @@ pub struct CopySnippetRequest {
     /// wanted on another, and the alternative — paste in place, then drag — is
     /// two gestures for one intention.
     pub track_id: Option<TrackId>,
+}
+
+/// Silence one take, or let it play again.
+///
+/// **Not an undoable edit**, unlike everything else that changes what a lane
+/// plays: a mute is a switch, and the way back from one is to press it again.
+/// The history is for edits that cannot be described by looking at the surface —
+/// where a take was, how long it was, whether it existed at all.
+#[derive(Debug, Encode, Decode)]
+pub struct SetSnippetMuteRequest {
+    /// The take to silence.
+    pub snippet_id: SnippetId,
+    /// Whether it is silenced.
+    pub muted: bool,
 }
 
 /// Step back or forward through the history of take edits.
@@ -6022,6 +6051,11 @@ pub struct TrackUpdatedEvent {
     pub armed: bool,
     /// A trim on playback; see [`SetTrackStateRequest::gain`].
     pub gain: f32,
+    /// Whether this lane's playback is silenced.
+    pub muted: bool,
+    /// Whether this lane is soloed among the lanes; see
+    /// [`SetTrackStateRequest::soloed`].
+    pub soloed: bool,
 }
 
 impl TrackUpdatedEvent {
@@ -6099,6 +6133,14 @@ pub struct SnippetUpdatedEvent {
     /// take as it grows rather than appearing when it ends. While this is set,
     /// `len` is what has been written so far and there is more coming.
     pub recording: bool,
+    /// Whether this take is silenced.
+    ///
+    /// **A muted take is not read from the disk at all**, unlike a muted lane,
+    /// which is a fader pulled to nothing. A take is either part of what the
+    /// lane plays or it is not, which is the same question `recording` answers
+    /// and is answered in the same place; see `tracks::store`. It is why muting
+    /// one counts as an edit to the arrangement.
+    pub muted: bool,
 }
 
 /// One recording: a file on the disk, and what it holds.
