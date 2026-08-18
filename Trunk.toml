@@ -20,5 +20,5 @@ command_arguments = ["run", "-p", "tools", "--", "scss"]
 
 [[proxy]]
 rewrite = "/ws"
-backend = "ws://[::1]:8140/ws"
+backend = "ws://localhost:8140/ws"
 ws = true
