@@ -1,0 +1,427 @@
+//! Markdown, rendered into the virtual DOM rather than into a string of HTML.
+//!
+//! **Nothing here produces markup for the browser to parse.** Yew can be handed
+//! raw HTML, and that would have been three lines against `pulldown_cmark::html`
+//! — but then every document livemix draws would be a document livemix executes,
+//! and the difference between prose it ships and prose it merely read from
+//! somewhere would come down to nobody having made a mistake yet. Events go
+//! straight to [`VTag`]s, so a tag with no arm here simply does not appear.
+//!
+//! That is also why `Event::Html` and `Event::InlineHtml` are dropped rather
+//! than passed through: a `<script>` in a markdown file has to be a no-op, not
+//! a decision made at the far end.
+//!
+//! Images are **not** fetched. A document names one and the caller says what
+//! that name resolves to (see `resolve`); a name it does not answer for draws
+//! nothing at all, so a document cannot reach off the page for a picture.
+
+use std::rc::Rc;
+
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use yew::prelude::*;
+use yew::virtual_dom::{VList, VNode, VTag, VText};
+
+/// What is being built, innermost last.
+///
+/// An image is not a tag under construction: pulldown states one as a *span*
+/// whose text is the alt text, so what arrives between its ends is a caption
+/// rather than children, and it is collected as a string.
+enum Frame {
+    Tag(VTag),
+    Image { src: Option<AttrValue>, alt: String },
+}
+
+/// Everything being built, with the finished nodes so far beneath it.
+struct Builder<'a> {
+    root: VList,
+    stack: Vec<Frame>,
+    /// Whether the row being built is the table's heading row, which is the one
+    /// thing a cell cannot tell from its own event.
+    heading_row: bool,
+    resolve: &'a dyn Fn(&str) -> Option<AttrValue>,
+}
+
+impl Builder<'_> {
+    /// Add a finished node to whatever is being built, or to the document when
+    /// nothing is.
+    fn push(&mut self, node: VNode) {
+        match self.stack.last_mut() {
+            Some(Frame::Tag(tag)) => tag.add_child(node),
+            // An image's children are its alt text and nothing else; a node
+            // inside one is a nested image or a link, neither of which an `alt`
+            // can carry.
+            Some(Frame::Image { .. }) => {}
+            None => self.root.push(node),
+        }
+    }
+
+    /// Add text, which is the one thing an image collects rather than nests.
+    fn text(&mut self, text: &str) {
+        if let Some(Frame::Image { alt, .. }) = self.stack.last_mut() {
+            alt.push_str(text);
+            return;
+        }
+
+        self.push(VNode::VText(VText::new(text.to_owned())));
+    }
+
+    fn open(&mut self, tag: &'static str) -> &mut VTag {
+        self.stack.push(Frame::Tag(VTag::new(tag)));
+
+        let Some(Frame::Tag(tag)) = self.stack.last_mut() else {
+            unreachable!("just pushed a tag")
+        };
+
+        tag
+    }
+
+    /// Finish whatever is on top and hand it to its parent.
+    fn close(&mut self) {
+        let Some(frame) = self.stack.pop() else {
+            return;
+        };
+
+        match frame {
+            Frame::Tag(tag) => self.push(VNode::VTag(Rc::new(tag))),
+            Frame::Image { src, alt } => {
+                // A name the caller does not answer for draws nothing. Not a
+                // broken-image placeholder: the document is livemix's own, so a
+                // missing picture is a mistake in the build rather than
+                // something a reader can do anything about.
+                let Some(src) = src else {
+                    return;
+                };
+
+                let mut img = VTag::new("img");
+                img.add_attribute("src", src);
+                img.add_attribute("alt", alt);
+                self.push(VNode::VTag(Rc::new(img)));
+            }
+        }
+    }
+}
+
+/// The one heading element each markdown level is drawn as.
+fn heading(level: HeadingLevel) -> &'static str {
+    match level {
+        HeadingLevel::H1 => "h1",
+        HeadingLevel::H2 => "h2",
+        HeadingLevel::H3 => "h3",
+        HeadingLevel::H4 => "h4",
+        HeadingLevel::H5 => "h5",
+        HeadingLevel::H6 => "h6",
+    }
+}
+
+/// Render `source` as markdown.
+///
+/// `resolve` answers what a name in an image reference stands for — a `src`
+/// attribute, whatever form it takes — and `None` for a name it does not know.
+/// It is a parameter rather than a lookup here because *what* pictures exist is
+/// the caller's business; this only knows that a document may ask for one.
+pub(crate) fn render(source: &str, resolve: &dyn Fn(&str) -> Option<AttrValue>) -> Html {
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+
+    let mut b = Builder {
+        root: VList::default(),
+        stack: Vec::new(),
+        heading_row: false,
+        resolve,
+    };
+
+    for event in Parser::new_ext(source, options) {
+        match event {
+            Event::Start(tag) => match tag {
+                Tag::Paragraph => {
+                    b.open("p");
+                }
+                Tag::Heading { level, .. } => {
+                    b.open(heading(level));
+                }
+                Tag::BlockQuote(_) => {
+                    b.open("blockquote");
+                }
+                // `<pre>` holding a `<code>`, which is what every stylesheet in
+                // the world expects a code block to be. The language, when the
+                // fence names one, rides as a class so a highlighter added later
+                // has somewhere to look; nothing reads it today.
+                Tag::CodeBlock(kind) => {
+                    b.open("pre");
+                    let code = b.open("code");
+
+                    if let CodeBlockKind::Fenced(lang) = kind
+                        && !lang.is_empty()
+                    {
+                        code.add_attribute("class", format!("language-{lang}"));
+                    }
+                }
+                Tag::List(Some(start)) => {
+                    let list = b.open("ol");
+
+                    // Only when it is not the one a browser would assume, so an
+                    // ordinary list stays an ordinary element.
+                    if start != 1 {
+                        list.add_attribute("start", start.to_string());
+                    }
+                }
+                Tag::List(None) => {
+                    b.open("ul");
+                }
+                Tag::Item => {
+                    b.open("li");
+                }
+                Tag::Emphasis => {
+                    b.open("em");
+                }
+                Tag::Strong => {
+                    b.open("strong");
+                }
+                Tag::Strikethrough => {
+                    b.open("del");
+                }
+                // Opened in another tab and told not to carry the page it left
+                // with it. livemix is a mixer somebody is *using*: a link that
+                // navigated away would take a running desk off the screen.
+                Tag::Link { dest_url, .. } => {
+                    let link = b.open("a");
+                    link.add_attribute("href", dest_url.into_string());
+                    link.add_attribute("target", "_blank");
+                    link.add_attribute("rel", "noopener noreferrer");
+                }
+                Tag::Image { dest_url, .. } => {
+                    let src = (b.resolve)(&dest_url);
+                    b.stack.push(Frame::Image {
+                        src,
+                        alt: String::new(),
+                    });
+                }
+                Tag::Table(_) => {
+                    let table = b.open("table");
+                    table.add_attribute("class", "data-table");
+                }
+                // A heading row is stated as a `thead` holding cells, with no
+                // row of its own, so the row is opened here and closed with it.
+                Tag::TableHead => {
+                    b.open("thead");
+                    b.open("tr");
+                    b.heading_row = true;
+                }
+                Tag::TableRow => {
+                    b.open("tr");
+                }
+                Tag::TableCell => {
+                    b.open(if b.heading_row { "th" } else { "td" });
+                }
+                // Everything an option this build does not turn on would
+                // produce: footnotes, definition lists, maths, metadata blocks,
+                // and raw HTML blocks. Opening nothing means whatever is inside
+                // still arrives, so the text of one is kept and its markup is
+                // not.
+                _ => {}
+            },
+            Event::End(end) => match end {
+                TagEnd::TableHead => {
+                    b.heading_row = false;
+                    // The row, then the `thead` around it.
+                    b.close();
+                    b.close();
+                }
+                TagEnd::CodeBlock => {
+                    // The `code`, then the `pre`.
+                    b.close();
+                    b.close();
+                }
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::BlockQuote(_)
+                | TagEnd::List(_)
+                | TagEnd::Item
+                | TagEnd::Emphasis
+                | TagEnd::Strong
+                | TagEnd::Strikethrough
+                | TagEnd::Link
+                | TagEnd::Image
+                | TagEnd::Table
+                | TagEnd::TableRow
+                | TagEnd::TableCell => b.close(),
+                _ => {}
+            },
+            Event::Text(text) => b.text(&text),
+            Event::Code(text) => {
+                b.open("code");
+                b.text(&text);
+                b.close();
+            }
+            // A break inside a line, which HTML collapses to a space; the source
+            // wrapping at eighty columns is not something a reader should see.
+            Event::SoftBreak => b.text("\n"),
+            Event::HardBreak => {
+                b.open("br");
+                b.close();
+            }
+            Event::Rule => {
+                b.open("hr");
+                b.close();
+            }
+            // Raw HTML, and everything the disabled options would emit. Dropped
+            // rather than rendered; see this module's own documentation.
+            _ => {}
+        }
+    }
+
+    // A document that ends inside something is a parser bug rather than a
+    // reason to lose the text: close whatever is still open, innermost first.
+    while !b.stack.is_empty() {
+        b.close();
+    }
+
+    VNode::VList(Rc::new(b.root))
+}
+
+#[cfg(test)]
+mod tests {
+    use yew::AttrValue;
+    use yew::virtual_dom::VNode;
+
+    use super::render;
+
+    /// Nothing resolves, which is what an image reference to a name nobody
+    /// declared meets.
+    fn nothing(_: &str) -> Option<AttrValue> {
+        None
+    }
+
+    /// Walk the tree, in the order it is drawn, calling `f` for every element
+    /// with its name and its attributes.
+    fn walk(node: &VNode, f: &mut impl FnMut(&str, Vec<(String, String)>)) {
+        match node {
+            VNode::VTag(tag) => {
+                f(
+                    tag.tag(),
+                    tag.attributes
+                        .iter()
+                        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                        .collect(),
+                );
+
+                if let Some(children) = tag.children() {
+                    walk(children, f);
+                }
+            }
+            VNode::VList(list) => {
+                for child in list.iter() {
+                    walk(child, f);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Every piece of text in the tree, concatenated.
+    fn text(node: &VNode, into: &mut String) {
+        match node {
+            VNode::VText(t) => into.push_str(&t.text),
+            VNode::VTag(tag) => {
+                if let Some(children) = tag.children() {
+                    text(children, into);
+                }
+            }
+            VNode::VList(list) => {
+                for child in list.iter() {
+                    text(child, into);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn elements(source: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        walk(&render(source, &nothing), &mut |tag, _| {
+            found.push(tag.to_owned())
+        });
+        found
+    }
+
+    #[test]
+    fn the_ordinary_shapes_become_the_elements_they_are() {
+        assert_eq!(
+            elements("# Head\n\nA *word* and a **stronger** one.\n\n- one\n- two\n"),
+            ["h1", "p", "em", "strong", "ul", "li", "li"]
+        );
+
+        assert_eq!(elements("```rust\nfn main() {}\n```\n"), ["pre", "code"]);
+        assert_eq!(elements("> quoted\n"), ["blockquote", "p"]);
+        assert_eq!(elements("a\n\n---\n\nb\n"), ["p", "hr", "p"]);
+    }
+
+    /// A table is a heading row inside a `thead`, which pulldown does not state
+    /// as a row at all.
+    #[test]
+    fn a_table_gets_the_row_its_heading_is_missing() {
+        assert_eq!(
+            elements("| a | b |\n| - | - |\n| 1 | 2 |\n"),
+            ["table", "thead", "tr", "th", "th", "tr", "td", "td"]
+        );
+    }
+
+    /// **Raw HTML is text at most, never markup.** The whole reason this renders
+    /// into the virtual DOM rather than into a string.
+    #[test]
+    fn html_in_the_source_is_not_html_on_the_page() {
+        let source = "<script>alert(1)</script>\n\nplain <b>inline</b> too\n";
+        let rendered = elements(source);
+
+        assert!(
+            !rendered.iter().any(|tag| tag == "script" || tag == "b"),
+            "{rendered:?}"
+        );
+    }
+
+    /// An image is drawn only for a name the caller answers for, and its alt
+    /// text is the span pulldown puts inside it.
+    #[test]
+    fn an_image_is_drawn_only_for_a_name_that_resolves() {
+        fn only_known(name: &str) -> Option<AttrValue> {
+            (name == "known").then(|| AttrValue::from("data:,x"))
+        }
+
+        let known = render("![a picture](known)", &only_known);
+
+        let mut img = None;
+        let mut found = Vec::new();
+
+        walk(&known, &mut |tag, attrs| {
+            found.push(tag.to_owned());
+
+            if tag == "img" {
+                img = Some(attrs);
+            }
+        });
+
+        assert_eq!(found, ["p", "img"]);
+
+        let img = img.expect("the image was drawn");
+        let attr = |name: &str| {
+            img.iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+        };
+
+        assert_eq!(attr("src"), Some("data:,x"));
+        assert_eq!(attr("alt"), Some("a picture"));
+
+        // A name nobody answers for leaves the paragraph and nothing in it.
+        assert_eq!(elements("![a picture](missing)"), ["p"]);
+    }
+
+    /// The text survives whatever the markup around it did.
+    #[test]
+    fn nothing_is_lost_between_the_events_and_the_nodes() {
+        let mut got = String::new();
+        text(&render("A **bold** claim.\n", &nothing), &mut got);
+        assert_eq!(got, "A bold claim.");
+    }
+}

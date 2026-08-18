@@ -813,3 +813,13 @@ tracks-source-prompt = Which channel this track records
 tracks-source-inputs = Inputs
 tracks-source-outputs = Outputs
 tracks-source-buses = Buses
+
+# The introduction livemix puts up the first time it is opened, and the notes it
+# puts up when it has grown something worth pointing at. The section's own title
+# is the heading; these say what kind of thing is being read.
+tutorial-heading = Getting started
+tutorial-hint-heading = What's new
+tutorial-done = Don't show this again
+tutorial-later = Close
+tutorial-back = The section before this one
+tutorial-next = The next section

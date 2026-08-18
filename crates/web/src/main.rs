@@ -8,13 +8,14 @@ mod param;
 mod session;
 mod state;
 mod stored;
+mod tutorial;
 mod ui;
 mod wheel;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use api::{BusId, ConfigKey, Direction, PortId, SessionId};
+use api::{BusId, ConfigKey, Direction, PortId, SessionId, TutorialConfig};
 use musli_web::web03::prelude::*;
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
@@ -32,8 +33,9 @@ use crate::ui::{
 use self::components::{
     Band, ClearSolo, ClockStatus, ConfigTarget, ControlMenu, Drag, FIRST_VIEW, Feeding, Flow, Load,
     MeterConfig, MixConfigs, MixView, MixViewId, StripKey, SurfaceConfigs, SurfaceId, SurfaceView,
-    TransportBar,
+    TransportBar, Tutorial,
 };
+
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
 enum Msg {
@@ -355,6 +357,10 @@ struct App {
     /// every other setting is: a component reading it off the incoming event
     /// would be the one place it took effect everywhere but where it was set.
     tracks: api::TracksConfig,
+    /// How much of the introduction has been read. Decoded here like the rest,
+    /// and the one of them that decides whether anything is drawn at all rather
+    /// than how: see [`components::Tutorial`].
+    tutorial: TutorialConfig,
     /// What the mixer is showing. Decoded here because it is a stored setting
     /// like the others, and handed down so the surface and its toolbar are
     /// looking at one value rather than at a copy each.
@@ -420,7 +426,7 @@ impl App {
     /// somebody else's therefore have to arrive by the same door, or the surface
     /// that made one of them is the only place it never reaches.
     fn reload_configs(&mut self) -> bool {
-        let (meters, graph, solo, server, tracks) = {
+        let (meters, graph, solo, server, tracks, tutorial) = {
             let configs = self.global.configs().borrow();
 
             (
@@ -443,6 +449,13 @@ impl App {
                 configs
                     .get(&api::TracksConfig::KEY)
                     .and_then(|payload| api::TracksConfig::decode(payload))
+                    .unwrap_or_default(),
+                // A row that is not there is somebody who has never been told
+                // anything, which is exactly what the default says; see
+                // `api::TutorialConfig`.
+                configs
+                    .get(&TutorialConfig::KEY)
+                    .and_then(|payload| TutorialConfig::decode(payload))
                     .unwrap_or_default(),
             )
         };
@@ -468,6 +481,7 @@ impl App {
             || self.solo != solo
             || self.server != server
             || self.tracks != tracks
+            || self.tutorial != tutorial
             || *self.mix != mix
             || *self.surfaces != surfaces;
 
@@ -476,6 +490,7 @@ impl App {
         self.solo = solo;
         self.server = server;
         self.tracks = tracks;
+        self.tutorial = tutorial;
         self.mix = Rc::new(mix);
         self.surfaces = Rc::new(surfaces);
         changed
@@ -645,6 +660,7 @@ impl Component for App {
             solo: api::SoloConfig::default(),
             server: api::ServerConfig::default(),
             tracks: api::TracksConfig::default(),
+            tutorial: TutorialConfig::default(),
             mix: Rc::new(MixConfigs::default()),
             editing: Rc::new(BTreeSet::new()),
             surfaces: Rc::new(SurfaceConfigs::default()),
@@ -2252,6 +2268,16 @@ impl Component for App {
                             // ready check, because a right-click is answered
                             // wherever a control is drawn.
                             <ControlMenu />
+
+                            // And nothing until the server has said what has
+                            // been read, which is why this is *inside* the
+                            // ready check's siblings but behind its own state:
+                            // an introduction put up before the settings
+                            // arrived would be one shown for a frame to
+                            // somebody who had dismissed it a year ago.
+                            if ready || self.ever_ready {
+                                <Tutorial config={self.tutorial} />
+                            }
                         </section>
                     </ContextProvider<L10n>>
                     </ContextProvider<Carry>>

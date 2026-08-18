@@ -18,6 +18,8 @@ pub(crate) use self::context_menu::ContextMenu;
 mod error_box;
 pub(crate) use self::error_box::ErrorBox;
 
+pub(crate) mod markdown;
+
 mod help;
 pub(crate) use self::help::{Conflict, Help, Mistake};
 

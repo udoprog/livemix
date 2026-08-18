@@ -68,6 +68,10 @@ pub struct Setup {
     /// rather than from the bare default of one session and one bus. See
     /// `livemix::Db::without_default_desk`.
     pub desk: bool,
+    /// Start with livemix's introduction still to read, so it is drawn over the
+    /// workspace. See `livemix::Db::without_tutorial`; every other test starts
+    /// with it answered, because nothing underneath it can be pressed.
+    pub tutorial: bool,
 }
 
 /// Whether the browser is drawn where somebody can watch it.

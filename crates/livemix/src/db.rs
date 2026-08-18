@@ -987,6 +987,9 @@ pub struct Db {
     /// Whether a database with nothing in it is given the desk livemix ships;
     /// see [`Db::without_default_desk`].
     desk: bool,
+    /// Whether such a database still has the introduction to read; see
+    /// [`Db::without_tutorial`].
+    tutorial: bool,
 }
 
 impl Db {
@@ -1051,6 +1054,7 @@ impl Db {
             pool: Arc::new(pool),
             pending: Arc::new(Mutex::new(Pending::default())),
             desk: true,
+            tutorial: true,
         })
     }
 
@@ -1067,6 +1071,19 @@ impl Db {
         self
     }
 
+    /// Initialise an empty database with livemix's introduction already read.
+    ///
+    /// The browser suite's too, and for the same reason said the other way: the
+    /// introduction is drawn *over* the workspace until it is answered, so
+    /// nothing underneath it can be pressed. What is written is
+    /// [`api::TutorialConfig::READ_EVERYTHING`] rather than the highest version
+    /// there happens to be, because which sections a build ships is the
+    /// frontend's to know and this is the server.
+    pub fn without_tutorial(mut self) -> Self {
+        self.tutorial = false;
+        self
+    }
+
     /// Load the full configuration. A completely empty database is initialised
     /// with a default configuration, which is also persisted.
     pub(crate) async fn load(&self) -> Result<Config> {
@@ -1074,11 +1091,22 @@ impl Db {
         let mut config = blocking::spawn("db-load", move || load_all(&mut r)).await??;
 
         if config.ports.is_empty() && config.buses.is_empty() && config.dcas.is_empty() {
-            let config = if self.desk {
+            let mut config = if self.desk {
                 Config::default_desk()
             } else {
                 Config::new()
             };
+
+            // Nothing is seeded here for an ordinary start: an absent row is
+            // somebody who has never been told anything, which is exactly what
+            // a database that has just been made is.
+            if !self.tutorial
+                && let Ok(payload) = api::TutorialConfig::READ_EVERYTHING.encode()
+            {
+                config
+                    .config
+                    .insert(api::TutorialConfig::KEY, payload);
+            }
 
             self.persist_initial(&config).await?;
             return Ok(config);

@@ -1,0 +1,200 @@
+@use 'sass:color';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+// The introduction, and the notes that arrive with a new feature.
+//
+// **The one thing in livemix drawn over the workspace instead of docked in it.**
+// Every panel is a window somebody arranged for themselves — which is exactly
+// what a first-run introduction is *about*, so a tutorial that had to be found
+// among the windows would be a tutorial nobody found. See
+// `components/tutorial.rs`.
+tutorial-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: $padding-xl;
+
+    // Everything behind it goes dim rather than away: what the prose is about is
+    // the desk underneath, and a reader has to be able to see the thing being
+    // named while they are being told its name.
+    background: $scrim-color;
+}
+
+// The sheet itself, on the ground every panel in the application stands on and
+// wearing the edge and the lift a menu does — this is the same kind of thing,
+// raised off the page and answered before anything else.
+tutorial-panel {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-xl;
+
+    // Wide enough for prose and no wider: a line of text that runs the width of
+    // a workstation display is one a reader loses their place in. The height is
+    // what is left of the viewport, and the body inside it scrolls.
+    width: min(44rem, 100%);
+    max-height: 100%;
+    min-height: 0;
+
+    padding: $padding-xl;
+    background: $input-background-color;
+    border-radius: $border-radius;
+
+    box-shadow:
+        inset 0 0 0 $ring-width $border-color,
+        0 4px 16px $shadow-color;
+
+    > header {
+        align-items: flex-start;
+        gap: $text-gap;
+
+        > .icon {
+            // The heading's own glyph, sized by the line it stands beside, the
+            // same declaration a menu header's makes.
+            flex: 0 0 auto;
+            height: 1.6em;
+            color: $primary-color;
+        }
+
+        h2 {
+            margin: 0;
+            color: $heading-color;
+        }
+
+        .form-hint {
+            margin: 0;
+        }
+    }
+
+    > footer {
+        align-items: center;
+        gap: $padding;
+    }
+}
+
+// How far through a run of sections the reader is. A reading rather than a row
+// of stops: the buttons either side of it are what move it, and there is nothing
+// here to press.
+.tutorial-page {
+    @include reading;
+
+    min-width: 4ch;
+}
+
+// The rendered markdown.
+//
+// **The only place in the application where prose sets its own shape**, so the
+// element rules that would be a smell anywhere else are the whole of what this
+// is: what arrives here is a document rather than a surface, and it is drawn
+// with the same words the rest of the stylesheet uses for colour, spacing and
+// corners.
+tutorial-body {
+    display: block;
+    min-height: 0;
+    overflow-y: auto;
+    line-height: 1.55;
+
+    // Room for the scrollbar, so that what is as wide as the column — a picture
+    // at `max-width: 100%`, a table — is not the thing the scrollbar is drawn
+    // over. Only on the side the bar is on: a document centred by a gutter it
+    // has on one side only is a document that moves when it grows.
+    padding-right: $padding;
+
+    // The gap between blocks, said once. Everything below only says whether it
+    // is *more* than that.
+    > * + * {
+        margin-top: $padding;
+    }
+
+    h1,
+    h2,
+    h3,
+    h4 {
+        margin: 0;
+        color: $heading-color;
+    }
+
+    // A heading after a paragraph starts a new section; the rule above would
+    // otherwise put it as close to the text it follows as to the text it heads.
+    * + h1,
+    * + h2,
+    * + h3,
+    * + h4 {
+        margin-top: $padding-xl;
+    }
+
+    ul,
+    ol {
+        margin: 0;
+        padding-left: $padding-xl;
+    }
+
+    li + li {
+        margin-top: $text-gap-sm;
+    }
+
+    a {
+        color: $link-color;
+
+        &:hover {
+            color: $link-hover-color;
+        }
+    }
+
+    code {
+        padding: 0 $padding-xs;
+        border-radius: $border-radius-sm;
+        background: color.scale($input-background-color, $lightness: -15%);
+        font-family: $monospace-font;
+        font-size: $font-size-sm;
+    }
+
+    pre {
+        margin: 0;
+        padding: $padding;
+        border-radius: $border-radius;
+        background: color.scale($input-background-color, $lightness: -15%);
+        // A code block is the one thing here that may be wider than the sheet,
+        // and it takes its own scrollbar rather than giving the page one.
+        overflow-x: auto;
+
+        > code {
+            padding: 0;
+            background: none;
+        }
+    }
+
+    blockquote {
+        margin: 0;
+        padding-left: $padding;
+        border-left: $ring-width * 2 solid $border-color;
+        color: $hint-color;
+    }
+
+    hr {
+        border: 0;
+        border-top: $ring-width solid $border-color;
+    }
+
+    // A picture is bundled with the frontend and drawn at whatever width is
+    // left, never past it; see `tutorial::IMAGES`.
+    img {
+        display: block;
+        max-width: 100%;
+        height: auto;
+        border-radius: $border-radius;
+    }
+
+    // A table is `.data-table`, which is what every other table in the
+    // application is. The one thing said here is that a wide one scrolls inside
+    // the sheet rather than widening it.
+    table {
+        display: block;
+        overflow-x: auto;
+        max-width: 100%;
+    }
+}

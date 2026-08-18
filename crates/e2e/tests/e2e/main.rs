@@ -44,6 +44,7 @@ mod settings;
 mod sidechain;
 mod surface;
 mod tracks;
+mod tutorial;
 
 e2e::harness! {
     buses::{
@@ -146,5 +147,9 @@ e2e::harness! {
         a_lane_says_what_it_records_the_way_a_take_says_what_it_holds,
         home_and_end_move_the_playhead_to_the_ends_of_the_tape,
         removing_a_lane_is_asked_about_before_it_happens,
+    },
+    tutorial::{
+        the_introduction_is_shown_over_the_workspace(tutorial),
+        closing_is_for_now_and_answering_is_for_good(tutorial),
     },
 }

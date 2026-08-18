@@ -831,9 +831,11 @@ impl Session {
     /// folder — read from, written to, and left changed for the next run.
     ///
     /// **And it starts from the bare default, not the desk livemix ships**,
-    /// unless the test asked for one (`harness::Setup::desk`). Four channels and
-    /// the routing between them would be four strips every selector in the suite
-    /// had to be written around, for a fixture only one test is about.
+    /// with the introduction already read, unless the test asked otherwise
+    /// (`harness::Setup`). Four channels and the routing between them would be
+    /// four strips every selector in the suite had to be written around, and the
+    /// introduction is drawn over the workspace until it is answered — both for
+    /// a fixture one test each is about.
     pub(crate) async fn new(setup: crate::harness::Setup) -> Result<Self> {
         let (tx, rx) = oneshot::channel::<()>();
 
@@ -854,6 +856,10 @@ impl Session {
 
         if !setup.desk {
             db = db.without_default_desk();
+        }
+
+        if !setup.tutorial {
+            db = db.without_tutorial();
         }
 
         // Opened here and handed over, so a test asking what was written down is

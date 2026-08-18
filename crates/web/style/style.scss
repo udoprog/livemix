@@ -29,6 +29,7 @@
 @use 'tracks';
 @use 'transport';
 @use 'data_table';
+@use 'tutorial';
 
 :root {
     --background-color: #{$background-color};

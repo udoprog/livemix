@@ -30,6 +30,10 @@ derive_more = { version = "2", features = ["display"] }
 unicode-width = "0.2.2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# The tutorials livemix ships are markdown. Without `html`, because nothing here
+# renders to a string: the events go straight to virtual-DOM nodes, so a document
+# cannot bring markup of its own. See `ui/markdown.rs`.
+pulldown-cmark = { version = "0.13.4", default-features = false }
 
 [dependencies.web-sys]
 version = "0.3.77"

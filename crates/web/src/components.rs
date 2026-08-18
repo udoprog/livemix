@@ -112,6 +112,9 @@ pub(crate) use self::format::Format;
 mod confirm;
 pub(crate) use self::confirm::Confirm;
 
+mod tutorial;
+pub(crate) use self::tutorial::Tutorial;
+
 mod session_config;
 pub(crate) use self::session_config::SessionConfig;
 

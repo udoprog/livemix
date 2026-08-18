@@ -234,6 +234,12 @@ fields! {
     // for the reason every other row in `tracks_config` is: the tape is shared,
     // so a lane made tall enough to read is tall for whoever is looking at it.
     Height = "height",
+    // How much of the introduction has been read: one version, and everything
+    // above it is still owed. Global rather than session-scoped, because what
+    // somebody has been shown is a fact about *them* and not about which mixer
+    // they happen to be looking at; a session each would tell them again every
+    // time they made one.
+    Tutorial = "tutorial",
 }
 
 /// A field name no [`ConfigField`] answers to.
