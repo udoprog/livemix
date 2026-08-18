@@ -193,8 +193,10 @@ strip-menu = Everything else about this strip
 # Its headed sections, in the order they are read: what this strip opens, what
 # arrives, where things are read from, and whether this mixer draws it at all.
 # The one press that removes the strip everywhere stands after them, unheaded,
-# which is where a menu puts what cannot be pressed again to undo it.
-strip-open = Open
+# which is where a menu puts what cannot be pressed again to undo it. The first
+# section is unheaded too: it stands directly under the strip's own name, and
+# four rows that each say what they open need nothing above them saying that
+# they open something.
 strip-head = Head of the strip
 strip-surface = On this mixer
 strip-shown-name = Shown

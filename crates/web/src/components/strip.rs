@@ -2871,7 +2871,13 @@ impl Component for Strip {
                     // **Everything that opens something about this strip**, in
                     // the order the signal is asked about: what it is, how it is
                     // wired, and then the two ends of that wiring.
-                    <span class="form-hint">{self.l10n.text("strip-open")}</span>
+                    //
+                    // Unheaded, and deliberately: it stands directly under the
+                    // menu's own heading, which is the strip's name, and four
+                    // rows that each say what they open need nothing above them
+                    // saying that they open something. A heading earns its line
+                    // by telling two sections apart; the first one has nothing
+                    // above it to be told apart from.
                     <div class="menu-list">
                         {row([config])}
                         {row(routes)}
