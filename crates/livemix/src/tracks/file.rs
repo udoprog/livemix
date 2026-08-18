@@ -46,13 +46,24 @@
 //! waveform lives in shared state instead, published as a run of appends; see
 //! [`PeakWriter::since`] and `SharedState::extend_peaks`.
 
-use std::fs::File;
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use api::RecordingId;
+
+use crate::storage::{Handle, Storage};
+
+/// A take being written, and one being read.
+///
+/// Named because the pair appears in half a dozen signatures and what is
+/// underneath them moved once already: it was a `File`, and is now whatever
+/// [`Storage`] handed back. The buffering stays on this side of the handle — it
+/// is the caller's decision, exactly as it was when a `File` was the only
+/// answer.
+pub(crate) type Writer = hound::WavWriter<BufWriter<Box<dyn Handle>>>;
+pub(crate) type Reader = hound::WavReader<BufReader<Box<dyn Handle>>>;
 use musli::{Decode, Encode};
 
 /// How many frames one bucket of the finest level stands for, and how many
@@ -608,20 +619,31 @@ pub(crate) fn spec(rate: u32, channels: u8) -> hound::WavSpec {
 
 /// Open a fresh take for writing.
 pub(crate) fn create(
+    storage: &dyn Storage,
     path: &Path,
     rate: u32,
     channels: u8,
-) -> Result<hound::WavWriter<BufWriter<File>>> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| anyhow::anyhow!("Creating {}", parent.display()))?;
-    }
-
-    let file =
-        File::create(path).with_context(|| anyhow::anyhow!("Creating {}", path.display()))?;
+) -> Result<Writer> {
+    let file = storage
+        .create(path)
+        .with_context(|| anyhow::anyhow!("Creating {}", path.display()))?;
 
     hound::WavWriter::new(BufWriter::new(file), spec(rate, channels))
         .with_context(|| anyhow::anyhow!("Opening {} for writing", path.display()))
+}
+
+/// Open a take for reading.
+///
+/// Replaces `hound::WavReader::open`, which is the same two lines with
+/// `File::open` in the middle of them — and a file is not the only place a take
+/// can be.
+pub(crate) fn open(storage: &dyn Storage, path: &Path) -> Result<Reader> {
+    let file = storage
+        .open(path)
+        .with_context(|| anyhow::anyhow!("Opening {}", path.display()))?;
+
+    hound::WavReader::new(BufReader::new(file))
+        .with_context(|| anyhow::anyhow!("Reading the header of {}", path.display()))
 }
 
 /// Read `frames` frames of a take, starting `offset` frames in, interleaved.
@@ -643,7 +665,7 @@ pub(crate) fn create(
 /// slightly wrong audio, it produces noise, and a take that says it cannot be
 /// read is worth more than one that can be.
 pub(crate) fn read_frames(
-    reader: &mut hound::WavReader<BufReader<File>>,
+    reader: &mut Reader,
     offset: u64,
     format: api::SampleFormat,
     out: &mut [f32],
@@ -695,7 +717,7 @@ pub(crate) fn read_frames(
 /// allocate once per take per tick; it is resized here and its contents are not
 /// read on the way in.
 pub(crate) fn fold_frames(
-    reader: &mut hound::WavReader<BufReader<File>>,
+    reader: &mut Reader,
     offset: u64,
     format: api::SampleFormat,
     out: &mut [f32],
@@ -762,9 +784,12 @@ fn fold_block(from: &[f32], out: &mut [f32], width: usize, channels: usize) {
 /// The fallback for a summary that is missing or will not decode. Slow — it
 /// reads the whole file — which is why it is a fallback and not the way the
 /// summary is normally made.
-pub(crate) fn rebuild_peaks(path: &Path, format: api::SampleFormat) -> Result<Peaks> {
-    let mut reader = hound::WavReader::open(path)
-        .with_context(|| anyhow::anyhow!("Opening {}", path.display()))?;
+pub(crate) fn rebuild_peaks(
+    storage: &dyn Storage,
+    path: &Path,
+    format: api::SampleFormat,
+) -> Result<Peaks> {
+    let mut reader = open(storage, path)?;
 
     let channels = reader.spec().channels.min(u16::from(u8::MAX)) as u8;
     let mut peaks = PeakWriter::new(channels);
@@ -810,7 +835,12 @@ pub(crate) fn rebuild_peaks(path: &Path, format: api::SampleFormat) -> Result<Pe
 
 /// Load a take's summary, rebuilding it from the audio if it is not there or
 /// cannot be read.
-pub(crate) fn load_peaks(directory: &Path, file: &str, format: api::SampleFormat) -> Result<Peaks> {
+pub(crate) fn load_peaks(
+    storage: &dyn Storage,
+    directory: &Path,
+    file: &str,
+    format: api::SampleFormat,
+) -> Result<Peaks> {
     let stem = Path::new(file)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -818,7 +848,7 @@ pub(crate) fn load_peaks(directory: &Path, file: &str, format: api::SampleFormat
 
     let path = peaks_path(directory, stem);
 
-    match std::fs::read(&path) {
+    match storage.read(&path) {
         Ok(bytes) => match Peaks::from_storage(&bytes) {
             Ok(peaks) => return Ok(peaks),
             Err(error) => {
@@ -834,11 +864,11 @@ pub(crate) fn load_peaks(directory: &Path, file: &str, format: api::SampleFormat
         }
     }
 
-    let peaks = rebuild_peaks(&directory.join(file), format)?;
+    let peaks = rebuild_peaks(storage, &directory.join(file), format)?;
 
     // Written back, so the rebuild happens once rather than on every look.
     if let Ok(bytes) = peaks.to_storage()
-        && let Err(error) = std::fs::write(&path, &bytes)
+        && let Err(error) = storage.write(&path, &bytes)
     {
         tracing::warn!(?path, ?error, "Could not store the rebuilt summary");
     }
@@ -847,12 +877,19 @@ pub(crate) fn load_peaks(directory: &Path, file: &str, format: api::SampleFormat
 }
 
 /// Store a take's summary beside its audio.
-pub(crate) fn store_peaks(directory: &Path, stem: &str, peaks: &Peaks) -> Result<()> {
+pub(crate) fn store_peaks(
+    storage: &dyn Storage,
+    directory: &Path,
+    stem: &str,
+    peaks: &Peaks,
+) -> Result<()> {
     let path = peaks_path(directory, stem);
     let bytes = peaks
         .to_storage()
         .context("Encoding the waveform summary")?;
-    std::fs::write(&path, &bytes).with_context(|| anyhow::anyhow!("Writing {}", path.display()))?;
+    storage
+        .write(&path, &bytes)
+        .with_context(|| anyhow::anyhow!("Writing {}", path.display()))?;
     Ok(())
 }
 

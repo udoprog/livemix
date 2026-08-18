@@ -25,6 +25,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use crate::shared::Placement;
+use crate::storage::Storage;
 
 use super::file::{self, Peaks};
 
@@ -89,6 +90,7 @@ impl Cache {
     /// block rather than refusing to draw it.
     pub(crate) async fn window(
         &self,
+        storage: Arc<dyn Storage>,
         directory: &Path,
         placement: &Placement,
         want: u32,
@@ -101,6 +103,7 @@ impl Cache {
 
         let peaks = self
             .load(
+                storage,
                 directory.to_owned(),
                 placement.file.clone(),
                 placement.format,
@@ -159,6 +162,7 @@ impl Cache {
     /// that would be the one thing this side may not do.
     async fn load(
         &self,
+        storage: Arc<dyn Storage>,
         directory: PathBuf,
         file: String,
         format: api::SampleFormat,
@@ -171,7 +175,7 @@ impl Cache {
             let file = file.clone();
 
             blocking::spawn("track-peaks", move || {
-                file::load_peaks(&directory, &file, format)
+                file::load_peaks(&*storage, &directory, &file, format)
             })
             .await
             .ok()?

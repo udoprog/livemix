@@ -110,7 +110,7 @@ fn read_target(kind: i64, port_id: Option<PortId>, bus_id: Option<BusId>) -> Opt
 /// machine where livemix is not running. What comes back is the rows rather
 /// than the model built from them; see [`Db::session_settings`].
 pub async fn session_settings(
-    path: &Path,
+    path: impl AsRef<Path>,
     session_id: SessionId,
 ) -> Result<Vec<(ConfigKey, ConfigValue)>> {
     Db::open(path)?.session_settings(session_id).await

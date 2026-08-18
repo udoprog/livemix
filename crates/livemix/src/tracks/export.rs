@@ -39,7 +39,7 @@ pub(crate) struct Rendered {
 /// answer.
 pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Rendered>> {
     let state = shared.shared();
-    let directory = state.tracks_directory();
+    let files = state.track_files();
 
     let (end, snippets) = {
         let tracks = state.tracks().lock();
@@ -136,9 +136,9 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
                     continue;
                 }
 
-                let path = directory.join(name);
+                let path = files.directory().join(name);
 
-                let mut reader = match hound::WavReader::open(&path) {
+                let mut reader = match file::open(files.storage(), &path) {
                     Ok(reader) => reader,
                     Err(error) => {
                         // A take whose file has gone exports as the silence it
@@ -194,7 +194,7 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
 /// errors, exactly as an empty lane is.
 pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rendered>> {
     let state = shared.shared();
-    let directory = state.tracks_directory();
+    let files = state.track_files();
 
     let Some((name, file, offset, len, rate, channels, format)) = state.snippet_export(snippet_id)
     else {
@@ -208,9 +208,9 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
     }
 
     let width = usize::from(channels.max(1));
-    let path = directory.join(&file);
+    let path = files.directory().join(&file);
 
-    let mut reader = match hound::WavReader::open(&path) {
+    let mut reader = match file::open(files.storage(), &path) {
         Ok(reader) => reader,
         Err(error) => {
             tracing::warn!(?path, ?error, "Take has no file to export");

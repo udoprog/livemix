@@ -9,11 +9,9 @@
 //! It is also why an import is cheap and cannot half-succeed: one write, and the
 //! rows that name it go down afterwards.
 
-use std::path::Path;
-
 use anyhow::{Context, Result, bail};
 
-use super::file;
+use super::{Files, file};
 
 /// What a file turned out to be, once it was read well enough to be sure it is
 /// one.
@@ -86,23 +84,21 @@ pub(crate) fn describe(bytes: &[u8]) -> Result<Imported> {
 /// without leaving a file nobody named — which `tracks::store::reap` would
 /// collect, but only after a round of it, and only because it happened to be
 /// unreferenced rather than because it was never wanted.
-pub(crate) fn store(directory: &Path, stem: &str, bytes: &[u8]) -> Result<Imported> {
+pub(crate) fn store(files: &Files, stem: &str, bytes: &[u8]) -> Result<Imported> {
     let imported = describe(bytes)?;
-    let path = file::wav_path(directory, stem);
+    let path = file::wav_path(files.directory(), stem);
 
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| anyhow::anyhow!("Creating {}", parent.display()))?;
-    }
-
-    std::fs::write(&path, bytes).with_context(|| anyhow::anyhow!("Writing {}", path.display()))?;
+    files
+        .storage()
+        .write(&path, bytes)
+        .with_context(|| anyhow::anyhow!("Writing {}", path.display()))?;
 
     Ok(imported)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{describe, store};
+    use super::{Files, describe, store};
 
     /// A WAV of `frames` frames, written the way hound writes one.
     fn wav(spec: hound::WavSpec, frames: usize) -> Vec<u8> {
@@ -173,11 +169,17 @@ mod tests {
     /// on screen could name.
     #[test]
     fn something_that_is_not_a_wav_leaves_nothing_behind() {
-        let directory = std::env::temp_dir().join("livemix-import-test");
-        let _ = std::fs::remove_dir_all(&directory);
+        // Kept in memory rather than in a temporary directory: what is being
+        // asserted is that *nothing was written*, and a backend that can be
+        // asked what it holds says that outright where a directory has to be
+        // walked and then removed. See `crate::storage`.
+        let files = Files {
+            directory: std::path::PathBuf::from("/takes"),
+            storage: std::sync::Arc::new(crate::storage::Memory::new()),
+        };
 
         assert!(describe(b"this is not a wav at all").is_err());
-        assert!(store(&directory, "nope", b"not a wav").is_err());
+        assert!(store(&files, "nope", b"not a wav").is_err());
 
         // Eight-bit is a real WAV and one livemix cannot read; it is refused for
         // that reason rather than for not being audio.
@@ -194,10 +196,12 @@ mod tests {
         assert!(describe(&eight).is_err());
 
         assert!(
-            !directory.join("nope.wav").exists(),
+            files
+                .storage()
+                .list(files.directory())
+                .expect("a listing")
+                .is_empty(),
             "a refused import wrote a file anyway"
         );
-
-        let _ = std::fs::remove_dir_all(&directory);
     }
 }

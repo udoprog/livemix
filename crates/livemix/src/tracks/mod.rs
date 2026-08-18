@@ -48,9 +48,54 @@ pub(crate) mod import;
 pub(crate) mod peaks;
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use api::TrackId;
 use parking_lot::Mutex;
+
+use crate::storage::Storage;
+
+/// Where a mixer's recordings are kept: what a take is *called*, and where that
+/// name means something.
+///
+/// The two travel together everywhere — a path is built from the directory and
+/// then handed to the storage — so they are asked for together
+/// (`SharedState::track_files`) rather than passed as a pair down every
+/// signature. Cheap to clone, which is what lets a blocking task take one with
+/// it: a `PathBuf` and an `Arc`.
+#[derive(Clone)]
+pub(crate) struct Files {
+    /// The directory every take's path is built from. Empty until the server has
+    /// resolved it, which is a mixer that cannot record yet.
+    pub(crate) directory: PathBuf,
+    /// What that path actually names: the filesystem, or somewhere a test can
+    /// throw away. See [`crate::storage`].
+    pub(crate) storage: Arc<dyn Storage>,
+}
+
+impl Files {
+    /// Whether there is anywhere to record at all.
+    ///
+    /// A directory nobody has resolved, which is the one thing that stops a
+    /// mixer recording. What is *behind* the directory always answers.
+    #[inline]
+    pub(crate) fn is_unset(&self) -> bool {
+        self.directory.as_os_str().is_empty()
+    }
+
+    /// The storage, as the callee wants it.
+    #[inline]
+    pub(crate) fn storage(&self) -> &dyn Storage {
+        &*self.storage
+    }
+
+    /// The directory, as the callee wants it.
+    #[inline]
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
+}
 
 /// Where takes are written when nothing has been chosen.
 ///

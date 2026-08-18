@@ -270,6 +270,9 @@ impl Shared {
                 // directory. A track that tried to record before then would have
                 // nowhere to write, which is what an empty path says.
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
+                // The filesystem unless the server says otherwise, which is
+                // what a mixer somebody is actually using has.
+                storage: Mutex::new(Arc::new(crate::storage::Disk)),
                 clients: Mutex::new(Slab::new()),
             }),
         })
@@ -537,6 +540,29 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn set_tracks_directory(&self, directory: std::path::PathBuf) {
         *self.inner.tracks_directory.lock() = directory;
+    }
+
+    /// Where recordings are kept: the directory a take is named in, and what
+    /// that name means.
+    ///
+    /// The pair, because every caller wants both — it builds a path and then
+    /// does something with it — and because asking for them separately is two
+    /// chances to hold one and forget the other. Cloned rather than borrowed for
+    /// the reason each half is: the caller is about to do IO, and no lock this
+    /// layer holds is ever held across that.
+    #[inline]
+    pub(crate) fn track_files(&self) -> crate::tracks::Files {
+        crate::tracks::Files {
+            directory: self.inner.tracks_directory.lock().clone(),
+            storage: self.inner.storage.lock().clone(),
+        }
+    }
+
+    /// Say how takes are kept. Called once, before anything can record, exactly
+    /// as [`SharedState::set_tracks_directory`] is.
+    #[inline]
+    pub(crate) fn set_storage(&self, storage: Arc<dyn crate::Storage>) {
+        *self.inner.storage.lock() = storage;
     }
 
     /// Live analyzer requirements, keyed by the browser client and rendered
@@ -4888,6 +4914,10 @@ pub(super) struct Inner {
     // path and not a cell: changing where recordings go while some are being
     // written would leave a take split across two directories.
     tracks_directory: Mutex<std::path::PathBuf>,
+    // How those takes are actually kept. Set once alongside the directory above,
+    // and beside it because the pair is one answer: a name, and somewhere the
+    // name means something. See `crate::storage`.
+    storage: Mutex<Arc<dyn crate::Storage>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<client::Inner>>>,
 }

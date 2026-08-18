@@ -224,6 +224,9 @@ pub struct Application<F = Pending<Exit>> {
     /// Where takes go, overruling both the setting and the platform. Only ever
     /// set by a test; see [`Application::with_tracks_dir`].
     tracks_dir: Option<PathBuf>,
+    /// How takes are kept, when something other than the filesystem is wanted;
+    /// see [`Application::with_storage`].
+    storage: Option<Arc<dyn crate::Storage>>,
     shutdown: F,
 }
 
@@ -245,6 +248,7 @@ impl Application {
             launched: None,
             serve_dir: None,
             tracks_dir: None,
+            storage: None,
             shutdown: std::future::pending(),
         }
     }
@@ -326,6 +330,25 @@ impl Application {
         self
     }
 
+    /// Keep takes somewhere other than the filesystem.
+    ///
+    /// The directory above still decides what a take is *called* and what the
+    /// browser is shown; this decides where that name means something. Left
+    /// unset it is `storage::Disk`, which is the only answer for a mixer
+    /// somebody is using.
+    ///
+    /// `storage::Memory` is the other one, and it is the browser suite's: a
+    /// livemix per test that writes takes is a directory made, a directory
+    /// removed, and a killed run leaving both behind — none of which is what the
+    /// suite is testing. Everything above the four operations in
+    /// [`crate::storage`] runs either way, which is the whole point of the API
+    /// being that small.
+    #[inline]
+    pub fn with_storage(mut self, storage: impl crate::Storage) -> Self {
+        self.storage = Some(Arc::new(storage));
+        self
+    }
+
     /// Disable audio processing.
     #[inline]
     pub fn without_audio(mut self) -> Self {
@@ -372,6 +395,7 @@ where
             launched: self.launched,
             serve_dir: self.serve_dir,
             tracks_dir: self.tracks_dir,
+            storage: self.storage,
             shutdown,
         }
     }
@@ -461,6 +485,13 @@ where
                 .get(&api::TracksConfig::KEY)
                 .and_then(|payload| api::TracksConfig::decode(payload))
                 .unwrap_or_default();
+
+            // Before the directory is resolved, because resolving it is what
+            // decides whether recording is available at all and this is half of
+            // the answer.
+            if let Some(storage) = self.storage.clone() {
+                shared.shared().set_storage(storage);
+            }
 
             // What was asked for outright wins over the setting, which is what
             // makes a test's directory a test's directory whatever the machine

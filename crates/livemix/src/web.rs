@@ -135,9 +135,9 @@ async fn import(
     };
 
     let shared = state.shared.clone();
-    let directory = shared.shared().tracks_directory();
+    let files = shared.shared().track_files();
 
-    if directory.as_os_str().is_empty() {
+    if files.is_unset() {
         return (StatusCode::CONFLICT, "nowhere to keep recordings").into_response();
     }
 
@@ -148,7 +148,7 @@ async fn import(
     let stem = crate::tracks::file::stem(started, recording_id);
 
     let written = blocking::spawn("track-import", move || {
-        crate::tracks::import::store(&directory, &stem, &body)
+        crate::tracks::import::store(&files, &stem, &body)
     })
     .await;
 
@@ -2505,19 +2505,29 @@ impl ws::Handler for MyHandler {
                             },
                         )
                     }
-                    Some(placement) => self
-                        .peaks
-                        .window(&shared.tracks_directory(), &placement, want, from, to)
-                        .await
-                        .map(|window| {
-                            (
-                                window.bucket,
-                                window.channels,
-                                window.origin,
-                                window.min,
-                                window.max,
+                    Some(placement) => {
+                        let files = shared.track_files();
+
+                        self.peaks
+                            .window(
+                                files.storage.clone(),
+                                files.directory(),
+                                &placement,
+                                want,
+                                from,
+                                to,
                             )
-                        }),
+                            .await
+                            .map(|window| {
+                                (
+                                    window.bucket,
+                                    window.channels,
+                                    window.origin,
+                                    window.min,
+                                    window.max,
+                                )
+                            })
+                    }
                     None => None,
                 };
 

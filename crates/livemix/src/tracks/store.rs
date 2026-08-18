@@ -28,9 +28,7 @@
 //! is stated the same way.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{BufReader, BufWriter};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -42,7 +40,7 @@ use crate::shared::Shared;
 
 use super::Formats;
 use super::file::{self, PeakWriter};
-use super::{Consumer, Producer};
+use super::{Consumer, Files, Producer};
 
 /// How often the rings are drained and topped up.
 ///
@@ -67,7 +65,7 @@ struct Recording {
     /// more, none of which this side ever hears about.
     snippet_id: SnippetId,
     stem: String,
-    writer: hound::WavWriter<BufWriter<File>>,
+    writer: file::Writer,
     peaks: PeakWriter,
     /// How many frames have reached the disk. What the lane draws, and what is
     /// stored: a mixer killed mid-take comes back holding this much.
@@ -125,7 +123,7 @@ struct Lane {
     read_to: u64,
     /// The take being read, kept open across ticks so a minute of playback is
     /// one open rather than two hundred and forty.
-    reader: Option<(SnippetId, hound::WavReader<BufReader<File>>)>,
+    reader: Option<(SnippetId, file::Reader)>,
 }
 
 /// The disk side of every track.
@@ -202,9 +200,9 @@ impl Store {
     /// is exactly what it looked like — a recording that appeared on screen,
     /// stayed at zero length, and left a file of nothing but a header.
     pub(crate) async fn work(&mut self) -> Result<()> {
-        let directory = self.shared.shared().tracks_directory();
+        let files = self.shared.shared().track_files();
 
-        if directory.as_os_str().is_empty() {
+        if files.is_unset() {
             // Nowhere to write. Said once at startup rather than every quarter
             // second; here it is simply nothing to do.
             return Ok(());
@@ -215,8 +213,8 @@ impl Store {
         self.sync_lanes();
 
         self.offload("track-io", move |shared, lanes, scratch| {
-            capture(shared, &directory, lanes, scratch)?;
-            play(shared, &directory, lanes, scratch)
+            capture(shared, &files, lanes, scratch)?;
+            play(shared, &files, lanes, scratch)
         })
         .await
     }
@@ -227,9 +225,9 @@ impl Store {
     /// stamped with the same instant and begins at the same frame, which is what
     /// makes two channels armed together line up.
     pub(crate) async fn begin(&mut self) -> Result<()> {
-        let directory = self.shared.shared().tracks_directory();
+        let files = self.shared.shared().track_files();
 
-        if directory.as_os_str().is_empty() {
+        if files.is_unset() {
             tracing::warn!("Nowhere to write recordings; nothing was captured");
             return Ok(());
         }
@@ -237,7 +235,7 @@ impl Store {
         self.sync_lanes();
 
         self.offload("track-begin", move |shared, lanes, _| {
-            begin(shared, &directory, lanes)
+            begin(shared, &files, lanes)
         })
         .await
     }
@@ -248,20 +246,20 @@ impl Store {
     /// that a take that was running is a complete file rather than one missing
     /// its last interval.
     pub(crate) async fn finish_all(&mut self) -> Result<()> {
-        let directory = self.shared.shared().tracks_directory();
+        let files = self.shared.shared().track_files();
 
         self.offload("track-finish", move |shared, lanes, scratch| {
             // Drained one last time first: the audio thread stopped a moment
             // ago, and what it left in the rings is the tail of the take.
-            if !directory.as_os_str().is_empty() {
-                capture(shared, &directory, lanes, scratch)?;
+            if !files.is_unset() {
+                capture(shared, &files, lanes, scratch)?;
             }
 
             let state = shared.shared();
 
             for lane in lanes.values_mut() {
                 if let Some(recording) = lane.recording.take() {
-                    finish_take(&state, &directory, recording);
+                    finish_take(&state, &files, recording);
                 }
             }
 
@@ -320,7 +318,7 @@ impl Store {
     fn sync_lanes(&mut self) {
         let state = self.shared.shared();
         let exchange = self.shared.exchange();
-        let directory = state.tracks_directory();
+        let files = state.track_files();
 
         let live: HashSet<TrackId> = state.tracks().lock().keys().copied().collect();
 
@@ -333,7 +331,7 @@ impl Store {
             }
 
             if let Some(recording) = lane.recording.take() {
-                finish_take(&state, &directory, recording);
+                finish_take(&state, &files, recording);
             }
 
             false
@@ -354,7 +352,7 @@ impl Store {
                 && let Some(mut old) = self.lanes.remove(&track_id)
                 && let Some(recording) = old.recording.take()
             {
-                finish_take(&state, &directory, recording);
+                finish_take(&state, &files, recording);
             }
 
             let lane = self.lanes.entry(track_id).or_insert_with(|| Lane {
@@ -384,7 +382,7 @@ impl Store {
 /// Drain every capture ring into the take it belongs to.
 fn capture(
     shared: &Shared,
-    directory: &Path,
+    files: &Files,
     lanes: &mut HashMap<TrackId, Lane>,
     scratch: &mut Scratchpad,
 ) -> Result<()> {
@@ -458,7 +456,7 @@ fn capture(
 
             *recording = start_take(
                 &state,
-                directory,
+                files,
                 track_id,
                 at,
                 started,
@@ -585,7 +583,7 @@ fn capture(
         // Disarming ends it rather than pausing it, which is what makes arming
         // again a second take rather than a continuation of the first.
         if !capturing && let Some(recording) = lane.recording.take() {
-            finish_take(&state, directory, recording);
+            finish_take(&state, files, recording);
         }
     }
 
@@ -604,7 +602,7 @@ fn capture(
 /// Nothing here returns an error. This runs on the way out of several paths,
 /// shutdown among them, and a file that would not close is a take to report
 /// rather than a reason to hold the exit open.
-fn finish_take(state: &crate::shared::SharedState<'_>, directory: &Path, recording: Recording) {
+fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording: Recording) {
     let Recording {
         recording_id,
         snippet_id,
@@ -624,7 +622,7 @@ fn finish_take(state: &crate::shared::SharedState<'_>, directory: &Path, recordi
         tracing::error!(stem, ?error, "Could not finish a take");
     }
 
-    if let Err(error) = file::store_peaks(directory, &stem, &peaks) {
+    if let Err(error) = file::store_peaks(files.storage(), files.directory(), &stem, &peaks) {
         // Not fatal, and not much lost: a summary that is not there is rebuilt
         // by reading the recording, which is the same answer a summary that will
         // not decode gets.
@@ -636,7 +634,7 @@ fn finish_take(state: &crate::shared::SharedState<'_>, directory: &Path, recordi
 }
 
 /// Start a take on every armed lane.
-fn begin(shared: &Shared, directory: &Path, lanes: &mut HashMap<TrackId, Lane>) -> Result<()> {
+fn begin(shared: &Shared, files: &Files, lanes: &mut HashMap<TrackId, Lane>) -> Result<()> {
     let state = shared.shared();
     let transport = state.transport().load();
 
@@ -669,7 +667,7 @@ fn begin(shared: &Shared, directory: &Path, lanes: &mut HashMap<TrackId, Lane>) 
             continue;
         }
 
-        lane.recording = start_take(&state, directory, track_id, at, started, rate, channels);
+        lane.recording = start_take(&state, files, track_id, at, started, rate, channels);
     }
 
     Ok(())
@@ -684,7 +682,7 @@ fn begin(shared: &Shared, directory: &Path, lanes: &mut HashMap<TrackId, Lane>) 
 /// transport was stopped and started again.
 fn start_take(
     state: &crate::shared::SharedState<'_>,
-    directory: &Path,
+    files: &Files,
     track_id: TrackId,
     at: u64,
     started: u64,
@@ -702,9 +700,9 @@ fn start_take(
     // stretch of one and there may be several, so naming it after a take would
     // be naming a file after one of the things that plays it.
     let stem = file::stem(started, recording_id);
-    let path = file::wav_path(directory, &stem);
+    let path = file::wav_path(files.directory(), &stem);
 
-    let writer = match file::create(&path, rate, channels) {
+    let writer = match file::create(files.storage(), &path, rate, channels) {
         Ok(writer) => writer,
         Err(error) => {
             // Reported and dropped rather than fatal: a full disk stops the
@@ -769,7 +767,7 @@ struct TakePlan {
 /// Top every playback ring up from wherever the playhead is.
 fn play(
     shared: &Shared,
-    directory: &Path,
+    files: &Files,
     lanes: &mut HashMap<TrackId, Lane>,
     scratch: &mut Scratchpad,
 ) -> Result<()> {
@@ -969,9 +967,9 @@ fn play(
             let mut reader = match held {
                 Some(reader) => reader,
                 None => {
-                    let path = directory.join(&snippet.file);
+                    let path = files.directory().join(&snippet.file);
 
-                    match hound::WavReader::open(&path) {
+                    match file::open(files.storage(), &path) {
                         Ok(reader) => reader,
                         Err(error) => {
                             tracing::warn!(?path, ?error, "Could not read a take");
@@ -1033,28 +1031,23 @@ fn play(
 /// it, which after a cut is two things.
 fn reap(shared: &Shared) -> Result<()> {
     let state = shared.shared();
-    let directory = state.tracks_directory();
+    let files = state.track_files();
 
-    if directory.as_os_str().is_empty() {
+    if files.is_unset() {
         return Ok(());
     }
 
     let named = state.snippet_files();
 
-    let entries = match std::fs::read_dir(&directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(error).with_context(|| anyhow::anyhow!("Reading {}", directory.display()));
-        }
-    };
+    let entries = files
+        .storage()
+        .list(files.directory())
+        .with_context(|| anyhow::anyhow!("Reading {}", files.directory().display()))?;
 
     let wav_suffix = format!(".{}", file::WAV);
     let peaks_suffix = format!(".{}", file::PEAKS);
 
-    for entry in entries.flatten() {
-        let path = entry.path();
-
+    for path in entries {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
@@ -1081,7 +1074,7 @@ fn reap(shared: &Shared) -> Result<()> {
             continue;
         }
 
-        if let Err(error) = std::fs::remove_file(&path) {
+        if let Err(error) = files.storage().remove(&path) {
             tracing::warn!(?path, ?error, "Could not remove an unreferenced recording");
         }
     }
@@ -1143,21 +1136,28 @@ mod tests {
     /// A rig rather than the same twenty lines in every test, because what each
     /// of them is actually *about* is two or three of the lines after this.
     struct Rig {
-        dir: tempfile::TempDir,
         shared: Shared,
         target: TrackTarget,
         store: Store,
     }
 
+    /// Where a test's takes go: a name that means nothing to the filesystem,
+    /// because nothing here goes near one. See [`Rig::new`].
+    const DIRECTORY: &str = "/takes";
+
     impl Rig {
         fn new() -> anyhow::Result<Self> {
-            let dir = tempfile::tempdir()?;
-
             let config = Config::new();
             let shared = Shared::from_config(&config)?;
             let state = shared.shared();
 
-            state.set_tracks_directory(dir.path().to_owned());
+            // **In memory, not in a temporary directory.** Everything these
+            // tests are about — a take opened, written, finished, played back,
+            // reaped — runs the same either way, and none of it is a claim about
+            // whether a filesystem works. What goes with the directory is a
+            // directory to make, one to remove, and a killed run leaving both.
+            state.set_storage(std::sync::Arc::new(crate::storage::Memory::new()));
+            state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
             // The bus every fresh configuration comes with, which is a strip a
             // track can tap without a graph having to exist.
@@ -1166,7 +1166,6 @@ mod tests {
             let store = Store::new(shared.clone());
 
             Ok(Self {
-                dir,
                 shared,
                 target: TrackTarget::Bus { id: bus_id },
                 store,
@@ -1285,9 +1284,12 @@ mod tests {
 
         /// Every WAV under the tracks directory.
         fn wavs(&self) -> anyhow::Result<Vec<std::path::PathBuf>> {
-            Ok(std::fs::read_dir(self.dir.path())?
-                .filter_map(Result::ok)
-                .map(|e| e.path())
+            let files = self.shared.shared().track_files();
+
+            Ok(files
+                .storage()
+                .list(files.directory())?
+                .into_iter()
                 .filter(|p| p.extension().is_some_and(|e| e == "wav"))
                 .collect())
         }
@@ -1308,13 +1310,13 @@ mod tests {
     /// is all that end of it is.
     #[tokio::test]
     async fn a_take_is_written_and_not_merely_created() -> anyhow::Result<()> {
-        let dir = tempfile::tempdir()?;
-
         let config = Config::new();
         let shared = Shared::from_config(&config)?;
         let state = shared.shared();
 
-        state.set_tracks_directory(dir.path().to_owned());
+        // In memory; see [`Rig::new`].
+        state.set_storage(std::sync::Arc::new(crate::storage::Memory::new()));
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
         // The bus every fresh configuration comes with, which is a strip a track
         // can tap without a graph having to exist.
@@ -1368,16 +1370,19 @@ mod tests {
         );
 
         // And the file is the audio rather than a header on its own.
-        let mut wavs = std::fs::read_dir(dir.path())?
-            .filter_map(Result::ok)
-            .map(|e| e.path())
+        let files = state.track_files();
+
+        let mut wavs = files
+            .storage()
+            .list(files.directory())?
+            .into_iter()
             .filter(|p| p.extension().is_some_and(|e| e == "wav"))
             .collect::<Vec<_>>();
 
         assert_eq!(wavs.len(), 1, "one take, one file: {wavs:?}");
 
         let wav = wavs.pop().expect("the take's file");
-        let size = std::fs::metadata(&wav)?.len();
+        let size = files.storage().read(&wav)?.len() as u64;
 
         // `f32` stereo: four bytes a sample, two samples a frame, and a header
         // of well under a kilobyte on top.
@@ -1402,13 +1407,13 @@ mod tests {
     /// process does, which is what a dropped future left behind.
     #[tokio::test]
     async fn a_take_ends_when_the_tape_stops() -> anyhow::Result<()> {
-        let dir = tempfile::tempdir()?;
-
         let config = Config::new();
         let shared = Shared::from_config(&config)?;
         let state = shared.shared();
 
-        state.set_tracks_directory(dir.path().to_owned());
+        // In memory; see [`Rig::new`].
+        state.set_storage(std::sync::Arc::new(crate::storage::Memory::new()));
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
         let bus_id = *config.buses.keys().next().expect("a default bus");
         let target = TrackTarget::Bus { id: bus_id };
@@ -1456,13 +1461,13 @@ mod tests {
     /// producing, and nothing was ever taken out.
     #[tokio::test]
     async fn a_take_that_is_drained_leaves_the_ring_empty() -> anyhow::Result<()> {
-        let dir = tempfile::tempdir()?;
-
         let config = Config::new();
         let shared = Shared::from_config(&config)?;
         let state = shared.shared();
 
-        state.set_tracks_directory(dir.path().to_owned());
+        // In memory; see [`Rig::new`].
+        state.set_storage(std::sync::Arc::new(crate::storage::Memory::new()));
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
         let bus_id = *config.buses.keys().next().expect("a default bus");
         let target = TrackTarget::Bus { id: bus_id };

@@ -56,6 +56,12 @@ mod meter;
 
 mod spectrum;
 
+/// Where a take's audio is kept, as something that can be answered more than one
+/// way. Public because a caller chooses (`Application::with_storage`), and
+/// because the browser suite is the caller that chooses memory.
+pub mod storage;
+pub use self::storage::Storage;
+
 mod application;
 pub use self::application::{Application, Exit};
 
