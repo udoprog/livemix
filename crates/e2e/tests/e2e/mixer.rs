@@ -792,6 +792,85 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
     Ok(())
 }
 
+/// **A floating box frames its tabs.**
+///
+/// A box is a tab strip and a panel. Docked, only the panel is framed and the
+/// strip stands on the workspace — right, because a docked panel is set into
+/// the surface. Floating, that left the strip hanging above the window with
+/// nothing behind it, and an active tab is painted in the *panel's* colour, so
+/// with no panel behind the strip it had no ground to be continuous with and
+/// read as having no background at all.
+///
+/// Asserted as grounds rather than as a picture: the strip stands on the
+/// workspace's colour, the tab that is up stands on the panel's, and the two are
+/// not the same. That is the whole of what makes a row of tabs readable, and it
+/// is what was missing.
+#[tracing::instrument(skip_all)]
+pub async fn a_floating_box_frames_its_tabs(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // Two windows in the centre box, so it draws a tab strip at all.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(By::XPath(PORT_MENUS), 0, "rules").await?;
+    driver.wait_count(".window-tabs .tab", 2).await?;
+
+    // Pop the box out. Nothing opens floating, so this is the only way to one.
+    driver
+        .find_one_by("[data-test='window-float']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(".window-floating", 1).await?;
+
+    async fn ground(driver: &TestDriver, selector: &str) -> Result<String> {
+        driver
+            .find_one_by(selector)
+            .await?
+            .css("background-color")
+            .await
+    }
+
+    let box_ground = ground(driver, ".window-floating").await?;
+    let strip_ground = ground(driver, ".window-floating > .window-tabs").await?;
+    let active = ground(driver, ".window-floating .window-tabs .tab.active").await?;
+    let panel = ground(driver, ".window-floating > .window-panel").await?;
+
+    // The strip has the box's ground under it rather than whatever the window
+    // is over, which is what puts it inside the window.
+    ensure!(
+        !box_ground.contains("rgba(0, 0, 0, 0)"),
+        "a floating box has no ground of its own: {box_ground:?}"
+    );
+
+    ensure!(
+        strip_ground.contains("rgba(0, 0, 0, 0)") || strip_ground == box_ground,
+        "the tab strip paints over the box it is in: {strip_ground:?}"
+    );
+
+    // And the tab that is up is the panel come up, which only reads as that
+    // while the row it stands in is a different colour from the panel.
+    ensure!(
+        active == panel,
+        "the active tab is not the panel's colour: {active:?} against {panel:?}"
+    );
+
+    ensure!(
+        box_ground != panel,
+        "the tab strip stands on the panel's own colour, so nothing tells the \
+         tab that is up from the row it is in: {box_ground:?}"
+    );
+
+    Ok(())
+}
+
 /// **A channel's rules are one press from its strip**, on the row under the one
 /// that shows its links.
 ///
