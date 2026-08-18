@@ -313,7 +313,7 @@ async fn worker(queue: Rc<RefCell<VecDeque<Test>>>, report: Rc<RefCell<Report>>)
 ///
 /// It is a default and not a limit. `--parallel` is the knob, and a machine with
 /// room to spare should be told so.
-const DEFAULT_PARALLEL: usize = 4;
+const DEFAULT_PARALLEL: usize = 2;
 
 /// What the run was asked for.
 struct Options {
