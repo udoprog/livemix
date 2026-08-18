@@ -2897,3 +2897,85 @@ fn a_seek_while_stopped_throws_away_what_was_read_ahead() {
         "pressing play after a seek must not start with the audio from before it"
     );
 }
+
+/// **Every one of an output port's four points plays a take.**
+///
+/// Reported as "playing tracks back on output ports does not work at all, for
+/// any tap: the meter moves but audio does not play", which is the shape of a
+/// fault where the take reaches the accumulator (so the strip's own tap sees it)
+/// and something after that drops it. Asked of all four rather than of the one
+/// that was described, because the claim was about all four and a test naming
+/// one would not have said so.
+#[test]
+fn every_point_on_an_output_port_plays_a_take() {
+    for at in Insertion::ALL {
+        let mut rig = Rig::builder().output(Kind::Mono).build();
+
+        let mut feed = rig.play(Target::Output(0), at);
+        rig.set_transport(true, false);
+
+        let take = vec![0.5f32; 128];
+
+        for _ in 0..SETTLE {
+            let _ = feed.write(&[&take], 128);
+            rig.cycle().expect("cycle");
+        }
+
+        assert_eq!(rig.published(0, 0), &take[..], "an output port at {at:?}");
+    }
+}
+
+/// And every one of an input port's, heard through the bus below it.
+///
+/// The post-fader pair is the interesting half — the point between the fader and
+/// the post-fader chain is the one place in the mixer never written down, so a
+/// take played into either has to force it into existence — and the send here
+/// reads the *end* of the strip, which is where a send actually defaults to.
+#[test]
+fn every_point_on_an_input_port_plays_a_take() {
+    for at in Insertion::ALL {
+        let mut rig = Rig::builder()
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route_at(0, 0, Insertion::PostFaderEffects)
+            .send(0, 0)
+            .build();
+
+        let mut feed = rig.play(Target::Input(0), at);
+        rig.set_transport(true, false);
+
+        let take = vec![0.5f32; 128];
+
+        for _ in 0..SETTLE {
+            let _ = feed.write(&[&take], 128);
+            rig.cycle().expect("cycle");
+        }
+
+        assert_eq!(rig.published(0, 0), &take[..], "an input port at {at:?}");
+    }
+}
+
+/// And every one of a bus's, whose four points are all materialized.
+#[test]
+fn every_point_on_a_bus_plays_a_take() {
+    for at in Insertion::ALL {
+        let mut rig = Rig::builder()
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .send(0, 0)
+            .build();
+
+        let mut feed = rig.play(Target::Bus(0), at);
+        rig.set_transport(true, false);
+
+        let take = vec![0.5f32; 128];
+
+        for _ in 0..SETTLE {
+            let _ = feed.write(&[&take], 128);
+            rig.cycle().expect("cycle");
+        }
+
+        assert_eq!(rig.published(0, 0), &take[..], "a bus at {at:?}");
+    }
+}
