@@ -2903,7 +2903,9 @@ impl Component for Strip {
 /// square every icon-only button in the application is, and the word takes the
 /// rest. See `row-fitted` in `style/_controls.scss`.
 fn named(block: Block, name: AttrValue) -> Block {
-    block.body(html! { <span class="fill">{name}</span> }).fill()
+    block
+        .body(html! { <span class="fill">{name}</span> })
+        .fill()
 }
 
 /// Push an owned position into a range element.
