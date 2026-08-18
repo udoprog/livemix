@@ -137,14 +137,15 @@ const PAGE_ACTIVE: &str = "[data-test='mix-page'].active";
 const PORT_TOOLS: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 const SEND_TOOLS: &str = "strip[data-target-type='bus-input'] [data-test='strip-menu']";
 
-/// Locked, a mixer is faders. Everything that says what it *shows* (the name,
-/// the group toggles, the page size, and the eye each strip carries in its own
-/// menu) belongs to the arrangement rather than to the mix, so it appears with
-/// the edit lock and goes with it.
+/// Locked, a mixer is faders: the row that says what this view shows — its name,
+/// the group toggles, the page size — belongs to the arrangement rather than to
+/// the mix, so it appears with the edit lock and goes with it.
 ///
-/// The eye is read out of the strip's menu, which is where it lives: it is a
-/// decision about the arrangement made once and left, and the column is for what
-/// a hand goes to while a mix is running.
+/// **What the lock does not gate is the strip's own menu.** Hiding a strip and
+/// taking it off the desk live there, and a menu is already two presses from a
+/// running mix; behind the lock as well they were four, for the ordinary reason
+/// to open the menu at all. What guards the destructive one is its prompt, which
+/// is a better guard than a mode — a mode only asks you to have turned it on.
 #[tracing::instrument(skip_all)]
 pub async fn what_a_view_shows_is_said_only_while_unlocked(
     driver: &mut TestDriver,
@@ -154,31 +155,25 @@ pub async fn what_a_view_shows_is_said_only_while_unlocked(
 
     driver.wait_count(EDIT_BAR, 0).await?;
 
-    // Locked, the menu is up and there is no eye in it.
-    driver.strip_menu(BUS_MENU, 0, "config").await?;
-    driver.close_menu().await?;
-
-    driver.press_nth(BUS_MENU, 0).await?;
-    driver.wait_count(STRIP_SHOWN, 0).await?;
-    driver.close_menu().await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
-
-    // Unlocked, the same menu offers it — and the eye and the bin it arrives
-    // with are buttons like everything else in there.
+    // Locked, the menu already offers both of them, and they are buttons like
+    // everything else in there.
     driver.press_nth(BUS_MENU, 0).await?;
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver.wait_count("[data-test='strip-remove']", 1).await?;
     every_block_is_a_button(driver).await?;
     driver.close_menu().await?;
 
+    // The row that says what the view shows is the lock's, and only it.
     driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(EDIT_BAR, 1).await?;
 
-    driver.wait_count(EDIT_BAR, 0).await?;
     driver.press_nth(BUS_MENU, 0).await?;
-    driver.wait_count(STRIP_SHOWN, 0).await?;
+    driver.wait_count(STRIP_SHOWN, 1).await?;
+    driver.wait_count("[data-test='strip-remove']", 1).await?;
     driver.close_menu().await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(EDIT_BAR, 0).await?;
     Ok(())
 }
 

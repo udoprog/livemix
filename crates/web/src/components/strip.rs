@@ -587,11 +587,24 @@ struct Look {
     /// rides the strip. Both are the same gesture from the surface's point of
     /// view, so both arrive here.
     linked: Option<bool>,
-    /// Whether this strip is shown in the mixer it is drawn in. `None` while the
-    /// surface is locked, which is when hiding is not on offer.
+    /// Whether this strip is shown in the mixer it is drawn in. `None` on a
+    /// strip that is not the mixer's to hide, which is every route.
+    ///
+    /// **Not gated on the edit lock**, unlike everything else about the
+    /// arrangement: it lives in the strip's own menu now, and a menu is already
+    /// two presses from a running mix. Behind the lock as well it was four, for
+    /// a decision — *stop drawing this here* — that is the ordinary reason to
+    /// open the menu at all.
     shown: Option<bool>,
+    /// Whether this strip can be taken off the desk entirely. See [`Look::shown`]
+    /// for why this is not behind the lock either; the prompt is what guards it.
+    removable: bool,
     /// How the strip takes part in drag-to-reorder, or `None` while the surface
     /// is locked and there is no dragging to be done.
+    ///
+    /// This one *is* the lock's, and stays so: a drag is a gesture the surface
+    /// answers, and a strip that could be dragged out of its place by a hand
+    /// reaching for its fader is the reason the lock exists.
     reorder: Option<Reorder>,
     /// Whether the surface this strip is on is unlocked.
     ///
@@ -720,6 +733,7 @@ impl Look {
                         Direction::Output => None,
                     },
                     shown: None,
+                    removable: false,
                     reorder: None,
                     editing,
                     plugins_open: false,
@@ -790,6 +804,7 @@ impl Look {
                     sends: None,
                     linked: editing.then_some(routed),
                     shown: None,
+                    removable: false,
                     reorder: None,
                     editing,
                     plugins_open: false,
@@ -827,6 +842,7 @@ impl Look {
                     // show goes.
                     linked: ridden(DcaTarget::Bus { id: bus_id }),
                     shown: None,
+                    removable: false,
                     reorder: None,
                     editing,
                     plugins_open: false,
@@ -868,6 +884,7 @@ impl Look {
                     sends: Some(false),
                     linked: None,
                     shown: None,
+                    removable: false,
                     reorder: None,
                     editing,
                     plugins_open: false,
@@ -930,6 +947,7 @@ impl Look {
                             .is_empty(bus.kind.channels(), to.kind.channels())
                     }),
                     shown: None,
+                    removable: false,
                     reorder: None,
                     editing,
                     plugins_open: false,
@@ -977,6 +995,7 @@ impl Look {
                             .is_empty(from.kind.channels(), to.kind.channels())
                     }),
                     shown: None,
+                    removable: false,
                     reorder: None,
                     editing,
                     plugins_open: false,
@@ -1001,7 +1020,8 @@ impl Look {
         // a send, so this reads as the one extra case it is.
         let route = target.is_route() || flow == Flow::Sends;
 
-        look.shown = (editing && !route).then(|| view.config(id).shows(key));
+        look.shown = (!route).then(|| view.config(id).shows(key));
+        look.removable = !route;
 
         look.reorder = (editing && !route).then(|| {
             if view.dragging() == Some(key) {
@@ -2041,9 +2061,7 @@ impl Component for Strip {
             named(block, self.l10n.text("strip-shown-name"))
         });
 
-        // Taking the strip off the desk. Only while the surface is unlocked,
-        // which is what `reorder` says: the same state that lets a strip be
-        // dragged out of its place lets it be taken away entirely.
+        // Taking the strip off the desk.
         //
         // **Last in the menu and on its own.** It was a bin at the top of the
         // column, one row above the name and two above the mutes, which is the
@@ -2051,7 +2069,10 @@ impl Component for Strip {
         // the hand is already working. The menu is a press away, the row is
         // separated from everything above it, and the prompt still says what it
         // costs; see [`Confirm`].
-        let remove = look.reorder.map(|_| {
+        //
+        // Not behind the edit lock: what guards it is the prompt, which is a
+        // better guard than a mode — see [`Look::removable`].
+        let remove = look.removable.then(|| {
             named(
                 Block::new(
                     "remove",
