@@ -381,7 +381,7 @@ pub async fn serve(
     // routes read in the order they take precedence in.
     let router = match serve_dir {
         Some(root) => {
-            tracing::info!(root = %root.display(), "serving frontend from disk");
+            tracing::info!(root = %root.display(), "Serving frontend from disk");
 
             router.fallback(axum::routing::get(move |uri| {
                 crate::serve_dir::handler(root.clone(), uri)
