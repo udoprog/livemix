@@ -5239,6 +5239,49 @@ impl WindowManager {
         })
     }
 
+    /// Put the analyzer on screen, having just been told something is being
+    /// analyzed.
+    ///
+    /// **The one window nothing opens is the one that has to be made here.**
+    /// Every other panel arrives through `OpenWindows`, and the loop in
+    /// [`Msg::SetOpenWindows`] is what gives a window that has never been seen a
+    /// record and somewhere to stand. The analyzer is in no such set — its
+    /// presence is derived from whether anything is being analyzed — so
+    /// [`Self::rta_open`] alone left `present_windows` filtering a map with
+    /// nothing of that kind in it, and pressing the analyzer on a strip turned
+    /// the analysis on and drew no panel whatsoever.
+    ///
+    /// Placed by the same two rules an open follows, for the same reasons: a
+    /// window no hand has aimed belongs where it opens, and a maximized box
+    /// takes it as a tab rather than leaving it behind one.
+    fn open_analyzer(&mut self) {
+        let id = self.find_or_create(WindowKind::Rta);
+        self.dirty.borrow_mut().insert(id);
+
+        if !self.ui(id).arranged {
+            match self.maximized_group(id) {
+                Some(group) => {
+                    let index = self.group_members(group).len();
+                    self.join_group(id, group, index);
+                }
+                None => {
+                    let side = self.dock_for(WindowKind::Rta);
+                    self.place_in_dock(id, side);
+                }
+            }
+        }
+
+        // In front of whatever it shares a box with. A panel that opened behind
+        // a tab would be the same press doing nothing, one step further on.
+        self.raise(id);
+
+        // Written now rather than left dirty, because `load_layout` runs
+        // immediately after this and rebuilds the map from the rows: the record
+        // survives either way (a dirty one is carried across), but writing it
+        // is what makes the analyzer come back where it was left.
+        self.persist_dirty();
+    }
+
     /// Disable analysis on every currently-analyzed target.
     fn close_rta(&mut self) {
         // Snapshot the ids first so the borrows are released before we send.
@@ -5521,6 +5564,7 @@ impl Component for WindowManager {
 
                 if active && !self.rta_was_active {
                     self.rta_open = true;
+                    self.open_analyzer();
                 }
 
                 self.rta_was_active = active;
