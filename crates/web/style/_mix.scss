@@ -180,12 +180,82 @@ strip {
         height: $fader-height;
     }
 
+    // **The two questions a strip is read for, on one line**: how far the fader
+    // has been pushed, and how loud that came out.
+    //
+    // A row like every other row on the strip, so the line stands at the height
+    // the buttons above it do and the two halves divide it between them. What
+    // was here was a bare bold number on the strip's own colour between two runs
+    // of blocks, which reads as a caption somebody put there rather than as part
+    // of the run — the same complaint `reading` was written for, and this is that
+    // mixin doing its job in the one place that had not been given it.
+    >readouts {
+        display: flex;
+        gap: $padding-xs;
+
+        > * {
+            flex: 1 1 0;
+            min-width: 0;
+            // Centred, unlike a reading in a form: these are read *down* a run
+            // of twenty strips rather than along a line of controls, and a
+            // column of numbers pushed to their right edges is a column that
+            // does not line up when one of them is `-∞`.
+            justify-content: center;
+            text-align: center;
+
+            // **Neither says `dB`.** A strip is sixty-four pixels wide and there
+            // are two of these on the line; the unit is on the fader's own scale
+            // an inch below, said once for both of them, and spelled out here it
+            // is two characters of unit per three of reading. The hint on each
+            // says what it is in words.
+            padding: 0 $padding-xs;
+            font-size: $font-size-sm;
+        }
+    }
+
     // How far the fader has been pushed, in decibels, and a press to put it back
     // to unity.
-    >readout {
-        display: block;
-        font-weight: bold;
-        text-align: center;
+    //
+    // `reading`'s shape and typography, on the ground a *button* stands on:
+    // `reading`'s own is the window's colour, which is right for a clock in a
+    // toolbar and invisible on a strip — a strip is drawn on that colour, so
+    // what stood here was bold text floating between two rows of blocks. It is
+    // also the one reading in the application that is pressable, so it takes the
+    // hover with it.
+    >readouts > readout {
+        @include reading;
+        @include block-variant($text-color, $hover: true);
+    }
+}
+
+// What the peak marker — the white line floating in the meter — is at, in
+// decibels.
+//
+// **A reading with a colour, and the colour is the reading.** The number says
+// where the loudest of the last moment landed and the ground says what that
+// means: fine, close to the ceiling, or over it. Which is why the bands are two
+// thresholds rather than a gradient — the whole point of it is to be answerable
+// without being read.
+//
+// Tinted with `block-variant`, which is how every button on the strip is tinted:
+// this stands in a run of them and a second recipe for "a control in the danger
+// colour" is two of them drifting apart.
+//
+// Placed here rather than beside the meters in `_controls.scss` because it is
+// laid out by the strip that holds it; what it *is* is the `reading` above.
+peak-readout {
+    @include reading;
+
+    &.under {
+        @include block-variant($success-color);
+    }
+
+    &.warn {
+        @include block-variant($warning-color);
+    }
+
+    &.over {
+        @include block-variant($danger-color);
     }
 }
 

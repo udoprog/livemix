@@ -48,7 +48,7 @@ mod ballistics;
 pub(crate) use self::ballistics::{Attack, Release};
 
 mod meter;
-pub(crate) use self::meter::{LineMeter, Meter, MeterConfig, SampleSource};
+pub(crate) use self::meter::{LineMeter, Meter, MeterConfig, PeakReadout, SampleSource};
 
 mod waveform;
 pub(crate) use self::waveform::Waveform;

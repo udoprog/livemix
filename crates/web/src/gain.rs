@@ -115,9 +115,19 @@ impl fmt::Display for Db {
     }
 }
 
+/// A linear gain in decibels, as a number rather than as a label.
+///
+/// Silence is `-inf`, which is what the label draws as `-∞` and what a caller
+/// comparing against a threshold has to be given rather than a floor somebody
+/// picked: the two readings of "how loud is this" must not disagree about where
+/// the bottom is.
+pub(crate) fn db(gain: f32) -> f32 {
+    gain.log10() * 20.0
+}
+
 /// Coerce a value to db.
 pub(crate) fn to_db(gain: f32) -> impl fmt::Display {
-    Db(gain.log10() * 20.0)
+    Db(db(gain))
 }
 
 #[test]

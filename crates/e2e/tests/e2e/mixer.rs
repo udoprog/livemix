@@ -705,6 +705,60 @@ pub async fn hiding_a_strip_shows_on_the_surface_that_asked(
     Ok(())
 }
 
+/// **The two questions a strip is read for, on one line**: where the fader has
+/// been pushed, and how loud that came out.
+///
+/// Both stand on a ground at control height, so the line reads as part of the
+/// run of buttons above it rather than as a caption somebody put there — which
+/// is what a bare bold number between two rows of blocks was. Neither says `dB`:
+/// there is not room for it twice on a strip sixty-four pixels wide, and the
+/// fader's own scale says it an inch below.
+///
+/// The peak's *band* is asserted at silence only, which is all a suite running
+/// livemix without audio can see; where the bands meet is `meter::peak_band`'s
+/// own test.
+#[tracing::instrument(skip_all)]
+pub async fn a_fader_reads_out_its_position_and_its_peak(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    const READOUTS: &str = "strip[data-target-type='port'] readouts";
+
+    // One line holding both, in that order.
+    driver.wait_count(READOUTS, 1).await?;
+    driver
+        .wait_texts(&format!("{READOUTS} > *"), ["0.0", "-∞"])
+        .await?;
+
+    // Silence, which is the bottom band and the calm one.
+    driver
+        .wait_count(&format!("{READOUTS} [data-test='peak'].under"), 1)
+        .await?;
+
+    // And both stand on a ground, which is the whole of what "not a caption"
+    // means here.
+    for selector in [
+        format!("{READOUTS} > readout"),
+        format!("{READOUTS} > [data-test='peak']"),
+    ] {
+        let ground = driver.find_one_by(&selector).await?.css("background-color").await?;
+
+        ensure!(
+            !ground.contains("rgba(0, 0, 0, 0)"),
+            "{selector} has no ground: {ground:?}"
+        );
+    }
+
+    Ok(())
+}
+
 /// **Removing a strip is asked about, from inside the menu that armed it.**
 ///
 /// The bin used to be a row at the top of the column, one line above the name

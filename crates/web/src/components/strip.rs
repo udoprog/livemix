@@ -34,8 +34,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
-    MixViewId, PluginPicker, Readout, Rotary, SampleSource, StripControl, StripKey, TapSelect,
-    name_length, row,
+    MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, StripControl, StripKey,
+    TapSelect, name_length, row,
 };
 use crate::gain;
 use crate::knob::Knob;
@@ -2641,10 +2641,11 @@ impl Component for Strip {
         // what the second one undoes is its own overshoot as much as the
         // original position.
         let unary_gain = presses.unary.clone();
-        let gain_display = format!(
-            "{} dB",
-            gain::to_db(gain::to_gain(self.gain.get(), gain::FADER_STEPS))
-        );
+        // The number alone: the unit is on the fader's own scale an inch below,
+        // and there are two readings on this line now. See `>readouts` in
+        // `style/_mix.scss`, and the hints that say which is which.
+        let gain_display =
+            gain::to_db(gain::to_gain(self.gain.get(), gain::FADER_STEPS)).to_string();
 
         // Trim exists only at the head of an input port's strip, and balance
         // only where there are two channels to sit between. A knob that does not
@@ -2876,14 +2877,36 @@ impl Component for Strip {
                 // with the switches above: a route has no level of its own, so
                 // there is nothing to read out and nothing to move. The meter
                 // below stays, because a route is read *by* what it carries.
+                //
+                // **The two questions a strip is read for, side by side**: where
+                // the fader has been pushed, and how loud that came out. They
+                // stand on the ground a control does at control height, so the
+                // line reads as part of the run of buttons above it rather than
+                // as a caption that happens to have been put there — which is
+                // what a bare bold number between two rows of blocks was.
                 if look.fader.is_some() {
-                    <readout
-                        class="clickable"
-                        title={self.l10n.text("strip-gain-unity")}
-                        onclick={unary_gain.clone()}
-                    >
-                        {gain_display}
-                    </readout>
+                    <readouts>
+                        <readout
+                            class="clickable"
+                            title={self.l10n.text("strip-gain-unity")}
+                            onclick={unary_gain.clone()}
+                        >
+                            {gain_display}
+                        </readout>
+
+                        // The marker's own value. Its own component because the
+                        // marker is ballistics and only exists between frames;
+                        // see [`PeakReadout`], which is also why the strip does
+                        // not re-render to carry it.
+                        // Dimmed on a strip with nothing passing through it,
+                        // exactly as the meter below is: this is that meter's
+                        // marker said as a number, and a reading is kept where a
+                        // control would be removed.
+                        <PeakReadout
+                            sample_source={target.sample()}
+                            class={classes!((!signal).then_some("unavailable"))}
+                            title={self.l10n.text("strip-peak")} />
+                    </readouts>
                 }
 
                 <controls>

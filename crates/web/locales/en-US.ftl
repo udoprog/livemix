@@ -250,7 +250,11 @@ strip-meter-tap-title = Meter & analyzer
 # taken from, as opposed to where the meter beside it reads.
 strip-source-tap-title = Where this route is taken
 strip-source-tap-hint = Where on the source strip this route reads: relative to its fader, and to the effects on that side of it.
-strip-gain-unity = Click to return the fader to unity
+# The two readings on one line under the switches: where the fader has been
+# pushed, and how loud that came out. Neither says dB — the fader's own scale
+# does, an inch below — so these are what say which is which.
+strip-gain-unity = Fader position in dB. Click to return it to unity.
+strip-peak = The loudest this has been in dB, which is where the marker floating in the meter is
 strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the surface is unlocked.
 strip-show-hint = Show this strip in this mixer again
 strip-link-hint = Send this input to the bus, wired straight across: left to left, right to right, mono to both sides

@@ -1,10 +1,10 @@
 //! Level meters.
 //!
-//! Two shapes of the same thing: [`Meter`], the vertical bar beside a fader, and
+//! Three shapes of the same thing: [`Meter`], the vertical bar beside a fader,
 //! [`LineMeter`], the horizontal bar that sits beside a name in the dense
-//! matrices. Both read the same per-target levels, both move under the same
-//! globally configured ballistics (see [`MeterConfig`]), and both carry a peak
-//! marker.
+//! matrices, and [`PeakReadout`], which is the marker's own value said as a
+//! number. All read the same per-target levels and move under the same globally
+//! configured ballistics (see [`MeterConfig`]).
 //!
 //! They are struct components rather than function ones because a meter has
 //! memory: what it draws is not the level that just arrived but where its bar
@@ -198,8 +198,13 @@ impl MeterCore {
     }
 
     /// Advance one frame against `incoming` (a linear gain) and return the bar
-    /// and the marker as percentages of the meter's travel.
-    fn advance(&self, incoming: f32) -> (f32, Option<f32>) {
+    /// and the marker in the knob units [`gain::from_gain`] produces.
+    ///
+    /// **One frame is one call**: the motion is advanced by it, so a caller that
+    /// asked twice would move the bar twice as fast. Every shape of meter holds
+    /// a core of its own, which is what lets them ask independently and still
+    /// agree — same samples, same settings, same elapsed frame.
+    fn advance_position(&self, incoming: f32) -> (f32, Option<f32>) {
         let target = gain::from_gain(incoming, gain::FADER_STEPS) as f32;
 
         let mut motion = self.motion.borrow_mut();
@@ -216,8 +221,14 @@ impl MeterCore {
         // there.
         let peak = peak.advance(*level, elapsed, self.config.peak, self.config.release, SPAN);
 
+        (*level, peak)
+    }
+
+    /// The same, as percentages of the meter's travel.
+    fn advance(&self, incoming: f32) -> (f32, Option<f32>) {
+        let (level, peak) = self.advance_position(incoming);
         let percent = |value: f32| (value / SPAN * 100.0).clamp(0.0, 100.0);
-        (percent(*level), peak.map(percent))
+        (percent(level), peak.map(percent))
     }
 }
 
@@ -352,5 +363,134 @@ impl Component for LineMeter {
                 }
             </line-meter>
         }
+    }
+}
+
+/// Where the bands of a peak reading meet, in decibels.
+///
+/// **Two numbers and no gradient.** A meter's own scale is a picture of a
+/// continuum, and this is the one thing beside it that has to be readable
+/// without being looked at: it is either fine, close, or over. Eighteen dB below
+/// full scale is the usual headroom a desk is mixed with, and zero is where the
+/// samples stop fitting.
+const PEAK_WARN_DB: f32 = -18.0;
+const PEAK_OVER_DB: f32 = 0.0;
+
+/// Which band a reading of `db` decibels falls in, as the class the stylesheet
+/// grounds it with.
+///
+/// A function so it can be *asked*: the browser suite runs livemix without audio
+/// and so never sees a peak above silence, which leaves the one thing this is
+/// for — where the bands meet — with nowhere else to be checked.
+fn peak_band(db: f32) -> &'static str {
+    if db >= PEAK_OVER_DB {
+        "over"
+    } else if db >= PEAK_WARN_DB {
+        "warn"
+    } else {
+        // Silence is `-inf`, which lands here by the same comparison everything
+        // else does rather than by a case of its own.
+        "under"
+    }
+}
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct PeakReadoutProps {
+    pub(crate) sample_source: SampleSource,
+    /// Dimmed on a strip with nothing passing through it, exactly as the meter
+    /// beside it is: this is that meter's marker said as a number, and a reading
+    /// is kept where a control would be removed.
+    #[prop_or_default]
+    pub(crate) class: Classes,
+    /// What this reading is, in words, since the number carries no unit.
+    ///
+    /// Handed down rather than looked up here: this renders on every meter
+    /// frame, and taking the language as a context would be one more thing to
+    /// re-read sixty times a second for an answer that changes when somebody
+    /// switches languages.
+    pub(crate) title: AttrValue,
+}
+
+/// The third shape of a meter: the marker's own value, in decibels.
+///
+/// **The number the white line is at**, standing beside the fader's position so
+/// the two questions a strip is read for — where it has been pushed, and how
+/// loud that came out — are answered on one line.
+///
+/// A component of its own rather than a number the strip works out, for the
+/// reason [`Meter`] is one: the marker is *ballistics*, and where it has got to
+/// only exists between frames. Its core is a core of its own and holds a motion
+/// of its own, which agrees with the bar beside it because both are fed the same
+/// samples under the same settings on the same frames — and which is what keeps
+/// a strip from re-rendering sixty times a second to carry a number it does not
+/// otherwise read.
+pub(crate) struct PeakReadout {
+    core: MeterCore,
+}
+
+impl Component for PeakReadout {
+    type Message = Msg;
+    type Properties = PeakReadoutProps;
+
+    fn create(ctx: &Context<Self>) -> Self {
+        Self {
+            core: MeterCore::create(ctx),
+        }
+    }
+
+    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
+        self.core.update(msg)
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let levels = self.core.levels(ctx.props().sample_source.target());
+
+        // The loudest channel, which is what the marker beside a stereo fader
+        // reads: a strip has one of these and two meters.
+        let (_, peak) = self.core.advance_position(levels.peak());
+
+        // No marker is nothing having been loud enough to leave one, which reads
+        // as silence rather than as a blank: the band beside it is a reading and
+        // a reading that sometimes is not there is one you have to look twice at.
+        let gain = peak
+            .map(|knob| gain::to_gain(knob.round().max(0.0) as u32, gain::FADER_STEPS))
+            .unwrap_or(0.0);
+
+        let band = peak_band(gain::db(gain));
+
+        html! {
+            <peak-readout
+                class={classes!(band, ctx.props().class.clone())}
+                data-test="peak"
+                title={ctx.props().title.clone()}
+            >
+                {gain::to_db(gain).to_string()}
+            </peak-readout>
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PEAK_OVER_DB, PEAK_WARN_DB, peak_band};
+
+    /// **Where the bands meet is the whole of what a coloured reading says**, so
+    /// each threshold is asked from both sides. The browser suite runs livemix
+    /// without audio and never sees a peak above silence, which leaves this the
+    /// only place the question is answerable.
+    #[test]
+    fn a_peak_is_banded_by_where_it_landed() {
+        assert_eq!(peak_band(f32::NEG_INFINITY), "under");
+        assert_eq!(peak_band(-60.0), "under");
+        assert_eq!(peak_band(PEAK_WARN_DB - 0.1), "under");
+
+        // The named thresholds are the *start* of their band, which is what
+        // "orange starts at -18" means: at exactly -18 it is already orange.
+        assert_eq!(peak_band(PEAK_WARN_DB), "warn");
+        assert_eq!(peak_band(-6.0), "warn");
+        assert_eq!(peak_band(PEAK_OVER_DB - 0.1), "warn");
+
+        assert_eq!(peak_band(PEAK_OVER_DB), "over");
+        assert_eq!(peak_band(6.0), "over");
     }
 }
