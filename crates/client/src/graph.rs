@@ -18,8 +18,15 @@ pub struct GraphLinkObjectId(u32);
 
 impl GraphLinkObjectId {
     /// Construct a new identifier from a raw `u32`.
+    ///
+    /// Only [`Stream::create_graph_link`] hands one out in earnest; it is public
+    /// for the same reason every other identifier here is, so an owner of one
+    /// can name it — a test standing a link up without a graph behind it, above
+    /// all.
+    ///
+    /// [`Stream::create_graph_link`]: crate::Stream::create_graph_link
     #[inline]
-    pub(crate) fn new(id: u32) -> Self {
+    pub fn new(id: u32) -> Self {
         Self(id)
     }
 

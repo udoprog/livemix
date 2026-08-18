@@ -3311,8 +3311,16 @@ impl Bridge {
         }
     }
 
-    /// Record that a link we created has been removed by the server (e.g. an
-    /// endpoint disappeared), so it is recreated when the endpoint returns.
+    /// Record that a link we created has gone, so it is made again as soon as
+    /// both of its ends are there to name.
+    ///
+    /// **A link livemix made is livemix's to keep.** The server tears one down
+    /// when an endpoint disappears, and `pw-link -d` or a patchbay tears one
+    /// down because somebody asked it to — and neither of those is a change to
+    /// what livemix was told to wire, which is the rule (or the device switch)
+    /// that asked for the link in the first place. Forgetting the handle here is
+    /// the whole of the repair: the next reconciliation finds the slot empty and
+    /// asks for the link again.
     fn note_graph_link_removed(&mut self, object: GraphLinkObjectId) {
         if let Some((glid, ext_port)) = self.graph.by_object.remove(&object) {
             if let Some(m) = self.graph.created.get_mut(&glid) {
@@ -3320,6 +3328,29 @@ impl Bridge {
             }
 
             self.graph.dirty = true;
+            return;
+        }
+
+        // A device's internal wiring is kept on the device rather than in
+        // `by_object`, so it is searched for here. There is one slot per channel
+        // of each device node, which is a handful of entries at most.
+        for device in self.devices.iter_mut().flatten() {
+            let found = device.links.iter().position(|&link| link == Some(object));
+
+            let Some(slot) = found.and_then(|channel| device.links.get_mut(channel)) else {
+                continue;
+            };
+
+            *slot = None;
+            self.graph.dirty = true;
+
+            tracing::debug!(
+                port = ?device.port,
+                ?object,
+                "A device's link was removed from under it; relinking"
+            );
+
+            return;
         }
     }
 
@@ -4496,5 +4527,95 @@ mod tests {
                 .iter()
                 .any(|(key, _)| *key == prop::NODE_ASYNC.as_str())
         );
+    }
+
+    /// A bridge with nothing in it, for the passes that only read their own
+    /// bookkeeping.
+    fn bridge() -> Bridge {
+        Bridge {
+            to_port: HashMap::new(),
+            graph: GraphLinkReconciler::default(),
+            stats: Stats::counters_only(),
+            dcas: Vec::new(),
+            tracks: TrackScratch::default(),
+            devices: Vec::new(),
+            to_device: HashMap::new(),
+            input_slots: Slots::default(),
+            output_slots: Slots::default(),
+            icon: None,
+        }
+    }
+
+    /// **A link livemix made is livemix's to keep.**
+    ///
+    /// `pw-link -d`, a patchbay, or the server tearing a link down because an
+    /// endpoint blinked are all the same event from here, and none of them is a
+    /// change to what livemix was *asked* to wire. The repair is to forget the
+    /// handle and let the next reconciliation ask for the link again — which
+    /// only happens if the removal is recognised, and a device's links are kept
+    /// on the device rather than in `by_object`, so they were not.
+    #[test]
+    fn a_link_removed_from_under_us_is_made_again() {
+        let mut bridge = bridge();
+
+        let rule = GraphLinkId::new(7);
+        let ext = GlobalId::new(31);
+        let object = GraphLinkObjectId::new(1);
+
+        bridge.graph.created.entry(rule).or_default().insert(
+            ext,
+            LiveLink {
+                object,
+                global: Some(GlobalId::new(64)),
+            },
+        );
+
+        bridge.graph.by_object.insert(object, (rule, ext));
+
+        bridge.note_graph_link_removed(object);
+
+        assert!(
+            !bridge.graph.created.contains_key(&rule)
+                || !bridge.graph.created[&rule].contains_key(&ext),
+            "a rule's link is forgotten so it can be asked for again"
+        );
+
+        assert!(bridge.graph.dirty, "and the pass that asks is scheduled");
+    }
+
+    /// The same rule, for the wiring that joins a device node to the strip it
+    /// stands for. Nothing outside livemix has any business removing this one,
+    /// which is exactly why the strip falls silent when something does.
+    #[test]
+    fn a_devices_own_link_is_made_again_too() {
+        let mut bridge = bridge();
+
+        let left = GraphLinkObjectId::new(1);
+        let right = GraphLinkObjectId::new(2);
+
+        bridge.devices.push(Some(Device {
+            port: ApiPortId::new(4),
+            direction: Direction::Input,
+            node: None,
+            channels: Vec::new(),
+            aux: Vec::new(),
+            links: vec![Some(left), Some(right)],
+            peers: false,
+            control: None,
+            published: None,
+            format: None,
+        }));
+
+        bridge.note_graph_link_removed(right);
+
+        let links = &bridge.devices[0].as_ref().expect("the device").links;
+
+        assert_eq!(
+            links,
+            &[Some(left), None],
+            "only the channel whose link went is relinked"
+        );
+
+        assert!(bridge.graph.dirty);
     }
 }
