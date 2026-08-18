@@ -375,6 +375,26 @@ impl Component for Mix {
         let mut inner = VList::default();
         inner.extend(direction_strips(Direction::Input));
 
+        // **A mixer given over to a run of routes is that run and nothing
+        // else.**
+        //
+        // The run stands where the inputs would, and the rest of the desk used
+        // to stand beside it — so a window opened to answer "what does this
+        // channel feed" came up holding the buses, the outputs and the DCAs as
+        // well, each with the slot that makes another one. Adding a bus from
+        // inside a question about routing is not a thing anybody meant to do,
+        // and the groups around the answer are the answer's competition.
+        //
+        // The desk is one press away and always is: it is the mixer this was
+        // opened from.
+        if feeding.is_some() {
+            return html! {
+                <workspace>
+                    <groups>{inner}</groups>
+                </workspace>
+            };
+        }
+
         // A bus's own routes are shown beside it, so a page holds that many
         // buses rather than that many strips: paging by strip would cut a bus
         // off from the sends feeding it.
@@ -766,6 +786,18 @@ impl Mix {
     /// why it is behind the same lock that guards adding and removing strips.
     fn edit_bar(&self, ctx: &Context<Self>, config: &MixConfig) -> Html {
         if !self.view.editing(ctx.props().view) {
+            return html!();
+        }
+
+        // **A mixer given over to a run of routes has nothing here to say.**
+        // Every control on this bar is about which strips a *view* holds — what
+        // it is called, which groups it shows, how many at a time — and a routes
+        // mixer holds neither a name worth having nor a choice about what is in
+        // it: what it shows is what the channel it is about can be fed by or
+        // feeds, all of it, which is the whole of why it was opened. Unlocking
+        // one still means something (it is what puts the link button on every
+        // route that could be wired); the bar is simply not what it means.
+        if self.view.feeding(ctx.props().view).is_some() {
             return html!();
         }
 

@@ -785,6 +785,72 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
     Ok(())
 }
 
+/// **A mixer given over to a run of routes is that run and nothing else.**
+///
+/// The run stands where the inputs would, and the rest of the desk used to stand
+/// beside it — so a window opened to answer "what does this channel feed" came
+/// up holding the buses, the outputs and the DCAs as well, each with the slot
+/// that makes another one. Adding a bus from inside a question about routing is
+/// not something anybody meant to do, and the groups around the answer are the
+/// answer's competition.
+///
+/// Nor is there anything to say about what it shows: every control on the edit
+/// bar is about which strips a *view* holds, and this one holds what the channel
+/// can be fed by or feeds, all of it. Unlocking still means something — it is
+/// what puts the link button on every route that could be wired — which is what
+/// the last half of this asserts.
+#[tracing::instrument(skip_all)]
+pub async fn a_routes_mixer_is_one_run_and_nothing_else(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // The desk has every group and, unlocked, a slot to add to each.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count("[data-test='add-bus']", 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
+    driver.wait_count(SENDS_TITLE, 1).await?;
+
+    // One group in the routes window: the run it was opened for.
+    const ROUTES_GROUPS: &str = "//*[@data-window][.//*[@data-test='sends-title']]//group";
+
+    driver.wait_count(By::XPath(ROUTES_GROUPS), 1).await?;
+
+    // And no bar, so nothing in it to add a bus with or to hide a strip from.
+    const ROUTES_BAR: &str =
+        "//*[@data-window][.//*[@data-test='sends-title']]//mix-edit-bar";
+
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+    driver.wait_count(By::XPath(ROUTES_BAR), 0).await?;
+    driver
+        .wait_count(
+            By::XPath(
+                "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='add-bus']",
+            ),
+            0,
+        )
+        .await?;
+
+    // Unlocking it still does what it is for: every route that *could* be wired
+    // is drawn, each with the button that would wire it.
+    driver.wait_count(By::XPath(ROUTES_GROUPS), 1).await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+    driver
+        .wait_count(&format!("{INPUT_STRIPS} {STRIP_LINK}"), 1)
+        .await?;
+
+    Ok(())
+}
+
 /// **Removing a strip is asked about, from inside the menu that armed it.**
 ///
 /// The bin used to be a row at the top of the column, one line above the name
