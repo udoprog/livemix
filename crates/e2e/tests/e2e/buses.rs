@@ -56,7 +56,7 @@ pub async fn rename_bus(driver: &mut TestDriver, _: &mut Session) -> Result<()> 
 /// on the strip, edited where everything else about what a strip *is* is edited.
 ///
 /// The reload is what makes this worth a test: `desktop` is stored in
-/// `buses_config` rather than as a column, and off is a written `0` rather than
+/// `bus_config` rather than as a column, and off is a written `0` rather than
 /// a missing row — so a strip taken back out of the panel has to *stay* out
 /// across a restart rather than coming back on the stored `1`.
 #[tracing::instrument(skip_all)]
@@ -132,7 +132,7 @@ pub async fn only_a_port_can_stand_as_its_own_device(
     driver.wait_page("page-mix").await?;
     driver.strip_menu(PORT_MENU, 0, "config").await?;
 
-    // Still its own device. The flag is a keyed row in `ports_config` rather
+    // Still its own device. The flag is a keyed row in `port_config` rather
     // than a column, so this is also what says the key survived the round
     // trip under the name both ends spell it with.
     driver.wait_count(CONFIG_DEVICE_ON, 1).await?;

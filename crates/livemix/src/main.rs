@@ -386,9 +386,10 @@ async fn run(args: Args) -> Result<Exit> {
 /// which is what makes it answerable when there is not one, and what makes it
 /// the raw rows rather than the model built from them.
 ///
-/// Each value is printed as the type it is stored as. Nothing here flattens an
-/// integer into text: `ConfigValue` is dynamic the whole way down, and a reader
-/// working out what to send back needs to know which it is looking at.
+/// Each value is printed as the JSON in its column, which is what every keyed
+/// table holds: a reader working out what to send back sees the number, the
+/// string or the document exactly as it is stored, rather than a rendering of
+/// it.
 async fn dump_session(path: &Path, session_id: api::SessionId) -> Result<()> {
     let settings = livemix::Db::open(path)
         .with_context(|| anyhow!("Opening {}", path.display()))?
@@ -397,7 +398,7 @@ async fn dump_session(path: &Path, session_id: api::SessionId) -> Result<()> {
         .with_context(|| anyhow!("Reading {}", path.display()))?;
 
     for (key, value) in settings {
-        println!("{key} = {value:?}");
+        println!("{key} = {value}");
     }
 
     Ok(())

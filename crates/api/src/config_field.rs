@@ -59,7 +59,7 @@ fields! {
     // Keyed rather than a column on each of the three tables, which is what the
     // keyed tables are *for*: it is a fact about what the strip is rather than
     // about how it is mixed, nothing on the audio path reads it, and the one
-    // thing it costs a `ports_config` row is a row.
+    // thing it costs a `port_config` row is a row.
     Desktop = "desktop",
 
     // Whether this port stands in the graph as a **node of its own** rather than
@@ -100,7 +100,7 @@ fields! {
     // equalizer's band gain, and the key the global solo settings are stored
     // under. One word is one field: what a name means is decided by what it is a
     // key *into*, so `solo` in `config` is how solo behaves and `solo` in
-    // `ports_config` is whether this port is in one.
+    // `port_config` is whether this port is in one.
     Ord = "ord",
     Kind = "kind",
     Trim = "trim",
@@ -257,10 +257,10 @@ fields! {
     // session is looking at the same tape, and where it is written is the
     // machine's business. Plural because it names the whole store rather than
     // one track, which is what keeps it apart from the `name`/`color` rows a
-    // single track carries in `tracks_config`.
+    // single track carries in `track_config`.
     Tracks = "tracks",
     // How tall a lane is drawn, in pixels. A track's own rather than a session's
-    // for the reason every other row in `tracks_config` is: the tape is shared,
+    // for the reason every other row in `track_config` is: the tape is shared,
     // so a lane made tall enough to read is tall for whoever is looking at it.
     Height = "height",
     // How much of the introduction has been read: one version, and everything
@@ -310,7 +310,7 @@ impl ConfigField {
         ConfigField::Device,
     ];
 
-    /// Everything one port keeps in `ports_config`, which is everything about it
+    /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
     ///
     /// A `ports` row is an identifier and a direction. Direction stays a column
@@ -339,7 +339,7 @@ impl ConfigField {
         ConfigField::Monitor,
     ];
 
-    /// Everything one bus keeps in `buses_config`. A bus is a mix rather than a
+    /// Everything one bus keeps in `bus_config`. A bus is a mix rather than a
     /// place in the graph, so it has no channel and no direction — which leaves
     /// its row as nothing but an identifier.
     pub const BUS_ROW: [ConfigField; 13] = [
@@ -358,7 +358,7 @@ impl ConfigField {
         ConfigField::Meter,
     ];
 
-    /// Everything one DCA keeps in `dcas_config`. A DCA carries no signal, so
+    /// Everything one DCA keeps in `dca_config`. A DCA carries no signal, so
     /// there is no width, no meter, no analyzer and no balance: it is a fader,
     /// a name and a pair of colours.
     pub const DCA_ROW: [ConfigField; 9] = [
@@ -450,7 +450,7 @@ impl ConfigField {
         ConfigField::Output,
     ];
 
-    /// Everything one lane keeps in `tracks_config`, which is everything about
+    /// Everything one lane keeps in `track_config`, which is everything about
     /// it except the two targets — the tap and the feed — that stay columned
     /// because each is a discriminant and a foreign key rather than a value.
     ///
@@ -478,7 +478,7 @@ impl ConfigField {
         ConfigField::Solo,
     ];
 
-    /// Everything one take keeps in `snippets_config`, which is everything
+    /// Everything one take keeps in `snippet_config`, which is everything
     /// about it except the two rows it names — its lane and its recording.
     ///
     /// Those stay columned for the reason a lane's targets do: they are foreign
@@ -494,7 +494,7 @@ impl ConfigField {
         ConfigField::Mute,
     ];
 
-    /// Everything one recording keeps in `recordings_config`, which is
+    /// Everything one recording keeps in `recording_config`, which is
     /// everything about it: a `recordings` row is an identifier and no more.
     ///
     /// **Nothing here is a foreign key and nothing is queried by**, which is

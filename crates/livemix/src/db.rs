@@ -29,7 +29,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigJson, ConfigKey, ConfigValue, DcaId,
+    DcaTarget,
     Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
     RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget,
 };
@@ -107,11 +108,11 @@ fn read_target(kind: i64, port_id: Option<PortId>, bus_id: Option<BusId>) -> Opt
 #[derive(Statements)]
 #[sql(read_only)]
 struct Read {
-    #[sql = "SELECT key, payload FROM config"]
+    #[sql = "SELECT key, value FROM config"]
     select_config: TypedStatement<(), (ConfigKey, String)>,
     // One application-level setting, for the one caller that wants a single row
     // rather than the lot: see [`server_config`].
-    #[sql = "SELECT payload FROM config WHERE key = ?1"]
+    #[sql = "SELECT value FROM config WHERE key = ?1"]
     select_config_payload: TypedStatement<(ConfigKey,), (String,)>,
     // Keyed like every other keyed table here, so a row whose key this build has
     // no `ConfigField` for does not parse and is skipped rather than loaded as
@@ -120,53 +121,33 @@ struct Read {
     select_cache: TypedStatement<(), (ConfigKey, ConfigValue)>,
     #[sql = "SELECT id FROM sessions"]
     select_sessions: TypedStatement<(), (SessionId,)>,
-    #[sql = "SELECT session_id, key, value FROM sessions_config"]
-    select_sessions_config: TypedStatement<(), (SessionId, ConfigKey, ConfigValue)>,
-    #[sql = "SELECT session_id, key, payload FROM session_config"]
+    // **What a session is and what it is showing, in one table.** Which of the
+    // two a row is, is decided by its key and by nothing else: `name`, `color`
+    // and `text-color` (`ConfigField::SESSION`) are what a session *is*, and
+    // everything else — `layout`, `window[0x1f]`, `dock.left` — is what it
+    // shows. Read as text, because a payload is a JSON document this side never
+    // looks inside and a keyed value is JSON too; see `session_value`.
+    #[sql = "SELECT session_id, key, value FROM session_config"]
     select_session_config: TypedStatement<(), (SessionId, ConfigKey, String)>,
-    // Everything one session holds, from both of the tables that hold it.
+    // Everything one session holds, in the order it reads best.
     //
-    // A session's configuration is spread across two on purpose (what a
-    // session *is* is keyed values, what it is *showing* is JSON payloads), and
-    // since the workspace became a row per window and a row per dock there are
-    // as many rows as there are things on screen. That is what makes it quick
-    // to write and slow to read: answering "what is this session set to" is two
-    // queries and a mental join, against keys like `window[0x1f]` that only
-    // mean something beside each other.
-    //
-    // One row per setting, and nothing saying which table it came from, because
-    // the key already says. The two halves draw on one closed set of
-    // `ConfigField`s and take disjoint parts of it: `name`, `color` and
-    // `text-color` are what a session *is*, and everything else is what it
-    // shows. A column restating that is a second copy to keep in step, and
-    // whoever reads this back has to know the keys anyway to know what a value
-    // means.
-    //
-    // That leans on the keys being unique across the two tables, which nothing
-    // enforces, so it is worth saying: a setting added to one half under a key
-    // the other half already uses comes back here as two rows that cannot be
-    // told apart. Pick another name.
-    // Nothing is cast on the way out. `sessions_config.value` is `ANY` and the
-    // whole chain carries a dynamic value (`ConfigValue` here, `ANY` in the
-    // column, and the same on the wire), so an integer arrives as an integer
-    // and whoever reads it converts if it wants to. Flattening it to text would
-    // be this query deciding, once, that nothing downstream is allowed to know
-    // what a value *is*.
-    #[sql = "SELECT key, value FROM sessions_config WHERE session_id = ?1"]
-    #[sql = "UNION ALL"]
-    #[sql = "SELECT key, payload FROM session_config WHERE session_id = ?1"]
-    #[sql = "ORDER BY 1"]
-    select_session_settings: TypedStatement<(SessionId,), (ConfigKey, ConfigValue)>,
+    // Since the workspace became a row per window and a row per dock there are
+    // as many rows as there are things on screen, against keys like
+    // `window[0x1f]` that only mean something beside each other — which is what
+    // made answering "what is this session set to" worth a statement of its
+    // own.
+    #[sql = "SELECT key, value FROM session_config WHERE session_id = ?1 ORDER BY 1"]
+    select_session_settings: TypedStatement<(SessionId,), (ConfigKey, String)>,
     // **A port is an identifier and a side of the graph.** Everything else it is
-    // comes out of `ports_config` below, keyed; see the schema for why.
+    // comes out of `port_config` below, keyed; see the schema for why.
     #[sql = "SELECT id, direction FROM ports"]
     select_ports: TypedStatement<(), (PortId, Direction)>,
-    #[sql = "SELECT port_id, key, value FROM ports_config"]
-    select_ports_config: TypedStatement<(), (PortId, ConfigKey, ConfigValue)>,
+    #[sql = "SELECT port_id, key, value FROM port_config"]
+    select_port_config: TypedStatement<(), (PortId, ConfigKey, ConfigJson)>,
     #[sql = "SELECT id FROM buses"]
     select_buses: TypedStatement<(), (BusId,)>,
-    #[sql = "SELECT bus_id, key, value FROM buses_config"]
-    select_buses_config: TypedStatement<(), (BusId, ConfigKey, ConfigValue)>,
+    #[sql = "SELECT bus_id, key, value FROM bus_config"]
+    select_bus_config: TypedStatement<(), (BusId, ConfigKey, ConfigJson)>,
     #[sql = "SELECT bus_id, from_port, enabled, gain, balance, mute, solo, solo_safe, analyze, meter, insertion, channels FROM bus_input_links"]
     select_bus_input_links: TypedStatement<
         (),
@@ -191,8 +172,8 @@ struct Read {
     select_port_output_links: TypedStatement<(), (PortId, PortId, ChannelMap, Insertion)>,
     #[sql = "SELECT id FROM dcas"]
     select_dcas: TypedStatement<(), (DcaId,)>,
-    #[sql = "SELECT dca_id, key, value FROM dcas_config"]
-    select_dcas_config: TypedStatement<(), (DcaId, ConfigKey, ConfigValue)>,
+    #[sql = "SELECT dca_id, key, value FROM dca_config"]
+    select_dca_config: TypedStatement<(), (DcaId, ConfigKey, ConfigJson)>,
     #[sql = "SELECT dca_id, kind, port_id, bus_id FROM dca_targets"]
     select_dca_targets: TypedStatement<(), (DcaId, i64, Option<PortId>, Option<BusId>)>,
     #[sql = "SELECT id, port_id, channel, direction, rules, enabled FROM graph_links"]
@@ -213,8 +194,8 @@ struct Read {
     select_port_plugin_sidechains: TypedStatement<(), (PluginId, PortId, Insertion, ChannelMap)>,
     #[sql = "SELECT plugin_id, output, to_port, channels FROM port_plugin_taps"]
     select_port_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
-    #[sql = "SELECT plugin_id, key, value FROM port_plugin_settings"]
-    select_port_plugin_settings: TypedStatement<(), (PluginId, String, ConfigValue)>,
+    #[sql = "SELECT plugin_id, key, value FROM port_plugin_config"]
+    select_port_plugin_config: TypedStatement<(), (PluginId, String, ConfigJson)>,
 
     #[sql = "SELECT id, bus_id, kind FROM bus_plugins"]
     select_bus_plugins: TypedStatement<(), (PluginId, BusId, String)>,
@@ -222,8 +203,8 @@ struct Read {
     select_bus_plugin_sidechains: TypedStatement<(), (PluginId, PortId, Insertion, ChannelMap)>,
     #[sql = "SELECT plugin_id, output, to_port, channels FROM bus_plugin_taps"]
     select_bus_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
-    #[sql = "SELECT plugin_id, key, value FROM bus_plugin_settings"]
-    select_bus_plugin_settings: TypedStatement<(), (PluginId, String, ConfigValue)>,
+    #[sql = "SELECT plugin_id, key, value FROM bus_plugin_config"]
+    select_bus_plugin_config: TypedStatement<(), (PluginId, String, ConfigJson)>,
 
     // Recording tracks. `kind` with two nullable columns is how a strip is named
     // here, exactly as `dca_targets` names one, so it is read the same way: as
@@ -234,7 +215,7 @@ struct Read {
     // reason: a lane whose feed names neither table has no feed, which is the
     // ordinary state and not an error.
     // **A lane's row is its two targets.** Everything else it is comes out of
-    // `tracks_config` below, keyed; see the schema for why the targets are the
+    // `track_config` below, keyed; see the schema for why the targets are the
     // exception.
     #[sql = "SELECT id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id FROM tracks"]
     select_tracks: TypedStatement<
@@ -249,16 +230,16 @@ struct Read {
             Option<BusId>,
         ),
     >,
-    #[sql = "SELECT track_id, key, value FROM tracks_config"]
-    select_tracks_config: TypedStatement<(), (TrackId, ConfigKey, ConfigValue)>,
+    #[sql = "SELECT track_id, key, value FROM track_config"]
+    select_track_config: TypedStatement<(), (TrackId, ConfigKey, ConfigJson)>,
     #[sql = "SELECT id, track_id, recording_id FROM snippets"]
     select_snippets: TypedStatement<(), (SnippetId, TrackId, RecordingId)>,
-    #[sql = "SELECT snippet_id, key, value FROM snippets_config"]
-    select_snippets_config: TypedStatement<(), (SnippetId, ConfigKey, ConfigValue)>,
+    #[sql = "SELECT snippet_id, key, value FROM snippet_config"]
+    select_snippet_config: TypedStatement<(), (SnippetId, ConfigKey, ConfigJson)>,
     #[sql = "SELECT id FROM recordings"]
     select_recordings: TypedStatement<(), (RecordingId,)>,
-    #[sql = "SELECT recording_id, key, value FROM recordings_config"]
-    select_recordings_config: TypedStatement<(), (RecordingId, ConfigKey, ConfigValue)>,
+    #[sql = "SELECT recording_id, key, value FROM recording_config"]
+    select_recording_config: TypedStatement<(), (RecordingId, ConfigKey, ConfigJson)>,
 }
 
 /// Every configuration row a session carries. A session is a view rather than
@@ -299,8 +280,8 @@ struct Write {
     #[sql = "ROLLBACK"]
     rollback: TypedStatement<(), ()>,
 
-    #[sql = "INSERT INTO config (key, payload) VALUES (?, ?)"]
-    #[sql = "ON CONFLICT(key) DO UPDATE SET payload = excluded.payload"]
+    #[sql = "INSERT INTO config (key, value) VALUES (?, ?)"]
+    #[sql = "ON CONFLICT(key) DO UPDATE SET value = excluded.value"]
     upsert_config: TypedStatement<(ConfigKey, String), ()>,
 
     #[sql = "INSERT INTO cache (key, value) VALUES (?, ?)"]
@@ -313,12 +294,14 @@ struct Write {
     upsert_session: TypedStatement<(SessionId,), ()>,
     #[sql = "DELETE FROM sessions WHERE id = ?"]
     delete_session: TypedStatement<(SessionId,), ()>,
-    #[sql = "INSERT INTO sessions_config (session_id, key, value) VALUES (?, ?, ?)"]
+    // **One statement for both halves of the table**, because both write JSON
+    // into one column: what a session *is* arrives as a `ConfigValue` and is
+    // rendered on the way in, and what it is *showing* is already a document
+    // and goes in verbatim. Two statements over the same row would be two
+    // spellings of one write.
+    #[sql = "INSERT INTO session_config (session_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(session_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_session_config: TypedStatement<(SessionId, ConfigKey, ConfigValue), ()>,
-    #[sql = "INSERT INTO session_config (session_id, key, payload) VALUES (?, ?, ?)"]
-    #[sql = "ON CONFLICT(session_id, key) DO UPDATE SET payload = excluded.payload"]
-    upsert_session_setting: TypedStatement<(SessionId, ConfigKey, String), ()>,
+    upsert_session_config: TypedStatement<(SessionId, ConfigKey, String), ()>,
     #[sql = "DELETE FROM config WHERE key = ?"]
     delete_config: TypedStatement<(ConfigKey,), ()>,
     #[sql = "DELETE FROM session_config WHERE session_id = ? AND key = ?"]
@@ -330,9 +313,9 @@ struct Write {
     #[sql = "DELETE FROM ports WHERE id = ?"]
     delete_port: TypedStatement<(PortId,), ()>,
 
-    #[sql = "INSERT INTO ports_config (port_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "INSERT INTO port_config (port_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(port_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_port_config: TypedStatement<(PortId, ConfigKey, ConfigValue), ()>,
+    upsert_port_config: TypedStatement<(PortId, ConfigKey, ConfigJson), ()>,
 
     // A bus's row is its identifier. `DO NOTHING` rather than an update, because
     // there is nothing left in the row to update: what a bus *is* is every one
@@ -340,9 +323,9 @@ struct Write {
     #[sql = "INSERT INTO buses (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
     upsert_bus: TypedStatement<(BusId,), ()>,
 
-    #[sql = "INSERT INTO buses_config (bus_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "INSERT INTO bus_config (bus_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(bus_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_bus_config: TypedStatement<(BusId, ConfigKey, ConfigValue), ()>,
+    upsert_bus_config: TypedStatement<(BusId, ConfigKey, ConfigJson), ()>,
     #[sql = "DELETE FROM buses WHERE id = ?"]
     delete_bus: TypedStatement<(BusId,), ()>,
     #[sql = "DELETE FROM bus_input_links WHERE bus_id = ?"]
@@ -393,9 +376,9 @@ struct Write {
     // meter, no analyzer.
     #[sql = "INSERT INTO dcas (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
     upsert_dca: TypedStatement<(DcaId,), ()>,
-    #[sql = "INSERT INTO dcas_config (dca_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "INSERT INTO dca_config (dca_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(dca_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_dca_config: TypedStatement<(DcaId, ConfigKey, ConfigValue), ()>,
+    upsert_dca_config: TypedStatement<(DcaId, ConfigKey, ConfigJson), ()>,
     #[sql = "DELETE FROM dcas WHERE id = ?"]
     delete_dca: TypedStatement<(DcaId,), ()>,
 
@@ -448,9 +431,9 @@ struct Write {
     upsert_port_plugin_sidechain: TypedStatement<(PluginId, PortId, Insertion, ChannelMap), ()>,
     #[sql = "DELETE FROM port_plugin_sidechains WHERE plugin_id = ?"]
     delete_port_plugin_sidechain: TypedStatement<(PluginId,), ()>,
-    #[sql = "INSERT INTO port_plugin_settings (plugin_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "INSERT INTO port_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_port_plugin_setting: TypedStatement<(PluginId, String, ConfigValue), ()>,
+    upsert_port_plugin_setting: TypedStatement<(PluginId, String, ConfigJson), ()>,
 
     #[sql = "INSERT INTO bus_plugins (id, bus_id, kind) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET bus_id = excluded.bus_id, kind = excluded.kind"]
@@ -470,9 +453,9 @@ struct Write {
     upsert_bus_plugin_sidechain: TypedStatement<(PluginId, PortId, Insertion, ChannelMap), ()>,
     #[sql = "DELETE FROM bus_plugin_sidechains WHERE plugin_id = ?"]
     delete_bus_plugin_sidechain: TypedStatement<(PluginId,), ()>,
-    #[sql = "INSERT INTO bus_plugin_settings (plugin_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "INSERT INTO bus_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_bus_plugin_setting: TypedStatement<(PluginId, String, ConfigValue), ()>,
+    upsert_bus_plugin_setting: TypedStatement<(PluginId, String, ConfigJson), ()>,
 
     // Recording tracks. `kind` carries the same discriminants `dca_targets`
     // does, for the same reason and read the same way.
@@ -494,9 +477,9 @@ struct Write {
         ),
         (),
     >,
-    #[sql = "INSERT INTO tracks_config (track_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "INSERT INTO track_config (track_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(track_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_track_config: TypedStatement<(TrackId, ConfigKey, ConfigValue), ()>,
+    upsert_track_config: TypedStatement<(TrackId, ConfigKey, ConfigJson), ()>,
     // The snippets go with it through the schema's cascade, so there is no
     // statement that deletes them on their own. Their *files* do not, and are
     // reaped separately; see `crate::tracks`.
@@ -513,9 +496,9 @@ struct Write {
     #[sql = "ON CONFLICT(id) DO UPDATE SET track_id = excluded.track_id,"]
     #[sql = "recording_id = excluded.recording_id"]
     upsert_snippet: TypedStatement<(SnippetId, TrackId, RecordingId), ()>,
-    #[sql = "INSERT INTO snippets_config (snippet_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "INSERT INTO snippet_config (snippet_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(snippet_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_snippet_config: TypedStatement<(SnippetId, ConfigKey, ConfigValue), ()>,
+    upsert_snippet_config: TypedStatement<(SnippetId, ConfigKey, ConfigJson), ()>,
     // The keyed rows go with it through the schema's cascade.
     #[sql = "DELETE FROM snippets WHERE id = ?"]
     delete_snippet: TypedStatement<(SnippetId,), ()>,
@@ -526,9 +509,9 @@ struct Write {
     // from the identifier this row hands out.
     #[sql = "INSERT INTO recordings (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
     upsert_recording: TypedStatement<(RecordingId,), ()>,
-    #[sql = "INSERT INTO recordings_config (recording_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "INSERT INTO recording_config (recording_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(recording_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_recording_config: TypedStatement<(RecordingId, ConfigKey, ConfigValue), ()>,
+    upsert_recording_config: TypedStatement<(RecordingId, ConfigKey, ConfigJson), ()>,
     // The keyed rows go with it through the schema's cascade.
     #[sql = "DELETE FROM recordings WHERE id = ?"]
     delete_recording: TypedStatement<(RecordingId,), ()>,
@@ -1162,18 +1145,22 @@ impl Db {
         Ok(found)
     }
 
-    /// Everything one session holds, in key order, each value as the type it is
+    /// Everything one session holds, in key order, each value as the JSON it is
     /// stored as.
     ///
     /// Read rather than loaded: this is not part of building the model (the
     /// model is assembled once at startup by [`Db::load`] and kept in shared
     /// state from then on), but for looking at what a session is actually set
-    /// to, which is otherwise spread over two tables and as many rows as the
-    /// session has things on screen. See `select_session_settings`.
+    /// to, which is otherwise as many rows as the session has things on screen.
+    ///
+    /// **The JSON, not a `ConfigValue`.** Half of these rows are documents that
+    /// have no reading as one — a `layout` is an object — and printing what is
+    /// in the column is the honest answer for something whose whole job is to
+    /// say what the database holds. See `select_session_settings`.
     pub async fn session_settings(
         &self,
         session_id: SessionId,
-    ) -> Result<Vec<(ConfigKey, ConfigValue)>> {
+    ) -> Result<Vec<(ConfigKey, String)>> {
         let mut r = self.pool.clone().shared().await?;
 
         let rows = blocking::spawn("db-session-settings", move || {
@@ -2020,6 +2007,15 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
 /// opens, which is what makes a failure part-way through recoverable.
 fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
     for op in ops {
+        let name = op_name(&op);
+        apply_one(w, op).with_context(|| format!("Applying {name}"))?;
+    }
+
+    Ok(())
+}
+
+fn apply_one(w: &mut Write, op: Op) -> Result<()> {
+    {
         match op {
             Op::UpsertConfig { key, payload } => {
                 w.upsert_config.execute((key, payload))?;
@@ -2031,10 +2027,11 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 w.upsert_session.execute((id,))?;
             }
             Op::UpsertSessionConfig { id, key, value } => {
-                w.upsert_session_config.execute((id, key, value))?;
+                w.upsert_session_config
+                    .execute((id, key, value.to_json()))?;
             }
             Op::UpsertSessionSetting { id, key, payload } => {
-                w.upsert_session_setting.execute((id, key, payload))?;
+                w.upsert_session_config.execute((id, key, payload))?;
             }
             Op::RemoveConfig { key } => {
                 w.delete_config.execute((key,))?;
@@ -2051,10 +2048,10 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 w.upsert_port.execute((id, direction))?;
             }
             Op::UpsertPortConfig { id, key, value } => {
-                w.upsert_port_config.execute((id, key, value))?;
+                w.upsert_port_config.execute((id, key, ConfigJson(Some(value))))?;
             }
             Op::UpsertBusConfig { id, key, value } => {
-                w.upsert_bus_config.execute((id, key, value))?;
+                w.upsert_bus_config.execute((id, key, ConfigJson(Some(value))))?;
             }
             Op::RemovePort(id) => {
                 w.delete_port.execute((id,))?;
@@ -2073,7 +2070,7 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 w.upsert_dca.execute((id,))?;
             }
             Op::UpsertDcaConfig { id, key, value } => {
-                w.upsert_dca_config.execute((id, key, value))?;
+                w.upsert_dca_config.execute((id, key, ConfigJson(Some(value))))?;
             }
             Op::RemoveDca(id) => {
                 // Its configuration and what it was riding go with it through
@@ -2231,10 +2228,10 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 value,
             } => match host {
                 ChainHost::Port { .. } => {
-                    w.upsert_port_plugin_setting.execute((id, key, value))?;
+                    w.upsert_port_plugin_setting.execute((id, key, ConfigJson(Some(value))))?;
                 }
                 ChainHost::Bus { .. } => {
-                    w.upsert_bus_plugin_setting.execute((id, key, value))?;
+                    w.upsert_bus_plugin_setting.execute((id, key, ConfigJson(Some(value))))?;
                 }
             },
             Op::UpsertTrack { id, target, feed } => {
@@ -2260,7 +2257,7 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 ))?;
             }
             Op::UpsertTrackConfig { id, key, value } => {
-                w.upsert_track_config.execute((id, key, value))?;
+                w.upsert_track_config.execute((id, key, ConfigJson(Some(value))))?;
             }
             Op::RemoveTrack(id) => {
                 // Its configuration and its takes go with it through the
@@ -2276,7 +2273,7 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 w.upsert_snippet.execute((id, track_id, recording_id))?;
             }
             Op::UpsertSnippetConfig { id, key, value } => {
-                w.upsert_snippet_config.execute((id, key, value))?;
+                w.upsert_snippet_config.execute((id, key, ConfigJson(Some(value))))?;
             }
             Op::RemoveSnippet(id) => {
                 w.delete_snippet.execute((id,))?;
@@ -2285,7 +2282,7 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 w.upsert_recording.execute((id,))?;
             }
             Op::UpsertRecordingConfig { id, key, value } => {
-                w.upsert_recording_config.execute((id, key, value))?;
+                w.upsert_recording_config.execute((id, key, ConfigJson(Some(value))))?;
             }
             Op::RemoveRecording(id) => {
                 w.delete_recording.execute((id,))?;
@@ -2294,6 +2291,53 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Which op a failure was applying.
+///
+/// The variant's name and nothing more: an op carries values that are somebody's
+/// mixer, and a log line is not the place for them. What a failed write needs
+/// said is which statement it was — the rest is in the error.
+fn op_name(op: &Op) -> &'static str {
+    match op {
+        Op::UpsertConfig { .. } => "UpsertConfig",
+        Op::UpsertCache { .. } => "UpsertCache",
+        Op::UpsertSession(..) => "UpsertSession",
+        Op::UpsertSessionConfig { .. } => "UpsertSessionConfig",
+        Op::UpsertSessionSetting { .. } => "UpsertSessionSetting",
+        Op::RemoveSessionSetting { .. } => "RemoveSessionSetting",
+        Op::RemoveSession(..) => "RemoveSession",
+        Op::RemoveConfig { .. } => "RemoveConfig",
+        Op::UpsertPort { .. } => "UpsertPort",
+        Op::UpsertPortConfig { .. } => "UpsertPortConfig",
+        Op::RemovePort(..) => "RemovePort",
+        Op::UpsertBus { .. } => "UpsertBus",
+        Op::UpsertBusConfig { .. } => "UpsertBusConfig",
+        Op::RemoveBus(..) => "RemoveBus",
+        Op::UpsertBusInput { .. } => "UpsertBusInput",
+        Op::UpsertBusOutput { .. } => "UpsertBusOutput",
+        Op::UpsertPortOutput { .. } => "UpsertPortOutput",
+        Op::UpsertDca { .. } => "UpsertDca",
+        Op::UpsertDcaConfig { .. } => "UpsertDcaConfig",
+        Op::RemoveDca(..) => "RemoveDca",
+        Op::AssignDcaTarget { .. } => "AssignDcaTarget",
+        Op::UpsertGraphLink { .. } => "UpsertGraphLink",
+        Op::RemoveGraphLink(..) => "RemoveGraphLink",
+        Op::SetPluginSidechain { .. } => "SetPluginSidechain",
+        Op::ReplacePluginTaps { .. } => "ReplacePluginTaps",
+        Op::UpsertPlugin { .. } => "UpsertPlugin",
+        Op::UpsertPluginSetting { .. } => "UpsertPluginSetting",
+        Op::RemovePlugin { .. } => "RemovePlugin",
+        Op::UpsertTrack { .. } => "UpsertTrack",
+        Op::UpsertTrackConfig { .. } => "UpsertTrackConfig",
+        Op::RemoveTrack(..) => "RemoveTrack",
+        Op::UpsertSnippet { .. } => "UpsertSnippet",
+        Op::UpsertSnippetConfig { .. } => "UpsertSnippetConfig",
+        Op::RemoveSnippet(..) => "RemoveSnippet",
+        Op::UpsertRecording { .. } => "UpsertRecording",
+        Op::UpsertRecordingConfig { .. } => "UpsertRecordingConfig",
+        Op::RemoveRecording(..) => "RemoveRecording",
+    }
 }
 
 /// One value of a strip, as it is stored.
@@ -2623,28 +2667,37 @@ fn load_all(r: &mut Read) -> Result<Config> {
         );
     }
 
-    let mut q = r.select_sessions_config.query()?;
-
-    while let Some((id, key, value)) = q.next()? {
-        let Some(session) = sessions.get_mut(&id) else {
-            continue;
-        };
-
-        session.set_config(key, &value);
-    }
-
+    // **One table, two halves, told apart by the key.** `ConfigField::SESSION`
+    // is what a session *is* — its name and its colours, read as a keyed value
+    // like a strip's — and every other key is a JSON document it is *showing*,
+    // which this side never looks inside and carries as the text it is.
     let mut session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, String>> = BTreeMap::new();
     let mut q = r.select_session_config.query()?;
 
     while let Some((id, key, payload)) = q.next()? {
-        session_config.entry(id).or_default().insert(key, payload);
+        let own = ConfigField::from_key(&key).is_some_and(|f| ConfigField::SESSION.contains(&f));
+
+        if !own {
+            session_config.entry(id).or_default().insert(key, payload);
+            continue;
+        }
+
+        let Some(session) = sessions.get_mut(&id) else {
+            continue;
+        };
+
+        // A value this build cannot read leaves the default standing, exactly
+        // as a key it has no field for does.
+        if let Some(value) = ConfigValue::from_json(&payload) {
+            session.set_config(key, &value);
+        }
     }
 
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
     // **A port row is its identifier and its side of the graph.** Everything
-    // else starts at its default here and is filled in from `ports_config`
+    // else starts at its default here and is filled in from `port_config`
     // below, which means a strip nobody has touched is a row and nothing else —
     // and a missing key is the default rather than a failed load.
     while let Some((id, direction)) = q.next()? {
@@ -2681,9 +2734,15 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     // A key this build has no field for is skipped rather than failing the load:
     // a database written by a newer build stays readable by an older one.
-    let mut q = r.select_ports_config.query()?;
+    let mut q = r.select_port_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, ConfigJson(value))) = q.next()? {
+        // A value this build cannot read leaves the default standing, exactly
+        // as a key it has no field for does.
+        let Some(value) = value else {
+            continue;
+        };
+
         let Some(port) = ports.iter_mut().find(|p| p.id == id) else {
             continue;
         };
@@ -2742,9 +2801,15 @@ fn load_all(r: &mut Read) -> Result<Config> {
         );
     }
 
-    let mut q = r.select_buses_config.query()?;
+    let mut q = r.select_bus_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, ConfigJson(value))) = q.next()? {
+        // A value this build cannot read leaves the default standing, exactly
+        // as a key it has no field for does.
+        let Some(value) = value else {
+            continue;
+        };
+
         let Some(bus) = buses.get_mut(&id) else {
             continue;
         };
@@ -2817,9 +2882,15 @@ fn load_all(r: &mut Read) -> Result<Config> {
         );
     }
 
-    let mut q = r.select_dcas_config.query()?;
+    let mut q = r.select_dca_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, ConfigJson(value))) = q.next()? {
+        // A value this build cannot read leaves the default standing, exactly
+        // as a key it has no field for does.
+        let Some(value) = value else {
+            continue;
+        };
+
         let Some(dca) = dcas.get_mut(&id) else {
             continue;
         };
@@ -2867,7 +2938,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     // Settings are read in one pass per table and joined onto their plugins in
     // memory, rather than a query per plugin.
-    let mut port_settings = load_settings(r.select_port_plugin_settings.query()?)?;
+    let mut port_settings = load_settings(r.select_port_plugin_config.query()?)?;
     let mut port_sidechains = load_sidechains(r.select_port_plugin_sidechains.query()?)?;
     let mut port_taps = load_taps(r.select_port_plugin_taps.query()?)?;
     let mut plugins: BTreeMap<ChainHost, Vec<Plugin>> = BTreeMap::new();
@@ -2891,7 +2962,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             ));
     }
 
-    let mut bus_settings = load_settings(r.select_bus_plugin_settings.query()?)?;
+    let mut bus_settings = load_settings(r.select_bus_plugin_config.query()?)?;
     let mut bus_sidechains = load_sidechains(r.select_bus_plugin_sidechains.query()?)?;
     let mut bus_taps = load_taps(r.select_bus_plugin_taps.query()?)?;
     let mut q = r.select_bus_plugins.query()?;
@@ -2943,7 +3014,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         });
 
         // Everything but the two targets starts at its default here and is
-        // filled in from `tracks_config` below; see the `tracks` table.
+        // filled in from `track_config` below; see the `tracks` table.
         tracks.insert(
             id,
             Track {
@@ -2966,9 +3037,15 @@ fn load_all(r: &mut Read) -> Result<Config> {
         );
     }
 
-    let mut q = r.select_tracks_config.query()?;
+    let mut q = r.select_track_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, ConfigJson(value))) = q.next()? {
+        // A value this build cannot read leaves the default standing, exactly
+        // as a key it has no field for does.
+        let Some(value) = value else {
+            continue;
+        };
+
         let Some(track) = tracks.get_mut(&id) else {
             continue;
         };
@@ -2983,7 +3060,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     while let Some((id,)) = q.next()? {
         // Everything starts at its default here and is filled in from
-        // `recordings_config` below; see the `recordings` table.
+        // `recording_config` below; see the `recordings` table.
         recordings.insert(
             id,
             crate::config::Recording {
@@ -2998,9 +3075,15 @@ fn load_all(r: &mut Read) -> Result<Config> {
         );
     }
 
-    let mut q = r.select_recordings_config.query()?;
+    let mut q = r.select_recording_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, ConfigJson(value))) = q.next()? {
+        // A value this build cannot read leaves the default standing, exactly
+        // as a key it has no field for does.
+        let Some(value) = value else {
+            continue;
+        };
+
         let Some(recording) = recordings.get_mut(&id) else {
             continue;
         };
@@ -3044,7 +3127,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         }
 
         // Everything but the two references starts at its default here and is
-        // filled in from `snippets_config` below; see the `snippets` table.
+        // filled in from `snippet_config` below; see the `snippets` table.
         track.snippets.insert(
             id,
             Snippet {
@@ -3061,9 +3144,15 @@ fn load_all(r: &mut Read) -> Result<Config> {
         snippet_lanes.insert(id, track_id);
     }
 
-    let mut q = r.select_snippets_config.query()?;
+    let mut q = r.select_snippet_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, ConfigJson(value))) = q.next()? {
+        // A value this build cannot read leaves the default standing, exactly
+        // as a key it has no field for does.
+        let Some(value) = value else {
+            continue;
+        };
+
         let Some(snippet) = snippet_lanes
             .get(&id)
             .and_then(|track_id| tracks.get_mut(track_id))
@@ -3142,13 +3231,20 @@ fn plugin_from(
 
 /// Collect a settings table into a map per plugin.
 fn load_settings(
-    mut q: sqll::BoundStatement<'_, (), (PluginId, String, ConfigValue)>,
+    mut q: sqll::BoundStatement<'_, (), (PluginId, String, ConfigJson)>,
 ) -> Result<BTreeMap<PluginId, BTreeMap<ConfigKey, ConfigValue>>> {
     let mut settings: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
 
-    while let Some((plugin_id, key, value)) = q.next()? {
+    while let Some((plugin_id, key, ConfigJson(value))) = q.next()? {
         let Ok(key) = key.parse::<ConfigKey>() else {
             tracing::warn!(?plugin_id, key, "Skipping invalid plugin setting key");
+            continue;
+        };
+
+        // A value this build cannot read leaves the parameter at its
+        // descriptor's default, exactly as an absent row does.
+        let Some(value) = value else {
+            tracing::warn!(?plugin_id, %key, "Skipping unreadable plugin setting");
             continue;
         };
 
@@ -3859,7 +3955,7 @@ mod tests {
                         key,
                         payload: r#"{"version":1}"#.to_owned(),
                     },
-                    // No such port, so `ports_config.port_id` has nothing to
+                    // No such port, so `port_config.port_id` has nothing to
                     // reference and the statement fails inside the transaction.
                     Op::UpsertPortConfig {
                         id: PortId::new(0xdead),
@@ -4157,12 +4253,28 @@ mod tests {
     /// being closed. See `memory_db`.
     #[tokio::test]
     async fn a_database_that_already_had_columns_is_carried_into_the_keyed_tables() -> Result<()> {
-        const IDS: [&str; 5] = [
+        const IDS: [&str; 6] = [
             "2026-08-17-01-strips-are-keyed.sql",
             "2026-08-17-02-lanes-are-keyed.sql",
             "2026-08-17-03-plugins-are-keyed.sql",
             "2026-08-19-01-takes-are-keyed.sql",
             "2026-08-19-02-recordings-are-keyed.sql",
+            "2026-08-19-03-config-is-json.sql",
+        ];
+
+        /// The keyed tables under the names and the column type they had before
+        /// `2026-08-19-03`, so that the migrations above them have somewhere to
+        /// write. Each is put back empty: the rows are made by the very
+        /// migrations under test.
+        const KEYED: [(&str, &str, &str); 8] = [
+            ("port_config", "ports_config", "port_id"),
+            ("bus_config", "buses_config", "bus_id"),
+            ("dca_config", "dcas_config", "dca_id"),
+            ("track_config", "tracks_config", "track_id"),
+            ("snippet_config", "snippets_config", "snippet_id"),
+            ("recording_config", "recordings_config", "recording_id"),
+            ("port_plugin_config", "port_plugin_settings", "plugin_id"),
+            ("bus_plugin_config", "bus_plugin_settings", "plugin_id"),
         ];
 
         let dir = tempfile::tempdir()?;
@@ -4180,6 +4292,42 @@ mod tests {
                 q.bind(id)?;
                 q.next::<()>()?;
             }
+
+            // **The keyed tables put back under their old names**, holding an
+            // `ANY` value, because the migrations above this one write into
+            // them by name — and because the last of them is what turns them
+            // into the singular, JSON-holding tables the base schema declares.
+            for (new, old, id) in KEYED {
+                c.execute(format!("DROP TABLE {new}"))
+                    .with_context(|| format!("Dropping {new}"))?;
+
+                c.execute(format!(
+                    "CREATE TABLE {old} ({id} INTEGER NOT NULL, key TEXT NOT NULL,
+                     value ANY NOT NULL, PRIMARY KEY ({id}, key)) STRICT"
+                ))
+                .with_context(|| format!("Restoring {old}"))?;
+            }
+
+            // And the two session tables, which that migration merged, and the
+            // global one, whose column it renamed.
+            c.execute(
+                "CREATE TABLE sessions_config (session_id INTEGER NOT NULL, key TEXT NOT NULL,
+                 value ANY NOT NULL, PRIMARY KEY (session_id, key)) STRICT",
+            )
+            .context("Restoring sessions_config")?;
+
+            c.execute("INSERT INTO sessions_config (session_id, key, value) VALUES (0, 'name', 'default')")
+                .context("Seeding the session name")?;
+
+            c.execute("DROP TABLE session_config")?;
+            c.execute(
+                "CREATE TABLE session_config (session_id INTEGER NOT NULL, key TEXT NOT NULL,
+                 payload TEXT NOT NULL, PRIMARY KEY (session_id, key)) STRICT",
+            )
+            .context("Restoring session_config")?;
+
+            c.execute("ALTER TABLE config RENAME COLUMN value TO payload")
+                .context("Restoring config.payload")?;
 
             // The columns as they stood before this migration, and a port whose
             // every one of them is away from its default — a column copied from
@@ -4377,8 +4525,8 @@ mod tests {
         Ok(())
     }
 
-    /// Everything one session holds, from both of the tables that hold it, in
-    /// one place and in a readable order.
+    /// Everything one session holds — what it *is* and what it is *showing* —
+    /// in one keyspace and in a readable order.
     #[tokio::test]
     async fn session_settings_lists_both_halves_of_a_sessions_configuration() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -4426,25 +4574,29 @@ mod tests {
             .map(|(key, value)| (key.to_string(), value))
             .collect::<Vec<_>>();
 
-        // Both halves, in one keyspace and in key order. Which table a row came
-        // from is not said, because the key says it: the two take disjoint parts
-        // of one closed set of fields.
+        // Both halves, in one keyspace and in key order. Which half a row is in
+        // is not said, because the key says it: the two take disjoint parts of
+        // one closed set of fields.
+        //
+        // **Every value is the JSON in its column**, which is what makes the two
+        // halves one table: a name is a JSON string, a dock share is a JSON
+        // number, and a layout is the document it always was.
         assert_eq!(
             rows,
             vec![
-                ("color".to_owned(), text("#ff0000")),
-                ("dock.left".to_owned(), text("30.0")),
-                ("layout".to_owned(), text(r#"{"version":6}"#)),
-                ("mix[0x2]".to_owned(), text(r#"{"version":3}"#)),
-                ("name".to_owned(), text("default")),
-                ("text-color".to_owned(), text("#00000000")),
-                ("window[0x1f]".to_owned(), text(r#"{"version":1}"#)),
+                ("color".to_owned(), "\"#ff0000\"".to_owned()),
+                ("dock.left".to_owned(), "30.0".to_owned()),
+                ("layout".to_owned(), r#"{"version":6}"#.to_owned()),
+                ("mix[0x2]".to_owned(), r#"{"version":3}"#.to_owned()),
+                ("name".to_owned(), r#""default""#.to_owned()),
+                ("text-color".to_owned(), "\"#00000000\"".to_owned()),
+                ("window[0x1f]".to_owned(), r#"{"version":1}"#.to_owned()),
             ]
         );
 
-        // Nothing is flattened on the way out: `sessions_config.value` is `ANY`,
-        // so a value stored as a number comes back as one and whoever reads it
-        // decides what to do about that.
+        // An integer is stored as a JSON number rather than as a quoted string,
+        // so what a value *is* survives the round trip: a reader working out
+        // what to send back can still tell a count from a name.
         {
             let mut w = db.pool.clone().exclusive().await?;
 
@@ -4461,8 +4613,8 @@ mod tests {
         let rows = db.session_settings(SessionId::DEFAULT).await?;
 
         assert!(
-            rows.iter()
-                .any(|(key, value)| key.matches("level") && *value == ConfigValue::Int(7)),
+            rows.iter().any(|(key, value)| key.matches("level")
+                && ConfigValue::from_json(value) == Some(ConfigValue::Int(7))),
             "a stored integer came back as something else: {rows:?}"
         );
 
@@ -4470,10 +4622,6 @@ mod tests {
         assert!(db.session_settings(SessionId::new(9)).await?.is_empty());
 
         Ok(())
-    }
-
-    fn text(value: &str) -> ConfigValue {
-        ConfigValue::Text(value.to_owned())
     }
 
     /// Which route a database takes is decided by whether it holds anything at
@@ -4859,7 +5007,7 @@ mod tests {
                 .no_mutex()
                 .uri()
                 .open(&path)?;
-            let mut q = c.prepare("SELECT COUNT(*) FROM port_plugin_settings")?;
+            let mut q = c.prepare("SELECT COUNT(*) FROM port_plugin_config")?;
             Ok(q.next::<i64>()?.unwrap_or(0))
         };
 
@@ -5099,3 +5247,4 @@ mod tests {
         Ok(())
     }
 }
+

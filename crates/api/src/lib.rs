@@ -1361,6 +1361,59 @@ impl ConfigValue {
     }
 }
 
+impl ConfigValue {
+    /// This value as the JSON one row of a `*_config` table holds.
+    ///
+    /// **Every keyed table stores JSON**, so that a database livemix wrote can
+    /// be read by anything that can read JSON rather than only by something
+    /// that knows which storage class each key was written with. A scalar is
+    /// its own JSON — `3`, `0.5`, `"main"` — which SQLite's `json_valid`
+    /// accepts and its `json_quote` produces, and which is what let the change
+    /// be a `SELECT` rather than a pass through this code.
+    ///
+    /// Two values have no JSON of their own and answer `null`, which reads back
+    /// as nothing at all and therefore as the key's default: a float that is not
+    /// finite (JSON has no such number), and a blob. Neither is reachable from a
+    /// keyed table — every stored blob is in `cache`, which is `ANY` and not
+    /// JSON — so what this documents is the shape of the answer rather than a
+    /// case anything hits.
+    pub fn to_json(&self) -> String {
+        let value = match self {
+            Self::Int(n) => serde_json::Value::from(*n),
+            Self::Float(n) => serde_json::Number::from_f64(*n)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
+            Self::Text(s) => serde_json::Value::from(s.as_str()),
+            Self::Blob(..) => serde_json::Value::Null,
+        };
+
+        value.to_string()
+    }
+
+    /// A value read back out of a `*_config` table.
+    ///
+    /// `None` for anything that is not one of the three a keyed value can be,
+    /// which reads as an absent row and therefore as the key's default — the
+    /// same forgiveness a value of the wrong shape has always been given.
+    ///
+    /// **An integer stays an integer.** A toggle written as `0` must not come
+    /// back as `0.0`, for the reason the `ANY` column's decoder gave: a reading
+    /// that changed class would stop being the thing it was stored as.
+    pub fn from_json(text: &str) -> Option<Self> {
+        let value: serde_json::Value = serde_json::from_str(text).ok()?;
+
+        match value {
+            serde_json::Value::Bool(v) => Some(Self::Int(i64::from(v))),
+            serde_json::Value::Number(n) => match n.as_i64() {
+                Some(n) => Some(Self::Int(n)),
+                None => Some(Self::Float(n.as_f64()?)),
+            },
+            serde_json::Value::String(s) => Some(Self::Text(s)),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for ConfigValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1417,6 +1470,47 @@ impl ::sqll::BindValue for ConfigValue {
             ConfigValue::Float(n) => n.bind_value(stmt, index),
             ConfigValue::Text(s) => s.as_str().bind_value(stmt, index),
             ConfigValue::Blob(bytes) => bytes.as_slice().bind_value(stmt, index),
+        }
+    }
+}
+
+/// A [`ConfigValue`] as a `*_config` table holds it, which is JSON.
+///
+/// A type of its own rather than the impls above, because the impls above are
+/// still right where they are used: `cache` is an `ANY` column holding one
+/// `musli::storage` blob per key, and nothing about it is JSON or wants to be.
+/// The two homes a value has therefore bind differently, and a wrapper is how
+/// the statement says which one it is talking to.
+///
+/// **An `Option`, because a JSON value this build has no reading for is not a
+/// reason to fail the query.** It reads as an absent row and therefore as the
+/// key's default, which is the same forgiveness a key with no [`ConfigField`]
+/// is given — and it has to be a `None` the loader skips rather than a value
+/// picked here, since "unreadable" and "zero" are very different answers for a
+/// gain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigJson(pub Option<ConfigValue>);
+
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for ConfigJson {
+    type Type = ::sqll::ty::Text;
+
+    #[inline]
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Text) -> ::sqll::Result<Self> {
+        let text = <&str>::from_column(stmt, index)?;
+        Ok(ConfigJson(ConfigValue::from_json(text)))
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for ConfigJson {
+    /// A value with no JSON of its own binds as `null`, which `json_valid`
+    /// accepts and [`ConfigValue::from_json`] reads back as nothing.
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        match &self.0 {
+            Some(value) => value.to_json().as_str().bind_value(stmt, index),
+            None => "null".bind_value(stmt, index),
         }
     }
 }

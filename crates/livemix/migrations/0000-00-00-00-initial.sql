@@ -18,9 +18,13 @@ CREATE TABLE cache (
 
 -- Settings that belong to the machine rather than to whoever is looking at it.
 -- Anything that describes a *view* lives in `session_config` instead.
+--
+-- JSON, like every `*_config` table here: a database livemix wrote can be read
+-- by anything that reads JSON, rather than only by something that knows which
+-- storage class each key was written with.
 CREATE TABLE config (
     key TEXT PRIMARY KEY,
-    payload TEXT NOT NULL CHECK (json_valid(payload))
+    value TEXT NOT NULL CHECK (json_valid(value))
 ) STRICT;
 
 -- No opinion about the graph clock: livemix takes whatever quantum the graph
@@ -34,9 +38,9 @@ CREATE TABLE config (
 -- chose is written down as though somebody had. It is the same rule the
 -- encoders follow, which is why what is seeded and what is written back after
 -- an edit are the same shape rather than one shape here and another there.
-INSERT INTO config (key, payload) VALUES ('graph', '{"version":1}');
+INSERT INTO config (key, value) VALUES ('graph', '{"version":1}');
 
-INSERT INTO config (key, payload) VALUES ('solo', '{"version":1}');
+INSERT INTO config (key, value) VALUES ('solo', '{"version":1}');
 
 -- A session is a saved way of looking at the mixer: which windows are open,
 -- which groups of strips are on show, how many at a time. The model itself is
@@ -51,43 +55,33 @@ CREATE TABLE sessions (
 -- the first client to ask for it.
 INSERT INTO sessions (id) VALUES (0);
 
--- What a session *is*, as opposed to what it is showing. Keyed exactly as a
--- port's or a bus's configuration is, and for the reason `ports` gives; a
--- session's row was already nothing but an identifier, which is the shape the
--- rest of the schema has since taken. Its name and its colours are all it holds
--- today, which is a fact about a session rather than a rule about this table.
-CREATE TABLE sessions_config (
-    session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
-    key TEXT NOT NULL,
-    value ANY NOT NULL,
-    PRIMARY KEY (session_id, key)
-) STRICT;
-
-INSERT INTO sessions_config (session_id, key, value)
-VALUES (0, 'name', 'default');
-
--- The application-level JSON settings a session keeps to itself: the same shape
--- as `config`, one set per session.
+-- What a session is, and what it is showing: its name and colours
+-- (`ConfigField::SESSION`) beside the application-level settings it keeps to
+-- itself, told apart by their key and by nothing else — the same arrangement
+-- that lets a plugin's position share a table with its parameters.
 --
--- The key is a `ConfigKey` in its canonical text, which is what lets one of
--- these name a member rather than only a setting: `layout` is the workspace, and
--- `window[0x1f]` is one window of it. A row per window is what keeps moving one
--- window from rewriting the arrangement of all of them.
+-- A key is a `ConfigKey` in its canonical text, so one can name a member rather
+-- than only a setting: `layout` is the workspace and `window[0x1f]` is one
+-- window of it, which is what keeps moving one window from rewriting the
+-- arrangement of all of them.
 --
--- Nothing is seeded here. A session with no `layout` row has never been
--- arranged, and comes up showing what livemix ships; a session with one and no
--- `window[…]` rows was arranged into an empty workspace, which is a different
--- thing and has to stay tellable from it.
+-- Only the name is seeded. A session with no `layout` row has never been
+-- arranged and comes up showing what livemix ships; one with a `layout` and no
+-- `window[…]` rows was arranged into an empty workspace, and the two have to
+-- stay tellable apart.
 CREATE TABLE session_config (
     session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
-    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    value TEXT NOT NULL CHECK (json_valid(value)),
     PRIMARY KEY (session_id, key)
 ) STRICT;
 
+INSERT INTO session_config (session_id, key, value)
+VALUES (0, 'name', '"default"');
+
 -- A port is an identifier and a side of the graph, and nothing else.
 --
--- **Everything else it is lives in `ports_config`.** That is what the keyed
+-- **Everything else it is lives in `port_config`.** That is what the keyed
 -- table was always for — "so a setting can be added without a schema change" —
 -- and what made it worth actually doing is the flush: persistence coalesces by
 -- key and writes on a clock, so a column and a keyed row cost the same
@@ -115,23 +109,24 @@ CREATE TABLE buses (
 -- in, and every part of how it is mixed. See `api::ConfigField::PORT_ROW` for
 -- the closed set of keys, and the `ports` table above for why they are here.
 --
--- `value ANY`, so a gain is stored as a real, a mute as an integer and a name as
--- text — what a row *is* depends on its key and on nothing else, exactly as it
--- does in `cache`. A key this build has no name for is skipped at load rather
--- than carried around as something nothing can read.
-CREATE TABLE ports_config (
+-- **JSON, like every `*_config` table here.** A gain is `0.5`, a mute is `1`
+-- and a name is `"main"` — each its own JSON, so what a row holds depends on
+-- its key and on nothing else while still being readable by anything that
+-- reads JSON. A key this build has no name for, or a value it cannot read, is
+-- skipped at load rather than carried around as something nothing can use.
+CREATE TABLE port_config (
     port_id INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
-    value ANY NOT NULL,
+    value TEXT NOT NULL CHECK (json_valid(value)),
     PRIMARY KEY (port_id, key)
 ) STRICT;
 
 -- The same for a bus, minus the two a bus has no answer for: it is a mix rather
 -- than a place in the graph, so it has no channel and no direction.
-CREATE TABLE buses_config (
+CREATE TABLE bus_config (
     bus_id INTEGER NOT NULL REFERENCES buses (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
-    value ANY NOT NULL,
+    value TEXT NOT NULL CHECK (json_valid(value)),
     PRIMARY KEY (bus_id, key)
 ) STRICT;
 
@@ -200,10 +195,10 @@ CREATE TABLE dcas (
 
 -- What a DCA *is*: its name, its colours and its fader. Keyed exactly as a
 -- port's or a bus's configuration is, and for the reason `ports` gives.
-CREATE TABLE dcas_config (
+CREATE TABLE dca_config (
     dca_id INTEGER NOT NULL REFERENCES dcas (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
-    value ANY NOT NULL,
+    value TEXT NOT NULL CHECK (json_valid(value)),
     PRIMARY KEY (dca_id, key)
 ) STRICT;
 
@@ -247,7 +242,7 @@ CREATE INDEX graph_links_port ON graph_links (port_id);
 -- **A plugin row is which chain it is in and what it is.** Where it stands in
 -- that chain — `insertion`, `ord`, `enabled`, and which `output` carries on down
 -- it — is keyed in the settings table beside it, exactly as a strip's is in
--- `ports_config`; `api::ConfigField::PLUGIN_ROW` is that closed set.
+-- `port_config`; `api::ConfigField::PLUGIN_ROW` is that closed set.
 --
 -- `kind` is the exception for the reason `ports.direction` is: it is the one
 -- value with no safe default, since it decides which plugin is instantiated at
@@ -270,10 +265,10 @@ CREATE TABLE port_plugins (
 CREATE INDEX port_plugins_port ON port_plugins (port_id);
 
 -- What a plugin is set to, and where it stands; see `port_plugins` above.
-CREATE TABLE port_plugin_settings (
+CREATE TABLE port_plugin_config (
     plugin_id INTEGER NOT NULL REFERENCES port_plugins (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
-    value ANY NOT NULL,
+    value TEXT NOT NULL CHECK (json_valid(value)),
     PRIMARY KEY (plugin_id, key)
 ) STRICT;
 
@@ -285,10 +280,10 @@ CREATE TABLE bus_plugins (
 
 CREATE INDEX bus_plugins_bus ON bus_plugins (bus_id);
 
-CREATE TABLE bus_plugin_settings (
+CREATE TABLE bus_plugin_config (
     plugin_id INTEGER NOT NULL REFERENCES bus_plugins (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
-    value ANY NOT NULL,
+    value TEXT NOT NULL CHECK (json_valid(value)),
     PRIMARY KEY (plugin_id, key)
 ) STRICT;
 
@@ -404,8 +399,8 @@ CREATE INDEX bus_plugin_taps_to ON bus_plugin_taps (to_port);
 -- **What is left here is the two targets and nothing else.** Everything else a
 -- lane carries — its order, where on the strip it taps, the channels it folds,
 -- where its feed taps, what it does with a take that does not fit, whether it is
--- armed and its playback trim — is a keyed row in `tracks_config`, exactly as a
--- strip's is in `ports_config`. See the `ports` table for the argument, and
+-- armed and its playback trim — is a keyed row in `track_config`, exactly as a
+-- strip's is in `port_config`. See the `ports` table for the argument, and
 -- `api::ConfigField::TRACK_ROW` for the closed set of keys.
 --
 -- A **target** stays columned because it is not one value: it is a discriminant
@@ -451,10 +446,10 @@ CREATE INDEX tracks_feed_bus ON tracks (feed_bus_id);
 -- and everything above that is not one of its two targets. Keyed exactly as a
 -- port's, a bus's and a DCA's configuration is, and for the reason `ports`
 -- gives. `api::ConfigField::TRACK_ROW` is the closed set of keys.
-CREATE TABLE tracks_config (
+CREATE TABLE track_config (
     track_id INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
-    value ANY NOT NULL,
+    value TEXT NOT NULL CHECK (json_valid(value)),
     PRIMARY KEY (track_id, key)
 ) STRICT;
 
@@ -504,10 +499,10 @@ CREATE TABLE recordings (
 -- What a recording *is*: the file it names, what that file holds, how long it
 -- is and when it began. Keyed exactly as a take's configuration is, and for the
 -- reason `ports` gives.
-CREATE TABLE recordings_config (
+CREATE TABLE recording_config (
     recording_id INTEGER NOT NULL REFERENCES recordings (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
-    value ANY NOT NULL,
+    value TEXT NOT NULL CHECK (json_valid(value)),
     PRIMARY KEY (recording_id, key)
 ) STRICT;
 
@@ -528,8 +523,8 @@ CREATE TABLE recordings_config (
 -- **What is left here is the two rows a take names and nothing else.**
 -- Everything a take *is* — where it sits on the transport, the stretch of the
 -- recording it plays, where it stands in the lane's stack, whether it is
--- silenced — is a keyed row in `snippets_config`, exactly as a strip's is in
--- `ports_config` and a lane's in `tracks_config`. See the `ports` table for the
+-- silenced — is a keyed row in `snippet_config`, exactly as a strip's is in
+-- `port_config` and a lane's in `track_config`. See the `ports` table for the
 -- argument, and `api::ConfigField::SNIPPET_ROW` for the closed set of keys.
 --
 -- The two references stay columned because they are foreign keys and this is
@@ -554,9 +549,9 @@ CREATE INDEX snippets_recording ON snippets (recording_id);
 --
 -- These are numbers a hand moves — a drag writes `at`, a resize writes `offset`
 -- and `len` — so the flush coalescing them by key is worth having twice over.
-CREATE TABLE snippets_config (
+CREATE TABLE snippet_config (
     snippet_id INTEGER NOT NULL REFERENCES snippets (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
-    value ANY NOT NULL,
+    value TEXT NOT NULL CHECK (json_valid(value)),
     PRIMARY KEY (snippet_id, key)
 ) STRICT;
