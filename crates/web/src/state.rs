@@ -130,16 +130,6 @@ where
     });
 }
 
-/// A configuration value as it crosses the wire, which is the JSON its column
-/// holds.
-///
-/// **A `musli::value::Value` does not travel as itself**: decoding one asks the
-/// decoder what it is looking at, and the websocket's format is not
-/// self-describing. See `api::Value`.
-fn json_value(value: &api::Value<api::Global>) -> String {
-    value.to_json().unwrap_or_else(|| String::from("null"))
-}
-
 /// Replace a field with a decoded value, reporting whether it changed anything.
 ///
 /// A value that did not decode leaves the field alone: the surface keeps
@@ -3448,7 +3438,7 @@ impl Global {
             api::SetTrackConfigRequest {
                 track_id,
                 key,
-                value: json_value(&value),
+                value,
             },
         );
     }
@@ -4158,11 +4148,7 @@ impl Global {
 
         self.send(
             Message::UpdatingMix,
-            api::SetDcaConfigRequest {
-                dca_id,
-                key,
-                value: json_value(&value),
-            },
+            api::SetDcaConfigRequest { dca_id, key, value },
         );
     }
 
@@ -4440,7 +4426,7 @@ impl Global {
             api::SetPortConfigRequest {
                 port_id,
                 key,
-                value: json_value(&value),
+                value,
             },
         );
     }
@@ -4466,11 +4452,7 @@ impl Global {
 
         self.send(
             Message::UpdatingBus,
-            api::SetBusConfigRequest {
-                bus_id,
-                key,
-                value: json_value(&value),
-            },
+            api::SetBusConfigRequest { bus_id, key, value },
         );
     }
 
@@ -4631,7 +4613,7 @@ impl Global {
                 target,
                 insertion,
                 key,
-                value: json_value(&value),
+                value,
             },
         );
     }
@@ -4690,7 +4672,7 @@ impl Global {
             api::SetSessionConfigRequest {
                 session_id,
                 key,
-                value: json_value(&value),
+                value,
             },
         );
     }
@@ -4818,7 +4800,7 @@ impl Global {
                 host,
                 plugin_id,
                 key,
-                value: json_value(&value),
+                value,
             },
         );
     }

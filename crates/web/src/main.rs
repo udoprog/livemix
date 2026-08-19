@@ -590,7 +590,14 @@ impl Component for App {
     type Properties = ();
 
     fn create(ctx: &Context<Self>) -> Self {
+        // **The descriptive format, because a configuration value is dynamic.**
+        // A keyed value crosses as `musli::value::Value`, and decoding one asks
+        // the decoder what it is looking at — which only a self-describing
+        // format can answer. Negotiation happens before either side may write
+        // anything, so this is the format the whole connection speaks, the
+        // opening burst of state included.
         let service = ws::connect(ws::Connect::location("ws"))
+            .format(musli_web::api::Format::Descriptive)
             .on_error(ctx.link().callback(Msg::WebSocketError))
             .build();
 
@@ -1057,10 +1064,6 @@ impl Component for App {
                             return false;
                         };
 
-                        let Some(value) = api::value_from_json(&value) else {
-                            return false;
-                        };
-
                         if !port.set_config(key, &value) {
                             return false;
                         }
@@ -1073,10 +1076,6 @@ impl Component for App {
                         let mut buses = self.global.buses().borrow_mut();
 
                         let Some(bus) = buses.get_mut(&bus_id) else {
-                            return false;
-                        };
-
-                        let Some(value) = api::value_from_json(&value) else {
                             return false;
                         };
 
@@ -1167,10 +1166,6 @@ impl Component for App {
                             return false;
                         };
 
-                        let Some(value) = api::value_from_json(&value) else {
-                            return false;
-                        };
-
                         if !dca.set_config(key, &value) {
                             return false;
                         }
@@ -1233,15 +1228,7 @@ impl Component for App {
                                 insertion,
                                 order,
                                 enabled,
-                                // A parameter this build cannot read leaves the
-                                // plugin at its descriptor's default, exactly as an
-                                // absent one does.
-                                settings: settings
-                                    .into_iter()
-                                    .filter_map(|(key, value)| {
-                                        Some((key, api::value_from_json(&value)?))
-                                    })
-                                    .collect(),
+                                settings: settings.into_iter().collect(),
                                 sidechain,
                                 output,
                                 taps,
@@ -1332,10 +1319,6 @@ impl Component for App {
                         let mut sessions = self.global.sessions().borrow_mut();
 
                         let Some(session) = sessions.get_mut(&session_id) else {
-                            return false;
-                        };
-
-                        let Some(value) = api::value_from_json(&value) else {
                             return false;
                         };
 
@@ -1671,10 +1654,6 @@ impl Component for App {
                         let mut tracks = self.global.tracks().borrow_mut();
 
                         let Some(track) = tracks.get_mut(&track_id) else {
-                            return false;
-                        };
-
-                        let Some(value) = api::value_from_json(&value) else {
                             return false;
                         };
 

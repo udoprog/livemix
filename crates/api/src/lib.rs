@@ -1295,17 +1295,18 @@ impl ::sqll::BindValue for PluginKind {
 /// is a leaf — a number, a flag, a name — and nothing is gained by threading an
 /// allocator through the model for it.
 ///
-/// **A value does not travel as itself.** Decoding one asks the decoder what it
-/// is looking at, which only a self-describing format can answer — and the
-/// websocket's is `musli::wire`, which is not one. Negotiating a self-describing
-/// format is not enough either: a connection speaks [`Format::DEFAULT`] until a
-/// client has negotiated, and the whole of the mixer's state goes out before
-/// that.
+/// **Decoding one asks the decoder what it is looking at**, which only a
+/// self-describing format can answer — so the websocket negotiates
+/// [`Format::Descriptive`] (`crates/web/src/main.rs`) where it would otherwise
+/// speak `musli::wire`. That is safe to rely on because neither peer may write
+/// anything until the format is settled, the opening burst of state included.
+/// Every wire type carrying a value says `#[musli(global)]`, since the allocator
+/// has to be pinned for one to live in a derived struct.
 ///
-/// So what crosses is the **JSON** of a value, which is also exactly what the
-/// column holds: one representation for the two places a value is written down,
-/// and both ends turn it back into a `Value` to read it. See
-/// [`ValueExt::to_json`] and [`value_from_json`].
+/// In the database it is JSON, which is the other place a value is written
+/// down; see [`ValueExt::to_json`] and [`value_from_json`].
+///
+/// [`Format::Descriptive`]: musli_web::api::Format::Descriptive
 ///
 /// **What survives is the reading, not the storage class.** JSON cannot tell
 /// `120` from `120.0`, so a real written whole comes back as an integer — which
@@ -1314,8 +1315,6 @@ impl ::sqll::BindValue for PluginKind {
 /// What a value *means* is not its own business either: for a plugin the
 /// parameter descriptor says whether `1` is a boolean or the second variant of
 /// an enum, and for a port the key does.
-///
-/// [`Format::DEFAULT`]: musli_web::api::Format::DEFAULT
 pub use musli::alloc::Global;
 pub use musli::value::Value;
 
@@ -4203,18 +4202,20 @@ pub struct AddPortRequest {
 
 /// One of a port's configuration values, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct PortConfigUpdatedEvent {
     pub port_id: PortId,
     pub key: ConfigKey,
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// One of a bus's configuration values, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct BusConfigUpdatedEvent {
     pub bus_id: BusId,
     pub key: ConfigKey,
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// Remove a port.
@@ -4228,13 +4229,14 @@ pub struct RemovePortRequest {
 
 /// Rename a port.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct SetPortConfigRequest {
     /// The port to configure.
     pub port_id: PortId,
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// Set a port's channel layout, which is a column rather than a configuration
@@ -4272,13 +4274,14 @@ pub struct RemoveBusRequest {
 
 /// Rename a bus.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct SetBusConfigRequest {
     /// The bus to configure.
     pub bus_id: BusId,
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// Set a bus's channel layout, which is a column rather than a configuration
@@ -4314,13 +4317,14 @@ pub struct RemoveDcaRequest {
 
 /// Rename a DCA, or recolour it.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct SetDcaConfigRequest {
     /// The DCA to configure.
     pub dca_id: DcaId,
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// Move a DCA within the DCAs.
@@ -4432,13 +4436,14 @@ pub struct AddTrackRequest {
 
 /// Rename a track, or recolour it.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct SetTrackConfigRequest {
     /// The track to configure.
     pub track_id: TrackId,
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// Point a track at a different strip, or a different point on one.
@@ -4868,10 +4873,11 @@ pub struct DcaUpdatedEvent {
 
 /// One of a DCA's configuration values, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct DcaConfigUpdatedEvent {
     pub dca_id: DcaId,
     pub key: ConfigKey,
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// A DCA has been removed.
@@ -5298,6 +5304,7 @@ pub struct SetPluginTapRequest {
 
 /// Set one of a plugin's settings.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct SetPluginSettingRequest<'de> {
     /// The chain host the plugin belongs to.
     pub host: ChainHost,
@@ -5306,11 +5313,12 @@ pub struct SetPluginSettingRequest<'de> {
     /// The parameter key, as named by the plugin's descriptor.
     pub key: &'de str,
     /// The value to store.
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// Incrementally configure one rendered analyzer view.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct SetAnalyzerSettingRequest<'de> {
     /// Browser-local identifier for the component publishing this requirement.
     pub view_id: u32,
@@ -5330,7 +5338,7 @@ pub struct SetAnalyzerSettingRequest<'de> {
     /// settings.
     pub key: &'de str,
     /// The requested value. Currently `bands` is an integer.
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// Stop considering a rendered analyzer view's requirements.
@@ -5387,6 +5395,7 @@ pub struct AddSessionResponse {
 /// Store one of a session's configuration values: its name, or one of its two
 /// colours.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct SetSessionConfigRequest {
     /// The session to configure. Not necessarily the one the client is in:
     /// every session is editable from the picker.
@@ -5394,7 +5403,7 @@ pub struct SetSessionConfigRequest {
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// Remove a session, and everything it was showing with it.
@@ -5606,6 +5615,7 @@ pub struct GraphClockEvent {
 /// client that has just connected needs the same message as one that has been
 /// watching all along.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct PluginUpdatedEvent {
     /// The chain host the plugin belongs to.
     pub host: ChainHost,
@@ -5622,7 +5632,7 @@ pub struct PluginUpdatedEvent {
     /// Every setting it has stored, keyed by parameter key. A parameter that
     /// has never been touched is absent, and the client falls back to the
     /// descriptor's default.
-    pub settings: Vec<(String, String)>,
+    pub settings: Vec<(String, Value<Global>)>,
     /// Where its detector reads, if it has been keyed off another strip.
     /// [`Sidechain::NONE`] is the ordinary case: it detects off its own input.
     pub sidechain: Sidechain,
@@ -5679,10 +5689,11 @@ pub struct SessionUpdatedEvent {
 
 /// One of a session's configuration values, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct SessionConfigUpdatedEvent {
     pub session_id: SessionId,
     pub key: ConfigKey,
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// A session has been removed. Any client that was in it has been moved to
@@ -5842,7 +5853,11 @@ pub struct GraphObjectRemovedEvent {
 
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
+/// `#[musli(global)]` because several of the events it carries hold a
+/// [`Value<Global>`], and an allocator pinned in a variant is pinned in the enum
+/// that holds it.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub enum StateEvent {
     /// The client is connected.
     Connected,
@@ -6114,13 +6129,14 @@ impl TrackUpdatedEvent {
 
 /// One of a track's configuration values.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct TrackConfigUpdatedEvent {
     /// The track the value belongs to.
     pub track_id: TrackId,
     /// Which setting it is.
     pub key: ConfigKey,
     /// What is stored against it.
-    pub value: String,
+    pub value: Value<Global>,
 }
 
 /// A track is gone.
