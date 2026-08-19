@@ -269,7 +269,7 @@ impl Session {
 
         match field {
             ConfigField::Name => {
-                if let Some(name) = api::as_name(value) {
+                if let Some(name) = value.as_string() {
                     self.name = name;
                 }
             }
@@ -357,7 +357,7 @@ impl Port {
 
         match field {
             ConfigField::Name => {
-                if let Some(name) = api::as_name(value) {
+                if let Some(name) = value.as_string() {
                     self.name = name;
                 }
             }
@@ -521,7 +521,7 @@ impl Dca {
 
         match field {
             ConfigField::Name => {
-                if let Some(name) = api::as_name(value) {
+                if let Some(name) = value.as_string() {
                     self.name = name;
                 }
             }
@@ -792,7 +792,7 @@ impl Bus {
 
         match field {
             ConfigField::Name => {
-                if let Some(name) = api::as_name(value) {
+                if let Some(name) = value.as_string() {
                     self.name = name;
                 }
             }
@@ -978,7 +978,7 @@ impl Track {
 
         match field {
             ConfigField::Name => {
-                if let Some(name) = api::as_name(value) {
+                if let Some(name) = value.as_string() {
                     self.name = name;
                 }
             }

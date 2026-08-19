@@ -176,7 +176,7 @@ impl Session {
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, api::as_name(value)),
+            ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             _ => false,
         }
@@ -243,7 +243,7 @@ impl Bus {
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, api::as_name(value)),
+            ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             _ => false,
@@ -333,7 +333,7 @@ impl Dca {
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, api::as_name(value)),
+            ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             _ => false,
@@ -393,7 +393,7 @@ impl Track {
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, api::as_name(value)),
+            ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             // How tall the lane is drawn. Zero is "never set", which draws the
             // height the window ships with — a stored zero and an absent row
@@ -738,7 +738,7 @@ impl Port {
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, api::as_name(value)),
+            ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Channel => set(&mut self.channel, api::as_channel(value)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),

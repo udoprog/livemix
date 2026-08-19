@@ -14,7 +14,7 @@ use yew::virtual_dom::{Key, VNode};
 
 mod config_field;
 pub use self::config_field::{
-    ConfigField, UnknownConfigField, as_channel, as_color, as_name, dock_key, dock_of,
+    ConfigField, UnknownConfigField, as_channel, as_color, dock_key, dock_of,
     graph_link_key, graph_link_of, mix_key, mix_of, surface_key, surface_of, window_key, window_of,
 };
 

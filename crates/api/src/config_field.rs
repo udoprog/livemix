@@ -712,13 +712,6 @@ impl fmt::Display for ConfigField {
     }
 }
 
-/// Read a name out of a stored value. Anything that is not text has nothing to
-/// say about a name, so it leaves the current one alone.
-#[inline]
-pub fn as_name(value: &Value) -> Option<String> {
-    value.as_string()
-}
-
 /// Read a channel out of a stored value.
 ///
 /// Stored as its short text so a database is readable and a channel added later
@@ -726,7 +719,7 @@ pub fn as_name(value: &Value) -> Option<String> {
 /// than failing the load, matching how the integer columns treat `0`.
 #[inline]
 pub fn as_channel(value: &Value) -> Option<Channel> {
-    let text = as_name(value)?;
+    let text = value.as_string()?;
     Some(text.parse().unwrap_or(Channel::Unknown))
 }
 
@@ -734,7 +727,7 @@ pub fn as_channel(value: &Value) -> Option<Channel> {
 /// so the default stands rather than the load failing.
 #[inline]
 pub fn as_color(value: &Value) -> Option<Color> {
-    as_name(value)?.parse().ok()
+    value.as_string()?.parse().ok()
 }
 
 #[cfg(test)]

@@ -5231,9 +5231,9 @@ impl Session {
         };
 
         match field {
-            ConfigField::Name => match api::as_name(value) {
+            ConfigField::Name => match value.as_string() {
                 Some(name) if name != self.name => {
-                    self.name = name.to_owned();
+                    self.name = name;
                     true
                 }
                 _ => false,
@@ -5338,9 +5338,9 @@ impl Bus {
         };
 
         match field {
-            ConfigField::Name => match api::as_name(value) {
+            ConfigField::Name => match value.as_string() {
                 Some(name) if name != self.name => {
-                    self.name = name.to_owned();
+                    self.name = name;
                     true
                 }
                 _ => false,
@@ -5481,9 +5481,9 @@ impl Dca {
         };
 
         match field {
-            ConfigField::Name => match api::as_name(value) {
+            ConfigField::Name => match value.as_string() {
                 Some(name) if name != self.name => {
-                    self.name = name.to_owned();
+                    self.name = name;
                     true
                 }
                 _ => false,
@@ -5939,9 +5939,9 @@ impl Track {
         };
 
         match field {
-            ConfigField::Name => match api::as_name(value) {
+            ConfigField::Name => match value.as_string() {
                 Some(name) if name != self.name => {
-                    self.name = name.to_owned();
+                    self.name = name;
                     true
                 }
                 _ => false,
@@ -6976,9 +6976,9 @@ impl Port {
         };
 
         match field {
-            ConfigField::Name => match api::as_name(value) {
+            ConfigField::Name => match value.as_string() {
                 Some(name) if name != self.name => {
-                    self.name = name.to_owned();
+                    self.name = name;
                     true
                 }
                 _ => false,
