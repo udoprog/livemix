@@ -93,12 +93,15 @@ pub enum Rule {
     #[musli(Text, name = "all")]
     #[serde(rename = "all")]
     All {
-        // **Both decoders have to forgive the missing field**, because serde
-        // leaves it out when it is empty and a stored rule is read back by
-        // whichever decoder is asking: serde for a rule in its own column,
-        // musli for one inside a keyed value. An `all` with no rules is the
-        // identity rather than a special case, so absent and empty are the same
-        // rule.
+        // **`musli(default)` because serde omits this field when it is empty**,
+        // and the two encodings meet: a rule written by serde into the old
+        // `graph_links.rules` column is read back by musli, as part of the keyed
+        // value a link is now (`2026-08-19-05`). Without it, `{"type":"all"}` —
+        // which is exactly what `Rule::always()` serializes to — fails to decode
+        // with "expected tag rules".
+        //
+        // An `all` with no rules is the identity rather than a special case, so
+        // absent and empty are the same rule and either decoder may say so.
         #[musli(default)]
         #[serde(default, skip_serializing_if = "is_default")]
         rules: Vec<Rule>,
