@@ -1,3 +1,4 @@
+use core::any::TypeId;
 use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
@@ -578,10 +579,79 @@ macro_rules! id {
             ///
             /// Identifiers are opaque 64-bit numbers, stored directly as
             /// integers in the database and displayed as URL-safe base64.
-            #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
+            #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
             #[repr(transparent)]
-            #[musli(transparent)]
             $vis struct $name(u64);
+
+            /// **An identifier is the number it is and the text it prints as**,
+            /// and which of the two is written is the mode's answer rather than
+            /// the caller's: binary carries the number, and anything textual —
+            /// the stored JSON, which is what every `*_config` table holds —
+            /// carries the URL-safe base64 that identifier is called everywhere
+            /// a person reads one.
+            ///
+            /// Hand-written rather than `#[musli(transparent)]` for exactly
+            /// that: a transparent `u64` put a bare number in the column, which
+            /// is not what the identifier is *named* by anywhere else — not in a
+            /// key (`window[0x1f]` is `RawId`'s own spelling), not in a log, not
+            /// in a filename, and not in the token a surface stores a control
+            /// under. A row that has to be read against a running mixer is worth
+            /// the two lines.
+            ///
+            /// One impl over any mode rather than one per mode, tested with
+            /// `TypeId` the way musli tests its own (`impls::platform_tag`), so
+            /// a mode this crate has never heard of still gets an answer.
+            impl<M> Encode<M> for $name
+            where
+                M: 'static,
+            {
+                type Encode = Self;
+
+                // `TypeId::of` is not const, so the bitwise fast path cannot be
+                // claimed even for the binary side that would qualify.
+                const IS_BITWISE_ENCODE: bool = false;
+
+                #[inline]
+                fn encode<E>(&self, encoder: E) -> Result<(), E::Error>
+                where
+                    E: Encoder<Mode = M>,
+                {
+                    if TypeId::of::<M>() == TypeId::of::<Text>() {
+                        return encoder.collect_string(self);
+                    }
+
+                    encoder.encode_u64(self.0)
+                }
+
+                #[inline]
+                fn as_encode(&self) -> &Self::Encode {
+                    self
+                }
+            }
+
+            impl<'de, M, A> Decode<'de, M, A> for $name
+            where
+                M: 'static,
+                A: Allocator,
+            {
+                const IS_BITWISE_DECODE: bool = false;
+
+                #[inline]
+                fn decode<D>(decoder: D) -> Result<Self, D::Error>
+                where
+                    D: Decoder<'de, Mode = M, Allocator = A>,
+                {
+                    if TypeId::of::<M>() == TypeId::of::<Text>() {
+                        let cx = decoder.cx();
+
+                        return decoder.decode_unsized(|string: &str| {
+                            string.parse().map_err(|error| cx.custom(error))
+                        });
+                    }
+
+                    Ok(Self(decoder.decode_u64()?))
+                }
+            }
 
             impl $name {
                 /// An empty identifier.
@@ -6540,6 +6610,40 @@ mod tests {
         PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, Rule, SessionId, StateEvent,
         ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
+
+    /// **An identifier is written as what it is called.**
+    ///
+    /// A `*_config` table holds JSON, and a row that has to be read against a
+    /// running mixer is one whose identifiers are spelled the way every other
+    /// place spells them: the URL-safe base64 a log line, a filename and a
+    /// surface's own token all use. Transparent over the `u64`, it was a bare
+    /// number nothing else in livemix names an identifier by.
+    ///
+    /// The binary side is untouched and has to be: it is what the websocket
+    /// carries, and a number is both smaller and exactly what an identifier is.
+    #[test]
+    fn an_identifier_is_stored_as_the_text_it_prints_as() {
+        let id = PortId::new(0x0102_0304_0506_0708);
+
+        let json = musli::json::to_string(&id).expect("an identifier encodes");
+        assert_eq!(json, format!("\"{id}\""));
+
+        let back: PortId = musli::json::from_str(&json).expect("and decodes");
+        assert_eq!(back, id);
+
+        // Text that is not an identifier is refused rather than read as some
+        // other one; see the `FromStr` this goes through.
+        assert!(musli::json::from_str::<PortId>("\"nope\"").is_err());
+
+        // And the binary side still carries the number.
+        let bytes = musli::descriptive::to_vec(&id).expect("an identifier encodes");
+        let back: PortId = musli::descriptive::from_slice(&bytes).expect("and decodes");
+        assert_eq!(back, id);
+        assert_eq!(
+            musli::descriptive::from_slice::<u64>(&bytes).expect("as a number"),
+            id.get()
+        );
+    }
 
     /// **Every rule survives the wire, including the two empty ones.**
     ///
