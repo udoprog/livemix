@@ -489,14 +489,26 @@ CREATE TABLE tracks_config (
 -- `started` is the instant the recording began, in milliseconds since the epoch.
 -- It is what the file is named after, kept here so that the name is derivable
 -- rather than the only record of when a take was made.
+--
+-- **All of it is keyed, and this row is an identifier alone** — further than
+-- the strips, the lanes and the takes go, because a recording is the one of
+-- them with nothing a half-load could put in the wrong place: it holds no
+-- foreign key, nothing is queried by anything here, and what a take references
+-- is this identifier. A key that fails to read leaves a recording that cannot
+-- be played, which the load already had a word for; see
+-- `api::ConfigField::RECORDING_ROW`.
 CREATE TABLE recordings (
-    id INTEGER PRIMARY KEY,
-    file TEXT NOT NULL,
-    rate INTEGER NOT NULL DEFAULT 0,
-    channels INTEGER NOT NULL DEFAULT 0,
-    format INTEGER NOT NULL DEFAULT 0,
-    frames INTEGER NOT NULL DEFAULT 0,
-    started INTEGER NOT NULL DEFAULT 0
+    id INTEGER PRIMARY KEY
+) STRICT;
+
+-- What a recording *is*: the file it names, what that file holds, how long it
+-- is and when it began. Keyed exactly as a take's configuration is, and for the
+-- reason `ports` gives.
+CREATE TABLE recordings_config (
+    recording_id INTEGER NOT NULL REFERENCES recordings (id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value ANY NOT NULL,
+    PRIMARY KEY (recording_id, key)
 ) STRICT;
 
 -- One take: a stretch of one recording, placed on one lane.

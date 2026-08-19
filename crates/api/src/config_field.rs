@@ -144,6 +144,21 @@ fields! {
     Offset = "offset",
     Len = "len",
 
+    // **And everything a recording is, which is everything about the file it
+    // names.** A `recordings` row is an identifier, and the identifier is the
+    // whole of what a take references — so there is nothing here a half-load
+    // could put in the wrong place, only a recording that reads as unplayable
+    // and is skipped, which is what an unreadable row already did.
+    //
+    // `channels` is shared with a lane's, which is the point of a closed set of
+    // names: what one means is decided by what it is a key *into*. A lane's is
+    // a `ChannelMap`; a recording's is how many channels the file holds.
+    File = "file",
+    Rate = "rate",
+    Format = "format",
+    Frames = "frames",
+    Started = "started",
+
     // Shared dynamics parameters.
     Attack = "attack",
     Release = "release",
@@ -477,6 +492,26 @@ impl ConfigField {
         ConfigField::Len,
         ConfigField::Ord,
         ConfigField::Mute,
+    ];
+
+    /// Everything one recording keeps in `recordings_config`, which is
+    /// everything about it: a `recordings` row is an identifier and no more.
+    ///
+    /// **Nothing here is a foreign key and nothing is queried by**, which is
+    /// what leaves the row empty where a take's keeps two columns. A recording
+    /// is referenced *by* takes, and the reference is to its identifier.
+    ///
+    /// `file` is among them even though a recording with no file is unplayable:
+    /// a missing key reads as an empty name, and an empty name is exactly what
+    /// the loader already skipped a row for. Keyed or columned, an unreadable
+    /// recording is dropped with a line in the log rather than carried around.
+    pub const RECORDING_ROW: [ConfigField; 6] = [
+        ConfigField::File,
+        ConfigField::Rate,
+        ConfigField::Channels,
+        ConfigField::Format,
+        ConfigField::Frames,
+        ConfigField::Started,
     ];
 
     /// This field on its own, as a key.

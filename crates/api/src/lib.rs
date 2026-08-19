@@ -2264,6 +2264,33 @@ impl SampleFormat {
             SampleFormat::Int32 => 2_147_483_648.0,
         }
     }
+
+    /// How this is stored, and how it is read back.
+    ///
+    /// **One conversion**, shared by both homes the value has — the keyed row
+    /// it lives in now, and the column it used to be. Two spellings of the same
+    /// mapping is how a format written by one path comes back as another.
+    #[inline]
+    pub fn to_stored(self) -> i64 {
+        match self {
+            SampleFormat::Float32 => 0,
+            SampleFormat::Int16 => 1,
+            SampleFormat::Int24 => 2,
+            SampleFormat::Int32 => 3,
+        }
+    }
+
+    /// Anything else — the sentinel, and any future or corrupt discriminant —
+    /// is what livemix itself writes.
+    #[inline]
+    pub fn from_stored(value: i64) -> Self {
+        match value {
+            1 => SampleFormat::Int16,
+            2 => SampleFormat::Int24,
+            3 => SampleFormat::Int32,
+            _ => SampleFormat::Float32,
+        }
+    }
 }
 
 #[cfg(feature = "sqll")]
@@ -2272,16 +2299,7 @@ impl ::sqll::FromColumn<'_> for SampleFormat {
 
     #[inline]
     fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        let value = i64::from_column(stmt, index)?;
-
-        Ok(match value {
-            1 => SampleFormat::Int16,
-            2 => SampleFormat::Int24,
-            3 => SampleFormat::Int32,
-            // Anything else — the sentinel, and any future or corrupt
-            // discriminant — is what livemix itself writes.
-            _ => SampleFormat::Float32,
-        })
+        Ok(SampleFormat::from_stored(i64::from_column(stmt, index)?))
     }
 }
 
@@ -2289,14 +2307,7 @@ impl ::sqll::FromColumn<'_> for SampleFormat {
 impl ::sqll::BindValue for SampleFormat {
     #[inline]
     fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        let value: i64 = match self {
-            SampleFormat::Float32 => 0,
-            SampleFormat::Int16 => 1,
-            SampleFormat::Int24 => 2,
-            SampleFormat::Int32 => 3,
-        };
-
-        value.bind_value(stmt, index)
+        self.to_stored().bind_value(stmt, index)
     }
 }
 

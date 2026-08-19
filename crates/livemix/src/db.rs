@@ -255,9 +255,10 @@ struct Read {
     select_snippets: TypedStatement<(), (SnippetId, TrackId, RecordingId)>,
     #[sql = "SELECT snippet_id, key, value FROM snippets_config"]
     select_snippets_config: TypedStatement<(), (SnippetId, ConfigKey, ConfigValue)>,
-    #[sql = "SELECT id, file, rate, channels, format, frames, started FROM recordings"]
-    select_recordings:
-        TypedStatement<(), (RecordingId, String, i64, i64, api::SampleFormat, i64, i64)>,
+    #[sql = "SELECT id FROM recordings"]
+    select_recordings: TypedStatement<(), (RecordingId,)>,
+    #[sql = "SELECT recording_id, key, value FROM recordings_config"]
+    select_recordings_config: TypedStatement<(), (RecordingId, ConfigKey, ConfigValue)>,
 }
 
 /// Every configuration row a session carries. A session is a view rather than
@@ -518,16 +519,17 @@ struct Write {
     // The keyed rows go with it through the schema's cascade.
     #[sql = "DELETE FROM snippets WHERE id = ?"]
     delete_snippet: TypedStatement<(SnippetId,), ()>,
-    // The file, and what it holds. `file` *is* updated here, unlike on a take:
-    // a recording is named a moment after it is created, because the name is
-    // built from the identifier this row hands out.
-    #[sql = "INSERT INTO recordings (id, file, rate, channels, format, frames, started)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET file = excluded.file, rate = excluded.rate,"]
-    #[sql = "channels = excluded.channels, format = excluded.format,"]
-    #[sql = "frames = excluded.frames, started = excluded.started"]
-    upsert_recording:
-        TypedStatement<(RecordingId, String, i64, i64, api::SampleFormat, i64, i64), ()>,
+    // An identifier and nothing else: the file and what it holds are keyed rows
+    // beside it. There is nothing to update, so the conflict clause is a
+    // no-op — the row is stated by the same pass that states its keys, and a
+    // recording is named a moment after it is created because the name is built
+    // from the identifier this row hands out.
+    #[sql = "INSERT INTO recordings (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
+    upsert_recording: TypedStatement<(RecordingId,), ()>,
+    #[sql = "INSERT INTO recordings_config (recording_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(recording_id, key) DO UPDATE SET value = excluded.value"]
+    upsert_recording_config: TypedStatement<(RecordingId, ConfigKey, ConfigValue), ()>,
+    // The keyed rows go with it through the schema's cascade.
     #[sql = "DELETE FROM recordings WHERE id = ?"]
     delete_recording: TypedStatement<(RecordingId,), ()>,
 }
@@ -711,12 +713,11 @@ enum Op {
     RemoveSnippet(SnippetId),
     UpsertRecording {
         id: RecordingId,
-        file: String,
-        rate: i64,
-        channels: i64,
-        format: api::SampleFormat,
-        frames: i64,
-        started: i64,
+    },
+    UpsertRecordingConfig {
+        id: RecordingId,
+        key: ConfigKey,
+        value: ConfigValue,
     },
     RemoveRecording(RecordingId),
 }
@@ -1686,7 +1687,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
         }
         Key::Recording(id) => {
             if let Some(recording) = state.recordings().lock().get(&id) {
-                ops.push(recording_op(recording));
+                recording_ops(recording, ops);
             }
         }
     }
@@ -2280,17 +2281,11 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             Op::RemoveSnippet(id) => {
                 w.delete_snippet.execute((id,))?;
             }
-            Op::UpsertRecording {
-                id,
-                file,
-                rate,
-                channels,
-                format,
-                frames,
-                started,
-            } => {
-                w.upsert_recording
-                    .execute((id, file, rate, channels, format, frames, started))?;
+            Op::UpsertRecording { id } => {
+                w.upsert_recording.execute((id,))?;
+            }
+            Op::UpsertRecordingConfig { id, key, value } => {
+                w.upsert_recording_config.execute((id, key, value))?;
             }
             Op::RemoveRecording(id) => {
                 w.delete_recording.execute((id,))?;
@@ -2493,21 +2488,38 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
     }
 }
 
-/// The row for one recording.
+/// One value of a recording, as it is stored.
 ///
 /// `frames` is whatever has been written so far, which for a recording still
 /// being made is a snapshot rather than a total — the same choice a take's `len`
 /// makes, and for the same reason: a mixer killed mid-take comes back holding as
 /// much of it as reached the disk.
-fn recording_op(r: &crate::shared::Recording) -> Op {
-    Op::UpsertRecording {
-        id: r.id,
-        file: r.file.clone(),
-        rate: i64::from(r.rate),
-        channels: i64::from(r.channels),
-        format: r.format,
-        frames: r.frames as i64,
-        started: r.started as i64,
+fn recording_value(r: &crate::shared::Recording, field: ConfigField) -> Option<ConfigValue> {
+    Some(match field {
+        ConfigField::File => ConfigValue::Text(r.file.clone()),
+        ConfigField::Rate => ConfigValue::Int(i64::from(r.rate)),
+        ConfigField::Channels => ConfigValue::Int(i64::from(r.channels)),
+        ConfigField::Format => ConfigValue::Int(r.format.to_stored()),
+        ConfigField::Frames => ConfigValue::Int(r.frames as i64),
+        ConfigField::Started => ConfigValue::Int(r.started as i64),
+        _ => return None,
+    })
+}
+
+/// Everything one recording is, as the rows that hold it: the `recordings` row —
+/// which is an identifier and no more — and one keyed row per field of
+/// [`ConfigField::RECORDING_ROW`].
+fn recording_ops(r: &crate::shared::Recording, ops: &mut Vec<Op>) {
+    ops.push(Op::UpsertRecording { id: r.id });
+
+    for field in ConfigField::RECORDING_ROW {
+        if let Some(value) = recording_value(r, field) {
+            ops.push(Op::UpsertRecordingConfig {
+                id: r.id,
+                key: field.key(),
+                value,
+            });
+        }
     }
 }
 
@@ -2969,29 +2981,45 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut recordings = BTreeMap::new();
     let mut q = r.select_recordings.query()?;
 
-    while let Some((id, file, rate, channels, format, frames, started)) = q.next()? {
-        // A recording with no name has no file, and a negative length is a row
-        // written by something other than livemix. Neither is a reason to fail
-        // the load, and both are audio that cannot be played, so they are
-        // dropped rather than carried around as a lane full of nothing.
-        if file.is_empty() || frames < 0 {
-            tracing::warn!(?id, file, frames, "Skipping unreadable recording");
-            continue;
-        }
-
+    while let Some((id,)) = q.next()? {
+        // Everything starts at its default here and is filled in from
+        // `recordings_config` below; see the `recordings` table.
         recordings.insert(
             id,
             crate::config::Recording {
                 id,
-                file,
-                rate: rate.try_into().unwrap_or(0),
-                channels: channels.try_into().unwrap_or(0),
-                format,
-                frames: frames as u64,
-                started: started.max(0) as u64,
+                file: String::new(),
+                rate: 0,
+                channels: 0,
+                format: api::SampleFormat::default(),
+                frames: 0,
+                started: 0,
             },
         );
     }
+
+    let mut q = r.select_recordings_config.query()?;
+
+    while let Some((id, key, value)) = q.next()? {
+        let Some(recording) = recordings.get_mut(&id) else {
+            continue;
+        };
+
+        recording.set_config(key, &value);
+    }
+
+    // A recording with no name has no file, so it is audio nothing can play.
+    // Dropped rather than carried around as a lane full of nothing, which is
+    // what an unreadable row has always been given — asked here rather than as
+    // each row arrives, because what a row *is* is now the keys that follow it.
+    recordings.retain(|id, r| {
+        if r.file.is_empty() {
+            tracing::warn!(?id, "Skipping unreadable recording");
+            return false;
+        }
+
+        true
+    });
 
     let mut q = r.select_snippets.query()?;
 
@@ -4129,11 +4157,12 @@ mod tests {
     /// being closed. See `memory_db`.
     #[tokio::test]
     async fn a_database_that_already_had_columns_is_carried_into_the_keyed_tables() -> Result<()> {
-        const IDS: [&str; 4] = [
+        const IDS: [&str; 5] = [
             "2026-08-17-01-strips-are-keyed.sql",
             "2026-08-17-02-lanes-are-keyed.sql",
             "2026-08-17-03-plugins-are-keyed.sql",
             "2026-08-19-01-takes-are-keyed.sql",
+            "2026-08-19-02-recordings-are-keyed.sql",
         ];
 
         let dir = tempfile::tempdir()?;
@@ -4203,6 +4232,12 @@ mod tests {
                 ("snippets", "len", "INTEGER NOT NULL DEFAULT 0"),
                 ("snippets", "ord", "INTEGER NOT NULL DEFAULT 0"),
                 ("snippets", "muted", "INTEGER NOT NULL DEFAULT 0"),
+                ("recordings", "file", "TEXT NOT NULL DEFAULT ''"),
+                ("recordings", "rate", "INTEGER NOT NULL DEFAULT 0"),
+                ("recordings", "channels", "INTEGER NOT NULL DEFAULT 0"),
+                ("recordings", "format", "INTEGER NOT NULL DEFAULT 0"),
+                ("recordings", "frames", "INTEGER NOT NULL DEFAULT 0"),
+                ("recordings", "started", "INTEGER NOT NULL DEFAULT 0"),
             ] {
                 c.execute(format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))
                     .with_context(|| format!("Restoring {table}.{column}"))?;
@@ -4238,7 +4273,7 @@ mod tests {
             // moves again.
             c.execute(
                 "INSERT INTO recordings (id, file, rate, channels, format, frames, started)
-                 VALUES (19, 'take.wav', 48000, 1, 0, 4800, 1)",
+                 VALUES (19, 'take.wav', 48000, 1, 2, 4800, 1755000000000)",
             )
             .context("Seeding the recording")?;
             c.execute(
@@ -4305,6 +4340,16 @@ mod tests {
         let feed = t.feed.expect("the feed survived");
         assert_eq!(feed.target, TrackTarget::Bus { id: BusId::new(9) });
         assert_eq!(feed.insertion, Insertion::PostFader);
+
+        // The recording, whose row is now an identifier alone: everything
+        // asserted here came out of a keyed row.
+        let r = &config.recordings[&RecordingId::new(19)];
+        assert_eq!(r.file, "take.wav");
+        assert_eq!(r.rate, 48_000);
+        assert_eq!(r.channels, 1);
+        assert_eq!(r.format, api::SampleFormat::Int24);
+        assert_eq!(r.frames, 4800);
+        assert_eq!(r.started, 1_755_000_000_000);
 
         // The take, which is held inside its lane rather than in a list of its
         // own — so finding it here is also the load having put the keyed rows

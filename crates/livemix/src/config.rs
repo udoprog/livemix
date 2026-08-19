@@ -1026,6 +1026,52 @@ pub(crate) struct Recording {
 }
 
 impl Recording {
+    /// Apply one stored configuration value. See [`Port::set_config`].
+    ///
+    /// A negative number is a row written by something other than livemix and
+    /// reads as zero rather than wrapping round the unsigned end of the model.
+    /// An absent `file` leaves the empty name the load drops the recording for,
+    /// which is what an unreadable row has always been given.
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return;
+        };
+
+        match field {
+            ConfigField::File => {
+                if let ConfigValue::Text(file) = value {
+                    self.file = file.clone();
+                }
+            }
+            ConfigField::Rate => {
+                if let Some(rate) = value.as_i64() {
+                    self.rate = rate.clamp(0, i64::from(u32::MAX)) as u32;
+                }
+            }
+            ConfigField::Channels => {
+                if let Some(channels) = value.as_i64() {
+                    self.channels = channels.clamp(0, i64::from(u8::MAX)) as u8;
+                }
+            }
+            ConfigField::Format => {
+                if let Some(format) = value.as_i64() {
+                    self.format = api::SampleFormat::from_stored(format);
+                }
+            }
+            ConfigField::Frames => {
+                if let Some(frames) = value.as_i64() {
+                    self.frames = frames.max(0) as u64;
+                }
+            }
+            ConfigField::Started => {
+                if let Some(started) = value.as_i64() {
+                    self.started = started.max(0) as u64;
+                }
+            }
+            _ => {}
+        }
+    }
+
     #[inline]
     pub(crate) fn to_shared(&self) -> shared::Recording {
         shared::Recording {
