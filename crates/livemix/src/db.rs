@@ -148,28 +148,20 @@ struct Read {
     select_buses: TypedStatement<(), (BusId,)>,
     #[sql = "SELECT bus_id, key, value FROM bus_config"]
     select_bus_config: TypedStatement<(), (BusId, ConfigKey, String)>,
-    #[sql = "SELECT bus_id, from_port, enabled, gain, balance, mute, solo, solo_safe, analyze, meter, insertion, channels FROM bus_input_links"]
-    select_bus_input_links: TypedStatement<
-        (),
-        (
-            BusId,
-            PortId,
-            i64,
-            f64,
-            f64,
-            i64,
-            i64,
-            i64,
-            i64,
-            Insertion,
-            Insertion,
-            ChannelMap,
-        ),
-    >,
-    #[sql = "SELECT bus_id, to_port, channels FROM bus_output_links"]
-    select_bus_output_links: TypedStatement<(), (BusId, PortId, ChannelMap)>,
-    #[sql = "SELECT from_port, to_port, channels, insertion FROM port_output_links"]
-    select_port_output_links: TypedStatement<(), (PortId, PortId, ChannelMap, Insertion)>,
+    // **A link is the two things it joins**; everything else it is comes out of
+    // the keyed table beside it, in a pass of its own. See the schema.
+    #[sql = "SELECT bus_id, from_port FROM bus_input_links"]
+    select_bus_input_links: TypedStatement<(), (BusId, PortId)>,
+    #[sql = "SELECT bus_id, from_port, key, value FROM bus_input_link_config"]
+    select_bus_input_link_config: TypedStatement<(), (BusId, PortId, ConfigKey, String)>,
+    #[sql = "SELECT bus_id, to_port FROM bus_output_links"]
+    select_bus_output_links: TypedStatement<(), (BusId, PortId)>,
+    #[sql = "SELECT bus_id, to_port, key, value FROM bus_output_link_config"]
+    select_bus_output_link_config: TypedStatement<(), (BusId, PortId, ConfigKey, String)>,
+    #[sql = "SELECT from_port, to_port FROM port_output_links"]
+    select_port_output_links: TypedStatement<(), (PortId, PortId)>,
+    #[sql = "SELECT from_port, to_port, key, value FROM port_output_link_config"]
+    select_port_output_link_config: TypedStatement<(), (PortId, PortId, ConfigKey, String)>,
     #[sql = "SELECT id FROM dcas"]
     select_dcas: TypedStatement<(), (DcaId,)>,
     #[sql = "SELECT dca_id, key, value FROM dca_config"]
@@ -330,44 +322,32 @@ struct Write {
     #[sql = "DELETE FROM bus_output_links WHERE bus_id = ?"]
     delete_bus_output_links_for_bus: TypedStatement<(BusId,), ()>,
 
-    #[sql = "INSERT INTO bus_input_links (bus_id, from_port, enabled, gain, balance, mute, solo, solo_safe, analyze, meter, insertion, channels)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(bus_id, from_port) DO UPDATE SET"]
-    #[sql = "enabled = excluded.enabled, gain = excluded.gain, balance = excluded.balance,"]
-    #[sql = "mute = excluded.mute, solo = excluded.solo,"]
-    #[sql = "solo_safe = excluded.solo_safe, analyze = excluded.analyze,"]
-    #[sql = "meter = excluded.meter, insertion = excluded.insertion,"]
-    #[sql = "channels = excluded.channels"]
-    upsert_bus_input_link: TypedStatement<
-        (
-            BusId,
-            PortId,
-            bool,
-            f64,
-            f64,
-            bool,
-            bool,
-            bool,
-            bool,
-            Insertion,
-            Insertion,
-            ChannelMap,
-        ),
-        (),
-    >,
+    // The link itself is the pair, so an insert has nothing to update: what a
+    // link *is* is every keyed row beside it.
+    #[sql = "INSERT INTO bus_input_links (bus_id, from_port) VALUES (?, ?)"]
+    #[sql = "ON CONFLICT(bus_id, from_port) DO NOTHING"]
+    upsert_bus_input_link: TypedStatement<(BusId, PortId), ()>,
+    #[sql = "INSERT INTO bus_input_link_config (bus_id, from_port, key, value) VALUES (?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(bus_id, from_port, key) DO UPDATE SET value = excluded.value"]
+    upsert_bus_input_link_config: TypedStatement<(BusId, PortId, ConfigKey, String), ()>,
 
-    #[sql = "INSERT INTO bus_output_links (bus_id, to_port, channels) VALUES (?, ?, ?)"]
-    #[sql = "ON CONFLICT(bus_id, to_port) DO UPDATE SET channels = excluded.channels"]
-    upsert_bus_output_link: TypedStatement<(BusId, PortId, ChannelMap), ()>,
+    #[sql = "INSERT INTO bus_output_links (bus_id, to_port) VALUES (?, ?)"]
+    #[sql = "ON CONFLICT(bus_id, to_port) DO NOTHING"]
+    upsert_bus_output_link: TypedStatement<(BusId, PortId), ()>,
+    #[sql = "INSERT INTO bus_output_link_config (bus_id, to_port, key, value) VALUES (?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(bus_id, to_port, key) DO UPDATE SET value = excluded.value"]
+    upsert_bus_output_link_config: TypedStatement<(BusId, PortId, ConfigKey, String), ()>,
 
     // A direct out: the bus output link above with the bus taken out, which is
-    // the whole of what one is.
-    // Unlike a bus's own destination it carries a tap, because it is taken off a
-    // strip rather than off a finished mix; see `api::DIRECT_OUT_INSERTION`.
-    #[sql = "INSERT INTO port_output_links (from_port, to_port, channels, insertion) VALUES (?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(from_port, to_port) DO UPDATE SET channels = excluded.channels,"]
-    #[sql = "insertion = excluded.insertion"]
-    upsert_port_output_link: TypedStatement<(PortId, PortId, ChannelMap, Insertion), ()>,
+    // the whole of what one is. Unlike a bus's own destination it carries a tap,
+    // because it is taken off a strip rather than off a finished mix; see
+    // `api::DIRECT_OUT_INSERTION`.
+    #[sql = "INSERT INTO port_output_links (from_port, to_port) VALUES (?, ?)"]
+    #[sql = "ON CONFLICT(from_port, to_port) DO NOTHING"]
+    upsert_port_output_link: TypedStatement<(PortId, PortId), ()>,
+    #[sql = "INSERT INTO port_output_link_config (from_port, to_port, key, value) VALUES (?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(from_port, to_port, key) DO UPDATE SET value = excluded.value"]
+    upsert_port_output_link_config: TypedStatement<(PortId, PortId, ConfigKey, String), ()>,
 
     // A DCA carries no signal, so its row is nothing but a fader: no kind, no
     // meter, no analyzer.
@@ -597,26 +577,32 @@ enum Op {
     UpsertBusInput {
         bus_id: BusId,
         from: PortId,
-        enabled: bool,
-        gain: f64,
-        balance: f64,
-        mute: bool,
-        solo: bool,
-        solo_safe: bool,
-        analyze: bool,
-        meter: Insertion,
-        insertion: Insertion,
-        channels: ChannelMap,
+    },
+    UpsertBusInputConfig {
+        bus_id: BusId,
+        from: PortId,
+        key: ConfigKey,
+        value: Value<Global>,
     },
     UpsertBusOutput {
         bus_id: BusId,
         to: PortId,
-        channels: ChannelMap,
+    },
+    UpsertBusOutputConfig {
+        bus_id: BusId,
+        to: PortId,
+        key: ConfigKey,
+        value: Value<Global>,
     },
     UpsertPortOutput {
         from: PortId,
         to: PortId,
-        output: PortOutput,
+    },
+    UpsertPortOutputConfig {
+        from: PortId,
+        to: PortId,
+        key: ConfigKey,
+        value: Value<Global>,
     },
     UpsertGraphLink {
         id: GraphLinkId,
@@ -1269,38 +1255,21 @@ impl Db {
         // strips that happen to be there.
         for b in config.buses.values() {
             for (&from, i) in &b.inputs {
-                ops.push(Op::UpsertBusInput {
-                    bus_id: b.id,
-                    from,
-                    enabled: i.enabled,
-                    gain: f64::from(i.gain),
-                    balance: f64::from(i.balance),
-                    mute: i.mute,
-                    solo: i.solo,
-                    solo_safe: i.solo_safe,
-                    analyze: i.analyze,
-                    meter: i.meter,
-                    insertion: i.insertion,
-                    channels: i.channels,
-                });
+                bus_input_ops(b.id, from, &i.to_shared(), &mut ops);
             }
 
-            ops.extend(b.outputs.iter().map(|(&to, o)| Op::UpsertBusOutput {
-                bus_id: b.id,
-                to,
-                channels: o.channels,
-            }));
+            for (&to, o) in &b.outputs {
+                bus_output_ops(b.id, to, &o.to_shared(), &mut ops);
+            }
         }
 
         // And a direct out, which is the same delivery with the bus taken out.
         // A default configuration has none, but this is the only place that
         // writes a configuration whole.
         for p in &config.ports {
-            ops.extend(p.outputs.iter().map(|(&to, &output)| Op::UpsertPortOutput {
-                from: p.id,
-                to,
-                output,
-            }));
+            for (&to, &output) in &p.outputs {
+                port_output_ops(p.id, to, output, &mut ops);
+            }
         }
 
         // Assignments last: a DCA target references both the DCA and the strip,
@@ -1502,18 +1471,14 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             let buses = state.shared_buses();
 
             if let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) {
-                ops.push(bus_input_op(bus_id, port, bi));
+                bus_input_ops(bus_id, port, bi, ops);
             }
         }
         Key::BusOutput(bus_id, port) => {
             let buses = state.shared_buses();
 
             if let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) {
-                ops.push(Op::UpsertBusOutput {
-                    bus_id,
-                    to: port,
-                    channels: bo.channels,
-                });
+                bus_output_ops(bus_id, port, bo, ops);
             }
         }
         Key::PortOutput(from, to) => {
@@ -1529,7 +1494,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             }
 
             if let Some(&output) = ports.get(&from).and_then(|p| p.outputs.get(&to)) {
-                ops.push(Op::UpsertPortOutput { from, to, output });
+                port_output_ops(from, to, output, ops);
             }
         }
         Key::DcaTarget(dca_id, target) => {
@@ -1796,7 +1761,7 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
         // one row, since a bus input link is a link rather than a strip and has
         // stayed columned.
         for (&port, bi) in b.inputs.iter() {
-            ops.push(bus_input_op(b.id, port, bi));
+            bus_input_ops(b.id, port, bi, ops);
         }
     }
 
@@ -2103,35 +2068,41 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                     }
                 }
             }
-            Op::UpsertBusInput {
+            Op::UpsertBusInput { bus_id, from } => {
+                w.upsert_bus_input_link.execute((bus_id, from))?;
+            }
+            Op::UpsertBusInputConfig {
                 bus_id,
                 from,
-                enabled,
-                gain,
-                balance,
-                mute,
-                solo,
-                solo_safe,
-                analyze,
-                meter,
-                insertion,
-                channels,
+                key,
+                value,
             } => {
-                w.upsert_bus_input_link.execute((
-                    bus_id, from, enabled, gain, balance, mute, solo, solo_safe, analyze, meter,
-                    insertion, channels,
-                ))?;
+                w.upsert_bus_input_link_config
+                    .execute((bus_id, from, key, json_value(&value)))?;
             }
-            Op::UpsertBusOutput {
+            Op::UpsertBusOutput { bus_id, to } => {
+                w.upsert_bus_output_link.execute((bus_id, to))?;
+            }
+            Op::UpsertBusOutputConfig {
                 bus_id,
                 to,
-                channels,
+                key,
+                value,
             } => {
-                w.upsert_bus_output_link.execute((bus_id, to, channels))?;
+                w.upsert_bus_output_link_config
+                    .execute((bus_id, to, key, json_value(&value)))?;
             }
-            Op::UpsertPortOutput { from, to, output } => {
-                w.upsert_port_output_link
-                    .execute((from, to, output.channels, output.insertion))?;
+            Op::UpsertPortOutput { from, to } => {
+                w.upsert_port_output_link.execute((from, to))?;
+            }
+            Op::UpsertPortOutputConfig {
+                from,
+                to,
+                key,
+                value,
+            } => {
+                w.upsert_port_output_link_config
+                    .execute((from, to, key, json_value(&value)))?;
             }
             Op::UpsertGraphLink {
                 id,
@@ -2312,8 +2283,11 @@ fn op_name(op: &Op) -> &'static str {
         Op::UpsertBusConfig { .. } => "UpsertBusConfig",
         Op::RemoveBus(..) => "RemoveBus",
         Op::UpsertBusInput { .. } => "UpsertBusInput",
+        Op::UpsertBusInputConfig { .. } => "UpsertBusInputConfig",
         Op::UpsertBusOutput { .. } => "UpsertBusOutput",
+        Op::UpsertBusOutputConfig { .. } => "UpsertBusOutputConfig",
         Op::UpsertPortOutput { .. } => "UpsertPortOutput",
+        Op::UpsertPortOutputConfig { .. } => "UpsertPortOutputConfig",
         Op::UpsertDca { .. } => "UpsertDca",
         Op::UpsertDcaConfig { .. } => "UpsertDcaConfig",
         Op::RemoveDca(..) => "RemoveDca",
@@ -2574,23 +2548,73 @@ fn recording_ops(r: &crate::shared::Recording, ops: &mut Vec<Op>) {
     }
 }
 
-/// The row for one source feeding a bus, as both the event path and the bulk
-/// re-sync write it.
-fn bus_input_op(bus_id: BusId, from: PortId, bi: &crate::shared::BusInput) -> Op {
-    Op::UpsertBusInput {
-        bus_id,
-        from,
-        enabled: bi.enabled,
-        gain: bi.state.gain as f64,
-        balance: bi.balance as f64,
-        mute: bi.state.mute,
-        solo: bi.state.solo,
-        solo_safe: bi.state.solo_safe,
-        analyze: bi.analyze,
-        meter: bi.meter_insertion,
-        insertion: bi.insertion,
-        channels: bi.channels,
+/// One value of a send, as it is stored. See [`port_value`] for why persistence
+/// reads the struct rather than a settable pair — a send carries a fader, and a
+/// fader is not a client-settable configuration value.
+fn send_value(bi: &crate::shared::BusInput, field: ConfigField) -> Option<Value<Global>> {
+    Some(match field {
+        ConfigField::Enabled => Value::i64(i64::from(bi.enabled)),
+        ConfigField::Gain => Value::f64(f64::from(bi.state.gain)),
+        ConfigField::Mute => Value::i64(i64::from(bi.state.mute)),
+        ConfigField::Solo => Value::i64(i64::from(bi.state.solo)),
+        ConfigField::SoloSafe => Value::i64(i64::from(bi.state.solo_safe)),
+        ConfigField::Balance => Value::f64(f64::from(bi.balance)),
+        ConfigField::Analyze => Value::i64(i64::from(bi.analyze)),
+        ConfigField::Meter => Value::i64(bi.meter_insertion.to_stored()),
+        ConfigField::Insertion => Value::i64(bi.insertion.to_stored()),
+        ConfigField::Channels => Value::i64(i64::from(bi.channels.to_bits())),
+        _ => return None,
+    })
+}
+
+/// Everything one send is, as the rows that hold it: the `bus_input_links` row —
+/// which is the two strips it joins — and one keyed row per field of
+/// [`ConfigField::SEND_ROW`].
+fn bus_input_ops(bus_id: BusId, from: PortId, bi: &crate::shared::BusInput, ops: &mut Vec<Op>) {
+    ops.push(Op::UpsertBusInput { bus_id, from });
+
+    for field in ConfigField::SEND_ROW {
+        if let Some(value) = send_value(bi, field) {
+            ops.push(Op::UpsertBusInputConfig {
+                bus_id,
+                from,
+                key: field.key(),
+                value,
+            });
+        }
     }
+}
+
+/// Everything one bus destination is: the pair, and the map it folds through.
+fn bus_output_ops(bus_id: BusId, to: PortId, bo: &crate::shared::BusOutput, ops: &mut Vec<Op>) {
+    ops.push(Op::UpsertBusOutput { bus_id, to });
+
+    ops.push(Op::UpsertBusOutputConfig {
+        bus_id,
+        to,
+        key: ConfigField::Channels.key(),
+        value: Value::i64(i64::from(bo.channels.to_bits())),
+    });
+}
+
+/// Everything one direct out is: the pair, the map, and the point on the source
+/// strip it is taken from.
+fn port_output_ops(from: PortId, to: PortId, output: PortOutput, ops: &mut Vec<Op>) {
+    ops.push(Op::UpsertPortOutput { from, to });
+
+    ops.push(Op::UpsertPortOutputConfig {
+        from,
+        to,
+        key: ConfigField::Channels.key(),
+        value: Value::i64(i64::from(output.channels.to_bits())),
+    });
+
+    ops.push(Op::UpsertPortOutputConfig {
+        from,
+        to,
+        key: ConfigField::Insertion.key(),
+        value: Value::i64(output.insertion.to_stored()),
+    });
 }
 
 /// Where a plugin stands in its chain, as it is stored. See [`port_value`] for
@@ -2764,18 +2788,48 @@ fn load_all(r: &mut Read) -> Result<Config> {
     // row would throw away a wiring decision over a port that may come back.
     let mut q = r.select_port_output_links.query()?;
 
-    while let Some((from, to, channels, insertion)) = q.next()? {
+    while let Some((from, to)) = q.next()? {
         let Some(port) = ports.iter_mut().find(|p| p.id == from) else {
             continue;
         };
 
+        // At its defaults here and filled in from `port_output_link_config`
+        // below: an unset map, taken from wherever a direct out is taken.
         port.outputs.insert(
             to,
             PortOutput {
-                channels,
-                insertion,
+                channels: ChannelMap::AUTO,
+                insertion: Insertion::Unknown,
             },
         );
+    }
+
+    let mut q = r.select_port_output_link_config.query()?;
+
+    while let Some((from, to, key, value)) = q.next()? {
+        let Some(output) = ports
+            .iter_mut()
+            .find(|p| p.id == from)
+            .and_then(|p| p.outputs.get_mut(&to))
+        else {
+            continue;
+        };
+
+        let Some(value) = api::value_from_json(&value).and_then(|v| v.as_i64()) else {
+            continue;
+        };
+
+        match ConfigField::from_key(&key) {
+            Some(ConfigField::Channels) => {
+                output.channels = ChannelMap::from_bits(u16::try_from(value).unwrap_or(0));
+            }
+            // The one thing a direct out has that a bus's delivery does not:
+            // where on the source strip it is taken from.
+            Some(ConfigField::Insertion) => {
+                output.insertion = Insertion::from_stored(value);
+            }
+            _ => {}
+        }
     }
 
     let mut buses = BTreeMap::new();
@@ -2824,47 +2878,53 @@ fn load_all(r: &mut Read) -> Result<Config> {
         bus.set_config(key, &value);
     }
 
+    // Every link at its defaults, and then a pass per keyed table: a send with
+    // no rows beside it is one that exists and carries nothing, which is what an
+    // unticked cell in the matrix is.
     let mut q = r.select_bus_input_links.query()?;
 
-    while let Some((
-        bus_id,
-        from,
-        enabled,
-        gain,
-        balance,
-        mute,
-        solo,
-        solo_safe,
-        analyze,
-        meter,
-        insertion,
-        channels,
-    )) = q.next()?
-    {
+    while let Some((bus_id, from)) = q.next()? {
         if let Some(bus) = buses.get_mut(&bus_id) {
-            bus.inputs.insert(
-                from,
-                BusInput {
-                    enabled: enabled != 0,
-                    gain: gain as f32,
-                    balance: api::clamp_balance(balance as f32),
-                    mute: mute != 0,
-                    solo: solo != 0,
-                    solo_safe: solo_safe != 0,
-                    analyze: analyze != 0,
-                    meter,
-                    insertion,
-                    channels,
-                },
-            );
+            bus.inputs.insert(from, BusInput::default());
         }
+    }
+
+    let mut q = r.select_bus_input_link_config.query()?;
+
+    while let Some((bus_id, from, key, value)) = q.next()? {
+        let Some(link) = buses.get_mut(&bus_id).and_then(|b| b.inputs.get_mut(&from)) else {
+            continue;
+        };
+
+        let Some(value) = api::value_from_json(&value) else {
+            continue;
+        };
+
+        link.set_config(key, &value);
     }
 
     let mut q = r.select_bus_output_links.query()?;
 
-    while let Some((bus_id, to, channels)) = q.next()? {
+    while let Some((bus_id, to)) = q.next()? {
         if let Some(bus) = buses.get_mut(&bus_id) {
-            bus.outputs.insert(to, BusOutput { channels });
+            bus.outputs.insert(to, BusOutput::default());
+        }
+    }
+
+    let mut q = r.select_bus_output_link_config.query()?;
+
+    while let Some((bus_id, to, key, value)) = q.next()? {
+        let Some(link) = buses.get_mut(&bus_id).and_then(|b| b.outputs.get_mut(&to)) else {
+            continue;
+        };
+
+        // One key, and nothing else a bus's destination has to say.
+        if ConfigField::from_key(&key) != Some(ConfigField::Channels) {
+            continue;
+        }
+
+        if let Some(bits) = api::value_from_json(&value).and_then(|v| v.as_i64()) {
+            link.channels = ChannelMap::from_bits(u16::try_from(bits).unwrap_or(0));
         }
     }
 
@@ -4174,6 +4234,11 @@ mod tests {
             // keyed in the settings table beside it.
             ("port_plugins", 3),
             ("bus_plugins", 3),
+            // A link is the two things it joins; everything else it is, is
+            // keyed beside it — even a send, which carries a strip's worth.
+            ("bus_input_links", 2),
+            ("bus_output_links", 2),
+            ("port_output_links", 2),
         ] {
             let mut q = c.prepare(format!("SELECT count(*) FROM pragma_table_info('{table}')"))?;
             assert_eq!(
@@ -4183,15 +4248,17 @@ mod tests {
             );
         }
 
-        // A send is a link rather than a strip, so it has stayed columned — and
-        // solo safe is one of the columns that says so.
-        let mut q =
-            c.prepare("SELECT count(*) FROM pragma_table_info('bus_input_links') WHERE name = ?")?;
-        q.bind("solo_safe")?;
+        // And a send's fader is in the keyed table beside it, which is the one
+        // of the three worth naming: a send carries a strip's worth of settings
+        // where the other two carry a map.
+        let mut q = c.prepare(
+            "SELECT count(*) FROM pragma_table_info('bus_input_link_config') WHERE name = ?",
+        )?;
+        q.bind("value")?;
         assert_eq!(
             q.next::<i64>()?,
             Some(1),
-            "the base schema declares bus_input_links.solo_safe"
+            "the base schema declares bus_input_link_config.value"
         );
 
         // A graph link names what it connects to with a rule, so the column
@@ -4261,13 +4328,14 @@ mod tests {
     /// being closed. See `memory_db`.
     #[tokio::test]
     async fn a_database_that_already_had_columns_is_carried_into_the_keyed_tables() -> Result<()> {
-        const IDS: [&str; 6] = [
+        const IDS: [&str; 7] = [
             "2026-08-17-01-strips-are-keyed.sql",
             "2026-08-17-02-lanes-are-keyed.sql",
             "2026-08-17-03-plugins-are-keyed.sql",
             "2026-08-19-01-takes-are-keyed.sql",
             "2026-08-19-02-recordings-are-keyed.sql",
             "2026-08-19-03-config-is-json.sql",
+            "2026-08-19-04-links-are-keyed.sql",
         ];
 
         /// The keyed tables under the names and the column type they had before
@@ -4283,6 +4351,40 @@ mod tests {
             ("recording_config", "recordings_config", "recording_id"),
             ("port_plugin_config", "port_plugin_settings", "plugin_id"),
             ("bus_plugin_config", "bus_plugin_settings", "plugin_id"),
+        ];
+
+        /// The links' keyed tables, which `2026-08-19-04` builds. Dropped rather
+        /// than renamed: unlike the tables above, these have no earlier name to
+        /// be restored to — the values were columns on the link itself.
+        const LINK_CONFIG: [&str; 3] = [
+            "bus_input_link_config",
+            "bus_output_link_config",
+            "port_output_link_config",
+        ];
+
+        /// And the columns those values were, before that migration moved them.
+        const LINK_COLUMNS: [(&str, &str, &str); 13] = [
+            ("bus_input_links", "enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("bus_input_links", "gain", "REAL NOT NULL DEFAULT 1.0"),
+            ("bus_input_links", "mute", "INTEGER NOT NULL DEFAULT 0"),
+            ("bus_input_links", "solo", "INTEGER NOT NULL DEFAULT 0"),
+            ("bus_input_links", "solo_safe", "INTEGER NOT NULL DEFAULT 0"),
+            ("bus_input_links", "balance", "REAL NOT NULL DEFAULT 0.0"),
+            ("bus_input_links", "analyze", "INTEGER NOT NULL DEFAULT 0"),
+            ("bus_input_links", "meter", "INTEGER NOT NULL DEFAULT 0"),
+            ("bus_input_links", "insertion", "INTEGER NOT NULL DEFAULT 0"),
+            ("bus_input_links", "channels", "INTEGER NOT NULL DEFAULT 0"),
+            ("bus_output_links", "channels", "INTEGER NOT NULL DEFAULT 0"),
+            (
+                "port_output_links",
+                "channels",
+                "INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "port_output_links",
+                "insertion",
+                "INTEGER NOT NULL DEFAULT 0",
+            ),
         ];
 
         let dir = tempfile::tempdir()?;
@@ -4336,6 +4438,18 @@ mod tests {
 
             c.execute("ALTER TABLE config RENAME COLUMN value TO payload")
                 .context("Restoring config.payload")?;
+
+            // And the links, whose values were columns rather than a table with
+            // an earlier name.
+            for table in LINK_CONFIG {
+                c.execute(format!("DROP TABLE {table}"))
+                    .with_context(|| format!("Dropping {table}"))?;
+            }
+
+            for (table, column, decl) in LINK_COLUMNS {
+                c.execute(format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))
+                    .with_context(|| format!("Restoring {table}.{column}"))?;
+            }
 
             // The columns as they stood before this migration, and a port whose
             // every one of them is away from its default — a column copied from
@@ -4438,6 +4552,24 @@ mod tests {
             )
             .context("Seeding the take")?;
 
+            // A send whose every value is away from its default, and the two
+            // deliveries beside it: a column copied from the wrong place reads
+            // as a default, so a default here would be indistinguishable from
+            // the copy having worked.
+            c.execute(
+                "INSERT INTO bus_input_links (bus_id, from_port, enabled, gain, mute, solo,
+                     solo_safe, balance, analyze, meter, insertion, channels)
+                 VALUES (9, 7, 1, 0.25, 1, 1, 1, -0.5, 1, 1, 3, 3)",
+            )
+            .context("Seeding the send")?;
+            c.execute("INSERT INTO bus_output_links (bus_id, to_port, channels) VALUES (9, 7, 3)")
+                .context("Seeding the delivery")?;
+            c.execute(
+                "INSERT INTO port_output_links (from_port, to_port, channels, insertion)
+                 VALUES (7, 7, 3, 2)",
+            )
+            .context("Seeding the direct out")?;
+
             // A bypassed plugin, so `enabled` is carried across by the one
             // clause in that migration that is not comparing against zero.
             c.execute(
@@ -4517,6 +4649,29 @@ mod tests {
         assert_eq!(s.len, 960);
         assert_eq!(s.ord, 4);
         assert!(s.muted);
+
+        // The send, whose fader and switches are now keyed rows beside a link
+        // that is nothing but the pair it joins.
+        let send = &config.buses[&BusId::new(9)].inputs[&PortId::new(7)];
+        assert!(send.enabled);
+        assert!((send.gain - 0.25).abs() < f32::EPSILON);
+        assert!(send.mute && send.solo && send.solo_safe && send.analyze);
+        assert!((send.balance + 0.5).abs() < f32::EPSILON);
+        assert_eq!(send.meter, Insertion::PreFader);
+        assert_eq!(send.insertion, Insertion::PostFader);
+        assert_eq!(send.channels, ChannelMap::from_bits(3));
+
+        let delivery = &config.buses[&BusId::new(9)].outputs[&PortId::new(7)];
+        assert_eq!(delivery.channels, ChannelMap::from_bits(3));
+
+        let direct = &config
+            .ports
+            .iter()
+            .find(|p| p.id == PortId::new(7))
+            .expect("the port survived")
+            .outputs[&PortId::new(7)];
+        assert_eq!(direct.channels, ChannelMap::from_bits(3));
+        assert_eq!(direct.insertion, Insertion::PreFaderEffects);
 
         let chain = &config.plugins[&ChainHost::Port { id: PortId::new(7) }];
         assert_eq!(chain.len(), 1);
@@ -4915,11 +5070,17 @@ mod tests {
         let highpass_freq = "highpass.freq".parse::<ConfigKey>().unwrap();
         let highpass_enabled = "highpass.enabled".parse::<ConfigKey>().unwrap();
         assert_eq!(
-            port_chain[0].settings.get(&highpass_freq).and_then(|v| v.as_f64()),
+            port_chain[0]
+                .settings
+                .get(&highpass_freq)
+                .and_then(|v| v.as_f64()),
             Some(120.0)
         );
         assert_eq!(
-            port_chain[0].settings.get(&highpass_enabled).and_then(|v| v.as_bool()),
+            port_chain[0]
+                .settings
+                .get(&highpass_enabled)
+                .and_then(|v| v.as_bool()),
             Some(true)
         );
 
@@ -5171,21 +5332,10 @@ mod tests {
                     Op::UpsertBusInput {
                         bus_id: BusId::new(1),
                         from: PortId::new(10),
-                        enabled: true,
-                        gain: 1.0,
-                        balance: 0.0,
-                        mute: false,
-                        solo: false,
-                        solo_safe: false,
-                        analyze: false,
-                        meter: Insertion::PostFader,
-                        insertion: Insertion::PostFader,
-                        channels: ChannelMap::AUTO,
                     },
                     Op::UpsertBusOutput {
                         bus_id: BusId::new(1),
                         to: PortId::new(20),
-                        channels: ChannelMap::AUTO,
                     },
                     Op::UpsertDca { id: DcaId::new(5) },
                     Op::AssignDcaTarget {
@@ -5210,7 +5360,6 @@ mod tests {
                     Op::UpsertPortOutput {
                         from: PortId::new(10),
                         to: PortId::new(20),
-                        output: PortOutput::default(),
                     },
                 ],
             )?;

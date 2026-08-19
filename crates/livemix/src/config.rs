@@ -614,6 +614,97 @@ pub(crate) struct BusInput {
     pub(crate) channels: ChannelMap,
 }
 
+impl Default for BusInput {
+    /// A link nobody has written anything about: there, and carrying nothing.
+    ///
+    /// **`enabled` is the one that matters.** A `bus_input_links` row with no
+    /// keyed rows beside it is a send that exists and is not in use, which is
+    /// what an unticked cell in the matrix is; the rest are the defaults every
+    /// fader has.
+    #[inline]
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            gain: 1.0,
+            balance: 0.0,
+            mute: false,
+            solo: false,
+            solo_safe: false,
+            analyze: false,
+            meter: Insertion::Unknown,
+            insertion: Insertion::Unknown,
+            // **`AUTO`, not `NONE`.** Zero is the never-written sentinel here,
+            // and it means "unset" rather than "assigns nothing" — a route
+            // nobody has mapped folds naturally, where `NONE` is a route
+            // somebody has explicitly silenced.
+            channels: ChannelMap::AUTO,
+        }
+    }
+}
+
+impl BusInput {
+    /// Apply one stored configuration value. See [`Port::set_config`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return;
+        };
+
+        match field {
+            ConfigField::Enabled => {
+                if let Some(enabled) = value.as_bool() {
+                    self.enabled = enabled;
+                }
+            }
+            ConfigField::Gain => {
+                if let Some(gain) = value.as_f64() {
+                    self.gain = gain as f32;
+                }
+            }
+            ConfigField::Balance => {
+                if let Some(balance) = value.as_f64() {
+                    self.balance = api::clamp_balance(balance as f32);
+                }
+            }
+            ConfigField::Mute => {
+                if let Some(mute) = value.as_bool() {
+                    self.mute = mute;
+                }
+            }
+            ConfigField::Solo => {
+                if let Some(solo) = value.as_bool() {
+                    self.solo = solo;
+                }
+            }
+            ConfigField::SoloSafe => {
+                if let Some(solo_safe) = value.as_bool() {
+                    self.solo_safe = solo_safe;
+                }
+            }
+            ConfigField::Analyze => {
+                if let Some(analyze) = value.as_bool() {
+                    self.analyze = analyze;
+                }
+            }
+            ConfigField::Meter => {
+                if let Some(meter) = value.as_i64() {
+                    self.meter = Insertion::from_stored(meter);
+                }
+            }
+            ConfigField::Insertion => {
+                if let Some(insertion) = value.as_i64() {
+                    self.insertion = Insertion::from_stored(insertion);
+                }
+            }
+            ConfigField::Channels => {
+                if let Some(bits) = value.as_i64() {
+                    self.channels = ChannelMap::from_bits(u16::try_from(bits).unwrap_or(0));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl BusInput {
     #[inline]
     pub(crate) fn to_shared(&self) -> shared::BusInput {

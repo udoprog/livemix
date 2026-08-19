@@ -430,6 +430,48 @@ impl ConfigField {
         ConfigField::Height,
     ];
 
+    /// Everything a **send** keeps in `bus_input_link_config`, which is
+    /// everything about it except the two strips it joins.
+    ///
+    /// A send is the one link here with a strip's worth of settings on it — a
+    /// fader, a mute, a solo, a tap point — because a send *is* a fader. Keyed,
+    /// a drag on one settles into a `gain` row rather than restating the whole
+    /// link, which is the same thing the strips gained.
+    ///
+    /// `enabled` is among them and is what makes a send a send rather than a row
+    /// that happens to be there: a missing key reads as `0`, which is a link
+    /// that carries nothing.
+    pub const SEND_ROW: [ConfigField; 10] = [
+        ConfigField::Enabled,
+        ConfigField::Gain,
+        ConfigField::Mute,
+        ConfigField::Solo,
+        ConfigField::SoloSafe,
+        ConfigField::Balance,
+        ConfigField::Analyze,
+        ConfigField::Meter,
+        ConfigField::Insertion,
+        ConfigField::Channels,
+    ];
+
+    /// Everything a **bus's destination** keeps in `bus_output_link_config`,
+    /// which is the map and nothing else: what is delivered there is a finished
+    /// mix, so there is no fader and nowhere earlier to read it from.
+    ///
+    /// An absent map is `ChannelMap::NONE`, which is a row that delivers
+    /// nothing — and that is how the last tick of a route unticks it rather than
+    /// removing the row.
+    pub const BUS_OUTPUT_ROW: [ConfigField; 1] = [ConfigField::Channels];
+
+    /// Everything a **direct out** keeps in `port_output_link_config`: the map,
+    /// and the point on the source strip it is taken from.
+    ///
+    /// It has a tap where a bus's destination has none, because it is taken off
+    /// a strip rather than off a finished mix. `0` is the never-written sentinel
+    /// and means [`crate::DIRECT_OUT_INSERTION`]; resolve it with
+    /// `Insertion::direct_out` rather than by hand.
+    pub const DIRECT_OUT_ROW: [ConfigField; 2] = [ConfigField::Channels, ConfigField::Insertion];
+
     /// Where a plugin stands in its chain, which is everything its row used to
     /// carry apart from its kind.
     ///

@@ -109,45 +109,73 @@ CREATE TABLE bus_config (
     PRIMARY KEY (bus_id, key)
 ) STRICT;
 
--- A send. Fully columned, unlike a strip: its columns are what the link *is*.
+-- A send: the two strips it joins, and nothing else.
+--
+-- Everything a send *is* — its fader, its mute, its solo, where it is tapped,
+-- the map it folds through — is keyed in `bus_input_link_config`
+-- (`api::ConfigField::SEND_ROW`). A send is the one link here with a strip's
+-- worth of settings on it, because a send *is* a fader, so it gains what the
+-- strips gained: a drag settles into one `gain` row.
+--
+-- The pair stays columned for the reason every foreign key here does: both ends
+-- cascade, and that is the whole of what removing a strip does to its routes.
 CREATE TABLE bus_input_links (
     bus_id INTEGER NOT NULL REFERENCES buses (id) ON DELETE CASCADE,
     from_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
-    enabled INTEGER NOT NULL DEFAULT 0,
-    gain REAL NOT NULL DEFAULT 1.0,
-    mute INTEGER NOT NULL DEFAULT 0,
-    solo INTEGER NOT NULL DEFAULT 0,
-    solo_safe INTEGER NOT NULL DEFAULT 0,
-    balance REAL NOT NULL DEFAULT 0.0,
-    analyze INTEGER NOT NULL DEFAULT 0,
-    meter INTEGER NOT NULL DEFAULT 0,
-    insertion INTEGER NOT NULL DEFAULT 0,
-    channels INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (bus_id, from_port)
 ) STRICT;
 
--- Where a finished mix is delivered. An empty `channels` map is unwired, which
--- is how the last tick of a route unticks it.
+CREATE TABLE bus_input_link_config (
+    bus_id INTEGER NOT NULL,
+    from_port INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL CHECK (json_valid(value)),
+    PRIMARY KEY (bus_id, from_port, key),
+    FOREIGN KEY (bus_id, from_port)
+        REFERENCES bus_input_links (bus_id, from_port) ON DELETE CASCADE
+) STRICT;
+
+-- Where a finished mix is delivered. What it carries is one keyed value, the
+-- map (`api::ConfigField::BUS_OUTPUT_ROW`): an absent one delivers nothing,
+-- which is how the last tick of a route unticks it rather than removing the row.
 CREATE TABLE bus_output_links (
     bus_id INTEGER NOT NULL REFERENCES buses (id) ON DELETE CASCADE,
     to_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
-    channels INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (bus_id, to_port)
+) STRICT;
+
+CREATE TABLE bus_output_link_config (
+    bus_id INTEGER NOT NULL,
+    to_port INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL CHECK (json_valid(value)),
+    PRIMARY KEY (bus_id, to_port, key),
+    FOREIGN KEY (bus_id, to_port)
+        REFERENCES bus_output_links (bus_id, to_port) ON DELETE CASCADE
 ) STRICT;
 
 -- A **direct out**: one input port delivered straight to an output, with no bus
 -- in between — `bus_output_links` with the bus taken out.
 --
 -- It carries **no fader**; what rides it is the source strip's own, so the level
--- is one that exists on screen. It does carry a tap point, where `0` is the
--- never-written sentinel reading as `api::DIRECT_OUT_INSERTION` — the source as
--- it finally leaves the strip.
+-- is one that exists on screen. It does carry a tap point, which is why it has
+-- one keyed value more than a bus's destination
+-- (`api::ConfigField::DIRECT_OUT_ROW`); an absent one is
+-- `api::DIRECT_OUT_INSERTION`, the source as it finally leaves the strip.
 CREATE TABLE port_output_links (
     from_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
     to_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
-    channels INTEGER NOT NULL DEFAULT 0,
-    insertion INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (from_port, to_port)
+) STRICT;
+
+CREATE TABLE port_output_link_config (
+    from_port INTEGER NOT NULL,
+    to_port INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL CHECK (json_valid(value)),
+    PRIMARY KEY (from_port, to_port, key),
+    FOREIGN KEY (from_port, to_port)
+        REFERENCES port_output_links (from_port, to_port) ON DELETE CASCADE
 ) STRICT;
 
 CREATE INDEX port_output_links_to ON port_output_links (to_port);
