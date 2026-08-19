@@ -73,7 +73,7 @@ impl MeterConfig {
 
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
-    pub(crate) fn decode(value: &api::Value<api::Global>) -> Option<Self> {
+    pub(crate) fn decode(value: &api::Value) -> Option<Self> {
         let stored: StoredMeters = api::value_to(value)?;
 
         if stored.version != METERS_VERSION {
@@ -87,7 +87,7 @@ impl MeterConfig {
         })
     }
 
-    pub(crate) fn encode(&self) -> Option<api::Value<api::Global>> {
+    pub(crate) fn encode(&self) -> Option<api::Value> {
         api::value_of(&StoredMeters {
             version: METERS_VERSION,
             attack: self.attack,

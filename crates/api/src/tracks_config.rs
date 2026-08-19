@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, Global, Value, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, Value, is_default};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized version falls
 /// back to the default, which for this setting means the data directory livemix
@@ -363,7 +363,7 @@ impl TracksConfig {
 
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
-    pub fn decode(value: &Value<Global>) -> Option<Self> {
+    pub fn decode(value: &Value) -> Option<Self> {
         let stored: Stored = crate::value_to(value)?;
 
         if stored.version != VERSION {
@@ -381,7 +381,7 @@ impl TracksConfig {
         })
     }
 
-    pub fn encode(&self) -> Option<Value<Global>> {
+    pub fn encode(&self) -> Option<Value> {
         crate::value_of(&Stored {
             version: VERSION,
             // A path with no text form is dropped rather than refusing the whole
@@ -407,7 +407,7 @@ mod tests {
     /// tests because that is what an older livemix left behind and what this has
     /// to go on reading — a `Stored` built in Rust would only ever test this
     /// build against itself.
-    fn stored(json: &str) -> crate::Value<crate::Global> {
+    fn stored(json: &str) -> crate::Value {
         crate::value_from_json(json).expect("a payload is JSON")
     }
 

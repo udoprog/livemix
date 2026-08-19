@@ -1846,7 +1846,7 @@ impl Settings {
         ctx: &Context<Self>,
         scope: api::ConfigScope,
         key: api::ConfigKey,
-        value: &api::Value<api::Global>,
+        value: &api::Value,
     ) -> Html {
         let payload = value.to_json().unwrap_or_default();
         let link = ctx.link();

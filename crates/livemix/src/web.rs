@@ -1068,7 +1068,7 @@ async fn handler(
     fn dca_config_event(
         dca_id: api::DcaId,
         field: api::ConfigField,
-        value: api::Value<api::Global>,
+        value: api::Value,
     ) -> api::StateEvent {
         api::StateEvent::DcaConfigUpdated(api::DcaConfigUpdatedEvent {
             dca_id,
@@ -1080,7 +1080,7 @@ async fn handler(
     fn port_config_event(
         port_id: api::PortId,
         field: api::ConfigField,
-        value: api::Value<api::Global>,
+        value: api::Value,
     ) -> api::StateEvent {
         api::StateEvent::PortConfigUpdated(api::PortConfigUpdatedEvent {
             port_id,
@@ -1092,7 +1092,7 @@ async fn handler(
     /// One application-level setting, whichever set it belongs to.
     fn config_event(
         key: api::ConfigKey,
-        value: api::Value<api::Global>,
+        value: api::Value,
         scope: api::ConfigScope,
     ) -> api::StateEvent {
         api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent { key, value, scope })
@@ -1101,7 +1101,7 @@ async fn handler(
     fn session_config_event(
         session_id: api::SessionId,
         field: api::ConfigField,
-        value: api::Value<api::Global>,
+        value: api::Value,
     ) -> api::StateEvent {
         api::StateEvent::SessionConfigUpdated(api::SessionConfigUpdatedEvent {
             session_id,
@@ -1163,7 +1163,7 @@ async fn handler(
     fn bus_config_event(
         bus_id: api::BusId,
         field: api::ConfigField,
-        value: api::Value<api::Global>,
+        value: api::Value,
     ) -> api::StateEvent {
         api::StateEvent::BusConfigUpdated(api::BusConfigUpdatedEvent {
             bus_id,
@@ -1212,7 +1212,7 @@ async fn handler(
     fn track_config_event(
         track_id: api::TrackId,
         field: api::ConfigField,
-        value: api::Value<api::Global>,
+        value: api::Value,
     ) -> api::StateEvent {
         api::StateEvent::TrackConfigUpdated(api::TrackConfigUpdatedEvent {
             track_id,

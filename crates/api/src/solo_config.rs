@@ -16,7 +16,7 @@ use std::str::FromStr;
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, Global, Insertion, Value, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, Insertion, Value, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the default tap rather than to a half-read setting.
@@ -260,7 +260,7 @@ impl SoloConfig {
 
     /// Read the settings back, or `None` if the stored value is not a version
     /// this build understands.
-    pub fn decode(value: &Value<Global>) -> Option<Self> {
+    pub fn decode(value: &Value) -> Option<Self> {
         let stored: Stored = crate::value_to(value)?;
 
         if stored.version != VERSION {
@@ -308,7 +308,7 @@ impl SoloConfig {
     /// moved says the same thing twice, and a row of six of them is a row
     /// nothing in it was chosen. What is stored is then exactly what somebody
     /// changed, which is what makes the raw settings page readable.
-    pub fn encode(&self) -> Option<Value<Global>> {
+    pub fn encode(&self) -> Option<Value> {
         let defaults = Self::default();
 
         crate::value_of(&Stored {
@@ -327,13 +327,13 @@ impl SoloConfig {
 #[cfg(test)]
 mod tests {
     use super::{SoloConfig, SoloMode, SoloRouting, VERSION};
-    use crate::{Global, Insertion, Value};
+    use crate::{Insertion, Value};
 
     /// A stored payload, as the column holds it. Written out as JSON here
     /// because that is what an older livemix left behind and what this has to
     /// go on reading — a `Stored` built in Rust would only ever test this build
     /// against itself.
-    fn stored(json: &str) -> Value<Global> {
+    fn stored(json: &str) -> Value {
         crate::value_from_json(json).expect("a payload is JSON")
     }
 

@@ -10,8 +10,8 @@ use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the api port identifier
 // share the bare `Id` name, so the api one is aliased here.
 use api::{
-    ChainHost, ChannelMap, Global, GraphLinkId, Insertion, Kind, PluginId, PortId as ApiPortId,
-    TrackId, TrackTarget, Value,
+    ChainHost, ChannelMap, GraphLinkId, Insertion, Kind, PluginId, PortId as ApiPortId, TrackId,
+    TrackTarget, Value,
 };
 use client::events::{
     ObjectKind, RemovePortParamEvent, SetNodeParamEvent, SetPortParamEvent, StreamEvent,
@@ -2386,7 +2386,7 @@ impl Bridge {
         host: ChainHost,
         plugin_id: PluginId,
         key: &ConfigKey,
-        value: &Value<Global>,
+        value: &Value,
     ) {
         match host {
             ChainHost::Port { id } => {

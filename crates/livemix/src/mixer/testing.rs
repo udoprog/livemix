@@ -15,8 +15,8 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 
 use api::{
-    BusId as ApiBusId, ChannelMap, Global, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PluginTap, Polarity, PortId as ApiPortId, Sidechain, Value,
+    BusId as ApiBusId, ChannelMap, Insertion, Kind, MeterLevels, PluginId, PluginKind, PluginTap,
+    Polarity, PortId as ApiPortId, Sidechain, Value,
 };
 
 use crate::plugins::ConfigKey;
@@ -313,7 +313,7 @@ type TestPlayback = (
 type Attached = Option<(
     Target,
     PluginKind,
-    BTreeMap<ConfigKey, Value<Global>>,
+    BTreeMap<ConfigKey, Value>,
     Sidechain,
     u8,
     Vec<PluginTap>,
@@ -542,7 +542,7 @@ impl Rig {
         &mut self,
         target: Target,
         kind: PluginKind,
-        settings: BTreeMap<ConfigKey, Value<Global>>,
+        settings: BTreeMap<ConfigKey, Value>,
         source: usize,
         insertion: Insertion,
     ) {
@@ -558,7 +558,7 @@ impl Rig {
         &mut self,
         target: Target,
         kind: PluginKind,
-        settings: BTreeMap<ConfigKey, Value<Global>>,
+        settings: BTreeMap<ConfigKey, Value>,
         sidechain: Sidechain,
     ) {
         self.attach_routed_builtin(
@@ -583,7 +583,7 @@ impl Rig {
         &mut self,
         target: Target,
         kind: PluginKind,
-        settings: BTreeMap<ConfigKey, Value<Global>>,
+        settings: BTreeMap<ConfigKey, Value>,
         output: u8,
         taps: impl IntoIterator<Item = (u8, usize, ChannelMap)>,
     ) {
@@ -615,7 +615,7 @@ impl Rig {
         &mut self,
         target: Target,
         kind: PluginKind,
-        settings: BTreeMap<ConfigKey, Value<Global>>,
+        settings: BTreeMap<ConfigKey, Value>,
         sidechain: Sidechain,
         output: u8,
         taps: Vec<PluginTap>,

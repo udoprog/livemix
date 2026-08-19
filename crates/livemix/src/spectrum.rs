@@ -28,7 +28,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use api::{Global, Insertion, MAX_CHANNELS, SampleTarget, Value, ValueExt};
+use api::{Insertion, MAX_CHANNELS, SampleTarget, Value, ValueExt};
 
 use crate::plugins::ConfigKey;
 
@@ -152,7 +152,7 @@ pub(crate) struct SpectrumConfig {
 }
 
 /// Validate and normalize one analyzer setting at the control-plane boundary.
-pub(crate) fn normalize_setting(key: &ConfigKey, value: &Value<Global>) -> Option<Value<Global>> {
+pub(crate) fn normalize_setting(key: &ConfigKey, value: &Value) -> Option<Value> {
     if !key.matches("bands") {
         return None;
     }
@@ -962,7 +962,7 @@ struct SpectrumView {
     target: Option<SampleTarget>,
     /// Where on that target this view reads. See [`shared::AnalyzerView`].
     insertion: Insertion,
-    settings: BTreeMap<ConfigKey, Value<Global>>,
+    settings: BTreeMap<ConfigKey, Value>,
 }
 
 pub(crate) struct SpectrumEngine {
@@ -1029,7 +1029,7 @@ impl SpectrumEngine {
         target: Option<SampleTarget>,
         insertion: Insertion,
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     ) {
         let view = self.views.entry((client_id, view_id)).or_default();
 

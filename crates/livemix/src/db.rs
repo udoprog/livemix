@@ -30,8 +30,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget, Direction,
-    Global, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
-    RecordingId, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
+    GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId,
+    SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
 };
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
@@ -281,7 +281,7 @@ struct Write {
     #[sql = "DELETE FROM sessions WHERE id = ?"]
     delete_session: TypedStatement<(SessionId,), ()>,
     // **One statement for both halves of the table**, because both write JSON
-    // into one column: what a session *is* arrives as a `Value<Global>` and is
+    // into one column: what a session *is* arrives as a `Value` and is
     // rendered on the way in, and what it is *showing* is already a document
     // and goes in verbatim. Two statements over the same row would be two
     // spellings of one write.
@@ -491,7 +491,7 @@ struct Write {
 enum Op {
     UpsertConfig {
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     },
     /// One row of the `cache` table: something worked out that is worth not
     /// working out again. What the value *is* depends on the key; see
@@ -506,7 +506,7 @@ enum Op {
     UpsertSessionConfig {
         id: SessionId,
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     },
     /// One of a session's application-level JSON settings.
     /// A setting that is gone rather than changed: a window nothing can open
@@ -531,7 +531,7 @@ enum Op {
     UpsertPortConfig {
         id: PortId,
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     },
     RemovePort(PortId),
     /// A bus's row, which is nothing but its identifier; see [`Op::UpsertPort`].
@@ -541,7 +541,7 @@ enum Op {
     UpsertBusConfig {
         id: BusId,
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     },
     RemoveBus(BusId),
     /// A DCA's row, which is nothing but its identifier.
@@ -551,7 +551,7 @@ enum Op {
     UpsertDcaConfig {
         id: DcaId,
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     },
     RemoveDca(DcaId),
     /// Membership stated rather than toggled, so applying it twice writes the
@@ -569,7 +569,7 @@ enum Op {
         bus_id: BusId,
         from: PortId,
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     },
     UpsertBusOutput {
         bus_id: BusId,
@@ -579,7 +579,7 @@ enum Op {
         bus_id: BusId,
         to: PortId,
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     },
     UpsertPortOutput {
         from: PortId,
@@ -589,7 +589,7 @@ enum Op {
         from: PortId,
         to: PortId,
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     },
     /// One keyed row of a port's, taken back.
     ///
@@ -633,7 +633,7 @@ enum Op {
         host: ChainHost,
         id: PluginId,
         key: String,
-        value: Value<Global>,
+        value: Value,
     },
     /// A recording track. `target` decides which of the two nullable columns is
     /// filled, and the discriminant beside them; the split happens in
@@ -650,7 +650,7 @@ enum Op {
     UpsertTrackConfig {
         id: TrackId,
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     },
     RemoveTrack(TrackId),
     UpsertSnippet {
@@ -661,7 +661,7 @@ enum Op {
     UpsertSnippetConfig {
         id: SnippetId,
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     },
     RemoveSnippet(SnippetId),
     UpsertRecording {
@@ -670,7 +670,7 @@ enum Op {
     UpsertRecordingConfig {
         id: RecordingId,
         key: ConfigKey,
-        value: Value<Global>,
+        value: Value,
     },
     RemoveRecording(RecordingId),
 }
@@ -1130,7 +1130,7 @@ impl Db {
     /// state from then on), but for looking at what a session is actually set
     /// to, which is otherwise as many rows as the session has things on screen.
     ///
-    /// **The JSON, not a `Value<Global>`.** Half of these rows are documents that
+    /// **The JSON, not a `Value`.** Half of these rows are documents that
     /// have no reading as one — a `layout` is an object — and printing what is
     /// in the column is the honest answer for something whose whole job is to
     /// say what the database holds. See `select_session_settings`.
@@ -2315,7 +2315,7 @@ fn op_name(op: &Op) -> &'static str {
 /// accepts and reads back as nothing — and therefore as the key's default. It is
 /// not reachable from anything keyed; what it is, is the answer to a question
 /// the column has to have one for.
-fn json_value(value: &Value<Global>) -> String {
+fn json_value(value: &Value) -> String {
     value.to_json().unwrap_or_else(|| String::from("null"))
 }
 
@@ -2327,7 +2327,7 @@ fn json_value(value: &Value<Global>) -> String {
 /// exclusive-solo rule and the lock-free mirror the audio thread reads, so a
 /// second door into them would be one that skips both. Persistence reads; only
 /// `update_state` writes.
-fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<Value<Global>> {
+fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(p.order)),
         ConfigField::Kind => Value::i64(p.kind.to_stored()),
@@ -2349,7 +2349,7 @@ fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<Value<Globa
 
 /// The same for a bus, which has no channel, no trim, no polarity and no
 /// monitor: it is a mix rather than a place in the graph.
-fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<Value<Global>> {
+fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(b.order)),
         ConfigField::Kind => Value::i64(b.kind.to_stored()),
@@ -2365,7 +2365,7 @@ fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<Value<Global>
 }
 
 /// And for a DCA, which carries no signal at all: a fader, a name and colours.
-fn dca_value(d: &crate::shared::Dca, field: ConfigField) -> Option<Value<Global>> {
+fn dca_value(d: &crate::shared::Dca, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(d.order)),
         ConfigField::Gain => Value::f64(f64::from(d.state.gain)),
@@ -2427,7 +2427,7 @@ fn dca_ops(d: &crate::shared::Dca, ops: &mut Vec<Op>) {
 
 /// One value of a lane, as it is stored. See [`port_value`] for why persistence
 /// reads the struct rather than a settable `config()` pair.
-fn track_value(t: &crate::shared::Track, field: ConfigField) -> Option<Value<Global>> {
+fn track_value(t: &crate::shared::Track, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(t.order)),
         ConfigField::Insertion => Value::i64(t.insertion.to_stored()),
@@ -2479,7 +2479,7 @@ fn track_ops(t: &crate::shared::Track, ops: &mut Vec<Op>) {
 /// is a snapshot rather than a total. That is the right thing to store: a mixer
 /// killed mid-take comes back holding as much of it as reached the disk, and
 /// `hound`'s own flush leaves the file readable to the same point.
-fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> Option<Value<Global>> {
+fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::At => Value::i64(s.at as i64),
         ConfigField::Offset => Value::i64(s.offset as i64),
@@ -2517,7 +2517,7 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
 /// being made is a snapshot rather than a total — the same choice a take's `len`
 /// makes, and for the same reason: a mixer killed mid-take comes back holding as
 /// much of it as reached the disk.
-fn recording_value(r: &crate::shared::Recording, field: ConfigField) -> Option<Value<Global>> {
+fn recording_value(r: &crate::shared::Recording, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::File => Value::from(r.file.clone()),
         ConfigField::Rate => Value::i64(i64::from(r.rate)),
@@ -2549,7 +2549,7 @@ fn recording_ops(r: &crate::shared::Recording, ops: &mut Vec<Op>) {
 /// One value of a send, as it is stored. See [`port_value`] for why persistence
 /// reads the struct rather than a settable pair — a send carries a fader, and a
 /// fader is not a client-settable configuration value.
-fn send_value(bi: &crate::shared::BusInput, field: ConfigField) -> Option<Value<Global>> {
+fn send_value(bi: &crate::shared::BusInput, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Enabled => Value::i64(i64::from(bi.enabled)),
         ConfigField::Gain => Value::f64(f64::from(bi.state.gain)),
@@ -2617,7 +2617,7 @@ fn port_output_ops(from: PortId, to: PortId, output: PortOutput, ops: &mut Vec<O
 
 /// Where a plugin stands in its chain, as it is stored. See [`port_value`] for
 /// why persistence reads the struct.
-fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Option<Value<Global>> {
+fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Insertion => Value::i64(p.insertion.to_stored()),
         ConfigField::Ord => Value::i64(i64::from(p.order)),
@@ -2707,8 +2707,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     // is what a session *is* — its name and its colours — and every other key is
     // a setting it is *showing*, which this side never looks inside. Both are
     // values; only what reads them differs.
-    let mut session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, Value<Global>>> =
-        BTreeMap::new();
+    let mut session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, Value>> = BTreeMap::new();
     let mut q = r.select_session_config.query()?;
 
     while let Some((id, key, payload)) = q.next()? {
@@ -3278,7 +3277,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 fn plugin_from(
     id: PluginId,
     kind: PluginKind,
-    mut settings: BTreeMap<ConfigKey, Value<Global>>,
+    mut settings: BTreeMap<ConfigKey, Value>,
     sidechain: Sidechain,
     taps: Vec<api::PluginTap>,
 ) -> Plugin {
@@ -3321,7 +3320,7 @@ fn plugin_from(
 /// Collect a settings table into a map per plugin.
 fn load_settings(
     mut q: sqll::BoundStatement<'_, (), (PluginId, String, String)>,
-) -> Result<BTreeMap<PluginId, BTreeMap<ConfigKey, Value<Global>>>> {
+) -> Result<BTreeMap<PluginId, BTreeMap<ConfigKey, Value>>> {
     let mut settings: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
 
     while let Some((plugin_id, key, value)) = q.next()? {
@@ -3394,7 +3393,7 @@ mod tests {
 
     /// A stored application-level setting, as the column holds it: a JSON
     /// document the component that owns the key decodes.
-    fn stored(json: &str) -> Value<Global> {
+    fn stored(json: &str) -> Value {
         api::value_from_json(json).expect("a payload is JSON")
     }
 
@@ -5034,7 +5033,7 @@ mod tests {
 
     /// One keyed row against a port, which is how every fact about a strip is
     /// written now that the columns are gone.
-    fn port_config(id: u64, field: ConfigField, value: Value<Global>) -> Op {
+    fn port_config(id: u64, field: ConfigField, value: Value) -> Op {
         Op::UpsertPortConfig {
             id: PortId::new(id),
             key: field.key(),
@@ -5043,7 +5042,7 @@ mod tests {
     }
 
     /// The same against a bus.
-    fn bus_config(id: u64, field: ConfigField, value: Value<Global>) -> Op {
+    fn bus_config(id: u64, field: ConfigField, value: Value) -> Op {
         Op::UpsertBusConfig {
             id: BusId::new(id),
             key: field.key(),
@@ -5066,7 +5065,7 @@ mod tests {
 
     /// One row of a plugin's settings table, which holds both its parameters and
     /// where it stands in its chain.
-    fn plugin_setting(host: ChainHost, id: u64, key: &str, value: Value<Global>) -> Op {
+    fn plugin_setting(host: ChainHost, id: u64, key: &str, value: Value) -> Op {
         Op::UpsertPluginSetting {
             host,
             id: PluginId::new(id),

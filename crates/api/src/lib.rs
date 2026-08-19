@@ -1291,9 +1291,13 @@ impl ::sqll::BindValue for PluginKind {
 /// dependency this crate already has — one that reads a number written either
 /// way as either, which is what an enum of ours had to be taught.
 ///
-/// The allocator is pinned to [`Global`] everywhere one is held, because a value
-/// is a leaf — a number, a flag, a name — and nothing is gained by threading an
-/// allocator through the model for it.
+/// **The allocator is pinned, so this is an alias and not the type itself.** A
+/// value is a leaf — a number, a flag, a name — and nothing is gained by
+/// threading an allocator through the model for it, so every one of the couple
+/// of hundred places a value is named would say `Global` and say it identically.
+/// Written once here, they say what they mean and there is one place to change
+/// should a value ever need an allocator of its own. Anything genuinely generic
+/// over the allocator names `musli::value::Value` directly.
 ///
 /// **Decoding one asks the decoder what it is looking at**, which only a
 /// self-describing format can answer — so the websocket negotiates
@@ -1315,8 +1319,11 @@ impl ::sqll::BindValue for PluginKind {
 /// What a value *means* is not its own business either: for a plugin the
 /// parameter descriptor says whether `1` is a boolean or the second variant of
 /// an enum, and for a port the key does.
+pub type Value = musli::value::Value<Global>;
+
+/// The allocator every [`Value`] is held in. Exported because the bounds that
+/// name one ([`value_to`]) are written against it.
 pub use musli::alloc::Global;
-pub use musli::value::Value;
 
 /// Reading a [`Value`] as the handful of things livemix stores in one, and
 /// writing one down.
@@ -1351,7 +1358,7 @@ pub trait ValueExt {
     fn to_json(&self) -> Option<String>;
 }
 
-impl ValueExt for Value<Global> {
+impl ValueExt for Value {
     #[inline]
     fn as_i64(&self) -> Option<i64> {
         musli::value::decode_text::<i64>(self).ok()
@@ -1414,7 +1421,7 @@ pub struct GraphLinkConfig {
 /// back out. `None` for anything that does not decode, which reads as an absent
 /// row and therefore as the key never having been written.
 #[inline]
-pub fn value_to<'de, T>(value: &'de Value<Global>) -> Option<T>
+pub fn value_to<'de, T>(value: &'de Value) -> Option<T>
 where
     T: musli::Decode<'de, musli::mode::Text, Global>,
 {
@@ -1427,7 +1434,7 @@ where
 /// keyed by name rather than by field order — a row a person can read, and one
 /// a later build can grow a field in.
 #[inline]
-pub fn value_of<T>(value: &T) -> Option<Value<Global>>
+pub fn value_of<T>(value: &T) -> Option<Value>
 where
     T: ?Sized + musli::Encode<musli::mode::Text>,
 {
@@ -1443,8 +1450,8 @@ where
 /// **Text mode, matching [`ValueExt::to_json`]**: `musli::json` speaks it, so a
 /// value written by one and read by the other is the same value.
 #[inline]
-pub fn value_from_json(text: &str) -> Option<Value<Global>> {
-    musli::json::from_str::<Value<Global>>(text).ok()
+pub fn value_from_json(text: &str) -> Option<Value> {
+    musli::json::from_str::<Value>(text).ok()
 }
 
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1766,7 +1773,7 @@ impl Insertion {
     ///
     /// **One conversion, used by both homes a stored value has**: a column
     /// (through [`sqll::BindValue`]) and a keyed row (through
-    /// [`Value<Global>::Int`]). Written twice, the two would eventually disagree
+    /// [`Value::Int`]). Written twice, the two would eventually disagree
     /// about a number, and a tap point read back as a different point is a
     /// meter that quietly moved.
     #[inline]
@@ -3233,7 +3240,7 @@ impl Style {
     ///
     /// A field that is not one of the two is not this type's to store, and
     /// reports no change, so a caller can hand the whole match arm over.
-    pub fn set_config(&mut self, field: ConfigField, value: &Value<Global>) -> bool {
+    pub fn set_config(&mut self, field: ConfigField, value: &Value) -> bool {
         let target = match field {
             ConfigField::Color => &mut self.color,
             ConfigField::TextColor => &mut self.text_color,
@@ -4206,7 +4213,7 @@ pub struct AddPortRequest {
 pub struct PortConfigUpdatedEvent {
     pub port_id: PortId,
     pub key: ConfigKey,
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// One of a bus's configuration values, as the server now holds it.
@@ -4215,7 +4222,7 @@ pub struct PortConfigUpdatedEvent {
 pub struct BusConfigUpdatedEvent {
     pub bus_id: BusId,
     pub key: ConfigKey,
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// Remove a port.
@@ -4236,7 +4243,7 @@ pub struct SetPortConfigRequest {
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// Set a port's channel layout, which is a column rather than a configuration
@@ -4281,7 +4288,7 @@ pub struct SetBusConfigRequest {
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// Set a bus's channel layout, which is a column rather than a configuration
@@ -4324,7 +4331,7 @@ pub struct SetDcaConfigRequest {
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// Move a DCA within the DCAs.
@@ -4443,7 +4450,7 @@ pub struct SetTrackConfigRequest {
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// Point a track at a different strip, or a different point on one.
@@ -4877,7 +4884,7 @@ pub struct DcaUpdatedEvent {
 pub struct DcaConfigUpdatedEvent {
     pub dca_id: DcaId,
     pub key: ConfigKey,
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// A DCA has been removed.
@@ -5313,7 +5320,7 @@ pub struct SetPluginSettingRequest<'de> {
     /// The parameter key, as named by the plugin's descriptor.
     pub key: &'de str,
     /// The value to store.
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// Incrementally configure one rendered analyzer view.
@@ -5338,7 +5345,7 @@ pub struct SetAnalyzerSettingRequest<'de> {
     /// settings.
     pub key: &'de str,
     /// The requested value. Currently `bands` is an integer.
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// Stop considering a rendered analyzer view's requirements.
@@ -5361,7 +5368,7 @@ pub struct SetConfigRequest {
     /// What is stored against it, interpreted by the component that owns the
     /// key: every one of these is a versioned envelope, decoded straight out of
     /// the value with `api::value_to`.
-    pub value: Value<Global>,
+    pub value: Value,
     /// Whether this is a setting for the machine or for the session the client
     /// has joined. A session setting sent by a client that has joined nothing
     /// is dropped: there is nowhere to put it.
@@ -5406,7 +5413,7 @@ pub struct SetSessionConfigRequest {
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// Remove a session, and everything it was showing with it.
@@ -5635,7 +5642,7 @@ pub struct PluginUpdatedEvent {
     /// Every setting it has stored, keyed by parameter key. A parameter that
     /// has never been touched is absent, and the client falls back to the
     /// descriptor's default.
-    pub settings: Vec<(String, Value<Global>)>,
+    pub settings: Vec<(String, Value)>,
     /// Where its detector reads, if it has been keyed off another strip.
     /// [`Sidechain::NONE`] is the ordinary case: it detects off its own input.
     pub sidechain: Sidechain,
@@ -5663,7 +5670,7 @@ pub struct ConfigUpdatedEvent {
     /// Which setting this is. See [`SetConfigRequest::key`].
     pub key: ConfigKey,
     /// What is stored against it; see [`SetConfigRequest::value`].
-    pub value: Value<Global>,
+    pub value: Value,
     /// Which set of settings this belongs to. A session value is only ever sent
     /// to clients that have joined the session it came from, so it names no
     /// session of its own.
@@ -5697,7 +5704,7 @@ pub struct SessionUpdatedEvent {
 pub struct SessionConfigUpdatedEvent {
     pub session_id: SessionId,
     pub key: ConfigKey,
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// A session has been removed. Any client that was in it has been moved to
@@ -5858,7 +5865,7 @@ pub struct GraphObjectRemovedEvent {
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
 /// `#[musli(global)]` because several of the events it carries hold a
-/// [`Value<Global>`], and an allocator pinned in a variant is pinned in the enum
+/// [`Value`], and an allocator pinned in a variant is pinned in the enum
 /// that holds it.
 #[derive(Debug, Encode, Decode)]
 #[musli(global)]
@@ -6140,7 +6147,7 @@ pub struct TrackConfigUpdatedEvent {
     /// Which setting it is.
     pub key: ConfigKey,
     /// What is stored against it.
-    pub value: Value<Global>,
+    pub value: Value,
 }
 
 /// A track is gone.

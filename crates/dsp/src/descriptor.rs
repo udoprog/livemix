@@ -6,7 +6,7 @@
 //! controls from the same list. A parameter that is not here does not exist
 //! anywhere.
 
-use api::{Global, PluginKind, Value, ValueExt};
+use api::{PluginKind, Value, ValueExt};
 
 use crate::SILENCE_DB;
 
@@ -220,7 +220,7 @@ impl ParamDesc {
     /// what makes narrowing a range safe against settings already stored under
     /// the old one, which come back as the nearest value still offered rather
     /// than losing what was set.
-    pub fn decode(&self, value: &Value<Global>) -> f32 {
+    pub fn decode(&self, value: &Value) -> f32 {
         let Some(raw) = value.as_f64() else {
             return self.default;
         };
@@ -244,7 +244,7 @@ impl ParamDesc {
     ///
     /// Discrete parameters are stored as integers so they read back as integers;
     /// that is the whole reason the settings column is `ANY`.
-    pub fn encode(&self, value: f32) -> Value<Global> {
+    pub fn encode(&self, value: f32) -> Value {
         let value = if value.is_finite() {
             value.clamp(self.min, self.max)
         } else {
@@ -260,7 +260,7 @@ impl ParamDesc {
 
     /// The parameter's default, as it would be stored.
     #[inline]
-    pub fn encoded_default(&self) -> Value<Global> {
+    pub fn encoded_default(&self) -> Value {
         self.encode(self.default)
     }
 }

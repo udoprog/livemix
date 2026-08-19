@@ -770,7 +770,7 @@ impl MixConfigs {
     /// arrangement of every tab the session had and handed all of it to every
     /// other screen; and a mixer this build could not read cost the session all
     /// of its mixers rather than the one.
-    pub(crate) fn decode(value: &api::Value<api::Global>) -> Option<MixConfig> {
+    pub(crate) fn decode(value: &api::Value) -> Option<MixConfig> {
         let stored: StoredView = api::value_to(value)?;
 
         if stored.version != MIX_VERSION {
@@ -780,7 +780,7 @@ impl MixConfigs {
         Some(MixConfig::from_stored(stored))
     }
 
-    pub(crate) fn encode(&self, id: MixViewId) -> Option<api::Value<api::Global>> {
+    pub(crate) fn encode(&self, id: MixViewId) -> Option<api::Value> {
         api::value_of(&self.views.get(&id)?.to_stored())
     }
 
@@ -1079,7 +1079,7 @@ mod tests {
     /// tests because that is what livemix left behind and what this has to go on
     /// reading — a value built in Rust would only ever test this build against
     /// itself.
-    fn stored(json: &str) -> api::Value<api::Global> {
+    fn stored(json: &str) -> api::Value {
         api::value_from_json(json).expect("a payload is JSON")
     }
 

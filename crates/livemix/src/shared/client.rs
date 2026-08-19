@@ -144,7 +144,7 @@ pub enum ClientEvent {
         host: ChainHost,
         plugin_id: PluginId,
         key: crate::plugins::ConfigKey,
-        value: api::Value<api::Global>,
+        value: api::Value,
     },
     /// One rendered analyzer view changed a normalized requirement.
     AnalyzerSettingChanged {
@@ -153,7 +153,7 @@ pub enum ClientEvent {
         target: Option<SampleTarget>,
         insertion: api::Insertion,
         key: crate::plugins::ConfigKey,
-        value: api::Value<api::Global>,
+        value: api::Value,
     },
     /// A rendered analyzer disappeared or its client disconnected.
     AnalyzerViewRemoved { client_id: usize, view_id: u32 },

@@ -1993,7 +1993,7 @@ fn soloing_a_send_cuts_the_other_sends_from_the_same_source() {
 /// A settings map from descriptor keys, for the plugin tests below.
 fn plugin_settings(
     pairs: &[(&str, f64)],
-) -> std::collections::BTreeMap<crate::plugins::ConfigKey, api::Value<api::Global>> {
+) -> std::collections::BTreeMap<crate::plugins::ConfigKey, api::Value> {
     pairs
         .iter()
         .map(|(key, value)| {

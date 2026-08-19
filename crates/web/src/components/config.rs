@@ -823,12 +823,7 @@ impl Config {
 
     /// The same, for a setting that is not text: `desktop` is a toggle, stored
     /// as the integer every other toggle in a keyed table is.
-    fn set_config_value(
-        &mut self,
-        ctx: &Context<Self>,
-        field: ConfigField,
-        value: api::Value<api::Global>,
-    ) {
+    fn set_config_value(&mut self, ctx: &Context<Self>, field: ConfigField, value: api::Value) {
         match ctx.props().target {
             ConfigTarget::Port(port_id) => self.global.set_port_config(port_id, field.key(), value),
             ConfigTarget::Bus(bus_id) => self.global.set_bus_config(bus_id, field.key(), value),

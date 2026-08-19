@@ -2349,11 +2349,11 @@ fn viewport_size() -> (f64, f64) {
 
 /// Whether this session has been arranged. Nothing else is in the row; see
 /// [`StoredLayout`].
-fn decode_layout(value: &api::Value<api::Global>) -> bool {
+fn decode_layout(value: &api::Value) -> bool {
     api::value_to::<StoredLayout>(value).is_some_and(|layout| layout.version == LAYOUT_VERSION)
 }
 
-fn encode_layout() -> Option<api::Value<api::Global>> {
+fn encode_layout() -> Option<api::Value> {
     api::value_of(&StoredLayout {
         version: LAYOUT_VERSION,
     })
@@ -2366,22 +2366,22 @@ fn encode_layout() -> Option<api::Value<api::Global>> {
 /// number, and that already discards the whole arrangement through
 /// [`LAYOUT_VERSION`], which is what happened when it stopped being a pixel
 /// count. The `config` tables check `json_valid`, and a number is valid JSON.
-fn encode_dock(percent: f64) -> Option<api::Value<api::Global>> {
+fn encode_dock(percent: f64) -> Option<api::Value> {
     api::value_of(&finite_or(percent, DEFAULT_DOCK_PERCENT))
 }
 
-fn decode_dock(side: DockSide, value: &api::Value<api::Global>) -> Option<f64> {
+fn decode_dock(side: DockSide, value: &api::Value) -> Option<f64> {
     let percent = api::value_to::<f64>(value)?;
     let percent = finite_or(percent, DEFAULT_DOCK_PERCENT);
     Some(resized_dock(side, percent, 0.0, viewport_size().0))
 }
 
 /// One window's row.
-fn encode_window(window: &Window) -> Option<api::Value<api::Global>> {
+fn encode_window(window: &Window) -> Option<api::Value> {
     api::value_of(&StoredWindow::from_window(window))
 }
 
-fn decode_window(value: &api::Value<api::Global>) -> Option<Window> {
+fn decode_window(value: &api::Value) -> Option<Window> {
     api::value_to::<StoredWindow>(value)?.into_window()
 }
 
@@ -2918,7 +2918,7 @@ pub(crate) struct WindowManager {
     /// [`DockSide::width_index`].
     dock_widths: [f64; 2],
     /// Last layout payload loaded or sent, to avoid replaying our own update.
-    layout_payload: Option<api::Value<api::Global>>,
+    layout_payload: Option<api::Value>,
     /// The payload last written or read for each window's row, so a report of
     /// our own write can be told from somebody else's and dropped.
     ///
@@ -2926,7 +2926,7 @@ pub(crate) struct WindowManager {
     /// window: a change is never reported back to the client that made it, but
     /// the *rows* are re-sent wholesale on a join, so a browser mid-drag has to
     /// be able to recognise its own.
-    stored: RefCell<HashMap<api::WindowId, api::Value<api::Global>>>,
+    stored: RefCell<HashMap<api::WindowId, api::Value>>,
     /// Windows whose row has moved and has yet to be written. A drop renumbers
     /// a whole dock, so one gesture can move several rows.
     dirty: RefCell<BTreeSet<api::WindowId>>,
@@ -6879,7 +6879,7 @@ mod tests {
     /// tests because that is what livemix left behind and what this has to go on
     /// reading — a value built in Rust would only ever test this build against
     /// itself.
-    fn stored(json: &str) -> api::Value<api::Global> {
+    fn stored(json: &str) -> api::Value {
         api::value_from_json(json).expect("a payload is JSON")
     }
 

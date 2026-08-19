@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, DcaId, DcaTarget,
-    Direction, Global, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity,
-    PortId, RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, Value,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
+    RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, Value,
     ValueExt,
 };
 
@@ -18,13 +18,13 @@ use crate::shared;
 #[derive(Debug)]
 pub(crate) struct Config {
     /// Application-level JSON configuration values.
-    pub(crate) config: BTreeMap<ConfigKey, Value<Global>>,
+    pub(crate) config: BTreeMap<ConfigKey, Value>,
     /// The saved ways of looking at the mixer. Always holds at least
     /// [`SessionId::DEFAULT`].
     pub(crate) sessions: BTreeMap<SessionId, Session>,
     /// The application-level JSON configuration each session keeps to itself,
     /// keyed the same way [`Config::config`] is.
-    pub(crate) session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, Value<Global>>>,
+    pub(crate) session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, Value>>,
     /// Ports.
     pub(crate) ports: Vec<Port>,
     /// Buses.
@@ -262,7 +262,7 @@ impl Session {
     }
 
     /// Apply one stored configuration value. See [`Port::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -350,7 +350,7 @@ impl Port {
     /// A key this build has no field for, or a value of the wrong shape for the
     /// field it names, leaves the default standing, so a database written by a
     /// newer build stays readable.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -514,7 +514,7 @@ pub(crate) struct Dca {
 
 impl Dca {
     /// Apply one stored configuration value. See [`Port::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -644,7 +644,7 @@ impl Default for BusInput {
 
 impl BusInput {
     /// Apply one stored configuration value. See [`Port::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -785,7 +785,7 @@ pub(crate) struct Bus {
 
 impl Bus {
     /// Apply one stored configuration value. See [`Port::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -899,7 +899,7 @@ pub(crate) struct Plugin {
     pub(crate) enabled: bool,
     /// Every setting stored for it. A parameter that has never been written is
     /// simply absent, and falls back to its descriptor's default.
-    pub(crate) settings: BTreeMap<ConfigKey, Value<Global>>,
+    pub(crate) settings: BTreeMap<ConfigKey, Value>,
     /// Where its detector reads instead of its own input, or
     /// [`Sidechain::NONE`] for the ordinary case.
     pub(crate) sidechain: Sidechain,
@@ -971,7 +971,7 @@ pub(crate) struct Track {
 
 impl Track {
     /// Apply one stored configuration value. See [`Port::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -1124,7 +1124,7 @@ impl Recording {
     /// reads as zero rather than wrapping round the unsigned end of the model.
     /// An absent `file` leaves the empty name the load drops the recording for,
     /// which is what an unreadable row has always been given.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -1186,7 +1186,7 @@ impl Snippet {
     /// nothing, of no length, at the bottom of the stack, playing. A negative
     /// one is a row written by something other than livemix and reads as zero
     /// rather than wrapping round the unsigned end of the model.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };

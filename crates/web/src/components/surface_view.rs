@@ -523,7 +523,7 @@ impl SurfaceConfigs {
     /// mixer: moving a cell writes that surface and announces that surface, and
     /// a surface this build cannot read costs that surface rather than every
     /// surface the session has.
-    pub(crate) fn decode(value: &api::Value<api::Global>) -> Option<SurfaceConfig> {
+    pub(crate) fn decode(value: &api::Value) -> Option<SurfaceConfig> {
         let stored: StoredSurface = api::value_to(value)?;
 
         if stored.version != SURFACE_VERSION {
@@ -533,7 +533,7 @@ impl SurfaceConfigs {
         Some(SurfaceConfig::from_stored(stored))
     }
 
-    pub(crate) fn encode(&self, id: SurfaceId) -> Option<api::Value<api::Global>> {
+    pub(crate) fn encode(&self, id: SurfaceId) -> Option<api::Value> {
         api::value_of(&self.surfaces.get(&id)?.to_stored())
     }
 
@@ -687,7 +687,7 @@ mod tests {
     /// tests because that is what livemix left behind and what this has to go on
     /// reading — a value built in Rust would only ever test this build against
     /// itself.
-    fn stored(json: &str) -> api::Value<api::Global> {
+    fn stored(json: &str) -> api::Value {
         api::value_from_json(json).expect("a payload is JSON")
     }
 

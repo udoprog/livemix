@@ -170,7 +170,7 @@ impl Session {
     }
 
     /// Apply one configuration value, reporting whether it changed anything.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value<api::Global>) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
@@ -237,7 +237,7 @@ impl Bus {
     ///
     /// A key this build has no field for leaves the bus alone: the surface
     /// simply has nothing to draw with it.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value<api::Global>) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
@@ -327,7 +327,7 @@ pub(crate) struct Dca {
 impl Dca {
     /// Apply one configuration value, reporting whether it changed anything.
     /// See [`Bus::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value<api::Global>) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
@@ -387,7 +387,7 @@ pub(crate) struct Track {
 impl Track {
     /// Apply one configuration value, reporting whether it changed anything.
     /// See [`Bus::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value<api::Global>) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
@@ -732,7 +732,7 @@ impl Port {
     }
 
     /// Apply one configuration value. See [`Bus::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value<api::Global>) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
@@ -845,7 +845,7 @@ pub(crate) struct Plugin {
     /// Whether it processes, as opposed to being bypassed in place.
     pub(crate) enabled: bool,
     /// Every setting the server has for it, keyed by parameter key.
-    pub(crate) settings: BTreeMap<String, api::Value<api::Global>>,
+    pub(crate) settings: BTreeMap<String, api::Value>,
     /// Where its detector reads instead of its own input, or
     /// [`Sidechain::NONE`] for the ordinary case.
     pub(crate) sidechain: Sidechain,
@@ -1817,11 +1817,11 @@ impl GlobalTimings {
 /// Deliberately not `Debug`: it now holds the socket and the requests in flight
 /// over it, neither of which has a useful rendering or wants one.
 struct GlobalState {
-    configs: RefCell<BTreeMap<ConfigKey, api::Value<api::Global>>>,
+    configs: RefCell<BTreeMap<ConfigKey, api::Value>>,
     /// The settings of the session this client has joined, kept apart from the
     /// machine's own so that leaving a session can drop all of them at once
     /// without having to know which is which.
-    session_configs: RefCell<BTreeMap<ConfigKey, api::Value<api::Global>>>,
+    session_configs: RefCell<BTreeMap<ConfigKey, api::Value>>,
     sessions: RefCell<BTreeMap<SessionId, Session>>,
     /// How many clients each session is holding. A session nobody is in is
     /// absent rather than zero.
@@ -3416,12 +3416,7 @@ impl Global {
     }
 
     /// Store one of a track's configuration values.
-    pub(crate) fn set_track_config(
-        &self,
-        track_id: TrackId,
-        key: ConfigKey,
-        value: api::Value<api::Global>,
-    ) {
+    pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: api::Value) {
         // Applied here as it goes; see `set_port_config`.
         let changed = self
             .tracks()
@@ -4129,12 +4124,7 @@ impl Global {
 
     /// Store one of a DCA's configuration values.
     #[inline]
-    pub(crate) fn set_dca_config(
-        &self,
-        dca_id: DcaId,
-        key: ConfigKey,
-        value: api::Value<api::Global>,
-    ) {
+    pub(crate) fn set_dca_config(&self, dca_id: DcaId, key: ConfigKey, value: api::Value) {
         // Applied here as it goes; see `set_port_config`.
         let changed = self
             .dcas()
@@ -4402,12 +4392,7 @@ impl Global {
 
     /// Store one of a port's configuration values.
     #[inline]
-    pub(crate) fn set_port_config(
-        &self,
-        port_id: PortId,
-        key: ConfigKey,
-        value: api::Value<api::Global>,
-    ) {
+    pub(crate) fn set_port_config(&self, port_id: PortId, key: ConfigKey, value: api::Value) {
         // Applied here as it goes, for the same reason a setting is: the server
         // does not report a change back to whoever made it, so this copy is the
         // only one that will ever hold it until the connection is remade.
@@ -4433,12 +4418,7 @@ impl Global {
 
     /// Store one of a bus's configuration values.
     #[inline]
-    pub(crate) fn set_bus_config(
-        &self,
-        bus_id: BusId,
-        key: ConfigKey,
-        value: api::Value<api::Global>,
-    ) {
+    pub(crate) fn set_bus_config(&self, bus_id: BusId, key: ConfigKey, value: api::Value) {
         // See `set_port_config`.
         let changed = self
             .buses()
@@ -4531,12 +4511,7 @@ impl Global {
     /// Applied here as it goes, because the server does not report a change back
     /// to whoever made it: this copy is the only one that will ever hold it
     /// until something else writes the same key or the connection is remade.
-    pub(crate) fn set_config(
-        &self,
-        key: ConfigKey,
-        value: api::Value<api::Global>,
-        scope: api::ConfigScope,
-    ) {
+    pub(crate) fn set_config(&self, key: ConfigKey, value: api::Value, scope: api::ConfigScope) {
         let stored = match scope {
             api::ConfigScope::Global => self.configs(),
             api::ConfigScope::Session => self.session_configs(),
@@ -4598,7 +4573,7 @@ impl Global {
         target: Option<SampleTarget>,
         insertion: Insertion,
         key: &'static str,
-        value: api::Value<api::Global>,
+        value: api::Value,
     ) {
         // Resolved through `SampleTarget::tap` on the way out, so a view asking
         // about a plugin registers at the one point a plugin has whatever it
@@ -4652,7 +4627,7 @@ impl Global {
         &self,
         session_id: SessionId,
         key: ConfigKey,
-        value: api::Value<api::Global>,
+        value: api::Value,
     ) {
         // See `remove_session`, and `set_port_config` for the same three steps
         // on a strip. A name reaching every other browser and not the one that
@@ -4777,7 +4752,7 @@ impl Global {
         host: ChainHost,
         plugin_id: PluginId,
         key: &'static str,
-        value: api::Value<api::Global>,
+        value: api::Value,
     ) {
         let changed = self
             .plugins()
@@ -4807,12 +4782,12 @@ impl Global {
     }
 
     #[inline]
-    pub(crate) fn configs(&self) -> &RefCell<BTreeMap<ConfigKey, api::Value<api::Global>>> {
+    pub(crate) fn configs(&self) -> &RefCell<BTreeMap<ConfigKey, api::Value>> {
         &self.state.configs
     }
 
     #[inline]
-    pub(crate) fn session_configs(&self) -> &RefCell<BTreeMap<ConfigKey, api::Value<api::Global>>> {
+    pub(crate) fn session_configs(&self) -> &RefCell<BTreeMap<ConfigKey, api::Value>> {
         &self.state.session_configs
     }
 

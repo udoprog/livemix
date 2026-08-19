@@ -25,7 +25,7 @@
 
 use std::collections::BTreeMap;
 
-use api::{Global, MAX_CHANNELS, PluginKind, Value};
+use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::limiter as param;
 
 use super::delay_line::{Delay, delay_samples, memory_for};
@@ -180,7 +180,7 @@ impl Default for Limiter {
 }
 
 impl Plugin for Limiter {
-    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value<Global>>, ctx: &Ctx) {
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Limiter, settings, index);
 
         let lookahead = delay_samples(get(param::LOOKAHEAD), ctx.rate, self.lines[0].longest());
@@ -339,7 +339,7 @@ impl Plugin for Limiter {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{Global, PluginKind, Value};
+    use api::{PluginKind, Value};
     use dsp::descriptor::limiter as param;
 
     use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Limiter, Outs, Plugin, SlidingMin};
@@ -348,7 +348,7 @@ mod tests {
 
     fn configured(overrides: &[(usize, f32)]) -> Limiter {
         let descriptor = dsp::descriptor(PluginKind::Limiter);
-        let mut settings: BTreeMap<ConfigKey, Value<Global>> = BTreeMap::new();
+        let mut settings: BTreeMap<ConfigKey, Value> = BTreeMap::new();
 
         for (index, desc) in descriptor.params.iter().enumerate() {
             let value = overrides

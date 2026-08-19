@@ -7,9 +7,9 @@ use ::client::GraphSettings;
 use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget, DcaId, DcaTarget,
-    DesktopTarget, Direction, Global, GlobalId, GraphConfig, GraphLinkId, Insertion, Kind,
-    MeterLevels, PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId, Rule,
-    SampleTarget, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
+    DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels,
+    PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId,
+    Sidechain, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
 };
 use musli::{Decode, Encode};
 use musli_web::api::ChannelId;
@@ -116,7 +116,7 @@ pub(crate) struct AnalyzerView {
     /// where the plugin sits, which is neither where the strip's meter reads nor
     /// something that should follow it when it moves.
     pub(crate) insertion: Insertion,
-    pub(crate) settings: BTreeMap<ConfigKey, Value<Global>>,
+    pub(crate) settings: BTreeMap<ConfigKey, Value>,
 }
 
 /// Shared state for the server.
@@ -418,7 +418,7 @@ impl<'a> SharedState<'a> {
 
     /// Get application-level JSON configuration.
     #[inline]
-    pub(crate) fn config(&self) -> &Mutex<BTreeMap<ConfigKey, Value<Global>>> {
+    pub(crate) fn config(&self) -> &Mutex<BTreeMap<ConfigKey, Value>> {
         &self.inner.config
     }
 
@@ -430,9 +430,7 @@ impl<'a> SharedState<'a> {
 
     /// Get the application-level JSON configuration of every session.
     #[inline]
-    pub(crate) fn session_config(
-        &self,
-    ) -> &Mutex<BTreeMap<SessionId, BTreeMap<ConfigKey, Value<Global>>>> {
+    pub(crate) fn session_config(&self) -> &Mutex<BTreeMap<SessionId, BTreeMap<ConfigKey, Value>>> {
         &self.inner.session_config
     }
 
@@ -581,7 +579,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set one application-level JSON configuration value.
-    pub(crate) fn set_config(&self, key: ConfigKey, value: Value<Global>) {
+    pub(crate) fn set_config(&self, key: ConfigKey, value: Value) {
         {
             let mut config = self.inner.config.lock();
 
@@ -686,12 +684,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Store one of a session's configuration values: its name or a colour.
-    pub(crate) fn set_session_config(
-        &self,
-        session_id: SessionId,
-        key: ConfigKey,
-        value: Value<Global>,
-    ) {
+    pub(crate) fn set_session_config(&self, session_id: SessionId, key: ConfigKey, value: Value) {
         {
             let mut sessions = self.inner.sessions.lock();
 
@@ -727,12 +720,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Store one of a session's application-level JSON settings.
-    pub(crate) fn set_session_setting(
-        &self,
-        session_id: SessionId,
-        key: ConfigKey,
-        value: Value<Global>,
-    ) {
+    pub(crate) fn set_session_setting(&self, session_id: SessionId, key: ConfigKey, value: Value) {
         {
             // A setting for a session that has since been removed has nowhere
             // to go: writing it would leave a row the schema's cascade has
@@ -1212,7 +1200,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Store one of a port's configuration values.
-    pub(crate) fn set_port_config(&self, port_id: PortId, key: ConfigKey, value: Value<Global>) {
+    pub(crate) fn set_port_config(&self, port_id: PortId, key: ConfigKey, value: Value) {
         {
             let mut ports = self.inner.ports.lock();
 
@@ -1653,7 +1641,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Store one of a bus's configuration values.
-    pub(crate) fn set_bus_config(&self, bus_id: BusId, key: ConfigKey, value: Value<Global>) {
+    pub(crate) fn set_bus_config(&self, bus_id: BusId, key: ConfigKey, value: Value) {
         {
             let mut buses = self.inner.buses.lock();
 
@@ -1768,7 +1756,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Store one of a DCA's configuration values.
-    pub(crate) fn set_dca_config(&self, dca_id: DcaId, key: ConfigKey, value: Value<Global>) {
+    pub(crate) fn set_dca_config(&self, dca_id: DcaId, key: ConfigKey, value: Value) {
         {
             let mut dcas = self.inner.dcas.lock();
 
@@ -2199,7 +2187,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Store one of a track's configuration values.
-    pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: Value<Global>) {
+    pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: Value) {
         {
             let mut tracks = self.inner.tracks.lock();
 
@@ -4609,7 +4597,7 @@ impl<'a> SharedState<'a> {
         host: ChainHost,
         plugin_id: PluginId,
         key: &str,
-        value: &Value<Global>,
+        value: &Value,
     ) {
         let (key, value) = {
             let Ok(key) = key.parse::<crate::plugins::ConfigKey>() else {
@@ -4654,7 +4642,7 @@ impl<'a> SharedState<'a> {
         target: Option<SampleTarget>,
         insertion: Insertion,
         key: &str,
-        value: &Value<Global>,
+        value: &Value,
     ) {
         let Ok(key) = key.parse::<ConfigKey>() else {
             return;
@@ -4896,13 +4884,13 @@ pub(super) struct Inner {
     // plain mutex is no risk to a cycle.
     graph_clock: Mutex<GraphClock>,
     // Application-level JSON configuration, persisted by key.
-    config: Mutex<BTreeMap<ConfigKey, Value<Global>>>,
+    config: Mutex<BTreeMap<ConfigKey, Value>>,
     // The saved ways of looking at the mixer. Always holds
     // `SessionId::DEFAULT`, which is what a client falls back to.
     sessions: Mutex<BTreeMap<SessionId, Session>>,
     // The same shape as `config`, one set per session: what a surface is
     // showing, as opposed to what livemix is doing.
-    session_config: Mutex<BTreeMap<SessionId, BTreeMap<ConfigKey, Value<Global>>>>,
+    session_config: Mutex<BTreeMap<SessionId, BTreeMap<ConfigKey, Value>>>,
     ports: Mutex<HashMap<PortId, Port>>,
     buses: Mutex<HashMap<BusId, Bus>>,
     // Faders that carry no signal, only the strips assigned to them.
@@ -5237,7 +5225,7 @@ pub struct Session {
 impl Session {
     /// Store one configuration value, reporting whether it changed anything.
     /// See [`Bus::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
@@ -5257,7 +5245,7 @@ impl Session {
     }
 
     /// This session's configuration, as it would be stored.
-    pub(crate) fn config(&self, field: ConfigField) -> Option<Value<Global>> {
+    pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
         let value = match field {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
@@ -5344,7 +5332,7 @@ impl Bus {
     /// A key this build has no field for, or a value of the wrong shape for the
     /// field it names, leaves the bus as it was. The stored row is still kept,
     /// so nothing is lost by a build that does not understand it.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
@@ -5366,7 +5354,7 @@ impl Bus {
     }
 
     /// This bus's configuration, as it would be stored.
-    pub(crate) fn config(&self, field: ConfigField) -> Option<Value<Global>> {
+    pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
         let value = match field {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
@@ -5487,7 +5475,7 @@ impl Dca {
 
     /// Store one configuration value, reporting whether it changed anything.
     /// See [`Bus::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
@@ -5508,7 +5496,7 @@ impl Dca {
     }
 
     /// This DCA's configuration, as it would be stored.
-    pub(crate) fn config(&self, field: ConfigField) -> Option<Value<Global>> {
+    pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
         let value = match field {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
@@ -5945,7 +5933,7 @@ impl Track {
 
     /// Store one configuration value, reporting whether it changed anything.
     /// See [`Bus::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
@@ -5983,7 +5971,7 @@ impl Track {
     }
 
     /// This track's configuration, as it would be stored.
-    pub(crate) fn config(&self, field: ConfigField) -> Option<Value<Global>> {
+    pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
         // Not text, unlike the three beside it: a height is a number, and the
         // table's `value` is `ANY` precisely so that what a row *is* depends on
         // its key. Never written at all when nothing has been set.
@@ -6161,7 +6149,7 @@ pub struct Plugin {
     /// Every setting, keyed by parameter key. Seeded with the descriptor's
     /// defaults so an instance is fully described by what is stored for it and
     /// changing a default later cannot silently change an existing patch.
-    settings: BTreeMap<ConfigKey, Value<Global>>,
+    settings: BTreeMap<ConfigKey, Value>,
     /// Where this plugin's detector reads instead of its own input.
     ///
     /// Not a setting, and deliberately not in [`Self::settings`]: a parameter is
@@ -6247,7 +6235,7 @@ impl Plugin {
         insertion: Insertion,
         order: u32,
         enabled: bool,
-        mut settings: BTreeMap<ConfigKey, Value<Global>>,
+        mut settings: BTreeMap<ConfigKey, Value>,
         sidechain: Sidechain,
         output: u8,
         mut taps: Vec<PluginTap>,
@@ -6306,7 +6294,7 @@ impl Plugin {
 
     /// Every setting stored for this plugin.
     #[inline]
-    pub(crate) fn settings(&self) -> impl Iterator<Item = (&ConfigKey, &Value<Global>)> {
+    pub(crate) fn settings(&self) -> impl Iterator<Item = (&ConfigKey, &Value)> {
         self.settings.iter()
     }
 
@@ -6316,7 +6304,7 @@ impl Plugin {
     /// the parameter that moved. A knob dragged for a second is one lookup here
     /// rather than a value carried per pointer event.
     #[inline]
-    pub(crate) fn setting(&self, key: &ConfigKey) -> Option<&Value<Global>> {
+    pub(crate) fn setting(&self, key: &ConfigKey) -> Option<&Value> {
         self.settings.get(key)
     }
 
@@ -6325,7 +6313,7 @@ impl Plugin {
     /// The value is normalized through the parameter's descriptor on the way in,
     /// so a request cannot store something out of range or of the wrong storage
     /// class.
-    pub(crate) fn set_setting(&mut self, key: &ConfigKey, value: &Value<Global>) -> bool {
+    pub(crate) fn set_setting(&mut self, key: &ConfigKey, value: &Value) -> bool {
         let descriptor = dsp::descriptor(self.kind);
 
         let Some(index) = descriptor
@@ -6982,7 +6970,7 @@ impl Port {
     /// A key this build has no field for, or a value of the wrong shape for the
     /// field it names, leaves the port as it was. The stored row is still kept,
     /// so nothing is lost by a build that does not understand it.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
@@ -7011,7 +6999,7 @@ impl Port {
     }
 
     /// This port's configuration, as it would be stored.
-    pub(crate) fn config(&self, field: ConfigField) -> Option<Value<Global>> {
+    pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
         let value = match field {
             ConfigField::Name => self.name.clone(),
             ConfigField::Channel => self.channel.as_prop_value().into_owned(),
@@ -7034,7 +7022,7 @@ impl Port {
 /// Named for what it is rather than for the first field to want it: `desktop`
 /// and `device` are both one of these, and a second copy differing only in the
 /// word in its error message is how two flags come to be read differently.
-fn set_flag(current: &mut bool, value: &Value<Global>) -> bool {
+fn set_flag(current: &mut bool, value: &Value) -> bool {
     match value.as_bool() {
         Some(flag) if flag != *current => {
             *current = flag;
@@ -7052,7 +7040,7 @@ fn set_flag(current: &mut bool, value: &Value<Global>) -> bool {
 /// would leave the stored `1` standing and the strip would come back in the
 /// panel after a restart. It is the same reading a colour takes, where "no
 /// colour" is a transparent one written down rather than a missing row.
-fn flag_config(flag: bool) -> Option<Value<Global>> {
+fn flag_config(flag: bool) -> Option<Value> {
     Some(Value::i64(i64::from(flag)))
 }
 

@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use api::{Global, MAX_CHANNELS, PluginKind, Value};
+use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::align as param;
 
 use super::delay_line::{Delay, delay_samples, memory_for};
@@ -31,7 +31,7 @@ impl Default for Align {
 }
 
 impl Plugin for Align {
-    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value<Global>>, ctx: &Ctx) {
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx) {
         let ms = setting(PluginKind::Align, settings, param::DELAY);
 
         // An offset is the whole of this plugin, so `Delay` holding it is the
@@ -81,7 +81,7 @@ impl Plugin for Align {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{Global, PluginKind, Value};
+    use api::{PluginKind, Value};
     use dsp::descriptor::align as param;
 
     use super::{Align, Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin};
@@ -90,7 +90,7 @@ mod tests {
 
     fn set_delay(align: &mut Align, ms: f32) {
         let descriptor = dsp::descriptor(PluginKind::Align);
-        let mut settings: BTreeMap<ConfigKey, Value<Global>> = BTreeMap::new();
+        let mut settings: BTreeMap<ConfigKey, Value> = BTreeMap::new();
 
         settings.insert(
             descriptor.params[param::DELAY].key.parse().unwrap(),
