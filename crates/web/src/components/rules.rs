@@ -49,6 +49,8 @@ pub(crate) enum Msg {
     /// Give up on a draft and go back to what the link actually says.
     Revert(GraphLinkId),
     SetEnabled(GraphLinkId, bool),
+    /// Wire this rule again, whatever livemix believes it already wired.
+    Reapply(GraphLinkId),
     Remove(GraphLinkId),
     /// Add a rule to one channel of one port. It starts matching nothing, which
     /// is the only honest thing an empty rule can do.
@@ -197,6 +199,13 @@ impl Component for Rules {
             Msg::SetEnabled(id, enabled) => {
                 self.global.set_graph_link_enabled(id, enabled);
                 true
+            }
+            // Nothing is drawn differently for it: what changes is out in the
+            // graph, and the match list under the rule already says what is
+            // wired once the server has answered.
+            Msg::Reapply(id) => {
+                self.global.reapply_graph_link(id);
+                false
             }
             Msg::Remove(id) => {
                 self.drafts.remove(&id);
@@ -454,7 +463,12 @@ impl Rules {
                     // sense of yet, and the channel has to come back before
                     // anything on it can.
                     if only.is_none() && present {
-                        <button class="btn btn-primary" title={self.l10n.text("rules-add-hint")} onclick={onadd}>
+                        <button
+                            class="btn btn-primary"
+                            title={self.l10n.text("rules-add-hint")}
+                            data-test="rule-add"
+                            onclick={onadd}
+                        >
                             <span class="icon plus" />
                             <span>{self.l10n.text("rules-add")}</span>
                         </button>
@@ -532,6 +546,26 @@ impl Rules {
                         onclick={onenabled}
                     >
                         <span class="icon bolt" />
+                    </button>
+
+                    // **Ask for the links again**, which is a press worth having
+                    // because a link the daemon refused looks exactly like one
+                    // that was made: livemix asks, hears nothing back, and goes
+                    // on believing it is wired. Deleting the rule and writing it
+                    // out again was the only way to say otherwise.
+                    //
+                    // Beside the switch rather than behind a menu: it is the
+                    // press to reach for when the match list below says a rule
+                    // reaches a port and the patchbay does not show the link,
+                    // and that is a thing to try immediately rather than to go
+                    // looking for.
+                    <button
+                        class="btn"
+                        title={self.l10n.text("rules-reapply-hint")}
+                        data-test="rule-reapply"
+                        onclick={ctx.link().callback(move |_: MouseEvent| Msg::Reapply(id))}
+                    >
+                        <span class="icon arrow-path" />
                     </button>
 
                     <button

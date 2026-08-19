@@ -881,24 +881,52 @@ impl Bridge {
     ///
     /// The direction never changes: a device's desktop-facing ports face the
     /// same way the strip does, which is what its media class promises.
+    ///
+    /// **Three answers, not two.** A channel a rule names that the port does not
+    /// have is [`Endpoint::Absent`] — a real answer, and the one that lets a
+    /// narrowed port take its links down while keeping the rules that put them
+    /// up. An end that is merely *not resolved yet* is [`Endpoint::Pending`],
+    /// and the two must not be confused: reading a pending end as an absent one
+    /// tears the links down and answers the question, so nothing ever asks
+    /// again. That is a rule that applies or does not depending on what the
+    /// registry had answered by the time the first pass ran.
     fn strip_endpoint(
         &self,
         port: ApiPortId,
         channel: usize,
         node_id: ClientNodeId,
         stream: &Stream,
-    ) -> Option<(GlobalId, GlobalId)> {
-        let mapping = self.to_port.get(&port)?;
-
-        let (node, local) = match mapping.device.and_then(|index| self.device(index)) {
-            Some(device) => (device.node?, *device.channels.get(channel)?),
-            None => (node_id, *mapping.channels.get(channel)?),
+    ) -> Endpoint {
+        let Some(mapping) = self.to_port.get(&port) else {
+            return Endpoint::Pending;
         };
 
-        Some((
-            stream.node_global(node)?,
-            stream.own_port_global(node, mapping.direction, local)?,
-        ))
+        let (node, local) = match mapping.device.and_then(|index| self.device(index)) {
+            Some(device) => {
+                let Some(node) = device.node else {
+                    return Endpoint::Pending;
+                };
+
+                match device.channels.get(channel) {
+                    Some(&local) => (node, local),
+                    None => return Endpoint::Absent,
+                }
+            }
+            None => match mapping.channels.get(channel) {
+                Some(&local) => (node_id, local),
+                None => return Endpoint::Absent,
+            },
+        };
+
+        let resolved =
+            stream
+                .node_global(node)
+                .zip(stream.own_port_global(node, mapping.direction, local));
+
+        match resolved {
+            Some((node, port)) => Endpoint::At(node, port),
+            None => Endpoint::Pending,
+        }
     }
 
     /// Make the link each of a device's auxiliary ports wants to the livemix
@@ -1990,6 +2018,9 @@ impl<'a> AudioBackend<'a> {
                 StreamEvent::GraphLinkRemoved { object } => {
                     self.bridge.note_graph_link_removed(object);
                 }
+                StreamEvent::GraphLinkFailed { object, error } => {
+                    self.bridge.note_graph_link_failed(object, &error);
+                }
                 StreamEvent::GraphSettingsChanged => {
                     publish_graph_clock(self.client, &self.stream);
 
@@ -2074,6 +2105,24 @@ struct DesiredLink {
     rule: api::Rule,
     /// Whether the link should be active.
     enabled: bool,
+}
+
+/// Where one end of a rule's link attaches, or why it does not.
+///
+/// **Not there and not yet are different answers**, and the whole of why this
+/// is three variants rather than an `Option`: a channel a rule names that the
+/// port no longer has is a settled answer and its links come down, where an id
+/// the registry has not yet handed over is no answer at all and the links must
+/// be left exactly as they are until it has. Read as one, a rule reconciled a
+/// moment too early takes its own links down and never puts them back.
+enum Endpoint {
+    /// Both globals resolved: the node, and the port on it.
+    At(GlobalId, GlobalId),
+    /// The channel this names is not on the port. See
+    /// `Bridge::strip_endpoint`.
+    Absent,
+    /// The graph has not answered with the ids yet.
+    Pending,
 }
 
 /// A graph link this backend has created (or is waiting to bind).
@@ -3172,6 +3221,25 @@ impl Bridge {
 
                     self.graph.dirty = true;
                 }
+                // **The same tear-down without the removal**, which is the whole
+                // of what asking for a rule again means: the desired link stays
+                // exactly as it is, and what goes is this backend's belief about
+                // what it already wired for it. The next pass then asks the
+                // daemon for every one of them afresh.
+                //
+                // This is what deleting a rule and writing it out again used to
+                // be the only way to do, and why that was the workaround for a
+                // link the daemon had refused: nothing else clears `created`.
+                ClientEvent::GraphLinkReapplied(id) => {
+                    if let Some(links) = self.graph.created.remove(&id) {
+                        for live in links.into_values() {
+                            self.graph.by_object.remove(&live.object);
+                            stream.destroy_graph_link(live.object)?;
+                        }
+                    }
+
+                    self.graph.dirty = true;
+                }
                 ClientEvent::GraphNodeUpdated(_)
                 | ClientEvent::GraphNodeRemoved(_)
                 | ClientEvent::GraphPortUpdated(_)
@@ -3371,6 +3439,45 @@ impl Bridge {
         }
     }
 
+    /// Record that a link we asked for was refused, so the next pass asks for
+    /// it again rather than believing it already made one.
+    ///
+    /// **A refused link is a link that never was**, and nothing else will ever
+    /// say so: `GraphLinkRemoved` reaches this bridge through the registry, and
+    /// a link that never bound has no global for the registry to lose. So the
+    /// slot stayed occupied for the life of the process, every later pass saw a
+    /// link it believed it had already made, and the rule behind it stayed
+    /// unapplied until somebody deleted and remade it — which is the one gesture
+    /// that clears `created` (see `ClientEvent::GraphLinkRemoved`). That is
+    /// exactly the shape of "the rule does nothing, even after a restart".
+    ///
+    /// **The reconciler is deliberately *not* dirtied.** The pass that asks
+    /// again is scheduled by the world moving — a node appearing, a port
+    /// changing width, a rule being edited, or the reapply button — because a
+    /// link the daemon will refuse whatever happens would otherwise be asked
+    /// for, refused, forgotten and asked for again as fast as the loop turns.
+    fn note_graph_link_failed(&mut self, object: GraphLinkObjectId, error: &str) {
+        let Some((glid, ext_port)) = self.graph.by_object.remove(&object) else {
+            return;
+        };
+
+        if let Some(m) = self.graph.created.get_mut(&glid) {
+            m.remove(&ext_port);
+        }
+
+        if self.graph.created.get(&glid).is_some_and(HashMap::is_empty) {
+            self.graph.created.remove(&glid);
+        }
+
+        tracing::warn!(
+            ?glid,
+            ?ext_port,
+            error,
+            "The daemon refused a link a rule asked for; it will be asked for \
+             again when the graph next moves"
+        );
+    }
+
     /// Reconcile desired graph links and the external-port mirror against the
     /// live graph. Coalesced: only runs when the graph or desired set changed.
     fn reconcile_graph(
@@ -3501,16 +3608,40 @@ impl Bridge {
             .map(|(&id, want)| (id, want.clone()))
             .collect::<Vec<_>>();
 
+        // Whether anything here is waiting on ids the registry has not answered
+        // with yet, so the pass can ask to be run again. Coalesced into one flag
+        // rather than a re-dirty per link: the pass is the whole desired set
+        // either way.
+        let mut pending = false;
+
         for (glid, want) in wants {
             // Our own end of the link, if it is enabled and the channel it
             // attaches to has been echoed by the registry yet.
-            let own = want
-                .enabled
-                .then(|| self.strip_endpoint(want.port, want.channel as usize, node_id, stream))
-                .flatten();
+            let own = match want.enabled {
+                true => self.strip_endpoint(want.port, want.channel as usize, node_id, stream),
+                false => Endpoint::Absent,
+            };
+
+            // **A link whose own end is not resolved yet is left exactly as it
+            // is.** Tearing it down would be answering "where does this attach"
+            // with "nowhere" on the strength of not having been told yet, and
+            // the answer would stand: this pass runs only when something dirties
+            // it, and an id arriving from the registry is not always something
+            // that does.
+            if let Endpoint::Pending = own {
+                pending = true;
+                continue;
+            }
 
             // Every external port this link should currently connect to. Empty
-            // when disabled or our own port isn't ready.
+            // when disabled, or when the channel it names is not on the port —
+            // which is how a narrowed port takes its links down while keeping
+            // the rules that put them up.
+            let own = match own {
+                Endpoint::At(node, port) => Some((node, port)),
+                _ => None,
+            };
+
             let matches = if own.is_some() {
                 self.matching_ports(&want.rule, want.direction)
             } else {
@@ -3585,6 +3716,13 @@ impl Bridge {
             if self.graph.created.get(&glid).is_some_and(HashMap::is_empty) {
                 self.graph.created.remove(&glid);
             }
+        }
+
+        // Something is still waiting on the registry, so this pass is owed
+        // another. Set after the loop rather than inside it, so a whole pass is
+        // asked for once however many links are waiting.
+        if pending {
+            self.graph.dirty = true;
         }
 
         Ok(())
@@ -4634,5 +4772,55 @@ mod tests {
         );
 
         assert!(bridge.graph.dirty);
+    }
+
+    /// **A link the daemon refused is a link that never was**, and nothing else
+    /// will ever say so: `GraphLinkRemoved` reaches this bridge through the
+    /// registry losing a global, and a link that never bound has no global to
+    /// lose. So the handle stood for a link that did not exist, every later pass
+    /// saw one it believed it had already made, and the rule behind it stayed
+    /// unapplied for the life of the process — through restarts, since the rule
+    /// is stored and the belief is rebuilt the same way each time. Deleting the
+    /// rule and writing it out again was the only gesture that cleared it.
+    ///
+    /// The pass is deliberately **not** scheduled by this: a link that will be
+    /// refused whatever happens would otherwise be asked for, refused, forgotten
+    /// and asked for again as fast as the loop turns. What asks again is the
+    /// world moving, or the reapply button.
+    #[test]
+    fn a_refused_link_is_not_remembered_as_one_that_was_made() {
+        let mut bridge = bridge();
+
+        let rule = GraphLinkId::new(7);
+        let ext = GlobalId::new(31);
+        let object = GraphLinkObjectId::new(1);
+
+        bridge.graph.created.entry(rule).or_default().insert(
+            ext,
+            LiveLink {
+                object,
+                // Never bound, which is exactly what a refusal leaves behind.
+                global: None,
+            },
+        );
+
+        bridge.graph.by_object.insert(object, (rule, ext));
+
+        bridge.note_graph_link_failed(object, "unknown resource");
+
+        assert!(
+            !bridge.graph.created.contains_key(&rule),
+            "the rule holds no link it did not get"
+        );
+
+        assert!(
+            !bridge.graph.by_object.contains_key(&object),
+            "and the handle is not answered for either"
+        );
+
+        assert!(
+            !bridge.graph.dirty,
+            "asking again is what the next graph change is for, not a loop"
+        );
     }
 }

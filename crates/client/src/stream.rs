@@ -515,6 +515,9 @@ impl Stream {
                 Op::GraphLinkRemoved { object } => {
                     return Ok(Some(StreamEvent::GraphLinkRemoved { object }));
                 }
+                Op::GraphLinkFailed { object, error } => {
+                    return Ok(Some(StreamEvent::GraphLinkFailed { object, error }));
+                }
             }
         }
 
@@ -1313,6 +1316,18 @@ impl Stream {
     }
 
     #[tracing::instrument(skip_all)]
+    /// **An error names the proxy it is about**, and one of the proxies this
+    /// client makes is a link. A refused link is otherwise indistinguishable
+    /// from one that is on its way: `create_object` is told and answered with
+    /// nothing, so the handle sits in `created_links` waiting for a `BoundId`
+    /// that is never coming, and every later pass sees a link it believes it
+    /// already made. That is a rule that stops applying and stays stopped until
+    /// somebody makes it again.
+    ///
+    /// So the bookkeeping is given up here, exactly as [`Self::destroy_graph_link`]
+    /// gives it up, and the owner is told. `id` is `0` for the core itself and
+    /// for anything else this client has no proxy for, which is left as a log
+    /// line and nothing more.
     fn core_error_event(&mut self, mut st: Struct<Slice<'_>>) -> Result<()> {
         let id = st.field()?.read_sized::<i32>()?;
         let seq = st.field()?.read_sized::<i32>()?;
@@ -1320,6 +1335,24 @@ impl Stream {
         let error = st.field()?.read_unsized::<str>()?.to_owned();
 
         tracing::error!(id, seq, res, error);
+
+        let Ok(local_id) = u32::try_from(id).map(LocalId::new) else {
+            return Ok(());
+        };
+
+        let Some(Kind::GraphLink(object)) = self.local_id_to_kind.get(&local_id).copied() else {
+            return Ok(());
+        };
+
+        self.local_id_to_kind.remove(&local_id);
+
+        if let Some(link) = self.created_links.remove(&object)
+            && let Some(global_id) = link.global_id
+        {
+            self.link_globals.remove(&global_id);
+        }
+
+        self.ops.push_back(Op::GraphLinkFailed { object, error });
         Ok(())
     }
 
@@ -2256,7 +2289,7 @@ struct RegistryEntry {
     props: Properties,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 enum Kind {
     Registry,
     ClientNode(ClientNodeId),
@@ -2335,6 +2368,10 @@ enum Op {
     },
     GraphLinkRemoved {
         object: GraphLinkObjectId,
+    },
+    GraphLinkFailed {
+        object: GraphLinkObjectId,
+        error: String,
     },
 }
 

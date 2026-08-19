@@ -841,6 +841,11 @@ async fn handler(
                         api::GraphLinkRemovedEvent { id },
                     ))?;
                 }
+                // Nothing about the rule moved, so there is nothing to tell a
+                // browser: what comes of it arrives as the runtime links the
+                // reconciler publishes, which is what the patchbay already draws
+                // and the only thing that actually changes.
+                ClientEvent::GraphLinkReapplied(_) => {}
                 // The graph is sent on exactly as it was observed: there is no
                 // authoritative copy of it here to look anything up in, and
                 // nothing this layer knows that the browser does not.
@@ -2318,6 +2323,14 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.remove_graph_link(request.id);
+                outgoing.write(api::Empty);
+            }
+            api::Request::ReapplyGraphLink => {
+                let Some(request) = incoming.read::<api::ReapplyGraphLinkRequest>() else {
+                    return Ok(());
+                };
+
+                shared.reapply_graph_link(request.id);
                 outgoing.write(api::Empty);
             }
             api::Request::SetGraphLinkEnabled => {

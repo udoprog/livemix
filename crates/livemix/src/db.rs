@@ -877,6 +877,10 @@ impl Pending {
                 | ClientEvent::GraphNodeRemoved(_)
                 | ClientEvent::GraphPortUpdated(_)
                 | ClientEvent::GraphPortRemoved(_)
+                // Asking for a rule's links again changes nothing about the
+                // rule, so there is nothing here to write: the row already says
+                // what it says.
+                | ClientEvent::GraphLinkReapplied(_)
                 | ClientEvent::RuntimeLinksChanged
                 | ClientEvent::AnalyzerSettingChanged { .. }
                 | ClientEvent::AnalyzerViewRemoved { .. }

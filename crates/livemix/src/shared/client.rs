@@ -119,6 +119,19 @@ pub enum ClientEvent {
     /// A graph link has been removed, likewise — and here the port cannot be
     /// looked up at all, since by the time this is drained the link is gone.
     GraphLinkRemoved(PortId, GraphLinkId),
+    /// Somebody asked for one rule's links to be wired again.
+    ///
+    /// **Nothing about the rule changed**, so nothing is stored for this and
+    /// nothing is broadcast: what it asks the audio backend to do is give up
+    /// what it believes it already wired for this rule, so the next
+    /// reconciliation asks the daemon for the links afresh. See
+    /// [`api::ReapplyGraphLinkRequest`].
+    ///
+    /// The one graph-link event that does *not* name its port. The other two
+    /// carry it because persistence has to name the keyed row the link is
+    /// stored in without looking the link up, and there is no row to write for
+    /// this one.
+    GraphLinkReapplied(GraphLinkId),
     /// A node was seen in the graph, or what it says about itself changed.
     ///
     /// Carries the node rather than its id, unlike everything that names

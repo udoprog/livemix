@@ -1,3 +1,5 @@
+use alloc::string::String;
+
 use protocol::id::Param;
 
 use crate::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, PortId};
@@ -88,6 +90,21 @@ pub enum StreamEvent {
     GraphLinkRemoved {
         /// The local handle of the removed link.
         object: GraphLinkObjectId,
+    },
+    /// A link we asked for was **refused**, and so never existed.
+    ///
+    /// Distinct from [`StreamEvent::GraphLinkRemoved`], which is a link that
+    /// was made and has since gone. This one never bound, so nothing will ever
+    /// report it as going: without this event the handle stands for a link that
+    /// is not there and never will be, and the owner goes on believing it made
+    /// one. The daemon refuses for reasons that pass — a node suspended
+    /// mid-reconfigure, ports that have not settled — so what is wanted is to
+    /// forget the handle and ask again when the graph next moves.
+    GraphLinkFailed {
+        /// The local handle of the refused link.
+        object: GraphLinkObjectId,
+        /// What the daemon said, for the log.
+        error: String,
     },
     /// The daemon's graph settings changed: its quantum, its rate, or the
     /// values either is being forced to.

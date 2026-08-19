@@ -2571,6 +2571,25 @@ impl Global {
         );
     }
 
+    /// Wire this rule's links again, whatever livemix believes it already did.
+    ///
+    /// **Nothing is applied here**, unlike every other mutator on this type,
+    /// because nothing about the model changes: the rule is what it was and the
+    /// links it made are the server's to report. What comes back is the runtime
+    /// links the reconciler publishes, which is what the patchbay draws.
+    ///
+    /// Deleting the rule and writing it out again is what this took, and that is
+    /// the reason it exists: a link the daemon refused is one livemix cannot
+    /// tell from a link on its way, and nothing else gives up the belief that it
+    /// was made.
+    #[inline]
+    pub(crate) fn reapply_graph_link(&self, id: GraphLinkId) {
+        self.send(
+            Message::UpdatingGraphLinks,
+            api::ReapplyGraphLinkRequest { id },
+        );
+    }
+
     /// Drop a link to a port out in the graph.
     #[inline]
     pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {

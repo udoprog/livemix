@@ -92,7 +92,15 @@ pub enum Rule {
         // and `{"type":"all","rules":[]}` are the same rule — and the shorter of
         // them is what livemix has always written and what a rule stored by an
         // older build looks like.
-        #[musli(default, skip_encoding_if = crate::is_default)]
+        //
+        // **`Text` only**, which is the mode the stored JSON is written in, and
+        // deliberately not the wire's. Unqualified, it took the field out of the
+        // *binary* encoding as well — and a variant of a tagged enum whose every
+        // field is skipped is one the descriptive decoder reads off the end of.
+        // What that cost was every request carrying an empty `all` or `any`:
+        // `AddGraphLink` sends `Rule::never()` and nothing else, so adding a
+        // rule was refused by the server without a word.
+        #[musli(Text, default, skip_encoding_if = crate::is_default)]
         rules: Vec<Rule>,
     },
     /// Any one rule must match.
@@ -102,7 +110,9 @@ pub enum Rule {
     /// nothing upwards.
     #[musli(Text, name = "any")]
     Any {
-        #[musli(default, skip_encoding_if = crate::is_default)]
+        /// `Text` only, exactly as `All`'s is; see it for what the unqualified
+        /// form cost.
+        #[musli(Text, default, skip_encoding_if = crate::is_default)]
         rules: Vec<Rule>,
     },
     /// The rule must not match.

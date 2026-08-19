@@ -4760,6 +4760,26 @@ impl<'a> SharedState<'a> {
         }
     }
 
+    /// Take down every link one rule made and ask for them again.
+    ///
+    /// **Nothing is stored and nothing is changed**, which is why this is an
+    /// event of its own rather than a restatement: a `GraphLinkUpdated` re-reads
+    /// the rule and asks the reconciler to look again, and looking again is
+    /// exactly what does not help when the reconciler already believes it made
+    /// the link. What has to go is the belief. See
+    /// [`api::ReapplyGraphLinkRequest`].
+    ///
+    /// Reported unattributed, like a creation and for the same reason: what
+    /// comes of it is livemix's own answer rather than the asking client's, and
+    /// the links that appear are for every browser to see.
+    pub(crate) fn reapply_graph_link(&self, id: GraphLinkId) {
+        if !self.inner.graph_links.lock().contains_key(&id) {
+            return;
+        }
+
+        self.notify_created(ClientEvent::GraphLinkReapplied(id));
+    }
+
     /// Enable or disable a persistent graph link.
     pub(crate) fn set_graph_link_enabled(&self, id: GraphLinkId, enabled: bool) {
         let moved = {

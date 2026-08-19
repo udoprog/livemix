@@ -40,6 +40,7 @@ mod persistence;
 mod raw_settings;
 mod routing;
 mod rta;
+mod rules;
 mod sessions;
 mod settings;
 mod sidechain;
@@ -103,6 +104,9 @@ e2e::harness! {
     routing::{
         a_direct_out_is_one_tick_between_two_ports,
         a_direct_out_is_routed_a_channel_at_a_time,
+    },
+    rules::{
+        a_rule_can_be_asked_for_again,
     },
     rta::{
         the_analyzer_opens_when_a_strip_is_analyzed,

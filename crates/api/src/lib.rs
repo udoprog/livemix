@@ -286,6 +286,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type ReapplyGraphLink;
+    impl Endpoint for ReapplyGraphLink {
+        impl Request for ReapplyGraphLinkRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetGraphLinkEnabled;
     impl Endpoint for SetGraphLinkEnabled {
         impl Request for SetGraphLinkEnabledRequest;
@@ -5923,6 +5929,22 @@ pub struct RemoveGraphLinkRequest {
     pub id: GraphLinkId,
 }
 
+/// Take down every link this rule made and ask for them again.
+///
+/// **Nothing about the rule changes**, which is what makes it a separate
+/// request rather than a restatement of the rule: what is being said is that
+/// what livemix believes it wired is not what is wired, and the way to settle
+/// that is to forget the belief. The daemon can refuse a link — a node
+/// suspended mid-reconfigure, ports that have not settled — and until it says
+/// so there is no way to tell a link that was refused from one on its way, so
+/// there has to be a way to ask again by hand. Deleting the rule and writing it
+/// out again is what that took.
+#[derive(Debug, Encode, Decode)]
+pub struct ReapplyGraphLinkRequest {
+    /// The graph link to wire again.
+    pub id: GraphLinkId,
+}
+
 /// Enable or disable a persistent graph link.
 #[derive(Debug, Encode, Decode)]
 pub struct SetGraphLinkEnabledRequest {
@@ -6513,10 +6535,76 @@ mod tests {
     use core::str::FromStr;
 
     use super::{
-        BusId, Channel, ChannelMap, Color, DEFAULT_SPECTRUM_BANDS, DcaId, GraphLinkId, Insertion,
-        MAX_CHANNELS, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId,
-        SessionId, ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
+        AddGraphLinkRequest, BusId, Channel, ChannelMap, Color, DEFAULT_SPECTRUM_BANDS, DcaId,
+        Direction, GraphLinkId, GraphLinkUpdatedEvent, Insertion, MAX_CHANNELS, PEAK_BUCKET,
+        PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, Rule, SessionId, StateEvent,
+        ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
+
+    /// **Every rule survives the wire, including the two empty ones.**
+    ///
+    /// `Rule::All`/`Any` skip an empty `rules`, which is a fact about the shape
+    /// of the *stored JSON*: an `all` with no rules is the identity rather than
+    /// a special case, and `{"type":"all"}` is what livemix has always written.
+    /// Said without naming a mode it took the field out of the binary encoding
+    /// as well — and a variant of a tagged enum whose every field is skipped is
+    /// one the descriptive decoder reads off the end of.
+    ///
+    /// What that cost was every request carrying one: `AddGraphLink` sends
+    /// `Rule::never()` and nothing else, so **adding a rule was refused by the
+    /// server without a word**. A refused body is answered by returning, which
+    /// is silence on the wire and a button that does nothing on the surface.
+    #[test]
+    fn a_rule_survives_the_wire() {
+        for rule in [
+            Rule::never(),
+            Rule::always(),
+            Rule::not(Rule::always()),
+            Rule::equals("node.name", "x"),
+            Rule::all([Rule::equals("a", "1"), Rule::set("b")]),
+        ] {
+            let request = AddGraphLinkRequest {
+                port: PortId::new(1),
+                channel: 0,
+                rule: rule.clone(),
+            };
+
+            let bytes = musli::descriptive::to_vec(&request).expect("a rule encodes");
+
+            let back = musli::descriptive::from_slice::<AddGraphLinkRequest>(&bytes)
+                .unwrap_or_else(|e| panic!("{rule} does not survive the wire: {e}"));
+
+            assert_eq!(back.rule, rule);
+
+            // And the same rule the other way, which is how a stored one
+            // reaches a browser: the opening burst states every link there is,
+            // so one that cannot be read costs the whole of it.
+            let event = StateEvent::GraphLinkUpdated(GraphLinkUpdatedEvent {
+                id: GraphLinkId::new(1),
+                port: PortId::new(1),
+                channel: 0,
+                direction: Direction::Input,
+                rule: rule.clone(),
+                enabled: true,
+            });
+
+            let bytes = musli::descriptive::to_vec(&event).expect("an event encodes");
+
+            musli::descriptive::from_slice::<StateEvent>(&bytes)
+                .unwrap_or_else(|e| panic!("an event carrying {rule} does not survive: {e}"));
+        }
+    }
+
+    /// And the shape the column holds is the shape it always held, which is the
+    /// whole reason the attribute is there: an empty list is left out.
+    #[test]
+    fn an_empty_rule_is_stored_the_short_way() {
+        assert_eq!(
+            Rule::always().to_json().as_deref(),
+            Ok("{\"type\":\"all\"}")
+        );
+        assert_eq!(Rule::never().to_json().as_deref(), Ok("{\"type\":\"any\"}"));
+    }
 
     /// **A stored value is read by decoding it**, which is what lets a type say
     /// once — in its own `Text` decoder — how it is written down, instead of

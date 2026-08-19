@@ -774,6 +774,7 @@ rules-no-port = This port is no longer here. Open a links window and press the r
 rules-empty = Write a rule, for example: node.name = "Scarlett 2i2" and port.name ~ "^capture_"
 rules-enabled-hint = Whether this rule is wired. Turned off, the rule is kept but nothing is connected.
 rules-disabled = Turned off, so nothing here is connected.
+rules-reapply-hint = Wire this rule again. Takes down every link it made and asks for them afresh, which is what to press when a rule reaches a port below and the patchbay shows no link for it.
 rules-remove-hint = Remove this rule, and every link it made
 rules-matches = Matches now ({ $count })
 rules-matches-hint = The ports this rule reaches in the graph as it stands, worked out here exactly as the server works it out, with everything each of them publishes. Press the + beside a property to narrow the rule by it. A rule can name something that is not plugged in, which is the point of writing one: an empty list is not necessarily a mistake.
