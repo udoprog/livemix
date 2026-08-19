@@ -1530,6 +1530,15 @@ pub trait ValueExt {
     /// which storage class each key was written with. `None` for a value with no
     /// JSON of its own, which nothing keyed produces.
     fn to_json(&self) -> Option<String>;
+
+    /// The same JSON as [`Self::to_json`], laid out to be read: two spaces per
+    /// level of nesting, one member to a line.
+    ///
+    /// It is the same encoder writing the same value, so what is laid out here
+    /// and what a row holds are the one document rather than two spellings of
+    /// it — which is what makes it safe for a surface to show this and save
+    /// what [`Self::to_json`] writes.
+    fn to_pretty_json(&self) -> Option<String>;
 }
 
 impl ValueExt for Value {
@@ -1568,6 +1577,11 @@ impl ValueExt for Value {
     #[inline]
     fn to_json(&self) -> Option<String> {
         musli::json::to_string(self).ok()
+    }
+
+    #[inline]
+    fn to_pretty_json(&self) -> Option<String> {
+        musli::json::to_string_pretty(self).ok()
     }
 }
 

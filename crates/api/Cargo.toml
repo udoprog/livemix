@@ -15,7 +15,7 @@ locales = { path = "../locales" }
 # `storage` for the cache: the timing history is written to the database as one
 # blob, and storage is the format to do that in: compact, and positional rather
 # than self-describing, which is right for something only this build reads back.
-musli = { version = "0.1.0", features = ["storage", "value", "json"] }
+musli = { version = "0.1.5", features = ["storage", "value", "json"] }
 musli-web = { version = "0.4.6", features = ["api", "format-descriptive"] }
 base64 = "0.23.0"
 # `regex` rather than `regex-lite` would put its Unicode tables in the wasm

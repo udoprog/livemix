@@ -42,89 +42,6 @@ use crate::ui::{Conflict, Mistake};
 const MIN_AREA_ROWS: usize = 4;
 const MAX_AREA_ROWS: usize = 24;
 
-/// A stored payload laid out to be read.
-///
-/// What will not parse is handed back unchanged: it is a draft part-way through
-/// being typed, and replacing what somebody is writing with an error message is
-/// not an improvement on showing them what they wrote.
-///
-/// Laid out over the *text* rather than by re-encoding the value, because the
-/// two are not the same document: musli writes a value the shortest way it can,
-/// and what is on screen here is the row as the column holds it.
-fn pretty(payload: &str) -> String {
-    if api::value_from_json(payload).is_none() {
-        return payload.to_owned();
-    }
-
-    let mut out = String::with_capacity(payload.len() * 2);
-    let mut depth = 0usize;
-    let mut chars = payload.chars().peekable();
-
-    while let Some(c) = chars.next() {
-        match c {
-            // Copied across whole, escapes included: a brace inside a string is
-            // a character and not a nesting.
-            '"' => {
-                out.push(c);
-                let mut escaped = false;
-
-                for c in chars.by_ref() {
-                    out.push(c);
-
-                    if escaped {
-                        escaped = false;
-                    } else if c == '\\' {
-                        escaped = true;
-                    } else if c == '"' {
-                        break;
-                    }
-                }
-            }
-            '{' | '[' => {
-                out.push(c);
-
-                // An empty container stays on its line: two lines saying nothing
-                // are not easier to read than `{}`.
-                if chars.peek() == Some(&closer(c)) {
-                    out.push(closer(c));
-                    chars.next();
-                    continue;
-                }
-
-                depth += 1;
-                indent(&mut out, depth);
-            }
-            '}' | ']' => {
-                depth = depth.saturating_sub(1);
-                indent(&mut out, depth);
-                out.push(c);
-            }
-            ',' => {
-                out.push(c);
-                indent(&mut out, depth);
-            }
-            ':' => out.push_str(": "),
-            _ => out.push(c),
-        }
-    }
-
-    out
-}
-
-/// The bracket that closes the one given.
-fn closer(open: char) -> char {
-    if open == '{' { '}' } else { ']' }
-}
-
-/// Break the line and stand the next one out to `depth`.
-fn indent(out: &mut String, depth: usize) {
-    out.push('\n');
-
-    for _ in 0..depth {
-        out.push_str("  ");
-    }
-}
-
 /// How tall the block holding `value` is drawn: enough for what is in it,
 /// within what one row may take of the window.
 fn area_rows(value: &str) -> usize {
@@ -516,9 +433,13 @@ impl Raw {
         // A payload is stored as one line, which is how it should be stored and
         // not how it can be read. Expanding is therefore a way of *looking* at
         // one: what is shown is laid out, and what is saved is compact again.
+        //
+        // Both spellings come out of the same encoder over the same value, so
+        // what is laid out is the row rather than a second opinion about it —
+        // which a re-indenter over the text could only ever approximate.
         let value = match draft {
             Some(draft) => draft.text.clone(),
-            None if expanded => pretty(&payload),
+            None if expanded => entry.value.to_pretty_json().unwrap_or(payload),
             None => payload,
         };
 

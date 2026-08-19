@@ -37,7 +37,7 @@ hound = "3.5.1"
 # `storage` for the waveform sidecar beside each recording: compact and
 # positional, and only this build ever reads one back. The same choice, for the
 # same reason, as the timing history in the cache.
-musli = { version = "0.1.0", features = ["storage", "value", "json"] }
+musli = { version = "0.1.5", features = ["storage", "value", "json"] }
 slab = "0.4.11"
 parking_lot = "0.12.4"
 bittle = "0.7.0"
