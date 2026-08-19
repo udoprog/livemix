@@ -12,7 +12,7 @@
 
 use std::cell::RefCell;
 
-use api::{BusId, PortId, SampleTarget};
+use api::{BusId, PortId, SampleTarget, ValueExt};
 use musli::{Decode, Encode};
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -74,7 +74,7 @@ impl MeterConfig {
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
     pub(crate) fn decode(value: &api::Value) -> Option<Self> {
-        let stored: StoredMeters = api::value_to(value)?;
+        let stored: StoredMeters = value.decode()?;
 
         if stored.version != METERS_VERSION {
             return None;

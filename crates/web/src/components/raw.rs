@@ -724,7 +724,7 @@ impl Raw {
                 return true;
             };
 
-            let Some(config) = api::value_to::<api::GraphLinkConfig>(&value) else {
+            let Some(config) = value.decode::<api::GraphLinkConfig>() else {
                 return false;
             };
 
@@ -1026,8 +1026,11 @@ impl Raw {
             }
             ConfigField::Balance => {
                 if let Some(balance) = value.and_then(|v| v.as_f64()) {
-                    self.global
-                        .set_bus_input_balance(bus, port, api::clamp_balance(balance as f32));
+                    self.global.set_bus_input_balance(
+                        bus,
+                        port,
+                        api::clamp_balance(balance as f32),
+                    );
                 }
             }
             ConfigField::Analyze => {
@@ -1051,9 +1054,13 @@ impl Raw {
                 if let Some(value) = value {
                     let channels = match field {
                         ConfigField::Channels => map_of(value),
-                        _ => value
-                            .as_bool()
-                            .map(|on| if on { ChannelMap::AUTO } else { ChannelMap::NONE }),
+                        _ => value.as_bool().map(|on| {
+                            if on {
+                                ChannelMap::AUTO
+                            } else {
+                                ChannelMap::NONE
+                            }
+                        }),
                     };
 
                     if let Some(channels) = channels {
@@ -1078,8 +1085,8 @@ impl Raw {
     ) -> bool {
         // A parameter is anything not in `PLUGIN_ROW`, which is exactly how the
         // schema tells the two apart in the one table they share.
-        let structural = ConfigField::from_key(&key)
-            .filter(|field| ConfigField::PLUGIN_ROW.contains(field));
+        let structural =
+            ConfigField::from_key(&key).filter(|field| ConfigField::PLUGIN_ROW.contains(field));
 
         let Some(field) = structural else {
             // **Written under the descriptor's own name for it.** A parameter
@@ -1107,8 +1114,11 @@ impl Raw {
             }
             ConfigField::Output => {
                 if let Some(output) = value.and_then(|v| v.as_i64()) {
-                    self.global
-                        .set_plugin_output(host, id, output.clamp(0, i64::from(u8::MAX)) as u8);
+                    self.global.set_plugin_output(
+                        host,
+                        id,
+                        output.clamp(0, i64::from(u8::MAX)) as u8,
+                    );
                 }
             }
             // Where an effect stands in its chain — both `ord` and the side of
@@ -1183,9 +1193,11 @@ impl Raw {
                     drop(tracks);
 
                     let (gain, muted, soloed) = match field {
-                        ConfigField::Gain => {
-                            (value.as_f64().unwrap_or(f64::from(gain)) as f32, muted, soloed)
-                        }
+                        ConfigField::Gain => (
+                            value.as_f64().unwrap_or(f64::from(gain)) as f32,
+                            muted,
+                            soloed,
+                        ),
                         ConfigField::Mute => (gain, value.as_bool().unwrap_or(muted), soloed),
                         _ => (gain, muted, value.as_bool().unwrap_or(soloed)),
                     };
@@ -1227,13 +1239,8 @@ impl Raw {
                         return true;
                     };
 
-                    self.global.set_track_feed(
-                        id,
-                        Some(api::TrackFeed {
-                            insertion,
-                            ..feed
-                        }),
-                    );
+                    self.global
+                        .set_track_feed(id, Some(api::TrackFeed { insertion, ..feed }));
                 }
             }
             _ => return false,
@@ -1262,8 +1269,16 @@ impl Raw {
                 fader.mute,
                 fader.solo,
             ),
-            ConfigField::Mute => (fader.gain, value.as_bool().unwrap_or(fader.mute), fader.solo),
-            _ => (fader.gain, fader.mute, value.as_bool().unwrap_or(fader.solo)),
+            ConfigField::Mute => (
+                fader.gain,
+                value.as_bool().unwrap_or(fader.mute),
+                fader.solo,
+            ),
+            _ => (
+                fader.gain,
+                fader.mute,
+                value.as_bool().unwrap_or(fader.solo),
+            ),
         };
 
         self.global.update_state(target, gain, mute, solo);

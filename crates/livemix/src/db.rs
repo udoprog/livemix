@@ -2792,7 +2792,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             // A link this build cannot read is dropped rather than kept as one
             // that connects nothing, which is what an unreadable row has always
             // been given here.
-            let Some(config) = api::value_to::<api::GraphLinkConfig>(&value) else {
+            let Some(config) = value.decode::<api::GraphLinkConfig>() else {
                 tracing::warn!(?id, ?link, "Skipping unreadable graph link");
                 continue;
             };

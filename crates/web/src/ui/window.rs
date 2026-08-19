@@ -43,7 +43,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use api::{BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SessionId};
+use api::{
+    BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SessionId, ValueExt,
+};
 use musli::{Decode, Encode};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::JsCast;
@@ -1152,9 +1154,7 @@ impl WindowKind {
             // named after the port: that is what tells two of them apart, and it
             // is the one window whose subject can be anything on the desk.
             WindowKind::Raw(target) => match raw_subject(target, global, l10n) {
-                Some(name) => {
-                    AttrValue::from(l10n.msg("window-raw-of", &args([("name", name)])))
-                }
+                Some(name) => AttrValue::from(l10n.msg("window-raw-of", &args([("name", name)]))),
                 None => l10n.text("window-raw"),
             },
             // Named after what it is showing, the way the links window is: that
@@ -1663,54 +1663,59 @@ impl StoredRawTarget {
     /// own settings rather than failing the load, which is the same fallback a
     /// filter takes; see [`StoredFilter::into_filter`].
     fn into_target(self) -> api::RawTarget {
-        let target = match self {
-            Self::Global => return api::RawTarget::Global,
-            Self::Session => return api::RawTarget::Session,
-            Self::Port { port } => port.parse().ok().map(|id| api::RawTarget::Port { id }),
-            Self::Bus { bus } => bus.parse().ok().map(|id| api::RawTarget::Bus { id }),
-            Self::Dca { dca } => dca.parse().ok().map(|id| api::RawTarget::Dca { id }),
-            Self::Send { bus, port } => bus
-                .parse()
-                .ok()
-                .zip(port.parse().ok())
-                .map(|(bus, port)| api::RawTarget::Send { bus, port }),
-            Self::BusOutput { bus, port } => bus
-                .parse()
-                .ok()
-                .zip(port.parse().ok())
-                .map(|(bus, port)| api::RawTarget::BusOutput { bus, port }),
-            Self::DirectOut { from, to } => from
-                .parse()
-                .ok()
-                .zip(to.parse().ok())
-                .map(|(from, to)| api::RawTarget::DirectOut { from, to }),
-            Self::PortPlugin { port, plugin } => port
-                .parse()
-                .ok()
-                .zip(plugin.parse().ok())
-                .map(|(port, id)| api::RawTarget::Plugin {
-                    host: ChainHost::Port { id: port },
-                    id,
-                }),
-            Self::BusPlugin { bus, plugin } => bus
-                .parse()
-                .ok()
-                .zip(plugin.parse().ok())
-                .map(|(bus, id)| api::RawTarget::Plugin {
-                    host: ChainHost::Bus { id: bus },
-                    id,
-                }),
-            Self::Track { track } => track.parse().ok().map(|id| api::RawTarget::Track { id }),
-            Self::Snippet { snippet } => {
-                snippet.parse().ok().map(|id| api::RawTarget::Snippet { id })
-            }
-            Self::Recording { recording } => recording
-                .parse()
-                .ok()
-                .map(|id| api::RawTarget::Recording { id }),
-        };
+        self.parse().unwrap_or(api::RawTarget::Global)
+    }
 
-        target.unwrap_or(api::RawTarget::Global)
+    /// The same, as the `None` every arm of it wants to answer with. Its own
+    /// function so each arm can say `?` rather than mapping an `Option` through
+    /// the constructor it is already writing.
+    fn parse(self) -> Option<api::RawTarget> {
+        Some(match self {
+            Self::Global => api::RawTarget::Global,
+            Self::Session => api::RawTarget::Session,
+            Self::Port { port } => api::RawTarget::Port {
+                id: port.parse().ok()?,
+            },
+            Self::Bus { bus } => api::RawTarget::Bus {
+                id: bus.parse().ok()?,
+            },
+            Self::Dca { dca } => api::RawTarget::Dca {
+                id: dca.parse().ok()?,
+            },
+            Self::Send { bus, port } => api::RawTarget::Send {
+                bus: bus.parse().ok()?,
+                port: port.parse().ok()?,
+            },
+            Self::BusOutput { bus, port } => api::RawTarget::BusOutput {
+                bus: bus.parse().ok()?,
+                port: port.parse().ok()?,
+            },
+            Self::DirectOut { from, to } => api::RawTarget::DirectOut {
+                from: from.parse().ok()?,
+                to: to.parse().ok()?,
+            },
+            Self::PortPlugin { port, plugin } => api::RawTarget::Plugin {
+                host: ChainHost::Port {
+                    id: port.parse().ok()?,
+                },
+                id: plugin.parse().ok()?,
+            },
+            Self::BusPlugin { bus, plugin } => api::RawTarget::Plugin {
+                host: ChainHost::Bus {
+                    id: bus.parse().ok()?,
+                },
+                id: plugin.parse().ok()?,
+            },
+            Self::Track { track } => api::RawTarget::Track {
+                id: track.parse().ok()?,
+            },
+            Self::Snippet { snippet } => api::RawTarget::Snippet {
+                id: snippet.parse().ok()?,
+            },
+            Self::Recording { recording } => api::RawTarget::Recording {
+                id: recording.parse().ok()?,
+            },
+        })
     }
 }
 
@@ -2637,7 +2642,9 @@ fn viewport_size() -> (f64, f64) {
 /// Whether this session has been arranged. Nothing else is in the row; see
 /// [`StoredLayout`].
 fn decode_layout(value: &api::Value) -> bool {
-    api::value_to::<StoredLayout>(value).is_some_and(|layout| layout.version == LAYOUT_VERSION)
+    value
+        .decode::<StoredLayout>()
+        .is_some_and(|layout| layout.version == LAYOUT_VERSION)
 }
 
 fn encode_layout() -> Option<api::Value> {
@@ -2658,7 +2665,7 @@ fn encode_dock(percent: f64) -> Option<api::Value> {
 }
 
 fn decode_dock(side: DockSide, value: &api::Value) -> Option<f64> {
-    let percent = api::value_to::<f64>(value)?;
+    let percent = value.decode::<f64>()?;
     let percent = finite_or(percent, DEFAULT_DOCK_PERCENT);
     Some(resized_dock(side, percent, 0.0, viewport_size().0))
 }
@@ -2669,7 +2676,7 @@ fn encode_window(window: &Window) -> Option<api::Value> {
 }
 
 fn decode_window(value: &api::Value) -> Option<Window> {
-    api::value_to::<StoredWindow>(value)?.into_window()
+    value.decode::<StoredWindow>()?.into_window()
 }
 
 /// Whether a window is on screen because something else says so, rather than

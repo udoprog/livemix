@@ -739,7 +739,7 @@ impl Port {
 
         match field {
             ConfigField::Name => set(&mut self.name, value.as_string()),
-            ConfigField::Channel => set(&mut self.channel, api::as_channel(value)),
+            ConfigField::Channel => set(&mut self.channel, value.decode::<Channel>()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Device => set(&mut self.device, value.as_bool()),

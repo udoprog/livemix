@@ -3,7 +3,7 @@
 use core::fmt;
 use core::str::FromStr;
 
-use crate::{Channel, Color, ConfigKey, ConfigSegment, Value, ValueExt};
+use crate::{ConfigKey, ConfigSegment};
 
 macro_rules! fields {
     ($($variant:ident = $text:literal),* $(,)?) => {
@@ -710,24 +710,6 @@ impl fmt::Display for ConfigField {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
-}
-
-/// Read a channel out of a stored value.
-///
-/// Stored as its short text so a database is readable and a channel added later
-/// still round-trips. An unparseable one decodes to [`Channel::Unknown`] rather
-/// than failing the load, matching how the integer columns treat `0`.
-#[inline]
-pub fn as_channel(value: &Value) -> Option<Channel> {
-    let text = value.as_string()?;
-    Some(text.parse().unwrap_or(Channel::Unknown))
-}
-
-/// Read a colour out of a stored value. An unparseable one is treated as absent
-/// so the default stands rather than the load failing.
-#[inline]
-pub fn as_color(value: &Value) -> Option<Color> {
-    value.as_string()?.parse().ok()
 }
 
 #[cfg(test)]

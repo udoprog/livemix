@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use api::ValueExt;
 use musli::{Decode, Encode};
 use yew::prelude::*;
 
@@ -524,7 +525,7 @@ impl SurfaceConfigs {
     /// a surface this build cannot read costs that surface rather than every
     /// surface the session has.
     pub(crate) fn decode(value: &api::Value) -> Option<SurfaceConfig> {
-        let stored: StoredSurface = api::value_to(value)?;
+        let stored: StoredSurface = value.decode()?;
 
         if stored.version != SURFACE_VERSION {
             return None;

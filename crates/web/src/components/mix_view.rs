@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use api::{BusId, DcaId, Direction, MixId, PortId};
+use api::{BusId, DcaId, Direction, MixId, PortId, ValueExt};
 use musli::{Decode, Encode};
 use yew::prelude::*;
 
@@ -771,7 +771,7 @@ impl MixConfigs {
     /// other screen; and a mixer this build could not read cost the session all
     /// of its mixers rather than the one.
     pub(crate) fn decode(value: &api::Value) -> Option<MixConfig> {
-        let stored: StoredView = api::value_to(value)?;
+        let stored: StoredView = value.decode()?;
 
         if stored.version != MIX_VERSION {
             return None;

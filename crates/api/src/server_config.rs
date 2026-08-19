@@ -30,7 +30,7 @@ use std::str::FromStr;
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, Value, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, Value, ValueExt, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults, which for this setting means "wherever the server was
@@ -78,7 +78,7 @@ impl ServerConfig {
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
     pub fn decode(value: &Value) -> Option<Self> {
-        let stored: Stored = crate::value_to(value)?;
+        let stored: Stored = value.decode()?;
 
         if stored.version != VERSION {
             return None;

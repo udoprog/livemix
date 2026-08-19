@@ -362,7 +362,7 @@ impl Port {
                 }
             }
             ConfigField::Channel => {
-                if let Some(channel) = api::as_channel(value) {
+                if let Some(channel) = value.decode::<Channel>() {
                     self.channel = channel;
                 }
             }

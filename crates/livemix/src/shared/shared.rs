@@ -6983,7 +6983,7 @@ impl Port {
                 }
                 _ => false,
             },
-            ConfigField::Channel => match api::as_channel(value) {
+            ConfigField::Channel => match value.decode::<Channel>() {
                 Some(channel) if channel != self.channel => {
                     self.channel = channel;
                     true

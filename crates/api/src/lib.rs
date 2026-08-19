@@ -14,8 +14,8 @@ use yew::virtual_dom::{Key, VNode};
 
 mod config_field;
 pub use self::config_field::{
-    ConfigField, UnknownConfigField, as_channel, as_color, dock_key, dock_of,
-    graph_link_key, graph_link_of, mix_key, mix_of, surface_key, surface_of, window_key, window_of,
+    ConfigField, UnknownConfigField, dock_key, dock_of, graph_link_key, graph_link_of, mix_key,
+    mix_of, surface_key, surface_of, window_key, window_of,
 };
 
 mod config_key;
@@ -1400,7 +1400,7 @@ impl ::sqll::BindValue for PluginKind {
 pub type Value = musli::value::Value<Global>;
 
 /// The allocator every [`Value`] is held in. Exported because the bounds that
-/// name one ([`value_to`]) are written against it.
+/// name one ([`ValueExt::decode`]) are written against it.
 pub use musli::alloc::Global;
 
 /// Reading a [`Value`] as the handful of things livemix stores in one, and
@@ -1411,6 +1411,26 @@ pub use musli::alloc::Global;
 /// *forgiveness*: a value musli cannot decode as what was asked for is a setting
 /// left at its default here, never a load that fails.
 pub trait ValueExt {
+    /// The value as whatever it was written from.
+    ///
+    /// **The one door**: every reading below is this with the type filled in,
+    /// and anything a `*_config` table holds that is not a scalar — a graph
+    /// link's rule, a versioned settings envelope — comes back through it too.
+    /// A type is read out of a stored value by implementing [`musli::Decode`]
+    /// in [`Text`] mode, rather than by a helper here that spells out the
+    /// same conversion by hand.
+    ///
+    /// **Text mode, matching [`Self::to_json`]**, so a value written by
+    /// `musli::json` and read by this is the same value: named fields rather
+    /// than field order, and an enum spelled as the word the column holds.
+    ///
+    /// `None` for anything that does not decode, which reads as an absent row
+    /// and therefore as the key never having been written — the same
+    /// forgiveness a key with no [`ConfigField`] is given.
+    fn decode<'de, T>(&'de self) -> Option<T>
+    where
+        T: Decode<'de, Text, Global>;
+
     /// The value as an integer, if it can be read as one. A real truncates,
     /// which is musli's own rule for reading a number as an integer.
     fn as_i64(&self) -> Option<i64>;
@@ -1438,18 +1458,26 @@ pub trait ValueExt {
 
 impl ValueExt for Value {
     #[inline]
+    fn decode<'de, T>(&'de self) -> Option<T>
+    where
+        T: Decode<'de, Text, Global>,
+    {
+        musli::value::decode_text::<T>(self).ok()
+    }
+
+    #[inline]
     fn as_i64(&self) -> Option<i64> {
-        musli::value::decode_text::<i64>(self).ok()
+        self.decode::<i64>()
     }
 
     #[inline]
     fn as_f64(&self) -> Option<f64> {
-        musli::value::decode_text::<f64>(self).ok()
+        self.decode::<f64>()
     }
 
     #[inline]
     fn as_bool(&self) -> Option<bool> {
-        if let Ok(value) = musli::value::decode_text::<bool>(self) {
+        if let Some(value) = self.decode::<bool>() {
             return Some(value);
         }
 
@@ -1458,7 +1486,7 @@ impl ValueExt for Value {
 
     #[inline]
     fn as_string(&self) -> Option<String> {
-        musli::value::decode_text::<String>(self).ok()
+        self.decode::<String>()
     }
 
     #[inline]
@@ -1492,21 +1520,11 @@ pub struct GraphLinkConfig {
     pub enabled: bool,
 }
 
-/// Read a [`Value`] as whatever it was written from.
-///
-/// The counterpart of [`value_of`], for a keyed value that is a structure rather
-/// than a scalar: a graph link is the one livemix has, and this is how it comes
-/// back out. `None` for anything that does not decode, which reads as an absent
-/// row and therefore as the key never having been written.
-#[inline]
-pub fn value_to<'de, T>(value: &'de Value) -> Option<T>
-where
-    T: musli::Decode<'de, musli::mode::Text, Global>,
-{
-    musli::value::decode_text::<T>(value).ok()
-}
-
 /// Write something down as a [`Value`], so a keyed row can hold it.
+///
+/// The counterpart of [`ValueExt::decode`], and a free function where that is a
+/// method because it is the *source* type this is about rather than the value:
+/// there is nothing to call it on yet.
 ///
 /// **Text mode, matching [`ValueExt::to_json`]**, so the JSON in the column is
 /// keyed by name rather than by field order — a row a person can read, and one
@@ -3325,7 +3343,10 @@ impl Style {
             _ => return false,
         };
 
-        match as_color(value) {
+        // A colour is stored as the text it prints as, which is exactly what
+        // `Color`'s own `Text` decoder reads; one that will not parse leaves
+        // what is there, like any other value of the wrong shape.
+        match value.decode::<Color>() {
             Some(color) if color != *target => {
                 *target = color;
                 true
@@ -5445,7 +5466,7 @@ pub struct SetConfigRequest {
     pub key: ConfigKey,
     /// What is stored against it, interpreted by the component that owns the
     /// key: every one of these is a versioned envelope, decoded straight out of
-    /// the value with `api::value_to`.
+    /// the value with `api::ValueExt::decode`.
     pub value: Value,
     /// Whether this is a setting for the machine or for the session the client
     /// has joined. A session setting sent by a client that has joined nothing
@@ -6492,10 +6513,41 @@ mod tests {
     use core::str::FromStr;
 
     use super::{
-        BusId, ChannelMap, DEFAULT_SPECTRUM_BANDS, DcaId, GraphLinkId, Insertion, MAX_CHANNELS,
-        PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, SessionId, WindowId,
-        peak_bucket, peak_level, spectrum_band,
+        BusId, Channel, ChannelMap, Color, DEFAULT_SPECTRUM_BANDS, DcaId, GraphLinkId, Insertion,
+        MAX_CHANNELS, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId,
+        SessionId, ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
+
+    /// **A stored value is read by decoding it**, which is what lets a type say
+    /// once — in its own `Text` decoder — how it is written down, instead of
+    /// each reader spelling the same conversion out by hand.
+    ///
+    /// A channel and a colour are the two that used to have a helper apiece,
+    /// and both are stored as the text they print as. What decodes is what a
+    /// database actually holds, so the JSON is what is decoded from here rather
+    /// than a value built in memory.
+    #[test]
+    fn a_stored_value_is_read_by_decoding_it() {
+        let channel = value_from_json("\"FL\"").expect("a stored channel");
+        assert_eq!(channel.decode::<Channel>(), Some(Channel::FrontLeft));
+
+        let color = value_from_json("\"#336699ff\"").expect("a stored colour");
+        assert_eq!(
+            color.decode::<Color>(),
+            Some(Color::new(0x33, 0x66, 0x99, 0xff))
+        );
+
+        // The scalars are the same door with the type filled in, and the
+        // reading is what survives rather than the storage class: JSON cannot
+        // tell `120` from `120.0`.
+        let whole = value_from_json("120").expect("a stored number");
+        assert_eq!(whole.decode::<i64>(), Some(120));
+        assert_eq!(whole.as_f64(), Some(120.0));
+
+        // And a value of the wrong shape reads as an absent row rather than as
+        // a default somebody chose.
+        assert_eq!(whole.decode::<Channel>(), None);
+    }
 
     /// **What an identifier prints as is what it parses from.**
     ///
