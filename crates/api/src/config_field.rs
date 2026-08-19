@@ -130,6 +130,20 @@ fields! {
     Fold = "fold",
     Armed = "armed",
 
+    // **And everything a take is, apart from the lane it is on and the
+    // recording it plays**, which stay columned because they are foreign keys:
+    // a take whose keyed rows failed to read is a take in the wrong place, and
+    // one whose recording failed to read is a take pointed at no audio at all.
+    //
+    // These are numbers a hand moves — a drag writes `at`, a resize writes
+    // `offset` and `len` — so they are exactly what the keyed treatment is for:
+    // the flush coalesces them by key and no schema change is needed to give a
+    // take another one. `ord` and `mute` are shared with the strips above,
+    // which is the point of a closed set of names.
+    At = "at",
+    Offset = "offset",
+    Len = "len",
+
     // Shared dynamics parameters.
     Attack = "attack",
     Release = "release",
@@ -447,6 +461,22 @@ impl ConfigField {
         ConfigField::Gain,
         ConfigField::Mute,
         ConfigField::Solo,
+    ];
+
+    /// Everything one take keeps in `snippets_config`, which is everything
+    /// about it except the two rows it names — its lane and its recording.
+    ///
+    /// Those stay columned for the reason a lane's targets do: they are foreign
+    /// keys, where a half-load is a take on the wrong lane or a take pointed at
+    /// no audio rather than a value that quietly took its default. Everything
+    /// here has a safe one — a take at nothing, of no length, at the bottom of
+    /// the stack, playing.
+    pub const SNIPPET_ROW: [ConfigField; 5] = [
+        ConfigField::At,
+        ConfigField::Offset,
+        ConfigField::Len,
+        ConfigField::Ord,
+        ConfigField::Mute,
     ];
 
     /// This field on its own, as a key.

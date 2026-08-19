@@ -513,30 +513,38 @@ CREATE TABLE recordings (
 -- audio with it, because another take may be playing the same recording — which
 -- after a cut is the ordinary case. What removes a file is `tracks::store::reap`,
 -- asking whether anything still names it.
+-- **What is left here is the two rows a take names and nothing else.**
+-- Everything a take *is* — where it sits on the transport, the stretch of the
+-- recording it plays, where it stands in the lane's stack, whether it is
+-- silenced — is a keyed row in `snippets_config`, exactly as a strip's is in
+-- `ports_config` and a lane's in `tracks_config`. See the `ports` table for the
+-- argument, and `api::ConfigField::SNIPPET_ROW` for the closed set of keys.
+--
+-- The two references stay columned because they are foreign keys and this is
+-- where the cascades live: a take whose keyed rows failed to read is a take at
+-- the wrong place on the tape, where one whose lane failed to read is a take
+-- nothing can find and one whose recording failed to read is a take pointed at
+-- no audio. Both indexes are on those columns, which is the other half of why
+-- they are columns — nothing is ever queried by where a take sits.
 CREATE TABLE snippets (
     id INTEGER PRIMARY KEY,
     track_id INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
-    recording_id INTEGER NOT NULL REFERENCES recordings (id),
-    -- Where it sits on the transport, in frames.
-    at INTEGER NOT NULL DEFAULT 0,
-    -- The stretch of the recording it plays, in frames.
-    offset INTEGER NOT NULL DEFAULT 0,
-    len INTEGER NOT NULL DEFAULT 0,
-    -- Where this take sits in the lane's stack.
-    --
-    -- Takes may overlap, and where two do only one can be heard — so something
-    -- has to say which, and it is this rather than anything derived from where
-    -- they sit. Highest wins, and both the playback walk and the lane draw in
-    -- this order, so what is on top is what plays.
-    ord INTEGER NOT NULL DEFAULT 0,
-    -- Whether this take is silenced.
-    --
-    -- A muted take is not read from the disk at all, where a muted *lane* is a
-    -- fader pulled to nothing: a take is either part of what the lane plays or
-    -- it is not, which is the same question `recording` answers on the disk
-    -- side. Which is why muting one counts as an edit to the arrangement.
-    muted INTEGER NOT NULL DEFAULT 0
+    recording_id INTEGER NOT NULL REFERENCES recordings (id)
 ) STRICT;
 
 CREATE INDEX snippets_track ON snippets (track_id);
 CREATE INDEX snippets_recording ON snippets (recording_id);
+
+-- What a take *is*: where it sits, what stretch it plays, where it stands in
+-- the stack and whether it is heard. Keyed exactly as a lane's configuration
+-- is, and for the reason `ports` gives. `api::ConfigField::SNIPPET_ROW` is the
+-- closed set of keys.
+--
+-- These are numbers a hand moves — a drag writes `at`, a resize writes `offset`
+-- and `len` — so the flush coalescing them by key is worth having twice over.
+CREATE TABLE snippets_config (
+    snippet_id INTEGER NOT NULL REFERENCES snippets (id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value ANY NOT NULL,
+    PRIMARY KEY (snippet_id, key)
+) STRICT;

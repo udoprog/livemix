@@ -251,9 +251,10 @@ struct Read {
     >,
     #[sql = "SELECT track_id, key, value FROM tracks_config"]
     select_tracks_config: TypedStatement<(), (TrackId, ConfigKey, ConfigValue)>,
-    #[sql = "SELECT id, track_id, recording_id, at, offset, len, ord, muted FROM snippets"]
-    select_snippets:
-        TypedStatement<(), (SnippetId, TrackId, RecordingId, i64, i64, i64, i64, i64)>,
+    #[sql = "SELECT id, track_id, recording_id FROM snippets"]
+    select_snippets: TypedStatement<(), (SnippetId, TrackId, RecordingId)>,
+    #[sql = "SELECT snippet_id, key, value FROM snippets_config"]
+    select_snippets_config: TypedStatement<(), (SnippetId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT id, file, rate, channels, format, frames, started FROM recordings"]
     select_recordings:
         TypedStatement<(), (RecordingId, String, i64, i64, api::SampleFormat, i64, i64)>,
@@ -501,19 +502,20 @@ struct Write {
     #[sql = "DELETE FROM tracks WHERE id = ?"]
     delete_track: TypedStatement<(TrackId,), ()>,
 
-    // The recording *is* updated, unlike the file it used to name: a take may be
-    // moved between lanes and a copy names the same recording as its original,
-    // so which recording a take plays is part of what an edit writes. What it
-    // can never do is change the recording itself — a take is a stretch of one,
-    // and every edit here writes where that stretch begins and how long it is.
-    #[sql = "INSERT INTO snippets (id, track_id, recording_id, at, offset, len, ord, muted)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"]
+    // The two rows a take names, and nothing else: where it sits and what it
+    // plays are keyed rows beside it.
+    //
+    // Both *are* updated, unlike the file a recording names: a take may be moved
+    // between lanes, and a copy names the same recording as its original, so
+    // which lane and which recording are part of what an edit writes.
+    #[sql = "INSERT INTO snippets (id, track_id, recording_id) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET track_id = excluded.track_id,"]
-    #[sql = "recording_id = excluded.recording_id, at = excluded.at,"]
-    #[sql = "offset = excluded.offset, len = excluded.len, ord = excluded.ord,"]
-    #[sql = "muted = excluded.muted"]
-    upsert_snippet:
-        TypedStatement<(SnippetId, TrackId, RecordingId, i64, i64, i64, i64, i64), ()>,
+    #[sql = "recording_id = excluded.recording_id"]
+    upsert_snippet: TypedStatement<(SnippetId, TrackId, RecordingId), ()>,
+    #[sql = "INSERT INTO snippets_config (snippet_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(snippet_id, key) DO UPDATE SET value = excluded.value"]
+    upsert_snippet_config: TypedStatement<(SnippetId, ConfigKey, ConfigValue), ()>,
+    // The keyed rows go with it through the schema's cascade.
     #[sql = "DELETE FROM snippets WHERE id = ?"]
     delete_snippet: TypedStatement<(SnippetId,), ()>,
     // The file, and what it holds. `file` *is* updated here, unlike on a take:
@@ -700,11 +702,11 @@ enum Op {
         id: SnippetId,
         track_id: TrackId,
         recording_id: RecordingId,
-        at: i64,
-        offset: i64,
-        len: i64,
-        ord: i64,
-        muted: i64,
+    },
+    UpsertSnippetConfig {
+        id: SnippetId,
+        key: ConfigKey,
+        value: ConfigValue,
     },
     RemoveSnippet(SnippetId),
     UpsertRecording {
@@ -1341,11 +1343,9 @@ impl Db {
         for t in config.tracks.values() {
             track_ops(&t.to_shared(), &mut ops);
 
-            ops.extend(
-                t.snippets
-                    .values()
-                    .map(|s| snippet_op(t.id, &s.to_shared())),
-            );
+            for s in t.snippets.values() {
+                snippet_ops(t.id, &s.to_shared(), &mut ops);
+            }
         }
 
         let mut w = self.pool.clone().exclusive().await?;
@@ -1681,7 +1681,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 .values()
                 .find_map(|t| t.snippets.get(&id).map(|s| (t, s)))
             {
-                ops.push(snippet_op(track.id, snippet));
+                snippet_ops(track.id, snippet, ops);
             }
         }
         Key::Recording(id) => {
@@ -2271,14 +2271,11 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 id,
                 track_id,
                 recording_id,
-                at,
-                offset,
-                len,
-                ord,
-                muted,
             } => {
-                w.upsert_snippet
-                    .execute((id, track_id, recording_id, at, offset, len, ord, muted))?;
+                w.upsert_snippet.execute((id, track_id, recording_id))?;
+            }
+            Op::UpsertSnippetConfig { id, key, value } => {
+                w.upsert_snippet_config.execute((id, key, value))?;
             }
             Op::RemoveSnippet(id) => {
                 w.delete_snippet.execute((id,))?;
@@ -2455,22 +2452,44 @@ fn track_ops(t: &crate::shared::Track, ops: &mut Vec<Op>) {
     }
 }
 
-/// The row for one take.
+/// One value of a take, as it is stored. See [`port_value`] for why persistence
+/// reads the struct rather than a settable `config()` pair — here there is no
+/// other choice, since nothing about a take is a client-settable configuration
+/// value at all.
 ///
 /// `len` is whatever has been written so far, which for a take still recording
 /// is a snapshot rather than a total. That is the right thing to store: a mixer
 /// killed mid-take comes back holding as much of it as reached the disk, and
 /// `hound`'s own flush leaves the file readable to the same point.
-fn snippet_op(track_id: TrackId, s: &crate::shared::Snippet) -> Op {
-    Op::UpsertSnippet {
+fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> Option<ConfigValue> {
+    Some(match field {
+        ConfigField::At => ConfigValue::Int(s.at as i64),
+        ConfigField::Offset => ConfigValue::Int(s.offset as i64),
+        ConfigField::Len => ConfigValue::Int(s.len as i64),
+        ConfigField::Ord => ConfigValue::Int(i64::from(s.ord)),
+        ConfigField::Mute => ConfigValue::Int(i64::from(s.muted)),
+        _ => return None,
+    })
+}
+
+/// Everything one take is, as the rows that hold it: the `snippets` row — which
+/// is the lane it is on and the recording it plays — and one keyed row per field
+/// of [`ConfigField::SNIPPET_ROW`].
+fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>) {
+    ops.push(Op::UpsertSnippet {
         id: s.id,
         track_id,
         recording_id: s.recording_id,
-        at: s.at as i64,
-        offset: s.offset as i64,
-        len: s.len as i64,
-        ord: i64::from(s.ord),
-        muted: i64::from(s.muted),
+    });
+
+    for field in ConfigField::SNIPPET_ROW {
+        if let Some(value) = snippet_value(s, field) {
+            ops.push(Op::UpsertSnippetConfig {
+                id: s.id,
+                key: field.key(),
+                value,
+            });
+        }
     }
 }
 
@@ -2976,7 +2995,12 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_snippets.query()?;
 
-    while let Some((id, track_id, recording_id, at, offset, len, ord, muted)) = q.next()? {
+    // Which lane each take is on, kept for the keyed pass below: a take is held
+    // inside its lane rather than in a list of its own, so a row naming one has
+    // to be able to find it again.
+    let mut snippet_lanes = BTreeMap::new();
+
+    while let Some((id, track_id, recording_id)) = q.next()? {
         // A take whose lane is gone is skipped, exactly as an orphan row is
         // everywhere else here. The schema's cascade means there should not be
         // one; the load does not depend on that being true.
@@ -2986,23 +3010,41 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
         // The same for a take whose recording is not there — which the foreign
         // key says cannot happen, and which the load does not depend on.
-        if !recordings.contains_key(&recording_id) || len < 0 {
-            tracing::warn!(?id, ?recording_id, len, "Skipping unreadable snippet");
+        if !recordings.contains_key(&recording_id) {
+            tracing::warn!(?id, ?recording_id, "Skipping unreadable snippet");
             continue;
         }
 
+        // Everything but the two references starts at its default here and is
+        // filled in from `snippets_config` below; see the `snippets` table.
         track.snippets.insert(
             id,
             Snippet {
                 id,
                 recording_id,
-                at: at.max(0) as u64,
-                offset: offset.max(0) as u64,
-                len: len as u64,
-                ord: ord.max(0) as u32,
-                muted: muted != 0,
+                at: 0,
+                offset: 0,
+                len: 0,
+                ord: 0,
+                muted: false,
             },
         );
+
+        snippet_lanes.insert(id, track_id);
+    }
+
+    let mut q = r.select_snippets_config.query()?;
+
+    while let Some((id, key, value)) = q.next()? {
+        let Some(snippet) = snippet_lanes
+            .get(&id)
+            .and_then(|track_id| tracks.get_mut(track_id))
+            .and_then(|track| track.snippets.get_mut(&id))
+        else {
+            continue;
+        };
+
+        snippet.set_config(key, &value);
     }
 
     Ok(Config {
@@ -4087,10 +4129,11 @@ mod tests {
     /// being closed. See `memory_db`.
     #[tokio::test]
     async fn a_database_that_already_had_columns_is_carried_into_the_keyed_tables() -> Result<()> {
-        const IDS: [&str; 3] = [
+        const IDS: [&str; 4] = [
             "2026-08-17-01-strips-are-keyed.sql",
             "2026-08-17-02-lanes-are-keyed.sql",
             "2026-08-17-03-plugins-are-keyed.sql",
+            "2026-08-19-01-takes-are-keyed.sql",
         ];
 
         let dir = tempfile::tempdir()?;
@@ -4155,6 +4198,11 @@ mod tests {
                 ("bus_plugins", "ord", "INTEGER NOT NULL DEFAULT 0"),
                 ("bus_plugins", "enabled", "INTEGER NOT NULL DEFAULT 1"),
                 ("bus_plugins", "output", "INTEGER NOT NULL DEFAULT 0"),
+                ("snippets", "at", "INTEGER NOT NULL DEFAULT 0"),
+                ("snippets", "offset", "INTEGER NOT NULL DEFAULT 0"),
+                ("snippets", "len", "INTEGER NOT NULL DEFAULT 0"),
+                ("snippets", "ord", "INTEGER NOT NULL DEFAULT 0"),
+                ("snippets", "muted", "INTEGER NOT NULL DEFAULT 0"),
             ] {
                 c.execute(format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))
                     .with_context(|| format!("Restoring {table}.{column}"))?;
@@ -4183,6 +4231,21 @@ mod tests {
                  VALUES (13, 6, 0, 7, 1, 3, 2, 9, 3, 1, 1, 0.5)",
             )
             .context("Seeding the lane")?;
+
+            // A take on that lane, with every one of its numbers away from its
+            // default for the reason the port's are — including the mute, which
+            // is the one of them a migration wrote a day earlier and this one
+            // moves again.
+            c.execute(
+                "INSERT INTO recordings (id, file, rate, channels, format, frames, started)
+                 VALUES (19, 'take.wav', 48000, 1, 0, 4800, 1)",
+            )
+            .context("Seeding the recording")?;
+            c.execute(
+                "INSERT INTO snippets (id, track_id, recording_id, at, offset, len, ord, muted)
+                 VALUES (23, 13, 19, 480, 96, 960, 4, 1)",
+            )
+            .context("Seeding the take")?;
 
             // A bypassed plugin, so `enabled` is carried across by the one
             // clause in that migration that is not comparing against zero.
@@ -4242,6 +4305,17 @@ mod tests {
         let feed = t.feed.expect("the feed survived");
         assert_eq!(feed.target, TrackTarget::Bus { id: BusId::new(9) });
         assert_eq!(feed.insertion, Insertion::PostFader);
+
+        // The take, which is held inside its lane rather than in a list of its
+        // own — so finding it here is also the load having put the keyed rows
+        // back on the right one.
+        let s = &t.snippets[&SnippetId::new(23)];
+        assert_eq!(s.recording_id, RecordingId::new(19));
+        assert_eq!(s.at, 480);
+        assert_eq!(s.offset, 96);
+        assert_eq!(s.len, 960);
+        assert_eq!(s.ord, 4);
+        assert!(s.muted);
 
         let chain = &config.plugins[&ChainHost::Port { id: PortId::new(7) }];
         assert_eq!(chain.len(), 1);

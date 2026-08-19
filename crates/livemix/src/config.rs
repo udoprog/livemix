@@ -1041,6 +1041,48 @@ impl Recording {
 }
 
 impl Snippet {
+    /// Apply one stored configuration value. See [`Port::set_config`].
+    ///
+    /// **Everything here has a safe default**, which is what let it out of the
+    /// row in the first place: a value of the wrong shape leaves a take at
+    /// nothing, of no length, at the bottom of the stack, playing. A negative
+    /// one is a row written by something other than livemix and reads as zero
+    /// rather than wrapping round the unsigned end of the model.
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return;
+        };
+
+        match field {
+            ConfigField::At => {
+                if let Some(at) = value.as_i64() {
+                    self.at = at.max(0) as u64;
+                }
+            }
+            ConfigField::Offset => {
+                if let Some(offset) = value.as_i64() {
+                    self.offset = offset.max(0) as u64;
+                }
+            }
+            ConfigField::Len => {
+                if let Some(len) = value.as_i64() {
+                    self.len = len.max(0) as u64;
+                }
+            }
+            ConfigField::Ord => {
+                if let Some(ord) = value.as_i64() {
+                    self.ord = ord.clamp(0, i64::from(u32::MAX)) as u32;
+                }
+            }
+            ConfigField::Mute => {
+                if let Some(muted) = value.as_bool() {
+                    self.muted = muted;
+                }
+            }
+            _ => {}
+        }
+    }
+
     #[inline]
     pub(crate) fn to_shared(&self) -> shared::Snippet {
         shared::Snippet {
