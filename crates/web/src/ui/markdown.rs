@@ -404,11 +404,7 @@ mod tests {
         assert_eq!(found, ["p", "img"]);
 
         let img = img.expect("the image was drawn");
-        let attr = |name: &str| {
-            img.iter()
-                .find(|(k, _)| k == name)
-                .map(|(_, v)| v.as_str())
-        };
+        let attr = |name: &str| img.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
 
         assert_eq!(attr("src"), Some("data:,x"));
         assert_eq!(attr("alt"), Some("a picture"));

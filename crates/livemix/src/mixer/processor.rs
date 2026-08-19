@@ -45,9 +45,7 @@ cfg_select! {
     }
     _ => {
         macro_rules! time_it {
-            ($_:ident, $expr:expr) => {{
-                $expr
-            }};
+            ($_:ident, $expr:expr) => {{ $expr }};
         }
     }
 }
