@@ -5,6 +5,7 @@ mod gain;
 mod knob;
 mod l10n;
 mod param;
+mod query;
 mod session;
 mod state;
 mod stored;
@@ -590,14 +591,18 @@ impl Component for App {
     type Properties = ();
 
     fn create(ctx: &Context<Self>) -> Self {
-        // **The descriptive format, because a configuration value is dynamic.**
+        // **A self-describing format, because a configuration value is dynamic.**
         // A keyed value crosses as `musli::value::Value`, and decoding one asks
         // the decoder what it is looking at — which only a self-describing
         // format can answer. Negotiation happens before either side may write
         // anything, so this is the format the whole connection speaks, the
         // opening burst of state included.
+        //
+        // Descriptive unless the address asks for JSON, which is the same
+        // traffic said in the form the `*_config` tables are written in and is
+        // there to be read by eye; see `crate::query`.
         let service = ws::connect(ws::Connect::location("ws"))
-            .format(musli_web::api::Format::Descriptive)
+            .format(crate::query::format())
             .on_error(ctx.link().callback(Msg::WebSocketError))
             .build();
 
@@ -2245,6 +2250,7 @@ impl Component for App {
                         <section class="container">
                             <StatusBar
                                 connected={self.open}
+                                format={self.service.handle().format()}
                                 {ready}
                                 error={self.error.clone()}
                                 onclearerror={self.onclearerror.clone()}
@@ -2322,6 +2328,9 @@ impl Component for App {
 #[derive(Properties, PartialEq)]
 struct StatusBarProps {
     connected: bool,
+    /// Which format the websocket settled on, which is only ever said out loud
+    /// when it is not the one livemix speaks by default; see `crate::query`.
+    format: musli_web::api::Format,
     ready: bool,
     /// The last error, if one is outstanding. Shown as a warning indicator; the
     /// detail is a click away.
@@ -2594,6 +2603,25 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     html! {
         <status>
             <span class={classes!("icon", icon, icon_color)} {title} />
+
+            // **Said only when it is not the usual one.** The format is a fact
+            // about how this page was opened rather than a setting, and one
+            // nothing else on screen would betray — so a diagnostic switched on
+            // and forgotten about would be a connection quietly costing several
+            // times the bytes with nothing to say why. Every other reading in
+            // this bar is here always; this one earns its place by being
+            // unusual.
+            if props.format != musli_web::api::Format::Descriptive {
+                <span class="text">{"/"}</span>
+
+                <span
+                    class="chip"
+                    data-test="status-format"
+                    title={l10n.msg("status-format", &args([("format", props.format.name())]))}
+                >
+                    {props.format.name()}
+                </span>
+            }
 
             if let Some(error) = &props.error {
                 <span class="text">{"/"}</span>

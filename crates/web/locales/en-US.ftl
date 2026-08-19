@@ -5,6 +5,7 @@
 
 status-connected = Connected
 status-disconnected = Disconnected
+status-format = This browser asked the server for the { $format } format, which it is speaking instead of the usual one. Set in the address (?format=json) and gone the moment it is taken back out.
 # Shown in place of the workspace until the server has stated both the machine
 # and the session this browser is looking through.
 loading = Loading…

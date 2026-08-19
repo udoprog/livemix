@@ -681,6 +681,27 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Open the page again with `query` in the address.
+    ///
+    /// **The one thing a test can hand the application before it connects.**
+    /// There is no router, so the query says nothing about what is on screen;
+    /// what it says is how this page was *opened*, which is where a fact the
+    /// connection itself needs — the format it speaks — has to be stated. See
+    /// `web`'s `query` module.
+    ///
+    /// Built off the address the browser is already on, so it stays on the
+    /// server this test was given: every test has a livemix of its own on a port
+    /// of its own, and a helper that spelled one out would be one that could
+    /// name somebody else's.
+    pub async fn reopen_with(&self, query: &str) -> Result<()> {
+        tracing::trace!(query, "Reopening the page");
+
+        let mut url = self.inner.current_url().await?;
+        url.set_query(Some(query));
+        self.inner.goto(url.as_str()).await?;
+        Ok(())
+    }
+
     /// Wait for `page` to have rendered everything it has.
     ///
     /// Read straight off the document body, which the page writes itself into

@@ -35,6 +35,7 @@
 mod buses;
 mod defaults;
 mod faders;
+mod format;
 mod mixer;
 mod persistence;
 mod raw_settings;
@@ -60,6 +61,10 @@ e2e::harness! {
     },
     faders::{
         solo_does_not_move_the_fader,
+    },
+    format::{
+        the_address_can_ask_for_json,
+        an_unusable_format_leaves_the_default_standing,
     },
     mixer::{
         what_a_view_shows_is_said_only_while_unlocked,

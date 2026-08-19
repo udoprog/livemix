@@ -4,7 +4,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-musli-web = { version = "0.4.6", default-features = false, features = ["web03", "yew023", "format-descriptive"] }
+musli-web = { version = "0.4.6", default-features = false, features = ["web03", "yew023", "format-descriptive", "format-json"] }
 api = { path = "../api", default-features = false, features = ["yew"] }
 # Every stored setting is a versioned envelope decoded straight out of the value
 # the row holds; see `crate::stored`.
@@ -63,6 +63,9 @@ features = [
     "Performance",
     "ResizeObserver",
     "Storage",
+    # Reading what the address says about how this page was opened, which is
+    # where the connection's own format is asked for; see `crate::query`.
+    "UrlSearchParams",
     # The probe that waits for livemix to come back on a new address; see
     # `ui/relocate.rs` for why it is a websocket and not a fetch.
     "WebSocket",
