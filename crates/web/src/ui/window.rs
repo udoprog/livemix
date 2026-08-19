@@ -1587,138 +1587,6 @@ impl StoredConfigTarget {
     }
 }
 
-/// The raw window's aim, as stored: which keyed row it is showing.
-///
-/// A shape of its own rather than the [`api::RawTarget`] it stands for, for the
-/// reason [`StoredConfigTarget`] is one: what is stored is a format this build
-/// has to go on reading, and an identifier is written as the text it prints as
-/// rather than however the wire happens to carry it.
-#[derive(Debug, PartialEq, Eq, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-enum StoredRawTarget {
-    Global,
-    Session,
-    Port { port: String },
-    Bus { bus: String },
-    Dca { dca: String },
-    Send { bus: String, port: String },
-    BusOutput { bus: String, port: String },
-    DirectOut { from: String, to: String },
-    PortPlugin { port: String, plugin: String },
-    BusPlugin { bus: String, plugin: String },
-    Track { track: String },
-    Snippet { snippet: String },
-    Recording { recording: String },
-}
-
-impl StoredRawTarget {
-    fn from_target(target: api::RawTarget) -> Self {
-        match target {
-            api::RawTarget::Global => Self::Global,
-            api::RawTarget::Session => Self::Session,
-            api::RawTarget::Port { id } => Self::Port {
-                port: id.to_string(),
-            },
-            api::RawTarget::Bus { id } => Self::Bus {
-                bus: id.to_string(),
-            },
-            api::RawTarget::Dca { id } => Self::Dca {
-                dca: id.to_string(),
-            },
-            api::RawTarget::Send { bus, port } => Self::Send {
-                bus: bus.to_string(),
-                port: port.to_string(),
-            },
-            api::RawTarget::BusOutput { bus, port } => Self::BusOutput {
-                bus: bus.to_string(),
-                port: port.to_string(),
-            },
-            api::RawTarget::DirectOut { from, to } => Self::DirectOut {
-                from: from.to_string(),
-                to: to.to_string(),
-            },
-            api::RawTarget::Plugin { host, id } => match host {
-                ChainHost::Port { id: port } => Self::PortPlugin {
-                    port: port.to_string(),
-                    plugin: id.to_string(),
-                },
-                ChainHost::Bus { id: bus } => Self::BusPlugin {
-                    bus: bus.to_string(),
-                    plugin: id.to_string(),
-                },
-            },
-            api::RawTarget::Track { id } => Self::Track {
-                track: id.to_string(),
-            },
-            api::RawTarget::Snippet { id } => Self::Snippet {
-                snippet: id.to_string(),
-            },
-            api::RawTarget::Recording { id } => Self::Recording {
-                recording: id.to_string(),
-            },
-        }
-    }
-
-    /// An identifier that no longer parses leaves the window on the machine's
-    /// own settings rather than failing the load, which is the same fallback a
-    /// filter takes; see [`StoredFilter::into_filter`].
-    fn into_target(self) -> api::RawTarget {
-        self.parse().unwrap_or(api::RawTarget::Global)
-    }
-
-    /// The same, as the `None` every arm of it wants to answer with. Its own
-    /// function so each arm can say `?` rather than mapping an `Option` through
-    /// the constructor it is already writing.
-    fn parse(self) -> Option<api::RawTarget> {
-        Some(match self {
-            Self::Global => api::RawTarget::Global,
-            Self::Session => api::RawTarget::Session,
-            Self::Port { port } => api::RawTarget::Port {
-                id: port.parse().ok()?,
-            },
-            Self::Bus { bus } => api::RawTarget::Bus {
-                id: bus.parse().ok()?,
-            },
-            Self::Dca { dca } => api::RawTarget::Dca {
-                id: dca.parse().ok()?,
-            },
-            Self::Send { bus, port } => api::RawTarget::Send {
-                bus: bus.parse().ok()?,
-                port: port.parse().ok()?,
-            },
-            Self::BusOutput { bus, port } => api::RawTarget::BusOutput {
-                bus: bus.parse().ok()?,
-                port: port.parse().ok()?,
-            },
-            Self::DirectOut { from, to } => api::RawTarget::DirectOut {
-                from: from.parse().ok()?,
-                to: to.parse().ok()?,
-            },
-            Self::PortPlugin { port, plugin } => api::RawTarget::Plugin {
-                host: ChainHost::Port {
-                    id: port.parse().ok()?,
-                },
-                id: plugin.parse().ok()?,
-            },
-            Self::BusPlugin { bus, plugin } => api::RawTarget::Plugin {
-                host: ChainHost::Bus {
-                    id: bus.parse().ok()?,
-                },
-                id: plugin.parse().ok()?,
-            },
-            Self::Track { track } => api::RawTarget::Track {
-                id: track.parse().ok()?,
-            },
-            Self::Snippet { snippet } => api::RawTarget::Snippet {
-                id: snippet.parse().ok()?,
-            },
-            Self::Recording { recording } => api::RawTarget::Recording {
-                id: recording.parse().ok()?,
-            },
-        })
-    }
-}
-
 /// The keying window's aim, as stored: one detector, named by the strip it runs
 /// on and its own identifier.
 ///
@@ -1880,8 +1748,15 @@ struct StoredWindow {
     /// Which keyed row a raw window is showing. Its own field rather than a
     /// reuse of `port`, because a row is named by anything from nothing at all
     /// to a pair of identifiers.
+    ///
+    /// **The wire type itself**, where the two aims beside it ([`ConfigTarget`],
+    /// the sidechain pair) get a `Stored*` shape of their own. Those are
+    /// crate-local types with no encoding at all, so one had to be written; a
+    /// [`api::RawTarget`] already says how it is written down, in named variants
+    /// that are the same words the wire uses. A second spelling of it here would
+    /// be one more thing to keep in step, and the first thing to drift.
     #[musli(default, skip_encoding_if = is_default)]
-    raw: Option<StoredRawTarget>,
+    raw: Option<api::RawTarget>,
     /// Whether a window that is opened by a press is open. The RTA's presence
     /// remains derived from whether any mixer strip has analysis enabled and
     /// the mixer is simply always there, so those two are the windows this says
@@ -2025,7 +1900,7 @@ impl StoredWindow {
             WindowKind::Session => (StoredWindowKind::Session, None),
             WindowKind::Inspector => (StoredWindowKind::Inspector, None),
             WindowKind::Raw(target) => {
-                raw = Some(StoredRawTarget::from_target(target));
+                raw = Some(target);
                 (StoredWindowKind::Raw, None)
             }
             WindowKind::Rules(rules) => {
@@ -2141,11 +2016,7 @@ impl StoredWindow {
             // A row with no aim in it is the machine's own settings, which is
             // where this window started and where it opens from the windows
             // menu.
-            StoredWindowKind::Raw => WindowKind::Raw(
-                self.raw
-                    .map(StoredRawTarget::into_target)
-                    .unwrap_or(api::RawTarget::Global),
-            ),
+            StoredWindowKind::Raw => WindowKind::Raw(self.raw.unwrap_or(api::RawTarget::Global)),
             // The rule first, since it is the narrower of the two and a row
             // carrying both was written by a build that thought so as well. An
             // identifier that no longer parses leaves the window showing
@@ -7256,6 +7127,63 @@ mod tests {
             });
 
             assert_eq!(stored.kind, kind);
+        }
+    }
+
+    /// **Every keyed row a raw window can be aimed at survives its row.**
+    ///
+    /// The aim is stored as the [`api::RawTarget`] itself rather than as a
+    /// shape of this file's own, which is what the two aims beside it get — so
+    /// this is where that decision is held to account. Every variant, because
+    /// what a round trip can lose is one of them: an enum whose every field is
+    /// skipped is a shape musli has been known to read off the end of, and a
+    /// pair of identifiers is the case a single-field variant does not cover.
+    #[test]
+    fn a_window_row_keeps_which_stored_row_it_is_reading() {
+        let port = PortId::new(4);
+        let bus = BusId::new(5);
+
+        for target in [
+            api::RawTarget::Global,
+            api::RawTarget::Session,
+            api::RawTarget::Port { id: port },
+            api::RawTarget::Bus { id: bus },
+            api::RawTarget::Dca {
+                id: api::DcaId::new(6),
+            },
+            api::RawTarget::Send { bus, port },
+            api::RawTarget::BusOutput { bus, port },
+            api::RawTarget::DirectOut {
+                from: port,
+                to: PortId::new(7),
+            },
+            api::RawTarget::Plugin {
+                host: ChainHost::Port { id: port },
+                id: PluginId::new(8),
+            },
+            api::RawTarget::Plugin {
+                host: ChainHost::Bus { id: bus },
+                id: PluginId::new(9),
+            },
+            api::RawTarget::Track {
+                id: api::TrackId::new(10),
+            },
+            api::RawTarget::Snippet {
+                id: api::SnippetId::new(11),
+            },
+            api::RawTarget::Recording {
+                id: api::RecordingId::new(12),
+            },
+        ] {
+            let kind = WindowKind::Raw(target);
+
+            let stored = roundtrip(&Window {
+                kind,
+                ui: window(),
+                open: true,
+            });
+
+            assert_eq!(stored.kind, kind, "{target:?} did not survive its row");
         }
     }
 
