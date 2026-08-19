@@ -159,6 +159,20 @@ fields! {
     Frames = "frames",
     Started = "started",
 
+    // One rule wiring a channel of this port to the wider graph, addressed by
+    // its identifier: `graph-link[0x1f]`.
+    //
+    // A row on the port rather than a table of its own, for the reason a window
+    // is a row on the session rather than a list inside `layout`: a link belongs
+    // to exactly one port, it is found by asking that port, and editing one
+    // writes one small row rather than restating every link the port has.
+    //
+    // What it holds is a whole `crate::GraphLinkConfig` rather than a scalar,
+    // which is what a keyed value being JSON buys: the rule is a tree, and it
+    // stays one in the column instead of being flattened into text nothing but
+    // livemix could read.
+    GraphLink = "graph-link",
+
     // Shared dynamics parameters.
     Attack = "attack",
     Release = "release",
@@ -592,6 +606,26 @@ pub fn window_of(key: &ConfigKey) -> Option<crate::WindowId> {
     match key.as_slice() {
         [
             ConfigSegment::Field(ConfigField::Window),
+            ConfigSegment::Id(id),
+        ] => Some((*id).into()),
+        _ => None,
+    }
+}
+
+/// The key one graph link is stored under, on the port it belongs to.
+#[inline]
+pub fn graph_link_key(id: crate::GraphLinkId) -> ConfigKey {
+    ConfigKey::field(ConfigField::GraphLink).with_id(id.into())
+}
+
+/// Which graph link a key names, if it names one at all. The inverse of
+/// [`graph_link_key`], and the only way anything reads one back — which is what
+/// lets every keyed value a port has arrive by one door and be sorted here.
+#[inline]
+pub fn graph_link_of(key: &ConfigKey) -> Option<crate::GraphLinkId> {
+    match key.as_slice() {
+        [
+            ConfigSegment::Field(ConfigField::GraphLink),
             ConfigSegment::Id(id),
         ] => Some((*id).into()),
         _ => None,

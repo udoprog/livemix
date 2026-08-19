@@ -207,23 +207,17 @@ CREATE TABLE dca_targets (
 
 CREATE INDEX dca_targets_dca ON dca_targets (dca_id);
 
--- What one channel of one livemix port is wired to out in the graph.
+-- What one channel of one livemix port is wired to out in the graph is a keyed
+-- row on that port: `graph-link[0x1f]` in `port_config`, holding a whole
+-- `api::GraphLinkConfig`. It had a table of its own, which was five columns and
+-- an index for something that belongs to exactly one port and is only ever
+-- asked for by it; the cascade that took a port's links with it is the one
+-- `port_config` already has.
 --
 -- The far end is a *rule* over the properties a PipeWire port and its node
 -- publish, not a pair of names: a device that comes back under a different node
--- is the ordinary case. Stored as the JSON tree the rule is (`api::Rule`) rather
--- than as the language it is written in, so a column holding one is readable
--- without the parser.
-CREATE TABLE graph_links (
-    id INTEGER PRIMARY KEY,
-    port_id INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
-    direction INTEGER NOT NULL,
-    rules TEXT NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    channel INTEGER NOT NULL DEFAULT 0
-) STRICT;
-
-CREATE INDEX graph_links_port ON graph_links (port_id);
+-- is the ordinary case. The rule is a tree and stays one, because a keyed value
+-- is JSON rather than a scalar.
 
 -- A plugin row is which chain it is in and what it is. Where it stands —
 -- `insertion`, `ord`, `enabled`, `output` — is keyed beside it

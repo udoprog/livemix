@@ -1286,7 +1286,7 @@ impl<'a> SharedState<'a> {
             };
 
             for id in removed {
-                self.notify_created(ClientEvent::GraphLinkRemoved(id));
+                self.notify_created(ClientEvent::GraphLinkRemoved(port_id, id));
             }
 
             // Cascade into every bus that routed the port, mirroring the
@@ -4739,51 +4739,55 @@ impl<'a> SharedState<'a> {
         // Reported to whoever asked as well; see `notify_created`. Livemix names
         // the link, so the client that asked for one has nothing to put in its
         // own model until it is told what the link is called.
-        self.notify_created(ClientEvent::GraphLinkUpdated(id));
+        self.notify_created(ClientEvent::GraphLinkUpdated(port, id));
     }
 
     /// Remove a persistent graph link.
     pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {
-        if self.inner.graph_links.lock().remove(&id).is_some() {
-            self.notify(ClientEvent::GraphLinkRemoved(id));
-        }
+        // The port is carried out with it: a link is a keyed row on one, and
+        // once it is gone there is nothing left to ask which.
+        let Some(gl) = self.inner.graph_links.lock().remove(&id) else {
+            return;
+        };
+
+        self.notify(ClientEvent::GraphLinkRemoved(gl.port, id));
     }
 
     /// Change what a persistent graph link is looking for.
     pub(crate) fn set_graph_link_rule(&self, id: GraphLinkId, rule: Rule) {
-        let changed = {
+        let moved = {
             let mut graph_links = self.inner.graph_links.lock();
 
             if let Some(gl) = graph_links.get_mut(&id) {
                 let changed = gl.rule != rule;
                 gl.rule = rule;
-                changed
+                changed.then_some(gl.port)
             } else {
-                false
+                None
             }
         };
 
-        if changed {
-            self.notify(ClientEvent::GraphLinkUpdated(id));
+        if let Some(port) = moved {
+            self.notify(ClientEvent::GraphLinkUpdated(port, id));
         }
     }
 
     /// Enable or disable a persistent graph link.
     pub(crate) fn set_graph_link_enabled(&self, id: GraphLinkId, enabled: bool) {
-        let changed = {
+        let moved = {
             let mut graph_links = self.inner.graph_links.lock();
 
             if let Some(gl) = graph_links.get_mut(&id) {
                 let changed = gl.enabled != enabled;
                 gl.enabled = enabled;
-                changed
+                changed.then_some(gl.port)
             } else {
-                false
+                None
             }
         };
 
-        if changed {
-            self.notify(ClientEvent::GraphLinkUpdated(id));
+        if let Some(port) = moved {
+            self.notify(ClientEvent::GraphLinkUpdated(port, id));
         }
     }
 

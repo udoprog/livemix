@@ -3140,7 +3140,7 @@ impl Bridge {
                 | ClientEvent::JoinSession(..) => { /* not interested */ }
                 ClientEvent::PortsReordered => { /* not interested */ }
                 ClientEvent::BusesReordered => { /* not interested */ }
-                ClientEvent::GraphLinkUpdated(id) => {
+                ClientEvent::GraphLinkUpdated(_, id) => {
                     let shared = client.shared();
                     let graph_links = shared.graph_links().lock();
 
@@ -3159,7 +3159,7 @@ impl Bridge {
 
                     self.graph.dirty = true;
                 }
-                ClientEvent::GraphLinkRemoved(id) => {
+                ClientEvent::GraphLinkRemoved(_, id) => {
                     self.graph.desired.remove(&id);
 
                     // Tear down every fanned-out link for this desired link.

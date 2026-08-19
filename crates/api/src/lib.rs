@@ -14,8 +14,8 @@ use yew::virtual_dom::{Key, VNode};
 
 mod config_field;
 pub use self::config_field::{
-    ConfigField, UnknownConfigField, as_channel, as_color, as_name, dock_key, dock_of, mix_key,
-    mix_of, surface_key, surface_of, window_key, window_of,
+    ConfigField, UnknownConfigField, as_channel, as_color, as_name, dock_key, dock_of,
+    graph_link_key, graph_link_of, mix_key, mix_of, surface_key, surface_of, window_key, window_of,
 };
 
 mod config_key;
@@ -1381,6 +1381,58 @@ impl ValueExt for Value<Global> {
     fn to_json(&self) -> Option<String> {
         musli::json::to_string(self).ok()
     }
+}
+
+/// One graph link, as the keyed row on its port holds it.
+///
+/// **A keyed value is not only a scalar.** The rule is a tree and the rest is
+/// three small fields, so what the row holds is the whole of a link as one JSON
+/// object — which is what a keyed value being `musli::value::Value` and a column
+/// being JSON together buy: a table of its own would be five columns and an
+/// index, for something that belongs to exactly one port and is only ever asked
+/// for by that port.
+///
+/// The port itself is not in here: it is the row the value sits on.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct GraphLinkConfig {
+    /// Which channel of the port the link is attached to; `0` for a mono port.
+    pub channel: u32,
+    /// The direction of the livemix port, which decides which side of the graph
+    /// the far end is looked for on.
+    pub direction: Direction,
+    /// What this link is looking for, over the properties a graph port and its
+    /// owning node publish.
+    pub rule: Rule,
+    /// Whether the link is active.
+    pub enabled: bool,
+}
+
+/// Read a [`Value`] as whatever it was written from.
+///
+/// The counterpart of [`value_of`], for a keyed value that is a structure rather
+/// than a scalar: a graph link is the one livemix has, and this is how it comes
+/// back out. `None` for anything that does not decode, which reads as an absent
+/// row and therefore as the key never having been written.
+#[inline]
+pub fn value_to<'de, T>(value: &'de Value<Global>) -> Option<T>
+where
+    T: musli::Decode<'de, musli::mode::Text, Global>,
+{
+    musli::value::decode_text::<T>(value).ok()
+}
+
+/// Write something down as a [`Value`], so a keyed row can hold it.
+///
+/// **Text mode, matching [`ValueExt::to_json`]**, so the JSON in the column is
+/// keyed by name rather than by field order — a row a person can read, and one
+/// a later build can grow a field in.
+#[inline]
+pub fn value_of<T>(value: &T) -> Option<Value<Global>>
+where
+    T: ?Sized + musli::Encode<musli::mode::Text>,
+{
+    musli::value::encode_text(value).ok()
 }
 
 /// A value read back out of a `*_config` table.

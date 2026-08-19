@@ -112,10 +112,13 @@ pub enum ClientEvent {
     /// no bus in between — was added or changed. The input is named first,
     /// which is the way the signal travels and the order the row is keyed in.
     PortOutputUpdated(PortId, PortId),
-    /// A graph link has been added or updated.
-    GraphLinkUpdated(GraphLinkId),
-    /// A graph link has been removed.
-    GraphLinkRemoved(GraphLinkId),
+    /// A graph link has been added or updated. The port is named first, because
+    /// a link is a keyed row *on* that port and persistence has to be able to
+    /// name the row without looking the link up.
+    GraphLinkUpdated(PortId, GraphLinkId),
+    /// A graph link has been removed, likewise — and here the port cannot be
+    /// looked up at all, since by the time this is drained the link is gone.
+    GraphLinkRemoved(PortId, GraphLinkId),
     /// A node was seen in the graph, or what it says about itself changed.
     ///
     /// Carries the node rather than its id, unlike everything that names
@@ -537,8 +540,8 @@ impl SharedClient {
             }
         }
 
-        for &id in shared.graph_links().lock().keys() {
-            push(ClientEvent::GraphLinkUpdated(id));
+        for (&id, gl) in shared.graph_links().lock().iter() {
+            push(ClientEvent::GraphLinkUpdated(gl.port, id));
         }
 
         // Nodes before ports, so a client is never handed a port belonging to

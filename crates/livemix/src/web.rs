@@ -841,7 +841,7 @@ async fn handler(
                 ClientEvent::TransportChanged => {
                     server.broadcast(transport_event(&shared))?;
                 }
-                ClientEvent::GraphLinkUpdated(id) => {
+                ClientEvent::GraphLinkUpdated(_, id) => {
                     let graph_links = shared.graph_links().lock();
 
                     let Some(gl) = graph_links.get(&id) else {
@@ -859,7 +859,7 @@ async fn handler(
                         },
                     ))?;
                 }
-                ClientEvent::GraphLinkRemoved(id) => {
+                ClientEvent::GraphLinkRemoved(_, id) => {
                     server.broadcast(api::StateEvent::GraphLinkRemoved(
                         api::GraphLinkRemovedEvent { id },
                     ))?;

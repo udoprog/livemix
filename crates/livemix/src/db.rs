@@ -31,8 +31,7 @@ use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget, Direction,
     Global, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
-    RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, Value,
-    ValueExt,
+    RecordingId, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
 };
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
@@ -168,8 +167,6 @@ struct Read {
     select_dca_config: TypedStatement<(), (DcaId, ConfigKey, String)>,
     #[sql = "SELECT dca_id, kind, port_id, bus_id FROM dca_targets"]
     select_dca_targets: TypedStatement<(), (DcaId, i64, Option<PortId>, Option<BusId>)>,
-    #[sql = "SELECT id, port_id, channel, direction, rules, enabled FROM graph_links"]
-    select_graph_links: TypedStatement<(), (GraphLinkId, PortId, i64, Direction, Rule, i64)>,
 
     // Plugins live in one pair of tables per host kind. The two pairs are
     // deliberately identical in shape and kept adjacent, so that anything true
@@ -370,17 +367,12 @@ struct Write {
     #[sql = "DELETE FROM dca_targets WHERE dca_id = ? AND kind = 2 AND bus_id = ?"]
     delete_dca_bus_target: TypedStatement<(DcaId, BusId), ()>,
 
-    #[sql = "INSERT INTO graph_links (id, port_id, channel, direction, rules, enabled)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET"]
-    #[sql = "port_id = excluded.port_id, channel = excluded.channel,"]
-    #[sql = "direction = excluded.direction,"]
-    #[sql = "rules = excluded.rules, enabled = excluded.enabled"]
-    upsert_graph_link: TypedStatement<(GraphLinkId, PortId, i64, Direction, Rule, bool), ()>,
-    #[sql = "DELETE FROM graph_links WHERE id = ?"]
-    delete_graph_link: TypedStatement<(GraphLinkId,), ()>,
-    #[sql = "DELETE FROM graph_links WHERE port_id = ?"]
-    delete_graph_links_for_port: TypedStatement<(PortId,), ()>,
+    // One keyed row of a port's, which is the only kind that is ever removed
+    // on its own: a graph link is a row somebody made and can take back, where
+    // every other key a port has is a setting that is written rather than
+    // deleted.
+    #[sql = "DELETE FROM port_config WHERE port_id = ? AND key = ?"]
+    delete_port_config: TypedStatement<(PortId, ConfigKey), ()>,
 
     // See the read statements: one pair of tables per host kind, identical in
     // shape. A plugin's settings go with it through the foreign key's cascade,
@@ -604,15 +596,15 @@ enum Op {
         key: ConfigKey,
         value: Value<Global>,
     },
-    UpsertGraphLink {
-        id: GraphLinkId,
-        port: PortId,
-        channel: i64,
-        direction: Direction,
-        rule: Rule,
-        enabled: bool,
+    /// One keyed row of a port's, taken back.
+    ///
+    /// The only key that is ever removed on its own: a graph link is a row
+    /// somebody made and can unmake, where every other key a port has is a
+    /// setting that is written rather than deleted.
+    RemovePortConfig {
+        id: PortId,
+        key: ConfigKey,
     },
-    RemoveGraphLink(GraphLinkId),
     /// The host decides which table the row goes in; the statement it is
     /// executed against is chosen in [`apply_ops`], so no SQL is polymorphic.
     UpsertPlugin {
@@ -740,7 +732,12 @@ enum Key {
     /// Membership, whose tense is the assignment itself: [`Tense::Removed`] is a
     /// strip taken back out from under a DCA, not a DCA that has gone.
     DcaTarget(DcaId, DcaTarget),
-    GraphLink(GraphLinkId),
+    /// A graph link, which is a keyed row on the port it belongs to.
+    ///
+    /// The port is carried here rather than looked up, because a removal has to
+    /// name the row and by then the link is gone from shared state — the same
+    /// reason [`Key::DcaTarget`] carries what it names.
+    GraphLink(PortId, GraphLinkId),
     /// A whole chain restated, which is what a structural change to one means.
     /// Ahead of anything keyed against a plugin, because this is what puts a
     /// newly added plugin's own row down.
@@ -842,8 +839,12 @@ impl Pending {
                 ClientEvent::PortOutputUpdated(from, to) => {
                     (Key::PortOutput(from, to), Tense::Present)
                 }
-                ClientEvent::GraphLinkUpdated(id) => (Key::GraphLink(id), Tense::Present),
-                ClientEvent::GraphLinkRemoved(id) => (Key::GraphLink(id), Tense::Removed),
+                ClientEvent::GraphLinkUpdated(port, id) => {
+                    (Key::GraphLink(port, id), Tense::Present)
+                }
+                ClientEvent::GraphLinkRemoved(port, id) => {
+                    (Key::GraphLink(port, id), Tense::Removed)
+                }
                 ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
                     (Key::Chain(host), Tense::Present)
                 }
@@ -1516,17 +1517,30 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 });
             }
         }
-        Key::GraphLink(id) => {
+        Key::GraphLink(port, id) => {
             let graph_links = state.graph_links().lock();
 
-            if let Some(gl) = graph_links.get(&id) {
-                ops.push(Op::UpsertGraphLink {
-                    id,
-                    port: gl.port,
-                    channel: i64::from(gl.channel),
+            // Read back against the port as well, which is the point of
+            // resolving at the deadline: removing a port drops its links from
+            // shared state without an event each, and a keyed row naming a port
+            // this batch has just deleted is a foreign key failure that takes
+            // the whole transaction with it.
+            if !state.ports().lock().contains_key(&port) {
+                return;
+            }
+
+            if let Some(value) = graph_links.get(&id).and_then(|gl| {
+                api::value_of(&api::GraphLinkConfig {
+                    channel: gl.channel,
                     direction: gl.direction,
                     rule: gl.rule.clone(),
                     enabled: gl.enabled,
+                })
+            }) {
+                ops.push(Op::UpsertPortConfig {
+                    id: port,
+                    key: api::graph_link_key(id),
+                    value,
                 });
             }
         }
@@ -1654,7 +1668,10 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
             target,
             assigned: false,
         }),
-        Key::GraphLink(id) => ops.push(Op::RemoveGraphLink(id)),
+        Key::GraphLink(port, id) => ops.push(Op::RemovePortConfig {
+            id: port,
+            key: api::graph_link_key(id),
+        }),
         // The history is never *removed*, only restated: it is one row that
         // exists from the first edit onward, and an empty one is still the
         // answer to "what can be undone".
@@ -2011,9 +2028,9 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 w.upsert_bus_config.execute((id, key, json_value(&value)))?;
             }
             Op::RemovePort(id) => {
+                // Its keyed rows, graph links among them, go with it through
+                // the schema's cascade.
                 w.delete_port.execute((id,))?;
-                // Cascade: drop any graph links that referenced this port.
-                w.delete_graph_links_for_port.execute((id,))?;
             }
             Op::UpsertBus { id } => {
                 w.upsert_bus.execute((id,))?;
@@ -2104,19 +2121,8 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 w.upsert_port_output_link_config
                     .execute((from, to, key, json_value(&value)))?;
             }
-            Op::UpsertGraphLink {
-                id,
-                port,
-                channel,
-                direction,
-                rule,
-                enabled,
-            } => {
-                w.upsert_graph_link
-                    .execute((id, port, channel, direction, rule, enabled))?;
-            }
-            Op::RemoveGraphLink(id) => {
-                w.delete_graph_link.execute((id,))?;
+            Op::RemovePortConfig { id, key } => {
+                w.delete_port_config.execute((id, key))?;
             }
             Op::UpsertPlugin { host, id, kind } => match host {
                 ChainHost::Port { id: port_id } => {
@@ -2292,8 +2298,7 @@ fn op_name(op: &Op) -> &'static str {
         Op::UpsertDcaConfig { .. } => "UpsertDcaConfig",
         Op::RemoveDca(..) => "RemoveDca",
         Op::AssignDcaTarget { .. } => "AssignDcaTarget",
-        Op::UpsertGraphLink { .. } => "UpsertGraphLink",
-        Op::RemoveGraphLink(..) => "RemoveGraphLink",
+        Op::RemovePortConfig { .. } => "RemovePortConfig",
         Op::SetPluginSidechain { .. } => "SetPluginSidechain",
         Op::ReplacePluginTaps { .. } => "ReplacePluginTaps",
         Op::UpsertPlugin { .. } => "UpsertPlugin",
@@ -2765,6 +2770,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     // A key this build has no field for is skipped rather than failing the load:
     // a database written by a newer build stays readable by an older one.
+    // Graph links come out of this pass too: a link is a keyed row on its port
+    // (`graph-link[0x1f]`) rather than a table of its own, so the one query that
+    // reads what a port holds reads them as well.
+    let mut graph_links = Vec::new();
     let mut q = r.select_port_config.query()?;
 
     while let Some((id, key, value)) = q.next()? {
@@ -2773,6 +2782,31 @@ fn load_all(r: &mut Read) -> Result<Config> {
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
+
+        if !ports.iter().any(|p| p.id == id) {
+            continue;
+        }
+
+        if let Some(link) = api::graph_link_of(&key) {
+            // A link this build cannot read is dropped rather than kept as one
+            // that connects nothing, which is what an unreadable row has always
+            // been given here.
+            let Some(config) = api::value_to::<api::GraphLinkConfig>(&value) else {
+                tracing::warn!(?id, ?link, "Skipping unreadable graph link");
+                continue;
+            };
+
+            graph_links.push(GraphLink {
+                id: link,
+                port: id,
+                channel: config.channel,
+                direction: config.direction,
+                rule: config.rule,
+                enabled: config.enabled,
+            });
+
+            continue;
+        }
 
         let Some(port) = ports.iter_mut().find(|p| p.id == id) else {
             continue;
@@ -2987,20 +3021,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
         if let Some(dca) = dcas.get_mut(&dca_id) {
             dca.targets.insert(target);
         }
-    }
-
-    let mut graph_links = Vec::new();
-    let mut q = r.select_graph_links.query()?;
-
-    while let Some((id, port, channel, direction, rule, enabled)) = q.next()? {
-        graph_links.push(GraphLink {
-            id,
-            port,
-            channel: channel.try_into().unwrap_or(0),
-            direction,
-            rule,
-            enabled: enabled != 0,
-        });
     }
 
     // Settings are read in one pass per table and joined onto their plugins in
@@ -3366,6 +3386,9 @@ fn load_taps(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // A rule is a value the tests build; the loader reads one out of a keyed
+    // value rather than a column of its own now.
+    use api::Rule;
 
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -4261,17 +4284,17 @@ mod tests {
             "the base schema declares bus_input_link_config.value"
         );
 
-        // A graph link names what it connects to with a rule, so the column
-        // that replaced the two name columns has to be here: a fresh database
-        // that still had those would load every link as one that connects
-        // nothing.
-        let mut q =
-            c.prepare("SELECT count(*) FROM pragma_table_info('graph_links') WHERE name = ?")?;
-        q.bind("rules")?;
+        // And a graph link has no table at all: it is a keyed row on the port
+        // it belongs to. A fresh database that still declared one would be a
+        // second home for something that already has one, and the migration
+        // that moved them would have nothing to prove.
+        let mut q = c.prepare(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'graph_links'",
+        )?;
         assert_eq!(
             q.next::<i64>()?,
-            Some(1),
-            "the base schema declares graph_links.rules"
+            Some(0),
+            "the base schema declares no graph_links table"
         );
 
         // A lane's row is its two targets and nothing else, counted whole for the
@@ -4328,7 +4351,7 @@ mod tests {
     /// being closed. See `memory_db`.
     #[tokio::test]
     async fn a_database_that_already_had_columns_is_carried_into_the_keyed_tables() -> Result<()> {
-        const IDS: [&str; 7] = [
+        const IDS: [&str; 8] = [
             "2026-08-17-01-strips-are-keyed.sql",
             "2026-08-17-02-lanes-are-keyed.sql",
             "2026-08-17-03-plugins-are-keyed.sql",
@@ -4336,6 +4359,7 @@ mod tests {
             "2026-08-19-02-recordings-are-keyed.sql",
             "2026-08-19-03-config-is-json.sql",
             "2026-08-19-04-links-are-keyed.sql",
+            "2026-08-19-05-graph-links-are-keyed.sql",
         ];
 
         /// The keyed tables under the names and the column type they had before
@@ -4438,6 +4462,20 @@ mod tests {
 
             c.execute("ALTER TABLE config RENAME COLUMN value TO payload")
                 .context("Restoring config.payload")?;
+
+            // And the graph links, which had a table rather than a keyed row on
+            // the port they belong to.
+            c.execute(
+                "CREATE TABLE graph_links (
+                     id INTEGER PRIMARY KEY,
+                     port_id INTEGER NOT NULL,
+                     direction INTEGER NOT NULL,
+                     rules TEXT NOT NULL,
+                     enabled INTEGER NOT NULL DEFAULT 1,
+                     channel INTEGER NOT NULL DEFAULT 0
+                 ) STRICT",
+            )
+            .context("Restoring graph_links")?;
 
             // And the links, whose values were columns rather than a table with
             // an earlier name.
@@ -4570,6 +4608,16 @@ mod tests {
             )
             .context("Seeding the direct out")?;
 
+            // A link on the port's second channel, disabled, whose rule is a
+            // tree rather than a leaf: what has to survive is the tree, and a
+            // migration that stored it as a *string* holding JSON would read
+            // back as a rule nothing matches.
+            c.execute(
+                "INSERT INTO graph_links (id, port_id, direction, rules, enabled, channel)
+                 VALUES (29, 7, 1, '{\"type\":\"eq\",\"property\":\"node.name\",\"value\":\"scarlett\"}', 0, 1)",
+            )
+            .context("Seeding the graph link")?;
+
             // A bypassed plugin, so `enabled` is carried across by the one
             // clause in that migration that is not comparing against zero.
             c.execute(
@@ -4672,6 +4720,19 @@ mod tests {
             .outputs[&PortId::new(7)];
         assert_eq!(direct.channels, ChannelMap::from_bits(3));
         assert_eq!(direct.insertion, Insertion::PreFaderEffects);
+
+        // The graph link, now a keyed row on the port it belongs to.
+        let link = config
+            .graph_links
+            .iter()
+            .find(|gl| gl.id == GraphLinkId::new(29))
+            .expect("the link survived");
+
+        assert_eq!(link.port, PortId::new(7));
+        assert_eq!(link.channel, 1);
+        assert_eq!(link.direction, Direction::Output);
+        assert!(!link.enabled);
+        assert_eq!(link.rule, Rule::equals("node.name", "scarlett"));
 
         let chain = &config.plugins[&ChainHost::Port { id: PortId::new(7) }];
         assert_eq!(chain.len(), 1);
@@ -5345,13 +5406,18 @@ mod tests {
                         },
                         assigned: true,
                     },
-                    Op::UpsertGraphLink {
-                        id: GraphLinkId::new(1),
-                        port: PortId::new(10),
-                        channel: 0,
-                        direction: Direction::Input,
-                        rule: Rule::equals("node.name", "node"),
-                        enabled: true,
+                    // A graph link, which is a keyed row on the port about to
+                    // go: what takes it is `port_config`'s own cascade.
+                    Op::UpsertPortConfig {
+                        id: PortId::new(10),
+                        key: api::graph_link_key(GraphLinkId::new(1)),
+                        value: api::value_of(&api::GraphLinkConfig {
+                            channel: 0,
+                            direction: Direction::Input,
+                            rule: Rule::equals("node.name", "node"),
+                            enabled: true,
+                        })
+                        .expect("a link encodes"),
                     },
                     // A direct out from the port about to go, which names it at
                     // *both* ends here: the same row is the one thing in this
