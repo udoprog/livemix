@@ -17,7 +17,7 @@ protocol = { path = "../protocol" }
 client = { path = "../client" }
 system = { path = "../system" }
 
-musli-web = { version = "0.4.4", default-features = false, features = ["axum08"] }
+musli-web = { version = "0.4.5", default-features = false, features = ["axum08"] }
 api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
 dsp = { path = "../dsp" }
 systray = { path = "../systray" }
@@ -37,7 +37,7 @@ hound = "3.5.1"
 # `storage` for the waveform sidecar beside each recording: compact and
 # positional, and only this build ever reads one back. The same choice, for the
 # same reason, as the timing history in the cache.
-musli = { version = "0.0.149", features = ["storage"] }
+musli = { version = "0.1.0", features = ["storage", "value", "json"] }
 slab = "0.4.11"
 parking_lot = "0.12.4"
 bittle = "0.7.0"
