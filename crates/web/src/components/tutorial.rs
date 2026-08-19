@@ -100,7 +100,7 @@ pub(crate) fn Tutorial(props: &Props) -> Html {
         Callback::from(move |_: MouseEvent| {
             asked.emit(());
 
-            let Ok(payload) = tutorial::read_everything(&config).encode() else {
+            let Some(payload) = tutorial::read_everything(&config).encode() else {
                 return;
             };
 

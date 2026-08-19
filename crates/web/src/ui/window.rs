@@ -44,8 +44,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use api::{BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SessionId};
+use musli::{Decode, Encode};
 use musli_web::web03::prelude::*;
-use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlElement, MouseEvent};
@@ -292,8 +292,8 @@ impl RulesFilter {
 /// The sides are given a share of the viewport each and hold panels; the centre
 /// takes everything they leave over and is where the mixer lives, which is what
 /// makes it the surface rather than a panel beside one.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub(crate) enum DockSide {
     Left,
     Center,
@@ -1394,8 +1394,8 @@ impl Window {
 /// Kebab-case, like every key livemix stores. Declared on the type rather than
 /// field by field so that a field added later is spelled like the ones beside
 /// it without anybody having to remember.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct StoredLayout {
     version: u32,
 }
@@ -1407,8 +1407,8 @@ struct StoredLayout {
 /// is, and a route is named by both ends of it.
 // `PartialEq` so that `is_default` can ask whether the field holding one is
 // worth writing; see `crate::stored`.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 enum StoredConfigTarget {
     Port { port: String },
     Bus { bus: String },
@@ -1456,8 +1456,8 @@ impl StoredConfigTarget {
 /// Shaped like [`StoredConfigTarget`] rather than as one string, for the reason
 /// that one is: a detector is named by what hosts it, and the host is a strip of
 /// one kind or the other.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 enum StoredSidechainTarget {
     Port { port: String, plugin: String },
     Bus { bus: String, plugin: String },
@@ -1500,8 +1500,8 @@ impl StoredSidechainTarget {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 enum StoredWindowKind {
     Mix,
     /// A control surface, named in `view` as a mixer's is. A build with no name
@@ -1537,14 +1537,14 @@ enum StoredWindowKind {
 /// Three optional fields rather than one identifier, because that is what the
 /// filter is: the window is identified by what it shows, and it can be narrowed
 /// on either side of the matrix as well as to a bus.
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Default, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct StoredFilter {
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     from: Option<String>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     to: Option<String>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     bus: Option<String>,
 }
 
@@ -1578,51 +1578,51 @@ impl StoredFilter {
 ///
 /// It carries no identifier of its own: the key it is stored under is the
 /// identifier, so a payload cannot disagree with the row holding it.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct StoredWindow {
     version: u32,
     kind: StoredWindowKind,
     /// Which mixer a mix window is showing. Not an identity any more (the
     /// window's key is), but still what it shows, so it is stored like the
     /// filters below it.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     view: Option<String>,
     /// Which effect of that host's chain an effect window is showing. The other
     /// half of its identity; `view` holds the host.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     plugin: Option<String>,
     /// Which part of the graph a routing window is showing.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     filter: Option<StoredFilter>,
     /// Which port a graph links or rules window is showing, if it is showing one
     /// rather than the whole of its side.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     port: Option<String>,
     /// Which rule a rules window is showing, when it is narrowed to one. Beside
     /// `port` rather than instead of it, because they are two of the three
     /// things such a window can be showing; see [`RulesFilter`].
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     link: Option<String>,
     /// Whether a window that is opened by a press is open. The RTA's presence
     /// remains derived from whether any mixer strip has analysis enabled and
     /// the mixer is simply always there, so those two are the windows this says
     /// nothing about.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     open: bool,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     floating: bool,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     dock: DockSide,
     /// The box this window shares with others, when it shares one. See
     /// [`WinUi::region`].
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     region: Option<String>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     maximized: bool,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     x: f64,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     y: f64,
     /// The box a floating window is given, which a docked one keeps for when it
     /// is pulled back out. **Written whatever it says**, unlike everything
@@ -1632,14 +1632,14 @@ struct StoredWindow {
     /// window zero wide is one that cannot be found again.
     width: f64,
     height: f64,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     sized: bool,
     /// This window's region's share of its side dock. See [`WinUi::share`].
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     share: Option<f64>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     dock_order: u32,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     z: u32,
     /// Whether a hand has ever decided where this window goes. See
     /// [`WinUi::arranged`].
@@ -1650,14 +1650,14 @@ struct StoredWindow {
     /// since a payload missing this is read as exactly what it meant — the
     /// arrangement itself is still whatever was stored, and all this decides is
     /// whether the next open leaves it alone.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     arranged: bool,
     /// The effect a plugin window is editing. See [`WinUi::selected`].
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     selected: Option<String>,
     /// Which of that effect's sections is being worked on, when it has any. See
     /// [`WinUi::section`].
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     section: Option<StoredSection>,
     /// What an inspecting window has open. See [`WinUi::toggled`].
     ///
@@ -1666,26 +1666,26 @@ struct StoredWindow {
     /// everywhere else (`pw-dump`, the inspector's own rows), and a stored
     /// arrangement that can be read against those by eye is worth more than one
     /// spelled like the ids livemix hands out itself.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     toggled: Vec<u32>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     expanded: Option<u32>,
     /// What the window is aimed at. Each of these belonged to the layout while
     /// "there is one of that window" was a fact about identity; see
     /// [`WinUi::settings_tab`].
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     settings_tab: SettingsTab,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     config_target: Option<StoredConfigTarget>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     session_target: Option<String>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     sidechain_target: Option<StoredSidechainTarget>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     dsp_view: DspView,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     rta_attack: Attack,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     rta_release: Release,
 }
 
@@ -1695,8 +1695,8 @@ struct StoredWindow {
 /// [`StoredSidechainTarget`] is one: what is stored is a format this build has
 /// to go on reading, and a band is named by a number that means nothing without
 /// the word beside it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 enum StoredSection {
     HighPass,
     LowPass,
@@ -2349,13 +2349,12 @@ fn viewport_size() -> (f64, f64) {
 
 /// Whether this session has been arranged. Nothing else is in the row; see
 /// [`StoredLayout`].
-fn decode_layout(payload: &str) -> bool {
-    serde_json::from_str::<StoredLayout>(payload)
-        .is_ok_and(|layout| layout.version == LAYOUT_VERSION)
+fn decode_layout(value: &api::Value<api::Global>) -> bool {
+    api::value_to::<StoredLayout>(value).is_some_and(|layout| layout.version == LAYOUT_VERSION)
 }
 
-fn encode_layout() -> Result<String, serde_json::Error> {
-    serde_json::to_string(&StoredLayout {
+fn encode_layout() -> Option<api::Value<api::Global>> {
+    api::value_of(&StoredLayout {
         version: LAYOUT_VERSION,
     })
 }
@@ -2367,25 +2366,23 @@ fn encode_layout() -> Result<String, serde_json::Error> {
 /// number, and that already discards the whole arrangement through
 /// [`LAYOUT_VERSION`], which is what happened when it stopped being a pixel
 /// count. The `config` tables check `json_valid`, and a number is valid JSON.
-fn encode_dock(percent: f64) -> Result<String, serde_json::Error> {
-    serde_json::to_string(&finite_or(percent, DEFAULT_DOCK_PERCENT))
+fn encode_dock(percent: f64) -> Option<api::Value<api::Global>> {
+    api::value_of(&finite_or(percent, DEFAULT_DOCK_PERCENT))
 }
 
-fn decode_dock(side: DockSide, payload: &str) -> Option<f64> {
-    let percent = serde_json::from_str::<f64>(payload).ok()?;
+fn decode_dock(side: DockSide, value: &api::Value<api::Global>) -> Option<f64> {
+    let percent = api::value_to::<f64>(value)?;
     let percent = finite_or(percent, DEFAULT_DOCK_PERCENT);
     Some(resized_dock(side, percent, 0.0, viewport_size().0))
 }
 
 /// One window's row.
-fn encode_window(window: &Window) -> Result<String, serde_json::Error> {
-    serde_json::to_string(&StoredWindow::from_window(window))
+fn encode_window(window: &Window) -> Option<api::Value<api::Global>> {
+    api::value_of(&StoredWindow::from_window(window))
 }
 
-fn decode_window(payload: &str) -> Option<Window> {
-    serde_json::from_str::<StoredWindow>(payload)
-        .ok()?
-        .into_window()
+fn decode_window(value: &api::Value<api::Global>) -> Option<Window> {
+    api::value_to::<StoredWindow>(value)?.into_window()
 }
 
 /// Whether a window is on screen because something else says so, rather than
@@ -2921,7 +2918,7 @@ pub(crate) struct WindowManager {
     /// [`DockSide::width_index`].
     dock_widths: [f64; 2],
     /// Last layout payload loaded or sent, to avoid replaying our own update.
-    layout_payload: Option<String>,
+    layout_payload: Option<api::Value<api::Global>>,
     /// The payload last written or read for each window's row, so a report of
     /// our own write can be told from somebody else's and dropped.
     ///
@@ -2929,7 +2926,7 @@ pub(crate) struct WindowManager {
     /// window: a change is never reported back to the client that made it, but
     /// the *rows* are re-sent wholesale on a join, so a browser mid-drag has to
     /// be able to recognise its own.
-    stored: RefCell<HashMap<api::WindowId, String>>,
+    stored: RefCell<HashMap<api::WindowId, api::Value<api::Global>>>,
     /// Windows whose row has moved and has yet to be written. A drop renumbers
     /// a whole dock, so one gesture can move several rows.
     dirty: RefCell<BTreeSet<api::WindowId>>,
@@ -3967,12 +3964,10 @@ impl WindowManager {
             return;
         };
 
-        let payload = match encode_window(window) {
-            Ok(payload) => payload,
-            Err(error) => {
-                self.errors.emit(Error::new(Message::SavingLayout, error));
-                return;
-            }
+        let Some(payload) = encode_window(window) else {
+            self.errors
+                .emit(Error::new(Message::SavingLayout, "the window"));
+            return;
         };
 
         if self.stored.borrow().get(&id) == Some(&payload) {
@@ -4149,15 +4144,13 @@ impl WindowManager {
     }
 
     fn persist_layout(&mut self) {
-        let payload = match encode_layout() {
-            Ok(payload) => payload,
-            Err(error) => {
-                self.errors.emit(Error::new(Message::SavingLayout, error));
-                return;
-            }
+        let Some(payload) = encode_layout() else {
+            self.errors
+                .emit(Error::new(Message::SavingLayout, "the arrangement"));
+            return;
         };
 
-        if self.layout_payload.as_deref() == Some(payload.as_str()) {
+        if self.layout_payload.as_ref() == Some(&payload) {
             return;
         }
 
@@ -4176,12 +4169,10 @@ impl WindowManager {
             return;
         };
 
-        let payload = match encode_dock(self.dock_widths[index]) {
-            Ok(payload) => payload,
-            Err(error) => {
-                self.errors.emit(Error::new(Message::SavingLayout, error));
-                return;
-            }
+        let Some(payload) = encode_dock(self.dock_widths[index]) else {
+            self.errors
+                .emit(Error::new(Message::SavingLayout, "the dock's share"));
+            return;
         };
 
         // Arranging anything is what makes a session arranged; see
@@ -6871,7 +6862,9 @@ impl Component for WindowManager {
 mod tests {
     use std::collections::{BTreeSet, HashMap};
 
-    use api::{BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SessionId};
+    use api::{
+        BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SessionId, ValueExt,
+    };
 
     use super::{
         Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, GraphFilter, Release,
@@ -6881,6 +6874,14 @@ mod tests {
         encode_window, order_in_stack, resized, resized_dock, resized_stack, sort_for_render,
         stack_shares,
     };
+
+    /// A stored payload, as the column holds it. Written out as JSON in these
+    /// tests because that is what livemix left behind and what this has to go on
+    /// reading — a value built in Rust would only ever test this build against
+    /// itself.
+    fn stored(json: &str) -> api::Value<api::Global> {
+        api::value_from_json(json).expect("a payload is JSON")
+    }
 
     fn window() -> WinUi {
         WinUi {
@@ -7064,9 +7065,11 @@ mod tests {
         })
         .unwrap();
 
+        let json = payload.to_json().unwrap();
+
         assert!(
-            payload.contains("\"toggled\":[7,42]"),
-            "a global is written as anything but the number it prints as: {payload}"
+            json.contains("\"toggled\":[7,42]"),
+            "a global is written as anything but the number it prints as: {json}"
         );
 
         let stored = decode_window(&payload).unwrap();
@@ -7106,14 +7109,16 @@ mod tests {
         // it happened to be when this was written: pinning the number meant the
         // substitution quietly stopped substituting the day `WINDOW_VERSION`
         // moved, and the test went on passing while checking nothing.
-        let ahead = payload.replace(
+        let json = payload.to_json().unwrap();
+
+        let ahead = json.replace(
             &format!("\"version\":{WINDOW_VERSION}"),
             &format!("\"version\":{}", WINDOW_VERSION + 1),
         );
 
-        assert_ne!(ahead, payload, "the version is not spelled as expected");
-        assert!(decode_window(&ahead).is_none());
-        assert!(decode_window("{}").is_none());
+        assert_ne!(ahead, json, "the version is not spelled as expected");
+        assert!(decode_window(&stored(&ahead)).is_none());
+        assert!(decode_window(&stored("{}")).is_none());
     }
 
     /// Once the windows and the dock widths have rows of their own, `layout`
@@ -7124,10 +7129,12 @@ mod tests {
 
         assert!(decode_layout(&payload));
 
+        let json = payload.to_json().unwrap();
+
         for absent in ["windows", "dock", "percent"] {
             assert!(
-                !payload.contains(absent),
-                "{absent} is a row of its own now: {payload}"
+                !json.contains(absent),
+                "{absent} is a row of its own now: {json}"
             );
         }
     }
@@ -7139,7 +7146,7 @@ mod tests {
     fn a_dock_row_is_the_number_and_nothing_else() {
         let payload = encode_dock(30.0).unwrap();
 
-        assert_eq!(payload, "30.0");
+        assert_eq!(payload.to_json().unwrap(), "30.0");
         assert_eq!(decode_dock(DockSide::Left, &payload), Some(30.0));
 
         // Nothing usable is the shipped share rather than a refusal: one dock
@@ -7148,7 +7155,7 @@ mod tests {
             decode_dock(DockSide::Left, &encode_dock(f64::NAN).unwrap()),
             Some(super::DEFAULT_DOCK_PERCENT)
         );
-        assert_eq!(decode_dock(DockSide::Left, "\"wide\""), None);
+        assert_eq!(decode_dock(DockSide::Left, &stored("\"wide\"")), None);
     }
 
     /// A dock width stored in pixels would read as a percentage, and a `600`
@@ -7157,15 +7164,15 @@ mod tests {
     /// arrangement that is not stored in one place any more.
     #[test]
     fn a_layout_this_build_would_read_wrongly_is_not_read_at_all() {
-        assert!(!decode_layout(
+        assert!(!decode_layout(&stored(
             r#"{"version":1,"windows":[],"dock_width":600.0}"#
-        ));
-        assert!(!decode_layout(r#"{"version":2,"windows":[]}"#));
-        assert!(!decode_layout(r#"{"version":3,"windows":[]}"#));
-        assert!(!decode_layout(
+        )));
+        assert!(!decode_layout(&stored(r#"{"version":2,"windows":[]}"#)));
+        assert!(!decode_layout(&stored(r#"{"version":3,"windows":[]}"#)));
+        assert!(!decode_layout(&stored(
             r#"{"version":4,"windows":[],"rta_release":"fast"}"#
-        ));
-        assert!(!decode_layout(r#"{"version":5,"windows":[]}"#));
+        )));
+        assert!(!decode_layout(&stored(r#"{"version":5,"windows":[]}"#)));
     }
 
     /// A workspace nobody has arranged holds one mixer, which is what a session
@@ -7274,7 +7281,7 @@ mod tests {
     }
 
     /// Every key in the payload is kebab-case, which is the one thing about it
-    /// that cannot be seen from the types: `serde` is spelling these, and a
+    /// that cannot be seen from the types: `musli` is spelling these, and a
     /// field added without the rename on the container would go out in Rust's
     /// spelling and be read back by nothing.
     #[test]
@@ -7298,6 +7305,7 @@ mod tests {
             },
             open: true,
         })
+        .and_then(|value| value.to_json())
         .unwrap();
 
         for key in [

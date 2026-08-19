@@ -1092,14 +1092,10 @@ async fn handler(
     /// One application-level setting, whichever set it belongs to.
     fn config_event(
         key: api::ConfigKey,
-        payload: String,
+        value: api::Value<api::Global>,
         scope: api::ConfigScope,
     ) -> api::StateEvent {
-        api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent {
-            key,
-            payload,
-            scope,
-        })
+        api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent { key, value, scope })
     }
 
     fn session_config_event(
@@ -2158,25 +2154,20 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                // Config rows promise JSON payloads. Invalid input is ignored
-                // here rather than being allowed to fail the persistence loop.
-                if serde_json::from_str::<serde_json::Value>(&request.payload).is_ok() {
-                    match request.scope {
-                        api::ConfigScope::Global => {
-                            shared.set_config(request.key, request.payload);
-                        }
-                        // Written to the session this socket is in rather than
-                        // to one it names: a client can only ever rearrange the
-                        // surface it is looking through. One that has joined
-                        // nothing has nowhere to put it.
-                        api::ConfigScope::Session => {
-                            if let Some(session_id) = self.client.session() {
-                                shared.set_session_setting(
-                                    session_id,
-                                    request.key,
-                                    request.payload,
-                                );
-                            }
+                // Nothing left to validate here: a value that arrived is a
+                // value that decoded, where a payload used to be text somebody
+                // had to check was JSON before it could be let near the flush.
+                match request.scope {
+                    api::ConfigScope::Global => {
+                        shared.set_config(request.key, request.value);
+                    }
+                    // Written to the session this socket is in rather than to
+                    // one it names: a client can only ever rearrange the surface
+                    // it is looking through. One that has joined nothing has
+                    // nowhere to put it.
+                    api::ConfigScope::Session => {
+                        if let Some(session_id) = self.client.session() {
+                            shared.set_session_setting(session_id, request.key, request.value);
                         }
                     }
                 }

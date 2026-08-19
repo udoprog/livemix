@@ -17,8 +17,6 @@ locales = { path = "../locales" }
 # than self-describing, which is right for something only this build reads back.
 musli = { version = "0.1.0", features = ["storage", "value", "json"] }
 musli-web = { version = "0.4.6", features = ["api", "format-descriptive"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
 base64 = "0.23.0"
 # `regex` rather than `regex-lite` would put its Unicode tables in the wasm
 # bundle for the sake of matching PipeWire property values, which are ASCII

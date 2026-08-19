@@ -29,9 +29,8 @@ use std::net::IpAddr;
 use std::str::FromStr;
 
 use musli::{Decode, Encode};
-use serde::{Deserialize, Serialize};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, Global, Value, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults, which for this setting means "wherever the server was
@@ -40,14 +39,14 @@ use crate::{ConfigField, ConfigKey, ConfigScope, is_default};
 const VERSION: u32 = 1;
 
 /// JSON envelope for [`ServerConfig`].
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
     /// Absent is livemix having no opinion, which for this field means deferring
     /// to how the process was launched, exactly as
     /// [`GraphConfig::realtime`](crate::GraphConfig::realtime) does.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     bind: Option<Bind>,
 }
 
@@ -78,8 +77,8 @@ impl ServerConfig {
 
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
-    pub fn decode(payload: &str) -> Option<Self> {
-        let stored: Stored = serde_json::from_str(payload).ok()?;
+    pub fn decode(value: &Value<Global>) -> Option<Self> {
+        let stored: Stored = crate::value_to(value)?;
 
         if stored.version != VERSION {
             return None;
@@ -88,8 +87,8 @@ impl ServerConfig {
         Some(Self { bind: stored.bind })
     }
 
-    pub fn encode(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(&Stored {
+    pub fn encode(&self) -> Option<Value<Global>> {
+        crate::value_of(&Stored {
             version: VERSION,
             bind: self.bind.clone(),
         })
@@ -102,8 +101,8 @@ impl ServerConfig {
 /// what somebody chose is part of what they chose: `localhost` is a statement
 /// about staying off the network that survives the machine's idea of which
 /// address that is, and it is also what has to be shown back to them.
-#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub struct Bind {
     /// The interface to listen on, as a host name or a literal address, without
     /// the brackets an IPv6 literal wears in text.
@@ -209,6 +208,14 @@ impl FromStr for Bind {
 
 #[cfg(test)]
 mod tests {
+    /// A stored payload, as the column holds it. Written out as JSON in these
+    /// tests because that is what an older livemix left behind and what this has
+    /// to go on reading — a `Stored` built in Rust would only ever test this
+    /// build against itself.
+    fn stored(json: &str) -> crate::Value<crate::Global> {
+        crate::value_from_json(json).expect("a payload is JSON")
+    }
+
     use super::{Bind, ParseBindError, ServerConfig, VERSION};
 
     #[test]
@@ -231,12 +238,12 @@ mod tests {
     fn a_row_with_no_address_has_no_opinion() {
         let payload = format!(r#"{{"version":{VERSION}}}"#);
         assert_eq!(
-            ServerConfig::decode(&payload),
+            ServerConfig::decode(&stored(&payload)),
             Some(ServerConfig { bind: None })
         );
 
         let ahead = format!(r#"{{"version":{}}}"#, VERSION + 1);
-        assert_eq!(ServerConfig::decode(&ahead), None);
+        assert_eq!(ServerConfig::decode(&stored(&ahead)), None);
     }
 
     /// The text form is what `--bind` takes, what is logged and what a settings

@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use serde::{Deserialize, Serialize};
+use musli::{Decode, Encode};
 use yew::prelude::*;
 
 use crate::components::{ControlAddress, Widget};
@@ -423,46 +423,43 @@ fn is_one(value: &usize) -> bool {
 /// page. Where a default is not `Default::default()` — the columns, and a cell's
 /// width and height — both halves are written together, which is the rule
 /// [`crate::stored`] states and the trap it exists to close.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct StoredSurface {
     version: u32,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     name: String,
-    #[serde(
-        default = "default_columns",
-        skip_serializing_if = "is_default_columns"
-    )]
+    #[musli(default = default_columns, skip_encoding_if = is_default_columns)]
     columns: usize,
     /// Added after the fact and deliberately without a version bump: a payload
     /// written before it existed has no row count, reads as [`DEFAULT_ROWS`],
     /// and [`DEFAULT_ROWS`] is exactly what such a surface already drew. There
     /// is nothing for an older build to read wrongly either, since it derived
     /// this number and will go on deriving it.
-    #[serde(default = "default_rows", skip_serializing_if = "is_default_rows")]
+    #[musli(default = default_rows, skip_encoding_if = is_default_rows)]
     rows: usize,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     cells: Vec<StoredCell>,
 }
 
 // `PartialEq` because the surface's own `cells` field is skipped when it is the
 // default, and `is_default` compares — one predicate for every field, which is
 // what stops a field being spelled with the wrong one and quietly written.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct StoredCell {
     /// The one field with nothing sensible to default to: a cell naming no
     /// control is not a cell. See [`ControlAddress::to_token`].
     address: String,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     col: usize,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     row: usize,
-    #[serde(default = "one", skip_serializing_if = "is_one")]
+    #[musli(default = one, skip_encoding_if = is_one)]
     w: usize,
-    #[serde(default = "one", skip_serializing_if = "is_one")]
+    #[musli(default = one, skip_encoding_if = is_one)]
     h: usize,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     widget: Option<String>,
 }
 
@@ -526,8 +523,8 @@ impl SurfaceConfigs {
     /// mixer: moving a cell writes that surface and announces that surface, and
     /// a surface this build cannot read costs that surface rather than every
     /// surface the session has.
-    pub(crate) fn decode(payload: &str) -> Option<SurfaceConfig> {
-        let stored: StoredSurface = serde_json::from_str(payload).ok()?;
+    pub(crate) fn decode(value: &api::Value<api::Global>) -> Option<SurfaceConfig> {
+        let stored: StoredSurface = api::value_to(value)?;
 
         if stored.version != SURFACE_VERSION {
             return None;
@@ -536,8 +533,8 @@ impl SurfaceConfigs {
         Some(SurfaceConfig::from_stored(stored))
     }
 
-    pub(crate) fn encode(&self, id: SurfaceId) -> Option<Result<String, serde_json::Error>> {
-        Some(serde_json::to_string(&self.surfaces.get(&id)?.to_stored()))
+    pub(crate) fn encode(&self, id: SurfaceId) -> Option<api::Value<api::Global>> {
+        api::value_of(&self.surfaces.get(&id)?.to_stored())
     }
 
     /// The same set built from whatever rows arrived, and nothing else: no
@@ -681,8 +678,18 @@ impl SurfaceView {
 mod tests {
     use api::{Direction, PortId};
 
+    use api::ValueExt;
+
     use super::{Cell, DEFAULT_COLUMNS, DEFAULT_ROWS, SurfaceConfig, SurfaceConfigs, SurfaceId};
     use crate::components::{ControlAddress, StripControl, StripTarget, Widget};
+
+    /// A stored payload, as the column holds it. Written out as JSON in these
+    /// tests because that is what livemix left behind and what this has to go on
+    /// reading — a value built in Rust would only ever test this build against
+    /// itself.
+    fn stored(json: &str) -> api::Value<api::Global> {
+        api::value_from_json(json).expect("a payload is JSON")
+    }
 
     fn gain(port: u64) -> ControlAddress {
         ControlAddress::Strip(
@@ -718,7 +725,7 @@ mod tests {
             .with_widget(1, Some(Widget::Knob));
 
         let configs = SurfaceConfigs::default().with(id(), config);
-        let payload = configs.encode(id()).expect("stored").expect("encodes");
+        let payload = configs.encode(id()).expect("encodes");
 
         assert_eq!(SurfaceConfigs::decode(&payload), Some(configs.get(id())));
     }
@@ -729,7 +736,10 @@ mod tests {
     fn a_stored_payload_is_kebab_case() {
         let config = SurfaceConfig::default().with_control(gain(1));
         let configs = SurfaceConfigs::default().with(id(), config);
-        let payload = configs.encode(id()).expect("stored").expect("encodes");
+        let payload = configs
+            .encode(id())
+            .and_then(|value| value.to_json())
+            .expect("encodes");
 
         assert!(!payload.contains('_'), "{payload}");
     }
@@ -739,7 +749,10 @@ mod tests {
     #[test]
     fn an_untouched_surface_stores_only_its_version() {
         let configs = SurfaceConfigs::default().with(id(), SurfaceConfig::default());
-        let payload = configs.encode(id()).expect("stored").expect("encodes");
+        let payload = configs
+            .encode(id())
+            .and_then(|value| value.to_json())
+            .expect("encodes");
 
         assert_eq!(payload, r#"{"version":1}"#);
     }
@@ -758,7 +771,7 @@ mod tests {
             ]
         }"#;
 
-        let config = SurfaceConfigs::decode(payload).expect("decodes");
+        let config = SurfaceConfigs::decode(&stored(payload)).expect("decodes");
 
         assert_eq!(config.cells.len(), 2);
         assert_eq!(config.cells[0].address, gain(1));
@@ -768,11 +781,13 @@ mod tests {
     }
 
     /// A payload from a version this build does not know reads as nothing at
-    /// all, never as a half-read surface.
+    /// all, never as a half-read surface — and a row that is not a payload of
+    /// this shape at all reads the same way.
     #[test]
     fn a_wrong_version_is_refused() {
-        assert_eq!(SurfaceConfigs::decode(r#"{"version":99}"#), None);
-        assert_eq!(SurfaceConfigs::decode("not json"), None);
+        assert_eq!(SurfaceConfigs::decode(&stored(r#"{"version":99}"#)), None);
+        assert_eq!(SurfaceConfigs::decode(&stored(r#""not a surface""#)), None);
+        assert!(api::value_from_json("not json").is_none());
     }
 
     /// Controls land one after another across the grid, and one already on the

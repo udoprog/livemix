@@ -1249,7 +1249,7 @@ impl Component for App {
                     }
                     api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent {
                         key,
-                        payload,
+                        value,
                         scope,
                     }) => {
                         // Kept apart so that leaving a session can drop
@@ -1257,13 +1257,13 @@ impl Component for App {
                         // which of the settings were its.
                         match scope {
                             api::ConfigScope::Global => {
-                                self.global.configs().borrow_mut().insert(key, payload);
+                                self.global.configs().borrow_mut().insert(key, value);
                             }
                             api::ConfigScope::Session => {
                                 self.global
                                     .session_configs()
                                     .borrow_mut()
-                                    .insert(key, payload);
+                                    .insert(key, value);
                             }
                         }
 
@@ -2073,16 +2073,9 @@ impl Component for App {
                         continue;
                     }
 
-                    match mix.encode(id) {
-                        Some(Ok(payload)) => {
-                            self.global
-                                .set_config(api::mix_key(id), payload, MixConfigs::SCOPE);
-                        }
-                        Some(Err(error)) => {
-                            self.error =
-                                Some(RcError::from(Error::new(Message::UpdatingConfig, error)));
-                        }
-                        None => {}
+                    if let Some(value) = mix.encode(id) {
+                        self.global
+                            .set_config(api::mix_key(id), value, MixConfigs::SCOPE);
                     }
                 }
 
@@ -2128,19 +2121,9 @@ impl Component for App {
                         continue;
                     }
 
-                    match surfaces.encode(id) {
-                        Some(Ok(payload)) => {
-                            self.global.set_config(
-                                api::surface_key(id),
-                                payload,
-                                SurfaceConfigs::SCOPE,
-                            );
-                        }
-                        Some(Err(error)) => {
-                            self.error =
-                                Some(RcError::from(Error::new(Message::UpdatingConfig, error)));
-                        }
-                        None => {}
+                    if let Some(value) = surfaces.encode(id) {
+                        self.global
+                            .set_config(api::surface_key(id), value, SurfaceConfigs::SCOPE);
                     }
                 }
 

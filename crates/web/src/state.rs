@@ -1817,11 +1817,11 @@ impl GlobalTimings {
 /// Deliberately not `Debug`: it now holds the socket and the requests in flight
 /// over it, neither of which has a useful rendering or wants one.
 struct GlobalState {
-    configs: RefCell<BTreeMap<ConfigKey, String>>,
+    configs: RefCell<BTreeMap<ConfigKey, api::Value<api::Global>>>,
     /// The settings of the session this client has joined, kept apart from the
     /// machine's own so that leaving a session can drop all of them at once
     /// without having to know which is which.
-    session_configs: RefCell<BTreeMap<ConfigKey, String>>,
+    session_configs: RefCell<BTreeMap<ConfigKey, api::Value<api::Global>>>,
     sessions: RefCell<BTreeMap<SessionId, Session>>,
     /// How many clients each session is holding. A session nobody is in is
     /// absent rather than zero.
@@ -4531,13 +4531,18 @@ impl Global {
     /// Applied here as it goes, because the server does not report a change back
     /// to whoever made it: this copy is the only one that will ever hold it
     /// until something else writes the same key or the connection is remade.
-    pub(crate) fn set_config(&self, key: ConfigKey, payload: String, scope: api::ConfigScope) {
+    pub(crate) fn set_config(
+        &self,
+        key: ConfigKey,
+        value: api::Value<api::Global>,
+        scope: api::ConfigScope,
+    ) {
         let stored = match scope {
             api::ConfigScope::Global => self.configs(),
             api::ConfigScope::Session => self.session_configs(),
         };
 
-        stored.borrow_mut().insert(key, payload.clone());
+        stored.borrow_mut().insert(key, value.clone());
 
         // Announced as well as stored, for the same reason it is stored at all:
         // nothing is coming back to announce it. Whoever keeps one of these
@@ -4547,11 +4552,7 @@ impl Global {
 
         self.send(
             Message::UpdatingConfig,
-            api::SetConfigRequest {
-                key,
-                payload,
-                scope,
-            },
+            api::SetConfigRequest { key, value, scope },
         );
     }
 
@@ -4806,12 +4807,12 @@ impl Global {
     }
 
     #[inline]
-    pub(crate) fn configs(&self) -> &RefCell<BTreeMap<ConfigKey, String>> {
+    pub(crate) fn configs(&self) -> &RefCell<BTreeMap<ConfigKey, api::Value<api::Global>>> {
         &self.state.configs
     }
 
     #[inline]
-    pub(crate) fn session_configs(&self) -> &RefCell<BTreeMap<ConfigKey, String>> {
+    pub(crate) fn session_configs(&self) -> &RefCell<BTreeMap<ConfigKey, api::Value<api::Global>>> {
         &self.state.session_configs
     }
 

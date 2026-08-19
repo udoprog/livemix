@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 
 use api::{BusId, PortId, SampleTarget};
-use serde::{Deserialize, Serialize};
+use musli::{Decode, Encode};
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
@@ -38,15 +38,15 @@ const METERS_VERSION: u32 = 1;
 /// Kebab-case like every other key livemix stores. Nothing here is spelled with
 /// two words yet, and the point of saying it on the type is that the first field
 /// that is does not have to be noticed.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct StoredMeters {
     version: u32,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     attack: Attack,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     release: Release,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     peak: PeakHold,
 }
 
@@ -73,8 +73,8 @@ impl MeterConfig {
 
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
-    pub(crate) fn decode(payload: &str) -> Option<Self> {
-        let stored: StoredMeters = serde_json::from_str(payload).ok()?;
+    pub(crate) fn decode(value: &api::Value<api::Global>) -> Option<Self> {
+        let stored: StoredMeters = api::value_to(value)?;
 
         if stored.version != METERS_VERSION {
             return None;
@@ -87,8 +87,8 @@ impl MeterConfig {
         })
     }
 
-    pub(crate) fn encode(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(&StoredMeters {
+    pub(crate) fn encode(&self) -> Option<api::Value<api::Global>> {
+        api::value_of(&StoredMeters {
             version: METERS_VERSION,
             attack: self.attack,
             release: self.release,

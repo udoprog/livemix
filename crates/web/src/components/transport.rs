@@ -298,7 +298,7 @@ impl Component for TransportBar {
                 let mut next = self.global.tracks_config();
                 next.return_on_stop = !next.return_on_stop;
 
-                if let Ok(payload) = next.encode() {
+                if let Some(payload) = next.encode() {
                     self.global.set_config(
                         api::TracksConfig::KEY,
                         payload,

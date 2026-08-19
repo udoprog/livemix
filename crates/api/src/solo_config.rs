@@ -14,9 +14,9 @@
 
 use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
+use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, Insertion, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, Global, Insertion, Value, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the default tap rather than to a half-read setting.
@@ -136,24 +136,24 @@ impl SoloRouting {
 /// read as livemix's own behaviour when they are absent, so an older payload
 /// gives up its dim, its cue trim and its mute rule and keeps everything else,
 /// which is the same thing a payload from before they existed does.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     insertion: Option<String>,
     /// Absent in a payload written before the setting existed, which reads as
     /// the default rather than as `false`: the behaviour it turns off is the one
     /// livemix had when nothing could say otherwise.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     ignores_mute: Option<bool>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     mode: Option<String>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     dim_db: Option<f32>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     exclusive: Option<bool>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     level_db: Option<f32>,
 }
 
@@ -258,10 +258,10 @@ impl SoloConfig {
     /// it is not a second monitor fader.
     pub const MAX_LEVEL_DB: f32 = 24.0;
 
-    /// Read the settings back, or `None` if the payload is not a version this
-    /// build understands.
-    pub fn decode(payload: &str) -> Option<Self> {
-        let stored: Stored = serde_json::from_str(payload).ok()?;
+    /// Read the settings back, or `None` if the stored value is not a version
+    /// this build understands.
+    pub fn decode(value: &Value<Global>) -> Option<Self> {
+        let stored: Stored = crate::value_to(value)?;
 
         if stored.version != VERSION {
             return None;
@@ -308,10 +308,10 @@ impl SoloConfig {
     /// moved says the same thing twice, and a row of six of them is a row
     /// nothing in it was chosen. What is stored is then exactly what somebody
     /// changed, which is what makes the raw settings page readable.
-    pub fn encode(&self) -> Result<String, serde_json::Error> {
+    pub fn encode(&self) -> Option<Value<Global>> {
         let defaults = Self::default();
 
-        serde_json::to_string(&Stored {
+        crate::value_of(&Stored {
             version: VERSION,
             insertion: (self.insertion != defaults.insertion)
                 .then(|| self.insertion.short().to_owned()),
@@ -327,7 +327,15 @@ impl SoloConfig {
 #[cfg(test)]
 mod tests {
     use super::{SoloConfig, SoloMode, SoloRouting, VERSION};
-    use crate::Insertion;
+    use crate::{Global, Insertion, Value};
+
+    /// A stored payload, as the column holds it. Written out as JSON here
+    /// because that is what an older livemix left behind and what this has to
+    /// go on reading — a `Stored` built in Rust would only ever test this build
+    /// against itself.
+    fn stored(json: &str) -> Value<Global> {
+        crate::value_from_json(json).expect("a payload is JSON")
+    }
 
     #[test]
     fn a_tap_point_survives_the_round_trip() {
@@ -368,7 +376,7 @@ mod tests {
         let older = format!(r#"{{"version":{VERSION},"insertion":"post"}}"#);
 
         assert_eq!(
-            SoloConfig::decode(&older),
+            SoloConfig::decode(&stored(&older)),
             Some(SoloConfig {
                 insertion: Insertion::PostFader,
                 ..SoloConfig::default()
@@ -382,7 +390,7 @@ mod tests {
     #[test]
     fn a_payload_without_the_new_settings_reads_as_the_old_behaviour() {
         let older = format!(r#"{{"version":{VERSION},"insertion":"post"}}"#);
-        let read = SoloConfig::decode(&older).unwrap();
+        let read = SoloConfig::decode(&stored(&older)).unwrap();
 
         // Solo worked out of the box or not at all, depending on whether
         // anything was a monitor; `Auto` is that, decided rather than suffered.
@@ -399,21 +407,30 @@ mod tests {
     #[test]
     fn an_unreadable_setting_becomes_the_default_tap() {
         let ahead = format!(r#"{{"version":{},"insertion":"pre"}}"#, VERSION + 1);
-        assert_eq!(SoloConfig::decode(&ahead), None);
-        assert_eq!(SoloConfig::decode("null"), None);
+        assert_eq!(SoloConfig::decode(&stored(&ahead)), None);
+        assert_eq!(SoloConfig::decode(&stored("null")), None);
 
         // A payload of the right version naming a point this build has never
         // heard of still yields a working solo.
         let unknown = format!(r#"{{"version":{VERSION},"insertion":"sidechain"}}"#);
-        assert_eq!(SoloConfig::decode(&unknown), Some(SoloConfig::default()));
+        assert_eq!(
+            SoloConfig::decode(&stored(&unknown)),
+            Some(SoloConfig::default())
+        );
 
         // And the same for a mode: a build that gains one has to be readable by
         // a build that has not, or a downgrade silences solo outright.
         let unknown = format!(r#"{{"version":{VERSION},"insertion":"post-fx","mode":"afl"}}"#);
-        assert_eq!(SoloConfig::decode(&unknown), Some(SoloConfig::default()));
+        assert_eq!(
+            SoloConfig::decode(&stored(&unknown)),
+            Some(SoloConfig::default())
+        );
 
         let missing = format!(r#"{{"version":{VERSION}}}"#);
-        assert_eq!(SoloConfig::decode(&missing), Some(SoloConfig::default()));
+        assert_eq!(
+            SoloConfig::decode(&stored(&missing)),
+            Some(SoloConfig::default())
+        );
     }
 
     /// A dim written by a build with a wider range is brought back inside this
@@ -423,7 +440,7 @@ mod tests {
     fn a_setting_outside_the_range_is_clamped() {
         let wild =
             format!(r#"{{"version":{VERSION},"dim-db":36.0,"level-db":-400.0,"mode":"cue"}}"#);
-        let read = SoloConfig::decode(&wild).unwrap();
+        let read = SoloConfig::decode(&stored(&wild)).unwrap();
 
         assert_eq!(read.dim_db, SoloConfig::MAX_DIM_DB);
         assert_eq!(read.level_db, SoloConfig::MIN_LEVEL_DB);

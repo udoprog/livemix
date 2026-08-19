@@ -6,6 +6,9 @@ publish = false
 [dependencies]
 musli-web = { version = "0.4.6", default-features = false, features = ["web03", "yew023", "format-descriptive"] }
 api = { path = "../api", default-features = false, features = ["yew"] }
+# Every stored setting is a versioned envelope decoded straight out of the value
+# the row holds; see `crate::stored`.
+musli = { version = "0.1.0", default-features = false, features = ["alloc", "std", "value", "json"] }
 # The same coefficients and curves the audio backend runs, so a plugin's
 # visualization is derived from the DSP rather than restating it.
 dsp = { path = "../dsp" }
@@ -28,8 +31,6 @@ derive_more = { version = "2", features = ["display"] }
 # rather than a count of characters, so a name in a script whose glyphs are twice
 # as wide asks for twice the room. See `components::name_length`.
 unicode-width = "0.2.2"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
 # The tutorials livemix ships are markdown. Without `html`, because nothing here
 # renders to a string: the events go straight to virtual-DOM nodes, so a document
 # cannot bring markup of its own. See `ui/markdown.rs`.

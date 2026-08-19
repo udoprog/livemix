@@ -5349,6 +5349,7 @@ pub struct RemoveAnalyzerViewRequest {
 
 /// Store one application-level JSON configuration value.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct SetConfigRequest {
     /// Which setting is being stored: `layout`, or `window[0x1f]` for one
     /// window of the workspace.
@@ -5357,8 +5358,10 @@ pub struct SetConfigRequest {
     /// key naming a window is *navigable*: the server keys a row by it and every
     /// reader asks [`window_of`] what it names rather than matching on text.
     pub key: ConfigKey,
-    /// JSON payload interpreted by the component that owns this key.
-    pub payload: String,
+    /// What is stored against it, interpreted by the component that owns the
+    /// key: every one of these is a versioned envelope, decoded straight out of
+    /// the value with `api::value_to`.
+    pub value: Value<Global>,
     /// Whether this is a setting for the machine or for the session the client
     /// has joined. A session setting sent by a client that has joined nothing
     /// is dropped: there is nowhere to put it.
@@ -5655,11 +5658,12 @@ pub struct PluginRemovedEvent {
 
 /// An application-level JSON configuration value was loaded or changed.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct ConfigUpdatedEvent {
     /// Which setting this is. See [`SetConfigRequest::key`].
     pub key: ConfigKey,
-    /// JSON payload interpreted by the component that owns this key.
-    pub payload: String,
+    /// What is stored against it; see [`SetConfigRequest::value`].
+    pub value: Value<Global>,
     /// Which set of settings this belongs to. A session value is only ever sent
     /// to clients that have joined the session it came from, so it names no
     /// session of its own.

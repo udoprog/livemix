@@ -3244,7 +3244,7 @@ impl Tracks {
     /// One place, because several controls edit one envelope: each has to build
     /// on what is currently stored or it would put the others back.
     fn store_tracks(&self, next: api::TracksConfig) {
-        if let Ok(payload) = next.encode() {
+        if let Some(payload) = next.encode() {
             self.global
                 .set_config(api::TracksConfig::KEY, payload, api::TracksConfig::SCOPE);
         }

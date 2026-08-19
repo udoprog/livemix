@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use api::{Direction, GraphConfig, Insertion, SoloConfig, SoloMode, SoloRouting, ValueExt};
-use serde::{Deserialize, Serialize};
+use musli::{Decode, Encode};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
@@ -43,11 +43,11 @@ use crate::ui::{Conflict, Help, Mistake, WidthWatch};
 /// Which page of the settings window is showing.
 ///
 /// Stored in the layout, so a variant a client does not recognize would cost it
-/// the whole arrangement of its windows. It is read with `#[serde(default)]`
+/// the whole arrangement of its windows. It is read with `#[musli(default)]`
 /// against a page every build has, which makes an unknown page land on the
 /// first one rather than on nothing.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub(crate) enum SettingsTab {
     /// How every meter on the surface moves.
     #[default]
@@ -175,12 +175,82 @@ const MAX_AREA_ROWS: usize = 24;
 /// What will not parse is handed back unchanged: it is a draft part-way through
 /// being typed, and replacing what somebody is writing with an error message is
 /// not an improvement on showing them what they wrote.
+///
+/// Laid out over the *text* rather than by re-encoding the value, because the
+/// two are not the same document: musli writes a value the shortest way it can,
+/// and what is on screen here is the row as the column holds it.
 fn pretty(payload: &str) -> String {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+    if api::value_from_json(payload).is_none() {
         return payload.to_owned();
-    };
+    }
 
-    serde_json::to_string_pretty(&value).unwrap_or_else(|_| payload.to_owned())
+    let mut out = String::with_capacity(payload.len() * 2);
+    let mut depth = 0usize;
+    let mut chars = payload.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        match c {
+            // Copied across whole, escapes included: a brace inside a string is
+            // a character and not a nesting.
+            '"' => {
+                out.push(c);
+                let mut escaped = false;
+
+                for c in chars.by_ref() {
+                    out.push(c);
+
+                    if escaped {
+                        escaped = false;
+                    } else if c == '\\' {
+                        escaped = true;
+                    } else if c == '"' {
+                        break;
+                    }
+                }
+            }
+            '{' | '[' => {
+                out.push(c);
+
+                // An empty container stays on its line: two lines saying nothing
+                // are not easier to read than `{}`.
+                if chars.peek() == Some(&closer(c)) {
+                    out.push(closer(c));
+                    chars.next();
+                    continue;
+                }
+
+                depth += 1;
+                indent(&mut out, depth);
+            }
+            '}' | ']' => {
+                depth = depth.saturating_sub(1);
+                indent(&mut out, depth);
+                out.push(c);
+            }
+            ',' => {
+                out.push(c);
+                indent(&mut out, depth);
+            }
+            ':' => out.push_str(": "),
+            _ => out.push(c),
+        }
+    }
+
+    out
+}
+
+/// The bracket that closes the one given.
+fn closer(open: char) -> char {
+    if open == '{' { '}' } else { ']' }
+}
+
+/// Break the line and stand the next one out to `depth`.
+fn indent(out: &mut String, depth: usize) {
+    out.push('\n');
+
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
 }
 
 /// How tall the block holding `value` is drawn: enough for what is in it,
@@ -718,7 +788,12 @@ impl Component for Settings {
                 // row, as the mark that says why the button is disabled. This is
                 // what makes the mark the only explanation there is, rather than
                 // one of two that can disagree.
-                let Ok(value) = serde_json::from_str::<serde_json::Value>(&draft.text) else {
+                // Read into a value rather than stored as typed, so that what is
+                // kept is the payload and not the whitespace around it: the
+                // pretty-printed block below is a way of *reading* one, and a
+                // row rewritten by having been looked at would be the raw page
+                // costing bytes to open.
+                let Some(value) = api::value_from_json(&draft.text) else {
                     return false;
                 };
 
@@ -726,17 +801,8 @@ impl Component for Settings {
                     return false;
                 }
 
-                // Re-serialized rather than stored as typed, so that what is
-                // kept is the payload and not the whitespace around it: the
-                // pretty-printed block below is a way of *reading* one, and a
-                // row rewritten by having been looked at would be the raw page
-                // costing bytes to open.
-                let Ok(payload) = serde_json::to_string(&value) else {
-                    return false;
-                };
-
                 self.raw.remove(&(session, key));
-                self.global.set_config(key, payload, scope_of(session));
+                self.global.set_config(key, value, scope_of(session));
                 true
             }
             Msg::RawRevert(session, key) => self.raw.remove(&(session, key)).is_some(),
@@ -1714,7 +1780,7 @@ impl Settings {
 
         let rows = stored
             .iter()
-            .map(|(&key, payload)| self.raw_row(ctx, scope, key, payload));
+            .map(|(&key, value)| self.raw_row(ctx, scope, key, value));
 
         html! {
             <>
@@ -1733,6 +1799,11 @@ impl Settings {
     }
 
     /// What is stored under one key right now, whatever is being typed over it.
+    ///
+    /// As its JSON rather than as the value, because that is what the row draws
+    /// and what a draft is compared against — and because two values are never
+    /// compared for equality: what a payload *says* is the question here, and
+    /// JSON is the one written form both ends agree on.
     fn stored_payload(&self, session: bool, key: api::ConfigKey) -> Option<String> {
         let stored = if session {
             self.global.session_configs()
@@ -1741,7 +1812,7 @@ impl Settings {
         };
 
         let stored = stored.borrow();
-        stored.get(&key).cloned()
+        stored.get(&key)?.to_json()
     }
 
     /// Whether what is stored has moved since this draft was started.
@@ -1775,8 +1846,9 @@ impl Settings {
         ctx: &Context<Self>,
         scope: api::ConfigScope,
         key: api::ConfigKey,
-        payload: &str,
+        value: &api::Value<api::Global>,
     ) -> Html {
+        let payload = value.to_json().unwrap_or_default();
         let link = ctx.link();
         let session = matches!(scope, api::ConfigScope::Session);
         let id = (session, key);
@@ -1788,14 +1860,14 @@ impl Settings {
         // one: what is shown is laid out, and what is saved is compact again.
         let value = match draft {
             Some(draft) => draft.text.clone(),
-            None if expanded => pretty(payload),
-            None => payload.to_owned(),
+            None if expanded => pretty(&payload),
+            None => payload,
         };
 
         // Refused before it is sent rather than after. The server drops a
         // payload that is not JSON without saying so, so the row would simply
         // stay as it was: a field that quietly forgets what was typed into it.
-        let valid = serde_json::from_str::<serde_json::Value>(&value).is_ok();
+        let valid = api::value_from_json(&value).is_some();
         let conflict = draft.is_some_and(|draft| self.raw_conflict(session, key, draft));
         let savable = draft.is_some() && valid && !conflict;
 
@@ -2215,7 +2287,7 @@ impl Settings {
         // A payload that will not serialize is a bug rather than a user error,
         // and sending nothing is better than sending something unreadable back
         // to every client.
-        let Ok(payload) = next.encode() else {
+        let Some(payload) = next.encode() else {
             return false;
         };
 
@@ -2231,7 +2303,7 @@ impl Settings {
             return false;
         }
 
-        let Ok(payload) = next.encode() else {
+        let Some(payload) = next.encode() else {
             return false;
         };
 
@@ -2271,7 +2343,7 @@ impl Settings {
             return;
         }
 
-        if let Ok(payload) = next.encode() {
+        if let Some(payload) = next.encode() {
             self.global
                 .set_config(api::TracksConfig::KEY, payload, api::TracksConfig::SCOPE);
         }
@@ -2284,7 +2356,7 @@ impl Settings {
             return;
         }
 
-        let Ok(payload) = next.encode() else {
+        let Some(payload) = next.encode() else {
             return;
         };
 
@@ -2299,7 +2371,7 @@ impl Settings {
             return false;
         }
 
-        let Ok(payload) = next.encode() else {
+        let Some(payload) = next.encode() else {
             return false;
         };
 

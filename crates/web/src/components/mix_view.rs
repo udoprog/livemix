@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use api::{BusId, DcaId, Direction, MixId, PortId};
-use serde::{Deserialize, Serialize};
+use musli::{Decode, Encode};
 use yew::prelude::*;
 
 use crate::Global;
@@ -391,33 +391,33 @@ fn is_shown(value: &bool) -> bool {
 /// Kebab-case, like the layout beside it and every other key livemix stores.
 /// Declared on the type so a field added later is spelled the same as the ones
 /// around it without anybody having to remember.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct StoredView {
     version: u32,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     name: String,
-    #[serde(default = "shown", skip_serializing_if = "is_shown")]
+    #[musli(default = shown, skip_encoding_if = is_shown)]
     show_inputs: bool,
-    #[serde(default = "shown", skip_serializing_if = "is_shown")]
+    #[musli(default = shown, skip_encoding_if = is_shown)]
     show_outputs: bool,
-    #[serde(default = "shown", skip_serializing_if = "is_shown")]
+    #[musli(default = shown, skip_encoding_if = is_shown)]
     show_buses: bool,
-    #[serde(default = "shown", skip_serializing_if = "is_shown")]
+    #[musli(default = shown, skip_encoding_if = is_shown)]
     show_dcas: bool,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     page_size: usize,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     hidden: Vec<String>,
     /// Which strip this view's inputs section has been given over to, as the
     /// token in [`Feeding::to_token`]. Absent is the section showing its inputs,
     /// which is also what a build that has never written this reads.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     feeding: Option<String>,
     /// Which page each run of strips is turned to, by [`Group::to_token`]. A
     /// group on its first page is simply absent, which is what a build that has
     /// never written this reads and what turning back to the first page writes.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     pages: BTreeMap<String, usize>,
 }
 
@@ -770,8 +770,8 @@ impl MixConfigs {
     /// arrangement of every tab the session had and handed all of it to every
     /// other screen; and a mixer this build could not read cost the session all
     /// of its mixers rather than the one.
-    pub(crate) fn decode(payload: &str) -> Option<MixConfig> {
-        let stored: StoredView = serde_json::from_str(payload).ok()?;
+    pub(crate) fn decode(value: &api::Value<api::Global>) -> Option<MixConfig> {
+        let stored: StoredView = api::value_to(value)?;
 
         if stored.version != MIX_VERSION {
             return None;
@@ -780,8 +780,8 @@ impl MixConfigs {
         Some(MixConfig::from_stored(stored))
     }
 
-    pub(crate) fn encode(&self, id: MixViewId) -> Option<Result<String, serde_json::Error>> {
-        Some(serde_json::to_string(&self.views.get(&id)?.to_stored()))
+    pub(crate) fn encode(&self, id: MixViewId) -> Option<api::Value<api::Global>> {
+        api::value_of(&self.views.get(&id)?.to_stored())
     }
 
     /// The same set built from whatever rows arrived, and nothing else: no view
@@ -1071,9 +1071,26 @@ impl MixView {
 mod tests {
     use std::collections::BTreeSet;
 
-    use api::{Direction, MixId, PortId};
+    use api::{Direction, MixId, PortId, ValueExt};
 
     use super::{FIRST_VIEW, Flow, Group, MixConfig, MixConfigs, PAGE_ALL, StripKey};
+
+    /// A stored payload, as the column holds it. Written out as JSON in these
+    /// tests because that is what livemix left behind and what this has to go on
+    /// reading — a value built in Rust would only ever test this build against
+    /// itself.
+    fn stored(json: &str) -> api::Value<api::Global> {
+        api::value_from_json(json).expect("a payload is JSON")
+    }
+
+    /// One view's row as the JSON it is stored as, which is what the assertions
+    /// about spelling are about.
+    fn json(configs: &MixConfigs, id: MixId) -> String {
+        configs
+            .encode(id)
+            .and_then(|value| value.to_json())
+            .expect("a stored view")
+    }
 
     #[test]
     fn everything_is_one_page_until_a_size_is_chosen() {
@@ -1157,14 +1174,14 @@ mod tests {
         // set. A mixer this build cannot read costs that mixer and not the rest
         // of them, which is the point of the split.
         let read = MixConfigs::from_rows(configs.ids().into_iter().map(|id| {
-            let payload = configs.encode(id).expect("a stored view").expect("encodes");
+            let payload = configs.encode(id).expect("a stored view");
             (id, MixConfigs::decode(&payload).expect("decodes"))
         }));
 
         assert_eq!(read, configs);
         assert_eq!(read.get(FIRST_VIEW).hidden, hidden);
         assert_eq!(read.ids(), vec![FIRST_VIEW, MixId::new(4)]);
-        assert_eq!(MixConfigs::decode("{\"version\":999}"), None);
+        assert_eq!(MixConfigs::decode(&stored("{\"version\":999}")), None);
         assert!(
             configs.encode(MixId::new(9)).is_none(),
             "a view that is not stored"
@@ -1172,7 +1189,7 @@ mod tests {
     }
 
     /// Every key is kebab-case, which is the one thing about the payload that
-    /// cannot be seen from the types: `serde` spells these, and a field added
+    /// cannot be seen from the types: `musli` spells these, and a field added
     /// without the rename on the container goes out in Rust's spelling and is
     /// read back by nothing.
     #[test]
@@ -1180,25 +1197,23 @@ mod tests {
         // Every field is moved off its default, because one at its default is
         // deliberately *not* written, so a view built any other way would be
         // asserting that keys nobody stored are spelled correctly.
-        let payload = MixConfigs::default()
-            .with(
-                FIRST_VIEW,
-                MixConfig {
-                    show_inputs: false,
-                    show_outputs: false,
-                    show_buses: false,
-                    show_dcas: false,
-                    page_size: 8,
-                    feeding: Some(super::Feeding::Routes(
-                        StripKey::Bus(api::BusId::new(3)),
-                        Flow::Receives,
-                    )),
-                    ..MixConfig::default()
-                },
-            )
-            .encode(FIRST_VIEW)
-            .expect("a stored view")
-            .expect("encodes");
+        let configs = MixConfigs::default().with(
+            FIRST_VIEW,
+            MixConfig {
+                show_inputs: false,
+                show_outputs: false,
+                show_buses: false,
+                show_dcas: false,
+                page_size: 8,
+                feeding: Some(super::Feeding::Routes(
+                    StripKey::Bus(api::BusId::new(3)),
+                    Flow::Receives,
+                )),
+                ..MixConfig::default()
+            },
+        );
+
+        let payload = json(&configs, FIRST_VIEW);
 
         for key in [
             "show-inputs",
@@ -1246,10 +1261,7 @@ mod tests {
                 },
             );
 
-            let payload = configs
-                .encode(FIRST_VIEW)
-                .expect("a stored view")
-                .expect("encodes");
+            let payload = configs.encode(FIRST_VIEW).expect("a stored view");
             let read = MixConfigs::decode(&payload).expect("decodes");
 
             assert_eq!(read.feeding, Some(feeding));
@@ -1269,10 +1281,7 @@ mod tests {
         assert_eq!(config.page(Group::Buses), 0, "a run nobody has turned");
 
         let configs = MixConfigs::default().with(FIRST_VIEW, config);
-        let payload = configs
-            .encode(FIRST_VIEW)
-            .expect("a stored view")
-            .expect("encodes");
+        let payload = configs.encode(FIRST_VIEW).expect("a stored view");
         let read = MixConfigs::decode(&payload).expect("decodes");
 
         assert_eq!(read.page(group), 2);
@@ -1283,11 +1292,7 @@ mod tests {
         let back = read.with_page(group, 0);
         assert!(back.pages.is_empty());
 
-        let payload = MixConfigs::default()
-            .with(FIRST_VIEW, back)
-            .encode(FIRST_VIEW)
-            .expect("a stored view")
-            .expect("encodes");
+        let payload = json(&MixConfigs::default().with(FIRST_VIEW, back), FIRST_VIEW);
 
         assert!(
             !payload.contains("pages"),
@@ -1322,7 +1327,7 @@ mod tests {
     #[test]
     fn an_unknown_group_is_dropped_rather_than_refused() {
         let payload = r#"{"version":3,"pages":{"pi":2,"zz":9}}"#;
-        let view = MixConfigs::decode(payload).expect("decodes");
+        let view = MixConfigs::decode(&stored(payload)).expect("decodes");
 
         assert_eq!(view.page(Group::Ports(Direction::Input)), 2);
         assert_eq!(view.pages.len(), 1);
@@ -1345,7 +1350,7 @@ mod tests {
 
         // A row that says nothing but its version is a mixer showing
         // everything, which is what a tab nobody has narrowed is.
-        let read = MixConfigs::decode(r#"{"version":3}"#).expect("decodes");
+        let read = MixConfigs::decode(&stored(r#"{"version":3}"#)).expect("decodes");
         assert_eq!(read, MixConfig::default());
     }
 

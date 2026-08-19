@@ -17,7 +17,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use serde::{Deserialize, Serialize};
+use musli::{Decode, Encode};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::Element;
 use yew::prelude::*;
@@ -114,8 +114,8 @@ const SPANS: [(u64, &str); 5] = [
 ///
 /// Exported as `DspView`: `View` says nothing on its own in a layout that also
 /// remembers window geometry and which page the settings are on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub(crate) struct View {
     /// Published windows across the whole chart, divided into [`COLUMNS`].
     ///
@@ -124,7 +124,7 @@ pub(crate) struct View {
     /// The whole view is skipped when it is the default, so this only says
     /// anything on a chart that has been frozen at the width it opens at — but
     /// that is exactly the row where a width nobody chose would be written.
-    #[serde(default = "default_span", skip_serializing_if = "is_default_span")]
+    #[musli(default = default_span, skip_encoding_if = is_default_span)]
     pub(crate) span: u64,
     /// The window just past the right-hand edge, or `None` to follow whatever
     /// the newest is.
@@ -133,7 +133,7 @@ pub(crate) struct View {
     /// would carry the very thing it was pointed at off the screen. Widening it
     /// by name does not, because that is a question about how much to see and
     /// not about when.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     pub(crate) end: Option<u64>,
 }
 

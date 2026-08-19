@@ -59,10 +59,6 @@ use std::collections::{BTreeMap, HashMap};
 use musli::mode::{Binary, Text};
 use musli::{Allocator, Context, Decode, Decoder, Encode, Encoder};
 use regex_lite::Regex;
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-use crate::is_default;
 
 mod lexer;
 
@@ -81,9 +77,8 @@ mod tests;
 /// shape [`fmt::Display`] can write and the parser can read back, and
 /// [`Rule::normalized`] is what puts a tree that came from somewhere else into
 /// it.
-#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, tag = "type")]
-#[serde(tag = "type")]
 pub enum Rule {
     /// Every rule must match.
     ///
@@ -91,19 +86,13 @@ pub enum Rule {
     /// and not a special case: adding a rule to it can only ever narrow what
     /// matches, from the whole graph downwards.
     #[musli(Text, name = "all")]
-    #[serde(rename = "all")]
     All {
-        // **`musli(default)` because serde omits this field when it is empty**,
-        // and the two encodings meet: a rule written by serde into the old
-        // `graph_links.rules` column is read back by musli, as part of the keyed
-        // value a link is now (`2026-08-19-05`). Without it, `{"type":"all"}` —
-        // which is exactly what `Rule::always()` serializes to — fails to decode
-        // with "expected tag rules".
-        //
-        // An `all` with no rules is the identity rather than a special case, so
-        // absent and empty are the same rule and either decoder may say so.
-        #[musli(default)]
-        #[serde(default, skip_serializing_if = "is_default")]
+        // **An empty list is left out, and reads back as one.** An `all` with no
+        // rules is the identity rather than a special case, so `{"type":"all"}`
+        // and `{"type":"all","rules":[]}` are the same rule — and the shorter of
+        // them is what livemix has always written and what a rule stored by an
+        // older build looks like.
+        #[musli(default, skip_encoding_if = crate::is_default)]
         rules: Vec<Rule>,
     },
     /// Any one rule must match.
@@ -112,30 +101,24 @@ pub enum Rule {
     /// direction: adding a rule to it can only ever widen what matches, from
     /// nothing upwards.
     #[musli(Text, name = "any")]
-    #[serde(rename = "any")]
     Any {
-        #[musli(default)]
-        #[serde(default, skip_serializing_if = "is_default")]
+        #[musli(default, skip_encoding_if = crate::is_default)]
         rules: Vec<Rule>,
     },
     /// The rule must not match.
     #[musli(Text, name = "not")]
-    #[serde(rename = "not")]
     Not { rule: Box<Rule> },
     /// The property is present and exactly this string.
     #[musli(Text, name = "eq")]
-    #[serde(rename = "eq")]
     Equals { property: String, value: String },
     /// The property is present and the pattern is found in it.
     ///
     /// Unanchored, like every regular expression engine: `^` and `$` are how a
     /// whole-value match is asked for.
     #[musli(Text, name = "match")]
-    #[serde(rename = "match")]
     Matches { property: String, pattern: Pattern },
     /// The property is present, whatever it says.
     #[musli(Text, name = "set")]
-    #[serde(rename = "set")]
     Set { property: String },
 }
 
@@ -305,14 +288,14 @@ impl Rule {
         }
     }
 
-    /// Encode this rule as the JSON that is stored in the database.
-    pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
+    /// Encode this rule as the JSON a stored graph link holds.
+    pub fn to_json(&self) -> Result<String, musli::json::Error> {
+        musli::json::to_string(self)
     }
 
     /// Decode a stored rule, normalizing it (see [`Rule::normalized`]).
-    pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        Ok(serde_json::from_str::<Rule>(json)?.normalized())
+    pub fn from_json(json: &str) -> Result<Self, musli::json::Error> {
+        Ok(musli::json::from_str::<Rule>(json)?.normalized())
     }
 }
 
@@ -322,32 +305,6 @@ impl FromStr for Rule {
     #[inline]
     fn from_str(input: &str) -> Result<Self, Self::Err> {
         Rule::parse(input)
-    }
-}
-
-/// Stored as JSON text rather than as the language it is written in: the tree is
-/// what a rule *is*, and a column holding it should be readable by anything that
-/// opens the database rather than only by something carrying this parser. The
-/// text is the editing surface, and it is reconstructed from the tree.
-#[cfg(feature = "sqll")]
-impl ::sqll::BindValue for Rule {
-    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        let json = self
-            .to_json()
-            .map_err(|e| ::sqll::Error::new(::sqll::Code::MISMATCH, e))?;
-
-        json.as_str().bind_value(stmt, index)
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for Rule {
-    type Type = ::sqll::ty::Text;
-
-    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Text) -> ::sqll::Result<Self> {
-        let text = <&str>::from_column(stmt, index)?;
-
-        Rule::from_json(text).map_err(|e| ::sqll::Error::new(::sqll::Code::MISMATCH, e))
     }
 }
 
@@ -558,27 +515,6 @@ impl FromStr for Pattern {
     #[inline]
     fn from_str(source: &str) -> Result<Self, Self::Err> {
         Pattern::new(source)
-    }
-}
-
-impl Serialize for Pattern {
-    #[inline]
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(&self.source)
-    }
-}
-
-impl<'de> Deserialize<'de> for Pattern {
-    #[inline]
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let source = String::deserialize(deserializer)?;
-        Pattern::new(&source).map_err(D::Error::custom)
     }
 }
 

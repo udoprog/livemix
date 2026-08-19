@@ -11,9 +11,9 @@
 //! for, and how much of the machine to take in order to hold it), and because
 //! both are acted on by the server rather than drawn by a client.
 
-use serde::{Deserialize, Serialize};
+use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, Global, Value, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults rather than to a half-read setting, which for this
@@ -26,24 +26,24 @@ const VERSION: u32 = 1;
 /// Kebab-case like every other key livemix stores. Nothing here is spelled with
 /// two words, and saying it on the type is what keeps the first one that is from
 /// being a decision.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
     /// Absent is livemix having no opinion about the quantum, which is what a
     /// payload written before anybody picked one says by saying nothing. A
     /// field at its default is left out for that reason wherever livemix stores
     /// one: what is in the row is then what somebody actually set.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     quantum: Option<u32>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     enforce: bool,
     /// Absent is livemix having no opinion, which for this field means deferring
     /// to how the process was launched. That is what a payload written before
     /// anybody touched the switch says by saying nothing, which is why adding it
     /// is not a version bump: an older row gives this field up and keeps the
     /// rest, exactly as a row from before it existed does.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     realtime: Option<bool>,
 }
 
@@ -103,8 +103,8 @@ impl GraphConfig {
 
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
-    pub fn decode(payload: &str) -> Option<Self> {
-        let stored: Stored = serde_json::from_str(payload).ok()?;
+    pub fn decode(value: &Value<Global>) -> Option<Self> {
+        let stored: Stored = crate::value_to(value)?;
 
         if stored.version != VERSION {
             return None;
@@ -117,8 +117,8 @@ impl GraphConfig {
         })
     }
 
-    pub fn encode(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(&Stored {
+    pub fn encode(&self) -> Option<Value<Global>> {
+        crate::value_of(&Stored {
             version: VERSION,
             quantum: self.quantum.map(clamp),
             enforce: self.enforce,
@@ -134,6 +134,14 @@ fn clamp(quantum: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    /// A stored payload, as the column holds it. Written out as JSON in these
+    /// tests because that is what an older livemix left behind and what this has
+    /// to go on reading — a `Stored` built in Rust would only ever test this
+    /// build against itself.
+    fn stored(json: &str) -> crate::Value<crate::Global> {
+        crate::value_from_json(json).expect("a payload is JSON")
+    }
+
     use super::{GraphConfig, VERSION};
 
     #[test]
@@ -156,7 +164,7 @@ mod tests {
         let payload = format!(r#"{{"version":{VERSION},"quantum":128,"enforce":true}}"#);
 
         assert_eq!(
-            GraphConfig::decode(&payload),
+            GraphConfig::decode(&stored(&payload)),
             Some(GraphConfig {
                 quantum: Some(128),
                 enforce: true,
@@ -170,9 +178,9 @@ mod tests {
         // A future version, and a payload that is not this setting at all. Both
         // have to read as "no quantum wanted" rather than as a quantum of zero.
         let ahead = format!(r#"{{"version":{},"quantum":256}}"#, VERSION + 1);
-        assert_eq!(GraphConfig::decode(&ahead), None);
-        assert_eq!(GraphConfig::decode("{}"), None);
-        assert_eq!(GraphConfig::decode("null"), None);
+        assert_eq!(GraphConfig::decode(&stored(&ahead)), None);
+        assert_eq!(GraphConfig::decode(&stored("{}")), None);
+        assert_eq!(GraphConfig::decode(&stored("null")), None);
         assert_eq!(GraphConfig::default().quantum, None);
     }
 
@@ -181,7 +189,7 @@ mod tests {
         let payload = r#"{"version":1,"quantum":65536,"enforce":true}"#;
 
         assert_eq!(
-            GraphConfig::decode(payload),
+            GraphConfig::decode(&stored(payload)),
             Some(GraphConfig {
                 quantum: Some(GraphConfig::MAX_QUANTUM),
                 enforce: true,
@@ -192,7 +200,7 @@ mod tests {
         let payload = r#"{"version":1,"quantum":1}"#;
 
         assert_eq!(
-            GraphConfig::decode(payload),
+            GraphConfig::decode(&stored(payload)),
             Some(GraphConfig {
                 quantum: Some(GraphConfig::MIN_QUANTUM),
                 enforce: false,

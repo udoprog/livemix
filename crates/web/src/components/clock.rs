@@ -242,7 +242,7 @@ impl Component for ClockStatus {
                     // A payload that will not serialize is a bug rather than a
                     // user error, and sending nothing is better than sending
                     // something unreadable back to every client.
-                    if let Ok(payload) = (GraphConfig { quantum, ..config }).encode() {
+                    if let Some(payload) = (GraphConfig { quantum, ..config }).encode() {
                         self.global
                             .set_config(GraphConfig::KEY, payload, GraphConfig::SCOPE);
                     }

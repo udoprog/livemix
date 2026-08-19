@@ -11,12 +11,12 @@
 //! passes the span its own display covers, and "Slow" looks equally slow on
 //! both.
 
-use serde::{Deserialize, Serialize};
+use musli::{Decode, Encode};
 use web_sys::Performance;
 
 /// How long a falling value takes to cross the display's full span.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub(crate) enum Release {
     Fast,
     Medium,
@@ -57,8 +57,8 @@ impl Release {
 ///
 /// `Fast` is instantaneous: the raw peak reading, which is what both a
 /// peak-reading meter and the untouched analyzer show.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub(crate) enum Attack {
     #[default]
     Fast,
@@ -127,8 +127,8 @@ impl Ballistics {
 /// A meter that only shows the moving bar hides exactly what it is there to
 /// catch: a transient loud enough to matter is gone before the eye lands on it.
 /// The marker is what stays behind.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub(crate) enum PeakHold {
     Off,
     Short,

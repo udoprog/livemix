@@ -43,11 +43,6 @@ parking_lot = "0.12.4"
 bittle = "0.7.0"
 tempfile = "3.20.0"
 rand = "0.10.0"
-# For the one query string livemix parses: which tracks an export was asked for.
-# Everything else it decodes is `musli` on the wire or `serde_json` in a stored
-# envelope; a query string is neither.
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
 async-fuse = "1.0.0"
 rust-embed = { version = "8.7.2", default-features = false }
 # Not behind `bundle`: `--serve` reads the same frontend off disk and needs the

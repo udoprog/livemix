@@ -418,7 +418,7 @@ impl<'a> SharedState<'a> {
 
     /// Get application-level JSON configuration.
     #[inline]
-    pub(crate) fn config(&self) -> &Mutex<BTreeMap<ConfigKey, String>> {
+    pub(crate) fn config(&self) -> &Mutex<BTreeMap<ConfigKey, Value<Global>>> {
         &self.inner.config
     }
 
@@ -432,7 +432,7 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn session_config(
         &self,
-    ) -> &Mutex<BTreeMap<SessionId, BTreeMap<ConfigKey, String>>> {
+    ) -> &Mutex<BTreeMap<SessionId, BTreeMap<ConfigKey, Value<Global>>>> {
         &self.inner.session_config
     }
 
@@ -581,11 +581,11 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set one application-level JSON configuration value.
-    pub(crate) fn set_config(&self, key: ConfigKey, payload: String) {
+    pub(crate) fn set_config(&self, key: ConfigKey, value: Value<Global>) {
         {
             let mut config = self.inner.config.lock();
 
-            if config.get(&key) == Some(&payload) {
+            if config.get(&key) == Some(&value) {
                 return;
             }
 
@@ -596,15 +596,15 @@ impl<'a> SharedState<'a> {
             // default, which for the graph means wanting nothing and leaving it
             // alone, and for solo means the tap it ships with.
             if key == GraphConfig::KEY {
-                *self.inner.graph_config.lock() = GraphConfig::decode(&payload).unwrap_or_default();
+                *self.inner.graph_config.lock() = GraphConfig::decode(&value).unwrap_or_default();
             }
 
             if key == api::SoloConfig::KEY {
                 *self.inner.solo_config.lock() =
-                    api::SoloConfig::decode(&payload).unwrap_or_default();
+                    api::SoloConfig::decode(&value).unwrap_or_default();
             }
 
-            config.insert(key, payload);
+            config.insert(key, value);
         }
 
         self.notify(ClientEvent::ConfigChanged(key));
@@ -731,7 +731,7 @@ impl<'a> SharedState<'a> {
         &self,
         session_id: SessionId,
         key: ConfigKey,
-        payload: String,
+        value: Value<Global>,
     ) {
         {
             // A setting for a session that has since been removed has nowhere
@@ -744,11 +744,11 @@ impl<'a> SharedState<'a> {
             let mut config = self.inner.session_config.lock();
             let settings = config.entry(session_id).or_default();
 
-            if settings.get(&key) == Some(&payload) {
+            if settings.get(&key) == Some(&value) {
                 return;
             }
 
-            settings.insert(key, payload);
+            settings.insert(key, value);
         }
 
         self.notify(ClientEvent::SessionSettingChanged(session_id, key));
@@ -4896,13 +4896,13 @@ pub(super) struct Inner {
     // plain mutex is no risk to a cycle.
     graph_clock: Mutex<GraphClock>,
     // Application-level JSON configuration, persisted by key.
-    config: Mutex<BTreeMap<ConfigKey, String>>,
+    config: Mutex<BTreeMap<ConfigKey, Value<Global>>>,
     // The saved ways of looking at the mixer. Always holds
     // `SessionId::DEFAULT`, which is what a client falls back to.
     sessions: Mutex<BTreeMap<SessionId, Session>>,
     // The same shape as `config`, one set per session: what a surface is
     // showing, as opposed to what livemix is doing.
-    session_config: Mutex<BTreeMap<SessionId, BTreeMap<ConfigKey, String>>>,
+    session_config: Mutex<BTreeMap<SessionId, BTreeMap<ConfigKey, Value<Global>>>>,
     ports: Mutex<HashMap<PortId, Port>>,
     buses: Mutex<HashMap<BusId, Bus>>,
     // Faders that carry no signal, only the strips assigned to them.

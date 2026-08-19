@@ -18,13 +18,13 @@ use crate::shared;
 #[derive(Debug)]
 pub(crate) struct Config {
     /// Application-level JSON configuration values.
-    pub(crate) config: BTreeMap<ConfigKey, String>,
+    pub(crate) config: BTreeMap<ConfigKey, Value<Global>>,
     /// The saved ways of looking at the mixer. Always holds at least
     /// [`SessionId::DEFAULT`].
     pub(crate) sessions: BTreeMap<SessionId, Session>,
     /// The application-level JSON configuration each session keeps to itself,
     /// keyed the same way [`Config::config`] is.
-    pub(crate) session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, String>>,
+    pub(crate) session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, Value<Global>>>,
     /// Ports.
     pub(crate) ports: Vec<Port>,
     /// Buses.

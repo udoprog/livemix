@@ -11,9 +11,9 @@
 
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, Global, Value, is_default};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized version falls
 /// back to the default, which for this setting means the data directory livemix
@@ -26,38 +26,44 @@ const VERSION: u32 = 1;
 /// Kebab-case like every other key livemix stores, spelled on the envelope
 /// rather than field by field so that the first multi-word field added here is
 /// not a decision.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
     /// Absent is livemix having no opinion, which means the data directory it
     /// works out for itself. Left out when it is absent for the reason every
     /// other stored envelope leaves a default out: what is in the row is then
     /// what somebody actually set.
-    #[serde(default, skip_serializing_if = "is_default")]
-    directory: Option<PathBuf>,
+    ///
+    /// **Text rather than a `PathBuf`**, because this envelope is read in a
+    /// browser as well as on the server: musli has no path encoding for
+    /// `wasm32-unknown-unknown`, which is neither Unix nor Windows, and what
+    /// belongs in JSON is the name as it was typed anyway. A path that is not
+    /// valid UTF-8 is one nobody can type into the field that sets it.
+    #[musli(default, skip_encoding_if = is_default)]
+    directory: Option<String>,
     /// What a zoom holds still. Left out when it is livemix's own answer, like
     /// every other default here.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     zoom_focus: ZoomFocus,
     /// Whether stopping puts the playhead back where the pass began.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     return_on_stop: bool,
     /// Whether a drag lands on things.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     snap: bool,
     /// How far apart the grid lines are, in seconds. Absent is livemix's own
     /// answer, which is [`TracksConfig::DEFAULT_GRID`].
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     grid: Option<f64>,
     /// How wide a lane's head is. Absent is livemix's own answer, and adding it
     /// costs no version bump for the reason every optional field here does not:
     /// a payload from before it reads as one nobody has set, which is exactly
     /// what it was.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     head_width: Option<u32>,
     /// A tempo and a time signature, where the grid is musical.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     tempo: Option<Tempo>,
 }
 
@@ -67,8 +73,8 @@ struct Stored {
 /// things are; a grid of beats says where they *belong*, and the line that
 /// matters most is the one at the top of each bar — which is why a bar is drawn
 /// differently from the beats inside it rather than being left to be counted.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub struct Tempo {
     /// Beats per minute.
     pub bpm: f64,
@@ -156,8 +162,8 @@ impl Tempo {
 /// where you are pointing. Which is right depends on what the hand is doing —
 /// following a take being recorded, or picking over one already there — so it is
 /// a setting rather than a decision.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub enum ZoomFocus {
     /// The playhead. The default: it is where the sound is, it is the one point
     /// on the timeline that means something without the pointer being anywhere,
@@ -357,15 +363,15 @@ impl TracksConfig {
 
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
-    pub fn decode(payload: &str) -> Option<Self> {
-        let stored: Stored = serde_json::from_str(payload).ok()?;
+    pub fn decode(value: &Value<Global>) -> Option<Self> {
+        let stored: Stored = crate::value_to(value)?;
 
         if stored.version != VERSION {
             return None;
         }
 
         Some(Self {
-            directory: stored.directory,
+            directory: stored.directory.map(PathBuf::from),
             zoom_focus: stored.zoom_focus,
             return_on_stop: stored.return_on_stop,
             snap: stored.snap,
@@ -375,10 +381,16 @@ impl TracksConfig {
         })
     }
 
-    pub fn encode(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(&Stored {
+    pub fn encode(&self) -> Option<Value<Global>> {
+        crate::value_of(&Stored {
             version: VERSION,
-            directory: self.directory.clone(),
+            // A path with no text form is dropped rather than refusing the whole
+            // envelope: every other setting in the row is still worth keeping,
+            // and a directory nobody can spell is one nobody chose here.
+            directory: self
+                .directory
+                .as_deref()
+                .map(|path| path.to_string_lossy().into_owned()),
             zoom_focus: self.zoom_focus,
             return_on_stop: self.return_on_stop,
             snap: self.snap,
@@ -391,6 +403,20 @@ impl TracksConfig {
 
 #[cfg(test)]
 mod tests {
+    /// A stored payload, as the column holds it. Written out as JSON in these
+    /// tests because that is what an older livemix left behind and what this has
+    /// to go on reading — a `Stored` built in Rust would only ever test this
+    /// build against itself.
+    fn stored(json: &str) -> crate::Value<crate::Global> {
+        crate::value_from_json(json).expect("a payload is JSON")
+    }
+
+    /// The other way round: what a setting actually leaves in the column.
+    fn json(config: &TracksConfig) -> String {
+        use crate::ValueExt;
+        config.encode().and_then(|v| v.to_json()).expect("encodes")
+    }
+
     use std::path::PathBuf;
 
     use super::{Tempo, TracksConfig, VERSION, ZoomFocus};
@@ -464,8 +490,8 @@ mod tests {
     #[test]
     fn an_unreadable_setting_leaves_it_to_livemix() {
         let ahead = format!(r#"{{"version":{}}}"#, VERSION + 1);
-        assert_eq!(TracksConfig::decode(&ahead), None);
-        assert_eq!(TracksConfig::decode("null"), None);
+        assert_eq!(TracksConfig::decode(&stored(&ahead)), None);
+        assert_eq!(TracksConfig::decode(&stored("null")), None);
         assert_eq!(TracksConfig::default().directory, None);
     }
 
@@ -480,7 +506,7 @@ mod tests {
         let payload = format!(r#"{{"version":{VERSION}}}"#);
 
         assert_eq!(
-            TracksConfig::decode(&payload),
+            TracksConfig::decode(&stored(&payload)),
             Some(TracksConfig {
                 directory: None,
                 zoom_focus: ZoomFocus::Playhead,
@@ -497,15 +523,15 @@ mod tests {
     /// chose rather than restating what livemix does anyway.
     #[test]
     fn the_default_focus_is_not_written_down() {
-        let payload = TracksConfig::default().encode().unwrap();
+        // Asserted on the JSON rather than on the value, because the whole of
+        // what `skip_encoding_if` is for is what the *row* ends up holding.
+        let payload = json(&TracksConfig::default());
         assert!(!payload.contains("zoom-focus"), "{payload}");
 
-        let payload = TracksConfig {
+        let payload = json(&TracksConfig {
             zoom_focus: ZoomFocus::Pointer,
             ..TracksConfig::default()
-        }
-        .encode()
-        .unwrap();
+        });
 
         assert!(payload.contains(r#""zoom-focus":"pointer""#), "{payload}");
     }

@@ -23,9 +23,9 @@
 use core::fmt;
 use core::str::FromStr;
 
-use serde::{Deserialize, Serialize};
+use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, Global, Value, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults, which for this setting means the introduction is
@@ -33,13 +33,13 @@ use crate::{ConfigField, ConfigKey, ConfigScope, is_default};
 const VERSION: u32 = 1;
 
 /// JSON envelope for [`TutorialConfig`].
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
     /// The highest section version that has been read, as text, so a row can be
     /// read by eye on the raw settings page. Absent is nobody having said so.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[musli(default, skip_encoding_if = is_default)]
     cutoff: Option<String>,
 }
 
@@ -71,8 +71,8 @@ impl TutorialConfig {
 
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
-    pub fn decode(payload: &str) -> Option<Self> {
-        let stored: Stored = serde_json::from_str(payload).ok()?;
+    pub fn decode(value: &Value<Global>) -> Option<Self> {
+        let stored: Stored = crate::value_to(value)?;
 
         if stored.version != VERSION {
             return None;
@@ -87,8 +87,8 @@ impl TutorialConfig {
         })
     }
 
-    pub fn encode(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(&Stored {
+    pub fn encode(&self) -> Option<Value<Global>> {
+        crate::value_of(&Stored {
             version: VERSION,
             cutoff: self.cutoff.map(|v| v.to_string()),
         })
@@ -173,6 +173,14 @@ impl fmt::Display for Version {
 
 #[cfg(test)]
 mod tests {
+    /// A stored payload, as the column holds it. Written out as JSON in these
+    /// tests because that is what an older livemix left behind and what this has
+    /// to go on reading — a `Stored` built in Rust would only ever test this
+    /// build against itself.
+    fn stored(json: &str) -> crate::Value<crate::Global> {
+        crate::value_from_json(json).expect("a payload is JSON")
+    }
+
     use super::{TutorialConfig, VERSION, Version};
 
     #[test]
@@ -222,10 +230,10 @@ mod tests {
     /// swallowed: the safe answer to "how much have they read" is none of it.
     #[test]
     fn an_unreadable_setting_owes_everything() {
-        assert_eq!(TutorialConfig::decode("{}"), None);
-        assert_eq!(TutorialConfig::decode("null"), None);
+        assert_eq!(TutorialConfig::decode(&stored("{}")), None);
+        assert_eq!(TutorialConfig::decode(&stored("null")), None);
         assert_eq!(
-            TutorialConfig::decode(&format!(r#"{{"version":{}}}"#, VERSION + 1)),
+            TutorialConfig::decode(&stored(&format!(r#"{{"version":{}}}"#, VERSION + 1))),
             None
         );
 
@@ -234,7 +242,7 @@ mod tests {
         let bad = format!(r#"{{"version":{VERSION},"cutoff":"tomorrow"}}"#);
 
         assert_eq!(
-            TutorialConfig::decode(&bad),
+            TutorialConfig::decode(&stored(&bad)),
             Some(TutorialConfig { cutoff: None })
         );
     }

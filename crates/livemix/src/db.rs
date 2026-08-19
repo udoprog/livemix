@@ -491,7 +491,7 @@ struct Write {
 enum Op {
     UpsertConfig {
         key: ConfigKey,
-        payload: String,
+        value: Value<Global>,
     },
     /// One row of the `cache` table: something worked out that is worth not
     /// working out again. What the value *is* depends on the key; see
@@ -509,11 +509,6 @@ enum Op {
         value: Value<Global>,
     },
     /// One of a session's application-level JSON settings.
-    UpsertSessionSetting {
-        id: SessionId,
-        key: ConfigKey,
-        payload: String,
-    },
     /// A setting that is gone rather than changed: a window nothing can open
     /// again, whose row would otherwise be read back on the next join.
     RemoveConfig {
@@ -1075,9 +1070,9 @@ impl Db {
             // somebody who has never been told anything, which is exactly what
             // a database that has just been made is.
             if !self.tutorial
-                && let Ok(payload) = api::TutorialConfig::READ_EVERYTHING.encode()
+                && let Some(value) = api::TutorialConfig::READ_EVERYTHING.encode()
             {
-                config.config.insert(api::TutorialConfig::KEY, payload);
+                config.config.insert(api::TutorialConfig::KEY, value);
             }
 
             self.persist_initial(&config).await?;
@@ -1186,7 +1181,9 @@ impl Db {
             return Ok(None);
         };
 
-        let config = api::ServerConfig::decode(&payload);
+        let config = api::value_from_json(&payload)
+            .as_ref()
+            .and_then(api::ServerConfig::decode);
 
         if config.is_none() {
             tracing::warn!("Ignoring an unreadable {} setting", api::ServerConfig::KEY);
@@ -1212,9 +1209,9 @@ impl Db {
         let mut ops: Vec<Op> = config
             .config
             .iter()
-            .map(|(key, payload)| Op::UpsertConfig {
+            .map(|(key, value)| Op::UpsertConfig {
                 key: *key,
-                payload: payload.clone(),
+                value: value.clone(),
             })
             .collect();
 
@@ -1229,10 +1226,10 @@ impl Db {
         ops.extend(config.session_config.iter().flat_map(|(&id, settings)| {
             settings
                 .iter()
-                .map(move |(key, payload)| Op::UpsertSessionSetting {
+                .map(move |(key, value)| Op::UpsertSessionConfig {
                     id,
                     key: *key,
-                    payload: payload.clone(),
+                    value: value.clone(),
                 })
         }));
 
@@ -1349,10 +1346,10 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
         Key::Config(key) => {
             let config = state.config().lock();
 
-            if let Some(payload) = config.get(&key) {
+            if let Some(value) = config.get(&key) {
                 ops.push(Op::UpsertConfig {
                     key,
-                    payload: payload.clone(),
+                    value: value.clone(),
                 });
             }
         }
@@ -1376,11 +1373,11 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
         Key::SessionSetting(id, key) => {
             let config = state.session_config().lock();
 
-            if let Some(payload) = config.get(&id).and_then(|settings| settings.get(&key)) {
-                ops.push(Op::UpsertSessionSetting {
+            if let Some(value) = config.get(&id).and_then(|settings| settings.get(&key)) {
+                ops.push(Op::UpsertSessionConfig {
                     id,
                     key,
-                    payload: payload.clone(),
+                    value: value.clone(),
                 });
             }
         }
@@ -1990,8 +1987,8 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
 fn apply_one(w: &mut Write, op: Op) -> Result<()> {
     {
         match op {
-            Op::UpsertConfig { key, payload } => {
-                w.upsert_config.execute((key, payload))?;
+            Op::UpsertConfig { key, value } => {
+                w.upsert_config.execute((key, json_value(&value)))?;
             }
             Op::UpsertCache { key, value } => {
                 w.upsert_cache.execute((key, value))?;
@@ -2002,9 +1999,6 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             Op::UpsertSessionConfig { id, key, value } => {
                 w.upsert_session_config
                     .execute((id, key, value.to_json()))?;
-            }
-            Op::UpsertSessionSetting { id, key, payload } => {
-                w.upsert_session_config.execute((id, key, payload))?;
             }
             Op::RemoveConfig { key } => {
                 w.delete_config.execute((key,))?;
@@ -2278,7 +2272,6 @@ fn op_name(op: &Op) -> &'static str {
         Op::UpsertCache { .. } => "UpsertCache",
         Op::UpsertSession(..) => "UpsertSession",
         Op::UpsertSessionConfig { .. } => "UpsertSessionConfig",
-        Op::UpsertSessionSetting { .. } => "UpsertSessionSetting",
         Op::RemoveSessionSetting { .. } => "RemoveSessionSetting",
         Op::RemoveSession(..) => "RemoveSession",
         Op::RemoveConfig { .. } => "RemoveConfig",
@@ -2685,7 +2678,14 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut q = r.select_config.query()?;
 
     while let Some((key, payload)) = q.next()? {
-        app_config.insert(key, payload);
+        // A row this build cannot read is skipped rather than carried around as
+        // a setting nothing can use — the same forgiveness a keyed value gets.
+        let Some(value) = api::value_from_json(&payload) else {
+            tracing::warn!(%key, "Skipping unreadable setting");
+            continue;
+        };
+
+        app_config.insert(key, value);
     }
 
     let mut sessions = BTreeMap::new();
@@ -2704,17 +2704,23 @@ fn load_all(r: &mut Read) -> Result<Config> {
     }
 
     // **One table, two halves, told apart by the key.** `ConfigField::SESSION`
-    // is what a session *is* — its name and its colours, read as a keyed value
-    // like a strip's — and every other key is a JSON document it is *showing*,
-    // which this side never looks inside and carries as the text it is.
-    let mut session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, String>> = BTreeMap::new();
+    // is what a session *is* — its name and its colours — and every other key is
+    // a setting it is *showing*, which this side never looks inside. Both are
+    // values; only what reads them differs.
+    let mut session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, Value<Global>>> =
+        BTreeMap::new();
     let mut q = r.select_session_config.query()?;
 
     while let Some((id, key, payload)) = q.next()? {
+        let Some(value) = api::value_from_json(&payload) else {
+            tracing::warn!(%key, "Skipping unreadable session setting");
+            continue;
+        };
+
         let own = ConfigField::from_key(&key).is_some_and(|f| ConfigField::SESSION.contains(&f));
 
         if !own {
-            session_config.entry(id).or_default().insert(key, payload);
+            session_config.entry(id).or_default().insert(key, value);
             continue;
         }
 
@@ -2722,11 +2728,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             continue;
         };
 
-        // A value this build cannot read leaves the default standing, exactly
-        // as a key it has no field for does.
-        if let Some(value) = api::value_from_json(&payload) {
-            session.set_config(key, &value);
-        }
+        session.set_config(key, &value);
     }
 
     let mut ports = Vec::new();
@@ -3390,6 +3392,12 @@ mod tests {
     // value rather than a column of its own now.
     use api::Rule;
 
+    /// A stored application-level setting, as the column holds it: a JSON
+    /// document the component that owns the key decodes.
+    fn stored(json: &str) -> Value<Global> {
+        api::value_from_json(json).expect("a payload is JSON")
+    }
+
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use crate::shared::Shared;
@@ -3439,7 +3447,7 @@ mod tests {
         for n in 0..20 {
             client
                 .shared()
-                .set_config(key, format!(r#"{{"version":{n}}}"#));
+                .set_config(key, stored(&format!(r#"{{"version":{n}}}"#)));
         }
 
         let ops = batch(&client);
@@ -3447,7 +3455,7 @@ mod tests {
         assert_eq!(ops.len(), 1, "twenty writes to one key are one row");
         assert!(matches!(
             &ops[0],
-            Op::UpsertConfig { key: k, payload } if *k == key && payload == r#"{"version":19}"#
+            Op::UpsertConfig { key: k, value } if *k == key && value.to_json().as_deref() == Some(r#"{"version":19}"#)
         ));
     }
 
@@ -3462,7 +3470,7 @@ mod tests {
             let client = shared.notify_client();
             let state = client.shared();
 
-            state.set_session_setting(SessionId::DEFAULT, key, r#"{"version":6}"#.to_owned());
+            state.set_session_setting(SessionId::DEFAULT, key, stored(r#"{"version":6}"#));
             state.remove_session_setting(SessionId::DEFAULT, key);
             batch(&client)
         };
@@ -3478,16 +3486,16 @@ mod tests {
             let client = shared.notify_client();
             let state = client.shared();
 
-            state.set_session_setting(SessionId::DEFAULT, key, r#"{"version":6}"#.to_owned());
+            state.set_session_setting(SessionId::DEFAULT, key, stored(r#"{"version":6}"#));
             state.remove_session_setting(SessionId::DEFAULT, key);
-            state.set_session_setting(SessionId::DEFAULT, key, r#"{"version":6}"#.to_owned());
+            state.set_session_setting(SessionId::DEFAULT, key, stored(r#"{"version":6}"#));
             batch(&client)
         };
 
         assert_eq!(write_last.len(), 1);
         assert!(matches!(
             &write_last[0],
-            Op::UpsertSessionSetting { id, key: k, .. } if *id == SessionId::DEFAULT && *k == key
+            Op::UpsertSessionConfig { id, key: k, .. } if *id == SessionId::DEFAULT && *k == key
         ));
     }
 
@@ -4040,7 +4048,7 @@ mod tests {
                 vec![
                     Op::UpsertConfig {
                         key,
-                        payload: r#"{"version":1}"#.to_owned(),
+                        value: stored(r#"{"version":1}"#),
                     },
                     // No such port, so `port_config.port_id` has nothing to
                     // reference and the statement fails inside the transaction.
@@ -4173,7 +4181,7 @@ mod tests {
                 &mut w,
                 vec![Op::UpsertConfig {
                     key: api::ConfigField::Layout.key(),
-                    payload: payload.to_owned(),
+                    value: stored(payload),
                 }],
             )?;
         }
@@ -4183,8 +4191,8 @@ mod tests {
             config
                 .config
                 .get(&api::ConfigField::Layout.key())
-                .map(String::as_str),
-            Some(payload)
+                .and_then(|v| v.to_json()),
+            Some(payload.to_owned())
         );
         Ok(())
     }
@@ -4767,25 +4775,25 @@ mod tests {
                         key: api::ConfigField::Color.key(),
                         value: Value::from("#ff0000".to_owned()),
                     },
-                    Op::UpsertSessionSetting {
+                    Op::UpsertSessionConfig {
                         id: SessionId::DEFAULT,
                         key: api::ConfigField::Layout.key(),
-                        payload: r#"{"version":6}"#.to_owned(),
+                        value: stored(r#"{"version":6}"#),
                     },
-                    Op::UpsertSessionSetting {
+                    Op::UpsertSessionConfig {
                         id: SessionId::DEFAULT,
                         key: api::window_key(api::WindowId::new(0x1f)),
-                        payload: r#"{"version":1}"#.to_owned(),
+                        value: stored(r#"{"version":1}"#),
                     },
-                    Op::UpsertSessionSetting {
+                    Op::UpsertSessionConfig {
                         id: SessionId::DEFAULT,
                         key: api::dock_key(api::ConfigField::Left),
-                        payload: "30.0".to_owned(),
+                        value: stored("30.0"),
                     },
-                    Op::UpsertSessionSetting {
+                    Op::UpsertSessionConfig {
                         id: SessionId::DEFAULT,
                         key: api::mix_key(api::MixId::new(2)),
-                        payload: r#"{"version":3}"#.to_owned(),
+                        value: stored(r#"{"version":3}"#),
                     },
                 ],
             )?;
@@ -4809,7 +4817,11 @@ mod tests {
             rows,
             vec![
                 ("color".to_owned(), "\"#ff0000\"".to_owned()),
-                ("dock.left".to_owned(), "30.0".to_owned()),
+                // **`30`, not `30.0`.** A dock share is a number, and JSON has
+                // one kind of those: a whole real is written back whole. What
+                // survives a round trip is the reading, which is why nothing
+                // reads a setting by comparing its text.
+                ("dock.left".to_owned(), "30".to_owned()),
                 ("layout".to_owned(), r#"{"version":6}"#.to_owned()),
                 ("mix[0x2]".to_owned(), r#"{"version":3}"#.to_owned()),
                 ("name".to_owned(), r#""default""#.to_owned()),
