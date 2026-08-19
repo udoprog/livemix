@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use api::{ConfigValue, PluginKind};
+use api::{Global, PluginKind, Value};
 use dsp::Detector;
 use dsp::descriptor::compressor as param;
 
@@ -19,7 +19,7 @@ pub(super) struct Compressor {
 }
 
 impl Plugin for Compressor {
-    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, ConfigValue>, ctx: &Ctx) {
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value<Global>>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Compressor, settings, index);
 
         self.config = Config {

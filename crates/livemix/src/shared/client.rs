@@ -141,7 +141,7 @@ pub enum ClientEvent {
         host: ChainHost,
         plugin_id: PluginId,
         key: crate::plugins::ConfigKey,
-        value: api::ConfigValue,
+        value: api::Value<api::Global>,
     },
     /// One rendered analyzer view changed a normalized requirement.
     AnalyzerSettingChanged {
@@ -150,7 +150,7 @@ pub enum ClientEvent {
         target: Option<SampleTarget>,
         insertion: api::Insertion,
         key: crate::plugins::ConfigKey,
-        value: api::ConfigValue,
+        value: api::Value<api::Global>,
     },
     /// A rendered analyzer disappeared or its client disconnected.
     AnalyzerViewRemoved { client_id: usize, view_id: u32 },
@@ -715,7 +715,8 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use api::{
-        ChainHost, ConfigValue, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain,
+        ChainHost, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain, Value,
+        ValueExt,
     };
     use musli_web::api::ChannelId;
 
@@ -834,7 +835,7 @@ mod tests {
             Some(target),
             Insertion::PreFader,
             "bands",
-            &ConfigValue::Int(96),
+            &Value::i64(96),
         );
 
         let observer = shared.notify_client();
@@ -849,10 +850,11 @@ mod tests {
                     target: Some(event_target),
                     insertion: Insertion::PreFader,
                     ref key,
-                    value: ConfigValue::Int(96),
+                    ref value,
                 } if client_id == owner.index()
                     && event_target == target
                     && key.matches("bands")
+                    && value.as_i64() == Some(96)
             )
         }));
     }

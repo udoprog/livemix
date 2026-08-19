@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use api::{ConfigValue, MAX_CHANNELS, PluginKind};
+use api::{Global, MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::delay as param;
 
 use crate::audio_math as math;
@@ -119,7 +119,7 @@ impl Echo {
 }
 
 impl Plugin for Echo {
-    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, ConfigValue>, ctx: &Ctx) {
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value<Global>>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Delay, settings, index);
 
         let rate = ctx.rate;
@@ -249,7 +249,7 @@ fn tap_into(source: &[Vec<f32>; MAX_CHANNELS], channels: usize, tap: &mut Blocks
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ConfigValue, PluginKind};
+    use api::{Global, PluginKind, Value};
     use dsp::descriptor::delay as param;
 
     use super::{Aux, Blocks, ConfigKey, Ctx, Echo, Levels, Outs, Plugin};
@@ -258,7 +258,7 @@ mod tests {
 
     fn configured(overrides: &[(usize, f32)]) -> Echo {
         let descriptor = dsp::descriptor(PluginKind::Delay);
-        let mut settings: BTreeMap<ConfigKey, ConfigValue> = BTreeMap::new();
+        let mut settings: BTreeMap<ConfigKey, Value<Global>> = BTreeMap::new();
 
         for (index, desc) in descriptor.params.iter().enumerate() {
             let value = overrides

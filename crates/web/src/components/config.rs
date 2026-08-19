@@ -1,6 +1,6 @@
 use api::{
-    BusId, Channel, Color, ConfigField, ConfigValue, ControlTarget, DcaId, DcaTarget, Direction,
-    Insertion, Kind, PortId, Style,
+    BusId, Channel, Color, ConfigField, ControlTarget, DcaId, DcaTarget, Direction, Insertion,
+    Kind, PortId, Style,
 };
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -256,16 +256,12 @@ impl Component for Config {
                 self.set_config_value(
                     ctx,
                     ConfigField::Desktop,
-                    ConfigValue::Int(i64::from(desktop)),
+                    api::Value::i64(i64::from(desktop)),
                 );
                 false
             }
             Msg::SetDevice(device) => {
-                self.set_config_value(
-                    ctx,
-                    ConfigField::Device,
-                    ConfigValue::Int(i64::from(device)),
-                );
+                self.set_config_value(ctx, ConfigField::Device, api::Value::i64(i64::from(device)));
                 false
             }
         }
@@ -822,12 +818,17 @@ impl Config {
     /// Each key travels on its own, so changing a colour says only that the
     /// colour changed rather than restating everything the target is.
     fn set_config(&mut self, ctx: &Context<Self>, field: ConfigField, value: String) {
-        self.set_config_value(ctx, field, ConfigValue::Text(value));
+        self.set_config_value(ctx, field, api::Value::from(value));
     }
 
     /// The same, for a setting that is not text: `desktop` is a toggle, stored
     /// as the integer every other toggle in a keyed table is.
-    fn set_config_value(&mut self, ctx: &Context<Self>, field: ConfigField, value: ConfigValue) {
+    fn set_config_value(
+        &mut self,
+        ctx: &Context<Self>,
+        field: ConfigField,
+        value: api::Value<api::Global>,
+    ) {
         match ctx.props().target {
             ConfigTarget::Port(port_id) => self.global.set_port_config(port_id, field.key(), value),
             ConfigTarget::Bus(bus_id) => self.global.set_bus_config(bus_id, field.key(), value),

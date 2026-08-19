@@ -1371,7 +1371,8 @@ impl Component for Tracks {
                     return false;
                 };
 
-                self.global.set_track_state(track_id, gain, state.1, state.2);
+                self.global
+                    .set_track_state(track_id, gain, state.1, state.2);
                 false
             }
             Msg::ArmRemove(track_id) => {
@@ -1413,7 +1414,7 @@ impl Component for Tracks {
                 self.global.set_track_config(
                     track_id,
                     api::ConfigField::Name.key(),
-                    api::ConfigValue::Text(name),
+                    api::Value::from(name),
                 );
 
                 true
@@ -1427,7 +1428,7 @@ impl Component for Tracks {
                 self.global.set_track_config(
                     track_id,
                     api::ConfigField::Name.key(),
-                    api::ConfigValue::Text(String::new()),
+                    api::Value::from(String::new()),
                 );
 
                 true
@@ -1715,7 +1716,7 @@ impl Component for Tracks {
                 self.global.set_track_config(
                     track_id,
                     api::ConfigField::Height.key(),
-                    api::ConfigValue::Int(i64::from(height)),
+                    api::Value::i64(i64::from(height)),
                 );
 
                 false

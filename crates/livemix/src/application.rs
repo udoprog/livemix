@@ -431,16 +431,13 @@ where
         // mixer over that would be absurd.
         {
             match db.load_cache(api::ConfigField::Timings).await {
-                Ok(Some(value)) => match value.as_blob() {
-                    Some(bytes) => match api::TimingsHistoryEvent::from_storage(bytes) {
-                        Ok(history) => shared
-                            .shared()
-                            .restore_timings_history(history.first, history.samples),
-                        Err(error) => {
-                            tracing::warn!("Discarding unreadable timing history: {error}");
-                        }
-                    },
-                    None => tracing::warn!("Cached timing history was not a blob, discarding"),
+                Ok(Some(bytes)) => match api::TimingsHistoryEvent::from_storage(&bytes) {
+                    Ok(history) => shared
+                        .shared()
+                        .restore_timings_history(history.first, history.samples),
+                    Err(error) => {
+                        tracing::warn!("Discarding unreadable timing history: {error}");
+                    }
                 },
                 Ok(None) => {}
                 Err(error) => tracing::warn!("Failed to read cached timing history: {error}"),
@@ -451,14 +448,11 @@ where
             // what it costs is the ability to undo edits made before this start,
             // which is exactly what a cache losing its row is meant to cost.
             match db.load_cache(api::ConfigField::History).await {
-                Ok(Some(value)) => match value.as_blob() {
-                    Some(bytes) => match musli::storage::from_slice(bytes) {
-                        Ok(history) => shared.shared().restore_history(history),
-                        Err(error) => {
-                            tracing::warn!("Discarding unreadable edit history: {error}");
-                        }
-                    },
-                    None => tracing::warn!("Cached edit history was not a blob, discarding"),
+                Ok(Some(bytes)) => match musli::storage::from_slice(&bytes) {
+                    Ok(history) => shared.shared().restore_history(history),
+                    Err(error) => {
+                        tracing::warn!("Discarding unreadable edit history: {error}");
+                    }
                 },
                 Ok(None) => {}
                 Err(error) => tracing::warn!("Failed to read cached edit history: {error}"),
@@ -919,10 +913,7 @@ where
 
             match history.to_storage() {
                 Ok(bytes) => {
-                    if let Err(error) = db
-                        .store_cache(api::ConfigField::Timings, api::ConfigValue::Blob(bytes))
-                        .await
-                    {
+                    if let Err(error) = db.store_cache(api::ConfigField::Timings, bytes).await {
                         tracing::error!("Failed to persist timing history: {error}");
                     }
                 }

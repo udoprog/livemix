@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use api::{ChainHost, ConfigValue, Insertion, PluginId, PluginKind, PluginTap, Sidechain};
+use api::{ChainHost, Global, Insertion, PluginId, PluginKind, PluginTap, Sidechain, Value};
 
 use crate::audio_math as math;
 use crate::mixer::{Sidechains, SpectrumTap, TapRoute, Taps};
@@ -46,7 +46,7 @@ struct Slot {
     /// plane only; the audio path reads [`Taps`], which is where these end up.
     taps: Vec<PluginTap>,
     /// Canonical persisted settings, adopted on the control-plane pass.
-    settings: BTreeMap<ConfigKey, ConfigValue>,
+    settings: BTreeMap<ConfigKey, Value<Global>>,
     /// Whether the plugin has been configured at least once.
     configured: bool,
     /// The rate the plugin was last configured for.
@@ -76,7 +76,7 @@ impl Slot {
         sidechain: Sidechain,
         output: u8,
         taps: Vec<PluginTap>,
-        settings: BTreeMap<ConfigKey, ConfigValue>,
+        settings: BTreeMap<ConfigKey, Value<Global>>,
         levels: Arc<AtomicPluginLevels>,
         spectrum_cell: Arc<AtomicSpectrum>,
     ) -> Self {
@@ -122,7 +122,7 @@ impl Slot {
     }
 
     /// Adopt one normalized setting without rebuilding this runtime slot.
-    fn set_setting(&mut self, key: &ConfigKey, value: &ConfigValue) -> bool {
+    fn set_setting(&mut self, key: &ConfigKey, value: &Value<Global>) -> bool {
         if self.settings.get(key) == Some(value) {
             return false;
         }
@@ -415,7 +415,7 @@ impl Chain {
     }
 
     /// Apply one setting delta to the runtime slot it addresses.
-    fn set_setting(&mut self, plugin_id: PluginId, key: &ConfigKey, value: &ConfigValue) -> bool {
+    fn set_setting(&mut self, plugin_id: PluginId, key: &ConfigKey, value: &Value<Global>) -> bool {
         let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == plugin_id) else {
             return false;
         };
@@ -506,7 +506,7 @@ struct Wanted {
     sidechain: Sidechain,
     output: u8,
     taps: Vec<PluginTap>,
-    settings: BTreeMap<ConfigKey, ConfigValue>,
+    settings: BTreeMap<ConfigKey, Value<Global>>,
     levels: Arc<AtomicPluginLevels>,
     spectrum: Arc<AtomicSpectrum>,
 }
@@ -556,7 +556,7 @@ impl Inserts {
         &mut self,
         plugin_id: PluginId,
         key: &ConfigKey,
-        value: &ConfigValue,
+        value: &Value<Global>,
     ) -> bool {
         // A valid chain contains an id exactly once. Updating both halves keeps
         // this robust while a structural event is moving a slot between them.
@@ -625,7 +625,7 @@ impl Inserts {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ConfigValue, PluginId, PluginKind, Sidechain};
+    use api::{PluginId, PluginKind, Sidechain, Value};
 
     use crate::shared::{AtomicPluginLevels, AtomicSpectrum};
 
@@ -658,7 +658,7 @@ mod tests {
         };
 
         let key = " band [ 0 ] . gain ".parse::<ConfigKey>().unwrap();
-        let value = ConfigValue::Float(6.0);
+        let value = Value::f64(6.0);
         assert!(chain.set_setting(changed, &key, &value));
 
         assert_eq!(key.to_string(), "band[0].gain");

@@ -15,8 +15,8 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 
 use api::{
-    BusId as ApiBusId, ChannelMap, ConfigValue, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PluginTap, Polarity, PortId as ApiPortId, Sidechain,
+    BusId as ApiBusId, ChannelMap, Global, Insertion, Kind, MeterLevels, PluginId, PluginKind,
+    PluginTap, Polarity, PortId as ApiPortId, Sidechain, Value,
 };
 
 use crate::plugins::ConfigKey;
@@ -313,7 +313,7 @@ type TestPlayback = (
 type Attached = Option<(
     Target,
     PluginKind,
-    BTreeMap<ConfigKey, ConfigValue>,
+    BTreeMap<ConfigKey, Value<Global>>,
     Sidechain,
     u8,
     Vec<PluginTap>,
@@ -508,7 +508,7 @@ impl Rig {
         if makeup_db != 0.0 {
             settings.insert(
                 "makeup".parse::<ConfigKey>().expect("descriptor key"),
-                ConfigValue::Float(makeup_db as f64),
+                Value::f64(makeup_db as f64),
             );
         }
 
@@ -542,7 +542,7 @@ impl Rig {
         &mut self,
         target: Target,
         kind: PluginKind,
-        settings: BTreeMap<ConfigKey, ConfigValue>,
+        settings: BTreeMap<ConfigKey, Value<Global>>,
         source: usize,
         insertion: Insertion,
     ) {
@@ -558,7 +558,7 @@ impl Rig {
         &mut self,
         target: Target,
         kind: PluginKind,
-        settings: BTreeMap<ConfigKey, ConfigValue>,
+        settings: BTreeMap<ConfigKey, Value<Global>>,
         sidechain: Sidechain,
     ) {
         self.attach_routed_builtin(
@@ -583,7 +583,7 @@ impl Rig {
         &mut self,
         target: Target,
         kind: PluginKind,
-        settings: BTreeMap<ConfigKey, ConfigValue>,
+        settings: BTreeMap<ConfigKey, Value<Global>>,
         output: u8,
         taps: impl IntoIterator<Item = (u8, usize, ChannelMap)>,
     ) {
@@ -615,7 +615,7 @@ impl Rig {
         &mut self,
         target: Target,
         kind: PluginKind,
-        settings: BTreeMap<ConfigKey, ConfigValue>,
+        settings: BTreeMap<ConfigKey, Value<Global>>,
         sidechain: Sidechain,
         output: u8,
         taps: Vec<PluginTap>,
@@ -1161,7 +1161,7 @@ impl Builder {
             if *makeup_db != 0.0 {
                 settings.insert(
                     "makeup".parse::<ConfigKey>().expect("descriptor key"),
-                    ConfigValue::Float(*makeup_db as f64),
+                    Value::f64(*makeup_db as f64),
                 );
             }
 
@@ -1247,8 +1247,8 @@ impl Builder {
                         .expect("descriptor key")
                 };
 
-                settings.insert(key("enabled"), ConfigValue::Int(1));
-                settings.insert(key("gain"), ConfigValue::Float(3.0));
+                settings.insert(key("enabled"), Value::i64(1));
+                settings.insert(key("gain"), Value::f64(3.0));
             }
 
             let chain = [Plugin::from_state(

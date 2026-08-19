@@ -19,6 +19,21 @@ use tracing::Instrument;
 use crate::shared::{self, ClientEvent};
 use crate::{Shared, SharedClient, SpectraFrame};
 
+/// A configuration value as it crosses the wire, which is the JSON its column
+/// holds.
+///
+/// **A `musli::value::Value` does not travel as itself**: decoding one asks the
+/// decoder what it is looking at, and the websocket's format is not
+/// self-describing. Negotiating one that is would not be enough either — the
+/// whole of the mixer's state goes out before a client has negotiated anything.
+///
+/// A value with no JSON of its own crosses as `null`, which reads back as
+/// nothing and therefore as the key's default. Nothing keyed produces one.
+fn json_value(value: &api::Value<api::Global>) -> String {
+    use api::ValueExt;
+    value.to_json().unwrap_or_else(|| String::from("null"))
+}
+
 /// What a websocket is served from: the mixer's own state, and the things
 /// alongside it which are not part of the model everyone is sharing.
 #[derive(Clone)]
@@ -524,7 +539,7 @@ async fn handler(
                         api::SessionConfigUpdatedEvent {
                             session_id,
                             key,
-                            value,
+                            value: json_value(&value),
                         },
                     ))?;
                 }
@@ -600,7 +615,7 @@ async fn handler(
                         api::PortConfigUpdatedEvent {
                             port_id,
                             key,
-                            value,
+                            value: json_value(&value),
                         },
                     ))?;
                 }
@@ -615,7 +630,11 @@ async fn handler(
                     };
 
                     server.broadcast(api::StateEvent::BusConfigUpdated(
-                        api::BusConfigUpdatedEvent { bus_id, key, value },
+                        api::BusConfigUpdatedEvent {
+                            bus_id,
+                            key,
+                            value: json_value(&value),
+                        },
                     ))?;
                 }
                 ClientEvent::PortRemoved(port_id) => {
@@ -710,7 +729,11 @@ async fn handler(
                     };
 
                     server.broadcast(api::StateEvent::DcaConfigUpdated(
-                        api::DcaConfigUpdatedEvent { dca_id, key, value },
+                        api::DcaConfigUpdatedEvent {
+                            dca_id,
+                            key,
+                            value: json_value(&value),
+                        },
                     ))?;
                 }
                 ClientEvent::DcaRemoved(dca_id) => {
@@ -760,7 +783,7 @@ async fn handler(
                         api::TrackConfigUpdatedEvent {
                             track_id,
                             key,
-                            value,
+                            value: json_value(&value),
                         },
                     ))?;
                 }
@@ -1068,24 +1091,24 @@ async fn handler(
     fn dca_config_event(
         dca_id: api::DcaId,
         field: api::ConfigField,
-        value: api::ConfigValue,
+        value: api::Value<api::Global>,
     ) -> api::StateEvent {
         api::StateEvent::DcaConfigUpdated(api::DcaConfigUpdatedEvent {
             dca_id,
             key: field.key(),
-            value,
+            value: json_value(&value),
         })
     }
 
     fn port_config_event(
         port_id: api::PortId,
         field: api::ConfigField,
-        value: api::ConfigValue,
+        value: api::Value<api::Global>,
     ) -> api::StateEvent {
         api::StateEvent::PortConfigUpdated(api::PortConfigUpdatedEvent {
             port_id,
             key: field.key(),
-            value,
+            value: json_value(&value),
         })
     }
 
@@ -1105,12 +1128,12 @@ async fn handler(
     fn session_config_event(
         session_id: api::SessionId,
         field: api::ConfigField,
-        value: api::ConfigValue,
+        value: api::Value<api::Global>,
     ) -> api::StateEvent {
         api::StateEvent::SessionConfigUpdated(api::SessionConfigUpdatedEvent {
             session_id,
             key: field.key(),
-            value,
+            value: json_value(&value),
         })
     }
 
@@ -1167,12 +1190,12 @@ async fn handler(
     fn bus_config_event(
         bus_id: api::BusId,
         field: api::ConfigField,
-        value: api::ConfigValue,
+        value: api::Value<api::Global>,
     ) -> api::StateEvent {
         api::StateEvent::BusConfigUpdated(api::BusConfigUpdatedEvent {
             bus_id,
             key: field.key(),
-            value,
+            value: json_value(&value),
         })
     }
 
@@ -1216,12 +1239,12 @@ async fn handler(
     fn track_config_event(
         track_id: api::TrackId,
         field: api::ConfigField,
-        value: api::ConfigValue,
+        value: api::Value<api::Global>,
     ) -> api::StateEvent {
         api::StateEvent::TrackConfigUpdated(api::TrackConfigUpdatedEvent {
             track_id,
             key: field.key(),
-            value,
+            value: json_value(&value),
         })
     }
 
@@ -1411,7 +1434,7 @@ async fn handler(
             enabled: p.enabled,
             settings: p
                 .settings()
-                .map(|(key, value)| (key.to_string(), value.clone()))
+                .map(|(key, value)| (key.to_string(), json_value(value)))
                 .collect(),
             sidechain: p.sidechain,
             output: p.output,
@@ -1707,7 +1730,11 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_port_config(request.port_id, request.key, request.value);
+                let Some(value) = api::value_from_json(&request.value) else {
+                    return Ok(());
+                };
+
+                shared.set_port_config(request.port_id, request.key, value);
                 outgoing.write(api::Empty);
             }
             api::Request::SetPortKind => {
@@ -1747,7 +1774,11 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_bus_config(request.bus_id, request.key, request.value);
+                let Some(value) = api::value_from_json(&request.value) else {
+                    return Ok(());
+                };
+
+                shared.set_bus_config(request.bus_id, request.key, value);
                 outgoing.write(api::Empty);
             }
             api::Request::SetBusKind => {
@@ -1790,7 +1821,11 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_dca_config(request.dca_id, request.key, request.value);
+                let Some(value) = api::value_from_json(&request.value) else {
+                    return Ok(());
+                };
+
+                shared.set_dca_config(request.dca_id, request.key, value);
                 outgoing.write(api::Empty);
             }
             api::Request::RemoveDca => {
@@ -2078,12 +2113,11 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_plugin_setting(
-                    request.host,
-                    request.plugin_id,
-                    request.key,
-                    &request.value,
-                );
+                let Some(value) = api::value_from_json(&request.value) else {
+                    return Ok(());
+                };
+
+                shared.set_plugin_setting(request.host, request.plugin_id, request.key, &value);
 
                 outgoing.write(api::Empty);
             }
@@ -2125,13 +2159,17 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
+                let Some(value) = api::value_from_json(&request.value) else {
+                    return Ok(());
+                };
+
                 shared.set_analyzer_setting(
                     self.client.index(),
                     request.view_id,
                     request.target,
                     request.insertion,
                     request.key,
-                    &request.value,
+                    &value,
                 );
 
                 outgoing.write(api::Empty);
@@ -2208,7 +2246,11 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_session_config(request.session_id, request.key, request.value);
+                let Some(value) = api::value_from_json(&request.value) else {
+                    return Ok(());
+                };
+
+                shared.set_session_config(request.session_id, request.key, value);
 
                 outgoing.write(api::Empty);
             }
@@ -2338,7 +2380,11 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_track_config(request.track_id, request.key, request.value);
+                let Some(value) = api::value_from_json(&request.value) else {
+                    return Ok(());
+                };
+
+                shared.set_track_config(request.track_id, request.key, value);
                 outgoing.write(api::Empty);
             }
             api::Request::SetTrackTap => {

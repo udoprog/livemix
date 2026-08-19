@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, ConfigValue, DcaId,
-    DcaTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity,
-    PortId, RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget,
+    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, DcaId, DcaTarget,
+    Direction, Global, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity,
+    PortId, RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, Value,
+    ValueExt,
 };
 
 use crate::shared;
@@ -261,7 +262,7 @@ impl Session {
     }
 
     /// Apply one stored configuration value. See [`Port::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -269,7 +270,7 @@ impl Session {
         match field {
             ConfigField::Name => {
                 if let Some(name) = api::as_name(value) {
-                    self.name = name.to_owned();
+                    self.name = name;
                 }
             }
             ConfigField::Color | ConfigField::TextColor => {
@@ -349,7 +350,7 @@ impl Port {
     /// A key this build has no field for, or a value of the wrong shape for the
     /// field it names, leaves the default standing, so a database written by a
     /// newer build stays readable.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -357,7 +358,7 @@ impl Port {
         match field {
             ConfigField::Name => {
                 if let Some(name) = api::as_name(value) {
-                    self.name = name.to_owned();
+                    self.name = name;
                 }
             }
             ConfigField::Channel => {
@@ -513,7 +514,7 @@ pub(crate) struct Dca {
 
 impl Dca {
     /// Apply one stored configuration value. See [`Port::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -521,7 +522,7 @@ impl Dca {
         match field {
             ConfigField::Name => {
                 if let Some(name) = api::as_name(value) {
-                    self.name = name.to_owned();
+                    self.name = name;
                 }
             }
             ConfigField::Color | ConfigField::TextColor => {
@@ -693,7 +694,7 @@ pub(crate) struct Bus {
 
 impl Bus {
     /// Apply one stored configuration value. See [`Port::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -701,7 +702,7 @@ impl Bus {
         match field {
             ConfigField::Name => {
                 if let Some(name) = api::as_name(value) {
-                    self.name = name.to_owned();
+                    self.name = name;
                 }
             }
             ConfigField::Color | ConfigField::TextColor => {
@@ -807,7 +808,7 @@ pub(crate) struct Plugin {
     pub(crate) enabled: bool,
     /// Every setting stored for it. A parameter that has never been written is
     /// simply absent, and falls back to its descriptor's default.
-    pub(crate) settings: BTreeMap<ConfigKey, ConfigValue>,
+    pub(crate) settings: BTreeMap<ConfigKey, Value<Global>>,
     /// Where its detector reads instead of its own input, or
     /// [`Sidechain::NONE`] for the ordinary case.
     pub(crate) sidechain: Sidechain,
@@ -879,7 +880,7 @@ pub(crate) struct Track {
 
 impl Track {
     /// Apply one stored configuration value. See [`Port::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -887,15 +888,15 @@ impl Track {
         match field {
             ConfigField::Name => {
                 if let Some(name) = api::as_name(value) {
-                    self.name = name.to_owned();
+                    self.name = name;
                 }
             }
             ConfigField::Color | ConfigField::TextColor => {
                 self.style.set_config(field, value);
             }
             ConfigField::Height => {
-                if let ConfigValue::Int(height) = value {
-                    self.height = (*height).clamp(0, i64::from(u32::MAX)) as u32;
+                if let Some(height) = value.as_i64() {
+                    self.height = height.clamp(0, i64::from(u32::MAX)) as u32;
                 }
             }
             // Everything that used to be a column, read back the same way a
@@ -1032,15 +1033,15 @@ impl Recording {
     /// reads as zero rather than wrapping round the unsigned end of the model.
     /// An absent `file` leaves the empty name the load drops the recording for,
     /// which is what an unreadable row has always been given.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
 
         match field {
             ConfigField::File => {
-                if let ConfigValue::Text(file) = value {
-                    self.file = file.clone();
+                if let Some(file) = value.as_string() {
+                    self.file = file;
                 }
             }
             ConfigField::Rate => {
@@ -1094,7 +1095,7 @@ impl Snippet {
     /// nothing, of no length, at the bottom of the stack, playing. A negative
     /// one is a row written by something other than livemix and reads as zero
     /// rather than wrapping round the unsigned end of the model.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value<Global>) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };

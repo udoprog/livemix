@@ -1057,6 +1057,10 @@ impl Component for App {
                             return false;
                         };
 
+                        let Some(value) = api::value_from_json(&value) else {
+                            return false;
+                        };
+
                         if !port.set_config(key, &value) {
                             return false;
                         }
@@ -1069,6 +1073,10 @@ impl Component for App {
                         let mut buses = self.global.buses().borrow_mut();
 
                         let Some(bus) = buses.get_mut(&bus_id) else {
+                            return false;
+                        };
+
+                        let Some(value) = api::value_from_json(&value) else {
                             return false;
                         };
 
@@ -1159,6 +1167,10 @@ impl Component for App {
                             return false;
                         };
 
+                        let Some(value) = api::value_from_json(&value) else {
+                            return false;
+                        };
+
                         if !dca.set_config(key, &value) {
                             return false;
                         }
@@ -1221,7 +1233,15 @@ impl Component for App {
                                 insertion,
                                 order,
                                 enabled,
-                                settings: settings.into_iter().collect(),
+                                // A parameter this build cannot read leaves the
+                                // plugin at its descriptor's default, exactly as an
+                                // absent one does.
+                                settings: settings
+                                    .into_iter()
+                                    .filter_map(|(key, value)| {
+                                        Some((key, api::value_from_json(&value)?))
+                                    })
+                                    .collect(),
                                 sidechain,
                                 output,
                                 taps,
@@ -1312,6 +1332,10 @@ impl Component for App {
                         let mut sessions = self.global.sessions().borrow_mut();
 
                         let Some(session) = sessions.get_mut(&session_id) else {
+                            return false;
+                        };
+
+                        let Some(value) = api::value_from_json(&value) else {
                             return false;
                         };
 
@@ -1647,6 +1671,10 @@ impl Component for App {
                         let mut tracks = self.global.tracks().borrow_mut();
 
                         let Some(track) = tracks.get_mut(&track_id) else {
+                            return false;
+                        };
+
+                        let Some(value) = api::value_from_json(&value) else {
                             return false;
                         };
 

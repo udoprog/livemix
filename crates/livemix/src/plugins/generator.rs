@@ -20,7 +20,7 @@
 
 use std::collections::BTreeMap;
 
-use api::{ConfigValue, MAX_CHANNELS, PluginKind};
+use api::{Global, MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::generator as param;
 
 use crate::audio_math as math;
@@ -251,7 +251,7 @@ impl Generator {
 }
 
 impl Plugin for Generator {
-    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, ConfigValue>, ctx: &Ctx) {
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value<Global>>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Generator, settings, index);
 
         let freq = get(param::FREQ);
@@ -381,7 +381,7 @@ impl Plugin for Generator {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ConfigValue, PluginKind};
+    use api::{Global, PluginKind, Value};
     use dsp::descriptor::generator as param;
 
     use super::{Aux, Blocks, ConfigKey, Ctx, Generator, Levels, Outs, Plugin};
@@ -390,7 +390,7 @@ mod tests {
     const FRAMES: usize = 512;
 
     /// Settings for the generator, starting from every descriptor default.
-    fn settings(overrides: &[(usize, f32)]) -> BTreeMap<ConfigKey, ConfigValue> {
+    fn settings(overrides: &[(usize, f32)]) -> BTreeMap<ConfigKey, Value<Global>> {
         let descriptor = dsp::descriptor(PluginKind::Generator);
         let mut settings = BTreeMap::new();
 

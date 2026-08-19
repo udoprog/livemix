@@ -8,10 +8,10 @@ use yew::prelude::*;
 use crate::error::{Error, ErrorSink, Message};
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
-    DcaId, DcaTarget, Direction, GlobalId, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
-    PluginKind, PluginLevels, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget,
-    SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, TransportState,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget, DcaId, DcaTarget,
+    Direction, GlobalId, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
+    PluginLevels, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId,
+    Sidechain, SnippetId, Style, TrackId, TrackTarget, TransportState, ValueExt,
 };
 // Brings in `ws`, and nothing else. Note that `ws::Channel` and the `api::Channel`
 // above are unrelated: one is this browser's connection, the other is a channel
@@ -130,6 +130,16 @@ where
     });
 }
 
+/// A configuration value as it crosses the wire, which is the JSON its column
+/// holds.
+///
+/// **A `musli::value::Value` does not travel as itself**: decoding one asks the
+/// decoder what it is looking at, and the websocket's format is not
+/// self-describing. See `api::Value`.
+fn json_value(value: &api::Value<api::Global>) -> String {
+    value.to_json().unwrap_or_else(|| String::from("null"))
+}
+
 /// Replace a field with a decoded value, reporting whether it changed anything.
 ///
 /// A value that did not decode leaves the field alone: the surface keeps
@@ -170,13 +180,13 @@ impl Session {
     }
 
     /// Apply one configuration value, reporting whether it changed anything.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value<api::Global>) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
+            ConfigField::Name => set(&mut self.name, api::as_name(value)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             _ => false,
         }
@@ -237,13 +247,13 @@ impl Bus {
     ///
     /// A key this build has no field for leaves the bus alone: the surface
     /// simply has nothing to draw with it.
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value<api::Global>) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
+            ConfigField::Name => set(&mut self.name, api::as_name(value)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             _ => false,
@@ -327,13 +337,13 @@ pub(crate) struct Dca {
 impl Dca {
     /// Apply one configuration value, reporting whether it changed anything.
     /// See [`Bus::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value<api::Global>) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
+            ConfigField::Name => set(&mut self.name, api::as_name(value)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             _ => false,
@@ -387,24 +397,24 @@ pub(crate) struct Track {
 impl Track {
     /// Apply one configuration value, reporting whether it changed anything.
     /// See [`Bus::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value<api::Global>) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
+            ConfigField::Name => set(&mut self.name, api::as_name(value)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             // How tall the lane is drawn. Zero is "never set", which draws the
             // height the window ships with — a stored zero and an absent row
             // have to mean the same thing, or a lane dragged to nothing comes
             // back as nothing.
-            ConfigField::Height => match value {
-                ConfigValue::Int(height) => set(
+            ConfigField::Height => match value.as_i64() {
+                Some(height) => set(
                     &mut self.height,
-                    Some((*height).clamp(0, i64::from(u32::MAX)) as u32),
+                    Some(height.clamp(0, i64::from(u32::MAX)) as u32),
                 ),
-                _ => false,
+                None => false,
             },
             _ => false,
         }
@@ -732,13 +742,13 @@ impl Port {
     }
 
     /// Apply one configuration value. See [`Bus::set_config`].
-    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &api::Value<api::Global>) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
+            ConfigField::Name => set(&mut self.name, api::as_name(value)),
             ConfigField::Channel => set(&mut self.channel, api::as_channel(value)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
@@ -845,7 +855,7 @@ pub(crate) struct Plugin {
     /// Whether it processes, as opposed to being bypassed in place.
     pub(crate) enabled: bool,
     /// Every setting the server has for it, keyed by parameter key.
-    pub(crate) settings: BTreeMap<String, ConfigValue>,
+    pub(crate) settings: BTreeMap<String, api::Value<api::Global>>,
     /// Where its detector reads instead of its own input, or
     /// [`Sidechain::NONE`] for the ordinary case.
     pub(crate) sidechain: Sidechain,
@@ -3416,7 +3426,12 @@ impl Global {
     }
 
     /// Store one of a track's configuration values.
-    pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: ConfigValue) {
+    pub(crate) fn set_track_config(
+        &self,
+        track_id: TrackId,
+        key: ConfigKey,
+        value: api::Value<api::Global>,
+    ) {
         // Applied here as it goes; see `set_port_config`.
         let changed = self
             .tracks()
@@ -3433,7 +3448,7 @@ impl Global {
             api::SetTrackConfigRequest {
                 track_id,
                 key,
-                value,
+                value: json_value(&value),
             },
         );
     }
@@ -3613,12 +3628,16 @@ impl Global {
     /// **These are the lane's own switches**, not the tapped strip's; see
     /// [`api::SetTrackStateRequest`].
     pub(crate) fn set_track_state(&self, track_id: TrackId, gain: f32, muted: bool, soloed: bool) {
-        let changed = self.tracks().borrow_mut().get_mut(&track_id).is_some_and(|t| {
-            let mut changed = set(&mut t.gain, Some(gain));
-            changed |= set(&mut t.muted, Some(muted));
-            changed |= set(&mut t.soloed, Some(soloed));
-            changed
-        });
+        let changed = self
+            .tracks()
+            .borrow_mut()
+            .get_mut(&track_id)
+            .is_some_and(|t| {
+                let mut changed = set(&mut t.gain, Some(gain));
+                changed |= set(&mut t.muted, Some(muted));
+                changed |= set(&mut t.soloed, Some(soloed));
+                changed
+            });
 
         if changed {
             self.track_changed(Change::One(track_id));
@@ -4120,7 +4139,12 @@ impl Global {
 
     /// Store one of a DCA's configuration values.
     #[inline]
-    pub(crate) fn set_dca_config(&self, dca_id: DcaId, key: ConfigKey, value: ConfigValue) {
+    pub(crate) fn set_dca_config(
+        &self,
+        dca_id: DcaId,
+        key: ConfigKey,
+        value: api::Value<api::Global>,
+    ) {
         // Applied here as it goes; see `set_port_config`.
         let changed = self
             .dcas()
@@ -4134,7 +4158,11 @@ impl Global {
 
         self.send(
             Message::UpdatingMix,
-            api::SetDcaConfigRequest { dca_id, key, value },
+            api::SetDcaConfigRequest {
+                dca_id,
+                key,
+                value: json_value(&value),
+            },
         );
     }
 
@@ -4388,7 +4416,12 @@ impl Global {
 
     /// Store one of a port's configuration values.
     #[inline]
-    pub(crate) fn set_port_config(&self, port_id: PortId, key: ConfigKey, value: ConfigValue) {
+    pub(crate) fn set_port_config(
+        &self,
+        port_id: PortId,
+        key: ConfigKey,
+        value: api::Value<api::Global>,
+    ) {
         // Applied here as it goes, for the same reason a setting is: the server
         // does not report a change back to whoever made it, so this copy is the
         // only one that will ever hold it until the connection is remade.
@@ -4407,14 +4440,19 @@ impl Global {
             api::SetPortConfigRequest {
                 port_id,
                 key,
-                value,
+                value: json_value(&value),
             },
         );
     }
 
     /// Store one of a bus's configuration values.
     #[inline]
-    pub(crate) fn set_bus_config(&self, bus_id: BusId, key: ConfigKey, value: ConfigValue) {
+    pub(crate) fn set_bus_config(
+        &self,
+        bus_id: BusId,
+        key: ConfigKey,
+        value: api::Value<api::Global>,
+    ) {
         // See `set_port_config`.
         let changed = self
             .buses()
@@ -4428,7 +4466,11 @@ impl Global {
 
         self.send(
             Message::UpdatingBus,
-            api::SetBusConfigRequest { bus_id, key, value },
+            api::SetBusConfigRequest {
+                bus_id,
+                key,
+                value: json_value(&value),
+            },
         );
     }
 
@@ -4573,7 +4615,7 @@ impl Global {
         target: Option<SampleTarget>,
         insertion: Insertion,
         key: &'static str,
-        value: ConfigValue,
+        value: api::Value<api::Global>,
     ) {
         // Resolved through `SampleTarget::tap` on the way out, so a view asking
         // about a plugin registers at the one point a plugin has whatever it
@@ -4589,7 +4631,7 @@ impl Global {
                 target,
                 insertion,
                 key,
-                value,
+                value: json_value(&value),
             },
         );
     }
@@ -4627,7 +4669,7 @@ impl Global {
         &self,
         session_id: SessionId,
         key: ConfigKey,
-        value: ConfigValue,
+        value: api::Value<api::Global>,
     ) {
         // See `remove_session`, and `set_port_config` for the same three steps
         // on a strip. A name reaching every other browser and not the one that
@@ -4648,7 +4690,7 @@ impl Global {
             api::SetSessionConfigRequest {
                 session_id,
                 key,
-                value,
+                value: json_value(&value),
             },
         );
     }
@@ -4752,7 +4794,7 @@ impl Global {
         host: ChainHost,
         plugin_id: PluginId,
         key: &'static str,
-        value: ConfigValue,
+        value: api::Value<api::Global>,
     ) {
         let changed = self
             .plugins()
@@ -4776,7 +4818,7 @@ impl Global {
                 host,
                 plugin_id,
                 key,
-                value,
+                value: json_value(&value),
             },
         );
     }

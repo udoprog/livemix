@@ -299,7 +299,9 @@ impl Playbacks {
             // same way round a strip answers it.
             let audible = !state.muted && (!soloing || state.soloed);
 
-            track.gain.set_target(if audible { state.gain } else { 0.0 });
+            track
+                .gain
+                .set_target(if audible { state.gain } else { 0.0 });
 
             // The shared coefficient the cycle already worked out, like every
             // other fader here: a smoother that recomputed its own would be

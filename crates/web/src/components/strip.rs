@@ -41,7 +41,9 @@ use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::state::{BusInput, Change, Fader, Listener};
-use crate::ui::{Carry, ContextMenu, GraphFilter, OpenWindows, Over, RoutingFilter, RulesFilter, WindowKind};
+use crate::ui::{
+    Carry, ContextMenu, GraphFilter, OpenWindows, Over, RoutingFilter, RulesFilter, WindowKind,
+};
 use crate::wheel::Notch;
 
 const MAX_STRING: &str = "1000";

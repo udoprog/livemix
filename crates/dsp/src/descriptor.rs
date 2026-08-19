@@ -6,7 +6,7 @@
 //! controls from the same list. A parameter that is not here does not exist
 //! anywhere.
 
-use api::{ConfigValue, PluginKind};
+use api::{Global, PluginKind, Value, ValueExt};
 
 use crate::SILENCE_DB;
 
@@ -220,7 +220,7 @@ impl ParamDesc {
     /// what makes narrowing a range safe against settings already stored under
     /// the old one, which come back as the nearest value still offered rather
     /// than losing what was set.
-    pub fn decode(&self, value: &ConfigValue) -> f32 {
+    pub fn decode(&self, value: &Value<Global>) -> f32 {
         let Some(raw) = value.as_f64() else {
             return self.default;
         };
@@ -244,7 +244,7 @@ impl ParamDesc {
     ///
     /// Discrete parameters are stored as integers so they read back as integers;
     /// that is the whole reason the settings column is `ANY`.
-    pub fn encode(&self, value: f32) -> ConfigValue {
+    pub fn encode(&self, value: f32) -> Value<Global> {
         let value = if value.is_finite() {
             value.clamp(self.min, self.max)
         } else {
@@ -252,15 +252,15 @@ impl ParamDesc {
         };
 
         if self.unit.is_discrete() {
-            ConfigValue::Int(value.round() as i64)
+            Value::i64(value.round() as i64)
         } else {
-            ConfigValue::Float(value as f64)
+            Value::f64(value as f64)
         }
     }
 
     /// The parameter's default, as it would be stored.
     #[inline]
-    pub fn encoded_default(&self) -> ConfigValue {
+    pub fn encoded_default(&self) -> Value<Global> {
         self.encode(self.default)
     }
 }
@@ -818,7 +818,7 @@ static DELAY: PluginDescriptor = PluginDescriptor {
 
 #[cfg(test)]
 mod tests {
-    use api::{ConfigValue, PluginKind};
+    use api::{PluginKind, Value};
 
     use super::{
         MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Unit, align, compressor, delay, descriptor, eq, expander,
@@ -983,17 +983,9 @@ mod tests {
                 let stored = param.encoded_default();
 
                 if param.unit.is_discrete() {
-                    assert!(
-                        matches!(stored, ConfigValue::Int(..)),
-                        "{} stored as {stored:?}",
-                        param.key
-                    );
+                    assert!(stored.is_i64(), "{} stored as {stored:?}", param.key);
                 } else {
-                    assert!(
-                        matches!(stored, ConfigValue::Float(..)),
-                        "{} stored as {stored:?}",
-                        param.key
-                    );
+                    assert!(stored.is_f64(), "{} stored as {stored:?}", param.key);
                 }
 
                 assert_eq!(param.decode(&stored), param.default, "{}", param.key);
@@ -1006,13 +998,13 @@ mod tests {
         let param = &descriptor(PluginKind::Compressor).params[compressor::THRESHOLD];
 
         assert_eq!(
-            param.decode(&ConfigValue::Text("nonsense".to_owned())),
+            param.decode(&Value::from("nonsense".to_owned())),
             param.default
         );
-        assert_eq!(param.decode(&ConfigValue::Float(f64::NAN)), param.default);
+        assert_eq!(param.decode(&Value::f64(f64::NAN)), param.default);
         // Out of range is clamped rather than defaulted: the intent is legible.
-        assert_eq!(param.decode(&ConfigValue::Float(-500.0)), param.min);
-        assert_eq!(param.decode(&ConfigValue::Float(500.0)), param.max);
+        assert_eq!(param.decode(&Value::f64(-500.0)), param.min);
+        assert_eq!(param.decode(&Value::f64(500.0)), param.max);
     }
 
     /// The expander's depth is the one control that wants the whole of the way
@@ -1130,6 +1122,6 @@ mod tests {
     fn an_integer_reads_back_for_a_continuous_parameter_too() {
         // A hand-written row, or one from a future where the value was whole.
         let param = &descriptor(PluginKind::Compressor).params[compressor::RATIO];
-        assert_eq!(param.decode(&ConfigValue::Int(4)), 4.0);
+        assert_eq!(param.decode(&Value::i64(4)), 4.0);
     }
 }

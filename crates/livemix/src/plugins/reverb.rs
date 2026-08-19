@@ -28,7 +28,7 @@
 
 use std::collections::BTreeMap;
 
-use api::{ConfigValue, MAX_CHANNELS, PluginKind};
+use api::{Global, MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::reverb as param;
 
 use crate::audio_math as math;
@@ -292,7 +292,7 @@ impl Reverb {
 }
 
 impl Plugin for Reverb {
-    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, ConfigValue>, ctx: &Ctx) {
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value<Global>>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Reverb, settings, index);
 
         let rate = ctx.rate;
@@ -485,7 +485,7 @@ impl Plugin for Reverb {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ConfigValue, PluginKind};
+    use api::{Global, PluginKind, Value};
     use dsp::descriptor::reverb as param;
 
     use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, Reverb};
@@ -494,7 +494,7 @@ mod tests {
 
     /// Canonical persisted settings, as the chain would hold them: every
     /// descriptor default, encoded through the descriptor.
-    fn settings(overrides: &[(usize, f32)]) -> BTreeMap<ConfigKey, ConfigValue> {
+    fn settings(overrides: &[(usize, f32)]) -> BTreeMap<ConfigKey, Value<Global>> {
         let descriptor = dsp::descriptor(PluginKind::Reverb);
         let mut settings = BTreeMap::new();
 
@@ -844,7 +844,7 @@ mod tests {
         let mut corrupt = BTreeMap::new();
         corrupt.insert(
             "mix".parse::<ConfigKey>().unwrap(),
-            ConfigValue::Text("nonsense".to_owned()),
+            Value::from("nonsense".to_owned()),
         );
 
         let mut reverb = Reverb::default();

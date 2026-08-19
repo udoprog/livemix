@@ -3,7 +3,7 @@
 use core::fmt;
 use core::str::FromStr;
 
-use crate::{Channel, Color, ConfigKey, ConfigSegment, ConfigValue};
+use crate::{Channel, Color, ConfigKey, ConfigSegment, Global, Value, ValueExt};
 
 macro_rules! fields {
     ($($variant:ident = $text:literal),* $(,)?) => {
@@ -639,11 +639,8 @@ impl fmt::Display for ConfigField {
 /// Read a name out of a stored value. Anything that is not text has nothing to
 /// say about a name, so it leaves the current one alone.
 #[inline]
-pub fn as_name(value: &ConfigValue) -> Option<&str> {
-    match value {
-        ConfigValue::Text(name) => Some(name),
-        ConfigValue::Int(..) | ConfigValue::Float(..) | ConfigValue::Blob(..) => None,
-    }
+pub fn as_name(value: &Value<Global>) -> Option<String> {
+    value.as_string()
 }
 
 /// Read a channel out of a stored value.
@@ -652,7 +649,7 @@ pub fn as_name(value: &ConfigValue) -> Option<&str> {
 /// still round-trips. An unparseable one decodes to [`Channel::Unknown`] rather
 /// than failing the load, matching how the integer columns treat `0`.
 #[inline]
-pub fn as_channel(value: &ConfigValue) -> Option<Channel> {
+pub fn as_channel(value: &Value<Global>) -> Option<Channel> {
     let text = as_name(value)?;
     Some(text.parse().unwrap_or(Channel::Unknown))
 }
@@ -660,7 +657,7 @@ pub fn as_channel(value: &ConfigValue) -> Option<Channel> {
 /// Read a colour out of a stored value. An unparseable one is treated as absent
 /// so the default stands rather than the load failing.
 #[inline]
-pub fn as_color(value: &ConfigValue) -> Option<Color> {
+pub fn as_color(value: &Value<Global>) -> Option<Color> {
     as_name(value)?.parse().ok()
 }
 

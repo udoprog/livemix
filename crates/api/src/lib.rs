@@ -1284,235 +1284,116 @@ impl ::sqll::BindValue for PluginKind {
     }
 }
 
-/// The value stored against one [`ConfigKey`], a plugin's parameter, or a
-/// port's or bus's own configuration.
+/// Everything a keyed configuration value can be.
 ///
-/// Settings are stored in an `ANY` column, so a value keeps the storage class
-/// it was written with instead of every setting being flattened into a real. A
-/// discrete one, a toggle, a filter type, stays an integer, and reads back as
-/// one.
+/// **`musli::value::Value` rather than an enum of our own.** A stored setting is
+/// a number, a flag or a name, and a type that says so already exists in a
+/// dependency this crate already has — one that reads a number written either
+/// way as either, which is what an enum of ours had to be taught.
 ///
-/// What an integer *means* is not this type's business: for a plugin the
+/// The allocator is pinned to [`Global`] everywhere one is held, because a value
+/// is a leaf — a number, a flag, a name — and nothing is gained by threading an
+/// allocator through the model for it.
+///
+/// **A value does not travel as itself.** Decoding one asks the decoder what it
+/// is looking at, which only a self-describing format can answer — and the
+/// websocket's is `musli::wire`, which is not one. Negotiating a self-describing
+/// format is not enough either: a connection speaks [`Format::DEFAULT`] until a
+/// client has negotiated, and the whole of the mixer's state goes out before
+/// that.
+///
+/// So what crosses is the **JSON** of a value, which is also exactly what the
+/// column holds: one representation for the two places a value is written down,
+/// and both ends turn it back into a `Value` to read it. See
+/// [`ValueExt::to_json`] and [`value_from_json`].
+///
+/// **What survives is the reading, not the storage class.** JSON cannot tell
+/// `120` from `120.0`, so a real written whole comes back as an integer — which
+/// is why every accessor below is forgiving about which it was given, and why
+/// nothing compares two values for equality to decide whether a setting moved.
+/// What a value *means* is not its own business either: for a plugin the
 /// parameter descriptor says whether `1` is a boolean or the second variant of
-/// an enum, and for a port the key does. That keeps the storage layer from
-/// having to know anything about what it is holding.
-#[derive(Debug, Clone, PartialEq, Encode, Decode)]
-pub enum ConfigValue {
-    /// An integer: a boolean, or an enum discriminant.
-    Int(i64),
-    /// A continuous value, a frequency, a gain, a time constant.
-    Float(f64),
-    /// Text. No builtin plugin uses one yet; it exists so an `ANY` column that
-    /// holds text still round-trips instead of failing the load.
-    Text(String),
-    /// Opaque bytes, for a key whose value is a structure rather than a reading:
-    /// the cached timing history is one `musli::storage` payload under one key.
-    ///
-    /// Deliberately not interpreted here. What the bytes mean is the key's
-    /// business, exactly as it is for an integer; this type's job is that a
-    /// value keeps the storage class it was written with, and a blob written to
-    /// an `ANY` column has to read back as one rather than failing the load.
-    Blob(Vec<u8>),
-}
+/// an enum, and for a port the key does.
+///
+/// [`Format::DEFAULT`]: musli_web::api::Format::DEFAULT
+pub use musli::alloc::Global;
+pub use musli::value::Value;
 
-impl ConfigValue {
-    /// The value as an integer, if it is one.
-    #[inline]
-    pub fn as_i64(&self) -> Option<i64> {
-        match self {
-            Self::Int(n) => Some(*n),
-            Self::Float(..) | Self::Text(..) | Self::Blob(..) => None,
-        }
-    }
+/// Reading a [`Value`] as the handful of things livemix stores in one, and
+/// writing one down.
+///
+/// An extension trait rather than free functions, because these read at the call
+/// site the way an enum's accessors would — and because what they add is
+/// *forgiveness*: a value musli cannot decode as what was asked for is a setting
+/// left at its default here, never a load that fails.
+pub trait ValueExt {
+    /// The value as an integer, if it can be read as one. A real truncates,
+    /// which is musli's own rule for reading a number as an integer.
+    fn as_i64(&self) -> Option<i64>;
 
     /// The value as a real. An integer widens, since the distinction is about
-    /// how it is stored rather than what it denotes.
+    /// how it was written rather than what it denotes.
+    fn as_f64(&self) -> Option<f64>;
+
+    /// The value as a boolean, which is how a toggle is stored. A number reads
+    /// as one too — `0` is off and anything else is on — because that is what a
+    /// flag written before there was anywhere better to put it looks like.
+    fn as_bool(&self) -> Option<bool>;
+
+    /// The value as text, if it is text.
+    fn as_string(&self) -> Option<String>;
+
+    /// The value as the JSON one row of a `*_config` table holds.
+    ///
+    /// **Every keyed table stores JSON**, so a database livemix wrote can be
+    /// read by anything that reads JSON rather than only by something that knows
+    /// which storage class each key was written with. `None` for a value with no
+    /// JSON of its own, which nothing keyed produces.
+    fn to_json(&self) -> Option<String>;
+}
+
+impl ValueExt for Value<Global> {
     #[inline]
-    pub fn as_f64(&self) -> Option<f64> {
-        match self {
-            Self::Float(n) => Some(*n),
-            Self::Int(n) => Some(*n as f64),
-            Self::Text(..) | Self::Blob(..) => None,
-        }
+    fn as_i64(&self) -> Option<i64> {
+        musli::value::decode_text::<i64>(self).ok()
     }
 
-    /// The value as a boolean, which is how a toggle is stored.
     #[inline]
-    pub fn as_bool(&self) -> Option<bool> {
+    fn as_f64(&self) -> Option<f64> {
+        musli::value::decode_text::<f64>(self).ok()
+    }
+
+    #[inline]
+    fn as_bool(&self) -> Option<bool> {
+        if let Ok(value) = musli::value::decode_text::<bool>(self) {
+            return Some(value);
+        }
+
         Some(self.as_i64()? != 0)
     }
 
-    /// The value as text, if it is text.
     #[inline]
-    pub fn as_str(&self) -> Option<&str> {
-        match self {
-            Self::Text(s) => Some(s.as_str()),
-            Self::Int(..) | Self::Float(..) | Self::Blob(..) => None,
-        }
+    fn as_string(&self) -> Option<String> {
+        musli::value::decode_text::<String>(self).ok()
     }
 
-    /// The value as bytes, if it is a blob.
     #[inline]
-    pub fn as_blob(&self) -> Option<&[u8]> {
-        match self {
-            Self::Blob(bytes) => Some(bytes.as_slice()),
-            Self::Int(..) | Self::Float(..) | Self::Text(..) => None,
-        }
+    fn to_json(&self) -> Option<String> {
+        musli::json::to_string(self).ok()
     }
 }
 
-impl ConfigValue {
-    /// This value as the JSON one row of a `*_config` table holds.
-    ///
-    /// **Every keyed table stores JSON**, so that a database livemix wrote can
-    /// be read by anything that can read JSON rather than only by something
-    /// that knows which storage class each key was written with. A scalar is
-    /// its own JSON — `3`, `0.5`, `"main"` — which SQLite's `json_valid`
-    /// accepts and its `json_quote` produces, and which is what let the change
-    /// be a `SELECT` rather than a pass through this code.
-    ///
-    /// Two values have no JSON of their own and answer `null`, which reads back
-    /// as nothing at all and therefore as the key's default: a float that is not
-    /// finite (JSON has no such number), and a blob. Neither is reachable from a
-    /// keyed table — every stored blob is in `cache`, which is `ANY` and not
-    /// JSON — so what this documents is the shape of the answer rather than a
-    /// case anything hits.
-    pub fn to_json(&self) -> String {
-        let value = match self {
-            Self::Int(n) => serde_json::Value::from(*n),
-            Self::Float(n) => serde_json::Number::from_f64(*n)
-                .map(serde_json::Value::Number)
-                .unwrap_or(serde_json::Value::Null),
-            Self::Text(s) => serde_json::Value::from(s.as_str()),
-            Self::Blob(..) => serde_json::Value::Null,
-        };
-
-        value.to_string()
-    }
-
-    /// A value read back out of a `*_config` table.
-    ///
-    /// `None` for anything that is not one of the three a keyed value can be,
-    /// which reads as an absent row and therefore as the key's default — the
-    /// same forgiveness a value of the wrong shape has always been given.
-    ///
-    /// **An integer stays an integer.** A toggle written as `0` must not come
-    /// back as `0.0`, for the reason the `ANY` column's decoder gave: a reading
-    /// that changed class would stop being the thing it was stored as.
-    pub fn from_json(text: &str) -> Option<Self> {
-        let value: serde_json::Value = serde_json::from_str(text).ok()?;
-
-        match value {
-            serde_json::Value::Bool(v) => Some(Self::Int(i64::from(v))),
-            serde_json::Value::Number(n) => match n.as_i64() {
-                Some(n) => Some(Self::Int(n)),
-                None => Some(Self::Float(n.as_f64()?)),
-            },
-            serde_json::Value::String(s) => Some(Self::Text(s)),
-            _ => None,
-        }
-    }
-}
-
-impl fmt::Display for ConfigValue {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Int(n) => write!(f, "{n}"),
-            Self::Float(n) => write!(f, "{n}"),
-            Self::Text(s) => f.write_str(s),
-            // How many bytes, not which: a blob is a structure under one key and
-            // spelling it out would be pages of hex in a log line.
-            Self::Blob(bytes) => write!(f, "<{} bytes>", bytes.len()),
-        }
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for ConfigValue {
-    type Type = ::sqll::ty::Any;
-
-    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Any) -> ::sqll::Result<Self> {
-        let value = ::sqll::Value::from_column(stmt, index)?;
-
-        // Integer before float: an INTEGER storage class must not decay into a
-        // real, or a toggle would read back as `0.0` and stop being a toggle.
-        if let Some(n) = value.as_integer() {
-            return Ok(ConfigValue::Int(n));
-        }
-
-        if let Some(n) = value.as_float() {
-            return Ok(ConfigValue::Float(n));
-        }
-
-        if let Some(s) = value.as_text() {
-            let s = s
-                .to_str()
-                .map_err(|e| ::sqll::Error::new(::sqll::Code::MISMATCH, e))?;
-            return Ok(ConfigValue::Text(s.to_owned()));
-        }
-
-        if let Some(bytes) = value.as_blob() {
-            return Ok(ConfigValue::Blob(bytes.to_vec()));
-        }
-
-        Err(::sqll::Error::new(
-            ::sqll::Code::MISMATCH,
-            "a configuration value must be an integer, real, text or blob",
-        ))
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::BindValue for ConfigValue {
-    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        match self {
-            ConfigValue::Int(n) => n.bind_value(stmt, index),
-            ConfigValue::Float(n) => n.bind_value(stmt, index),
-            ConfigValue::Text(s) => s.as_str().bind_value(stmt, index),
-            ConfigValue::Blob(bytes) => bytes.as_slice().bind_value(stmt, index),
-        }
-    }
-}
-
-/// A [`ConfigValue`] as a `*_config` table holds it, which is JSON.
+/// A value read back out of a `*_config` table.
 ///
-/// A type of its own rather than the impls above, because the impls above are
-/// still right where they are used: `cache` is an `ANY` column holding one
-/// `musli::storage` blob per key, and nothing about it is JSON or wants to be.
-/// The two homes a value has therefore bind differently, and a wrapper is how
-/// the statement says which one it is talking to.
+/// `None` for JSON this build cannot read, which reads as an absent row and
+/// therefore as the key's default — the same forgiveness a key with no
+/// [`ConfigField`] is given.
 ///
-/// **An `Option`, because a JSON value this build has no reading for is not a
-/// reason to fail the query.** It reads as an absent row and therefore as the
-/// key's default, which is the same forgiveness a key with no [`ConfigField`]
-/// is given — and it has to be a `None` the loader skips rather than a value
-/// picked here, since "unreadable" and "zero" are very different answers for a
-/// gain.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ConfigJson(pub Option<ConfigValue>);
-
-#[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for ConfigJson {
-    type Type = ::sqll::ty::Text;
-
-    #[inline]
-    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Text) -> ::sqll::Result<Self> {
-        let text = <&str>::from_column(stmt, index)?;
-        Ok(ConfigJson(ConfigValue::from_json(text)))
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::BindValue for ConfigJson {
-    /// A value with no JSON of its own binds as `null`, which `json_valid`
-    /// accepts and [`ConfigValue::from_json`] reads back as nothing.
-    #[inline]
-    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        match &self.0 {
-            Some(value) => value.to_json().as_str().bind_value(stmt, index),
-            None => "null".bind_value(stmt, index),
-        }
-    }
+/// **Text mode, matching [`ValueExt::to_json`]**: `musli::json` speaks it, so a
+/// value written by one and read by the other is the same value.
+#[inline]
+pub fn value_from_json(text: &str) -> Option<Value<Global>> {
+    musli::json::from_str::<Value<Global>>(text).ok()
 }
 
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1834,7 +1715,7 @@ impl Insertion {
     ///
     /// **One conversion, used by both homes a stored value has**: a column
     /// (through [`sqll::BindValue`]) and a keyed row (through
-    /// [`ConfigValue::Int`]). Written twice, the two would eventually disagree
+    /// [`Value<Global>::Int`]). Written twice, the two would eventually disagree
     /// about a number, and a tap point read back as a different point is a
     /// meter that quietly moved.
     #[inline]
@@ -3301,7 +3182,7 @@ impl Style {
     ///
     /// A field that is not one of the two is not this type's to store, and
     /// reports no change, so a caller can hand the whole match arm over.
-    pub fn set_config(&mut self, field: ConfigField, value: &ConfigValue) -> bool {
+    pub fn set_config(&mut self, field: ConfigField, value: &Value<Global>) -> bool {
         let target = match field {
             ConfigField::Color => &mut self.color,
             ConfigField::TextColor => &mut self.text_color,
@@ -4273,7 +4154,7 @@ pub struct AddPortRequest {
 pub struct PortConfigUpdatedEvent {
     pub port_id: PortId,
     pub key: ConfigKey,
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// One of a bus's configuration values, as the server now holds it.
@@ -4281,7 +4162,7 @@ pub struct PortConfigUpdatedEvent {
 pub struct BusConfigUpdatedEvent {
     pub bus_id: BusId,
     pub key: ConfigKey,
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// Remove a port.
@@ -4301,7 +4182,7 @@ pub struct SetPortConfigRequest {
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// Set a port's channel layout, which is a column rather than a configuration
@@ -4345,7 +4226,7 @@ pub struct SetBusConfigRequest {
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// Set a bus's channel layout, which is a column rather than a configuration
@@ -4387,7 +4268,7 @@ pub struct SetDcaConfigRequest {
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// Move a DCA within the DCAs.
@@ -4505,7 +4386,7 @@ pub struct SetTrackConfigRequest {
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// Point a track at a different strip, or a different point on one.
@@ -4938,7 +4819,7 @@ pub struct DcaUpdatedEvent {
 pub struct DcaConfigUpdatedEvent {
     pub dca_id: DcaId,
     pub key: ConfigKey,
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// A DCA has been removed.
@@ -5373,7 +5254,7 @@ pub struct SetPluginSettingRequest<'de> {
     /// The parameter key, as named by the plugin's descriptor.
     pub key: &'de str,
     /// The value to store.
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// Incrementally configure one rendered analyzer view.
@@ -5397,7 +5278,7 @@ pub struct SetAnalyzerSettingRequest<'de> {
     /// settings.
     pub key: &'de str,
     /// The requested value. Currently `bands` is an integer.
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// Stop considering a rendered analyzer view's requirements.
@@ -5461,7 +5342,7 @@ pub struct SetSessionConfigRequest {
     /// Which setting is being changed.
     pub key: ConfigKey,
     /// What to store against it.
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// Remove a session, and everything it was showing with it.
@@ -5689,7 +5570,7 @@ pub struct PluginUpdatedEvent {
     /// Every setting it has stored, keyed by parameter key. A parameter that
     /// has never been touched is absent, and the client falls back to the
     /// descriptor's default.
-    pub settings: Vec<(String, ConfigValue)>,
+    pub settings: Vec<(String, String)>,
     /// Where its detector reads, if it has been keyed off another strip.
     /// [`Sidechain::NONE`] is the ordinary case: it detects off its own input.
     pub sidechain: Sidechain,
@@ -5749,7 +5630,7 @@ pub struct SessionUpdatedEvent {
 pub struct SessionConfigUpdatedEvent {
     pub session_id: SessionId,
     pub key: ConfigKey,
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// A session has been removed. Any client that was in it has been moved to
@@ -6187,7 +6068,7 @@ pub struct TrackConfigUpdatedEvent {
     /// Which setting it is.
     pub key: ConfigKey,
     /// What is stored against it.
-    pub value: ConfigValue,
+    pub value: String,
 }
 
 /// A track is gone.

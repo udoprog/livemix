@@ -221,7 +221,9 @@ pub async fn a_strip_is_dragged_into_place_without_unlocking(
     // on the surface for it to be moved among. The bus's own strip is drawn at
     // the head of that run and is still a strip, so the window holds two bands
     // and one handle.
-    driver.strip_menu(By::XPath(MAIN_BUS_MENU), 0, "sends").await?;
+    driver
+        .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "sends")
+        .await?;
     driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
 
     driver.wait_count(By::XPath(SENDS_BANDS), 2).await?;
@@ -703,7 +705,10 @@ pub async fn a_route_says_where_it_is_taken_from(
         .await?;
 
     driver
-        .wait_count("strip[data-target-type='direct'] [data-test='meter-tap']", 0)
+        .wait_count(
+            "strip[data-target-type='direct'] [data-test='meter-tap']",
+            0,
+        )
         .await?;
 
     // Wired first, so that what follows survives the surface being locked:
@@ -869,7 +874,11 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
         format!("{READOUTS} > [data-test='position']"),
         format!("{READOUTS} > [data-test='peak']"),
     ] {
-        let ground = driver.find_one_by(&selector).await?.css("background-color").await?;
+        let ground = driver
+            .find_one_by(&selector)
+            .await?
+            .css("background-color")
+            .await?;
 
         ensure!(
             !ground.contains("rgba(0, 0, 0, 0)"),
@@ -1041,17 +1050,14 @@ pub async fn a_routes_mixer_is_one_run_and_nothing_else(
     driver.wait_count(By::XPath(ROUTES_GROUPS), 1).await?;
 
     // And no bar, so nothing in it to add a bus with or to hide a strip from.
-    const ROUTES_BAR: &str =
-        "//*[@data-window][.//*[@data-test='sends-title']]//mix-edit-bar";
+    const ROUTES_BAR: &str = "//*[@data-window][.//*[@data-test='sends-title']]//mix-edit-bar";
 
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
     driver.wait_count(By::XPath(ROUTES_BAR), 0).await?;
     driver
         .wait_count(
-            By::XPath(
-                "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='add-bus']",
-            ),
+            By::XPath("//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='add-bus']"),
             0,
         )
         .await?;
@@ -1087,7 +1093,11 @@ pub async fn removing_a_strip_is_asked_about_from_its_menu(
     driver.wait_count(INPUT_PORTS, 1).await?;
 
     driver.press_nth(PORT_TOOLS, 0).await?;
-    driver.find_one_by("[data-test='strip-remove']").await?.click().await?;
+    driver
+        .find_one_by("[data-test='strip-remove']")
+        .await?
+        .click()
+        .await?;
 
     // The question, and what it costs — which is the whole reason it is asked.
     driver.wait_count("[data-test='confirm-cost']", 1).await?;

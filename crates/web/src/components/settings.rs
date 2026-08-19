@@ -23,7 +23,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
-use api::{Direction, GraphConfig, Insertion, SoloConfig, SoloMode, SoloRouting};
+use api::{Direction, GraphConfig, Insertion, SoloConfig, SoloMode, SoloRouting, ValueExt};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::{HtmlInputElement, HtmlTextAreaElement};
@@ -1980,7 +1980,10 @@ impl Settings {
                         <div class="data-row" key={format!("{token}:{}:{key}", plugin.id)}>
                             <div class="data-key" data-test="raw-plugin-key">{key.clone()}</div>
                             <div class="data-value" data-test="raw-plugin-value">
-                                {value.to_string()}
+                                // The JSON in the column, which is what the
+                                // raw page is for: what the database holds,
+                                // rendered by nothing.
+                                {value.to_json().unwrap_or_default()}
                             </div>
                         </div>
                     });

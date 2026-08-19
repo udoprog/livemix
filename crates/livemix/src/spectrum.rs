@@ -28,7 +28,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use api::{ConfigValue, Insertion, MAX_CHANNELS, SampleTarget};
+use api::{Global, Insertion, MAX_CHANNELS, SampleTarget, Value, ValueExt};
 
 use crate::plugins::ConfigKey;
 
@@ -152,7 +152,7 @@ pub(crate) struct SpectrumConfig {
 }
 
 /// Validate and normalize one analyzer setting at the control-plane boundary.
-pub(crate) fn normalize_setting(key: &ConfigKey, value: &ConfigValue) -> Option<ConfigValue> {
+pub(crate) fn normalize_setting(key: &ConfigKey, value: &Value<Global>) -> Option<Value<Global>> {
     if !key.matches("bands") {
         return None;
     }
@@ -161,7 +161,7 @@ pub(crate) fn normalize_setting(key: &ConfigKey, value: &ConfigValue) -> Option<
     let bands = usize::try_from(bands)
         .ok()?
         .clamp(api::MIN_SPECTRUM_BANDS, api::MAX_SPECTRUM_BANDS);
-    Some(ConfigValue::Int(bands as i64))
+    Some(Value::i64(bands as i64))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -962,7 +962,7 @@ struct SpectrumView {
     target: Option<SampleTarget>,
     /// Where on that target this view reads. See [`shared::AnalyzerView`].
     insertion: Insertion,
-    settings: BTreeMap<ConfigKey, ConfigValue>,
+    settings: BTreeMap<ConfigKey, Value<Global>>,
 }
 
 pub(crate) struct SpectrumEngine {
@@ -1029,7 +1029,7 @@ impl SpectrumEngine {
         target: Option<SampleTarget>,
         insertion: Insertion,
         key: ConfigKey,
-        value: ConfigValue,
+        value: Value<Global>,
     ) {
         let view = self.views.entry((client_id, view_id)).or_default();
 
@@ -1120,7 +1120,7 @@ impl SpectrumEngine {
 mod tests {
     use std::sync::Arc;
 
-    use api::{ConfigValue, Insertion};
+    use api::{Insertion, Value};
 
     use super::{FilterState, HOP, SpectrumEngine, SpectrumRing, normalize_setting};
     use crate::plugins::ConfigKey;
@@ -1463,16 +1463,9 @@ mod tests {
             Some(target),
             Insertion::PostFaderEffects,
             key,
-            ConfigValue::Int(96),
+            Value::i64(96),
         );
-        engine.set_setting(
-            1,
-            2,
-            None,
-            Insertion::PostFaderEffects,
-            key,
-            ConfigValue::Int(48),
-        );
+        engine.set_setting(1, 2, None, Insertion::PostFaderEffects, key, Value::i64(48));
         assert_eq!(engine.bands(), 96);
         assert!(engine.requests(target).into_iter().any(|on| on));
 
@@ -1487,12 +1480,12 @@ mod tests {
     fn analyzer_settings_are_normalized_at_the_boundary() {
         let key = "bands".parse::<ConfigKey>().unwrap();
         assert_eq!(
-            normalize_setting(&key, &ConfigValue::Int(1)),
-            Some(ConfigValue::Int(api::MIN_SPECTRUM_BANDS as i64))
+            normalize_setting(&key, &Value::i64(1)),
+            Some(Value::i64(api::MIN_SPECTRUM_BANDS as i64))
         );
         assert_eq!(
-            normalize_setting(&key, &ConfigValue::Int(10_000)),
-            Some(ConfigValue::Int(api::MAX_SPECTRUM_BANDS as i64))
+            normalize_setting(&key, &Value::i64(10_000)),
+            Some(Value::i64(api::MAX_SPECTRUM_BANDS as i64))
         );
 
         // A field name nothing answers to is now rejected by the key parser, so
@@ -1502,8 +1495,16 @@ mod tests {
         // A field that exists but is not one of the analyzer's does reach here,
         // and is refused.
         let other = "gain".parse::<ConfigKey>().unwrap();
-        assert_eq!(normalize_setting(&other, &ConfigValue::Int(64)), None);
+        assert_eq!(normalize_setting(&other, &Value::i64(64)), None);
 
-        assert_eq!(normalize_setting(&key, &ConfigValue::Float(64.0)), None);
+        // **A number is a number.** This used to refuse a real outright, on the
+        // argument that a band count is discrete — a rule the storage can no
+        // longer keep, since JSON cannot tell `64` from `64.0`. So a real reads
+        // as the integer it names, which is musli's own rule for reading a
+        // number as one.
+        assert_eq!(
+            normalize_setting(&key, &Value::f64(64.0)),
+            Some(Value::i64(64))
+        );
     }
 }

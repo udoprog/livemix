@@ -513,7 +513,7 @@ fn handles(
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ConfigValue, Insertion, PluginId, PluginKind, Sidechain};
+    use api::{Insertion, PluginId, PluginKind, Sidechain, Value};
     use dsp::eq;
 
     use crate::l10n::{L10n, Locale};
@@ -546,9 +546,7 @@ mod tests {
             "the two pass filters are sections too"
         );
 
-        plugin
-            .settings
-            .insert("bands".to_owned(), ConfigValue::Int(0));
+        plugin.settings.insert("bands".to_owned(), Value::i64(0));
 
         assert_eq!(
             Section::all(&plugin).collect::<Vec<_>>(),
@@ -578,10 +576,10 @@ mod tests {
 
         plugin
             .settings
-            .insert("band[2].type".to_owned(), ConfigValue::Int(1));
+            .insert("band[2].type".to_owned(), Value::i64(1));
         plugin
             .settings
-            .insert("band[2].freq".to_owned(), ConfigValue::Float(120.0));
+            .insert("band[2].freq".to_owned(), Value::f64(120.0));
 
         assert_eq!(
             Section::Band(2).title(&plugin, &l10n),
@@ -665,7 +663,7 @@ mod tests {
 
         plugin
             .settings
-            .insert("bands".to_owned(), ConfigValue::Int(eq::MAX_BANDS as i64));
+            .insert("bands".to_owned(), Value::i64(eq::MAX_BANDS as i64));
         assert_eq!(new_band_at(&plugin, 1500.0, 8.5), None);
     }
 }

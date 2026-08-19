@@ -9,7 +9,7 @@
 //! client is in: the picker is where sessions are managed, and you cannot join
 //! one to name it if it is somebody else's.
 
-use api::{Color, ConfigField, ConfigValue, SessionId};
+use api::{Color, ConfigField, SessionId};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -345,7 +345,7 @@ impl SessionConfig {
         self.global.set_session_config(
             ctx.props().session_id,
             field.key(),
-            ConfigValue::Text(value),
+            api::Value::from(value),
         );
     }
 }

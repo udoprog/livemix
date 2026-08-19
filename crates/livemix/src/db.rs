@@ -29,10 +29,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigJson, ConfigKey, ConfigValue, DcaId,
-    DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
-    RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget, Direction,
+    Global, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
+    RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, Value,
+    ValueExt,
 };
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
@@ -118,7 +118,7 @@ struct Read {
     // no `ConfigField` for does not parse and is skipped rather than loaded as
     // something nothing can read.
     #[sql = "SELECT key, value FROM cache"]
-    select_cache: TypedStatement<(), (ConfigKey, ConfigValue)>,
+    select_cache: TypedStatement<(), (ConfigKey, Vec<u8>)>,
     #[sql = "SELECT id FROM sessions"]
     select_sessions: TypedStatement<(), (SessionId,)>,
     // **What a session is and what it is showing, in one table.** Which of the
@@ -143,11 +143,11 @@ struct Read {
     #[sql = "SELECT id, direction FROM ports"]
     select_ports: TypedStatement<(), (PortId, Direction)>,
     #[sql = "SELECT port_id, key, value FROM port_config"]
-    select_port_config: TypedStatement<(), (PortId, ConfigKey, ConfigJson)>,
+    select_port_config: TypedStatement<(), (PortId, ConfigKey, String)>,
     #[sql = "SELECT id FROM buses"]
     select_buses: TypedStatement<(), (BusId,)>,
     #[sql = "SELECT bus_id, key, value FROM bus_config"]
-    select_bus_config: TypedStatement<(), (BusId, ConfigKey, ConfigJson)>,
+    select_bus_config: TypedStatement<(), (BusId, ConfigKey, String)>,
     #[sql = "SELECT bus_id, from_port, enabled, gain, balance, mute, solo, solo_safe, analyze, meter, insertion, channels FROM bus_input_links"]
     select_bus_input_links: TypedStatement<
         (),
@@ -173,7 +173,7 @@ struct Read {
     #[sql = "SELECT id FROM dcas"]
     select_dcas: TypedStatement<(), (DcaId,)>,
     #[sql = "SELECT dca_id, key, value FROM dca_config"]
-    select_dca_config: TypedStatement<(), (DcaId, ConfigKey, ConfigJson)>,
+    select_dca_config: TypedStatement<(), (DcaId, ConfigKey, String)>,
     #[sql = "SELECT dca_id, kind, port_id, bus_id FROM dca_targets"]
     select_dca_targets: TypedStatement<(), (DcaId, i64, Option<PortId>, Option<BusId>)>,
     #[sql = "SELECT id, port_id, channel, direction, rules, enabled FROM graph_links"]
@@ -195,7 +195,7 @@ struct Read {
     #[sql = "SELECT plugin_id, output, to_port, channels FROM port_plugin_taps"]
     select_port_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM port_plugin_config"]
-    select_port_plugin_config: TypedStatement<(), (PluginId, String, ConfigJson)>,
+    select_port_plugin_config: TypedStatement<(), (PluginId, String, String)>,
 
     #[sql = "SELECT id, bus_id, kind FROM bus_plugins"]
     select_bus_plugins: TypedStatement<(), (PluginId, BusId, String)>,
@@ -204,7 +204,7 @@ struct Read {
     #[sql = "SELECT plugin_id, output, to_port, channels FROM bus_plugin_taps"]
     select_bus_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM bus_plugin_config"]
-    select_bus_plugin_config: TypedStatement<(), (PluginId, String, ConfigJson)>,
+    select_bus_plugin_config: TypedStatement<(), (PluginId, String, String)>,
 
     // Recording tracks. `kind` with two nullable columns is how a strip is named
     // here, exactly as `dca_targets` names one, so it is read the same way: as
@@ -231,29 +231,26 @@ struct Read {
         ),
     >,
     #[sql = "SELECT track_id, key, value FROM track_config"]
-    select_track_config: TypedStatement<(), (TrackId, ConfigKey, ConfigJson)>,
+    select_track_config: TypedStatement<(), (TrackId, ConfigKey, String)>,
     #[sql = "SELECT id, track_id, recording_id FROM snippets"]
     select_snippets: TypedStatement<(), (SnippetId, TrackId, RecordingId)>,
     #[sql = "SELECT snippet_id, key, value FROM snippet_config"]
-    select_snippet_config: TypedStatement<(), (SnippetId, ConfigKey, ConfigJson)>,
+    select_snippet_config: TypedStatement<(), (SnippetId, ConfigKey, String)>,
     #[sql = "SELECT id FROM recordings"]
     select_recordings: TypedStatement<(), (RecordingId,)>,
     #[sql = "SELECT recording_id, key, value FROM recording_config"]
-    select_recording_config: TypedStatement<(), (RecordingId, ConfigKey, ConfigJson)>,
+    select_recording_config: TypedStatement<(), (RecordingId, ConfigKey, String)>,
 }
 
 /// Every configuration row a session carries. A session is a view rather than
 /// anything in the graph, so it is a name and a pair of colours and no more.
 fn session_config_ops(s: &Session) -> impl Iterator<Item = Op> + '_ {
     [
-        (ConfigField::Name, ConfigValue::Text(s.name.clone())),
-        (
-            ConfigField::Color,
-            ConfigValue::Text(s.style.color.to_string()),
-        ),
+        (ConfigField::Name, Value::from(s.name.clone())),
+        (ConfigField::Color, Value::from(s.style.color.to_string())),
         (
             ConfigField::TextColor,
-            ConfigValue::Text(s.style.text_color.to_string()),
+            Value::from(s.style.text_color.to_string()),
         ),
     ]
     .into_iter()
@@ -286,7 +283,7 @@ struct Write {
 
     #[sql = "INSERT INTO cache (key, value) VALUES (?, ?)"]
     #[sql = "ON CONFLICT(key) DO UPDATE SET value = excluded.value"]
-    upsert_cache: TypedStatement<(ConfigKey, ConfigValue), ()>,
+    upsert_cache: TypedStatement<(ConfigKey, Vec<u8>), ()>,
 
     // A session row is nothing but its identifier, so an insert has nothing to
     // update: it either already exists or it does not.
@@ -295,7 +292,7 @@ struct Write {
     #[sql = "DELETE FROM sessions WHERE id = ?"]
     delete_session: TypedStatement<(SessionId,), ()>,
     // **One statement for both halves of the table**, because both write JSON
-    // into one column: what a session *is* arrives as a `ConfigValue` and is
+    // into one column: what a session *is* arrives as a `Value<Global>` and is
     // rendered on the way in, and what it is *showing* is already a document
     // and goes in verbatim. Two statements over the same row would be two
     // spellings of one write.
@@ -315,7 +312,7 @@ struct Write {
 
     #[sql = "INSERT INTO port_config (port_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(port_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_port_config: TypedStatement<(PortId, ConfigKey, ConfigJson), ()>,
+    upsert_port_config: TypedStatement<(PortId, ConfigKey, String), ()>,
 
     // A bus's row is its identifier. `DO NOTHING` rather than an update, because
     // there is nothing left in the row to update: what a bus *is* is every one
@@ -325,7 +322,7 @@ struct Write {
 
     #[sql = "INSERT INTO bus_config (bus_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(bus_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_bus_config: TypedStatement<(BusId, ConfigKey, ConfigJson), ()>,
+    upsert_bus_config: TypedStatement<(BusId, ConfigKey, String), ()>,
     #[sql = "DELETE FROM buses WHERE id = ?"]
     delete_bus: TypedStatement<(BusId,), ()>,
     #[sql = "DELETE FROM bus_input_links WHERE bus_id = ?"]
@@ -378,7 +375,7 @@ struct Write {
     upsert_dca: TypedStatement<(DcaId,), ()>,
     #[sql = "INSERT INTO dca_config (dca_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(dca_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_dca_config: TypedStatement<(DcaId, ConfigKey, ConfigJson), ()>,
+    upsert_dca_config: TypedStatement<(DcaId, ConfigKey, String), ()>,
     #[sql = "DELETE FROM dcas WHERE id = ?"]
     delete_dca: TypedStatement<(DcaId,), ()>,
 
@@ -433,7 +430,7 @@ struct Write {
     delete_port_plugin_sidechain: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO port_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_port_plugin_setting: TypedStatement<(PluginId, String, ConfigJson), ()>,
+    upsert_port_plugin_setting: TypedStatement<(PluginId, String, String), ()>,
 
     #[sql = "INSERT INTO bus_plugins (id, bus_id, kind) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET bus_id = excluded.bus_id, kind = excluded.kind"]
@@ -455,7 +452,7 @@ struct Write {
     delete_bus_plugin_sidechain: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO bus_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_bus_plugin_setting: TypedStatement<(PluginId, String, ConfigJson), ()>,
+    upsert_bus_plugin_setting: TypedStatement<(PluginId, String, String), ()>,
 
     // Recording tracks. `kind` carries the same discriminants `dca_targets`
     // does, for the same reason and read the same way.
@@ -479,7 +476,7 @@ struct Write {
     >,
     #[sql = "INSERT INTO track_config (track_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(track_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_track_config: TypedStatement<(TrackId, ConfigKey, ConfigJson), ()>,
+    upsert_track_config: TypedStatement<(TrackId, ConfigKey, String), ()>,
     // The snippets go with it through the schema's cascade, so there is no
     // statement that deletes them on their own. Their *files* do not, and are
     // reaped separately; see `crate::tracks`.
@@ -498,7 +495,7 @@ struct Write {
     upsert_snippet: TypedStatement<(SnippetId, TrackId, RecordingId), ()>,
     #[sql = "INSERT INTO snippet_config (snippet_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(snippet_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_snippet_config: TypedStatement<(SnippetId, ConfigKey, ConfigJson), ()>,
+    upsert_snippet_config: TypedStatement<(SnippetId, ConfigKey, String), ()>,
     // The keyed rows go with it through the schema's cascade.
     #[sql = "DELETE FROM snippets WHERE id = ?"]
     delete_snippet: TypedStatement<(SnippetId,), ()>,
@@ -511,7 +508,7 @@ struct Write {
     upsert_recording: TypedStatement<(RecordingId,), ()>,
     #[sql = "INSERT INTO recording_config (recording_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(recording_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_recording_config: TypedStatement<(RecordingId, ConfigKey, ConfigJson), ()>,
+    upsert_recording_config: TypedStatement<(RecordingId, ConfigKey, String), ()>,
     // The keyed rows go with it through the schema's cascade.
     #[sql = "DELETE FROM recordings WHERE id = ?"]
     delete_recording: TypedStatement<(RecordingId,), ()>,
@@ -529,7 +526,7 @@ enum Op {
     /// [`api::ConfigField::CACHE`].
     UpsertCache {
         key: ConfigKey,
-        value: ConfigValue,
+        value: Vec<u8>,
     },
     UpsertSession(SessionId),
     /// One of a session's configuration values: its name or a colour. Keyed
@@ -537,7 +534,7 @@ enum Op {
     UpsertSessionConfig {
         id: SessionId,
         key: ConfigKey,
-        value: ConfigValue,
+        value: Value<Global>,
     },
     /// One of a session's application-level JSON settings.
     UpsertSessionSetting {
@@ -567,7 +564,7 @@ enum Op {
     UpsertPortConfig {
         id: PortId,
         key: ConfigKey,
-        value: ConfigValue,
+        value: Value<Global>,
     },
     RemovePort(PortId),
     /// A bus's row, which is nothing but its identifier; see [`Op::UpsertPort`].
@@ -577,7 +574,7 @@ enum Op {
     UpsertBusConfig {
         id: BusId,
         key: ConfigKey,
-        value: ConfigValue,
+        value: Value<Global>,
     },
     RemoveBus(BusId),
     /// A DCA's row, which is nothing but its identifier.
@@ -587,7 +584,7 @@ enum Op {
     UpsertDcaConfig {
         id: DcaId,
         key: ConfigKey,
-        value: ConfigValue,
+        value: Value<Global>,
     },
     RemoveDca(DcaId),
     /// Membership stated rather than toggled, so applying it twice writes the
@@ -663,7 +660,7 @@ enum Op {
         host: ChainHost,
         id: PluginId,
         key: String,
-        value: ConfigValue,
+        value: Value<Global>,
     },
     /// A recording track. `target` decides which of the two nullable columns is
     /// filled, and the discriminant beside them; the split happens in
@@ -680,7 +677,7 @@ enum Op {
     UpsertTrackConfig {
         id: TrackId,
         key: ConfigKey,
-        value: ConfigValue,
+        value: Value<Global>,
     },
     RemoveTrack(TrackId),
     UpsertSnippet {
@@ -691,7 +688,7 @@ enum Op {
     UpsertSnippetConfig {
         id: SnippetId,
         key: ConfigKey,
-        value: ConfigValue,
+        value: Value<Global>,
     },
     RemoveSnippet(SnippetId),
     UpsertRecording {
@@ -700,7 +697,7 @@ enum Op {
     UpsertRecordingConfig {
         id: RecordingId,
         key: ConfigKey,
-        value: ConfigValue,
+        value: Value<Global>,
     },
     RemoveRecording(RecordingId),
 }
@@ -1093,9 +1090,7 @@ impl Db {
             if !self.tutorial
                 && let Ok(payload) = api::TutorialConfig::READ_EVERYTHING.encode()
             {
-                config
-                    .config
-                    .insert(api::TutorialConfig::KEY, payload);
+                config.config.insert(api::TutorialConfig::KEY, payload);
             }
 
             self.persist_initial(&config).await?;
@@ -1126,7 +1121,7 @@ impl Db {
     /// cache is not configuration: the model must load whether or not any of
     /// this is there, and a caller that wants a cached value asks for it and
     /// copes with not getting one.
-    pub(crate) async fn load_cache(&self, field: api::ConfigField) -> Result<Option<ConfigValue>> {
+    pub(crate) async fn load_cache(&self, field: api::ConfigField) -> Result<Option<Vec<u8>>> {
         let mut r = self.pool.clone().shared().await?;
 
         let found = blocking::spawn("db-load-cache", move || {
@@ -1153,7 +1148,7 @@ impl Db {
     /// state from then on), but for looking at what a session is actually set
     /// to, which is otherwise as many rows as the session has things on screen.
     ///
-    /// **The JSON, not a `ConfigValue`.** Half of these rows are documents that
+    /// **The JSON, not a `Value<Global>`.** Half of these rows are documents that
     /// have no reading as one — a `layout` is an object — and printing what is
     /// in the column is the honest answer for something whose whole job is to
     /// say what the database holds. See `select_session_settings`.
@@ -1214,11 +1209,7 @@ impl Db {
     }
 
     /// Write one cached value.
-    pub(crate) async fn store_cache(
-        &self,
-        field: api::ConfigField,
-        value: ConfigValue,
-    ) -> Result<()> {
+    pub(crate) async fn store_cache(&self, field: api::ConfigField, value: Vec<u8>) -> Result<()> {
         let ops = vec![Op::UpsertCache {
             key: field.key(),
             value,
@@ -1447,7 +1438,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 ops.push(Op::UpsertPortConfig {
                     id: p.id,
                     key: ConfigField::Ord.key(),
-                    value: ConfigValue::Int(i64::from(p.order)),
+                    value: Value::i64(i64::from(p.order)),
                 });
             }
         }
@@ -1475,7 +1466,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 ops.push(Op::UpsertBusConfig {
                     id: b.id,
                     key: ConfigField::Ord.key(),
-                    value: ConfigValue::Int(i64::from(b.order)),
+                    value: Value::i64(i64::from(b.order)),
                 });
             }
         }
@@ -1503,7 +1494,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 ops.push(Op::UpsertDcaConfig {
                     id: d.id,
                     key: ConfigField::Ord.key(),
-                    value: ConfigValue::Int(i64::from(d.order)),
+                    value: Value::i64(i64::from(d.order)),
                 });
             }
         }
@@ -1637,7 +1628,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 ops.push(Op::UpsertTrackConfig {
                     id: t.id,
                     key: ConfigField::Ord.key(),
-                    value: ConfigValue::Int(i64::from(t.order)),
+                    value: Value::i64(i64::from(t.order)),
                 });
             }
         }
@@ -1652,7 +1643,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             match state.history_blob() {
                 Ok(bytes) => ops.push(Op::UpsertCache {
                     key: api::ConfigField::History.key(),
-                    value: ConfigValue::Blob(bytes),
+                    value: bytes,
                 }),
                 Err(error) => tracing::error!("Failed to encode the edit history: {error}"),
             }
@@ -2048,10 +2039,11 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 w.upsert_port.execute((id, direction))?;
             }
             Op::UpsertPortConfig { id, key, value } => {
-                w.upsert_port_config.execute((id, key, ConfigJson(Some(value))))?;
+                w.upsert_port_config
+                    .execute((id, key, json_value(&value)))?;
             }
             Op::UpsertBusConfig { id, key, value } => {
-                w.upsert_bus_config.execute((id, key, ConfigJson(Some(value))))?;
+                w.upsert_bus_config.execute((id, key, json_value(&value)))?;
             }
             Op::RemovePort(id) => {
                 w.delete_port.execute((id,))?;
@@ -2070,7 +2062,7 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 w.upsert_dca.execute((id,))?;
             }
             Op::UpsertDcaConfig { id, key, value } => {
-                w.upsert_dca_config.execute((id, key, ConfigJson(Some(value))))?;
+                w.upsert_dca_config.execute((id, key, json_value(&value)))?;
             }
             Op::RemoveDca(id) => {
                 // Its configuration and what it was riding go with it through
@@ -2228,10 +2220,12 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 value,
             } => match host {
                 ChainHost::Port { .. } => {
-                    w.upsert_port_plugin_setting.execute((id, key, ConfigJson(Some(value))))?;
+                    w.upsert_port_plugin_setting
+                        .execute((id, key, json_value(&value)))?;
                 }
                 ChainHost::Bus { .. } => {
-                    w.upsert_bus_plugin_setting.execute((id, key, ConfigJson(Some(value))))?;
+                    w.upsert_bus_plugin_setting
+                        .execute((id, key, json_value(&value)))?;
                 }
             },
             Op::UpsertTrack { id, target, feed } => {
@@ -2257,7 +2251,8 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 ))?;
             }
             Op::UpsertTrackConfig { id, key, value } => {
-                w.upsert_track_config.execute((id, key, ConfigJson(Some(value))))?;
+                w.upsert_track_config
+                    .execute((id, key, json_value(&value)))?;
             }
             Op::RemoveTrack(id) => {
                 // Its configuration and its takes go with it through the
@@ -2273,7 +2268,8 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 w.upsert_snippet.execute((id, track_id, recording_id))?;
             }
             Op::UpsertSnippetConfig { id, key, value } => {
-                w.upsert_snippet_config.execute((id, key, ConfigJson(Some(value))))?;
+                w.upsert_snippet_config
+                    .execute((id, key, json_value(&value)))?;
             }
             Op::RemoveSnippet(id) => {
                 w.delete_snippet.execute((id,))?;
@@ -2282,7 +2278,8 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 w.upsert_recording.execute((id,))?;
             }
             Op::UpsertRecordingConfig { id, key, value } => {
-                w.upsert_recording_config.execute((id, key, ConfigJson(Some(value))))?;
+                w.upsert_recording_config
+                    .execute((id, key, json_value(&value)))?;
             }
             Op::RemoveRecording(id) => {
                 w.delete_recording.execute((id,))?;
@@ -2340,6 +2337,16 @@ fn op_name(op: &Op) -> &'static str {
     }
 }
 
+/// A value as the JSON one row of a `*_config` table holds.
+///
+/// A value with no JSON of its own is written as `null`, which `json_valid`
+/// accepts and reads back as nothing — and therefore as the key's default. It is
+/// not reachable from anything keyed; what it is, is the answer to a question
+/// the column has to have one for.
+fn json_value(value: &Value<Global>) -> String {
+    value.to_json().unwrap_or_else(|| String::from("null"))
+}
+
 /// One value of a strip, as it is stored.
 ///
 /// **Read off the struct rather than through a `set_config`/`config` pair on the
@@ -2348,20 +2355,20 @@ fn op_name(op: &Op) -> &'static str {
 /// exclusive-solo rule and the lock-free mirror the audio thread reads, so a
 /// second door into them would be one that skips both. Persistence reads; only
 /// `update_state` writes.
-fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<ConfigValue> {
+fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<Value<Global>> {
     Some(match field {
-        ConfigField::Ord => ConfigValue::Int(i64::from(p.order)),
-        ConfigField::Kind => ConfigValue::Int(p.kind.to_stored()),
-        ConfigField::Trim => ConfigValue::Float(f64::from(p.trim)),
-        ConfigField::Polarity => ConfigValue::Int(i64::from(p.polarity.to_bits())),
-        ConfigField::Gain => ConfigValue::Float(f64::from(p.state.gain)),
-        ConfigField::Mute => ConfigValue::Int(i64::from(p.state.mute)),
-        ConfigField::Solo => ConfigValue::Int(i64::from(p.state.solo)),
-        ConfigField::SoloSafe => ConfigValue::Int(i64::from(p.state.solo_safe)),
-        ConfigField::Balance => ConfigValue::Float(f64::from(p.balance)),
-        ConfigField::Analyze => ConfigValue::Int(i64::from(p.analyze)),
-        ConfigField::Meter => ConfigValue::Int(p.meter_insertion.to_stored()),
-        ConfigField::Monitor => ConfigValue::Int(i64::from(p.monitor)),
+        ConfigField::Ord => Value::i64(i64::from(p.order)),
+        ConfigField::Kind => Value::i64(p.kind.to_stored()),
+        ConfigField::Trim => Value::f64(f64::from(p.trim)),
+        ConfigField::Polarity => Value::i64(i64::from(p.polarity.to_bits())),
+        ConfigField::Gain => Value::f64(f64::from(p.state.gain)),
+        ConfigField::Mute => Value::i64(i64::from(p.state.mute)),
+        ConfigField::Solo => Value::i64(i64::from(p.state.solo)),
+        ConfigField::SoloSafe => Value::i64(i64::from(p.state.solo_safe)),
+        ConfigField::Balance => Value::f64(f64::from(p.balance)),
+        ConfigField::Analyze => Value::i64(i64::from(p.analyze)),
+        ConfigField::Meter => Value::i64(p.meter_insertion.to_stored()),
+        ConfigField::Monitor => Value::i64(i64::from(p.monitor)),
         // The name, the channel, the colours and `desktop`, which the shared
         // model does answer for because a client does set them.
         field => p.config(field)?,
@@ -2370,29 +2377,29 @@ fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<ConfigValue
 
 /// The same for a bus, which has no channel, no trim, no polarity and no
 /// monitor: it is a mix rather than a place in the graph.
-fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<ConfigValue> {
+fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<Value<Global>> {
     Some(match field {
-        ConfigField::Ord => ConfigValue::Int(i64::from(b.order)),
-        ConfigField::Kind => ConfigValue::Int(b.kind.to_stored()),
-        ConfigField::Gain => ConfigValue::Float(f64::from(b.state.gain)),
-        ConfigField::Mute => ConfigValue::Int(i64::from(b.state.mute)),
-        ConfigField::Solo => ConfigValue::Int(i64::from(b.state.solo)),
-        ConfigField::SoloSafe => ConfigValue::Int(i64::from(b.state.solo_safe)),
-        ConfigField::Balance => ConfigValue::Float(f64::from(b.balance)),
-        ConfigField::Analyze => ConfigValue::Int(i64::from(b.analyze)),
-        ConfigField::Meter => ConfigValue::Int(b.meter_insertion.to_stored()),
+        ConfigField::Ord => Value::i64(i64::from(b.order)),
+        ConfigField::Kind => Value::i64(b.kind.to_stored()),
+        ConfigField::Gain => Value::f64(f64::from(b.state.gain)),
+        ConfigField::Mute => Value::i64(i64::from(b.state.mute)),
+        ConfigField::Solo => Value::i64(i64::from(b.state.solo)),
+        ConfigField::SoloSafe => Value::i64(i64::from(b.state.solo_safe)),
+        ConfigField::Balance => Value::f64(f64::from(b.balance)),
+        ConfigField::Analyze => Value::i64(i64::from(b.analyze)),
+        ConfigField::Meter => Value::i64(b.meter_insertion.to_stored()),
         field => b.config(field)?,
     })
 }
 
 /// And for a DCA, which carries no signal at all: a fader, a name and colours.
-fn dca_value(d: &crate::shared::Dca, field: ConfigField) -> Option<ConfigValue> {
+fn dca_value(d: &crate::shared::Dca, field: ConfigField) -> Option<Value<Global>> {
     Some(match field {
-        ConfigField::Ord => ConfigValue::Int(i64::from(d.order)),
-        ConfigField::Gain => ConfigValue::Float(f64::from(d.state.gain)),
-        ConfigField::Mute => ConfigValue::Int(i64::from(d.state.mute)),
-        ConfigField::Solo => ConfigValue::Int(i64::from(d.state.solo)),
-        ConfigField::SoloSafe => ConfigValue::Int(i64::from(d.state.solo_safe)),
+        ConfigField::Ord => Value::i64(i64::from(d.order)),
+        ConfigField::Gain => Value::f64(f64::from(d.state.gain)),
+        ConfigField::Mute => Value::i64(i64::from(d.state.mute)),
+        ConfigField::Solo => Value::i64(i64::from(d.state.solo)),
+        ConfigField::SoloSafe => Value::i64(i64::from(d.state.solo_safe)),
         field => d.config(field)?,
     })
 }
@@ -2448,22 +2455,22 @@ fn dca_ops(d: &crate::shared::Dca, ops: &mut Vec<Op>) {
 
 /// One value of a lane, as it is stored. See [`port_value`] for why persistence
 /// reads the struct rather than a settable `config()` pair.
-fn track_value(t: &crate::shared::Track, field: ConfigField) -> Option<ConfigValue> {
+fn track_value(t: &crate::shared::Track, field: ConfigField) -> Option<Value<Global>> {
     Some(match field {
-        ConfigField::Ord => ConfigValue::Int(i64::from(t.order)),
-        ConfigField::Insertion => ConfigValue::Int(t.insertion.to_stored()),
-        ConfigField::Channels => ConfigValue::Int(i64::from(t.channels.to_bits())),
+        ConfigField::Ord => Value::i64(i64::from(t.order)),
+        ConfigField::Insertion => Value::i64(t.insertion.to_stored()),
+        ConfigField::Channels => Value::i64(i64::from(t.channels.to_bits())),
         // Nothing is written where there is no feed, which is a lane heard where
         // it is recorded — the row would be an insertion belonging to nothing.
-        ConfigField::FeedInsertion => ConfigValue::Int(t.feed?.insertion.to_stored()),
-        ConfigField::Fold => ConfigValue::Int(t.fold.to_stored()),
-        ConfigField::Armed => ConfigValue::Int(i64::from(t.state.armed)),
-        ConfigField::Gain => ConfigValue::Float(f64::from(t.state.gain)),
+        ConfigField::FeedInsertion => Value::i64(t.feed?.insertion.to_stored()),
+        ConfigField::Fold => Value::i64(t.fold.to_stored()),
+        ConfigField::Armed => Value::i64(i64::from(t.state.armed)),
+        ConfigField::Gain => Value::f64(f64::from(t.state.gain)),
         // The lane's own, read off the struct like the two above: a client
         // cannot set them through `config()`, and they carry the lock-free
         // mirror the audio thread reads.
-        ConfigField::Mute => ConfigValue::Int(i64::from(t.state.muted)),
-        ConfigField::Solo => ConfigValue::Int(i64::from(t.state.soloed)),
+        ConfigField::Mute => Value::i64(i64::from(t.state.muted)),
+        ConfigField::Solo => Value::i64(i64::from(t.state.soloed)),
         // The name, the colours and the height, which the shared model answers
         // for because a client does set them.
         field => t.config(field)?,
@@ -2500,13 +2507,13 @@ fn track_ops(t: &crate::shared::Track, ops: &mut Vec<Op>) {
 /// is a snapshot rather than a total. That is the right thing to store: a mixer
 /// killed mid-take comes back holding as much of it as reached the disk, and
 /// `hound`'s own flush leaves the file readable to the same point.
-fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> Option<ConfigValue> {
+fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> Option<Value<Global>> {
     Some(match field {
-        ConfigField::At => ConfigValue::Int(s.at as i64),
-        ConfigField::Offset => ConfigValue::Int(s.offset as i64),
-        ConfigField::Len => ConfigValue::Int(s.len as i64),
-        ConfigField::Ord => ConfigValue::Int(i64::from(s.ord)),
-        ConfigField::Mute => ConfigValue::Int(i64::from(s.muted)),
+        ConfigField::At => Value::i64(s.at as i64),
+        ConfigField::Offset => Value::i64(s.offset as i64),
+        ConfigField::Len => Value::i64(s.len as i64),
+        ConfigField::Ord => Value::i64(i64::from(s.ord)),
+        ConfigField::Mute => Value::i64(i64::from(s.muted)),
         _ => return None,
     })
 }
@@ -2538,14 +2545,14 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
 /// being made is a snapshot rather than a total — the same choice a take's `len`
 /// makes, and for the same reason: a mixer killed mid-take comes back holding as
 /// much of it as reached the disk.
-fn recording_value(r: &crate::shared::Recording, field: ConfigField) -> Option<ConfigValue> {
+fn recording_value(r: &crate::shared::Recording, field: ConfigField) -> Option<Value<Global>> {
     Some(match field {
-        ConfigField::File => ConfigValue::Text(r.file.clone()),
-        ConfigField::Rate => ConfigValue::Int(i64::from(r.rate)),
-        ConfigField::Channels => ConfigValue::Int(i64::from(r.channels)),
-        ConfigField::Format => ConfigValue::Int(r.format.to_stored()),
-        ConfigField::Frames => ConfigValue::Int(r.frames as i64),
-        ConfigField::Started => ConfigValue::Int(r.started as i64),
+        ConfigField::File => Value::from(r.file.clone()),
+        ConfigField::Rate => Value::i64(i64::from(r.rate)),
+        ConfigField::Channels => Value::i64(i64::from(r.channels)),
+        ConfigField::Format => Value::i64(r.format.to_stored()),
+        ConfigField::Frames => Value::i64(r.frames as i64),
+        ConfigField::Started => Value::i64(r.started as i64),
         _ => return None,
     })
 }
@@ -2588,12 +2595,12 @@ fn bus_input_op(bus_id: BusId, from: PortId, bi: &crate::shared::BusInput) -> Op
 
 /// Where a plugin stands in its chain, as it is stored. See [`port_value`] for
 /// why persistence reads the struct.
-fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Option<ConfigValue> {
+fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Option<Value<Global>> {
     Some(match field {
-        ConfigField::Insertion => ConfigValue::Int(p.insertion.to_stored()),
-        ConfigField::Ord => ConfigValue::Int(i64::from(p.order)),
-        ConfigField::Enabled => ConfigValue::Int(i64::from(p.enabled)),
-        ConfigField::Output => ConfigValue::Int(i64::from(p.output)),
+        ConfigField::Insertion => Value::i64(p.insertion.to_stored()),
+        ConfigField::Ord => Value::i64(i64::from(p.order)),
+        ConfigField::Enabled => Value::i64(i64::from(p.enabled)),
+        ConfigField::Output => Value::i64(i64::from(p.output)),
         _ => return None,
     })
 }
@@ -2688,7 +2695,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
         // A value this build cannot read leaves the default standing, exactly
         // as a key it has no field for does.
-        if let Some(value) = ConfigValue::from_json(&payload) {
+        if let Some(value) = api::value_from_json(&payload) {
             session.set_config(key, &value);
         }
     }
@@ -2736,10 +2743,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
     // a database written by a newer build stays readable by an older one.
     let mut q = r.select_port_config.query()?;
 
-    while let Some((id, key, ConfigJson(value))) = q.next()? {
+    while let Some((id, key, value)) = q.next()? {
         // A value this build cannot read leaves the default standing, exactly
         // as a key it has no field for does.
-        let Some(value) = value else {
+        let Some(value) = api::value_from_json(&value) else {
             continue;
         };
 
@@ -2803,10 +2810,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_bus_config.query()?;
 
-    while let Some((id, key, ConfigJson(value))) = q.next()? {
+    while let Some((id, key, value)) = q.next()? {
         // A value this build cannot read leaves the default standing, exactly
         // as a key it has no field for does.
-        let Some(value) = value else {
+        let Some(value) = api::value_from_json(&value) else {
             continue;
         };
 
@@ -2884,10 +2891,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_dca_config.query()?;
 
-    while let Some((id, key, ConfigJson(value))) = q.next()? {
+    while let Some((id, key, value)) = q.next()? {
         // A value this build cannot read leaves the default standing, exactly
         // as a key it has no field for does.
-        let Some(value) = value else {
+        let Some(value) = api::value_from_json(&value) else {
             continue;
         };
 
@@ -3039,10 +3046,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_track_config.query()?;
 
-    while let Some((id, key, ConfigJson(value))) = q.next()? {
+    while let Some((id, key, value)) = q.next()? {
         // A value this build cannot read leaves the default standing, exactly
         // as a key it has no field for does.
-        let Some(value) = value else {
+        let Some(value) = api::value_from_json(&value) else {
             continue;
         };
 
@@ -3077,10 +3084,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_recording_config.query()?;
 
-    while let Some((id, key, ConfigJson(value))) = q.next()? {
+    while let Some((id, key, value)) = q.next()? {
         // A value this build cannot read leaves the default standing, exactly
         // as a key it has no field for does.
-        let Some(value) = value else {
+        let Some(value) = api::value_from_json(&value) else {
             continue;
         };
 
@@ -3146,10 +3153,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_snippet_config.query()?;
 
-    while let Some((id, key, ConfigJson(value))) = q.next()? {
+    while let Some((id, key, value)) = q.next()? {
         // A value this build cannot read leaves the default standing, exactly
         // as a key it has no field for does.
-        let Some(value) = value else {
+        let Some(value) = api::value_from_json(&value) else {
             continue;
         };
 
@@ -3189,7 +3196,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 fn plugin_from(
     id: PluginId,
     kind: PluginKind,
-    mut settings: BTreeMap<ConfigKey, ConfigValue>,
+    mut settings: BTreeMap<ConfigKey, Value<Global>>,
     sidechain: Sidechain,
     taps: Vec<api::PluginTap>,
 ) -> Plugin {
@@ -3231,11 +3238,11 @@ fn plugin_from(
 
 /// Collect a settings table into a map per plugin.
 fn load_settings(
-    mut q: sqll::BoundStatement<'_, (), (PluginId, String, ConfigJson)>,
-) -> Result<BTreeMap<PluginId, BTreeMap<ConfigKey, ConfigValue>>> {
+    mut q: sqll::BoundStatement<'_, (), (PluginId, String, String)>,
+) -> Result<BTreeMap<PluginId, BTreeMap<ConfigKey, Value<Global>>>> {
     let mut settings: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
 
-    while let Some((plugin_id, key, ConfigJson(value))) = q.next()? {
+    while let Some((plugin_id, key, value)) = q.next()? {
         let Ok(key) = key.parse::<ConfigKey>() else {
             tracing::warn!(?plugin_id, key, "Skipping invalid plugin setting key");
             continue;
@@ -3243,7 +3250,7 @@ fn load_settings(
 
         // A value this build cannot read leaves the parameter at its
         // descriptor's default, exactly as an absent row does.
-        let Some(value) = value else {
+        let Some(value) = api::value_from_json(&value) else {
             tracing::warn!(?plugin_id, %key, "Skipping unreadable plugin setting");
             continue;
         };
@@ -3481,7 +3488,7 @@ mod tests {
         client.shared().set_port_config(
             port_id,
             ConfigField::Name.key(),
-            ConfigValue::Text("moved".to_owned()),
+            Value::from("moved".to_owned()),
         );
         client.shared().remove_port(port_id);
 
@@ -3517,7 +3524,7 @@ mod tests {
                 insertion: Insertion::PreFader,
                 order: 0,
                 enabled: true,
-                settings: BTreeMap::from([(ConfigField::Mix.key(), ConfigValue::Float(0.3))]),
+                settings: BTreeMap::from([(ConfigField::Mix.key(), Value::f64(0.3))]),
                 sidechain: Sidechain::NONE,
                 output: 0,
                 taps: Vec::new(),
@@ -3581,12 +3588,9 @@ mod tests {
         let client = shared.notify_client();
 
         for n in 1..=20 {
-            client.shared().set_plugin_setting(
-                host,
-                plugin_id,
-                "mix",
-                &ConfigValue::Float(f64::from(n)),
-            );
+            client
+                .shared()
+                .set_plugin_setting(host, plugin_id, "mix", &Value::f64(f64::from(n)));
         }
 
         let ops = batch(&client);
@@ -3762,7 +3766,7 @@ mod tests {
             .await?
             .expect("a stored history");
 
-        let history = musli::storage::from_slice(blob.as_blob().expect("a blob"))?;
+        let history = musli::storage::from_slice(&blob)?;
         state.restore_history(history);
 
         let at = || {
@@ -3960,7 +3964,7 @@ mod tests {
                     Op::UpsertPortConfig {
                         id: PortId::new(0xdead),
                         key: ConfigField::Name.key(),
-                        value: ConfigValue::Text("nowhere".to_owned()),
+                        value: Value::from("nowhere".to_owned()),
                     },
                 ],
             );
@@ -4003,7 +4007,11 @@ mod tests {
         check_default_desk(&reloaded);
 
         let before = desk(&config);
-        assert_eq!(before, desk(&reloaded), "the desk came back as it went down");
+        assert_eq!(
+            before,
+            desk(&reloaded),
+            "the desk came back as it went down"
+        );
         Ok(())
     }
 
@@ -4541,7 +4549,7 @@ mod tests {
                     Op::UpsertSessionConfig {
                         id: SessionId::DEFAULT,
                         key: api::ConfigField::Color.key(),
-                        value: ConfigValue::Text("#ff0000".to_owned()),
+                        value: Value::from("#ff0000".to_owned()),
                     },
                     Op::UpsertSessionSetting {
                         id: SessionId::DEFAULT,
@@ -4605,16 +4613,19 @@ mod tests {
                 vec![Op::UpsertSessionConfig {
                     id: SessionId::DEFAULT,
                     key: api::ConfigField::Level.key(),
-                    value: ConfigValue::Int(7),
+                    value: Value::i64(7),
                 }],
             )?;
         }
 
         let rows = db.session_settings(SessionId::DEFAULT).await?;
 
+        // Read rather than compared: musli-json picks a number kind of its own
+        // when it parses `7`, so two `Value`s that are the same number are not
+        // the same `Value`. What has to survive is the reading.
         assert!(
             rows.iter().any(|(key, value)| key.matches("level")
-                && ConfigValue::from_json(value) == Some(ConfigValue::Int(7))),
+                && api::value_from_json(value).and_then(|v| v.as_i64()) == Some(7)),
             "a stored integer came back as something else: {rows:?}"
         );
 
@@ -4735,37 +4746,33 @@ mod tests {
                     },
                     // Everything a port *is* beyond its identifier and its side
                     // of the graph is a keyed row, so this is the whole of it.
-                    port_config(42, ConfigField::Name, ConfigValue::Text("Test".to_owned())),
-                    port_config(42, ConfigField::Channel, ConfigValue::Text("FL".to_owned())),
+                    port_config(42, ConfigField::Name, Value::from("Test".to_owned())),
+                    port_config(42, ConfigField::Channel, Value::from("FL".to_owned())),
                     port_config(
                         42,
                         ConfigField::TextColor,
-                        ConfigValue::Text("#aabbcc".to_owned()),
+                        Value::from("#aabbcc".to_owned()),
                     ),
-                    port_config(42, ConfigField::Ord, ConfigValue::Int(3)),
-                    port_config(
-                        42,
-                        ConfigField::Kind,
-                        ConfigValue::Int(Kind::Stereo.to_stored()),
-                    ),
-                    port_config(42, ConfigField::Gain, ConfigValue::Float(0.5)),
-                    port_config(42, ConfigField::Trim, ConfigValue::Float(2.0)),
+                    port_config(42, ConfigField::Ord, Value::i64(3)),
+                    port_config(42, ConfigField::Kind, Value::i64(Kind::Stereo.to_stored())),
+                    port_config(42, ConfigField::Gain, Value::f64(0.5)),
+                    port_config(42, ConfigField::Trim, Value::f64(2.0)),
                     // The right channel only: a set that survives the round trip
                     // whole is one that cannot be read as a single flag for the
                     // port.
                     port_config(
                         42,
                         ConfigField::Polarity,
-                        ConfigValue::Int(i64::from(Polarity::FLAT.with(1, true).to_bits())),
+                        Value::i64(i64::from(Polarity::FLAT.with(1, true).to_bits())),
                     ),
-                    port_config(42, ConfigField::Balance, ConfigValue::Float(-0.5)),
-                    port_config(42, ConfigField::Mute, ConfigValue::Int(1)),
-                    port_config(42, ConfigField::SoloSafe, ConfigValue::Int(1)),
-                    port_config(42, ConfigField::Analyze, ConfigValue::Int(1)),
+                    port_config(42, ConfigField::Balance, Value::f64(-0.5)),
+                    port_config(42, ConfigField::Mute, Value::i64(1)),
+                    port_config(42, ConfigField::SoloSafe, Value::i64(1)),
+                    port_config(42, ConfigField::Analyze, Value::i64(1)),
                     port_config(
                         42,
                         ConfigField::Meter,
-                        ConfigValue::Int(Insertion::PreFader.to_stored()),
+                        Value::i64(Insertion::PreFader.to_stored()),
                     ),
                 ],
             )?;
@@ -4799,7 +4806,7 @@ mod tests {
 
     /// One keyed row against a port, which is how every fact about a strip is
     /// written now that the columns are gone.
-    fn port_config(id: u64, field: ConfigField, value: ConfigValue) -> Op {
+    fn port_config(id: u64, field: ConfigField, value: Value<Global>) -> Op {
         Op::UpsertPortConfig {
             id: PortId::new(id),
             key: field.key(),
@@ -4808,7 +4815,7 @@ mod tests {
     }
 
     /// The same against a bus.
-    fn bus_config(id: u64, field: ConfigField, value: ConfigValue) -> Op {
+    fn bus_config(id: u64, field: ConfigField, value: Value<Global>) -> Op {
         Op::UpsertBusConfig {
             id: BusId::new(id),
             key: field.key(),
@@ -4831,7 +4838,7 @@ mod tests {
 
     /// One row of a plugin's settings table, which holds both its parameters and
     /// where it stands in its chain.
-    fn plugin_setting(host: ChainHost, id: u64, key: &str, value: ConfigValue) -> Op {
+    fn plugin_setting(host: ChainHost, id: u64, key: &str, value: Value<Global>) -> Op {
         Op::UpsertPluginSetting {
             host,
             id: PluginId::new(id),
@@ -4865,14 +4872,14 @@ mod tests {
                         port_host,
                         100,
                         "insertion",
-                        ConfigValue::Int(Insertion::PreFader.to_stored()),
+                        Value::i64(Insertion::PreFader.to_stored()),
                     ),
                     // A parameter whose *last* segment is one of the structural
                     // keys, which is the near miss the split has to survive:
                     // `highpass.enabled` is a filter's own switch and `enabled`
                     // is whether the plugin runs at all.
-                    plugin_setting(port_host, 100, "highpass.freq", ConfigValue::Float(120.0)),
-                    plugin_setting(port_host, 100, "highpass.enabled", ConfigValue::Int(1)),
+                    plugin_setting(port_host, 100, "highpass.freq", Value::f64(120.0)),
+                    plugin_setting(port_host, 100, "highpass.enabled", Value::i64(1)),
                     Op::UpsertPlugin {
                         host: bus_host,
                         id: PluginId::new(200),
@@ -4882,10 +4889,10 @@ mod tests {
                         bus_host,
                         200,
                         "insertion",
-                        ConfigValue::Int(Insertion::PostFader.to_stored()),
+                        Value::i64(Insertion::PostFader.to_stored()),
                     ),
-                    plugin_setting(bus_host, 200, "ord", ConfigValue::Int(3)),
-                    plugin_setting(bus_host, 200, "enabled", ConfigValue::Int(0)),
+                    plugin_setting(bus_host, 200, "ord", Value::i64(3)),
+                    plugin_setting(bus_host, 200, "enabled", Value::i64(0)),
                 ],
             )?;
         }
@@ -4898,17 +4905,22 @@ mod tests {
         assert_eq!(port_chain[0].insertion, Insertion::PreFader);
         assert!(port_chain[0].enabled);
 
-        // An `ANY` column keeps what it was given: a discrete parameter must not
-        // come back as a real, or it stops being discrete.
+        // **A number comes back as a number, and is read as whatever the
+        // parameter is.** JSON cannot tell `120` from `120.0` — a whole real is
+        // written without its fraction — so what survives is the *reading*
+        // rather than the storage class it was written with, and the descriptor
+        // is what says which reading a key wants. Asserted through the accessors
+        // for that reason: a frequency read as a real and a toggle read as an
+        // integer are what the DSP is handed.
         let highpass_freq = "highpass.freq".parse::<ConfigKey>().unwrap();
         let highpass_enabled = "highpass.enabled".parse::<ConfigKey>().unwrap();
         assert_eq!(
-            port_chain[0].settings.get(&highpass_freq),
-            Some(&ConfigValue::Float(120.0))
+            port_chain[0].settings.get(&highpass_freq).and_then(|v| v.as_f64()),
+            Some(120.0)
         );
         assert_eq!(
-            port_chain[0].settings.get(&highpass_enabled),
-            Some(&ConfigValue::Int(1))
+            port_chain[0].settings.get(&highpass_enabled).and_then(|v| v.as_bool()),
+            Some(true)
         );
 
         // And the structural keys are *not* left in the parameter map, which is
@@ -4947,7 +4959,7 @@ mod tests {
                 // Written every time, `0` included: the main output is both the
                 // default and the sentinel, and a row that vanished when a chain
                 // went back to it would leave the stored `2` standing.
-                plugin_setting(host, 100, "output", ConfigValue::Int(output)),
+                plugin_setting(host, 100, "output", Value::i64(output)),
                 Op::ReplacePluginTaps {
                     host,
                     id: PluginId::new(100),
@@ -5026,7 +5038,7 @@ mod tests {
                         host,
                         id: PluginId::new(100),
                         key: "threshold".to_owned(),
-                        value: ConfigValue::Float(-30.0),
+                        value: Value::f64(-30.0),
                     },
                 ],
             )?;
@@ -5065,7 +5077,7 @@ mod tests {
                         host,
                         id: PluginId::new(101),
                         key: "output.gain".to_owned(),
-                        value: ConfigValue::Float(3.0),
+                        value: Value::f64(3.0),
                     },
                     Op::RemovePort(PortId::new(10)),
                 ],
@@ -5119,15 +5131,15 @@ mod tests {
                 &mut w,
                 vec![
                     test_bus(1),
-                    bus_config(1, ConfigField::Gain, ConfigValue::Float(0.25)),
-                    bus_config(1, ConfigField::Mute, ConfigValue::Int(1)),
-                    bus_config(1, ConfigField::SoloSafe, ConfigValue::Int(1)),
+                    bus_config(1, ConfigField::Gain, Value::f64(0.25)),
+                    bus_config(1, ConfigField::Mute, Value::i64(1)),
+                    bus_config(1, ConfigField::SoloSafe, Value::i64(1)),
                     bus_config(
                         1,
                         ConfigField::Meter,
-                        ConfigValue::Int(Insertion::PreFader.to_stored()),
+                        Value::i64(Insertion::PreFader.to_stored()),
                     ),
-                    bus_config(1, ConfigField::Analyze, ConfigValue::Int(1)),
+                    bus_config(1, ConfigField::Analyze, Value::i64(1)),
                 ],
             )?;
         }
@@ -5247,4 +5259,3 @@ mod tests {
         Ok(())
     }
 }
-

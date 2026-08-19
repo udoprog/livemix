@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use api::{BusId, ChainHost, ConfigValue, Insertion, PortId, SampleTarget};
+use api::{BusId, ChainHost, Insertion, PortId, SampleTarget};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Element, MouseEvent, ResizeObserver};
@@ -376,7 +376,7 @@ impl Component for Rta {
                     ctx.props().target,
                     ctx.props().insertion,
                     "bands",
-                    ConfigValue::Int(bands as i64),
+                    api::Value::i64(bands as i64),
                 );
                 return false;
             }

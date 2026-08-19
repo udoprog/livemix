@@ -1354,7 +1354,7 @@ fn a_mono_solo_reaches_both_sides_of_a_stereo_monitor() {
 fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
     use std::collections::BTreeMap;
 
-    use api::{ConfigValue, PluginKind};
+    use api::{PluginKind, Value};
 
     use crate::plugins::ConfigKey;
 
@@ -1364,7 +1364,7 @@ fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
             .map(|(key, value)| {
                 (
                     key.parse::<ConfigKey>().expect("descriptor key"),
-                    ConfigValue::Float(*value),
+                    Value::f64(*value),
                 )
             })
             .collect::<BTreeMap<_, _>>()
@@ -1448,7 +1448,7 @@ fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
 fn a_key_from_a_port_that_never_runs_is_silence() {
     use std::collections::BTreeMap;
 
-    use api::{ConfigValue, PluginKind};
+    use api::{PluginKind, Value};
 
     use crate::plugins::ConfigKey;
 
@@ -1458,7 +1458,7 @@ fn a_key_from_a_port_that_never_runs_is_silence() {
             .map(|(key, value)| {
                 (
                     key.parse::<ConfigKey>().expect("descriptor key"),
-                    ConfigValue::Float(*value),
+                    Value::f64(*value),
                 )
             })
             .collect::<BTreeMap<_, _>>()
@@ -1993,14 +1993,14 @@ fn soloing_a_send_cuts_the_other_sends_from_the_same_source() {
 /// A settings map from descriptor keys, for the plugin tests below.
 fn plugin_settings(
     pairs: &[(&str, f64)],
-) -> std::collections::BTreeMap<crate::plugins::ConfigKey, api::ConfigValue> {
+) -> std::collections::BTreeMap<crate::plugins::ConfigKey, api::Value<api::Global>> {
     pairs
         .iter()
         .map(|(key, value)| {
             (
                 key.parse::<crate::plugins::ConfigKey>()
                     .expect("descriptor key"),
-                api::ConfigValue::Float(*value),
+                api::Value::f64(*value),
             )
         })
         .collect()
@@ -2366,7 +2366,10 @@ fn a_pre_fader_take_is_recorded_through_the_head_of_the_strip() {
 
     let mut out = vec![0.0f32; 128];
     assert_eq!(taken.drain(&mut out), 128);
-    assert_eq!(out, trimmed, "the take holds the trim it was recorded through");
+    assert_eq!(
+        out, trimmed,
+        "the take holds the trim it was recorded through"
+    );
 
     // And what left the desk is the same signal, which is what says the take is
     // the strip as everything downstream of the trim sees it.
