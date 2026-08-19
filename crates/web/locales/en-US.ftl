@@ -211,6 +211,8 @@ strip-routes-name = Routing
 # show — and reaching it meant opening the patchbay anyway.
 strip-rules = Show the rules behind this channel's links
 strip-rules-name = Rules
+strip-raw = Show what livemix has actually stored about this strip
+strip-raw-name = Stored
 strip-remove = Remove
 strip-remove-prompt = Remove?
 strip-remove-hint = Remove { $name } from the surface
@@ -453,21 +455,14 @@ layout-reset = Reset the layout
 layout-reset-hint = Closes every window, puts the docks back to their share of the screen and gives every panel its own height again. This window goes with the rest of them.
 layout-reset-action = Reset
 
-## Raw settings (settings.rs)
+## Stored settings (raw.rs)
 
-raw-title = Raw
-raw-hint = Every setting exactly as it is stored: the key it is keyed by, and the payload kept against it. This is what the pages beside this one write, and what a session comes back to. Editing one here writes it the same way they do.
-raw-scope-global = Machine
-raw-scope-session = Session { $name }
-raw-global-hint = Settings for this machine, shared by everyone connected whichever session they are in.
-raw-session-hint = Settings for the session this browser is looking through. Everyone else in it sees these; everyone in another session has their own.
-raw-key = Key
-raw-value = Value
+raw-global-hint = Settings for this machine, exactly as they are stored: the key each one is keyed by, and the payload kept against it. Shared by everyone connected, whichever session they are in.
+raw-session-hint = Settings for the session this browser is looking through, exactly as they are stored. Everyone else in it sees these; everyone in another session has their own.
+raw-thing-hint = What livemix has written down about this, key by key. A setting is stored here and read from here, so this is what to look at when what is on the surface and what livemix is doing appear to disagree. What is typed is sent the same way the control that owns it sends it, and the row then shows what came of it.
 raw-empty = Nothing stored.
-raw-save = Save
+raw-gone = That is no longer there.
 raw-save-hint = Store { $key }
-raw-revert = Revert
-raw-revert-hint = Give up the edit and show what is stored
 raw-remove-hint = Forget { $key } entirely
 raw-invalid = Not JSON, so it would be refused
 raw-expand-hint = Show the payload laid out over several lines
@@ -475,10 +470,6 @@ raw-collapse-hint = Show the payload as the single line it is stored as
 raw-conflict = This setting was changed elsewhere while you were editing it. Take what arrived and lose your edit, or keep yours and store it over theirs.
 raw-accept-hint = Take what arrived and give up this edit
 raw-override-hint = Keep this edit and store it over what arrived
-raw-effects = Effects
-raw-effects-hint = What each effect on the mixer has stored, parameter by parameter. Read only: a parameter means what its effect says it means, so the control that knows that is where it is changed. A parameter nobody has touched is not stored at all and is not listed.
-raw-effects-empty = No effects.
-raw-plugin = { $kind } on { $host } ({ $id })
 
 ## Realtime analyzer (rta.rs)
 
@@ -697,6 +688,7 @@ tracks-return-toggle = On stop, go back to where the pass began
 tracks-return = Return on stop
 tracks-return-hint = Where the playhead goes when you stop. Back to where the pass began is what you want when rehearsing the same passage; leaving it where it stopped is what you want when you are stopping in order to find a moment.
 status-inspector = Show what the graph publishes: every node, its ports, and their properties
+status-raw = Show what livemix has actually stored, key by key
 # One question asked both ways round, so it is worded both ways round: the same
 # verb every route in livemix is described with, ends swapped.
 sidechains-keys = What feeds a plugin
@@ -727,6 +719,13 @@ window-rules = Rules
 window-rules-port = Rules · { $name }
 window-rules-link = Rule · { $name }
 window-rules-open = Show the rules behind these links
+window-raw = Stored settings
+window-raw-of = Stored · { $name }
+window-raw-session = this session
+window-raw-plugin = { $kind } on { $host }
+window-raw-take = take { $id }
+window-raw-recording = recording { $id }
+window-raw-open = Show what is actually stored
 window-session = Session
 window-session-target = Session · { $name }
 window-fx-port = { $direction } · { $name }

@@ -88,6 +88,9 @@ pub(crate) use self::clock::ClockStatus;
 mod settings;
 pub(crate) use self::settings::{Settings, SettingsTab};
 
+mod raw;
+pub(crate) use self::raw::Raw;
+
 mod dsp;
 pub(crate) use self::dsp::{Band, Dsp, Load, View as DspView};
 

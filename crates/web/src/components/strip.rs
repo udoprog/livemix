@@ -326,6 +326,27 @@ impl StripTarget {
         Some(WindowKind::Rules(RulesFilter::port(port)))
     }
 
+    /// What this strip has actually got stored, key by key.
+    ///
+    /// **The strip's own row, not the far end's**, which is where this parts
+    /// company with every other window button here. A route *is* a row — a send
+    /// carries a strip's worth of settings, a destination carries the map it
+    /// folds through — so there is something of its own to show, and the far
+    /// end's row is one press away on the far end's own strip. Everything else
+    /// on a route points outward because a route has no name, no colours and no
+    /// level; it does have a row.
+    #[inline]
+    fn raw(self) -> api::RawTarget {
+        match self {
+            StripTarget::Port(_, id) => api::RawTarget::Port { id },
+            StripTarget::Send(bus, port) => api::RawTarget::Send { bus, port },
+            StripTarget::Bus(id) => api::RawTarget::Bus { id },
+            StripTarget::Dca(id) => api::RawTarget::Dca { id },
+            StripTarget::BusOut(bus, port, _) => api::RawTarget::BusOutput { bus, port },
+            StripTarget::Direct(from, to, _) => api::RawTarget::DirectOut { from, to },
+        }
+    }
+
     /// Whether a signal actually passes through this strip.
     ///
     /// A DCA is the one that none does: it moves other faders and carries
@@ -404,6 +425,8 @@ pub(crate) enum Msg {
     /// And the rules behind those links, which is the same question asked of
     /// what the port *asks* for rather than of what it currently has.
     OpenRules,
+    /// And what is actually stored against this strip, key by key.
+    OpenRaw,
     /// Show what feeds this strip, or what it feeds, in a mixer of its own.
     ///
     /// One message with a direction rather than two, because the two presses
@@ -1185,6 +1208,7 @@ struct Presses {
     config: Callback<MouseEvent>,
     routes: Callback<MouseEvent>,
     rules: Callback<MouseEvent>,
+    raw: Callback<MouseEvent>,
     /// The two directions a strip is looked along: what feeds it, and what it
     /// feeds. Made here rather than per render for the reason every other press
     /// is; see [`Presses`].
@@ -1287,6 +1311,7 @@ impl Presses {
             config: link.callback(|_: MouseEvent| Msg::OpenConfig),
             routes: link.callback(|_: MouseEvent| Msg::OpenRoutes),
             rules: link.callback(|_: MouseEvent| Msg::OpenRules),
+            raw: link.callback(|_: MouseEvent| Msg::OpenRaw),
             receives: link.callback(|_: MouseEvent| Msg::ShowRoutes(Flow::Receives)),
             sends: link.callback(|_: MouseEvent| Msg::ShowRoutes(Flow::Sends)),
             plugins: link.callback(|_: MouseEvent| Msg::TogglePlugins(None)),
@@ -1723,6 +1748,14 @@ impl Component for Strip {
                     self.windows.show(window);
                 }
 
+                self.menu_open = false;
+                true
+            }
+            // And what livemix has actually written down about it, which is the
+            // one of these that answers when the surface and the database appear
+            // to disagree.
+            Msg::OpenRaw => {
+                self.windows.show(WindowKind::Raw(target.raw()));
                 self.menu_open = false;
                 true
             }
@@ -2184,6 +2217,23 @@ impl Component for Strip {
                 self.l10n.text("strip-rules-name"),
             )
         });
+
+        // **And what livemix has written down about it.** Last of the run, and
+        // the one that is not about the mix at all: the three above open what the
+        // strip *is* and where it is wired, and this opens the rows those are
+        // stored as. It is the press to reach for when the surface and the
+        // database appear to disagree, which is why it is beside them rather
+        // than somewhere only a developer would look.
+        let raw = {
+            let window = WindowKind::Raw(target.raw());
+
+            named(
+                Block::new("raw", "raw", self.l10n.text("strip-raw"))
+                    .icon(window.icon())
+                    .onclick(presses.raw.clone()),
+                self.l10n.text("strip-raw-name"),
+            )
+        };
 
         // **What is on the other end of this strip, either way.** What feeds it
         // and what it feeds are the same question asked in two directions, so
@@ -2941,9 +2991,9 @@ impl Component for Strip {
                     // wired, and then the two ends of that wiring.
                     //
                     // Unheaded, and deliberately: it stands directly under the
-                    // menu's own heading, which is the strip's name, and four
-                    // rows that each say what they open need nothing above them
-                    // saying that they open something. A heading earns its line
+                    // menu's own heading, which is the strip's name, and a run
+                    // of rows that each say what they open needs nothing above
+                    // them saying that they open something. A heading earns its line
                     // by telling two sections apart; the first one has nothing
                     // above it to be told apart from.
                     <div class="menu-list">
@@ -2952,6 +3002,7 @@ impl Component for Strip {
                         {row(rules)}
                         {row(receives)}
                         {row(sends)}
+                        {row([raw])}
                     </div>
 
                     // The head of the strip: the two corrections applied to what

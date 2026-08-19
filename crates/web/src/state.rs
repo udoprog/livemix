@@ -4029,6 +4029,58 @@ impl Global {
         });
     }
 
+    /// Ask what one keyed table's row actually holds.
+    ///
+    /// Asked for rather than broadcast, exactly as a take's waveform is: every
+    /// one of these rows is already on the wire as the typed events that carry
+    /// the model, and the stored form of them is wanted only while somebody is
+    /// looking at it.
+    ///
+    /// A row that is not there answers `false` with nothing in it, which is not
+    /// the same as a row whose every setting is still its default; see
+    /// [`api::RawConfigResponse`].
+    pub(crate) fn raw_config(
+        &self,
+        target: api::RawTarget,
+        on_entries: Callback<Option<Vec<api::RawEntry>>>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RawConfigRequest { target })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::RawConfigResponse>()) {
+                            Ok(response) => {
+                                on_entries.emit(response.present.then_some(response.entries))
+                            }
+                            Err(error) => {
+                                state.errors.emit(Error::new(Message::UpdatingMix, error))
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Play, stop, record or seek.
     ///
     /// Applied locally so the button lights on the press rather than on the

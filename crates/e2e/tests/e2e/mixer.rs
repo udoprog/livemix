@@ -1496,6 +1496,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
                 "Sidechains",
                 "Inspector",
                 "Settings",
+                "Stored settings",
                 "Introduction",
             ],
         )

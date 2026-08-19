@@ -219,6 +219,7 @@ impl Component for SessionSelector {
                     // appears wear the same picture.
                     <button
                         class="menu-option session-configure"
+                        data-test="session-configure"
                         title={self.l10n.msg("session-configure-hint", &args([("name", name(session).to_string())]))}
                         onclick={onconfigure}
                     >

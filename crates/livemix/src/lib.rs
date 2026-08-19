@@ -47,6 +47,8 @@ mod db;
 /// through `Db::session_settings`.
 pub use db::Db;
 
+mod raw;
+
 mod gain_sampler;
 pub(crate) use gain_sampler::GainSampler;
 

@@ -2194,6 +2194,22 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
+            // Asked for rather than broadcast; see `crate::raw`. A row that is
+            // not there is answered rather than refused: the window showing a
+            // strip somebody else has just removed says so, where an error would
+            // leave it drawing the rows it had.
+            api::Request::RawConfig => {
+                let Some(request) = incoming.read::<api::RawConfigRequest>() else {
+                    return Ok(());
+                };
+
+                let entries = crate::raw::entries(&shared, self.client.session(), request.target);
+
+                outgoing.write(api::RawConfigResponse {
+                    present: entries.is_some(),
+                    entries: entries.unwrap_or_default(),
+                });
+            }
             api::Request::AddSession => {
                 let Some(api::AddSessionRequest) = incoming.read::<api::AddSessionRequest>() else {
                     return Ok(());

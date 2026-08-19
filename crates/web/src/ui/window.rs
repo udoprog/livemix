@@ -53,7 +53,7 @@ use yew::prelude::*;
 
 use crate::components::{
     Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, Feeding, Flow, GraphLinks, Inspector,
-    MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Release, Routing, Rta, Rules,
+    MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, Rules,
     Section, SessionConfig, Settings, SettingsTab, SidechainsWindow, StripKey, Surface, SurfaceId,
     SurfaceView, Tracks,
 };
@@ -153,6 +153,16 @@ pub(crate) enum WindowKind {
     /// thing it is. Two of them would be two answers to "what is being edited",
     /// and the press that opens it always names one.
     Config,
+    /// What one keyed table's row actually holds: the key each setting is keyed
+    /// by, and the payload kept against it.
+    ///
+    /// Filtered like the links and rules windows rather than aimed like the edit
+    /// window, and one window like them: what it is showing is part of its
+    /// identity, and a press naming another row navigates it in place. It was
+    /// the settings window's last page, which could only ever be the two
+    /// application-level scopes — a page cannot be aimed at a strip, and a strip
+    /// is the row whose stored form is most often worth a look.
+    Raw(api::RawTarget),
     /// What the DSP is spending of each cycle, and what it has already dropped.
     ///
     /// A dialog until it was one of the last two, which was the wrong shape for
@@ -284,6 +294,108 @@ impl RulesFilter {
         } else {
             Self::Port(port)
         }
+    }
+}
+
+/// What one keyed row is called, for the raw window's title.
+///
+/// `None` for the machine's own settings, which is the one row that is about
+/// livemix rather than about something on the desk and so has nothing to be
+/// named after.
+///
+/// A route is named by both ends with an arrow between them, which is what a
+/// route is called everywhere else on the surface; there is nothing to
+/// translate in an arrow.
+fn raw_subject(target: api::RawTarget, global: &Global, l10n: &L10n) -> Option<String> {
+    let port_name = |id: PortId| {
+        global
+            .ports()
+            .borrow()
+            .get(&id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+
+    let bus_name = |id: BusId| {
+        global
+            .buses()
+            .borrow()
+            .get(&id)
+            .map(|b| b.name.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+
+    Some(match target {
+        api::RawTarget::Global => return None,
+        api::RawTarget::Session => l10n.text("window-raw-session").to_string(),
+        api::RawTarget::Port { id } => port_name(id),
+        api::RawTarget::Bus { id } => bus_name(id),
+        api::RawTarget::Dca { id } => global
+            .dcas()
+            .borrow()
+            .get(&id)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| id.to_string()),
+        api::RawTarget::Send { bus, port } => format!("{} → {}", port_name(port), bus_name(bus)),
+        api::RawTarget::BusOutput { bus, port } => {
+            format!("{} → {}", bus_name(bus), port_name(port))
+        }
+        api::RawTarget::DirectOut { from, to } => {
+            format!("{} → {}", port_name(from), port_name(to))
+        }
+        api::RawTarget::Plugin { host, id } => {
+            let plugins = global.plugins().borrow();
+
+            let kind = plugins
+                .chain(host)
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.kind.label().to_owned())
+                .unwrap_or_else(|| id.to_string());
+
+            drop(plugins);
+
+            let host = match host {
+                ChainHost::Port { id } => port_name(id),
+                ChainHost::Bus { id } => bus_name(id),
+            };
+
+            l10n.msg("window-raw-plugin", &args([("kind", kind), ("host", host)]))
+        }
+        api::RawTarget::Track { id } => global
+            .tracks()
+            .borrow()
+            .get(&id)
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| id.to_string()),
+        api::RawTarget::Snippet { id } => {
+            l10n.msg("window-raw-take", &args([("id", id.to_string())]))
+        }
+        api::RawTarget::Recording { id } => {
+            l10n.msg("window-raw-recording", &args([("id", id.to_string())]))
+        }
+    })
+}
+
+/// A raw window's aim as a stable string, for the key the virtual DOM matches
+/// windows by. Identifiers only, since two rows may well be named the same.
+fn raw_token(target: api::RawTarget) -> String {
+    match target {
+        api::RawTarget::Global => "global".to_owned(),
+        api::RawTarget::Session => "session".to_owned(),
+        api::RawTarget::Port { id } => format!("port:{id}"),
+        api::RawTarget::Bus { id } => format!("bus:{id}"),
+        api::RawTarget::Dca { id } => format!("dca:{id}"),
+        api::RawTarget::Send { bus, port } => format!("send:{bus}:{port}"),
+        api::RawTarget::BusOutput { bus, port } => format!("bus-out:{bus}:{port}"),
+        api::RawTarget::DirectOut { from, to } => format!("direct:{from}:{to}"),
+        api::RawTarget::Plugin { host, id } => match host {
+            ChainHost::Port { id: port } => format!("plugin:port:{port}:{id}"),
+            ChainHost::Bus { id: bus } => format!("plugin:bus:{bus}:{id}"),
+        },
+        api::RawTarget::Track { id } => format!("track:{id}"),
+        api::RawTarget::Snippet { id } => format!("snippet:{id}"),
+        api::RawTarget::Recording { id } => format!("recording:{id}"),
     }
 }
 
@@ -776,6 +888,9 @@ impl WindowKind {
             // Taller than it is wide: it is a list read down, and a property
             // value is a line of text that would rather wrap than be cut.
             WindowKind::Inspector => (560.0, 720.0),
+            // The same shape, and for the same reason: a key against a payload,
+            // read down. Wider, because a payload is JSON on one line.
+            WindowKind::Raw(_) => (672.0, 720.0),
             WindowKind::Rta => (672.0, 608.0),
             // Wide, because a lane is a stretch of time read across, and only
             // as tall as it needs to be: lanes stack, and the ruler above them
@@ -828,6 +943,7 @@ impl WindowKind {
                 AttrValue::from(format!("rules:link:{link}"))
             }
             WindowKind::Inspector => AttrValue::Static("inspector"),
+            WindowKind::Raw(target) => AttrValue::from(format!("raw:{}", raw_token(target))),
             WindowKind::Dsp => AttrValue::Static("dsp"),
             WindowKind::Graph(graph) => AttrValue::from(format!(
                 "graph:{}:{}",
@@ -876,6 +992,12 @@ impl WindowKind {
             WindowKind::Graph(graph) if !graph.port.is_empty() => {
                 Some(WindowKind::Graph(GraphFilter::side(graph.direction)))
             }
+            // The machine's own settings, which is where the raw window started
+            // and the one row that is about livemix rather than about one thing
+            // on the desk.
+            WindowKind::Raw(target) if target != api::RawTarget::Global => {
+                Some(WindowKind::Raw(api::RawTarget::Global))
+            }
             _ => None,
         }
     }
@@ -899,6 +1021,7 @@ impl WindowKind {
         match (self, other) {
             (WindowKind::Routing(_), WindowKind::Routing(_)) => true,
             (WindowKind::Rules(_), WindowKind::Rules(_)) => true,
+            (WindowKind::Raw(_), WindowKind::Raw(_)) => true,
             (WindowKind::Graph(a), WindowKind::Graph(b)) => a.direction == b.direction,
             (a, b) => a == b,
         }
@@ -978,6 +1101,11 @@ impl WindowKind {
             // What this is *for* is reading a graph object's properties, and a
             // list is what it draws.
             WindowKind::Inspector => "list-bullet",
+            // What is in the database, which is what a stack of discs has meant
+            // for as long as there have been databases. Not the inspector's
+            // list: both show a name against a value, and the question of which
+            // of the two a button opens is exactly what an icon answers.
+            WindowKind::Raw(_) => "circle-stack",
             // The chain and one link of it wear the same picture, since the
             // second is opened from the first and the pair is one subject.
             WindowKind::Plugins(_) | WindowKind::Plugin(..) => "puzzle-piece",
@@ -1020,6 +1148,15 @@ impl WindowKind {
             WindowKind::Dsp => l10n.text("window-dsp"),
             WindowKind::Session => l10n.text("window-session"),
             WindowKind::Inspector => l10n.text("window-inspector"),
+            // Named after the row it is showing, the way the links window is
+            // named after the port: that is what tells two of them apart, and it
+            // is the one window whose subject can be anything on the desk.
+            WindowKind::Raw(target) => match raw_subject(target, global, l10n) {
+                Some(name) => {
+                    AttrValue::from(l10n.msg("window-raw-of", &args([("name", name)])))
+                }
+                None => l10n.text("window-raw"),
+            },
             // Named after what it is showing, the way the links window is: that
             // is what says which part of the graph is under the title, now that
             // it is one window that navigates rather than one window per part.
@@ -1450,6 +1587,133 @@ impl StoredConfigTarget {
     }
 }
 
+/// The raw window's aim, as stored: which keyed row it is showing.
+///
+/// A shape of its own rather than the [`api::RawTarget`] it stands for, for the
+/// reason [`StoredConfigTarget`] is one: what is stored is a format this build
+/// has to go on reading, and an identifier is written as the text it prints as
+/// rather than however the wire happens to carry it.
+#[derive(Debug, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+enum StoredRawTarget {
+    Global,
+    Session,
+    Port { port: String },
+    Bus { bus: String },
+    Dca { dca: String },
+    Send { bus: String, port: String },
+    BusOutput { bus: String, port: String },
+    DirectOut { from: String, to: String },
+    PortPlugin { port: String, plugin: String },
+    BusPlugin { bus: String, plugin: String },
+    Track { track: String },
+    Snippet { snippet: String },
+    Recording { recording: String },
+}
+
+impl StoredRawTarget {
+    fn from_target(target: api::RawTarget) -> Self {
+        match target {
+            api::RawTarget::Global => Self::Global,
+            api::RawTarget::Session => Self::Session,
+            api::RawTarget::Port { id } => Self::Port {
+                port: id.to_string(),
+            },
+            api::RawTarget::Bus { id } => Self::Bus {
+                bus: id.to_string(),
+            },
+            api::RawTarget::Dca { id } => Self::Dca {
+                dca: id.to_string(),
+            },
+            api::RawTarget::Send { bus, port } => Self::Send {
+                bus: bus.to_string(),
+                port: port.to_string(),
+            },
+            api::RawTarget::BusOutput { bus, port } => Self::BusOutput {
+                bus: bus.to_string(),
+                port: port.to_string(),
+            },
+            api::RawTarget::DirectOut { from, to } => Self::DirectOut {
+                from: from.to_string(),
+                to: to.to_string(),
+            },
+            api::RawTarget::Plugin { host, id } => match host {
+                ChainHost::Port { id: port } => Self::PortPlugin {
+                    port: port.to_string(),
+                    plugin: id.to_string(),
+                },
+                ChainHost::Bus { id: bus } => Self::BusPlugin {
+                    bus: bus.to_string(),
+                    plugin: id.to_string(),
+                },
+            },
+            api::RawTarget::Track { id } => Self::Track {
+                track: id.to_string(),
+            },
+            api::RawTarget::Snippet { id } => Self::Snippet {
+                snippet: id.to_string(),
+            },
+            api::RawTarget::Recording { id } => Self::Recording {
+                recording: id.to_string(),
+            },
+        }
+    }
+
+    /// An identifier that no longer parses leaves the window on the machine's
+    /// own settings rather than failing the load, which is the same fallback a
+    /// filter takes; see [`StoredFilter::into_filter`].
+    fn into_target(self) -> api::RawTarget {
+        let target = match self {
+            Self::Global => return api::RawTarget::Global,
+            Self::Session => return api::RawTarget::Session,
+            Self::Port { port } => port.parse().ok().map(|id| api::RawTarget::Port { id }),
+            Self::Bus { bus } => bus.parse().ok().map(|id| api::RawTarget::Bus { id }),
+            Self::Dca { dca } => dca.parse().ok().map(|id| api::RawTarget::Dca { id }),
+            Self::Send { bus, port } => bus
+                .parse()
+                .ok()
+                .zip(port.parse().ok())
+                .map(|(bus, port)| api::RawTarget::Send { bus, port }),
+            Self::BusOutput { bus, port } => bus
+                .parse()
+                .ok()
+                .zip(port.parse().ok())
+                .map(|(bus, port)| api::RawTarget::BusOutput { bus, port }),
+            Self::DirectOut { from, to } => from
+                .parse()
+                .ok()
+                .zip(to.parse().ok())
+                .map(|(from, to)| api::RawTarget::DirectOut { from, to }),
+            Self::PortPlugin { port, plugin } => port
+                .parse()
+                .ok()
+                .zip(plugin.parse().ok())
+                .map(|(port, id)| api::RawTarget::Plugin {
+                    host: ChainHost::Port { id: port },
+                    id,
+                }),
+            Self::BusPlugin { bus, plugin } => bus
+                .parse()
+                .ok()
+                .zip(plugin.parse().ok())
+                .map(|(bus, id)| api::RawTarget::Plugin {
+                    host: ChainHost::Bus { id: bus },
+                    id,
+                }),
+            Self::Track { track } => track.parse().ok().map(|id| api::RawTarget::Track { id }),
+            Self::Snippet { snippet } => {
+                snippet.parse().ok().map(|id| api::RawTarget::Snippet { id })
+            }
+            Self::Recording { recording } => recording
+                .parse()
+                .ok()
+                .map(|id| api::RawTarget::Recording { id }),
+        };
+
+        target.unwrap_or(api::RawTarget::Global)
+    }
+}
+
 /// The keying window's aim, as stored: one detector, named by the strip it runs
 /// on and its own identifier.
 ///
@@ -1530,6 +1794,10 @@ enum StoredWindowKind {
     Session,
     Rules,
     Inspector,
+    /// What one keyed row holds, named in `raw`. No version bump is owed for
+    /// the reason `Surface` gives: rows are per window, and no *existing* row is
+    /// read wrongly by the variant existing.
+    Raw,
 }
 
 /// A routing window's filter, as stored.
@@ -1604,6 +1872,11 @@ struct StoredWindow {
     /// things such a window can be showing; see [`RulesFilter`].
     #[musli(default, skip_encoding_if = is_default)]
     link: Option<String>,
+    /// Which keyed row a raw window is showing. Its own field rather than a
+    /// reuse of `port`, because a row is named by anything from nothing at all
+    /// to a pair of identifiers.
+    #[musli(default, skip_encoding_if = is_default)]
+    raw: Option<StoredRawTarget>,
     /// Whether a window that is opened by a press is open. The RTA's presence
     /// remains derived from whether any mixer strip has analysis enabled and
     /// the mixer is simply always there, so those two are the windows this says
@@ -1733,6 +2006,7 @@ impl StoredWindow {
         let mut port = None;
         let mut link = None;
         let mut plugin = None;
+        let mut raw = None;
 
         let (kind, view) = match *kind {
             WindowKind::Mix(view) => (StoredWindowKind::Mix, Some(view.to_string())),
@@ -1745,6 +2019,10 @@ impl StoredWindow {
             WindowKind::Dsp => (StoredWindowKind::Dsp, None),
             WindowKind::Session => (StoredWindowKind::Session, None),
             WindowKind::Inspector => (StoredWindowKind::Inspector, None),
+            WindowKind::Raw(target) => {
+                raw = Some(StoredRawTarget::from_target(target));
+                (StoredWindowKind::Raw, None)
+            }
             WindowKind::Rules(rules) => {
                 match rules {
                     RulesFilter::All => {}
@@ -1797,6 +2075,7 @@ impl StoredWindow {
             filter,
             port,
             link,
+            raw,
             open,
             floating: ui.floating,
             dock: ui.dock,
@@ -1854,6 +2133,14 @@ impl StoredWindow {
             StoredWindowKind::Dsp => WindowKind::Dsp,
             StoredWindowKind::Session => WindowKind::Session,
             StoredWindowKind::Inspector => WindowKind::Inspector,
+            // A row with no aim in it is the machine's own settings, which is
+            // where this window started and where it opens from the windows
+            // menu.
+            StoredWindowKind::Raw => WindowKind::Raw(
+                self.raw
+                    .map(StoredRawTarget::into_target)
+                    .unwrap_or(api::RawTarget::Global),
+            ),
             // The rule first, since it is the narrower of the two and a row
             // carrying both was written by a build that thought so as well. An
             // identifier that no longer parses leaves the window showing
@@ -4283,7 +4570,6 @@ impl WindowManager {
                     solo={ctx.props().solo}
                     server={ctx.props().server.clone()}
                     tracks={ctx.props().tracks.clone()}
-                    session={ctx.props().session}
                     ontab={self.on_settings_tab.clone()}
                     onresetlayout={self.on_reset_layout.clone()}
                 />
@@ -4337,6 +4623,7 @@ impl WindowManager {
                 <Dsp view={ui.dsp_view} onview={self.on_dsp_view.clone()} />
             },
             WindowKind::Rules(rules) => html! { <Rules filter={rules} /> },
+            WindowKind::Raw(target) => html! { <Raw {target} /> },
             WindowKind::Inspector => {
                 let toggled = Rc::new(ui.toggled.clone());
                 let ontoggle = self.window_toggled(ctx, id);
@@ -4818,6 +5105,27 @@ impl WindowManager {
         }
     }
 
+    /// The button that opens what this window's subject has actually got stored.
+    ///
+    /// Offered by the windows that show a thing livemix keeps a keyed row for,
+    /// the same way the links window offers the rules behind its cells: what is
+    /// on screen is the thing as livemix is *using* it, and this is the thing as
+    /// livemix wrote it down. It is the pair that makes either worth having.
+    fn raw_button(&self, ctx: &Context<Self>, target: api::RawTarget) -> Html {
+        let window = WindowKind::Raw(target);
+
+        html! {
+            <span
+                class="window-btn"
+                title={self.l10n.text("window-raw-open")}
+                data-test="show-raw"
+                onclick={ctx.link().callback(move |_: MouseEvent| Msg::Press(window, Press::Show))}
+            >
+                <span class={classes!("icon", window.icon())} />
+            </span>
+        }
+    }
+
     /// The button that widens a filtered window back to all of what it shows.
     fn clear_filter(&self, ctx: &Context<Self>, id: WindowKind, whole: WindowKind) -> Html {
         html! {
@@ -4876,6 +5184,30 @@ impl WindowManager {
                     {clear}
                 </>
             };
+        }
+
+        // An effect's controls say what each parameter *is*; what is stored
+        // against it is a number under a key, and a descriptor decides what the
+        // one means in terms of the other. This is the button that shows the
+        // second, exactly as the links window offers the rules behind its cells.
+        if let WindowKind::Plugin(host, plugin) = id {
+            return self.raw_button(ctx, api::RawTarget::Plugin { host, id: plugin });
+        }
+
+        // The settings window's own rows, which is where this window came from:
+        // it was the last page of that rail until a page proved unable to be
+        // aimed at anything but the machine.
+        if id == WindowKind::Settings {
+            return self.raw_button(ctx, api::RawTarget::Global);
+        }
+
+        // **The session's rows, and only for the session being looked
+        // through.** A client reads and writes the settings of the session it
+        // has joined and of no other — that is what `api::ConfigScope::Session`
+        // means on both ends of the wire — so a button offered over somebody
+        // else's session would open a window showing this one's.
+        if id == WindowKind::Session && self.session_aim() == Some(ctx.props().session) {
+            return self.raw_button(ctx, api::RawTarget::Session);
         }
 
         // A window narrowed to one part of the graph can be widened back to all

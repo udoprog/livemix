@@ -2732,6 +2732,19 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                         )}
                         {window_entry(WindowKind::Settings, "window-settings", "status-settings")}
 
+                        // The same settings said the way they are stored, which
+                        // opens on the machine's own rows and is aimed at
+                        // anything else from the thing itself: a strip's menu, an
+                        // effect's titlebar. Beside the settings because that is
+                        // where it lived as a page, and under the inspector
+                        // because the pair is the same offer — what livemix
+                        // knows, rather than what it is doing with it.
+                        {window_entry(
+                            WindowKind::Raw(api::RawTarget::Global),
+                            "window-raw",
+                            "status-raw",
+                        )}
+
                         // **The one row here that is not a window.** The
                         // introduction is drawn over the workspace rather than
                         // docked in it, so there is nothing to toggle and

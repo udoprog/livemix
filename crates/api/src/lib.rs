@@ -370,6 +370,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type RawConfig;
+    impl Endpoint for RawConfig {
+        impl Request for RawConfigRequest;
+        type Response<'de> = RawConfigResponse;
+    }
+
     pub type AddSession;
     impl Endpoint for AddSession {
         impl Request for AddSessionRequest;
@@ -912,6 +918,78 @@ pub enum ConfigScope {
     /// Stored per session: what one surface is showing.
     #[musli(Text, name = "session")]
     Session,
+}
+
+/// One row of one keyed configuration table: what a raw settings view is aimed
+/// at.
+///
+/// **Everything livemix stores keyed is here**, because everything livemix
+/// stores keyed is stored the same way — a `<thing>_config` table of key against
+/// JSON payload — and a surface that reads one of them can read all of them.
+/// What tells them apart is which row, which is the identifiers below.
+///
+/// [`RawTarget::Global`] and [`RawTarget::Session`] are the two application-level
+/// scopes said in this vocabulary; see [`ConfigScope`], which is the same
+/// distinction made where a *write* names it. A session names none, for the
+/// reason a write does not: a client only ever reads the session it has joined.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[musli(Text, tag = "type")]
+pub enum RawTarget {
+    /// The `config` table: settings for the machine.
+    #[default]
+    #[musli(Text, name = "global")]
+    Global,
+    /// The `session_config` table, for the session this client has joined: the
+    /// session's own name and colours beside the documents its surface is
+    /// showing.
+    #[musli(Text, name = "session")]
+    Session,
+    #[musli(Text, name = "port")]
+    Port { id: PortId },
+    #[musli(Text, name = "bus")]
+    Bus { id: BusId },
+    #[musli(Text, name = "dca")]
+    Dca { id: DcaId },
+    /// One send: `bus_input_link_config`, keyed by the pair it joins.
+    #[musli(Text, name = "send")]
+    Send { bus: BusId, port: PortId },
+    /// One bus destination: `bus_output_link_config`.
+    #[musli(Text, name = "bus-output")]
+    BusOutput { bus: BusId, port: PortId },
+    /// One direct out: `port_output_link_config`, which is a delivery with the
+    /// bus taken out of it.
+    #[musli(Text, name = "direct-out")]
+    DirectOut { from: PortId, to: PortId },
+    /// One effect: `port_plugins`/`bus_plugins` settings, which is where it
+    /// stands in its chain *and* every parameter it has stored.
+    #[musli(Text, name = "plugin")]
+    Plugin { host: ChainHost, id: PluginId },
+    #[musli(Text, name = "track")]
+    Track { id: TrackId },
+    /// One take: `snippet_config`.
+    #[musli(Text, name = "snippet")]
+    Snippet { id: SnippetId },
+    /// One recording: `recording_config`, which is everything about the file it
+    /// names.
+    #[musli(Text, name = "recording")]
+    Recording { id: RecordingId },
+}
+
+impl RawTarget {
+    /// Whether this is one of the two application-level scopes, which are the
+    /// only rows anything *removes*.
+    ///
+    /// Everywhere else off is a written `0` and a missing key is the default, so
+    /// removing a row is not a thing a keyed table has a meaning for; see
+    /// [`RemoveConfigRequest`].
+    #[inline]
+    pub fn scope(self) -> Option<ConfigScope> {
+        match self {
+            Self::Global => Some(ConfigScope::Global),
+            Self::Session => Some(ConfigScope::Session),
+            _ => None,
+        }
+    }
 }
 
 /// Anything carrying a fader that a client can move.
@@ -5385,6 +5463,41 @@ pub struct SetConfigRequest {
 pub struct RemoveConfigRequest {
     pub key: ConfigKey,
     pub scope: ConfigScope,
+}
+
+/// Ask what one keyed table's row actually holds.
+///
+/// **Asked for rather than broadcast**, the way a take's waveform is and for a
+/// related reason: every one of these rows is already on the wire as the typed
+/// events that carry the model, and sending the stored form of them beside it
+/// would be the same desk stated twice. What this answers is the question the
+/// model cannot: not what livemix is doing, but what it has *written down*.
+#[derive(Debug, Encode, Decode)]
+pub struct RawConfigRequest {
+    pub target: RawTarget,
+}
+
+/// One stored setting: the key it is keyed by, and the payload kept against it.
+#[derive(Debug, Encode, Decode)]
+#[musli(global)]
+pub struct RawEntry {
+    pub key: ConfigKey,
+    pub value: Value,
+}
+
+/// What [`RawConfigRequest`] found.
+///
+/// An answer for a row that is not there at all is [`Self::present`] false with
+/// no entries, which is a different thing from a row with nothing written in it:
+/// the first is a strip that has been removed under the window showing it, the
+/// second is one whose every setting is still its default.
+#[derive(Debug, Encode, Decode)]
+#[musli(global)]
+pub struct RawConfigResponse {
+    /// Whether the thing being asked about is still there.
+    pub present: bool,
+    /// Its rows, in key order.
+    pub entries: Vec<RawEntry>,
 }
 
 /// Create a session.

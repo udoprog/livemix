@@ -98,6 +98,7 @@ e2e::harness! {
         a_stored_payload_can_be_edited_and_saved,
         enter_stores_the_payload_being_edited,
         a_stored_setting_can_be_forgotten,
+        a_strips_stored_settings_are_reached_from_its_menu(desk),
     },
     routing::{
         a_direct_out_is_one_tick_between_two_ports,

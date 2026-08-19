@@ -2327,7 +2327,7 @@ fn json_value(value: &Value) -> String {
 /// exclusive-solo rule and the lock-free mirror the audio thread reads, so a
 /// second door into them would be one that skips both. Persistence reads; only
 /// `update_state` writes.
-fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<Value> {
+pub(crate) fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(p.order)),
         ConfigField::Kind => Value::i64(p.kind.to_stored()),
@@ -2349,7 +2349,7 @@ fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<Value> {
 
 /// The same for a bus, which has no channel, no trim, no polarity and no
 /// monitor: it is a mix rather than a place in the graph.
-fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<Value> {
+pub(crate) fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(b.order)),
         ConfigField::Kind => Value::i64(b.kind.to_stored()),
@@ -2365,7 +2365,7 @@ fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<Value> {
 }
 
 /// And for a DCA, which carries no signal at all: a fader, a name and colours.
-fn dca_value(d: &crate::shared::Dca, field: ConfigField) -> Option<Value> {
+pub(crate) fn dca_value(d: &crate::shared::Dca, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(d.order)),
         ConfigField::Gain => Value::f64(f64::from(d.state.gain)),
@@ -2427,7 +2427,7 @@ fn dca_ops(d: &crate::shared::Dca, ops: &mut Vec<Op>) {
 
 /// One value of a lane, as it is stored. See [`port_value`] for why persistence
 /// reads the struct rather than a settable `config()` pair.
-fn track_value(t: &crate::shared::Track, field: ConfigField) -> Option<Value> {
+pub(crate) fn track_value(t: &crate::shared::Track, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(t.order)),
         ConfigField::Insertion => Value::i64(t.insertion.to_stored()),
@@ -2479,7 +2479,7 @@ fn track_ops(t: &crate::shared::Track, ops: &mut Vec<Op>) {
 /// is a snapshot rather than a total. That is the right thing to store: a mixer
 /// killed mid-take comes back holding as much of it as reached the disk, and
 /// `hound`'s own flush leaves the file readable to the same point.
-fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> Option<Value> {
+pub(crate) fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::At => Value::i64(s.at as i64),
         ConfigField::Offset => Value::i64(s.offset as i64),
@@ -2517,7 +2517,7 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
 /// being made is a snapshot rather than a total — the same choice a take's `len`
 /// makes, and for the same reason: a mixer killed mid-take comes back holding as
 /// much of it as reached the disk.
-fn recording_value(r: &crate::shared::Recording, field: ConfigField) -> Option<Value> {
+pub(crate) fn recording_value(r: &crate::shared::Recording, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::File => Value::from(r.file.clone()),
         ConfigField::Rate => Value::i64(i64::from(r.rate)),
@@ -2549,7 +2549,7 @@ fn recording_ops(r: &crate::shared::Recording, ops: &mut Vec<Op>) {
 /// One value of a send, as it is stored. See [`port_value`] for why persistence
 /// reads the struct rather than a settable pair — a send carries a fader, and a
 /// fader is not a client-settable configuration value.
-fn send_value(bi: &crate::shared::BusInput, field: ConfigField) -> Option<Value> {
+pub(crate) fn send_value(bi: &crate::shared::BusInput, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Enabled => Value::i64(i64::from(bi.enabled)),
         ConfigField::Gain => Value::f64(f64::from(bi.state.gain)),
@@ -2617,7 +2617,7 @@ fn port_output_ops(from: PortId, to: PortId, output: PortOutput, ops: &mut Vec<O
 
 /// Where a plugin stands in its chain, as it is stored. See [`port_value`] for
 /// why persistence reads the struct.
-fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Option<Value> {
+pub(crate) fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Insertion => Value::i64(p.insertion.to_stored()),
         ConfigField::Ord => Value::i64(i64::from(p.order)),
