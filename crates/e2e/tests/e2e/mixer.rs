@@ -889,21 +889,20 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
     Ok(())
 }
 
-/// **A floating box frames its tabs.**
+/// **A row of tabs is part of the titlebar, and says which window is up.**
 ///
-/// A box is a tab strip and a panel. Docked, only the panel is framed and the
-/// strip stands on the workspace — right, because a docked panel is set into
-/// the surface. Floating, that left the strip hanging above the window with
-/// nothing behind it, and an active tab is painted in the *panel's* colour, so
-/// with no panel behind the strip it had no ground to be continuous with and
-/// read as having no background at all.
+/// The strip used to be a row of its own outside the frame, which made a box
+/// holding two windows a taller thing than one holding one and left the row
+/// hanging over the panel it belonged to. A tab names a window and so does a
+/// titlebar: there is one row now, and which of the two it draws depends only on
+/// how many windows are in the box.
 ///
-/// Asserted as grounds rather than as a picture: the strip stands on the
-/// workspace's colour, the tab that is up stands on the panel's, and the two are
-/// not the same. That is the whole of what makes a row of tabs readable, and it
-/// is what was missing.
+/// Asserted as grounds rather than as a picture, because that is the whole of
+/// what a row of tabs has to say: the one that is up is lighter than the bar it
+/// stands in, and every other one melts into it. Six equally-lit buttons say
+/// neither.
 #[tracing::instrument(skip_all)]
-pub async fn a_floating_box_frames_its_tabs(
+pub async fn a_tab_row_is_part_of_the_titlebar(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -918,14 +917,9 @@ pub async fn a_floating_box_frames_its_tabs(
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "rules").await?;
     driver.wait_count(".window-tabs .tab", 2).await?;
 
-    // Pop the box out. Nothing opens floating, so this is the only way to one.
-    driver
-        .find_one_by("[data-test='window-float']")
-        .await?
-        .click()
-        .await?;
-
-    driver.wait_count(".window-floating", 1).await?;
+    // In the titlebar, which is the whole change: a direct child of it, beside
+    // the buttons rather than above them.
+    driver.wait_count(".window-title > .window-tabs", 1).await?;
 
     async fn ground(driver: &TestDriver, selector: &str) -> Result<String> {
         driver
@@ -935,35 +929,45 @@ pub async fn a_floating_box_frames_its_tabs(
             .await
     }
 
-    let box_ground = ground(driver, ".window-floating").await?;
-    let strip_ground = ground(driver, ".window-floating > .window-tabs").await?;
-    let active = ground(driver, ".window-floating .window-tabs .tab.active").await?;
-    let panel = ground(driver, ".window-floating > .window-panel").await?;
+    let bar = ground(driver, ".window-title").await?;
+    let active = ground(driver, ".window-tabs .tab.active").await?;
+    let resting = ground(driver, ".window-tabs .tab:not(.active)").await?;
 
-    // The strip has the box's ground under it rather than whatever the window
-    // is over, which is what puts it inside the window.
     ensure!(
-        !box_ground.contains("rgba(0, 0, 0, 0)"),
-        "a floating box has no ground of its own: {box_ground:?}"
+        active != bar,
+        "the tab that is up is the same colour as the bar it stands in: {active:?}"
     );
 
     ensure!(
-        strip_ground.contains("rgba(0, 0, 0, 0)") || strip_ground == box_ground,
-        "the tab strip paints over the box it is in: {strip_ground:?}"
+        resting.contains("rgba(0, 0, 0, 0)"),
+        "a tab that is not showing has a ground of its own rather than melting \
+         into the titlebar: {resting:?}"
     );
 
-    // And the tab that is up is the panel come up, which only reads as that
-    // while the row it stands in is a different colour from the panel.
-    ensure!(
-        active == panel,
-        "the active tab is not the panel's colour: {active:?} against {panel:?}"
-    );
+    // And what a tab is called survives the row being squeezed to icons, because
+    // it is on the tab itself.
+    let named = driver
+        .find_one_by(".window-tabs .tab.active")
+        .await?
+        .attr("title")
+        .await?;
 
-    ensure!(
-        box_ground != panel,
-        "the tab strip stands on the panel's own colour, so nothing tells the \
-         tab that is up from the row it is in: {box_ground:?}"
-    );
+    ensure!(!named.is_empty(), "a tab carries no name to hover for");
+
+    driver.snapshot("window-tabs").await?;
+
+    // Squeezed, the names go and the icons stay: what a tab is called is on the
+    // tab, so nothing is lost that a hand cannot get back.
+    driver.set_window_size(560, 700).await?;
+
+    driver
+        .wait_until("the names to give way before the tabs do", async || {
+            let tabs = driver.find_all(By::Css(".window-tabs .tab")).await?;
+            Ok(tabs.len() == 2)
+        })
+        .await?;
+
+    driver.snapshot("window-tabs-narrow").await?;
 
     Ok(())
 }

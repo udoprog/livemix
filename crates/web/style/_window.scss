@@ -247,13 +247,6 @@
         // paint over them.
         overflow: hidden;
 
-        // Held off the frame, so the tabs stand *on* the window rather than
-        // against its edge. Nothing under them: a tab is joined to the panel
-        // below it, which is the whole of how a row of tabs is read.
-        > .window-tabs {
-            padding: $padding-xs $padding-xs 0;
-        }
-
         > .window-panel > .window-title {
             background: color.scale($input-background-color, $lightness: -25%);
             // A rule *across* the panel rather than around it: it separates two

@@ -421,41 +421,59 @@ status {
 //
 // **Above the panel and outside it.** The strip is the box's rather than the
 // showing window's: drawn inside the panel it was a row of tabs within the very
-// thing they name, and the one in front shared no edge with the page it was
-// showing. Standing on top of the panel, the active tab is the surface under it
-// come up and the rest stand behind, which is the only drawing that says a box
-// holds one of these at a time.
+// The tabs a box's titlebar holds: the windows taking turns in it, named where a
+// single window's own title is drawn.
+//
+// **In the titlebar, not above it.** They were a strip of their own outside the
+// frame, which made a box holding two windows a taller thing than one holding
+// one, and left a row hanging over the panel it belonged to. A tab names a
+// window and so does a titlebar; there is one row, and which of the two it draws
+// depends only on how many windows are in the box.
 //
 // It is a row of tabs rather than a segmented run of buttons, so each keeps its
-// own edges: what they are joined to is the panel below, not each other.
+// own edges: what they are joined to is the titlebar, not each other.
 .window-tabs {
     display: flex;
     flex-direction: row;
-    // Never squashed by what is under it: the strip is what a drop offering to
-    // join this box is aimed at, so a row that gave up height to a tall panel
-    // would be a target that shrank as the window it names grew.
-    flex: 0 0 auto;
+    align-items: center;
+    // **Takes the room the buttons do not, and gives it up first.** The actions
+    // beside it are fixed squares; the names are what can be shortened, which is
+    // what makes a box with six windows in it still a titlebar.
+    flex: 0 1 auto;
+    min-width: 0;
     gap: $padding-xs;
     // A row of tabs is read across; one that wrapped would push the panel under
     // it down every time another was added.
     overflow-x: auto;
+    // The scrollbar is the last resort — a row is shortened before it is
+    // scrolled — and one drawn across a titlebar is a line through the names.
+    scrollbar-width: none;
 
     > .tab {
-        // Dragged like the titlebar it stands in for, so it says so the same
-        // way.
+        // Dragged like the titlebar it stands in, so it says so the same way.
         cursor: grab;
+        // Shrinks to its icon and no further: what is left when the names have
+        // gone is what a tab is, and a tab narrower than its own glyph is
+        // nothing to press.
+        flex: 0 1 auto;
         min-width: 0;
-        padding: $padding-sm $padding;
-        // Rounded away from the panel and square against it: a tab stands *on*
-        // something, where a button sits in a row.
-        border-radius: $border-radius $border-radius 0 0;
-        background: color.scale($input-background-color, $lightness: -25%);
+        padding: $padding-xs $padding-sm;
+        border-radius: $border-radius;
         box-shadow: none;
 
+        // **Unselected tabs melt into the titlebar.** What a row of tabs has to
+        // say is which one is showing; every other one is a way to get
+        // somewhere, and a box of six equally-lit buttons says neither.
+        background: transparent;
+        color: $hint-color;
+
         &:hover {
-            background: color.scale($input-background-color, $lightness: -12%);
+            background: $hover-color;
+            color: $text-color;
         }
 
+        // The one showing: lighter than the bar it stands in, which is the same
+        // thing the panel below it is.
         &.active {
             background: $input-background-color;
             color: $light-text-color;
@@ -469,7 +487,6 @@ status {
             opacity: 0.5;
         }
     }
-
 }
 
 // One tab, wherever there are tabs: the row above the centre dock naming the
@@ -521,7 +538,14 @@ status {
 
 // A tab's name is shortened rather than allowed to widen the row it is in: what
 // is beside it is what needs the room.
+//
+// **Shortened all the way to nothing**, which is what leaves a crowded titlebar
+// a row of icons: the name has no floor of its own, so the tabs give up their
+// text before the row gives up a tab. What a tab is called is on the tab itself
+// as a `title`, so the name a hand is looking for is one hover away whatever is
+// left of it; see `render_tabs`.
 .tab-text {
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;

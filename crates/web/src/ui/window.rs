@@ -4671,9 +4671,8 @@ impl WindowManager {
                 style={style}
                 ref={self.window_ref(id)}
             >
-                {tabs}
-                // The panel: the framed thing the box holds, which is what the
-                // tab strip above stands on and what a resize handle hugs.
+                // The panel: the framed thing the box holds, which is what a
+                // resize handle hugs.
                 //
                 // The press that raises a box is *here* rather than on the box,
                 // and that is the whole of why pressing a background tab used to
@@ -4695,6 +4694,16 @@ impl WindowManager {
                         onmouseup={on_release}
                     >
                         {title}
+
+                        // **The tabs are in the titlebar, not above it.** They
+                        // were a strip of their own outside the frame, which
+                        // made a box with two windows a taller thing than a box
+                        // with one and left the row hanging over the panel it
+                        // belonged to. A tab names a window and so does a
+                        // titlebar; they are one row, and `title` is what is
+                        // drawn in the same place when there is only one.
+                        {tabs}
+
                         <span
                             class="window-actions"
                             onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
@@ -5348,6 +5357,13 @@ impl WindowManager {
             // would otherwise be armed over the surface, and a middle press is
             // never a drag, so this is also what keeps it from starting one.
             let ondrag = ctx.link().callback(move |e: MouseEvent| {
+                // **The titlebar is above it now**, and it drags the box. A
+                // press on a tab is a press on *that* window — the two handlers
+                // would otherwise both take the same press and start two drags,
+                // the tab's and the box's, from one gesture. The same thing
+                // `.window-actions` does for the buttons beside these.
+                e.stop_propagation();
+
                 if e.button() == MIDDLE_BUTTON {
                     e.prevent_default();
                     return Msg::Nothing;
@@ -5399,6 +5415,11 @@ impl WindowManager {
                     // the panel and once for the tab that raises it, and every
                     // count of them would be off by however many tabs it had.
                     data-tab={self.window_key(kind)}
+                    // **What a tab is called, whatever is left of it.** A row
+                    // too narrow for its titles shrinks them away until each tab
+                    // is its icon, and an icon is not a name — so the name is on
+                    // the tab itself, where a hand resting on it finds it.
+                    title={self.window_title(kind)}
                     onmousedown={ondrag}
                     onmouseup={onrelease}
                     {onauxclick}
