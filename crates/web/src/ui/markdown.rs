@@ -17,6 +17,7 @@
 //! *link* is the same arrangement: a destination the caller claims is drawn as a
 //! press that goes there, and everything else as a link that leaves.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -42,6 +43,28 @@ struct Builder<'a> {
     /// thing a cell cannot tell from its own event.
     heading_row: bool,
     links: &'a Links<'a>,
+    highlight: Option<&'a Highlight<'a>>,
+    /// How many runs have been drawn, which is what tells one occurrence from
+    /// the next; see [`Highlight`].
+    run: usize,
+}
+
+/// What a search has found on the page being drawn, and which of those the
+/// reader has been sent to.
+///
+/// The `needle` is matched inside one run at a time — the unit [`runs`]
+/// answers in, so what is counted and what is marked cannot disagree.
+pub(crate) struct Highlight<'a> {
+    pub(crate) needle: &'a str,
+    /// Which occurrence *on this page* is the one being jumped to, counted in
+    /// the order they are drawn.
+    pub(crate) at: usize,
+    /// Where that one is, so the page can be scrolled to it.
+    pub(crate) anchor: &'a NodeRef,
+    /// How many occurrences have been drawn so far. Held by the caller because
+    /// a run is drawn from `&self`, and the count has to survive the whole
+    /// document rather than one run of it.
+    pub(crate) seen: &'a Cell<usize>,
 }
 
 /// What a document is allowed to reach for, and what each of those resolves to.
@@ -80,7 +103,57 @@ impl Builder<'_> {
             return;
         }
 
-        self.push(VNode::VText(VText::new(text.to_owned())));
+        self.run += 1;
+
+        let Some(highlight) = self.highlight.filter(|h| !h.needle.is_empty()) else {
+            self.push(VNode::VText(VText::new(text.to_owned())));
+            return;
+        };
+
+        // Matched case-insensitively over the lowercased copy, and *sliced* out
+        // of the original: what is drawn is what the document says, however it
+        // was typed into the field.
+        let haystack = text.to_lowercase();
+        let needle = highlight.needle.to_lowercase();
+        let mut rest = 0usize;
+
+        while let Some(found) = haystack[rest..].find(&needle) {
+            let start = rest + found;
+            let end = start + needle.len();
+
+            // A lowercasing that changed a string's length would put the two out
+            // of step, and slicing on a boundary that is not one panics. Rare
+            // (the Turkish dotless i, the German sharp s), and the honest answer
+            // is to stop marking rather than to mark the wrong characters.
+            if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+                break;
+            }
+
+            if start > rest {
+                self.push(VNode::VText(VText::new(text[rest..start].to_owned())));
+            }
+
+            let nth = highlight.seen.get();
+            highlight.seen.set(nth + 1);
+
+            let mut mark = VTag::new("mark");
+            mark.add_attribute("class", "help-hit");
+            mark.add_child(VNode::VText(VText::new(text[start..end].to_owned())));
+
+            // The one the reader was sent to says so, and carries the reference
+            // the page is scrolled by.
+            if nth == highlight.at {
+                mark.add_attribute("class", "help-hit help-hit-current");
+                mark.node_ref = highlight.anchor.clone();
+            }
+
+            self.push(VNode::VTag(Rc::new(mark)));
+            rest = end;
+        }
+
+        if rest < text.len() {
+            self.push(VNode::VText(VText::new(text[rest..].to_owned())));
+        }
     }
 
     fn open(&mut self, tag: &'static str) -> &mut VTag {
@@ -135,19 +208,48 @@ fn heading(level: HeadingLevel) -> &'static str {
 ///
 /// What the document may reach for is [`Links`], which is the caller's business
 /// rather than this module's.
-pub(crate) fn render(source: &str, links: &Links<'_>) -> Html {
+/// How a document is read, said once.
+///
+/// Shared by [`render`] and [`runs`] rather than written twice, because the two
+/// have to agree about what a document contains: a search that found a phrase
+/// the renderer never draws is a search that jumps to nothing.
+fn parser(source: &str) -> Parser<'_> {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
 
+    Parser::new_ext(source, options)
+}
+
+/// Every run of text a document renders, in the order it is drawn.
+///
+/// **The unit a search works in.** A run is one text node, which is what the
+/// renderer draws and therefore what it can mark: a phrase straddling two of
+/// them — half inside `**bold**` — is not found, and that is the honest cost of
+/// the count and the highlighting being the same answer rather than two.
+///
+/// The markup itself is not searchable, which is the point: a reader looking for
+/// "mixer" means the word, not the `](mixer)` that links to the page.
+pub(crate) fn runs(source: &str) -> Vec<String> {
+    parser(source)
+        .filter_map(|event| match event {
+            Event::Text(text) | Event::Code(text) => Some(text.into_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlight<'_>>) -> Html {
     let mut b = Builder {
         root: VList::default(),
         stack: Vec::new(),
         heading_row: false,
         links,
+        highlight,
+        run: 0,
     };
 
-    for event in Parser::new_ext(source, options) {
+    for event in parser(source) {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Paragraph => {
@@ -229,9 +331,22 @@ pub(crate) fn render(source: &str, links: &Links<'_>) -> Html {
                         alt: String::new(),
                     });
                 }
+                // Wrapped, because a wide table scrolls *inside* the document
+                // rather than widening it — and the scrolling has to be the
+                // wrapper's: `display: block` on a `<table>` takes it out of the
+                // layout that makes a row a row. See `.help-table`.
                 Tag::Table(_) => {
-                    let table = b.open("table");
-                    table.add_attribute("class", "data-table");
+                    let wrapper = b.open("div");
+                    wrapper.add_attribute("class", "help-table");
+
+                    // **Not `.data-table`**, which it wore and which is not a
+                    // table at all: that class is a two-column *grid* over
+                    // `display: contents` rows, the shape the inspector's
+                    // properties take. Given to a real `<table>` it lays out the
+                    // `<thead>` and the `<tbody>` as its two cells, which is
+                    // every heading running into the one beside it. A document's
+                    // table is a table, and is styled as one.
+                    b.open("table");
                 }
                 // A heading row is stated as a `thead` holding cells, with no
                 // row of its own, so the row is opened here and closed with it.
@@ -265,6 +380,11 @@ pub(crate) fn render(source: &str, links: &Links<'_>) -> Html {
                     b.close();
                     b.close();
                 }
+                TagEnd::Table => {
+                    // The `table`, then the wrapper it scrolls in.
+                    b.close();
+                    b.close();
+                }
                 TagEnd::Paragraph
                 | TagEnd::Heading(_)
                 | TagEnd::BlockQuote(_)
@@ -275,7 +395,6 @@ pub(crate) fn render(source: &str, links: &Links<'_>) -> Html {
                 | TagEnd::Strikethrough
                 | TagEnd::Link
                 | TagEnd::Image
-                | TagEnd::Table
                 | TagEnd::TableRow
                 | TagEnd::TableCell => b.close(),
                 _ => {}
@@ -376,7 +495,7 @@ mod tests {
 
     fn elements(source: &str) -> Vec<String> {
         let mut found = Vec::new();
-        walk(&render(source, &nowhere()), &mut |tag, _| {
+        walk(&render(source, &nowhere(), None), &mut |tag, _| {
             found.push(tag.to_owned())
         });
         found
@@ -400,7 +519,10 @@ mod tests {
     fn a_table_gets_the_row_its_heading_is_missing() {
         assert_eq!(
             elements("| a | b |\n| - | - |\n| 1 | 2 |\n"),
-            ["table", "thead", "tr", "th", "th", "tr", "td", "td"]
+            // The wrapper first: a wide table scrolls inside the document
+            // rather than widening it, and the scrolling has to be something
+            // other than the table. See `.help-table`.
+            ["div", "table", "thead", "tr", "th", "th", "tr", "td", "td"]
         );
     }
 
@@ -430,7 +552,7 @@ mod tests {
             go: &|_| None,
         };
 
-        let known = render("![a picture](known)", &links);
+        let known = render("![a picture](known)", &links, None);
 
         let mut img = None;
         let mut found = Vec::new();
@@ -459,7 +581,7 @@ mod tests {
     #[test]
     fn nothing_is_lost_between_the_events_and_the_nodes() {
         let mut got = String::new();
-        text(&render("A **bold** claim.\n", &nowhere()), &mut got);
+        text(&render("A **bold** claim.\n", &nowhere(), None), &mut got);
         assert_eq!(got, "A bold claim.");
     }
 }

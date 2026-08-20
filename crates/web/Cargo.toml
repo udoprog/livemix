@@ -72,6 +72,10 @@ features = [
     "PointerEvent",
     "Performance",
     "ResizeObserver",
+    # Sending a reader to what a search found: the mark is drawn wherever the
+    # prose puts it, which on a long page is below the fold.
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
     # The observer has already measured by the time it calls back, so the entry
     # is read instead of the element: asking an element its size forces a layout,
     # and doing that once per watched box per frame is what a window drag costs.

@@ -32,11 +32,14 @@
 //! floating window is a stacking context, and an overlay written inside one is
 //! painted underneath the window beside it.
 
+use std::cell::Cell;
+
 use api::TutorialConfig;
+use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
 use crate::help::{self, Page};
-use crate::l10n::L10n;
+use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::ui::{PortalHost, markdown};
 
@@ -70,6 +73,15 @@ pub(crate) fn Help(props: &Props) -> Html {
     // are the same question — which page is on screen — asked two ways.
     let at = use_state(|| 0usize);
     let closed = use_state(|| false);
+
+    // What is being looked for, and which of what it found the reader has been
+    // sent to. Neither is stored: a search is a thing somebody is doing, not a
+    // setting, and it goes with the panel it was typed into.
+    let query = use_state(String::new);
+    let hit = use_state(|| 0usize);
+
+    // Where the current occurrence is drawn, so the page can be scrolled to it.
+    let found = use_node_ref();
 
     // Asked for, the manual; otherwise what is still owed.
     let pages: Vec<&Page> = if props.asked {
@@ -157,6 +169,153 @@ pub(crate) fn Help(props: &Props) -> Html {
         go: &go,
     };
 
+    // **Every occurrence in the manual, in reading order.** Only when it is the
+    // manual on screen: what is owed is one page put up to be read, and a search
+    // field over it would be a way out of it.
+    let hits = if props.asked {
+        help::search(&query)
+    } else {
+        Vec::new()
+    };
+    let current = hits.get((*hit).min(hits.len().saturating_sub(1))).copied();
+
+    // The page a hit is on is the page being read, which is what "jump to" means
+    // — the rail follows the search rather than the search being confined to
+    // whatever page happens to be up.
+    let (index, page) = match current {
+        Some(found) if found.page < pages.len() => (found.page, pages[found.page]),
+        _ => (index, page),
+    };
+
+    let seen = Cell::new(0usize);
+
+    let highlight = current.map(|hit| markdown::Highlight {
+        needle: query.trim(),
+        at: hit.at,
+        anchor: &found,
+        seen: &seen,
+    });
+
+    // **Sent to a hit, the page goes to it.** The mark is drawn where it is
+    // drawn, which for a long page is somewhere below the fold, and a jump that
+    // did not move the page would be a jump to a highlight nobody could see.
+    //
+    // Keyed on the hit rather than run on every render: a search that scrolled
+    // the page each time anything else changed would fight a reader who had
+    // scrolled away from it themselves.
+    {
+        let found = found.clone();
+
+        use_effect_with(current, move |_| {
+            if let Some(element) = found.cast::<web_sys::Element>() {
+                let options = ScrollIntoViewOptions::new();
+                options.set_block(ScrollLogicalPosition::Center);
+                element.scroll_into_view_with_scroll_into_view_options(&options);
+            }
+        });
+    }
+
+    // The field, and the two presses that walk what it found. **Only on the
+    // manual**: see `hits` above.
+    let search = props.asked.then(|| {
+        let jump = |to: usize| {
+            let hit = hit.clone();
+            Callback::from(move |_: MouseEvent| hit.set(to))
+        };
+
+        let oninput = {
+            let query = query.clone();
+            let hit = hit.clone();
+
+            Callback::from(move |e: InputEvent| {
+                let Some(field) = e.target_dyn_into::<HtmlInputElement>() else {
+                    return;
+                };
+
+                // A new search starts at its first hit rather than wherever the
+                // last one had got to, which would be a number with nothing
+                // behind it.
+                hit.set(0);
+                query.set(field.value());
+            })
+        };
+
+        // Enter is the next occurrence, which is what it means in every search
+        // field there has ever been.
+        let onkeydown = {
+            let hit = hit.clone();
+            let total = hits.len();
+
+            Callback::from(move |e: KeyboardEvent| {
+                if e.key() != "Enter" || total == 0 {
+                    return;
+                }
+
+                e.prevent_default();
+
+                // Round, rather than stopping at the end: what a reader means by
+                // "next" at the last one is the first one again.
+                let at = (*hit + 1) % total;
+                hit.set(at);
+            })
+        };
+
+        let at = (*hit).min(hits.len().saturating_sub(1));
+
+        let reading = if hits.is_empty() {
+            query
+                .trim()
+                .is_empty()
+                .then(String::new)
+                .unwrap_or_else(|| {
+                    l10n.msg("help-search-none", &args([("query", query.to_string())]))
+                        .to_string()
+                })
+        } else {
+            format!("{}/{}", at + 1, hits.len())
+        };
+
+        html! {
+            <help-search>
+                <input
+                    type="search"
+                    class="input-text"
+                    data-test="help-search"
+                    placeholder={l10n.text("help-search")}
+                    value={query.to_string()}
+                    {oninput}
+                    {onkeydown}
+                />
+
+                <span class="help-hits" data-test="help-hits">{reading}</span>
+
+                <span class="segmented">
+                    <button
+                        type="button"
+                        class={classes!("btn", hits.is_empty().then_some("disabled"))}
+                        data-test="help-previous"
+                        disabled={hits.is_empty()}
+                        onclick={jump(at.checked_sub(1).unwrap_or(hits.len().saturating_sub(1)))}
+                        title={l10n.text("help-previous")}
+                    >
+                        <span class="icon arrow-up" />
+                    </button>
+
+                    <button
+                        type="button"
+                        class={classes!("btn", hits.is_empty().then_some("disabled"))}
+                        data-test="help-forward"
+                        disabled={hits.is_empty()}
+                        onclick={jump(if hits.is_empty() { 0 } else { (at + 1) % hits.len() })}
+                        title={l10n.text("help-forward")}
+                    >
+                        <span class="icon arrow-down" />
+                    </button>
+                </span>
+            </help-search>
+        }
+    });
+
     // **The manual gets a rail; what is owed does not.** See the module header:
     // a table of contents beside a page somebody was handed is a way out of the
     // one page that was put up for them.
@@ -242,6 +401,8 @@ pub(crate) fn Help(props: &Props) -> Html {
                         <p class="form-hint">{l10n.text(page.kind.key())}</p>
                     </div>
 
+                    {search}
+
                     // The same press as the button below, in the place every
                     // panel in the application carries one.
                     <button
@@ -259,7 +420,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     {rail}
 
                     <help-body data-test="help-body">
-                        {markdown::render(&page.body, &links)}
+                        {markdown::render(&page.body, &links, highlight.as_ref())}
                     </help-body>
                 </help-content>
 

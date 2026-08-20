@@ -76,6 +76,61 @@ help-panel {
     }
 }
 
+// The field that searches the manual, and the two presses that walk what it
+// found. In the header rather than over the page, because it is about the
+// *manual* and not about the page that happens to be up: what it finds sends the
+// reader to whichever page holds it.
+help-search {
+    display: flex;
+    align-items: center;
+    flex: 0 1 auto;
+    gap: $text-gap-sm;
+    min-width: 0;
+
+    > .input-text {
+        // Wide enough for a phrase and no wider: the title beside it is what
+        // says where the reader is, and a field that pushed it out of the header
+        // would be a search taking the room of the thing being searched.
+        width: $field-width-sm;
+        min-width: 0;
+    }
+}
+
+// How many occurrences there are and which one the reader is on — a number the
+// controls beside it move, which is what `reading` is for.
+.help-hits {
+    @include reading;
+    @include control-height;
+
+    min-width: 5ch;
+    white-space: nowrap;
+}
+
+// One occurrence, marked where it is drawn. Dimmer than the one being read, so
+// a page of matches still says which of them the reader was sent to.
+.help-hit {
+    border-radius: $border-radius-sm;
+    background: rgba($warning-color, 0.28);
+    color: inherit;
+}
+
+.help-hit-current {
+    background: $warning-color;
+    color: $dark-text-color;
+}
+
+// A link from one page of the manual to another. It goes there rather than
+// navigating (see `markdown::Links`), so it is a press — and it says so the way
+// every link does, because that is what it reads as.
+.help-link {
+    color: $link-color;
+    cursor: pointer;
+
+    &:hover {
+        color: $link-hover-color;
+    }
+}
+
 // The manual is wider than the introduction, because it has a rail down the side
 // that the introduction does not: the *column of prose* is the same width in
 // both, which is the measurement that matters and the reason neither is stated
@@ -276,12 +331,49 @@ help-body {
         border-radius: $border-radius;
     }
 
-    // A table is `.data-table`, which is what every other table in the
-    // application is. The one thing said here is that a wide one scrolls inside
-    // the sheet rather than widening it.
-    table {
-        display: block;
-        overflow-x: auto;
+    // A table in a document is a real table, drawn in the same colours and
+    // spacings as everything else here.
+    //
+    // **It used to wear `.data-table` and that is not a table**: that class is a
+    // two-column *grid* over `display: contents` rows — the shape the inspector's
+    // properties take — so a real `<table>` given it laid out its `<thead>` and
+    // its `<tbody>` as the two cells, and every heading ran into the one beside
+    // it. Nothing shipped a table until the manual did, which is why it looked
+    // fine.
+    //
+    // **The scrolling is the wrapper's, never the table's**, for the same kind
+    // of reason: `display: block` on a `<table>` is the usual one-liner for a
+    // wide one and it takes the element out of the layout that makes a row a
+    // row.
+    .help-table {
         max-width: 100%;
+        overflow-x: auto;
+    }
+
+    table {
+        border-collapse: collapse;
+        // As wide as it needs to be, and the wrapper scrolls: a table squeezed
+        // into the column wraps every cell onto four lines instead.
+        min-width: 100%;
+    }
+
+    th,
+    td {
+        padding: $padding-sm $padding;
+        border-bottom: $ring-width solid $border-color;
+        text-align: left;
+        vertical-align: top;
+    }
+
+    th {
+        color: $heading-color;
+        font-weight: bold;
+        white-space: nowrap;
+    }
+
+    // The last row has the panel under it rather than another row, so a rule
+    // there is a line under the table rather than between two of anything.
+    tr:last-child > td {
+        border-bottom: 0;
     }
 }

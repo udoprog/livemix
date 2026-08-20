@@ -281,6 +281,55 @@ fn shipped() -> usize {
         .count()
 }
 
+/// One occurrence of what somebody searched for.
+///
+/// Held as *where it is* rather than as the text around it: a hit is somewhere
+/// to be sent, and the page it names is what draws it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Hit {
+    /// Which page, as an index into [`pages`].
+    pub(crate) page: usize,
+    /// Which occurrence it is *on that page*, counted in the order the page
+    /// draws them — which is what [`crate::ui::markdown::Highlight`] marks by.
+    pub(crate) at: usize,
+}
+
+/// Every occurrence of `needle` across the manual, in reading order.
+///
+/// **Matched over what a page draws, not over what it is written in.** A search
+/// for `mixer` means the word, and the `](mixer)` that links to the page is
+/// markup rather than prose; see [`crate::ui::markdown::runs`], which is also
+/// what makes this count and the marks on the page the same answer.
+///
+/// Case-insensitive, and empty for an empty needle: a field nobody has typed in
+/// has not found everything, it has not been asked.
+pub(crate) fn search(needle: &str) -> Vec<Hit> {
+    let needle = needle.trim().to_lowercase();
+
+    if needle.is_empty() {
+        return Vec::new();
+    }
+
+    let mut hits = Vec::new();
+
+    for (index, page) in pages().iter().enumerate() {
+        let mut at = 0;
+
+        for run in crate::ui::markdown::runs(&page.body) {
+            let run = run.to_lowercase();
+            let mut rest = 0;
+
+            while let Some(found) = run[rest..].find(&needle) {
+                hits.push(Hit { page: index, at });
+                at += 1;
+                rest += found + needle.len();
+            }
+        }
+    }
+
+    hits
+}
+
 /// One page by the name anything else calls it.
 pub(crate) fn page(id: &str) -> Option<&'static Page> {
     pages().iter().find(|page| page.id == id)
@@ -362,7 +411,7 @@ fn base64(bytes: &[u8]) -> String {
 mod tests {
     use api::{TutorialConfig, Version};
 
-    use super::{Kind, Page, base64, image, owed, page, pages, read_everything, shipped};
+    use super::{Kind, Page, base64, image, owed, page, pages, read_everything, search, shipped};
 
     /// **Every file livemix ships is a page.** `Page::parse` answers `None` for a
     /// file missing any of its metadata, which on a running page is a document
@@ -484,6 +533,64 @@ mod tests {
         assert!(Page::parse("title: T\nkind: hint\nversion: 0.1.0\n\nbody\n").is_none());
         assert!(Page::parse("id: a\ntitle: T\nkind: bad\nversion: 0.1.0\n\nb").is_none());
         assert!(Page::parse("id: a\ntitle: T\nkind: hint\nversion: one\n\nb").is_none());
+    }
+
+    /// **A search runs over what a page draws, not over what it is written in.**
+    ///
+    /// The markup is not prose: a reader looking for `mixer` means the word, and
+    /// the `](mixer)` that links to the page is punctuation they never see.
+    #[test]
+    fn a_search_reads_the_prose_and_not_the_markup() {
+        // A word that is in the manual, and the same word cased differently:
+        // what is typed is not what was written down.
+        let plain = search("mixer");
+        assert!(!plain.is_empty(), "the manual is about a mixer");
+        assert_eq!(plain, search("MiXeR"), "a search is case-insensitive");
+
+        // Every hit names a page that exists and an occurrence on it, and they
+        // arrive in reading order — which is what "the next one" means.
+        let mut last = None;
+
+        for hit in &plain {
+            assert!(hit.page < pages().len());
+
+            if last.map(|page| page == hit.page) == Some(true) {
+                // Two on one page count up from where the last one left off.
+                continue;
+            }
+
+            assert!(last.is_none_or(|page| page < hit.page), "out of order");
+            last = Some(hit.page);
+        }
+
+        // A field nobody has typed in has not found everything; it has not been
+        // asked.
+        assert!(search("").is_empty());
+        assert!(search("   ").is_empty());
+
+        // And a word the manual does not contain finds nothing rather than
+        // everything.
+        assert!(search("zzzznotawordzzzz").is_empty());
+    }
+
+    /// **The count and the marks are one answer.** A hit is `(page, nth)`, and
+    /// `nth` is counted the way the renderer draws them — over the text runs —
+    /// so a reader sent to "3 of 7" lands on the third mark and not near it.
+    #[test]
+    fn a_hit_is_numbered_the_way_the_page_draws_it() {
+        let hits = search("livemix");
+
+        for (index, entry) in pages().iter().enumerate() {
+            let on_page = hits
+                .iter()
+                .filter(|hit| hit.page == index)
+                .collect::<Vec<_>>();
+
+            // Counted from nothing, once each, in order.
+            for (nth, hit) in on_page.iter().enumerate() {
+                assert_eq!(hit.at, nth, "{} numbered its hits wrongly", entry.title);
+            }
+        }
     }
 
     /// **An absent cutoff is not a cutoff of `0.0.0`.** One is somebody who has

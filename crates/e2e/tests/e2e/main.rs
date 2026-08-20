@@ -181,5 +181,6 @@ e2e::harness! {
         closing_is_for_now_and_answering_is_for_good(tutorial),
         the_introduction_can_be_asked_for_again(tutorial),
         the_manual_is_a_rail_of_pages_that_link_to_each_other(tutorial),
+        a_search_crosses_the_manual_and_marks_what_it_found(tutorial),
     },
 }

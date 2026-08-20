@@ -209,3 +209,100 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
 
     Ok(())
 }
+
+/// The search field, what it says it found, and the press that walks it.
+const SEARCH: &str = "[data-test='help-search']";
+const HITS: &str = "[data-test='help-hits']";
+const FORWARD: &str = "[data-test='help-forward']";
+
+/// A heading cell of the one table the manual has, on `Running livemix`.
+const TABLE_HEAD: &str = "[data-test='help-body'] .help-table th";
+const TABLE: &str = "[data-test='help-body'] .help-table table";
+
+/// Every occurrence on the page being read, and the one the reader was sent to.
+const MARKS: &str = "[data-test='help-body'] mark.help-hit";
+const CURRENT: &str = "[data-test='help-body'] mark.help-hit-current";
+
+/// **A search runs over the whole manual and sends the reader to what it
+/// found.**
+///
+/// The claim worth holding is that it crosses *pages*: a field that only marked
+/// the page already open would be a find-in-page, and what a manual needs is the
+/// page the answer is on. So this searches for something the introduction does
+/// not contain, and asserts the panel moved to a page that does.
+#[tracing::instrument(skip_all)]
+pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    // Nothing typed is nothing found, and nothing marked.
+    driver.wait_count(MARKS, 0).await?;
+
+    // A word the introduction does not use at all, and that several later pages
+    // do: landing on it is the search having crossed pages rather than having
+    // stayed put, and there being more than one is what makes "the next
+    // occurrence" mean anything.
+    driver.find_one_by(SEARCH).await?.send_keys("rule").await?;
+
+    driver
+        .wait_until("the search to say what it found", async || {
+            Ok(driver.find_one_by(HITS).await?.text().await?.contains('/'))
+        })
+        .await?;
+
+    // The page it landed on is not the one it started on, and the occurrence it
+    // was sent to is marked as the current one — exactly one of them is.
+    driver.wait_count(CURRENT, 1).await?;
+    driver.snapshot("help-search").await?;
+
+    // A table in the manual is a table: `display: block` on one takes it out of
+    // the layout that makes a row a row, so the scrolling is the wrapper's.
+    // Nothing shipped a table until the manual did.
+    let display = driver.find_one_by(TABLE).await?.css("display").await?;
+    ensure!(
+        display == "table",
+        "the manual's table is laid out as {display}"
+    );
+
+    let heads = driver.find_all(By::Css(TABLE_HEAD)).await?;
+    ensure!(heads.len() >= 2, "a table with one heading is not a table");
+
+    for cell in heads {
+        let display = cell.css("display").await?;
+        ensure!(display == "table-cell", "a heading cell is {display}");
+    }
+
+    let landed = driver.find_one_by(TITLE).await?.text().await?;
+    ensure!(
+        landed != "Welcome to livemix",
+        "the search stayed on the page it started on"
+    );
+
+    let reading = driver.find_one_by(HITS).await?.text().await?;
+    ensure!(
+        reading.starts_with("1/"),
+        "a fresh search starts at its first occurrence: {reading}"
+    );
+
+    // And the next one moves, which is the whole of "jump to the next".
+    driver.find_one_by(FORWARD).await?.click().await?;
+
+    driver
+        .wait_until("the reading to move to the next occurrence", async || {
+            Ok(driver.find_one_by(HITS).await?.text().await? != reading)
+        })
+        .await?;
+
+    driver.wait_count(CURRENT, 1).await?;
+
+    Ok(())
+}

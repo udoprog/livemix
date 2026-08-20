@@ -885,3 +885,7 @@ help-done = Don't show this again
 help-later = Close
 help-back = The page before this one
 help-next = The next page
+help-search = Search the manual
+help-search-none = No “{ $query }”
+help-previous = The occurrence before this one
+help-forward = The next occurrence
