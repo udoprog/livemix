@@ -31,6 +31,12 @@ derive_more = { version = "2", features = ["display"] }
 # rather than a count of characters, so a name in a script whose glyphs are twice
 # as wide asks for twice the room. See `components::name_length`.
 unicode-width = "0.2.2"
+# The help pages and their pictures, picked up from `assets/help` rather than
+# listed: adding a page is adding a file. `debug-embed` because this is a page —
+# rust-embed otherwise reads from the filesystem in a debug build, and a browser
+# has no filesystem to read. `mime-guess` so a picture's media type comes off its
+# name, which is the one thing a `data:` URL needs that the bytes do not say.
+rust-embed = { version = "8.7.2", default-features = false, features = ["debug-embed", "mime-guess"] }
 # The tutorials livemix ships are markdown. Without `html`, because nothing here
 # renders to a string: the events go straight to virtual-DOM nodes, so a document
 # cannot bring markup of its own. See `ui/markdown.rs`.

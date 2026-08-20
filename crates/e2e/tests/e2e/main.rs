@@ -37,6 +37,7 @@ mod defaults;
 mod eq;
 mod faders;
 mod format;
+mod help;
 mod mixer;
 mod persistence;
 mod raw_settings;
@@ -48,7 +49,6 @@ mod settings;
 mod sidechain;
 mod surface;
 mod tracks;
-mod tutorial;
 
 e2e::harness! {
     buses::{
@@ -176,9 +176,10 @@ e2e::harness! {
         removing_a_lane_is_asked_about_before_it_happens,
         a_lane_and_a_take_are_silenced_on_their_own,
     },
-    tutorial::{
+    help::{
         the_introduction_is_shown_over_the_workspace(tutorial),
         closing_is_for_now_and_answering_is_for_good(tutorial),
         the_introduction_can_be_asked_for_again(tutorial),
+        the_manual_is_a_rail_of_pages_that_link_to_each_other(tutorial),
     },
 }

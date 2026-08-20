@@ -25,7 +25,7 @@ status-graph-outputs = Outputs: what livemix feeds back out into the graph
 # opened; the hints beside them (the `status-*` lines) are what it is for.
 windows-open = Open a window
 windows-prompt = Windows
-windows-help = Everything livemix shows is a window. A strip opens its own effects and its own routes, and the analyzer follows what is being analyzed; these are the ones with nowhere else to be asked for.
+windows-hint = Everything livemix shows is a window. A strip opens its own effects and its own routes, and the analyzer follows what is being analyzed; these are the ones with nowhere else to be asked for.
 windows-working = Worked on
 windows-routing = Routing
 windows-about = About livemix
@@ -34,8 +34,8 @@ windows-add-mix = New mixer
 windows-add-surface = New control surface
 # The one row in this menu that is not a window: the introduction is drawn over
 # the workspace, so there is nothing to toggle and nothing to mark as open.
-windows-tutorial = Introduction
-status-tutorial = Read livemix's introduction again, from the beginning
+windows-help = Help
+status-help = livemix's introduction and the manual behind it
 status-clock = Buffer size: click to pick one, which is applied to the graph straight away
 status-clock-at = Buffer size, currently { $frames }; click to pick another, which is applied to the graph straight away
 
@@ -878,9 +878,10 @@ tracks-source-buses = Buses
 # The introduction livemix puts up the first time it is opened, and the notes it
 # puts up when it has grown something worth pointing at. The section's own title
 # is the heading; these say what kind of thing is being read.
-tutorial-heading = Getting started
-tutorial-hint-heading = What's new
-tutorial-done = Don't show this again
-tutorial-later = Close
-tutorial-back = The section before this one
-tutorial-next = The next section
+help-heading = Getting started
+help-hint-heading = What's new
+help-reference-heading = Manual
+help-done = Don't show this again
+help-later = Close
+help-back = The page before this one
+help-next = The next page

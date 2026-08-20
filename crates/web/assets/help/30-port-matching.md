@@ -1,4 +1,7 @@
-# Port matching
+id: port-matching
+title: Port matching
+kind: reference
+version: 0.0.0
 
 A graph link names *what to connect to*, and what it names has to outlive the
 port it was written against. An interface that is unplugged and plugged back in

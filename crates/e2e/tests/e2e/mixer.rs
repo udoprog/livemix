@@ -1480,9 +1480,9 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
     // routing four are the path a signal takes: in, through, out, and the
     // wiring around a detector.
     //
-    // The introduction is last and is the one row here that is not a window:
-    // there is no panel to open, so nothing marks it and pressing it puts the
-    // sheet over the workspace. See `tutorial.rs`.
+    // Help is last and is the one row here that is not a window: there is no
+    // panel to open, so nothing marks it and pressing it puts the manual over
+    // the workspace. See `help.rs`.
     driver
         .wait_texts(
             ".context-menu .menu-option",
@@ -1497,7 +1497,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
                 "Inspector",
                 "Settings",
                 "Stored settings",
-                "Introduction",
+                "Help",
             ],
         )
         .await?;

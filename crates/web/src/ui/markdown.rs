@@ -12,12 +12,15 @@
 //! a decision made at the far end.
 //!
 //! Images are **not** fetched. A document names one and the caller says what
-//! that name resolves to (see `resolve`); a name it does not answer for draws
-//! nothing at all, so a document cannot reach off the page for a picture.
+//! that name resolves to (see [`Links`]); a name it does not answer for draws
+//! nothing at all, so a document cannot reach off the page for a picture. A
+//! *link* is the same arrangement: a destination the caller claims is drawn as a
+//! press that goes there, and everything else as a link that leaves.
 
 use std::rc::Rc;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use yew::html::onclick;
 use yew::prelude::*;
 use yew::virtual_dom::{VList, VNode, VTag, VText};
 
@@ -38,7 +41,22 @@ struct Builder<'a> {
     /// Whether the row being built is the table's heading row, which is the one
     /// thing a cell cannot tell from its own event.
     heading_row: bool,
-    resolve: &'a dyn Fn(&str) -> Option<AttrValue>,
+    links: &'a Links<'a>,
+}
+
+/// What a document is allowed to reach for, and what each of those resolves to.
+///
+/// A parameter rather than a lookup in here because *what exists* is the
+/// caller's business; this only knows that a document may ask.
+pub(crate) struct Links<'a> {
+    /// What a name in an image reference stands for — a `src` attribute,
+    /// whatever form it takes — and `None` for a name it does not know.
+    pub(crate) image: &'a dyn Fn(&str) -> Option<AttrValue>,
+    /// What a link destination means *inside the application*, if anything.
+    ///
+    /// A destination this answers is drawn as a press rather than as an address:
+    /// see [`Tag::Link`]'s arm for why nothing here ever navigates.
+    pub(crate) go: &'a dyn Fn(&str) -> Option<Callback<MouseEvent>>,
 }
 
 impl Builder<'_> {
@@ -115,11 +133,9 @@ fn heading(level: HeadingLevel) -> &'static str {
 
 /// Render `source` as markdown.
 ///
-/// `resolve` answers what a name in an image reference stands for — a `src`
-/// attribute, whatever form it takes — and `None` for a name it does not know.
-/// It is a parameter rather than a lookup here because *what* pictures exist is
-/// the caller's business; this only knows that a document may ask for one.
-pub(crate) fn render(source: &str, resolve: &dyn Fn(&str) -> Option<AttrValue>) -> Html {
+/// What the document may reach for is [`Links`], which is the caller's business
+/// rather than this module's.
+pub(crate) fn render(source: &str, links: &Links<'_>) -> Html {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
@@ -128,7 +144,7 @@ pub(crate) fn render(source: &str, resolve: &dyn Fn(&str) -> Option<AttrValue>) 
         root: VList::default(),
         stack: Vec::new(),
         heading_row: false,
-        resolve,
+        links,
     };
 
     for event in Parser::new_ext(source, options) {
@@ -184,14 +200,30 @@ pub(crate) fn render(source: &str, resolve: &dyn Fn(&str) -> Option<AttrValue>) 
                 // Opened in another tab and told not to carry the page it left
                 // with it. livemix is a mixer somebody is *using*: a link that
                 // navigated away would take a running desk off the screen.
-                Tag::Link { dest_url, .. } => {
-                    let link = b.open("a");
-                    link.add_attribute("href", dest_url.into_string());
-                    link.add_attribute("target", "_blank");
-                    link.add_attribute("rel", "noopener noreferrer");
-                }
+                // **A link that goes somewhere in the application is a press,
+                // not an address.** One that leaves is an ordinary link opened
+                // in a tab of its own; see the arm's own note.
+                Tag::Link { dest_url, .. } => match (b.links.go)(&dest_url) {
+                    Some(onclick) => {
+                        let link = b.open("a");
+                        link.add_attribute("class", "help-link");
+                        // A real `href` would navigate on the press this is
+                        // already answering, and an anchor without one is not
+                        // something a keyboard reaches. `role` and `tabindex`
+                        // are what make it a control rather than decoration.
+                        link.add_attribute("role", "link");
+                        link.add_attribute("tabindex", "0");
+                        link.add_listener(Rc::new(onclick::Wrapper::new(onclick)));
+                    }
+                    None => {
+                        let link = b.open("a");
+                        link.add_attribute("href", dest_url.into_string());
+                        link.add_attribute("target", "_blank");
+                        link.add_attribute("rel", "noopener noreferrer");
+                    }
+                },
                 Tag::Image { dest_url, .. } => {
-                    let src = (b.resolve)(&dest_url);
+                    let src = (b.links.image)(&dest_url);
                     b.stack.push(Frame::Image {
                         src,
                         alt: String::new(),
@@ -285,12 +317,17 @@ mod tests {
     use yew::AttrValue;
     use yew::virtual_dom::VNode;
 
-    use super::render;
+    use super::{Links, render};
 
     /// Nothing resolves, which is what an image reference to a name nobody
     /// declared meets.
-    fn nothing(_: &str) -> Option<AttrValue> {
-        None
+    /// A caller that answers for nothing: no pictures, and no destination it
+    /// knows, which is what leaves every link an ordinary one.
+    fn nowhere() -> Links<'static> {
+        Links {
+            image: &|_| None,
+            go: &|_| None,
+        }
     }
 
     /// Walk the tree, in the order it is drawn, calling `f` for every element
@@ -339,7 +376,7 @@ mod tests {
 
     fn elements(source: &str) -> Vec<String> {
         let mut found = Vec::new();
-        walk(&render(source, &nothing), &mut |tag, _| {
+        walk(&render(source, &nowhere()), &mut |tag, _| {
             found.push(tag.to_owned())
         });
         found
@@ -388,7 +425,12 @@ mod tests {
             (name == "known").then(|| AttrValue::from("data:,x"))
         }
 
-        let known = render("![a picture](known)", &only_known);
+        let links = Links {
+            image: &only_known,
+            go: &|_| None,
+        };
+
+        let known = render("![a picture](known)", &links);
 
         let mut img = None;
         let mut found = Vec::new();
@@ -417,7 +459,7 @@ mod tests {
     #[test]
     fn nothing_is_lost_between_the_events_and_the_nodes() {
         let mut got = String::new();
-        text(&render("A **bold** claim.\n", &nothing), &mut got);
+        text(&render("A **bold** claim.\n", &nowhere()), &mut got);
         assert_eq!(got, "A bold claim.");
     }
 }

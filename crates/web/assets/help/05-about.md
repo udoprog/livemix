@@ -1,4 +1,7 @@
-# Introduction
+id: about
+title: About livemix
+kind: reference
+version: 0.0.0
 
 livemix is a low-latency mixer for [PipeWire]. It is one process holding a
 realtime audio engine, a SQLite-backed configuration store and a websocket API,
@@ -10,8 +13,8 @@ meter and a chain of effects at each stage. What livemix is connected to in the
 wider PipeWire graph is remembered, so a device that is unplugged and plugged
 back in comes back to the same strip.
 
-This book is written alongside the code and describes what livemix does now. If
-the two ever disagree, the code is right and the book is a bug.
+This manual is written alongside the code and describes what livemix does now.
+If the two ever disagree, the code is right and the manual is a bug.
 
 ## Where things are
 

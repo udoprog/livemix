@@ -45,13 +45,13 @@ port is chosen.
 
 ## Documentation
 
-The book lives in [docs/](docs/) and is built with [mdbook]:
+The manual is **in livemix**, behind Help in the status bar's windows menu. It
+lives in [crates/web/assets/help/](crates/web/assets/help/), one markdown file
+per page, embedded into the frontend and read where the desk it describes is —
+which is the only place a reader has both of them at once. Adding a page is
+adding a file; the filename's number is where it sits in the contents.
 
-```
-mdbook serve docs
-```
-
-[mdbook]: https://rust-lang.github.io/mdBook/
+It was an mdbook under `docs/`, built and read separately.
 
 ## Examples
 

@@ -1,4 +1,7 @@
-# Running livemix
+id: running
+title: Running livemix
+kind: reference
+version: 0.0.0
 
 ## Development
 

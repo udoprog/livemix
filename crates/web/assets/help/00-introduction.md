@@ -1,3 +1,4 @@
+id: introduction
 title: Welcome to livemix
 kind: tutorial
 version: 0.0.0

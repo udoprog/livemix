@@ -2,14 +2,14 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The introduction, and the notes that arrive with a new feature.
+// Everything livemix ships to be read: the introduction, the notes that arrive
+// with a new feature, and the manual behind both.
 //
 // **The one thing in livemix drawn over the workspace instead of docked in it.**
 // Every panel is a window somebody arranged for themselves — which is exactly
-// what a first-run introduction is *about*, so a tutorial that had to be found
-// among the windows would be a tutorial nobody found. See
-// `components/tutorial.rs`.
-tutorial-overlay {
+// what a first-run introduction is *about*, so help that had to be found among
+// the windows would be help nobody found. See `components/help.rs`.
+help-overlay {
     position: fixed;
     inset: 0;
     z-index: 1200;
@@ -28,7 +28,7 @@ tutorial-overlay {
 // The sheet itself, on the ground every panel in the application stands on and
 // wearing the edge and the lift a menu does — this is the same kind of thing,
 // raised off the page and answered before anything else.
-tutorial-panel {
+help-panel {
     display: flex;
     flex-direction: column;
     gap: $padding-xl;
@@ -76,10 +76,92 @@ tutorial-panel {
     }
 }
 
-// How far through a run of sections the reader is. A reading rather than a row
+// The manual is wider than the introduction, because it has a rail down the side
+// that the introduction does not: the *column of prose* is the same width in
+// both, which is the measurement that matters and the reason neither is stated
+// as a whole-panel width twice.
+help-panel.help-manual {
+    width: min(58rem, 100%);
+}
+
+// The rail and the page beside it. One row, and on a panel with no rail it is
+// the page and nothing else — which is why the body's own rules are on the body
+// rather than here.
+help-content {
+    display: flex;
+    flex-direction: row;
+    gap: $padding-xl;
+    min-height: 0;
+}
+
+// The table of contents: every page livemix ships, in the order they read in.
+//
+// A column of rows rather than a row of tabs, because a manual's contents are
+// read down and a title is a phrase rather than a word — the same argument the
+// settings window's own rail makes, and the same shape.
+help-rail {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    gap: $padding-xs;
+    width: 12rem;
+    min-height: 0;
+    overflow-y: auto;
+
+    @include on-mobile {
+        // A rail beside a page on a phone is two columns where there is barely
+        // room for one, so it goes above instead and wraps.
+        display: none;
+    }
+}
+
+// One page in that rail. A button that says which page it is and whether it is
+// the one on screen, which is `.form-toggle`'s job everywhere else — said again
+// here because a row of the contents is as wide as the rail and reads from the
+// start, where a toggle is as wide as its word and reads from the middle.
+.help-page {
+    display: flex;
+    align-items: center;
+    gap: $text-gap;
+
+    @include control-height(min-height);
+
+    padding: $padding-sm $padding;
+    border: 0;
+    border-radius: $border-radius;
+    background: none;
+    color: $hint-color;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    > .icon {
+        flex: 0 0 auto;
+        height: 1.1em;
+        --icon-color: currentColor;
+    }
+
+    > .fill {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &:hover {
+        background: $hover-color;
+        color: $text-color;
+    }
+
+    &.active {
+        background: $hover-background-color;
+        color: $link-color;
+    }
+}
+
+// How far through a run of owed pages the reader is. A reading rather than a row
 // of stops: the buttons either side of it are what move it, and there is nothing
 // here to press.
-.tutorial-page {
+.help-position {
     @include reading;
     @include control-height;
 
@@ -93,8 +175,12 @@ tutorial-panel {
 // is: what arrives here is a document rather than a surface, and it is drawn
 // with the same words the rest of the stylesheet uses for colour, spacing and
 // corners.
-tutorial-body {
+help-body {
     display: block;
+    // The column of prose: it takes what the rail leaves, and `min-width` is
+    // what stops a long word or a wide table widening it instead of scrolling.
+    flex: 1 1 auto;
+    min-width: 0;
     min-height: 0;
     overflow-y: auto;
     line-height: 1.55;
@@ -182,7 +268,7 @@ tutorial-body {
     }
 
     // A picture is bundled with the frontend and drawn at whatever width is
-    // left, never past it; see `tutorial::IMAGES`.
+    // left, never past it; which is what `help::image` answers with.
     img {
         display: block;
         max-width: 100%;

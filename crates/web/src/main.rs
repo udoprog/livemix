@@ -2,6 +2,7 @@ mod components;
 mod e2e;
 mod error;
 mod gain;
+mod help;
 mod knob;
 mod l10n;
 mod param;
@@ -9,7 +10,6 @@ mod query;
 mod session;
 mod state;
 mod stored;
-mod tutorial;
 mod ui;
 mod wheel;
 
@@ -32,9 +32,9 @@ use crate::ui::{
 };
 
 use self::components::{
-    Band, ClearSolo, ClockStatus, ConfigTarget, ControlMenu, Drag, FIRST_VIEW, Feeding, Flow, Load,
-    MeterConfig, MixConfigs, MixView, MixViewId, StripKey, SurfaceConfigs, SurfaceId, SurfaceView,
-    TransportBar, Tutorial,
+    Band, ClearSolo, ClockStatus, ConfigTarget, ControlMenu, Drag, FIRST_VIEW, Feeding, Flow, Help,
+    Load, MeterConfig, MixConfigs, MixView, MixViewId, StripKey, SurfaceConfigs, SurfaceId,
+    SurfaceView, TransportBar,
 };
 
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
@@ -365,7 +365,7 @@ struct App {
     tracks: api::TracksConfig,
     /// How much of the introduction has been read. Decoded here like the rest,
     /// and the one of them that decides whether anything is drawn at all rather
-    /// than how: see [`components::Tutorial`].
+    /// than how: see [`components::Help`].
     tutorial: TutorialConfig,
     /// Whether somebody asked to read the introduction *again*, which is the one
     /// way it is shown that has nothing to do with the cutoff. Not stored, and
@@ -2304,7 +2304,7 @@ impl Component for App {
                             // arrived would be one shown for a frame to
                             // somebody who had dismissed it a year ago.
                             if ready || self.ever_ready {
-                                <Tutorial
+                                <Help
                                     config={self.tutorial}
                                     asked={self.tutorial_asked}
                                     onclose={self.onclosetutorial.clone()}
@@ -2349,7 +2349,7 @@ struct StatusBarProps {
     /// Read livemix's introduction again. The one row in the windows menu that
     /// does not stand for a window: the sheet is drawn over the workspace rather
     /// than docked in it, so there is no panel to open — see
-    /// [`components::Tutorial`].
+    /// [`components::Help`].
     onshowtutorial: Callback<()>,
 }
 
@@ -2687,7 +2687,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                 <ContextMenu
                     icon="rectangle-stack"
                     prompt={l10n.text("windows-prompt")}
-                    help={l10n.text("windows-help")}
+                    help={l10n.text("windows-hint")}
                     anchor={windows_anchor.clone()}
                     on_close={on_windows_close}
                 >
@@ -2773,18 +2773,18 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                             "status-raw",
                         )}
 
-                        // **The one row here that is not a window.** The
-                        // introduction is drawn over the workspace rather than
-                        // docked in it, so there is nothing to toggle and
-                        // nothing to mark as open; what the press does is ask
-                        // for it, and the sheet is what says it is done.
+                        // **The one row here that is not a window.** Help is
+                        // drawn over the workspace rather than docked in it, so
+                        // there is nothing to toggle and nothing to mark as
+                        // open; what the press does is ask for it, and the panel
+                        // is what says it is done.
                         //
                         // In this section because it is what livemix says about
                         // itself, which is what this section is.
                         {window_row(
-                            "academic-cap",
-                            "windows-tutorial",
-                            "status-tutorial",
+                            "book-open",
+                            "windows-help",
+                            "status-help",
                             false,
                             on_show_tutorial,
                         )}

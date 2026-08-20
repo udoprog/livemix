@@ -1,4 +1,7 @@
-# The mixer
+id: mixer
+title: The mixer
+kind: reference
+version: 0.0.0
 
 ## What there is
 
@@ -23,7 +26,7 @@ layout, no meter and no effects, and it is the only way faders are ganged.
 
 **Graph links** are what livemix is connected to outside itself: a port of ours,
 and a rule saying which PipeWire ports it should be linked to. See
-[Port matching](./port-matching.md).
+[Port matching](port-matching).
 
 **Plugins** are the effects in a chain. Each sits before or after the fader of
 the port or bus it belongs to, and the chain is one run in signal order across
