@@ -23,6 +23,7 @@ use yew::prelude::*;
 
 use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
+use crate::components::{Headroom, MeterConfig};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::{Global, GlobalSamples};
@@ -32,8 +33,14 @@ use crate::{Global, GlobalSamples};
 const VB_W: f64 = 1000.0;
 const VB_H: f64 = 300.0;
 
-const BAND1: f32 = -36.0;
-const BAND2: f32 = -18.0;
+/// Where a trace's colour ramp turns, as a multiple of the configured headroom.
+///
+/// **The upper turn is the headroom itself** (`MeterConfig::headroom`), so the
+/// analyzer calls "close to clipping" what every meter and every peak readout
+/// calls it — it was a `-18.0` written here, true of the default and of nothing
+/// else. The lower turn is twice that, which is what keeps the ramp its own
+/// shape whichever answer the headroom is set to.
+const BAND1_OF_BAND2: f32 = 2.0;
 
 /// Dynamic range of a *spectrum*, in dB below full scale: `0 dB` at the top of
 /// the plot, `-FLOOR_DB` at the bottom, whatever the labelled scale beside it
@@ -178,6 +185,9 @@ pub(crate) enum Msg {
     Reconnected,
     SetL10n(L10n),
     SetSamples(GlobalSamples),
+    /// The meter settings moved, which is where the colour ramp's turns come
+    /// from; see [`magnitude_color`].
+    SetMeters(MeterConfig),
     Hover(Option<f64>),
     SetAttack(Attack),
     SetRelease(Release),
@@ -267,6 +277,10 @@ pub(crate) struct Rta {
     _l10n_handle: ContextHandle<L10n>,
     samples: GlobalSamples,
     _samples_handle: ContextHandle<GlobalSamples>,
+    /// Read for one setting: where a level stops being comfortable, which is
+    /// where a trace's colour turns.
+    meters: MeterConfig,
+    _meters_handle: ContextHandle<MeterConfig>,
     hover: Option<f64>,
     svg_ref: NodeRef,
     attack: Attack,
@@ -306,6 +320,10 @@ impl Component for Rta {
             .link()
             .context(ctx.link().callback(Msg::SetSamples))
             .expect_throw("missing global samples");
+        let (meters, _meters_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetMeters))
+            .expect_throw("missing meter config");
         Self {
             global,
             _global_handle,
@@ -317,6 +335,8 @@ impl Component for Rta {
             _l10n_handle,
             samples,
             _samples_handle,
+            meters,
+            _meters_handle,
             hover: None,
             svg_ref: NodeRef::default(),
             attack: ctx.props().attack.unwrap_or_default(),
@@ -345,6 +365,7 @@ impl Component for Rta {
             }
             Msg::SetL10n(l10n) => self.l10n = l10n,
             Msg::SetSamples(samples) => self.samples = samples,
+            Msg::SetMeters(meters) => self.meters = meters,
             Msg::Hover(hover) => self.hover = hover,
             Msg::SetAttack(attack) => {
                 if self.attack == attack {
@@ -733,6 +754,11 @@ impl Component for Rta {
         // contribute their loudest value to it; their individual values remain in
         // the hover readout below.
         let gap = VB_W / bands.len().max(1) as f64 * 0.14;
+
+        // Where the ramp turns, which is what every meter in the application
+        // calls "close to clipping"; see `magnitude_color`.
+        let headroom = self.meters.headroom;
+
         let bars = bands.iter().enumerate().map(|(band_index, band)| {
             let db = series
                 .iter()
@@ -752,7 +778,7 @@ impl Component for Rta {
                     y={y.to_string()}
                     width={bar_width.to_string()}
                     height={(VB_H - y).max(0.0).to_string()}
-                    style={format!("fill: {}", magnitude_color(db))}
+                    style={format!("fill: {}", magnitude_color(db, headroom))}
                 />
             }
         });
@@ -1063,17 +1089,20 @@ fn fmt_freq(f: f64) -> String {
 
 /// X32-style magnitude colour: quiet content is blue, approaching clipping
 /// moves smoothly through orange and then red.
-fn magnitude_color(db: f32) -> String {
+fn magnitude_color(db: f32, headroom: Headroom) -> String {
     const BLUE: [u8; 3] = [45, 137, 255];
     const ORANGE: [u8; 3] = [255, 152, 0];
     const RED: [u8; 3] = [244, 52, 52];
 
-    let (from, to, amount) = if db <= BAND1 {
+    let band2 = headroom.db();
+    let band1 = band2 * BAND1_OF_BAND2;
+
+    let (from, to, amount) = if db <= band1 {
         (BLUE, BLUE, 0.0)
-    } else if db < BAND2 {
-        (BLUE, ORANGE, (db - BAND1) / (BAND2 - BAND1))
+    } else if db < band2 {
+        (BLUE, ORANGE, (db - band1) / (band2 - band1))
     } else {
-        (ORANGE, RED, ((db - BAND2) / (0.0 - BAND2)).clamp(0.0, 1.0))
+        (ORANGE, RED, ((db - band2) / (0.0 - band2)).clamp(0.0, 1.0))
     };
 
     let mix = |channel: usize| {
@@ -1087,8 +1116,8 @@ fn magnitude_color(db: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Attack, BAND1, BAND2, Ballistics, BallisticsDisplay, FLOOR_DB, Release, Viewport,
-        analyzer_bands, bands_for_width, magnitude_color,
+        Attack, BAND1_OF_BAND2, Ballistics, BallisticsDisplay, FLOOR_DB, Headroom, Release,
+        Viewport, analyzer_bands, bands_for_width, magnitude_color,
     };
     use api::{PortId, SampleTarget};
 
@@ -1173,21 +1202,30 @@ mod tests {
     /// Written against the thresholds rather than against particular decibels.
     /// Where the bands sit is a visual decision: it has moved once already,
     /// which left every line of this test asserting a colour for a level that
-    /// was no longer a threshold or a midpoint of anything.
+    /// was no longer a threshold or a midpoint of anything. It is a *setting*
+    /// now, so it is asked of every answer rather than of the default.
     #[test]
     fn magnitude_colour_uses_thresholds_and_smooth_transitions() {
-        // The three stops the ramp is built from.
-        assert_eq!(magnitude_color(BAND1), "rgb(45, 137, 255)");
-        assert_eq!(magnitude_color(BAND2), "rgb(255, 152, 0)");
-        assert_eq!(magnitude_color(0.0), "rgb(244, 52, 52)");
+        for headroom in Headroom::ALL {
+            let band2 = headroom.db();
+            let band1 = band2 * BAND1_OF_BAND2;
 
-        // Nothing below the first stop is bluer than blue.
-        assert_eq!(magnitude_color(BAND1 - 10.0), "rgb(45, 137, 255)");
+            // The three stops the ramp is built from.
+            assert_eq!(magnitude_color(band1, headroom), "rgb(45, 137, 255)");
+            assert_eq!(magnitude_color(band2, headroom), "rgb(255, 152, 0)");
+            assert_eq!(magnitude_color(0.0, headroom), "rgb(244, 52, 52)");
 
-        // And halfway between two stops is the two of them mixed, which is what
-        // "smooth" is being asserted about.
-        assert_eq!(magnitude_color((BAND1 + BAND2) / 2.0), "rgb(150, 145, 128)");
-        assert_eq!(magnitude_color(BAND2 / 2.0), "rgb(250, 102, 26)");
+            // Nothing below the first stop is bluer than blue.
+            assert_eq!(magnitude_color(band1 - 10.0, headroom), "rgb(45, 137, 255)");
+
+            // And halfway between two stops is the two of them mixed, which is
+            // what "smooth" is being asserted about.
+            assert_eq!(
+                magnitude_color((band1 + band2) / 2.0, headroom),
+                "rgb(150, 145, 128)"
+            );
+            assert_eq!(magnitude_color(band2 / 2.0, headroom), "rgb(250, 102, 26)");
+        }
     }
 
     #[test]

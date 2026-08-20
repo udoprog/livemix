@@ -30,7 +30,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
-use crate::components::meter::MeterConfig;
+use crate::components::meter::{Headroom, MeterConfig};
 use crate::components::mix_view::MixView;
 use crate::components::{Switch, TapSelect};
 use crate::l10n::{L10n, args};
@@ -169,6 +169,9 @@ pub(crate) enum Msg {
     SetAttack(Attack),
     SetRelease(Release),
     SetPeak(PeakHold),
+    /// Where a level stops reading as comfortable, which every meter, every peak
+    /// readout and the analyzer's own colours are banded by.
+    SetHeadroom(Headroom),
     /// Open or close the buffer size menu.
     ToggleSizes(bool),
     /// Want this quantum, or `None` to leave the graph to negotiate its own.
@@ -425,6 +428,13 @@ impl Component for Settings {
                     ..props.meters
                 },
             ),
+            Msg::SetHeadroom(headroom) => self.store_meters(
+                ctx,
+                MeterConfig {
+                    headroom,
+                    ..props.meters
+                },
+            ),
             Msg::ToggleSizes(open) => {
                 if self.sizes_open == open {
                     return false;
@@ -617,28 +627,35 @@ impl Settings {
                 <span class="form-hint">{self.l10n.text("meters-global-hint")}</span>
 
                 {self.setting("meters-attack", "meters-attack-hint", options(
-                    &self.l10n,
                     Attack::ALL,
                     config.attack,
-                    Attack::label,
+                    |value: Attack| self.l10n.text(value.label()),
                     link.callback(Msg::SetAttack),
                 ), Some(link.callback(move |()| Msg::SetAttack(fresh.attack))))}
 
                 {self.setting("meters-release", "meters-release-hint", options(
-                    &self.l10n,
                     Release::ALL,
                     config.release,
-                    Release::label,
+                    |value: Release| self.l10n.text(value.label()),
                     link.callback(Msg::SetRelease),
                 ), Some(link.callback(move |()| Msg::SetRelease(fresh.release))))}
 
                 {self.setting("meters-peak", "meters-peak-hint", options(
-                    &self.l10n,
                     PeakHold::ALL,
                     config.peak,
-                    PeakHold::label,
+                    |value: PeakHold| self.l10n.text(value.label()),
                     link.callback(Msg::SetPeak),
                 ), Some(link.callback(move |()| Msg::SetPeak(fresh.peak))))}
+
+                // The one answer here that is a *value* rather than a word, so
+                // it is the one whose buttons read the value; see
+                // `Headroom::label`.
+                {self.setting("meters-headroom", "meters-headroom-hint", options(
+                    Headroom::ALL,
+                    config.headroom,
+                    |value: Headroom| AttrValue::from(value.label()),
+                    link.callback(Msg::SetHeadroom),
+                ), Some(link.callback(move |()| Msg::SetHeadroom(fresh.headroom))))}
             </div>
         }
     }
@@ -1473,7 +1490,13 @@ impl Settings {
         };
 
         html! {
-            <div class="form-field" {title} {ondblclick}>
+            // Named by its own message key, which is what the row *is* — the
+            // same naming `settings-tab-{name}` already uses, and the only thing
+            // on a settings row that does not change with the language it is
+            // read in. Prefixed, because a row and the one control in it are two
+            // elements: several controls already carry their setting's name, and
+            // a row answering to it as well is one selector matching both.
+            <div class="form-field" data-test={format!("setting-{label}")} {title} {ondblclick}>
                 <label class="form-label">
                     {self.l10n.text(label)}
                     <Help text={self.l10n.text(hint)} />
@@ -1831,10 +1854,9 @@ fn routing_label(routing: SoloRouting) -> &'static str {
 /// A button per choice, with the current one marked, for settings whose choices
 /// are a named list rather than an on and an off.
 fn options<T, const N: usize>(
-    l10n: &L10n,
     all: [T; N],
     current: T,
-    label: fn(T) -> &'static str,
+    label: impl Fn(T) -> AttrValue,
     on_change: Callback<T>,
 ) -> Html
 where
@@ -1851,7 +1873,7 @@ where
                 aria-pressed={active.to_string()}
                 {onclick}
             >
-                {l10n.text(label(value))}
+                {label(value)}
             </button>
         }
     };

@@ -48,6 +48,8 @@ struct StoredMeters {
     release: Release,
     #[musli(default, skip_encoding_if = is_default)]
     peak: PeakHold,
+    #[musli(default, skip_encoding_if = is_default)]
+    headroom: Headroom,
 }
 
 /// How every meter in the mixer behaves.
@@ -60,6 +62,10 @@ pub(crate) struct MeterConfig {
     pub(crate) attack: Attack,
     pub(crate) release: Release,
     pub(crate) peak: PeakHold,
+    /// Where a level stops reading as comfortable; see [`Headroom`]. Here beside
+    /// the ballistics because it is the same kind of thing — how a meter is
+    /// *read* rather than what it is reading.
+    pub(crate) headroom: Headroom,
 }
 
 impl MeterConfig {
@@ -84,6 +90,7 @@ impl MeterConfig {
             attack: stored.attack,
             release: stored.release,
             peak: stored.peak,
+            headroom: stored.headroom,
         })
     }
 
@@ -93,6 +100,7 @@ impl MeterConfig {
             attack: self.attack,
             release: self.release,
             peak: self.peak,
+            headroom: self.headroom,
         })
     }
 
@@ -281,8 +289,8 @@ pub(crate) struct Meter {
     /// has one for every channel of every strip. It is rebuilt when the
     /// properties say so, which is when it can have changed at all.
     class: Classes,
-    /// Where its bands meet, for the same reason and never rebuilt at all; see
-    /// [`meter_stops`].
+    /// Where its bands meet, for the same reason; see [`meter_stops`]. Rebuilt
+    /// when the settings move it, which is the one thing that can.
     stops: AttrValue,
 }
 
@@ -291,15 +299,19 @@ impl Component for Meter {
     type Properties = MeterProps;
 
     fn create(ctx: &Context<Self>) -> Self {
+        let core = MeterCore::create(ctx);
+
         Self {
-            core: MeterCore::create(ctx),
+            stops: meter_stops(core.config.headroom),
+            core,
             class: classes!("meter", ctx.props().class.clone()),
-            stops: meter_stops(),
         }
     }
 
     fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
-        self.core.update(msg)
+        let redraw = self.core.update(msg);
+        self.stops = meter_stops(self.core.config.headroom);
+        redraw
     }
 
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
@@ -364,14 +376,18 @@ impl Component for LineMeter {
     type Properties = LineMeterProps;
 
     fn create(ctx: &Context<Self>) -> Self {
+        let core = MeterCore::create(ctx);
+
         Self {
-            core: MeterCore::create(ctx),
-            stops: meter_stops(),
+            stops: meter_stops(core.config.headroom),
+            core,
         }
     }
 
     fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
-        self.core.update(msg)
+        let redraw = self.core.update(msg);
+        self.stops = meter_stops(self.core.config.headroom);
+        redraw
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -398,15 +414,66 @@ impl Component for LineMeter {
     }
 }
 
-/// Where the bands of a peak reading meet, in decibels.
+/// Where a reading stops being over, in decibels: zero, because that is where
+/// the samples stop fitting and is not a matter of taste.
+///
+/// The *other* boundary is: see [`Headroom`].
+const PEAK_OVER_DB: f32 = 0.0;
+
+/// How much room a desk is mixed with under full scale, and so where a level
+/// stops reading as comfortable.
 ///
 /// **Two numbers and no gradient.** A meter's own scale is a picture of a
-/// continuum, and this is the one thing beside it that has to be readable
-/// without being looked at: it is either fine, close, or over. Eighteen dB below
-/// full scale is the usual headroom a desk is mixed with, and zero is where the
-/// samples stop fitting.
-const PEAK_WARN_DB: f32 = -18.0;
-const PEAK_OVER_DB: f32 = 0.0;
+/// continuum, and the reading beside it is the one thing that has to be legible
+/// without being looked at: it is either fine, close, or over.
+///
+/// Eighteen decibels is the usual answer and the one livemix comes up with, but
+/// it is a *convention* rather than a fact about the signal — a broadcast desk
+/// is run to -20, a loud stage mix to -12 — which is what makes it a setting.
+/// It is one setting for the whole application, like the ballistics beside it
+/// and for the same reason: what a meter is read by is comparison, and two of
+/// them banded differently could not be compared at a glance.
+///
+/// A run of named answers rather than a number to type, because these are the
+/// conventions and a headroom of -17 is nobody's.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) enum Headroom {
+    Db24,
+    Db20,
+    #[default]
+    Db18,
+    Db12,
+    Db6,
+}
+
+impl Headroom {
+    pub(crate) const ALL: [Self; 5] = [Self::Db24, Self::Db20, Self::Db18, Self::Db12, Self::Db6];
+
+    /// Where it puts the boundary.
+    pub(crate) fn db(self) -> f32 {
+        match self {
+            Self::Db24 => -24.0,
+            Self::Db20 => -20.0,
+            Self::Db18 => -18.0,
+            Self::Db12 => -12.0,
+            Self::Db6 => -6.0,
+        }
+    }
+
+    /// What the button reads. The value itself, not a key: it is a number with a
+    /// unit on it, which is the same in every language livemix is read in —
+    /// exactly as a plugin parameter's reading is (`param::format_value`).
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Db24 => "-24 dB",
+            Self::Db20 => "-20 dB",
+            Self::Db18 => "-18 dB",
+            Self::Db12 => "-12 dB",
+            Self::Db6 => "-6 dB",
+        }
+    }
+}
 
 /// Where the three bands of a meter's scale meet, as the two percentages of the
 /// travel the stylesheet cuts its gradient at.
@@ -423,7 +490,7 @@ const PEAK_OVER_DB: f32 = 0.0;
 /// cache of its own would be one string shared by every meter in the
 /// application, which saves three allocations and buys a second place to reason
 /// about lifetime for it.
-pub(crate) fn meter_stops() -> AttrValue {
+pub(crate) fn meter_stops(headroom: Headroom) -> AttrValue {
     let at = |db: f32| {
         let knob = gain::from_gain(10.0f32.powf(db / 20.0), gain::FADER_STEPS);
         f64::from(knob) / f64::from(gain::FADER_MAX) * 100.0
@@ -431,7 +498,7 @@ pub(crate) fn meter_stops() -> AttrValue {
 
     AttrValue::from(format!(
         "--meter-warn:{:.2}%;--meter-over:{:.2}%",
-        at(PEAK_WARN_DB),
+        at(headroom.db()),
         at(PEAK_OVER_DB)
     ))
 }
@@ -442,10 +509,10 @@ pub(crate) fn meter_stops() -> AttrValue {
 /// A function so it can be *asked*: the browser suite runs livemix without audio
 /// and so never sees a peak above silence, which leaves the one thing this is
 /// for — where the bands meet — with nowhere else to be checked.
-fn peak_band(db: f32) -> &'static str {
+fn peak_band(db: f32, headroom: Headroom) -> &'static str {
     if db >= PEAK_OVER_DB {
         "over"
-    } else if db >= PEAK_WARN_DB {
+    } else if db >= headroom.db() {
         "warn"
     } else {
         // Silence is `-inf`, which lands here by the same comparison everything
@@ -557,7 +624,7 @@ impl Component for PeakReadout {
             .map(|knob| gain::to_gain(knob.round().max(0.0) as u32, gain::FADER_STEPS))
             .unwrap_or(0.0);
 
-        let band = peak_band(gain::db(gain));
+        let band = peak_band(gain::db(gain), self.core.config.headroom);
 
         html! {
             <readout
@@ -574,25 +641,49 @@ impl Component for PeakReadout {
 
 #[cfg(test)]
 mod tests {
-    use super::{PEAK_OVER_DB, PEAK_WARN_DB, peak_band};
+    use super::{Headroom, PEAK_OVER_DB, meter_stops, peak_band};
 
     /// **Where the bands meet is the whole of what a coloured reading says**, so
     /// each threshold is asked from both sides. The browser suite runs livemix
     /// without audio and never sees a peak above silence, which leaves this the
     /// only place the question is answerable.
+    ///
+    /// Asked of *every* headroom, because that boundary is a setting now and a
+    /// test naming one answer would be a test of the default.
     #[test]
     fn a_peak_is_banded_by_where_it_landed() {
-        assert_eq!(peak_band(f32::NEG_INFINITY), "under");
-        assert_eq!(peak_band(-60.0), "under");
-        assert_eq!(peak_band(PEAK_WARN_DB - 0.1), "under");
+        for headroom in Headroom::ALL {
+            let warn = headroom.db();
 
-        // The named thresholds are the *start* of their band, which is what
-        // "orange starts at -18" means: at exactly -18 it is already orange.
-        assert_eq!(peak_band(PEAK_WARN_DB), "warn");
-        assert_eq!(peak_band(-6.0), "warn");
-        assert_eq!(peak_band(PEAK_OVER_DB - 0.1), "warn");
+            assert_eq!(peak_band(f32::NEG_INFINITY, headroom), "under");
+            assert_eq!(peak_band(warn - 0.1, headroom), "under");
 
-        assert_eq!(peak_band(PEAK_OVER_DB), "over");
-        assert_eq!(peak_band(6.0), "over");
+            // The named thresholds are the *start* of their band, which is what
+            // "orange starts at -18" means: at exactly -18 it is already orange.
+            assert_eq!(peak_band(warn, headroom), "warn");
+            assert_eq!(peak_band(PEAK_OVER_DB - 0.1, headroom), "warn");
+
+            assert_eq!(peak_band(PEAK_OVER_DB, headroom), "over");
+            assert_eq!(peak_band(6.0, headroom), "over");
+        }
+    }
+
+    /// **The scale is cut where the reading is banded.** The meter's colours and
+    /// the figure beside it come off the one setting, so moving it moves both —
+    /// the whole reason the stops are computed rather than drawn.
+    #[test]
+    fn the_scale_is_cut_where_the_bands_are() {
+        let mut seen = Vec::new();
+
+        for headroom in Headroom::ALL {
+            let stops = meter_stops(headroom);
+            assert!(stops.contains("--meter-warn:"), "{stops}");
+            seen.push(stops);
+        }
+
+        // Each answer cuts the ladder somewhere else, or the setting would be
+        // one the meter did not follow.
+        seen.dedup();
+        assert_eq!(seen.len(), Headroom::ALL.len());
     }
 }

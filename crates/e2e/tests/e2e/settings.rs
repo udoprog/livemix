@@ -196,3 +196,68 @@ pub async fn the_edit_window_draws_the_same_tap_button(
 
     Ok(())
 }
+
+/// The meters page, and the run of answers that says how much headroom a mix is
+/// worked with.
+const METERS_TAB: &str = "[data-test='settings-tab-meters']";
+const HEADROOM: &str = "[data-test='setting-meters-headroom'] .form-toggle";
+const HEADROOM_OTHER: &str = "[data-test='setting-meters-headroom'] .form-toggle:not(.active)";
+
+/// Any meter on the mixer behind the settings window. What is read off it is the
+/// property the stylesheet cuts its ladder at.
+const METER: &str = ".meter";
+
+/// **Where a meter turns amber is a setting, and every meter follows it.**
+///
+/// The threshold was an `-18.0` written into three files — the ladder's colours,
+/// the peak readout's bands, and the analyzer's own ramp — each true of the
+/// default and of nothing else. What this asserts is the end of that: a press on
+/// the settings page moves the stop the meters are actually drawn with.
+#[tracing::instrument(skip_all)]
+pub async fn the_headroom_a_mix_is_read_against_is_a_setting(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // Read off a meter that is already on screen, before the window covering it
+    // is opened: the mixer's own, which is what the setting is about.
+    driver
+        .wait_until("a meter to read", async || {
+            Ok(!driver.find_all(By::Css(METER)).await?.is_empty())
+        })
+        .await?;
+
+    let before = warn_stop(driver).await?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(METERS_TAB).await?.click().await?;
+
+    // A run of named answers, like the ballistics above it: these are the
+    // conventions a desk is run to, and a headroom of -17 is nobody's.
+    driver.wait_count(HEADROOM, 5).await?;
+    driver.press_nth(HEADROOM_OTHER, 0).await?;
+
+    driver
+        .wait_until("the meters to be banded at the new headroom", async || {
+            Ok(warn_stop(driver).await? != before)
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// Where the ladder turns amber, as the meter itself carries it.
+///
+/// The custom property rather than a colour: it is what `components::Meter`
+/// works the threshold out to and what the stylesheet cuts the gradient at, so
+/// it is the one place the setting and the drawing meet.
+async fn warn_stop(driver: &TestDriver) -> Result<String> {
+    // Whichever is first: a stereo strip has one meter per channel and they are
+    // all banded alike, which is the point of the setting being one setting.
+    let Some(meter) = driver.find_all(By::Css(METER)).await?.into_iter().next() else {
+        bail!("no meter to read a headroom off");
+    };
+
+    meter.attr("style").await
+}

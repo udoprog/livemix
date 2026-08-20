@@ -336,6 +336,8 @@ meters-release = Release
 meters-release-hint = How long a meter takes to fall the length of its scale once the signal drops.
 meters-peak = Peak hold
 meters-peak-hint = How long the peak marker stays at the loudest level seen before it falls back to the bar.
+meters-headroom = Headroom
+meters-headroom-hint = How much room under full scale a mix is worked with. Every meter turns amber here, the peak readouts band themselves by it, and the analyzer's colours turn on it.
 meters-global-hint = These settings apply to every meter in the mixer, so meters can be read against each other.
 
 ## Graph clock (clock.rs, settings.rs)

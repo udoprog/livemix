@@ -13,7 +13,7 @@ use dsp::descriptor::{compressor as comp, eq, expander as exp};
 use dsp::{BandShape, Coeffs, Pass};
 use yew::prelude::*;
 
-use crate::components::meter_stops;
+use crate::components::{MeterConfig, meter_stops};
 use crate::state::Plugin;
 
 /// How finely the equalizer response is sampled across the plot.
@@ -739,11 +739,17 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     );
     let cover = 100.0 - props.fraction.clamp(0.0, 1.0) * 100.0;
 
-    // Built once for this meter and cloned after, which is what a `Meter` holds
-    // a field for; see [`meter_stops`]. This is the third copy of one string in
+    // Built once per setting and cloned after, which is what a `Meter` holds a
+    // field for; see [`meter_stops`]. This is the third copy of one string in
     // the application and is meant to be: the alternative is a cache outliving
     // every meter that reads it, to save two allocations.
-    let stops = use_memo((), |()| meter_stops());
+    //
+    // The headroom is asked of the context rather than passed in, because this
+    // is a `.meter` written out by hand rather than a `Meter` — it has no core
+    // holding the settings, and a prop would make every caller of a *plugin's*
+    // readout know about a meter setting to get the bands right.
+    let headroom = use_context::<MeterConfig>().unwrap_or_default().headroom;
+    let stops = use_memo(headroom, |&headroom| meter_stops(headroom));
 
     // Every reading here carries its unit, the gain reduction included. It went
     // without for a while, to keep its column as narrow as the bar it holds,

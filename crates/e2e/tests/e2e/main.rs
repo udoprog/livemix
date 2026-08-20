@@ -136,6 +136,7 @@ e2e::harness! {
         every_page_draws_the_same_switch,
         a_tap_point_is_one_button_with_the_points_behind_it,
         the_edit_window_draws_the_same_tap_button,
+        the_headroom_a_mix_is_read_against_is_a_setting,
     },
     sidechain::{
         only_a_detector_is_offered_a_sidechain,
