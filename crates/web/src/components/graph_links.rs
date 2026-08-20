@@ -715,13 +715,15 @@ impl GraphLinks {
             let color = node_color(node.name().unwrap_or_default());
 
             let name = html! {
-                <span
+                <button
+                    type="button"
                     class={classes!("graph-node", expanded.then_some("selected"))}
                     title={node.name().unwrap_or_default().to_owned()}
+                    aria-expanded={expanded.to_string()}
                     onclick={ctx.link().callback(move |_| Msg::ToggleNode(id))}>
                     <span class={if expanded { "icon chevron-down" } else { "icon chevron-right" }} />
                     <span>{node.label()}</span>
-                </span>
+                </button>
             };
 
             let mut group_rows = Vec::with_capacity(group.len() + 1);

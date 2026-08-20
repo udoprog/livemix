@@ -424,10 +424,11 @@
 // is as wide as the name in it: what puts it against the ticks is the cell's
 // cross alignment, and a box filling the column has nothing to align.
 .graph-node {
+    @include bare-button;
+
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
-    cursor: pointer;
 
     &:hover,
     &.selected {

@@ -39,6 +39,26 @@
     }
 }
 
+// A `<button>` drawn as whatever it stands in.
+//
+// **Anything pressed is a button** — that is what puts it in the tab order and
+// what says so to anything reading the page — but most of what livemix presses
+// is not drawn as one: a glyph in a line, a name down a rail, a reading beside a
+// slider. The browser's own button is a grey box in its own font, so this is the
+// difference between the two, said once rather than at each of them.
+//
+// The ground, the ring and the padding are the caller's, since what those are is
+// the whole of what makes one of these different from the next.
+@mixin bare-button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+    cursor: pointer;
+}
+
 // Text stood on its side, reading up the page: the label of a matrix column,
 // which is named by something far wider than the column beneath it.
 //

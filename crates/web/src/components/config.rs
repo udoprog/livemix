@@ -952,9 +952,14 @@ fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
                 max={gain::TRIM_MAX.to_string()}
                 value={knob.to_string()}
                 {oninput} />
-            <span class="form-range-value clickable" title={l10n.text("config-trim-reset")} onclick={onreset}>
+            <button
+                type="button"
+                class="form-range-value clickable"
+                title={l10n.text("config-trim-reset")}
+                onclick={onreset}
+            >
                 {format!("{} dB", gain::to_trim_db(knob))}
-            </span>
+            </button>
         </div>
     }
 }

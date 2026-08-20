@@ -317,6 +317,16 @@ input {
         min-width: 5em;
         text-align: right;
         font-weight: bold;
+
+        // The trim's reading is pressed to put it back to nothing, so it is a
+        // button; the rest are readings and are not. Either way it is drawn as
+        // the number it is.
+        &.clickable {
+            @include bare-button;
+
+            text-align: right;
+            font-weight: bold;
+        }
     }
 }
 

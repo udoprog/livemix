@@ -2476,7 +2476,7 @@ impl Component for Strip {
                         {ondragstart}
                         {ondragend}
                     >
-                        <span class="chain-power icon power" onclick={onpower} />
+                        <button type="button" class="chain-power icon power" onclick={onpower} />
                         <span class="chain-name">{plugin.kind.tag()}</span>
                     </chain-slot>
                 }

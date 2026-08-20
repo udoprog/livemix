@@ -208,20 +208,17 @@ help-rail {
 // here because a row of the contents is as wide as the rail and reads from the
 // start, where a toggle is as wide as its word and reads from the middle.
 .help-page {
+    @include bare-button;
+    @include control-height(min-height);
+
     display: flex;
     align-items: center;
     gap: $text-gap;
 
-    @include control-height(min-height);
-
     padding: $padding-sm $padding;
-    border: 0;
     border-radius: $border-radius;
-    background: none;
     color: $hint-color;
-    font: inherit;
     text-align: left;
-    cursor: pointer;
 
     > .icon {
         flex: 0 0 auto;

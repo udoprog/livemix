@@ -777,8 +777,9 @@ chain-slot {
     }
 
     .chain-power {
+        @include bare-button;
+
         flex: 0 0 auto;
-        cursor: pointer;
 
         &:hover {
             --icon-color: #{$primary-color};
