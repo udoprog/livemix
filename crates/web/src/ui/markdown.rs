@@ -32,7 +32,16 @@ use yew::virtual_dom::{VList, VNode, VTag, VText};
 /// rather than children, and it is collected as a string.
 enum Frame {
     Tag(VTag),
-    Image { src: Option<AttrValue>, alt: String },
+    Image {
+        src: Option<AttrValue>,
+        alt: String,
+    },
+    /// A fenced block the caller draws rather than the renderer: what arrives
+    /// between its ends is the *name* of what to draw, collected as a string for
+    /// the reason an image's alt text is.
+    Demo {
+        name: String,
+    },
 }
 
 /// Everything being built, with the finished nodes so far beneath it.
@@ -80,7 +89,18 @@ pub(crate) struct Links<'a> {
     /// A destination this answers is drawn as a press rather than as an address:
     /// see [`Tag::Link`]'s arm for why nothing here ever navigates.
     pub(crate) go: &'a dyn Fn(&str) -> Option<Callback<MouseEvent>>,
+    /// What a ```` ```livemix ```` block names, if the caller draws it.
+    ///
+    /// **A demo is a fenced code block on purpose.** Everything that reads
+    /// markdown understands one, so a page that names a demo still reads
+    /// everywhere else as a short block saying what would have been there — and
+    /// a name this does not answer for is drawn as exactly that, rather than
+    /// vanishing.
+    pub(crate) demo: &'a dyn Fn(&str) -> Option<Html>,
 }
+
+/// The fence a demo is written in; see [`Links::demo`].
+const DEMO_LANG: &str = "livemix";
 
 impl Builder<'_> {
     /// Add a finished node to whatever is being built, or to the document when
@@ -92,15 +112,25 @@ impl Builder<'_> {
             // inside one is a nested image or a link, neither of which an `alt`
             // can carry.
             Some(Frame::Image { .. }) => {}
+            // A demo's body is its name and nothing else, exactly as an image's
+            // is its alt text.
+            Some(Frame::Demo { .. }) => {}
             None => self.root.push(node),
         }
     }
 
     /// Add text, which is the one thing an image collects rather than nests.
     fn text(&mut self, text: &str) {
-        if let Some(Frame::Image { alt, .. }) = self.stack.last_mut() {
-            alt.push_str(text);
-            return;
+        match self.stack.last_mut() {
+            Some(Frame::Image { alt, .. }) => {
+                alt.push_str(text);
+                return;
+            }
+            Some(Frame::Demo { name }) => {
+                name.push_str(text);
+                return;
+            }
+            _ => {}
         }
 
         self.run += 1;
@@ -188,6 +218,28 @@ impl Builder<'_> {
                 img.add_attribute("alt", alt);
                 self.push(VNode::VTag(Rc::new(img)));
             }
+            Frame::Demo { name } => {
+                let name = name.trim();
+
+                // A name the caller does not answer for is drawn as the block it
+                // was written as, so a page naming a demo this build has none of
+                // says so rather than showing a hole.
+                let Some(demo) = (self.links.demo)(name) else {
+                    let mut code = VTag::new("code");
+                    code.add_child(VNode::VText(VText::new(name.to_owned())));
+
+                    let mut pre = VTag::new("pre");
+                    pre.add_child(VNode::VTag(Rc::new(code)));
+                    self.push(VNode::VTag(Rc::new(pre)));
+                    return;
+                };
+
+                let mut wrapper = VTag::new("div");
+                wrapper.add_attribute("class", "help-demo");
+                wrapper.add_attribute("data-demo", name.to_owned());
+                wrapper.add_child(demo);
+                self.push(VNode::VTag(Rc::new(wrapper)));
+            }
         }
     }
 }
@@ -266,6 +318,15 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                 // fence names one, rides as a class so a highlighter added later
                 // has somewhere to look; nothing reads it today.
                 Tag::CodeBlock(kind) => {
+                    // A demo is a fence of its own, and what is inside it is the
+                    // name of what to draw; see [`Links::demo`].
+                    if matches!(&kind, CodeBlockKind::Fenced(lang) if lang.as_ref() == DEMO_LANG) {
+                        b.stack.push(Frame::Demo {
+                            name: String::new(),
+                        });
+                        continue;
+                    }
+
                     b.open("pre");
                     let code = b.open("code");
 
@@ -376,7 +437,13 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                     b.close();
                 }
                 TagEnd::CodeBlock => {
-                    // The `code`, then the `pre`.
+                    // A demo is one frame; a code block is the `code` and the
+                    // `pre` around it.
+                    if matches!(b.stack.last(), Some(Frame::Demo { .. })) {
+                        b.close();
+                        continue;
+                    }
+
                     b.close();
                     b.close();
                 }
@@ -433,8 +500,8 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
 
 #[cfg(test)]
 mod tests {
-    use yew::AttrValue;
-    use yew::virtual_dom::VNode;
+    use yew::virtual_dom::{VNode, VText};
+    use yew::{AttrValue, Html};
 
     use super::{Links, render};
 
@@ -446,6 +513,7 @@ mod tests {
         Links {
             image: &|_| None,
             go: &|_| None,
+            demo: &|_| None,
         }
     }
 
@@ -550,6 +618,7 @@ mod tests {
         let links = Links {
             image: &only_known,
             go: &|_| None,
+            demo: &|_| None,
         };
 
         let known = render("![a picture](known)", &links, None);
@@ -578,6 +647,51 @@ mod tests {
     }
 
     /// The text survives whatever the markup around it did.
+    /// **A demo is a fenced block the caller draws**, and a fence nobody answers
+    /// for is drawn as the block it was written as.
+    ///
+    /// The fallback is the point: a page naming a demo this build has none of
+    /// says so, where a hole would leave a paragraph pointing at nothing. It is
+    /// also what makes the same page readable in anything else that renders
+    /// markdown.
+    #[test]
+    fn a_demo_is_a_fence_the_caller_draws() {
+        let source = "```livemix\nrouting\n```\n";
+
+        let drawn = Links {
+            image: &|_| None,
+            go: &|_| None,
+            demo: &|name| (name == "routing").then(|| Html::from(VNode::VText(VText::new("!")))),
+        };
+
+        let mut tags = Vec::new();
+        walk(&render(source, &drawn, None), &mut |tag, _| {
+            tags.push(tag.to_owned())
+        });
+
+        assert_eq!(
+            tags,
+            ["div"],
+            "a drawn demo is the caller's node in a wrapper"
+        );
+
+        // And unanswered, the block it was written as.
+        let mut tags = Vec::new();
+        walk(&render(source, &nowhere(), None), &mut |tag, _| {
+            tags.push(tag.to_owned())
+        });
+
+        assert_eq!(tags, ["pre", "code"]);
+
+        // An ordinary fence is still an ordinary fence.
+        let mut tags = Vec::new();
+        walk(&render("```sh\nls\n```\n", &drawn, None), &mut |tag, _| {
+            tags.push(tag.to_owned())
+        });
+
+        assert_eq!(tags, ["pre", "code"]);
+    }
+
     #[test]
     fn nothing_is_lost_between_the_events_and_the_nodes() {
         let mut got = String::new();

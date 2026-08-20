@@ -350,6 +350,23 @@ help-body {
         overflow-x: auto;
     }
 
+    // A live part of the application, standing in the prose that is about it.
+    //
+    // Set into the page rather than run flush with it, because what is inside is
+    // a *surface* and everything around it is a document: without the ground and
+    // the rule around it a matrix reads as the page having changed its mind
+    // about what it is. Held to a height, since a window that fills its dock is
+    // not something a paragraph can be followed past.
+    .help-demo {
+        max-height: 22rem;
+        padding: $padding;
+        border-radius: $border-radius;
+        background: color.scale($input-background-color, $lightness: -15%);
+        overflow: auto;
+
+        @include ring($border-color);
+    }
+
     table {
         border-collapse: collapse;
         // As wide as it needs to be, and the wrapper scrolls: a table squeezed

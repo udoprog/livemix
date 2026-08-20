@@ -36,6 +36,18 @@ both sides.
 strips are on show; everything else in the model is shared by everyone connected
 regardless of which session they are looking through.
 
+## Try the routing matrix
+
+This is livemix's own routing window, on a desk that only exists on this page:
+three channels, and two outputs to send them to. Sources run down the side and
+destinations across the top; a cell where they meet is one press.
+
+Nothing here reaches the mixer you are running — press whatever you like.
+
+```livemix
+routing
+```
+
 ## Solo
 
 Solo answers one question (where do I hear it) in one of two ways, never both

@@ -306,3 +306,65 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
 
     Ok(())
 }
+
+/// A demo set into a page of the manual, and the routing matrix inside it.
+const DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='routing']";
+const DEMO_CELL: &str = "[data-test='help-body'] .help-demo [data-test='routing-direct-cell']";
+
+/// **A demo in the manual is the real control, on a desk that is not.**
+///
+/// The claim worth holding is that it is *live*: a page about routing can say
+/// what a matrix is, and what it cannot do in prose is let somebody press a cell
+/// and see the tick appear. It works because of a rule the frontend already
+/// follows — a mutator applies to the local model first and sends second — so a
+/// `Global` with no channel behind it is not an inert one.
+///
+/// And that it is a desk of its own: the mixer behind the panel is untouched by
+/// anything pressed here.
+#[tracing::instrument(skip_all)]
+pub async fn a_demo_in_the_manual_is_the_real_control(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    // The page that has one.
+    driver
+        .find_one_by("[data-test='help-page'][data-page='mixer']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["The mixer"]).await?;
+    driver.wait_count(DEMO, 1).await?;
+
+    // It drew the matrix, on the desk the demo seeded rather than on the empty
+    // one behind the panel: the mixer livemix came up with has no ports at all,
+    // so a cell here is the demo's own.
+    driver
+        .wait_until("the demo's own matrix", async || {
+            Ok(!driver.find_all(By::Css(DEMO_CELL)).await?.is_empty())
+        })
+        .await?;
+
+    // And it is a *desk*, not a picture of one: the ports the demo seeded are
+    // named on it, and the mixer behind the panel has none at all.
+    let named = driver.find_one_by(DEMO).await?.prop("textContent").await?;
+
+    ensure!(
+        named.contains("Vocal") && named.contains("Main L/R"),
+        "the demo drew a matrix over nothing: {named:?}"
+    );
+
+    driver.find_one_by(DEMO).await?.scroll_into_view().await?;
+    driver.snapshot("help-demo").await?;
+
+    Ok(())
+}

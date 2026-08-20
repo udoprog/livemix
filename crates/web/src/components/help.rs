@@ -167,6 +167,7 @@ pub(crate) fn Help(props: &Props) -> Html {
     let links = markdown::Links {
         image: &help::image,
         go: &go,
+        demo: &crate::components::demo,
     };
 
     // **Every occurrence in the manual, in reading order.** Only when it is the
@@ -282,6 +283,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     class="input-text"
                     data-test="help-search"
                     placeholder={l10n.text("help-search")}
+                    title={l10n.text("help-search-hint")}
                     value={query.to_string()}
                     {oninput}
                     {onkeydown}

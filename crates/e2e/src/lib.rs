@@ -532,6 +532,17 @@ impl TestElement {
         Ok(self.inner.attr(name).await?.unwrap_or_default())
     }
 
+    /// Bring the element into view.
+    ///
+    /// What a hand would have done to read it. Only ever for *looking* — a test
+    /// that had to scroll before it could assert would be a test of the
+    /// scrollbar; this is here so a snapshot shows the thing it was taken of.
+    pub async fn scroll_into_view(&self) -> Result<()> {
+        tracing::trace!("Scrolling element into view");
+        self.inner.scroll_into_view().await?;
+        Ok(())
+    }
+
     /// One of the element's *computed* CSS properties.
     ///
     /// What the browser resolved, not what the stylesheet says: the question a

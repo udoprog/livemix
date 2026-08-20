@@ -21,6 +21,16 @@ A rule is matched against the properties of a port **and** of the node that owns
 it, taken together, so a rule can name the application and the channel in one
 breath.
 
+## Try writing one
+
+livemix's own rules window, on a desk that only exists on this page. Write a rule
+against the ports below and watch what it matches; nothing here touches the mixer
+you are running.
+
+```livemix
+rules
+```
+
 ## Where a rule lives
 
 One rule per link, and a link is one channel of one livemix port. So a stereo

@@ -120,6 +120,9 @@ pub(crate) use self::confirm::Confirm;
 mod help;
 pub(crate) use self::help::Help;
 
+mod demo;
+pub(crate) use self::demo::demo;
+
 mod session_config;
 pub(crate) use self::session_config::SessionConfig;
 
