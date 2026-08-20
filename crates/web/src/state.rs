@@ -1869,6 +1869,19 @@ struct GlobalState {
     graph_ports: RefCell<BTreeMap<GlobalId, api::GraphPort>>,
     runtime_links: RefCell<Vec<RuntimeLink>>,
     plugins: RefCell<Plugins>,
+    /// The next identifier this model will draw for itself, on one that names
+    /// its own.
+    ///
+    /// **Creating is the one edit a client does not apply** — the server names
+    /// the thing and reports it back unattributed
+    /// (`SharedState::notify_created`), which is right for a browser and leaves
+    /// a model with *no* server behind it unable to create anything at all: the
+    /// request queues on a channel that never opens and the press does nothing.
+    /// The manual's demos are exactly that model
+    /// (`crate::components::demo`), so a detached one draws its own.
+    ///
+    /// `None` on every model with a connection, which is all of them but those.
+    naming: Cell<Option<u64>>,
     /// The socket every request is made over, and with it the channel naming
     /// this browser to the server for as long as it stays connected. That name
     /// comes back on everything the server reports, which is what lets this
@@ -2027,6 +2040,7 @@ impl GlobalState {
             graph_ports: RefCell::new(BTreeMap::new()),
             runtime_links: RefCell::new(Vec::new()),
             plugins: RefCell::new(Plugins::default()),
+            naming: Cell::new(None),
         }
     }
 }
@@ -2053,6 +2067,34 @@ impl Global {
         Self {
             state: Rc::new(GlobalState::new(errors)),
         }
+    }
+
+    /// A model with nothing behind it, which names what it creates itself.
+    ///
+    /// For the manual's demos, and see [`GlobalState::naming`] for why they
+    /// need it: every other edit already works on a model with no channel,
+    /// because a mutator applies locally and sends second. A creation is the
+    /// exception — the server names the thing — and this is that one gap
+    /// closed rather than a second kind of model.
+    #[inline]
+    pub(crate) fn detached(errors: ErrorSink) -> Self {
+        let state = GlobalState::new(errors);
+        state.naming.set(Some(1));
+
+        Self {
+            state: Rc::new(state),
+        }
+    }
+
+    /// Draw the next identifier, on a model that names its own.
+    ///
+    /// `None` on one with a server behind it, which is what puts every caller
+    /// back on the ordinary path without having to ask what kind of model it
+    /// is holding.
+    fn name_one(&self) -> Option<u64> {
+        let next = self.state.naming.get()?;
+        self.state.naming.set(Some(next + 1));
+        Some(next)
     }
 
     /// Point the model at a freshly opened channel.
@@ -2521,6 +2563,24 @@ impl Global {
     /// is one of the few it sends back to whoever asked, for exactly that
     /// reason.
     pub(crate) fn add_graph_link(&self, port: PortId, channel: u32, rule: Rule) {
+        // A detached model names it here, because nothing else will. Enabled,
+        // which is what the server makes a new one: a rule somebody has just
+        // asked for is not one they have also switched off.
+        if let Some(id) = self.name_one() {
+            self.graph_links().borrow_mut().insert(
+                GraphLinkId::new(id),
+                GraphLink {
+                    port,
+                    channel,
+                    rule,
+                    enabled: true,
+                },
+            );
+
+            self.graph_changed();
+            return;
+        }
+
         self.when_open(move |state| {
             GlobalState::dispatch(
                 state,

@@ -34,10 +34,10 @@
 
 use std::collections::HashMap;
 
-use api::{Channel, Direction, Insertion, Kind, Polarity, PortId, Style};
+use api::{Channel, Direction, GlobalId, Insertion, Kind, Polarity, PortId, Style};
 use yew::prelude::*;
 
-use crate::components::{Routing, Rules};
+use crate::components::{Inspector, Routing, Rules};
 use crate::error::ErrorSink;
 use crate::state::{Entry, Fader, Global, Port};
 
@@ -51,7 +51,128 @@ pub(crate) fn demo(name: &str) -> Option<Html> {
     match name {
         "routing" => Some(html! { <RoutingDemo /> }),
         "rules" => Some(html! { <RulesDemo /> }),
+        "inspector" => Some(html! { <InspectorDemo /> }),
         _ => None,
+    }
+}
+
+/// One node on the demo graph: what it announces itself with, which way its
+/// ports face, and the ports it carries as `(port.name, audio.channel)`.
+struct Device {
+    props: &'static [(&'static str, &'static str)],
+    direction: Direction,
+    ports: &'static [(&'static str, &'static str)],
+}
+
+/// The graph the demos are played against: a handful of nodes of the kinds a
+/// desktop actually has, with the ports they would carry.
+///
+/// **These are the objects the manual's own examples name.** A page that says
+/// `application.name ~ "^(Firefox|Chromium)$"` and a demo where writing that
+/// matches nothing are a page teaching something that does not work; so the
+/// devices, the streams and the property values here are the ones written a few
+/// paragraphs above, and every example on that page can be typed into the rule
+/// under it and seen to match.
+///
+/// A source's ports face *out* and a sink's face *in*, as they do in PipeWire —
+/// which is what makes a rule on a livemix input list the microphones and one on
+/// an output list the speakers, since a rule looks for the opposite of its own
+/// end.
+fn graph(global: &Global) {
+    const DEVICES: &[Device] = &[
+        Device {
+            props: &[
+                ("node.name", "alsa_output.pci-0000_00_1f.3.analog-stereo"),
+                ("node.description", "Built-in Audio Analog Stereo"),
+                ("node.nick", "Built-in Audio"),
+                ("media.class", "Audio/Sink"),
+                ("object.path", "alsa:pcm:0:front:0:playback"),
+                ("device.description", "Built-in Audio"),
+            ],
+            direction: Direction::Input,
+            ports: &[("playback_FL", "FL"), ("playback_FR", "FR")],
+        },
+        Device {
+            props: &[
+                (
+                    "node.name",
+                    "alsa_input.usb-Focusrite_Scarlett_2i2_USB-00.analog-stereo",
+                ),
+                ("node.description", "Scarlett 2i2"),
+                ("media.class", "Audio/Source"),
+                ("object.path", "alsa:pcm:1:front:1:capture"),
+                ("device.description", "Scarlett 2i2"),
+            ],
+            direction: Direction::Output,
+            ports: &[("capture_1", "FL"), ("capture_2", "FR")],
+        },
+        Device {
+            props: &[
+                ("node.name", "Firefox"),
+                ("application.name", "Firefox"),
+                ("media.class", "Stream/Output/Audio"),
+            ],
+            direction: Direction::Output,
+            ports: &[("output_FL", "FL"), ("output_FR", "FR")],
+        },
+        Device {
+            props: &[
+                ("node.name", "ardour"),
+                ("application.name", "Ardour"),
+                ("media.class", "Stream/Output/Audio"),
+            ],
+            direction: Direction::Output,
+            // Two it plays and two it monitors, which is what the page's last
+            // example is about excluding.
+            ports: &[
+                ("out_FL", "FL"),
+                ("out_FR", "FR"),
+                ("monitor_FL", "FL"),
+                ("monitor_FR", "FR"),
+            ],
+        },
+    ];
+
+    let mut nodes = global.graph_nodes().borrow_mut();
+    let mut ports = global.graph_ports().borrow_mut();
+
+    // Numbered as the daemon numbers them: one counter over everything, so a
+    // node and its ports are near each other and nothing shares an id.
+    let mut next = 30u32;
+
+    for device in DEVICES {
+        let node = GlobalId::new(next);
+        next += 1;
+
+        nodes.insert(
+            node,
+            api::GraphNode {
+                id: node,
+                props: device.props.iter().copied().collect(),
+            },
+        );
+
+        for (index, (name, channel)) in device.ports.iter().enumerate() {
+            let id = GlobalId::new(next);
+            next += 1;
+
+            ports.insert(
+                id,
+                api::GraphPort {
+                    id,
+                    node,
+                    direction: device.direction,
+                    props: [
+                        ("port.name", *name),
+                        ("audio.channel", *channel),
+                        ("port.id", &index.to_string()),
+                        ("format.dsp", "32 bit float mono audio"),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+            );
+        }
     }
 }
 
@@ -64,7 +185,10 @@ fn desk() -> Global {
     // The sink is a callback nobody hears: a demo has no server to fail to reach
     // and nothing here is an error worth putting on the page a reader is in the
     // middle of.
-    let global = Global::new(ErrorSink::new(Callback::noop()));
+    //
+    // Detached, which is what lets a press that *creates* something land — the
+    // one edit a browser leaves to the server. See `Global::detached`.
+    let global = Global::detached(ErrorSink::new(Callback::noop()));
 
     {
         let mut ports = global.ports().borrow_mut();
@@ -107,6 +231,7 @@ fn desk() -> Global {
         }
     }
 
+    graph(&global);
     global
 }
 
@@ -131,8 +256,13 @@ fn RoutingDemo() -> Html {
     }
 }
 
-/// The rules window, on the same desk: a rule written against ports that are not
-/// there to be broken.
+/// The rules window, on the same desk: a rule written against a graph that is
+/// not there to be broken.
+///
+/// Rules can be *added* here, which is the whole of what makes it a place to
+/// practise: the button under each channel writes a rule matching nothing, and
+/// what a reader types into it is matched against the graph above exactly as the
+/// server would match it — the same `Rule::is_match`, the same properties.
 #[function_component]
 fn RulesDemo() -> Html {
     let global = use_memo((), |()| desk());
@@ -140,6 +270,24 @@ fn RulesDemo() -> Html {
     html! {
         <ContextProvider<Global> context={(*global).clone()}>
             <Rules />
+        </ContextProvider<Global>>
+    }
+}
+
+/// Every node on the demo graph, with the properties each carries — which is
+/// where the names in a rule come from.
+///
+/// The window itself, so what is opened here is read exactly as it is read of a
+/// real machine. Nothing is remembered: the toggles are the list's own for as
+/// long as the page is up, which is right for something a reader is opening to
+/// look inside rather than arranging.
+#[function_component]
+fn InspectorDemo() -> Html {
+    let global = use_memo((), |()| desk());
+
+    html! {
+        <ContextProvider<Global> context={(*global).clone()}>
+            <Inspector />
         </ContextProvider<Global>>
     }
 }

@@ -421,3 +421,102 @@ pub async fn a_demo_in_the_manual_is_the_real_control(
 
     Ok(())
 }
+
+/// The rules demo, and the graph it is written against.
+const RULES_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='rules']";
+const GRAPH_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='inspector']";
+
+/// **A rule can be written in the manual, and it matches a real graph.**
+///
+/// Two things had to be true for that, and neither was. Adding is the one edit a
+/// browser does *not* apply itself — the server names the new thing — so the
+/// press did nothing at all on a model with no server behind it, and there was
+/// no graph to match against even if it had. So the demo names its own
+/// (`Global::detached`) and the desk carries the very nodes the page's examples
+/// name, which is what makes an example on that page something a reader can try
+/// rather than something they have to believe.
+#[tracing::instrument(skip_all)]
+pub async fn a_rule_can_be_written_in_the_manual(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='port-matching']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["Port matching"]).await?;
+
+    // The graph is on the page, named — nodes a reader can look inside, which
+    // is where every property a rule uses comes from.
+    let graph = driver
+        .find_one_by(GRAPH_DEMO)
+        .await?
+        .prop("textContent")
+        .await?;
+
+    ensure!(
+        graph.contains("Scarlett 2i2") && graph.contains("Firefox"),
+        "the manual's graph has no nodes on it: {graph:?}"
+    );
+
+    // No rule until one is added, and the press that adds one lands.
+    driver
+        .wait_count(&format!("{RULES_DEMO} [data-test='rule-input']"), 0)
+        .await?;
+
+    // One per channel of every strip on the demo desk; the first will do.
+    driver
+        .press_nth(&format!("{RULES_DEMO} [data-test='rule-add']"), 0)
+        .await?;
+
+    let field = format!("{RULES_DEMO} [data-test='rule-input']");
+    driver.wait_count(&field, 1).await?;
+
+    // A fresh rule matches nothing, which is deliberate: one that matched
+    // everything would patch the whole graph into a channel on being pressed.
+    driver
+        .wait_count(&format!("{RULES_DEMO} [data-test='rule-no-matches']"), 1)
+        .await?;
+
+    // And one of the page's own examples, typed in, matches. A rules window is
+    // on a livemix *input*, so what it looks for is the graph's outputs: the
+    // interface and the applications, not the speakers.
+    let input = driver.find_one_by(&field).await?;
+    input.clear().await?;
+    input.send_keys("application.name = \"Firefox\"").await?;
+
+    driver
+        .wait_count(&format!("{RULES_DEMO} [data-test='rule-no-matches']"), 0)
+        .await?;
+
+    let matched = driver
+        .find_one_by(RULES_DEMO)
+        .await?
+        .prop("textContent")
+        .await?;
+
+    ensure!(
+        matched.contains("Firefox"),
+        "a rule out of the manual's own examples matched nothing: {matched:?}"
+    );
+
+    driver
+        .find_one_by(RULES_DEMO)
+        .await?
+        .scroll_into_view()
+        .await?;
+    driver.snapshot("help-rules").await?;
+
+    Ok(())
+}

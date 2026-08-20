@@ -184,5 +184,6 @@ e2e::harness! {
         the_manual_is_a_rail_of_pages_that_link_to_each_other(tutorial),
         a_search_crosses_the_manual_and_marks_what_it_found(tutorial),
         a_demo_in_the_manual_is_the_real_control(tutorial),
+        a_rule_can_be_written_in_the_manual(tutorial),
     },
 }

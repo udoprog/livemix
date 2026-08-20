@@ -21,10 +21,24 @@ A rule is matched against the properties of a port **and** of the node that owns
 it, taken together, so a rule can name the application and the channel in one
 breath.
 
+## The graph on this page
+
+Everything below is written against a made-up machine that only exists here: a
+built-in output, an audio interface, and two applications playing through it.
+These are the nodes the examples further down name, so anything on this page can
+be typed into the rule under it and seen to match.
+
+Open a node to see the properties it announced itself with, which is where every
+name a rule uses comes from.
+
+```livemix
+inspector
+```
+
 ## Try writing one
 
-livemix's own rules window, on a desk that only exists on this page. Write a rule
-against the ports below and watch what it matches; nothing here touches the mixer
+livemix's own rules window, on the desk above. **Add** a rule to a channel, write
+it, and watch what it matches on each keystroke; nothing here touches the mixer
 you are running.
 
 ```livemix
