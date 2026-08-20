@@ -1359,6 +1359,11 @@ impl Component for Control {
                         {readout}
                         step={address.notch().coarse()}
                         disabled={props.disabled}
+                        // A cell is a size somebody chose on purpose, which is
+                        // the one place a knob is given a box rather than being
+                        // one; see `Rotary`'s `fill`. It is the same thing
+                        // `.control-fader` says for the fader.
+                        fill={true}
                         address={Some(address)}
                         onchange={presses.set.clone()} />
                 },

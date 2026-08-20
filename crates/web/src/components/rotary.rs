@@ -20,11 +20,29 @@ use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::param;
+use crate::ui::SizeWatch;
 use crate::wheel::Notch;
 
 /// How far the pointer travels to sweep a knob from one end of its range to the
 /// other. Roughly a strip's height, so a full sweep is one comfortable drag.
 const TRAVEL_PX: f64 = 180.0;
+
+/// How much of the box a filling knob's dial takes, and the bounds it is held
+/// between.
+///
+/// Short of the whole because the label stands under it and the bubble over it,
+/// and because a dial that reached the edges of its cell would read as a cell
+/// with a circle painted on it rather than as a knob standing in one.
+const DIAL_OF_BOX: f64 = 0.68;
+const DIAL_MIN: f64 = 16.0;
+const DIAL_MAX: f64 = 220.0;
+
+/// How finely the dial follows the box, in pixels.
+///
+/// The same discipline the fader is drawn under and for the same reason: an
+/// observer reports every frame a window edge is being dragged, and a dial two
+/// pixels different is the same dial. See [`crate::components::Slider`].
+const DIAL_STEP: f64 = 2.0;
 
 /// The arc the indicator sweeps, centred on straight up. The gap at the bottom
 /// is what makes the ends of the travel legible as ends.
@@ -98,6 +116,9 @@ pub(crate) enum Msg {
     /// that has one.
     Reset,
     SetL10n(L10n),
+    /// The box this is filling, as the observer measured it. Only a knob asked
+    /// to fill one is watching; see [`Props::fill`].
+    Resize(f64, f64),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -121,6 +142,21 @@ pub(crate) struct Props {
     pub(crate) step: i32,
     #[prop_or_default]
     pub(crate) disabled: bool,
+    /// Whether this knob takes the box it is in rather than the size a knob is
+    /// drawn at on a strip.
+    ///
+    /// **The caller decides, because only the caller knows.** A knob is artwork:
+    /// on a strip two of them share the width of a 64px channel and a dial at a
+    /// control's height would push the fader down, and in a lane's head one
+    /// stands beside a run of buttons — both of those are boxes sized by the
+    /// knob, so a knob that measured one and grew into it would be measuring its
+    /// own answer coming back. A surface cell is the other kind: a size somebody
+    /// chose on purpose, with a knob sitting in the middle of it. It is the same
+    /// split `.control-fader` makes for the fader, said here because a square has
+    /// no way to say it in CSS — fitting one to a box is `min(width, height)`,
+    /// and that is the one thing a stylesheet cannot work out.
+    #[prop_or_default]
+    pub(crate) fill: bool,
     /// Which control this knob is, so a right-click on it can be resolved by the
     /// one delegated handler. See [`crate::components::Block`] for the argument.
     #[prop_or_default]
@@ -139,6 +175,13 @@ pub(crate) struct Rotary {
     drag: Option<Drag>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
+    node: NodeRef,
+    /// Only a knob asked to fill its box holds one of these; see [`Props::fill`].
+    size: SizeWatch,
+    /// How big the dial is drawn, in pixels, once a box has been measured. The
+    /// stylesheet's own `--rotary-size` stands until then and for good on a knob
+    /// that is not filling anything.
+    dial: Option<f64>,
 }
 
 impl Component for Rotary {
@@ -156,7 +199,23 @@ impl Component for Rotary {
             drag: None,
             l10n,
             _l10n_handle,
+            node: NodeRef::default(),
+            size: SizeWatch::new(),
+            dial: None,
         }
+    }
+
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        if !ctx.props().fill {
+            return;
+        }
+
+        self.size
+            .watch(&self.node, ctx.link().callback(|(w, h)| Msg::Resize(w, h)));
+    }
+
+    fn destroy(&mut self, _: &Context<Self>) {
+        self.size.disconnect();
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
@@ -235,6 +294,20 @@ impl Component for Rotary {
                 self.l10n = l10n;
                 true
             }
+            // **The dial is compared, not the box.** An observer reports every
+            // frame a window edge is being dragged, and a surface is a grid of
+            // these; a dial a pixel different is the same dial. Same discipline
+            // as the fader's, and the same reason.
+            Msg::Resize(width, height) => {
+                let dial = dial_of(width, height);
+
+                if self.dial == Some(dial) {
+                    return false;
+                }
+
+                self.dial = Some(dial);
+                true
+            }
         }
     }
 
@@ -271,15 +344,26 @@ impl Component for Rotary {
         let turn = turn_of(value, props.min, props.max);
         let level = level_of(value, props.min, props.max, props.detent);
 
+        // The one number a filling knob writes on itself; everything the dial is
+        // drawn from is a share of it, so the drawing follows in one step. The
+        // stylesheet's own value stands until a box has been measured.
+        let size = self
+            .dial
+            .filter(|_| props.fill)
+            .map(|dial| AttrValue::from(format!("--rotary-size:{dial:.0}px")));
+
         html! {
             <rotary
+                ref={&self.node}
                 class={classes!(
                     "rotary",
                     heat(level),
                     self.drag.is_some().then_some("turning"),
                     props.disabled.then_some("unavailable"),
+                    props.fill.then_some("rotary-fill"),
                     props.class.clone(),
                 )}
+                style={size}
                 data-test="rotary"
                 data-control={props.address.map(|a| a.to_token())}
                 title={self.l10n.msg(
@@ -330,6 +414,18 @@ impl Rotary {
         props.onchange.emit(value);
         true
     }
+}
+
+/// How big a dial is drawn in a box of this size.
+///
+/// **A square fitted to a box is `min(width, height)`**, which is the one thing
+/// a stylesheet cannot work out: a percentage length resolves against one axis
+/// and `aspect-ratio` carries a constraint through only while both axes are
+/// automatic. So the box is measured and the dial is a share of its smaller
+/// side, rounded to the step below which two dials are the same dial.
+fn dial_of(width: f64, height: f64) -> f64 {
+    let dial = (width.min(height) * DIAL_OF_BOX).clamp(DIAL_MIN, DIAL_MAX);
+    (dial / DIAL_STEP).round() * DIAL_STEP
 }
 
 /// Where the indicator points, in degrees from straight up.

@@ -13,12 +13,22 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    // Centred, so a knob given more room than it needs stands in the middle of
+    // it rather than at the top. On a strip the box is the knob's own size and
+    // there is nothing to centre.
+    justify-content: center;
     gap: $text-gap-xs;
     padding: $padding-sm $padding-xs;
     font-size: $font-size-sm;
     cursor: ns-resize;
     user-select: none;
     touch-action: none;
+
+    // How big the dial is drawn, and the whole of how big the knob is: every
+    // part of it is a share of this. The size a knob is drawn at on a strip,
+    // which is where most of them are; a knob filling a box overwrites it with
+    // what it measured (`Rotary`'s `fill`).
+    --rotary-size: 1.9em;
 
     // The colour a knob lights up in. Green while the correction is one nobody
     // would question, amber where it is worth noticing, red at the point where
@@ -40,14 +50,39 @@
     }
 }
 
+// A knob that takes the box it is in rather than the size a knob is drawn at on
+// a strip; see `Rotary`'s `fill`.
+//
+// **This rule is what makes the measurement honest.** The box has to be one the
+// parent decides, or the knob would be measuring its own dial coming back: every
+// other knob in the application stands in a box sized by what is in it — two of
+// them sharing a strip's width, one beside a run of buttons in a lane's head —
+// and growing into one of those is a knob chasing itself. Here the cell is a
+// size somebody chose, and this says so.
+.rotary-fill {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+}
+
 // Sized as artwork rather than as a control, like the fader it sits above: what
 // a knob is read by is the angle of its pointer against the arc behind it, and
 // two of them share the width of a 64px strip. A dial at a control's height
 // would leave the pair of them with nothing between and push the fader down.
+//
+// One number for both axes, because a dial is a circle: see `--rotary-size`.
+// A dial is a circle, so it never becomes an ellipse: the height is taken from
+// the ratio rather than stated, which is what makes a box too narrow for the
+// knob clamp *both* axes. Stated twice, the width would clamp and the height
+// would not — which is the one way a knob can come out looking broken.
 .rotary-dial {
     position: relative;
-    width: 1.9em;
-    height: 1.9em;
+    flex: 0 0 auto;
+    width: var(--rotary-size);
+    height: auto;
+    aspect-ratio: 1;
+    max-width: 100%;
     border-radius: 50%;
     background:
         radial-gradient(
@@ -70,13 +105,21 @@
 
 // The line that says where the knob is pointing. Rotated about the dial's
 // centre, so the angle is the whole of what it reports.
+//
+// **Everything about it is a share of the dial**, so a knob drawn four times the
+// size is the same drawing four times the size rather than the same hairline on
+// a bigger circle. The two percentage widths resolve against the dial, which is
+// square, so they are the same fraction the height ones are.
 .rotary-pointer {
     position: absolute;
     left: 50%;
     top: 12%;
-    width: 2px;
+    width: 9%;
     height: 34%;
-    margin-left: -$ring-width;
+    // Half its own width, and a percentage margin resolves against the
+    // containing block's width — which is the dial, and the dial is square.
+    margin-left: -4.5%;
+    min-width: 2px;
     border-radius: $border-radius-sm;
     background: $text-color;
     transform-origin: 50% 147%;

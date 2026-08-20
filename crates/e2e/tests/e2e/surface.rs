@@ -670,3 +670,83 @@ pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
 
     Ok(())
 }
+
+/// **A knob is drawn to the box it is given, and only a surface gives it one.**
+///
+/// The same component in two boxes: in a strip's menu it is the size a knob is
+/// drawn at, because the row it stands in is sized by what is in it; in a cell
+/// it fills the cell, because a cell is a size somebody chose on purpose. That
+/// split is the whole of `Rotary`'s `fill` — a square fitted to a box is
+/// `min(width, height)`, which a stylesheet cannot work out, so the knob is
+/// measured rather than told a length, and it may only measure a box its parent
+/// decided or it would be measuring its own dial coming back.
+#[tracing::instrument(skip_all)]
+pub async fn a_knob_is_drawn_to_the_box_it_is_given(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const TRIM: &str = ".rotary[data-control]";
+    const DIAL: &str = ".rotary-dial";
+    const FILLED: &str = ".rotary-fill .rotary-dial";
+
+    // Room enough that a cell is bigger than a knob, or there is nothing here to
+    // tell apart; see `TestDriver::set_window_size`.
+    driver.set_window_size(1400, 1000).await?;
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    // Read where it lives first: adding it to a surface takes the menu holding
+    // it down with the press.
+    driver.press_nth(STRIP_MENU, 0).await?;
+    driver.wait_count(TRIM, 1).await?;
+    let on_strip = px(&driver.find_one_by(DIAL).await?.css("width").await?);
+
+    driver.find_one_by(TRIM).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(ADD_TO_NEW).await?.click().await?;
+    driver.wait_count(SURFACE_WINDOW, 1).await?;
+
+    raise(driver, SURFACE_TAB).await?;
+    driver.wait_count(FILLED, 1).await?;
+
+    // The cell it landed in, and the dial that had to fit inside it.
+    let cell = driver.find_one_by(CELL).await?;
+    let (room, tall) = (
+        px(&cell.css("width").await?),
+        px(&cell.css("height").await?),
+    );
+
+    let in_cell = px(&driver.find_one_by(FILLED).await?.css("width").await?);
+    driver.snapshot("knob-in-a-cell").await?;
+
+    ensure!(
+        in_cell > on_strip,
+        "a knob in a {room:.0}x{tall:.0} cell came out {in_cell:.0}px, \
+         the {on_strip:.0}px it is drawn at on a strip"
+    );
+
+    // And it is still a knob in a cell rather than a circle painted over one:
+    // fitted to the *smaller* side, whichever that is.
+    ensure!(
+        in_cell <= room && in_cell <= tall,
+        "a {in_cell:.0}px dial does not fit a {room:.0}x{tall:.0} cell"
+    );
+
+    // Squeezing the window squeezes the cell, and the knob follows it down —
+    // which is the half of "flexible" a fixed size could never do.
+    driver.set_window_size(700, 560).await?;
+
+    driver
+        .wait_until("the knob to give up its room", async || {
+            Ok(px(&driver.find_one_by(FILLED).await?.css("width").await?) < in_cell)
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// A computed length, which is always in pixels and always has the unit on it.
+fn px(value: &str) -> f64 {
+    value.trim_end_matches("px").parse().unwrap_or_default()
+}

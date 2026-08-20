@@ -153,6 +153,7 @@ e2e::harness! {
         a_control_can_be_taken_back_off_a_surface,
         a_control_can_be_added_to_a_surface_that_already_exists,
         a_control_inside_the_strips_menu_can_still_be_taken,
+        a_knob_is_drawn_to_the_box_it_is_given,
         a_surface_comes_back_with_what_was_put_on_it,
         a_surface_is_arranged_only_while_it_is_unlocked,
         a_surface_reads_in_the_rows_it_is_given,
