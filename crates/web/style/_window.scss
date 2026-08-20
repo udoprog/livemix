@@ -217,24 +217,16 @@
         max-width: 100vw;
         max-height: 100vh;
 
-        // **The frame is the box's, not the panel's inside it.**
+        // **The frame is the box's, not the panel's inside it**, so the corners
+        // and the edge belong to the window rather than to the thing inside it.
         //
-        // A box is a tab strip and a panel. Docked, only the panel is framed and
-        // the strip stands on the workspace, which is right: a docked panel is
-        // set into the surface and the tabs are part of the surface around it.
-        // Floating, that left the strip hanging above the window with nothing
-        // behind it — and an active tab is painted in the *panel's* colour, so
-        // with no panel behind the strip it had no ground to be continuous with
-        // and read as having no background at all.
+        // The ground is the workspace's rather than the panel's: it is what the
+        // window is *on*, and it is what shows through for the moment between a
+        // corner being rounded and the panel filling the rest.
         //
-        // Framing the box puts the strip inside the window, which is what a tab
-        // is everywhere else.
-        //
-        // The ground is the workspace's rather than the panel's, and that is the
-        // whole of what makes the tabs legible: the active tab is the panel come
-        // up, so what the strip stands on has to be the thing the panel is *on*.
-        // Painted in the panel's colour, the tab that is up would be the same
-        // colour as the row it is in.
+        // The tabs are no part of this any more — they are in the titlebar, in
+        // both docked and floating boxes alike, and the tab that is up is lit
+        // rather than being continuous with anything; see `.window-tabs`.
         background: var(--background-color);
         border-radius: $border-radius;
         // One declaration; see `.context-menu`. The edge is drawn inside the box

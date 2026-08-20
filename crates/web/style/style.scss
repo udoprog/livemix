@@ -435,7 +435,16 @@ status {
 .window-tabs {
     display: flex;
     flex-direction: row;
-    align-items: center;
+    // **A tab is as tall as the bar it is in**, less a hair. Its ground is what
+    // says which window is up, and a ground the height of the text floats in the
+    // middle of the titlebar reading as a button somebody put there rather than
+    // as the bar's own division. So the row stretches, the tabs stretch inside
+    // it, and it takes back most of the bar's own padding — leaving a margin
+    // rather than closing it, because a tab flush with the edge is a tab with no
+    // bar around it.
+    align-items: stretch;
+    align-self: stretch;
+    margin-block: -$padding-xs;
     // **Takes the room the buttons do not, and gives it up first.** The actions
     // beside it are fixed squares; the names are what can be shortened, which is
     // what makes a box with six windows in it still a titlebar.
@@ -457,7 +466,8 @@ status {
         // nothing to press.
         flex: 0 1 auto;
         min-width: 0;
-        padding: $padding-xs $padding-sm;
+        // Across only: the height is the row's, which is the bar's. See above.
+        padding: 0 $padding-sm;
         border-radius: $border-radius;
         box-shadow: none;
 
@@ -472,10 +482,20 @@ status {
             color: $text-color;
         }
 
-        // The one showing: lighter than the bar it stands in, which is the same
-        // thing the panel below it is.
+        // **The one showing is lit, not merely a different shade.**
+        //
+        // The same ground every selected tab in the application takes, rather
+        // than a colour of its own: this is `.tab.active` said again because the
+        // row around it drops the ring, not because a window's tab is a
+        // different kind of thing from a settings page's.
+        //
+        // Lighter than the bar **either way the box is drawn**, which is the
+        // whole reason it is stated as a lift rather than as one of the two bar
+        // colours: a docked titlebar is the panel's own ground and a floating one
+        // is darker than it, and the tab that is up has to read against both. It
+        // was the panel's colour, which docked was the colour of the bar itself.
         &.active {
-            background: $input-background-color;
+            background: color.scale($input-background-color, $lightness: 12%);
             color: $light-text-color;
             box-shadow: none;
         }
