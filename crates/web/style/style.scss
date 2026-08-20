@@ -435,16 +435,14 @@ status {
 .window-tabs {
     display: flex;
     flex-direction: row;
-    // **A tab is as tall as the bar it is in**, less a hair. Its ground is what
-    // says which window is up, and a ground the height of the text floats in the
-    // middle of the titlebar reading as a button somebody put there rather than
-    // as the bar's own division. So the row stretches, the tabs stretch inside
-    // it, and it takes back most of the bar's own padding — leaving a margin
-    // rather than closing it, because a tab flush with the edge is a tab with no
-    // bar around it.
-    align-items: stretch;
-    align-self: stretch;
-    margin-block: -$padding-xs;
+    // **A tab is a control**, so it stands at the height every other control in
+    // the application does and the titlebar is as tall as it needs to be to hold
+    // one with room around it — the same thing the buttons at the other end of
+    // the bar already do (`.window-btn`). It is pressed, and on a touch screen
+    // it is pressed with a thumb, which is the whole of what `control-height` is
+    // for; a tab sized to its own text was the one thing in that row that had an
+    // opinion of its own about how big a target should be.
+    align-items: center;
     // **Takes the room the buttons do not, and gives it up first.** The actions
     // beside it are fixed squares; the names are what can be shortened, which is
     // what makes a box with six windows in it still a titlebar.
@@ -466,7 +464,7 @@ status {
         // nothing to press.
         flex: 0 1 auto;
         min-width: 0;
-        // Across only: the height is the row's, which is the bar's. See above.
+        // Across only: the height is `.tab`'s, which is every control's.
         padding: 0 $padding-sm;
         border-radius: $border-radius;
         box-shadow: none;
@@ -518,11 +516,21 @@ status {
 // The rail is the one that differs, and it says so where it is defined: a
 // column of tabs marks the selected one on the edge facing its page, and a row
 // marks it underneath.
+// **A tab is a control and stands at a control's height**, everywhere there is
+// one: the settings rail, the tracks window, a box of windows. It is pressed,
+// and on a touch screen it is pressed with a thumb, which is the whole of what
+// `control-height` is for. Sized by its own text it came out at about
+// `$input-height` on a desktop by arithmetic — the line plus its padding — and
+// stayed there on a phone, where every button beside it grew to
+// `$input-height-touch`.
 .tab {
     display: flex;
     align-items: center;
     gap: $text-gap-sm;
+    box-sizing: border-box;
     padding: $padding $padding-lg;
+
+    @include control-height;
 
     background: transparent;
     color: $text-color;

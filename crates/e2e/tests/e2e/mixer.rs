@@ -944,6 +944,45 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
          into the titlebar: {resting:?}"
     );
 
+    // **A tab is a control**, so it stands as tall as the buttons at the other
+    // end of the bar it is in. Compared against one of those rather than against
+    // a number, because the number is `$input-height` on a desktop and
+    // `$input-height-touch` under a thumb — what has to hold is that a tab is
+    // whichever of the two everything else in the row is.
+    async fn tall(driver: &TestDriver, selector: &str) -> Result<f64> {
+        let found = driver.find_all(By::Css(selector)).await?;
+
+        let first = found
+            .first()
+            .with_context(|| format!("{selector}: nothing to measure"))?;
+
+        let height = first.css("height").await?;
+
+        height
+            .trim_end_matches("px")
+            .parse()
+            .with_context(|| format!("{selector}: {height:?} is not a height"))
+    }
+
+    // The bar the tabs are in, and a button at the other end of that same bar.
+    const BAR: &str = ".window-title:has(.window-tabs)";
+
+    let tab = tall(driver, ".window-tabs .tab.active").await?;
+    let btn = tall(driver, &format!("{BAR} .window-btn")).await?;
+
+    ensure!(
+        tab == btn,
+        "a tab is not the height of a control: tab {tab}, button {btn}"
+    );
+
+    // And the bar is bigger than what it holds, which is the room around it.
+    let row = tall(driver, BAR).await?;
+
+    ensure!(
+        row > tab,
+        "a tab fills the titlebar edge to edge: bar {row}, tab {tab}"
+    );
+
     // And what a tab is called survives the row being squeezed to icons, because
     // it is on the tab itself.
     let named = driver
