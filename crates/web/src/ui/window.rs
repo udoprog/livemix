@@ -2260,6 +2260,18 @@ struct DragLayout {
     tabs: HashMap<api::WindowId, f64>,
 }
 
+/// What one row of the window menu acts on.
+///
+/// Carried so a row can be given the message it sends as a plain `fn` pointer: a
+/// `Msg` handed in whole would have to be cloned out of a callback that may be
+/// pressed more than once, and `Msg` carries browser events that have no
+/// business being duplicated.
+#[derive(Debug, Clone, Copy)]
+struct Aim {
+    id: api::WindowId,
+    kind: WindowKind,
+}
+
 /// The edge or corner being used to resize a floating window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ResizeEdges {
@@ -2375,6 +2387,17 @@ const DRAG_THRESHOLD: f64 = 3.0;
 
 /// `MouseEvent::button` for the middle button, which closes a tab.
 const MIDDLE_BUTTON: i16 = 1;
+
+/// And for the right one, which opens the window's menu.
+///
+/// Named here because what the press handlers do with it is *nothing*: a drag
+/// started by it would put the catcher over the viewport, and the `contextmenu`
+/// that follows the press a moment later would land on that instead of on the
+/// bar it was aimed at. `prevent_default` is deliberately not called on it —
+/// on this platform the browser's menu is the default action of the press
+/// itself, and suppressing it here would suppress the event the menu is made
+/// of.
+const SECONDARY_BUTTON: i16 = 2;
 
 /// The share of the viewport a side dock has before anyone drags it. An
 /// explicit share from the outset rather than a dock sized by what it holds:
@@ -3035,6 +3058,16 @@ pub(crate) enum Msg {
     StackResizeMove(MouseEvent),
     /// Finish dividing the dock and persist what it settled on.
     StackResizeEnd,
+    /// Put the window menu up over one window, where the pointer is.
+    ///
+    /// Every desktop answers a right-click on a titlebar with the window's own
+    /// menu, and every row of tabs answers one on a tab: the presses here are
+    /// the ones already on the bar, plus the one a row of tabs adds.
+    ShowWindowMenu(api::WindowId, MouseEvent),
+    /// Take that menu down.
+    HideWindowMenu,
+    /// Close every window taking turns in this one's box but this one.
+    CloseOthers(api::WindowId),
     /// Close a window. For the RTA this disables analysis on every target,
     /// which is what makes the (auto-shown) window go away.
     Close(WindowKind),
@@ -3199,6 +3232,11 @@ pub(crate) struct WindowManager {
     drag: Option<Drag>,
     /// The workspace as it stood when that drag began; see [`DragLayout`].
     drag_layout: Option<DragLayout>,
+    /// The window a right-click put a menu up over, and where the pointer was.
+    ///
+    /// **The window, not the box**: a right-click on a tab is about the window
+    /// that tab names, which is usually not the one showing.
+    window_menu: Option<(api::WindowId, (f64, f64))>,
     /// What the current drag is being offered, if anything.
     dock_target: Option<DockTarget>,
     /// Whether the analyzer panel is on show. It opens when something starts
@@ -3730,6 +3768,181 @@ impl WindowManager {
         }
 
         Some(DockTarget::Stack { side, index })
+    }
+
+    /// Close one window, whatever closing it means for its kind.
+    ///
+    /// A method rather than the `Msg::Close` arm it was, because the window menu
+    /// closes several at once and every one of them has to go the same way: a
+    /// mixer's arrangement goes with it, the analyzer's sources are turned off,
+    /// and a second answer to any of that is a window closed differently
+    /// depending on which press asked.
+    fn close_window(&mut self, id: WindowKind) {
+        match id {
+            // Closing the analyzer also stops the analysis: leaving the
+            // sources on would have the backend computing spectra that
+            // nothing is drawing. The panel itself goes now rather than
+            // when the last of those requests comes back.
+            WindowKind::Rta => {
+                self.rta_open = false;
+                self.close_rta();
+            }
+            // A mixer's arrangement goes with it, and so does its window
+            // row. It is the window's own: leaving it behind would mean
+            // the next mixer opened inherited a set of hidden strips
+            // nobody chose, and there would be no way to reach it to
+            // clear them.
+            //
+            // The row goes for the reason `prune` takes any other away
+            // (a closed window nothing can open again), and here rather
+            // than there because a mixer is the one window kind of which
+            // that is true the moment it is closed: a new mixer is a new
+            // identifier, so this box will never be asked for again, and
+            // left behind it is one dead row per mixer ever closed.
+            WindowKind::Mix(view) => {
+                self.open_windows.close(id);
+                self.view.remove_view(view);
+
+                if let Some(window) = self.find(id) {
+                    self.forget(window);
+                }
+            }
+            // A surface is the same case, word for word: a new one is a
+            // new identifier, so this box can never be asked for again,
+            // and its cells are nobody else's to inherit.
+            WindowKind::Surface(surface) => {
+                self.open_windows.close(id);
+                self.surfaces.remove_surface(surface);
+
+                if let Some(window) = self.find(id) {
+                    self.forget(window);
+                }
+            }
+            // Closed, not toggled: a close button is only ever reachable
+            // on a window that is up, and asking to toggle it is asking
+            // for it back if that ever stops being true.
+            id => self.open_windows.close(id),
+        }
+    }
+
+    /// The window's own menu, put up by a right-click on its titlebar or on a
+    /// tab naming it.
+    ///
+    /// **The presses already on the bar, plus the one a row of tabs adds.** It
+    /// is not a second place to keep window commands: every row here is a
+    /// button that is already somewhere, so the menu is a way of *reaching*
+    /// them — which is what makes it right for a background tab, whose window
+    /// has no bar of its own on screen at all.
+    fn window_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((id, at)) = self.window_menu else {
+            return Html::default();
+        };
+
+        let Some(kind) = self.kind(id) else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+        let ui = self.ui(id);
+
+        // A press that *does* something to the box takes the menu down with it,
+        // the same rule a strip's menu follows.
+        let row =
+            |test: &'static str, icon: &'static str, label: AttrValue, msg: fn(Aim) -> Msg| {
+                let aim = Aim { id, kind };
+
+                let onclick =
+                    link.batch_callback(move |_: MouseEvent| vec![msg(aim), Msg::HideWindowMenu]);
+
+                html! {
+                    <button type="button" class="menu-option" data-test={test} {onclick}>
+                        <span class={classes!("icon", icon)} aria-hidden="true" />
+                        <span>{label}</span>
+                    </button>
+                }
+            };
+
+        let maximize = row(
+            "window-menu-maximize",
+            if ui.maximized {
+                "arrows-pointing-in"
+            } else {
+                "arrows-pointing-out"
+            },
+            self.l10n.text(if ui.maximized {
+                "window-restore"
+            } else {
+                "window-maximize"
+            }),
+            |aim| Msg::ToggleMaximize(aim.id),
+        );
+
+        let float = row(
+            "window-menu-float",
+            if ui.floating {
+                "arrow-up-right"
+            } else {
+                "arrow-down-left"
+            },
+            self.l10n.text(if ui.floating {
+                "window-dock"
+            } else {
+                "window-float"
+            }),
+            |aim| Msg::ToggleFloat(aim.id),
+        );
+
+        // Only where there is a way back to offer, exactly as the button on the
+        // bar is: a window sitting where its kind puts it has nothing to put
+        // back.
+        let restore = self.misplaced(kind, &ui).then(|| {
+            row(
+                "window-menu-restore",
+                "arrow-uturn-left",
+                self.l10n.text("window-restore-layout"),
+                |aim| Msg::RestoreLayout(aim.id),
+            )
+        });
+
+        // The one row that is not a button from somewhere else, and the reason
+        // a row of tabs has a menu at all: closing the five things you are not
+        // looking at is otherwise five presses of a button that keeps moving.
+        let others = (self.group_members(Group::of(id, &ui)).len() > 1).then(|| {
+            row(
+                "window-menu-close-others",
+                "x-mark",
+                self.l10n.text("window-close-others"),
+                |aim| Msg::CloseOthers(aim.id),
+            )
+        });
+
+        let close = kind.closable().then(|| {
+            row(
+                "window-menu-close",
+                "x-mark",
+                self.l10n.text("window-close"),
+                |aim| Msg::Close(aim.kind),
+            )
+        });
+
+        html! {
+            <ContextMenu
+                icon={kind.icon()}
+                prompt={self.window_title(kind)}
+                at={at}
+                on_close={link.callback(|()| Msg::HideWindowMenu)}
+            >
+                <div class="menu-list">
+                    {maximize}
+                    {float}
+                    {restore}
+                </div>
+                <div class="menu-list">
+                    {others}
+                    {close}
+                </div>
+            </ContextMenu>
+        }
     }
 
     /// Measure the workspace a drag is about to be aimed around; see
@@ -4616,6 +4829,11 @@ impl WindowManager {
                 return Msg::Nothing;
             }
 
+            // The right button is the window menu's; see `SECONDARY_BUTTON`.
+            if e.button() == SECONDARY_BUTTON {
+                return Msg::Nothing;
+            }
+
             // **Double-clicking a titlebar maximizes and restores**, which is
             // the one window gesture every desktop has and the only one here
             // that had no answer but the button beside it.
@@ -4945,6 +5163,9 @@ impl WindowManager {
                         ref={self.title_ref(id)}
                         onmousedown={on_drag_start}
                         onauxclick={on_aux_close}
+                        oncontextmenu={link.callback(move |e: MouseEvent| {
+                            Msg::ShowWindowMenu(id, e)
+                        })}
                         // See the tab's own release handler: a press that beats
                         // the render adding the catcher has to end somewhere,
                         // and this is the only element it can still be over.
@@ -5634,6 +5855,11 @@ impl WindowManager {
                     return Msg::Nothing;
                 }
 
+                // And the right one is the menu's; see `SECONDARY_BUTTON`.
+                if e.button() == SECONDARY_BUTTON {
+                    return Msg::Nothing;
+                }
+
                 Msg::DragStart(id, DragFrom::Tab, e)
             });
 
@@ -5739,6 +5965,12 @@ impl WindowManager {
                     title={self.window_title(kind)}
                     onmousedown={ondrag}
                     onmouseup={onrelease}
+                    // A tab's menu is *that* window's, which is the whole reason
+                    // a row of tabs has one: the window a background tab names
+                    // has no bar of its own on screen to right-click.
+                    oncontextmenu={ctx.link().callback(move |e: MouseEvent| {
+                        Msg::ShowWindowMenu(id, e)
+                    })}
                     {onkeydown}
                     {onauxclick}
                     {onclick}
@@ -5945,6 +6177,7 @@ impl Component for WindowManager {
             dirty: RefCell::new(BTreeSet::new()),
             drag: None,
             drag_layout: None,
+            window_menu: None,
             dock_target: None,
             rta_open: false,
             rta_was_active: false,
@@ -7052,54 +7285,41 @@ impl Component for WindowManager {
                 was.is_some()
             }
             Msg::Close(id) => {
-                match id {
-                    // Closing the analyzer also stops the analysis: leaving the
-                    // sources on would have the backend computing spectra that
-                    // nothing is drawing. The panel itself goes now rather than
-                    // when the last of those requests comes back.
-                    WindowKind::Rta => {
-                        self.rta_open = false;
-                        self.close_rta();
-                    }
-                    // A mixer's arrangement goes with it, and so does its window
-                    // row. It is the window's own: leaving it behind would mean
-                    // the next mixer opened inherited a set of hidden strips
-                    // nobody chose, and there would be no way to reach it to
-                    // clear them.
-                    //
-                    // The row goes for the reason `prune` takes any other away
-                    // (a closed window nothing can open again), and here rather
-                    // than there because a mixer is the one window kind of which
-                    // that is true the moment it is closed: a new mixer is a new
-                    // identifier, so this box will never be asked for again, and
-                    // left behind it is one dead row per mixer ever closed.
-                    WindowKind::Mix(view) => {
-                        self.open_windows.close(id);
-                        self.view.remove_view(view);
+                self.close_window(id);
+                true
+            }
+            Msg::CloseOthers(id) => {
+                // Every window taking turns in this one's box but this one, in
+                // the order they are drawn. Read out first, because closing one
+                // is what changes the box.
+                let group = Group::of(id, &self.ui(id));
 
-                        if let Some(window) = self.find(id) {
-                            self.forget(window);
-                        }
-                    }
-                    // A surface is the same case, word for word: a new one is a
-                    // new identifier, so this box can never be asked for again,
-                    // and its cells are nobody else's to inherit.
-                    WindowKind::Surface(surface) => {
-                        self.open_windows.close(id);
-                        self.surfaces.remove_surface(surface);
+                let others = self
+                    .group_members(group)
+                    .into_iter()
+                    .filter(|&member| member != id)
+                    .filter_map(|member| self.kind(member))
+                    .collect::<Vec<_>>();
 
-                        if let Some(window) = self.find(id) {
-                            self.forget(window);
-                        }
-                    }
-                    // Closed, not toggled: a close button is only ever reachable
-                    // on a window that is up, and asking to toggle it is asking
-                    // for it back if that ever stops being true.
-                    id => self.open_windows.close(id),
+                self.window_menu = None;
+
+                for kind in &others {
+                    self.close_window(*kind);
                 }
 
                 true
             }
+            Msg::ShowWindowMenu(id, e) => {
+                // The browser's own menu over a titlebar offers a page's
+                // gestures — reload, view source, save — none of which is what
+                // a hand aiming at a window's bar is asking for.
+                e.prevent_default();
+                e.stop_propagation();
+
+                self.window_menu = Some((id, (e.client_x() as f64, e.client_y() as f64)));
+                true
+            }
+            Msg::HideWindowMenu => self.window_menu.take().is_some(),
             Msg::WebSocketError(error) => {
                 self.errors.emit(Error::from(error));
                 false
@@ -7480,6 +7700,7 @@ impl Component for WindowManager {
                 { for maximized }
                 { ghost }
                 { catcher }
+                { self.window_menu(ctx) }
             </div>
         }
     }

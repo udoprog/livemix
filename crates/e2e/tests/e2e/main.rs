@@ -108,6 +108,7 @@ e2e::harness! {
         a_titlebar_maximizes_on_a_second_click_and_a_drag_restores_it,
         a_divider_evens_up_on_a_second_press,
         a_tab_closes_from_the_tab,
+        a_right_click_opens_the_windows_own_menu,
         a_strips_controls_can_be_reached_by_keyboard,
     },
     persistence::{

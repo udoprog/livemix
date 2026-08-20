@@ -890,3 +890,5 @@ help-search-none = No “{ $query }”
 help-search-clear = Clear the search
 help-previous = The occurrence before this one
 help-forward = The next occurrence
+
+window-close-others = Close the others

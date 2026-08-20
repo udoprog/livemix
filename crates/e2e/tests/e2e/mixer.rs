@@ -2639,3 +2639,70 @@ pub async fn a_tab_closes_from_the_tab(driver: &mut TestDriver, _: &mut Session)
 
     Ok(())
 }
+
+/// **A right-click on a titlebar or a tab opens the window's own menu.**
+///
+/// Every desktop window answers one, and every row of tabs does. It is not a
+/// second place to keep window commands: every row in it is a button that is
+/// already on the bar — which is what makes it the answer for a *background*
+/// tab, whose window has no bar of its own on screen at all.
+#[tracing::instrument(skip_all)]
+pub async fn a_right_click_opens_the_windows_own_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const MENU: &str = ".context-menu";
+    const MAXIMIZE: &str = "[data-test='window-menu-maximize']";
+    const OTHERS: &str = "[data-test='window-menu-close-others']";
+
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    let bar = "[data-window^='mix:'] .window-title";
+
+    // The bar, first: the same presses that are on it, reached the way a hand
+    // reaches for a window's menu anywhere else.
+    driver.find_one_by(bar).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.snapshot("window-menu").await?;
+
+    // One window in the box, so there are no others to close.
+    driver.wait_count(OTHERS, 0).await?;
+
+    driver.press_nth(MAXIMIZE, 0).await?;
+    driver.wait_count(".window-maximized", 1).await?;
+
+    // A press that does something to the box takes the menu down with it.
+    driver.wait_count(MENU, 0).await?;
+
+    driver.press_nth("[data-test='window-maximize']", 0).await?;
+    driver.wait_count(".window-maximized", 0).await?;
+
+    // And now a tab, which is the case the bar cannot answer: the menu belongs
+    // to the window that tab names, not to whatever is in front of it.
+    driver.open_window("status-add-mix").await?;
+    driver.wait_count(TABS, 2).await?;
+
+    let names = driver.find_all_texts(TAB_TEXT).await?;
+
+    driver
+        .find_one_by(".window-tabs .tab:not(.active)")
+        .await?
+        .context_click()
+        .await?;
+
+    driver.wait_count(MENU, 1).await?;
+    driver.press_nth(OTHERS, 0).await?;
+
+    // The box is one window again, and it is the one whose tab was aimed at.
+    driver.wait_count(TABS, 0).await?;
+    driver.wait_count(MENU, 0).await?;
+    driver
+        .wait_texts(
+            "[data-window^='mix:'] .window-title-text",
+            [names[0].as_str()],
+        )
+        .await?;
+
+    Ok(())
+}
