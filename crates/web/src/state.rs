@@ -2978,7 +2978,7 @@ impl Global {
         self.configs()
             .borrow()
             .get(&api::SoloConfig::KEY)
-            .and_then(|payload| api::SoloConfig::decode(payload))
+            .and_then(api::SoloConfig::decode)
             .unwrap_or_default()
     }
 
@@ -4115,7 +4115,7 @@ impl Global {
         self.configs()
             .borrow()
             .get(&api::TracksConfig::KEY)
-            .and_then(|payload| api::TracksConfig::decode(payload))
+            .and_then(api::TracksConfig::decode)
             .unwrap_or_default()
     }
 

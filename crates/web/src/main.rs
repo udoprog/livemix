@@ -443,30 +443,30 @@ impl App {
             (
                 configs
                     .get(&MeterConfig::KEY)
-                    .and_then(|payload| MeterConfig::decode(payload))
+                    .and_then(MeterConfig::decode)
                     .unwrap_or_default(),
                 configs
                     .get(&api::GraphConfig::KEY)
-                    .and_then(|payload| api::GraphConfig::decode(payload))
+                    .and_then(api::GraphConfig::decode)
                     .unwrap_or_default(),
                 configs
                     .get(&api::SoloConfig::KEY)
-                    .and_then(|payload| api::SoloConfig::decode(payload))
+                    .and_then(api::SoloConfig::decode)
                     .unwrap_or_default(),
                 configs
                     .get(&api::ServerConfig::KEY)
-                    .and_then(|payload| api::ServerConfig::decode(payload))
+                    .and_then(api::ServerConfig::decode)
                     .unwrap_or_default(),
                 configs
                     .get(&api::TracksConfig::KEY)
-                    .and_then(|payload| api::TracksConfig::decode(payload))
+                    .and_then(api::TracksConfig::decode)
                     .unwrap_or_default(),
                 // A row that is not there is somebody who has never been told
                 // anything, which is exactly what the default says; see
                 // `api::TutorialConfig`.
                 configs
                     .get(&TutorialConfig::KEY)
-                    .and_then(|payload| TutorialConfig::decode(payload))
+                    .and_then(TutorialConfig::decode)
                     .unwrap_or_default(),
             )
         };
