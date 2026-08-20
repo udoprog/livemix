@@ -50,6 +50,8 @@ struct StoredMeters {
     peak: PeakHold,
     #[musli(default, skip_encoding_if = is_default)]
     headroom: Headroom,
+    #[musli(default, skip_encoding_if = is_default)]
+    silence: Silence,
 }
 
 /// How every meter in the mixer behaves.
@@ -66,6 +68,8 @@ pub(crate) struct MeterConfig {
     /// the ballistics because it is the same kind of thing — how a meter is
     /// *read* rather than what it is reading.
     pub(crate) headroom: Headroom,
+    /// Where its scale bottoms out; see [`Silence`].
+    pub(crate) silence: Silence,
 }
 
 impl MeterConfig {
@@ -91,6 +95,7 @@ impl MeterConfig {
             release: stored.release,
             peak: stored.peak,
             headroom: stored.headroom,
+            silence: stored.silence,
         })
     }
 
@@ -101,6 +106,7 @@ impl MeterConfig {
             release: self.release,
             peak: self.peak,
             headroom: self.headroom,
+            silence: self.silence,
         })
     }
 
@@ -256,11 +262,26 @@ impl MeterCore {
     }
 
     /// The same, as percentages of the meter's travel.
+    ///
+    /// **The travel is the taper's, cut off at the floor.** Positions above stay
+    /// in the taper's own order, so a meter is still spaced like the fader
+    /// beside it and two meters compare; anything under the floor reads as
+    /// nothing at all, which is what a floor is for. See [`Silence`].
     fn advance(&self, source: Option<SampleTarget>, incoming: f32) -> (f32, Option<f32>) {
         let (level, peak) = self.advance_position(source, incoming);
-        let percent = |value: f32| (value / SPAN * 100.0).clamp(0.0, 100.0);
+        let floor = self.config.silence.position();
+        let percent = |value: f32| above(value, floor) * 100.0;
         (percent(level), peak.map(percent))
     }
+}
+
+/// Where a position on the fader's taper stands on a meter whose bottom is
+/// `floor`, in `0.0..=1.0`.
+///
+/// The one place the floor is applied, so the bar, the marker and the scale's
+/// own colours are cut off at the same level rather than at three.
+fn above(position: f32, floor: f32) -> f32 {
+    ((position - floor) / (SPAN - floor)).clamp(0.0, 1.0)
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -302,7 +323,7 @@ impl Component for Meter {
         let core = MeterCore::create(ctx);
 
         Self {
-            stops: meter_stops(core.config.headroom),
+            stops: meter_stops(core.config.headroom, core.config.silence),
             core,
             class: classes!("meter", ctx.props().class.clone()),
         }
@@ -310,7 +331,7 @@ impl Component for Meter {
 
     fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
         let redraw = self.core.update(msg);
-        self.stops = meter_stops(self.core.config.headroom);
+        self.stops = meter_stops(self.core.config.headroom, self.core.config.silence);
         redraw
     }
 
@@ -379,14 +400,14 @@ impl Component for LineMeter {
         let core = MeterCore::create(ctx);
 
         Self {
-            stops: meter_stops(core.config.headroom),
+            stops: meter_stops(core.config.headroom, core.config.silence),
             core,
         }
     }
 
     fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
         let redraw = self.core.update(msg);
-        self.stops = meter_stops(self.core.config.headroom);
+        self.stops = meter_stops(self.core.config.headroom, self.core.config.silence);
         redraw
     }
 
@@ -447,6 +468,70 @@ pub(crate) enum Headroom {
     Db6,
 }
 
+/// Where a meter's scale bottoms out — the quietest level it is worth drawing.
+///
+/// **A meter's floor, not a fader's.** The fader's own travel runs to
+/// `api::fader::FADER_SILENCE_DB` and stays there: what it is for is *setting* a
+/// level, and a fade has to reach silence. A meter is for *reading* one, and
+/// what a floor decides is where it reads as **nothing** — so a noise floor and
+/// the room tone under it stop lighting a sliver of every meter on the desk.
+///
+/// It gives a little length back as well, and only a little: the taper spends
+/// its bottom seven per cent on everything under -60 dB, so what is above is
+/// stretched by a hair. The bar reading empty is the point; the room is a side
+/// effect of it.
+///
+/// The default is the whole travel, which is where every meter has always
+/// bottomed out: a setting that changed what livemix looks like before anybody
+/// touched it would be a redesign wearing a setting's clothes.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) enum Silence {
+    Db60,
+    Db72,
+    Db84,
+    Db96,
+    #[default]
+    Full,
+}
+
+impl Silence {
+    pub(crate) const ALL: [Self; 5] = [Self::Db60, Self::Db72, Self::Db84, Self::Db96, Self::Full];
+
+    /// The level it bottoms out at.
+    pub(crate) fn db(self) -> f32 {
+        match self {
+            Self::Db60 => -60.0,
+            Self::Db72 => -72.0,
+            Self::Db84 => -84.0,
+            Self::Db96 => -96.0,
+            Self::Full => api::fader::FADER_SILENCE_DB,
+        }
+    }
+
+    /// And where that lands on the fader's travel, in the knob units a meter's
+    /// bar is held in.
+    fn position(self) -> f32 {
+        match self {
+            // The bottom of the travel *is* zero, and asking the taper for it
+            // would go through a `-inf` on the way.
+            Self::Full => 0.0,
+            other => gain::from_gain(10.0f32.powf(other.db() / 20.0), gain::FADER_STEPS) as f32,
+        }
+    }
+
+    /// What the button reads; see [`Headroom::label`].
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Db60 => "-60 dB",
+            Self::Db72 => "-72 dB",
+            Self::Db84 => "-84 dB",
+            Self::Db96 => "-96 dB",
+            Self::Full => "Full",
+        }
+    }
+}
+
 impl Headroom {
     pub(crate) const ALL: [Self; 5] = [Self::Db24, Self::Db20, Self::Db18, Self::Db12, Self::Db6];
 
@@ -490,10 +575,12 @@ impl Headroom {
 /// cache of its own would be one string shared by every meter in the
 /// application, which saves three allocations and buys a second place to reason
 /// about lifetime for it.
-pub(crate) fn meter_stops(headroom: Headroom) -> AttrValue {
+pub(crate) fn meter_stops(headroom: Headroom, silence: Silence) -> AttrValue {
+    let floor = silence.position();
+
     let at = |db: f32| {
-        let knob = gain::from_gain(10.0f32.powf(db / 20.0), gain::FADER_STEPS);
-        f64::from(knob) / f64::from(gain::FADER_MAX) * 100.0
+        let knob = gain::from_gain(10.0f32.powf(db / 20.0), gain::FADER_STEPS) as f32;
+        above(knob, floor) * 100.0
     };
 
     AttrValue::from(format!(
@@ -641,7 +728,8 @@ impl Component for PeakReadout {
 
 #[cfg(test)]
 mod tests {
-    use super::{Headroom, PEAK_OVER_DB, meter_stops, peak_band};
+    use super::{Headroom, PEAK_OVER_DB, SPAN, Silence, above, meter_stops, peak_band};
+    use crate::gain;
 
     /// **Where the bands meet is the whole of what a coloured reading says**, so
     /// each threshold is asked from both sides. The browser suite runs livemix
@@ -676,7 +764,7 @@ mod tests {
         let mut seen = Vec::new();
 
         for headroom in Headroom::ALL {
-            let stops = meter_stops(headroom);
+            let stops = meter_stops(headroom, Silence::default());
             assert!(stops.contains("--meter-warn:"), "{stops}");
             seen.push(stops);
         }
@@ -685,5 +773,63 @@ mod tests {
         // one the meter did not follow.
         seen.dedup();
         assert_eq!(seen.len(), Headroom::ALL.len());
+    }
+
+    /// **A floor is what a meter reads as nothing.**
+    ///
+    /// That, rather than the room it gives back: the taper spends only its
+    /// bottom seven per cent on everything under -60 dB, so cutting it off
+    /// stretches what is above by a hair and no more. What it does do is decide
+    /// where a meter reads *empty* — room tone and a noise floor stop lighting a
+    /// sliver of every meter on the desk, which is the thing a floor is for.
+    #[test]
+    fn a_floor_is_what_a_meter_reads_as_nothing() {
+        let floor = Silence::Db60.position();
+
+        assert_eq!(
+            Silence::Full.position(),
+            0.0,
+            "the whole travel starts at 0"
+        );
+        assert!(floor > 0.0, "a floor at -60 dB is above the bottom");
+
+        // A level well under the floor, which the whole travel still draws.
+        let quiet = position_of(-80.0);
+
+        assert_eq!(
+            above(quiet, floor),
+            0.0,
+            "a floor left a signal under it lit"
+        );
+        assert!(
+            above(quiet, Silence::Full.position()) > 0.0,
+            "the whole travel is what draws a level this quiet at all"
+        );
+
+        // The floor itself is the bottom rather than somewhere the bar can still
+        // fall below, and the top of the travel is still the top.
+        assert_eq!(above(floor, floor), 0.0);
+        assert_eq!(above(SPAN, floor), 1.0);
+
+        // Unity is still unity: a floor moves where the bottom is, not what a
+        // level means.
+        let unity = f64::from(gain::UNARY) as f32;
+        assert!(above(unity, floor) > 0.5);
+    }
+
+    /// Where a level stands on the fader's travel, in the units a bar is held in.
+    fn position_of(db: f32) -> f32 {
+        gain::from_gain(10.0f32.powf(db / 20.0), gain::FADER_STEPS) as f32
+    }
+
+    /// The stops follow the floor for the same reason the bar does.
+    #[test]
+    fn the_bands_are_stretched_by_the_floor() {
+        let headroom = Headroom::default();
+
+        assert_ne!(
+            meter_stops(headroom, Silence::Full),
+            meter_stops(headroom, Silence::Db60)
+        );
     }
 }

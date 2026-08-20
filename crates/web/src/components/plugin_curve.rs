@@ -748,8 +748,10 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     // is a `.meter` written out by hand rather than a `Meter` — it has no core
     // holding the settings, and a prop would make every caller of a *plugin's*
     // readout know about a meter setting to get the bands right.
-    let headroom = use_context::<MeterConfig>().unwrap_or_default().headroom;
-    let stops = use_memo(headroom, |&headroom| meter_stops(headroom));
+    let meters = use_context::<MeterConfig>().unwrap_or_default();
+    let stops = use_memo(meters, |meters| {
+        meter_stops(meters.headroom, meters.silence)
+    });
 
     // Every reading here carries its unit, the gain reduction included. It went
     // without for a while, to keep its column as narrow as the bar it holds,

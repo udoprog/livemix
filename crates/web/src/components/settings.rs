@@ -30,7 +30,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
-use crate::components::meter::{Headroom, MeterConfig};
+use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{Switch, TapSelect};
 use crate::l10n::{L10n, args};
@@ -172,6 +172,8 @@ pub(crate) enum Msg {
     /// Where a level stops reading as comfortable, which every meter, every peak
     /// readout and the analyzer's own colours are banded by.
     SetHeadroom(Headroom),
+    /// Where a meter's scale bottoms out.
+    SetSilence(Silence),
     /// Open or close the buffer size menu.
     ToggleSizes(bool),
     /// Want this quantum, or `None` to leave the graph to negotiate its own.
@@ -435,6 +437,13 @@ impl Component for Settings {
                     ..props.meters
                 },
             ),
+            Msg::SetSilence(silence) => self.store_meters(
+                ctx,
+                MeterConfig {
+                    silence,
+                    ..props.meters
+                },
+            ),
             Msg::ToggleSizes(open) => {
                 if self.sizes_open == open {
                     return false;
@@ -656,6 +665,13 @@ impl Settings {
                     |value: Headroom| AttrValue::from(value.label()),
                     link.callback(Msg::SetHeadroom),
                 ), Some(link.callback(move |()| Msg::SetHeadroom(fresh.headroom))))}
+
+                {self.setting("meters-silence", "meters-silence-hint", options(
+                    Silence::ALL,
+                    config.silence,
+                    |value: Silence| AttrValue::from(value.label()),
+                    link.callback(Msg::SetSilence),
+                ), Some(link.callback(move |()| Msg::SetSilence(fresh.silence))))}
             </div>
         }
     }

@@ -197,24 +197,35 @@ pub async fn the_edit_window_draws_the_same_tap_button(
     Ok(())
 }
 
-/// The meters page, and the run of answers that says how much headroom a mix is
-/// worked with.
+/// The meters page, and the two runs of answers that say what a level is read
+/// against: how much room a mix is worked with under full scale, and where a
+/// meter stops drawing anything at all.
 const METERS_TAB: &str = "[data-test='settings-tab-meters']";
-const HEADROOM: &str = "[data-test='setting-meters-headroom'] .form-toggle";
 const HEADROOM_OTHER: &str = "[data-test='setting-meters-headroom'] .form-toggle:not(.active)";
+const SILENCE_OTHER: &str = "[data-test='setting-meters-silence'] .form-toggle:not(.active)";
+
+/// Each run in full, which is the same widget the ballistics above them use.
+const HEADROOM: &str = "[data-test='setting-meters-headroom'] .form-toggle";
+const SILENCE: &str = "[data-test='setting-meters-silence'] .form-toggle";
 
 /// Any meter on the mixer behind the settings window. What is read off it is the
 /// property the stylesheet cuts its ladder at.
 const METER: &str = ".meter";
 
-/// **Where a meter turns amber is a setting, and every meter follows it.**
+/// **The levels a meter is read against are settings, and every meter follows
+/// them.**
 ///
-/// The threshold was an `-18.0` written into three files — the ladder's colours,
-/// the peak readout's bands, and the analyzer's own ramp — each true of the
-/// default and of nothing else. What this asserts is the end of that: a press on
-/// the settings page moves the stop the meters are actually drawn with.
+/// The warning threshold was an `-18.0` written into three files — the ladder's
+/// colours, the peak readout's bands, and the analyzer's own ramp — each true of
+/// the default and of nothing else, and the floor was the bottom of the fader's
+/// travel. What this asserts is the end of that: a press on the settings page
+/// moves the stops the meters are actually drawn with.
+///
+/// What each threshold *means* is unit-tested (`meter::tests`), because the
+/// browser suite runs livemix without audio and so never sees a bar move at all.
+/// This is the wiring: settings page, stored row, context, every meter.
 #[tracing::instrument(skip_all)]
-pub async fn the_headroom_a_mix_is_read_against_is_a_setting(
+pub async fn the_levels_a_meter_is_read_against_are_settings(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -233,14 +244,26 @@ pub async fn the_headroom_a_mix_is_read_against_is_a_setting(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(METERS_TAB).await?.click().await?;
 
-    // A run of named answers, like the ballistics above it: these are the
+    // Runs of named answers, like the ballistics above them: these are the
     // conventions a desk is run to, and a headroom of -17 is nobody's.
     driver.wait_count(HEADROOM, 5).await?;
+    driver.wait_count(SILENCE, 5).await?;
+
     driver.press_nth(HEADROOM_OTHER, 0).await?;
 
     driver
         .wait_until("the meters to be banded at the new headroom", async || {
             Ok(warn_stop(driver).await? != before)
+        })
+        .await?;
+
+    // And the floor, which cuts the same ladder from the other end.
+    let banded = warn_stop(driver).await?;
+    driver.press_nth(SILENCE_OTHER, 0).await?;
+
+    driver
+        .wait_until("the meters to be cut off at the new floor", async || {
+            Ok(warn_stop(driver).await? != banded)
         })
         .await?;
 
