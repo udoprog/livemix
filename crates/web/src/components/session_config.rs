@@ -294,28 +294,31 @@ impl SessionConfig {
                     <span class="btn btn-input disabled">
                         {self.l10n.text("config-remove-armed")}
                     </span>
-                    <span
+                    <button
+                        type="button"
                         class="btn btn-danger"
                         onclick={onconfirm}
                         title={self.l10n.text("confirm")}
                         data-test="session-remove-confirm"
                     >
                         <span class="icon trash" />
-                    </span>
-                    <span
+                    </button>
+                    <button
+                        type="button"
                         class="btn btn-primary"
                         onclick={oncancel}
                         title={self.l10n.text("cancel")}
                     >
                         <span class="icon x-mark" />
-                    </span>
+                    </button>
                 </>
             }
         } else {
             let onremove = ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(true));
 
             html! {
-                <span
+                <button
+                    type="button"
                     class="btn"
                     onclick={onremove}
                     title={self.l10n.text("session-remove-hint")}
@@ -323,7 +326,7 @@ impl SessionConfig {
                 >
                     <span class="icon trash" />
                     <span>{self.l10n.text("config-remove")}</span>
-                </span>
+                </button>
             }
         };
 

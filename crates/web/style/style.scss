@@ -229,6 +229,14 @@ h6 {
     text-align: center;
     overflow: hidden;
 
+    // **The application's own font, whatever element this is on.** The reset
+    // this tree uses is Meyer's, which predates `button` being something anybody
+    // styled and leaves it out — so a `<button class="btn">` took the browser's
+    // font and a `<span class="btn">` took the page's, and the two looked
+    // different while claiming to be one control. Which is how half of these
+    // came to be spans: a span was the one that matched.
+    font: inherit;
+
     box-sizing: border-box;
     user-select: none;
     text-wrap: nowrap;

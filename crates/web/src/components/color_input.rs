@@ -98,9 +98,16 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
                 onclick={onopen}
                 {onchange}
                 title={props.title.clone()} />
-            <span class={clear_class} onclick={onclear} title={l10n.text(clear_title)}>
+            // A button, because it is pressed: a `<span>` with an `onclick` is
+            // a control Tab never lands on and Enter does nothing to.
+            <button
+                type="button"
+                class={clear_class}
+                onclick={onclear}
+                title={l10n.text(clear_title)}
+            >
                 <span class="icon backspace" />
-            </span>
+            </button>
         </div>
     }
 }

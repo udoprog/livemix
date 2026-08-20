@@ -24,24 +24,33 @@ pub(crate) fn KindSelect(props: &Props) -> Html {
     let on_mono = props.onchange.reform(|_: MouseEvent| Kind::Mono);
     let on_stereo = props.onchange.reform(|_: MouseEvent| Kind::Stereo);
 
+    // **A button, because it is pressed.** A `<span>` with an `onclick` is a
+    // control Tab never lands on and Enter does nothing to, and this is a
+    // setting in a form of them. `aria-pressed` for the same reason a `Switch`
+    // carries it: a state that is only a colour is one nothing can be asked
+    // about, this suite included.
     html! {
         <>
-            <span
+            <button
+                type="button"
                 class={mono_classes}
                 data-test="kind-mono"
+                aria-pressed={(!is_stereo).to_string()}
                 onclick={on_mono}
                 title={l10n.text("kind-mono-hint")}
             >
                 {l10n.text("kind-mono")}
-            </span>
-            <span
+            </button>
+            <button
+                type="button"
                 class={stereo_classes}
                 data-test="kind-stereo"
+                aria-pressed={is_stereo.to_string()}
                 onclick={on_stereo}
                 title={l10n.text("kind-stereo-hint")}
             >
                 {l10n.text("kind-stereo")}
-            </span>
+            </button>
         </>
     }
 }

@@ -5207,14 +5207,15 @@ impl Tracks {
                     // is what the placeholder says, and a button that would put
                     // it back to what it is showing is a button that does nothing.
                     if !track.name.is_empty() {
-                        <span
+                        <button
+                            type="button"
                             class="btn"
                             data-test="lane-menu-name-reset"
                             title={self.l10n.text("tracks-name-reset")}
                             onclick={link.callback(move |_: MouseEvent| Msg::ResetName(track_id))}
                         >
                             <span class="icon backspace" />
-                        </span>
+                        </button>
                     }
                 </div>
                 // **The same three, collapsed into the row the head draws them
@@ -5683,7 +5684,8 @@ impl Tracks {
                             {takes.to_string()}
                         </bullet>
 
-                        <span
+                        <button
+                            type="button"
                             class="btn"
                             data-test="take-copy-path"
                             title={self.l10n.text("tracks-take-copy-path")}
@@ -5693,7 +5695,7 @@ impl Tracks {
                             }}
                         >
                             <span class="icon clipboard-document" />
-                        </span>
+                        </button>
                     </div>
                 }
 
