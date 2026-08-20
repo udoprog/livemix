@@ -194,6 +194,25 @@ pub async fn the_edit_window_draws_the_same_tap_button(
         })
         .await?;
 
+    // **And the channel layout in the same window is the same widget.** It was
+    // the last closed choice drawn as a run of its answers — two buttons of
+    // which one is always wrong — which is what a `Switch` is for only when one
+    // answer is the *absence* of the other, and stereo is not the lack of mono.
+    const LAYOUT: &str = "[data-test='kind']";
+
+    driver.wait_count(LAYOUT, 1).await?;
+
+    let layout = driver.find_one_by(LAYOUT).await?.text().await?;
+    ensure!(!layout.is_empty(), "the layout button names no answer");
+
+    driver.choose("kind", "stereo").await?;
+
+    driver
+        .wait_until("the layout button to name the new answer", async || {
+            Ok(driver.find_one_by(LAYOUT).await?.text().await? != layout)
+        })
+        .await?;
+
     Ok(())
 }
 

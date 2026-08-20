@@ -307,9 +307,8 @@ rotary-hint = { $name }: { $value }. Drag to set, double-click to centre.
 ## Channel layout and position pickers (kind_select.rs, channel_select.rs)
 
 kind-mono = Mono
-kind-mono-hint = One channel
 kind-stereo = Stereo
-kind-stereo-hint = Two channels, one fader and a meter each
+kind-hint = Mono is one channel; stereo is two, with one fader and a meter each.
 channel-back = Back
 channel-aux = Aux:
 channel-cat-front = Front

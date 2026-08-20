@@ -113,7 +113,7 @@ pub async fn a_direct_out_is_routed_a_channel_at_a_time(
                 "config",
             )
             .await?;
-        driver.press_nth("[data-test='kind-stereo']", 0).await?;
+        driver.choose("kind", "stereo").await?;
     }
 
     driver.open_window("status-routing").await?;

@@ -1,6 +1,7 @@
 use api::Kind;
 use yew::prelude::*;
 
+use crate::components::{Choice, Select};
 use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
@@ -10,47 +11,41 @@ pub(crate) struct Props {
     pub(crate) onchange: Callback<Kind>,
 }
 
-/// A mono/stereo two-button toggle for a port or bus channel layout.
+/// Which channel layout a port or bus carries, as the one button every closed
+/// choice in the application is.
 ///
-/// The `Unknown` sentinel renders as mono, matching how it behaves at runtime.
+/// **Two named answers, which is a `Select` and not a `Switch`.** What separates
+/// the two is whether one answer is the *absence* of the other — a muted strip
+/// is either still heard or not — and stereo is not the lack of mono. It was a
+/// run of two buttons, which is the shape every other closed choice was in
+/// before the settings pages were settled, and the last one left in it.
+///
+/// The `Unknown` sentinel is resolved to mono before anything is drawn, which is
+/// how it behaves at runtime: the button, the answer lit in the menu and what
+/// the port actually does are then one reading rather than three.
 #[function_component]
 pub(crate) fn KindSelect(props: &Props) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
-    let is_stereo = props.value.is_stereo();
 
-    let mono_classes = classes!("btn", (!is_stereo).then_some("active"));
-    let stereo_classes = classes!("btn", is_stereo.then_some("active"));
+    let current = if props.value.is_stereo() {
+        Kind::Stereo
+    } else {
+        Kind::Mono
+    };
 
-    let on_mono = props.onchange.reform(|_: MouseEvent| Kind::Mono);
-    let on_stereo = props.onchange.reform(|_: MouseEvent| Kind::Stereo);
+    let options = vec![
+        Choice::new(Kind::Mono, l10n.text("kind-mono")).key("mono"),
+        Choice::new(Kind::Stereo, l10n.text("kind-stereo")).key("stereo"),
+    ];
 
-    // **A button, because it is pressed.** A `<span>` with an `onclick` is a
-    // control Tab never lands on and Enter does nothing to, and this is a
-    // setting in a form of them. `aria-pressed` for the same reason a `Switch`
-    // carries it: a state that is only a colour is one nothing can be asked
-    // about, this suite included.
     html! {
-        <>
-            <button
-                type="button"
-                class={mono_classes}
-                data-test="kind-mono"
-                aria-pressed={(!is_stereo).to_string()}
-                onclick={on_mono}
-                title={l10n.text("kind-mono-hint")}
-            >
-                {l10n.text("kind-mono")}
-            </button>
-            <button
-                type="button"
-                class={stereo_classes}
-                data-test="kind-stereo"
-                aria-pressed={is_stereo.to_string()}
-                onclick={on_stereo}
-                title={l10n.text("kind-stereo-hint")}
-            >
-                {l10n.text("kind-stereo")}
-            </button>
-        </>
+        <Select<Kind>
+            {current}
+            {options}
+            prompt={l10n.text("config-layout")}
+            help={l10n.text("kind-hint")}
+            test="kind"
+            onchange={props.onchange.clone()}
+        />
     }
 }

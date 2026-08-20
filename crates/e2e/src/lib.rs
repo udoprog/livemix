@@ -885,6 +885,31 @@ impl TestDriver {
             .await
     }
 
+    /// Answer a `components::Select`: open the button called `test` and press
+    /// the answer named `choice`.
+    ///
+    /// **A closed choice is two presses now** — one button showing the answer,
+    /// with the rest in the menu it opens — and where the line between them
+    /// falls is the sort of thing that will move again, which is what makes this
+    /// a helper for the reason [`Self::strip_menu`] is one.
+    ///
+    /// The answer is found without the button in front of it: a menu is drawn
+    /// through the portal at the root of the document, and only one is ever up.
+    pub async fn choose(&self, test: &str, choice: &str) -> Result<()> {
+        tracing::trace!(test, choice, "Answering a select");
+
+        self.press_nth(By::Css(&format!("[data-test='{test}']")), 0)
+            .await?;
+
+        self.press_nth(
+            By::Css(&format!(
+                "[data-test='select-option'][data-choice='{choice}']"
+            )),
+            0,
+        )
+        .await
+    }
+
     /// Bring the window whose tab reads `name` to the front of the box it shares.
     ///
     /// **Only the front window of a box is drawn**, so every selector naming

@@ -394,9 +394,7 @@ impl Component for Config {
                             {self.l10n.text("config-layout")}
                             <Help text={layout_hint} />
                         </label>
-                        <div class="segmented">
-                            <KindSelect value={kind} onchange={onkind} />
-                        </div>
+                        <KindSelect value={kind} onchange={onkind} />
                     </div>
                 }
             });
