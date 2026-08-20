@@ -2,17 +2,18 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use api::{
-    BusId, ChainHost, ChannelMap, Direction, PluginId, PluginKind, PortId, Sidechain, Style,
+    BusId, ChainHost, ChannelMap, Direction, Insertion, PluginId, PluginKind, PortId, Sidechain,
+    Style,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Channel, SampleSource, Toggle};
+use crate::components::{Channel, SampleSource, TapSelect, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
-use crate::ui::{OpenWindows, RoutingFilter, RoutingKind, RoutingKinds};
+use crate::ui::{ContextMenu, OpenWindows, RoutingFilter, RoutingKind, RoutingKinds};
 
 /// One tick of a matrix: the two ends it joins, and which channel of each.
 ///
@@ -178,6 +179,12 @@ pub(crate) enum Msg {
     Toggle(Cell),
     /// Say whether the chain carries on with what one effect produced.
     ToggleInChain(ChainHost, PluginId),
+    /// Open one effect's own window, which is where what it *does* is set.
+    ShowEffect(ChainHost, PluginId),
+    /// Put one effect's menu up where the pointer is, or take it down.
+    ToggleMenu(Option<(ChainHost, PluginId, f64, f64)>),
+    /// Move where one effect's key is tapped, leaving its source alone.
+    SetKeyInsertion(ChainHost, PluginId, Insertion),
     /// Show or hide one kind of thing. Reported up rather than kept here: how
     /// much of the graph a window is drawing is the window's, so it survives
     /// being closed and comes back with it.
@@ -230,6 +237,11 @@ pub(crate) struct Routing {
     /// map against the model on every render, which is the work this is here to
     /// avoid.
     presses: RefCell<HashMap<Cell, Callback<()>>>,
+    /// The effect whose menu is up, and where the pointer was when it was asked
+    /// for. Placed at the pointer rather than anchored, for the reason a lane's
+    /// menu is: a matrix is scrolled, so a row's *layout* box can be a long way
+    /// off screen.
+    menu: Option<(ChainHost, PluginId, f64, f64)>,
 }
 
 impl Component for Routing {
@@ -266,6 +278,7 @@ impl Component for Routing {
             open_windows,
             _open_windows_handle,
             presses: RefCell::new(HashMap::new()),
+            menu: None,
         }
     }
 
@@ -307,6 +320,28 @@ impl Component for Routing {
             Msg::ShowRoutes(filter) => {
                 self.open_windows.show_routing(filter);
                 false
+            }
+            Msg::ShowEffect(host, plugin) => {
+                self.open_windows.open_at(host, plugin);
+                false
+            }
+            Msg::ToggleMenu(menu) => {
+                self.menu = menu;
+                true
+            }
+            Msg::SetKeyInsertion(host, plugin, insertion) => {
+                let Some(effect) = self.effect_of(host, plugin) else {
+                    return false;
+                };
+
+                // The source and the fold are the matrix's; this is the third
+                // thing a key carries and the one a cell has nowhere to say.
+                let sidechain =
+                    Sidechain::new(effect.sidechain.port, insertion, effect.sidechain.channels);
+
+                self.global.set_plugin_sidechain(host, plugin, sidechain);
+                self.menu = None;
+                true
             }
             Msg::ToggleInChain(host, plugin) => {
                 let Some(effect) = self.effect_of(host, plugin) else {
@@ -990,12 +1025,19 @@ impl Component for Routing {
                         // The effect as a whole rather than a channel of it,
                         // like the bus title above: what this names is the thing
                         // the two matrices below are about.
+                        //
+                        // **A press opens its own window**, which is where what
+                        // it *does* is set: its parameters, its curve, what it
+                        // is called. What this window says is where it is wired,
+                        // and somebody reading that who presses the name is
+                        // asking about the effect. Narrowing to it is one row of
+                        // the menu beside this.
                         <Channel
-                            onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
-                                RoutingFilter::effect(host, plugin)
+                            onclick={ctx.link().callback(move |()| Msg::ShowEffect(
+                                host, plugin,
                             ))}
                             style={effect.style}
-                            title={self.l10n.text("routing-only-effect")}
+                            title={self.l10n.text("routing-open-effect")}
                         >{name}</Channel>
 
                         // **Whether the strip carries on with what this effect
@@ -1025,6 +1067,27 @@ impl Component for Routing {
                             })} />
                             <span>{self.l10n.text("routing-in-chain")}</span>
                         </button>
+
+                        // Everything about this effect that is set once and
+                        // left, which is the same place a strip keeps its own:
+                        // one press away from a window somebody is reading
+                        // across.
+                        <button
+                            type="button"
+                            class="btn btn-input"
+                            data-test="routing-effect-menu"
+                            title={self.l10n.text("routing-effect-menu")}
+                            onclick={ctx.link().callback(move |e: MouseEvent| {
+                                Msg::ToggleMenu(Some((
+                                    host,
+                                    plugin,
+                                    f64::from(e.client_x()),
+                                    f64::from(e.client_y()),
+                                )))
+                            })}
+                        >
+                            <span class="icon ellipsis-horizontal" />
+                        </button>
                     </h4>
 
                     <section
@@ -1045,6 +1108,7 @@ impl Component for Routing {
                 {direct}
                 {for buses}
                 {for effects}
+                {self.effect_menu(ctx)}
             </div>
         }
     }
@@ -1430,6 +1494,79 @@ impl Routing {
         }
 
         effect.sidechain.channels.resolve(width, effect.width)
+    }
+
+    /// Everything about one effect that is set once and left, put up where the
+    /// pointer asked for it.
+    ///
+    /// **The two grids are where it is wired; this is the rest.** Which is one
+    /// row and one control: where on the source strip its key is tapped, which
+    /// is the third thing a key carries and the one a cell has nowhere to say.
+    /// The same shape a strip's own menu takes — headed by what it is about,
+    /// with the setting under a heading that says the question.
+    fn effect_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((host, plugin, x, y)) = self.menu else {
+            return Html::default();
+        };
+
+        let Some(effect) = self.effect_of(host, plugin) else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+
+        let name = self.l10n.msg(
+            "routing-effect",
+            &args([
+                ("kind", effect.kind.label()),
+                ("host", effect.host_name.as_str()),
+            ]),
+        );
+
+        // Only where there is a key for a point to be taken on: a detector
+        // reading its own input reads it where the plugin is, which is not one
+        // of the four points on a *strip*.
+        let tap = effect.sidechain.is_keyed().then(|| {
+            html! {
+                <>
+                    <span class="form-hint">{self.l10n.text("routing-key-tap")}</span>
+                    <TapSelect
+                        current={effect.sidechain.insertion}
+                        prompt={self.l10n.text("routing-key-tap")}
+                        help={self.l10n.text("routing-key-tap-hint")}
+                        test="routing-key-tap"
+                        onchange={link.callback(move |insertion| {
+                            Msg::SetKeyInsertion(host, plugin, insertion)
+                        })} />
+                </>
+            }
+        });
+
+        html! {
+            <ContextMenu
+                icon="puzzle-piece"
+                prompt={name}
+                at={(x, y)}
+                on_close={link.callback(|()| Msg::ToggleMenu(None))}
+            >
+                {tap}
+
+                <div class="menu-list">
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="routing-only-effect"
+                        onclick={link.batch_callback(move |_: MouseEvent| vec![
+                            Msg::ShowRoutes(RoutingFilter::effect(host, plugin)),
+                            Msg::ToggleMenu(None),
+                        ])}
+                    >
+                        <span class="icon arrow-right-circle" aria-hidden="true" />
+                        <span>{self.l10n.text("routing-only-effect")}</span>
+                    </button>
+                </div>
+            </ContextMenu>
+        }
     }
 
     /// Which kinds of thing this window is drawing the routes of.

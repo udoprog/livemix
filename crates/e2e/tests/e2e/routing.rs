@@ -290,3 +290,70 @@ pub async fn an_effect_is_routed_in_the_matrix(
 
     Ok(())
 }
+
+/// **What an effect is wired to is the matrix; what it *does* is its own
+/// window.**
+///
+/// So the name over its section opens that window, and everything about the
+/// effect that is set once and left goes behind one `⋯` — the same place a
+/// strip keeps its own. There is one such setting: where on the source strip a
+/// key is taken from, which is the third thing a key carries and the one a cell
+/// in the grid has nowhere to say.
+#[tracing::instrument(skip_all)]
+pub async fn an_effects_own_window_and_settings_are_one_press_away(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const MENU: &str = "[data-test='routing-effect-menu']";
+    const TAP: &str = "[data-test='routing-key-tap']";
+
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 0).await?;
+
+    driver
+        .press_nth("strip[data-target-type='port'] [data-test='plugins']", 0)
+        .await?;
+    driver
+        .find_one_by("[data-test='plugin-add']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .press_nth(".plugin-chains.adding [data-test='plugin-drop-zone']", 0)
+        .await?;
+    driver
+        .press_nth(
+            "[data-test='plugin-pick'][data-kind='builtin:compressor']",
+            0,
+        )
+        .await?;
+
+    driver.open_window("status-routing").await?;
+    driver.wait_count(EFFECT, 1).await?;
+
+    // Unkeyed, so there is no point on a source strip to take a key from: the
+    // menu says only what there is to say.
+    driver.press_nth(MENU, 0).await?;
+    driver.wait_count(".context-menu", 1).await?;
+    driver.wait_count(TAP, 0).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(".context-menu", 0).await?;
+
+    // Keyed off the other strip, and now there is.
+    driver.press_nth(KEY_CELL, 0).await?;
+    driver.wait_count(KEY_ON, 1).await?;
+
+    driver.press_nth(MENU, 0).await?;
+    driver.wait_count(TAP, 1).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(".context-menu", 0).await?;
+
+    // And the name over the section opens the effect's own window, which is
+    // where what it does is set.
+    driver
+        .press_nth(&format!("{EFFECT} .matrix-title channel"), 0)
+        .await?;
+    driver.wait_count("[data-test='plugin-editor']", 1).await?;
+
+    Ok(())
+}
