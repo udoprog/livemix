@@ -2136,3 +2136,72 @@ pub async fn a_long_name_is_fitted_to_the_strip(
 
     Ok(())
 }
+
+/// **A block is a control a hand can reach without a pointer.**
+///
+/// `components::Block` is most of what a strip, a rail and a strip's menu are
+/// made of, and it is a `<block>` rather than a `<button>` because a row of
+/// blocks divides its line between them and a browser's button brings a box with
+/// it. What it did not bring either was the rest of what a button is — the tab
+/// order, Enter and Space, and a name for what an assistive technology is
+/// looking at — so the whole surface below the level of a form was pointer-only,
+/// and the arrows walked a `Select`'s menu and straight past a strip's.
+#[tracing::instrument(skip_all)]
+pub async fn a_strips_controls_can_be_reached_by_keyboard(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const MENU: &str = ".context-menu";
+    const MUTE: &str = "strip[data-target-type='port'] block[data-test='mute']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // A block that can be pressed says what it is and stands in the tab order.
+    let mute = driver.find_one_by(MUTE).await?;
+
+    ensure!(
+        mute.attr("role").await? == "button" && mute.attr("tabindex").await? == "0",
+        "a strip's mute is not a control anything but a pointer can find"
+    );
+
+    // And Enter presses it. Read back off `aria-pressed`, which is what the
+    // switch says about itself and what a screen reader is given.
+    let before = mute.pressed().await?;
+
+    mute.focus().await?;
+    driver.press_key(Key::Return).await?;
+
+    driver
+        .wait_until("the mute to answer a key", async || {
+            Ok(driver.find_one_by(MUTE).await?.pressed().await? != before)
+        })
+        .await?;
+
+    // And now the arrows walk a strip's menu, which is a run of blocks: they
+    // found nothing there while a block was a thing with an `onclick` and no
+    // place in the tab order.
+    driver.press_nth(PORT_MENU, 0).await?;
+    driver.wait_count(MENU, 1).await?;
+
+    driver.press_key(Key::Down).await?;
+    let first = driver.focused_test().await?;
+
+    driver.press_key(Key::Down).await?;
+    let second = driver.focused_test().await?;
+
+    ensure!(
+        first.is_some() && first != second,
+        "the arrows did not walk a strip's menu: {first:?} then {second:?}"
+    );
+
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(MENU, 0).await?;
+
+    Ok(())
+}

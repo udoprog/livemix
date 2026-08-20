@@ -31,6 +31,23 @@ block {
     user-select: none;
     cursor: pointer;
 
+    // **A block a hand can reach without a pointer says where the hand is.**
+    // Only where it was reached *by keyboard* — a block is lit by being pressed,
+    // and a ring left behind by a pointer is a second thing on a strip claiming
+    // to be the current one.
+    //
+    // Outside the block rather than inset, because a block's own tint is a fill:
+    // an inset ring on a lit mute is a line inside a red square, which is the
+    // one place it cannot be seen.
+    &:focus {
+        outline: none;
+    }
+
+    &:focus-visible {
+        outline: $ring-width solid $primary-color;
+        outline-offset: 1px;
+    }
+
     // A block whose whole label is a glyph: inset it so it reads as a symbol on
     // a button rather than as a filled tile, and paint it in the colour the
     // block's own tint already sets on its text.

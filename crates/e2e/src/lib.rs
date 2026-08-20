@@ -544,6 +544,17 @@ impl TestElement {
         Ok(())
     }
 
+    /// Put keyboard focus here without pressing anything.
+    ///
+    /// The one way to say *a hand has arrived* without also saying *and pressed
+    /// it*, which is what tells a control answering a key apart from one that
+    /// only ever answered a click.
+    pub async fn focus(&self) -> Result<()> {
+        tracing::trace!("Focusing element");
+        self.inner.focus().await?;
+        Ok(())
+    }
+
     /// Where this element is on screen, and how big it is.
     ///
     /// **The one thing about a page a selector cannot ask.** Everything else
@@ -935,11 +946,23 @@ impl TestDriver {
     /// every row of a `Select` is `select-option` and what tells them apart is
     /// the answer each stands for.
     pub async fn focused_choice(&self) -> Result<Option<String>> {
+        self.focused_attr("data-choice").await
+    }
+
+    /// The same, for a menu whose rows are named by `data-test`: a strip's,
+    /// which is a run of `Block`s and where each of them is a different control.
+    pub async fn focused_test(&self) -> Result<Option<String>> {
+        self.focused_attr("data-test").await
+    }
+
+    async fn focused_attr(&self, name: &str) -> Result<Option<String>> {
         let found = self
             .inner
             .execute(
-                "return document.activeElement \
-                 && document.activeElement.getAttribute('data-choice')",
+                &format!(
+                    "return document.activeElement \
+                     && document.activeElement.getAttribute('{name}')"
+                ),
                 Vec::new(),
             )
             .await?;
