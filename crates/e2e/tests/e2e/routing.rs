@@ -129,3 +129,62 @@ pub async fn a_direct_out_is_routed_a_channel_at_a_time(
 
     Ok(())
 }
+
+/// The bar over the matrices, and the sections it decides.
+const SHOW_BUSES: &str = "[data-test='routing-show-buses']";
+const SHOW_INPUTS: &str = "[data-test='routing-show-inputs']";
+const SHOW_OUTPUTS: &str = "[data-test='routing-show-outputs']";
+const BUS_MATRIX: &str = "[data-test='routing-bus']";
+
+/// **How much of the graph a routing window draws is that window's own answer.**
+///
+/// Every route in the mixer in one column of matrices is the whole of what the
+/// window is for, and it is also the reason it can be more than a screenful: a
+/// hand looking at where the inputs go has to read past every bus to find them.
+/// The bar is three independent answers, it cannot be turned all the way off —
+/// a route is a pairing, and one end of one is a column of names — and what it
+/// is set to comes back with the window.
+#[tracing::instrument(skip_all)]
+pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+
+    driver.open_window("status-routing").await?;
+
+    // Everything, which is what a window that has never been told otherwise
+    // shows: the direct matrix, and the one bus a fresh livemix has.
+    driver.wait_count(DIRECT, 1).await?;
+    driver.wait_count(BUS_MATRIX, 1).await?;
+    driver.snapshot("routing-filters").await?;
+
+    // Buses off leaves the shortest path there is.
+    driver.press_nth(SHOW_BUSES, 0).await?;
+    driver.wait_count(BUS_MATRIX, 0).await?;
+    driver.wait_count(DIRECT, 1).await?;
+
+    // And it is the window's, not the page's: it comes back with the window.
+    driver.reload().await?;
+    driver.wait_count(BUS_MATRIX, 0).await?;
+    driver.wait_count(DIRECT, 1).await?;
+
+    // With the buses back, either end can go instead — and the direct matrix
+    // goes with it, since it is the two of them meeting.
+    driver.press_nth(SHOW_BUSES, 0).await?;
+    driver.wait_count(BUS_MATRIX, 1).await?;
+
+    driver.press_nth(SHOW_OUTPUTS, 0).await?;
+    driver.wait_count(DIRECT, 0).await?;
+    driver.wait_count(BUS_MATRIX, 1).await?;
+
+    // Two ends make a route, so the last two cannot both be given up: with the
+    // outputs already off, the bar refuses to take the inputs as well.
+    ensure!(
+        !driver.find_one_by(SHOW_INPUTS).await?.enabled().await?,
+        "the bar offered to leave the window with nothing in it"
+    );
+
+    Ok(())
+}

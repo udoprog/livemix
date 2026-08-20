@@ -55,6 +55,19 @@
 // them, or the column they are in, decides how wide they are, and with nothing
 // deciding it here the band grows to whatever the name comes to and takes the
 // meter ruled along its foot with it.
+// The bar over the matrices saying how much of the graph is being drawn.
+//
+// A row of the same toggles the mixer's edit bar uses for which groups a view
+// holds: the question is the same shape — a handful of independent things, each
+// either showing or not — so it is the same control, down to the eye.
+//
+// Standing above the matrices rather than in the titlebar, because what it
+// decides is what is under it: a control in a titlebar is about the window,
+// where this is about the page.
+.matrix-filters {
+    @include toolbar;
+}
+
 .matrix-title {
     display: flex;
     flex-direction: column;

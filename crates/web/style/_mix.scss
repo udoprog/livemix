@@ -836,11 +836,7 @@ workspace {
 // it is one control tall and no taller, and it borrows the segmented groups the
 // rest of the application uses rather than inventing a look of its own.
 mix-edit-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: $padding;
-    flex: 0 0 auto;
+    @include toolbar;
 
     // Named rather than laid out as a form field: a toolbar's field is as wide
     // as the name it holds, where `.input-text` alone would take a form's
@@ -851,21 +847,6 @@ mix-edit-bar {
         width: 11em;
     }
 
-    // Toolbar buttons are sized by what they say. `.form-toggle` shares a form
-    // row out between its options, which here stretched four labels across the
-    // whole width of the mixer.
-    .form-toggle {
-        flex: 0 0 auto;
-        min-height: $input-height;
-        padding: 0 $padding;
-        display: inline-flex;
-        align-items: center;
-        gap: $text-gap-sm;
-
-        .icon {
-            height: 1em;
-        }
-    }
 }
 
 // A strip hidden in this view is still drawn while the surface is unlocked, and

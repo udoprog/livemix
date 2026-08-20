@@ -124,6 +124,7 @@ e2e::harness! {
     routing::{
         a_direct_out_is_one_tick_between_two_ports,
         a_direct_out_is_routed_a_channel_at_a_time,
+        a_routing_window_draws_the_kinds_it_is_asked_for,
     },
     rules::{
         a_rule_can_be_asked_for_again,

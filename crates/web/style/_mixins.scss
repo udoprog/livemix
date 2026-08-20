@@ -142,6 +142,38 @@
 // that is there. A shadow cannot be dashed, so this is an outline pulled back
 // inside its own edge (the one other stroke that follows a radius), and the
 // offset is what keeps it off the neighbours in a run.
+// A toolbar: a row of controls about whatever is under it, rather than a form's
+// column of fields.
+//
+// What it changes for the toggles in it is that each is **sized by what it
+// says**. `.form-toggle` shares a form's row out between its options, which
+// across a whole panel is a handful of labels stretched to the width of the
+// window — and it is the mixer's edit bar and the routing window's filters
+// asking the same question, which is why this is one declaration rather than
+// each of them saying it again.
+//
+// The height is left to `.form-toggle`'s own `control-height`: a toolbar is not
+// where the rule about how tall a pressed thing stands gets restated.
+@mixin toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $padding;
+    flex: 0 0 auto;
+
+    .form-toggle {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        gap: $text-gap-sm;
+        padding: 0 $padding;
+
+        .icon {
+            height: 1em;
+        }
+    }
+}
+
 @mixin dashed-ring($color, $width: $ring-width) {
     outline: $width dashed $color;
     outline-offset: -$width;

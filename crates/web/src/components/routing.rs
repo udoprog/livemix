@@ -10,7 +10,7 @@ use crate::Global;
 use crate::components::{Channel, SampleSource, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
-use crate::ui::{OpenWindows, RoutingFilter};
+use crate::ui::{OpenWindows, RoutingFilter, RoutingKind, RoutingKinds};
 
 /// One tick of a matrix: the two ends it joins, and which channel of each.
 ///
@@ -89,6 +89,10 @@ pub(crate) enum Msg {
     /// of an unused route brings it into the mix; unticking its last one takes
     /// it back out.
     Toggle(Cell),
+    /// Show or hide one kind of thing. Reported up rather than kept here: how
+    /// much of the graph a window is drawing is the window's, so it survives
+    /// being closed and comes back with it.
+    ToggleKind(RoutingKind),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -100,6 +104,12 @@ pub(crate) struct Props {
     pub(crate) filter_to: PortId,
     #[prop_or_default]
     pub(crate) filter_bus: Option<BusId>,
+    /// How much of the graph to draw; see [`RoutingKinds`].
+    #[prop_or_default]
+    pub(crate) kinds: RoutingKinds,
+    /// Reports what the bar was set to, so the window can remember it.
+    #[prop_or_default]
+    pub(crate) onkinds: Callback<RoutingKinds>,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
@@ -169,14 +179,27 @@ impl Component for Routing {
 
     #[inline]
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        ctx.props().ready != old.ready
-            || ctx.props().filter_from != old.filter_from
-            || ctx.props().filter_to != old.filter_to
-            || ctx.props().filter_bus != old.filter_bus
+        // Destructured rather than listed, so a prop added later cannot be left
+        // off: nothing here is a callback whose identity moves per render.
+        let Props {
+            ready,
+            filter_from,
+            filter_to,
+            filter_bus,
+            kinds,
+            onkinds: _,
+            onwebsocketerror: _,
+        } = ctx.props();
+
+        *ready != old.ready
+            || *filter_from != old.filter_from
+            || *filter_to != old.filter_to
+            || *filter_bus != old.filter_bus
+            || *kinds != old.kinds
     }
 
     #[inline]
-    fn update(&mut self, _ctx: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
@@ -189,6 +212,21 @@ impl Component for Routing {
             Msg::Changed => true,
             Msg::ShowRoutes(filter) => {
                 self.open_windows.show_routing(filter);
+                false
+            }
+            Msg::ToggleKind(kind) => {
+                let kinds = ctx.props().kinds.toggled(kind);
+
+                // **Two of the three, always.** A route is a pairing, so a bar
+                // that let the last two be turned off would be a window whose
+                // answer to every press is a blank panel — and the way back
+                // from it would be the very bar that is no longer saying
+                // anything about what is on screen.
+                if kinds.is_empty() {
+                    return false;
+                }
+
+                ctx.props().onkinds.emit(kinds);
                 false
             }
             // What the assignment *is* is read here rather than carried here:
@@ -271,6 +309,13 @@ impl Component for Routing {
         let filter_from = ctx.props().filter_from;
         let filter_to = ctx.props().filter_to;
         let filter_bus = ctx.props().filter_bus;
+
+        // What the bar is letting through. Every section below is a pairing, so
+        // each of them asks for both of its ends.
+        let kinds = ctx.props().kinds;
+        let show_inputs = kinds.shows(RoutingKind::Inputs);
+        let show_outputs = kinds.shows(RoutingKind::Outputs);
+        let show_buses = kinds.shows(RoutingKind::Buses);
 
         // Both axes are expanded a channel at a time, so each side of a stereo
         // port is routed on its own, the same way the patchbay treats them.
@@ -404,7 +449,7 @@ impl Component for Routing {
         //
         // Hidden while the window is filtered to a bus, which is the one filter
         // a direct out cannot satisfy — it has no bus to be shown under.
-        let direct = filter_bus.is_none().then(|| {
+        let direct = (filter_bus.is_none() && show_inputs && show_outputs).then(|| {
             let head = output_head();
             let width = 2 + outputs.len();
 
@@ -493,6 +538,10 @@ impl Component for Routing {
         });
 
         let buses = buses.values().flat_map(|bus| {
+            if !show_buses {
+                return None;
+            }
+
             if let Some(filter_bus) = filter_bus
                 && bus.id != filter_bus {
                     return None;
@@ -515,12 +564,19 @@ impl Component for Routing {
             // that begins at the same place. Two grids are two column sets, and
             // the two sides of one bus reading as two ragged tables is the same
             // fact said twice in two shapes.
-            let width = 2 + channels.max(outputs.len());
+            // As wide as whichever of the two halves is on screen and wider; a
+            // half the bar has turned off is not a set of columns this grid has
+            // to leave room for.
+            let width = 2 + match (show_inputs, show_outputs) {
+                (true, true) => channels.max(outputs.len()),
+                (true, false) => channels,
+                _ => outputs.len(),
+            };
 
             // The bus, across the top, over the channels being routed into it.
             // A row of its own above the channel heads, and only where there is
             // more than one channel for it to stand over.
-            let bus_head = (channels > 1).then(|| html! {
+            let bus_head = (channels > 1 && show_inputs).then(|| html! {
                 <section class="matrix-row">
                     {run_cell()}
                     {name_cell()}
@@ -531,9 +587,12 @@ impl Component for Routing {
             // The destinations, across the top of the lower matrix. The same row
             // the direct matrix above is read against, since both are routed
             // onto the same set of output ports.
-            let output_head = output_head();
+            let output_head = show_outputs.then(output_head).flatten();
 
-            let out_rows = bus.channels().map(|bus_channel| {
+            let out_rows = if !show_outputs {
+                Vec::new()
+            } else {
+                bus.channels().map(|bus_channel| {
                 let ticks = outputs.iter().map(|&(to, to_channel)| {
                     let checked = bus.output_delivery(to).get(bus_channel, to_channel);
 
@@ -585,7 +644,8 @@ impl Component for Routing {
                         {for ticks}
                     </section>
                 }
-            }).collect::<Vec<_>>();
+            }).collect::<Vec<_>>()
+            };
 
             let matrix = html! {
                 <section
@@ -593,6 +653,7 @@ impl Component for Routing {
                     style={format!("grid-template-columns: repeat({width}, max-content);")}>
                     {bus_head}
 
+                    if show_inputs {
                     <section class="matrix-row">
                         {run_cell()}
                         <section class="matrix-cell matrix-name matrix-corner">
@@ -692,20 +753,25 @@ impl Component for Routing {
 
                         html! { <>{for rows}</> }
                     })}
+                    }
 
+                    if show_outputs {
                     {output_head.clone()}
 
                     // The break between the two matrices goes on whichever row
                     // begins the lower one: with the destinations grouped that
                     // is their head row, and without it the row of channels.
-                    {output_channels_row(output_head.is_none())}
+                    // Never a break when the upper matrix is not on screen: what
+                    // it would divide this from is nothing.
+                    {output_channels_row(show_inputs && output_head.is_none())}
 
                     {for out_rows}
+                    }
                 </section>
             };
 
             let content = html! {
-                <div class="rows">
+                <div class="rows" data-test="routing-bus">
                     <h4 class="matrix-title">
                         // The whole bus rather than one channel of it: what this
                         // names is the bus the two matrices below are about, so
@@ -734,6 +800,7 @@ impl Component for Routing {
 
         html! {
             <div class="rows">
+                {self.filter_bar(ctx)}
                 {direct}
                 {for buses}
             </div>
@@ -742,6 +809,49 @@ impl Component for Routing {
 }
 
 impl Routing {
+    /// Which kinds of thing this window is drawing the routes of.
+    ///
+    /// **A filter bar and not a run of choices**: these are three independent
+    /// answers rather than one closed question, and each of them is either
+    /// showing or not — which is the shape the mixer's own edit bar already
+    /// gives to "which groups is this view holding", down to the eye.
+    ///
+    /// Above the matrices rather than in the titlebar, because what it decides
+    /// is what is *under* it: a control in a titlebar is about the window, and
+    /// this is about the page.
+    fn filter_bar(&self, ctx: &Context<Self>) -> Html {
+        let kinds = ctx.props().kinds;
+        let link = ctx.link();
+
+        let kind = |which: RoutingKind| {
+            let shown = kinds.shows(which);
+            let onclick = link.callback(move |_: MouseEvent| Msg::ToggleKind(which));
+
+            html! {
+                <button
+                    type="button"
+                    class={classes!("form-toggle", shown.then_some("active"))}
+                    data-test={which.test()}
+                    aria-pressed={shown.to_string()}
+                    // The last one standing cannot be turned off: two ends make
+                    // a route, and a matrix with one of them is a column of
+                    // names. See `Msg::ToggleKind`.
+                    disabled={shown && kinds.without(which).is_empty()}
+                    {onclick}
+                >
+                    <span class={classes!("icon", if shown { "eye" } else { "eye-slash" })} />
+                    <span>{self.l10n.text(which.key())}</span>
+                </button>
+            }
+        };
+
+        html! {
+            <div class="matrix-filters">
+                {for RoutingKind::ALL.into_iter().map(kind)}
+            </div>
+        }
+    }
+
     /// A group head standing over a run of columns: what those columns are
     /// channels *of*, in that thing's own colours.
     ///

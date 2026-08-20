@@ -201,6 +201,111 @@ pub(crate) struct RoutingFilter {
     pub(crate) bus: Option<BusId>,
 }
 
+/// One of the things a route has an end on, which is what the filter bar over a
+/// routing window names.
+///
+/// Beside [`RoutingKinds`] rather than in the component that draws the bar,
+/// because the *set* is stored here: a window remembers how much of the graph it
+/// is drawing, so what one of them is called is this module's word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoutingKind {
+    Inputs,
+    Outputs,
+    Buses,
+}
+
+impl RoutingKind {
+    /// Every one of them, in the order the bar names them, which is the order a
+    /// route runs in: out of an input, through a bus, into an output.
+    pub(crate) const ALL: [Self; 3] = [Self::Inputs, Self::Buses, Self::Outputs];
+
+    /// What this is called on the bar.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            RoutingKind::Inputs => "routing-show-inputs",
+            RoutingKind::Outputs => "routing-show-outputs",
+            RoutingKind::Buses => "routing-show-buses",
+        }
+    }
+
+    /// What a browser test finds it by.
+    pub(crate) fn test(self) -> &'static str {
+        match self {
+            RoutingKind::Inputs => "routing-show-inputs",
+            RoutingKind::Outputs => "routing-show-outputs",
+            RoutingKind::Buses => "routing-show-buses",
+        }
+    }
+}
+
+/// Which kinds of thing a routing window is showing the routes of.
+///
+/// **Not part of the window's identity**, unlike the filter beside it. What a
+/// window is *aimed at* is what tells one routing window from another; this is
+/// how much of that aim is on screen, which is the same sort of answer as which
+/// groups a mixer is showing. So two routing windows can be looking at the same
+/// graph through different kinds, and narrowing one of them to a port does not
+/// open a third.
+///
+/// All of them until somebody says otherwise: a matrix that came up hiding
+/// something would be one whose first question is what it is not showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) struct RoutingKinds {
+    pub(crate) inputs: bool,
+    pub(crate) outputs: bool,
+    pub(crate) buses: bool,
+}
+
+impl RoutingKinds {
+    /// Whether anything at all would be drawn. Two of the three have to be on
+    /// for a route to have both its ends: a matrix is a pairing, and a run of
+    /// sources with nowhere to go is a column of names.
+    pub(crate) fn is_empty(self) -> bool {
+        self.shown() < 2
+    }
+
+    /// The same set with one kind turned off.
+    pub(crate) fn without(mut self, kind: RoutingKind) -> Self {
+        *self.of(kind) = false;
+        self
+    }
+
+    /// The same set with one kind turned the other way.
+    pub(crate) fn toggled(mut self, kind: RoutingKind) -> Self {
+        let shown = self.of(kind);
+        *shown = !*shown;
+        self
+    }
+
+    /// Whether this kind is being drawn.
+    pub(crate) fn shows(mut self, kind: RoutingKind) -> bool {
+        *self.of(kind)
+    }
+
+    fn of(&mut self, kind: RoutingKind) -> &mut bool {
+        match kind {
+            RoutingKind::Inputs => &mut self.inputs,
+            RoutingKind::Outputs => &mut self.outputs,
+            RoutingKind::Buses => &mut self.buses,
+        }
+    }
+
+    fn shown(self) -> usize {
+        usize::from(self.inputs) + usize::from(self.outputs) + usize::from(self.buses)
+    }
+}
+
+impl Default for RoutingKinds {
+    fn default() -> Self {
+        Self {
+            inputs: true,
+            outputs: true,
+            buses: true,
+        }
+    }
+}
+
 impl RoutingFilter {
     /// Everything one port is wired to, on the side it is wired from.
     pub(crate) fn port(direction: Direction, port_id: PortId) -> Self {
@@ -1417,6 +1522,8 @@ struct WinUi {
     /// The detector whose keying the sidechain window is showing beneath its
     /// grid.
     sidechain_target: Option<(ChainHost, PluginId)>,
+    /// Which kinds of thing a routing window is showing; see [`RoutingKinds`].
+    routing_kinds: RoutingKinds,
     /// What stretch of its history the DSP chart is showing, and how much of it
     /// at a time.
     dsp_view: DspView,
@@ -1449,6 +1556,7 @@ impl Default for WinUi {
             config_target: None,
             session_target: None,
             sidechain_target: None,
+            routing_kinds: RoutingKinds::default(),
             dsp_view: DspView::default(),
             rta_attack: Attack::default(),
             rta_release: Release::default(),
@@ -1827,6 +1935,11 @@ struct StoredWindow {
     session_target: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     sidechain_target: Option<StoredSidechainTarget>,
+    /// How much of the graph a routing window is drawing. Absent is all of it,
+    /// which is what [`RoutingKinds`]'s own default says and what a row written
+    /// before this existed meant.
+    #[musli(default, skip_encoding_if = is_default)]
+    routing_kinds: RoutingKinds,
     #[musli(default, skip_encoding_if = is_default)]
     dsp_view: DspView,
     #[musli(default, skip_encoding_if = is_default)]
@@ -1971,6 +2084,7 @@ impl StoredWindow {
             config_target: ui.config_target.map(StoredConfigTarget::from_target),
             session_target: ui.session_target.map(|id| id.to_string()),
             sidechain_target: ui.sidechain_target.map(StoredSidechainTarget::from_target),
+            routing_kinds: ui.routing_kinds,
             dsp_view: ui.dsp_view,
             rta_attack: ui.rta_attack,
             rta_release: ui.rta_release,
@@ -2100,6 +2214,7 @@ impl StoredWindow {
                     sidechain_target: self
                         .sidechain_target
                         .and_then(StoredSidechainTarget::into_target),
+                    routing_kinds: self.routing_kinds,
                     dsp_view: self.dsp_view,
                     rta_attack: self.rta_attack,
                     rta_release: self.rta_release,
@@ -2985,6 +3100,8 @@ pub(crate) enum Msg {
     /// of their default, and which node group has its links expanded.
     SetToggled(api::WindowId, Rc<BTreeSet<GlobalId>>),
     SetExpanded(api::WindowId, Option<GlobalId>),
+    /// Draw more or less of the graph in one routing window.
+    SetRoutingKinds(api::WindowId, RoutingKinds),
     /// Remember which sidechain link the keying window is showing.
     SelectSidechain(Option<(ChainHost, PluginId)>),
     /// Replace one window with another, in its place. See [`Press::Retarget`].
@@ -4882,6 +4999,11 @@ impl WindowManager {
                     filter_from={filter.from}
                     filter_to={filter.to}
                     filter_bus={filter.bus}
+                    kinds={ui.routing_kinds}
+                    // This window's own, not the kind's: there is a routing
+                    // window per part of the graph anybody has asked about, and
+                    // how much of it each is drawing is each one's answer.
+                    onkinds={link.callback(move |kinds| Msg::SetRoutingKinds(id, kinds))}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
@@ -6660,6 +6782,19 @@ impl Component for WindowManager {
             // field of the layout while "there is one of that window" was a fact
             // about identity; it is a rule the manager keeps now, so the answer
             // lives where the window does.
+            Msg::SetRoutingKinds(id, kinds) => {
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
+
+                if ui.routing_kinds == kinds {
+                    return false;
+                }
+
+                ui.routing_kinds = kinds;
+                self.persist_dirty();
+                true
+            }
             Msg::SelectSidechain(target) => {
                 let id = self.find_or_create(WindowKind::Sidechains);
                 let Some(ui) = self.ui_mut(id) else {

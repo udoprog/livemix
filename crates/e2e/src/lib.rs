@@ -655,6 +655,17 @@ impl TestElement {
         Ok(self.prop("ariaPressed").await? == "true")
     }
 
+    /// Whether the control can be worked at all.
+    ///
+    /// A control the surface has taken out of reach is a real answer — a bar
+    /// refusing to leave a window with nothing in it, a button with nothing to
+    /// act on — and it is one nothing else here can ask: a disabled control is
+    /// present, named and visible, and only the browser knows a press would do
+    /// nothing.
+    pub async fn enabled(&self) -> Result<bool> {
+        Ok(self.inner.is_enabled().await?)
+    }
+
     common!();
 }
 
