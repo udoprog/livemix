@@ -846,7 +846,7 @@ impl TestDriver {
         tracing::trace!(test, "Opening a window from the status bar");
 
         self.press_nth("[data-test='status-windows']", 0).await?;
-        self.press_nth(By::Css(&format!("[data-test='{test}']")), 0)
+        self.press_nth(By::Css(format!("[data-test='{test}']")), 0)
             .await
     }
 
@@ -870,7 +870,7 @@ impl TestDriver {
 
         self.press_nth(button, index).await?;
 
-        self.press_nth(By::Css(&format!("[data-test='{test}']")), 0)
+        self.press_nth(By::Css(format!("[data-test='{test}']")), 0)
             .await
     }
 

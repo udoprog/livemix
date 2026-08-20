@@ -13,6 +13,16 @@
 //! is one entry, and what it is worth writing is read at the deadline rather
 //! than carried from each move on the way there.
 
+// **The lint is `sqll`'s, and the fix it offers is the text already there.**
+// The derive builds `Read` and `Write` from their own fields and hands back the
+// declaration's span, so every statement in them reads as a redundant field
+// name — eighty-seven across the two. A derive's output is a sibling item, so
+// an `allow` on the struct does not reach it and this has to be the module's.
+//
+// Not noise that can be lived beside: eight real warnings sat in `web`
+// unnoticed until somebody looked past these. The cost is that a genuine one
+// written by hand in here would be missed too, which is the smaller loss.
+#![allow(clippy::redundant_field_names)]
 // A `TypedStatement<Params, Row>` names the parameters and the columns of the
 // query it sits above, so what clippy reads as a complex type is the row shape
 // stated where the SQL that produces it is. Aliasing each one would move the

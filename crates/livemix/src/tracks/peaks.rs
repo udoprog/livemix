@@ -207,10 +207,10 @@ impl Cache {
         // A second reader may have put the same file in while this one was
         // reading it; both are the same summary, so what matters is only that
         // the byte count does not count it twice.
-        if let Some(at) = held.entries.iter().position(|(name, _)| *name == file) {
-            if let Some((_, existing)) = held.entries.remove(at) {
-                held.bytes = held.bytes.saturating_sub(weight(&existing));
-            }
+        if let Some(at) = held.entries.iter().position(|(name, _)| *name == file)
+            && let Some((_, existing)) = held.entries.remove(at)
+        {
+            held.bytes = held.bytes.saturating_sub(weight(&existing));
         }
 
         held.entries.push_back((file, peaks));

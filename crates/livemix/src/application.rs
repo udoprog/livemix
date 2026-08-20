@@ -471,7 +471,7 @@ where
                 .config()
                 .lock()
                 .get(&api::TracksConfig::KEY)
-                .and_then(|payload| api::TracksConfig::decode(payload))
+                .and_then(api::TracksConfig::decode)
                 .unwrap_or_default();
 
             // Before the directory is resolved, because resolving it is what

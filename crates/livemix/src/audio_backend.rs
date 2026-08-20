@@ -1155,7 +1155,7 @@ fn device_props(
     let description = if port_name.is_empty() {
         format!("{port}")
     } else {
-        format!("{port_name}")
+        port_name.to_string()
     };
 
     let mut props = vec![
@@ -2687,7 +2687,7 @@ impl Bridge {
                             device.control = Some(p.control.clone());
                         }
 
-                        self.sync_device_ports(index, &p, rate, wanted, stream)?;
+                        self.sync_device_ports(index, p, rate, wanted, stream)?;
 
                         // Both stated here as well as when the node is made,
                         // because a width that changed is a different

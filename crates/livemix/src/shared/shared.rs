@@ -217,7 +217,7 @@ impl Shared {
                     config
                         .config
                         .get(&GraphConfig::KEY)
-                        .and_then(|payload| GraphConfig::decode(payload))
+                        .and_then(GraphConfig::decode)
                         .unwrap_or_default(),
                 ),
                 graph_clock: Mutex::new(GraphClock::default()),
@@ -237,7 +237,7 @@ impl Shared {
                     config
                         .config
                         .get(&api::SoloConfig::KEY)
-                        .and_then(|payload| api::SoloConfig::decode(payload))
+                        .and_then(api::SoloConfig::decode)
                         .unwrap_or_default(),
                 ),
                 graph_links: Mutex::new(graph_links),
@@ -3775,7 +3775,7 @@ impl<'a> SharedState<'a> {
             .config
             .lock()
             .get(&api::TracksConfig::KEY)
-            .and_then(|payload| api::TracksConfig::decode(payload))
+            .and_then(api::TracksConfig::decode)
             .unwrap_or_default()
     }
 
