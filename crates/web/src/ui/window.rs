@@ -212,12 +212,13 @@ pub(crate) enum RoutingKind {
     Inputs,
     Outputs,
     Buses,
+    Effects,
 }
 
 impl RoutingKind {
     /// Every one of them, in the order the bar names them, which is the order a
     /// route runs in: out of an input, through a bus, into an output.
-    pub(crate) const ALL: [Self; 3] = [Self::Inputs, Self::Buses, Self::Outputs];
+    pub(crate) const ALL: [Self; 4] = [Self::Inputs, Self::Buses, Self::Effects, Self::Outputs];
 
     /// What this is called on the bar.
     pub(crate) fn key(self) -> &'static str {
@@ -225,6 +226,7 @@ impl RoutingKind {
             RoutingKind::Inputs => "routing-show-inputs",
             RoutingKind::Outputs => "routing-show-outputs",
             RoutingKind::Buses => "routing-show-buses",
+            RoutingKind::Effects => "routing-show-effects",
         }
     }
 
@@ -234,6 +236,7 @@ impl RoutingKind {
             RoutingKind::Inputs => "routing-show-inputs",
             RoutingKind::Outputs => "routing-show-outputs",
             RoutingKind::Buses => "routing-show-buses",
+            RoutingKind::Effects => "routing-show-effects",
         }
     }
 }
@@ -252,9 +255,23 @@ impl RoutingKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) struct RoutingKinds {
+    /// Each of them defaults to *shown* rather than to `bool`'s own false: the
+    /// set is written whole or not at all, so a field is only ever missing from
+    /// a payload written before that kind existed — and what such a payload
+    /// meant is a window drawing everything there was.
+    #[musli(default = shown)]
     pub(crate) inputs: bool,
+    #[musli(default = shown)]
     pub(crate) outputs: bool,
+    #[musli(default = shown)]
     pub(crate) buses: bool,
+    #[musli(default = shown)]
+    pub(crate) effects: bool,
+}
+
+/// See [`RoutingKinds`]: what a kind nobody has stored an answer for is.
+fn shown() -> bool {
+    true
 }
 
 impl RoutingKinds {
@@ -288,11 +305,26 @@ impl RoutingKinds {
             RoutingKind::Inputs => &mut self.inputs,
             RoutingKind::Outputs => &mut self.outputs,
             RoutingKind::Buses => &mut self.buses,
+            RoutingKind::Effects => &mut self.effects,
         }
     }
 
+    /// Whether anything at all would be drawn.
+    ///
+    /// **The two ends, not a count of four**: buses and effects are both middles
+    /// — sources come into them and destinations lead out of them — so either of
+    /// them on its own is a matrix with no other axis. What has to be there is
+    /// an input or an output, and a middle for it to meet, or the two of them
+    /// meeting each other.
     fn shown(self) -> usize {
-        usize::from(self.inputs) + usize::from(self.outputs) + usize::from(self.buses)
+        let ends = usize::from(self.inputs) + usize::from(self.outputs);
+        let middles = usize::from(self.buses) + usize::from(self.effects);
+
+        match (ends, middles) {
+            (0, _) => 0,
+            (_, 0) => ends,
+            (ends, _) => ends + 1,
+        }
     }
 }
 
@@ -302,6 +334,7 @@ impl Default for RoutingKinds {
             inputs: true,
             outputs: true,
             buses: true,
+            effects: true,
         }
     }
 }

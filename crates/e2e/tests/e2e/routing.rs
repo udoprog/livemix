@@ -188,3 +188,77 @@ pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
 
     Ok(())
 }
+
+/// An effect's own section of the matrix, and the two kinds of tick in it.
+const EFFECT: &str = "[data-test='routing-effect']";
+const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
+const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
+const TAP_CELL: &str = "[data-test='routing-tap-cell'] .link-toggle";
+const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
+const SHOW_EFFECTS: &str = "[data-test='routing-show-effects']";
+
+/// **An effect is routed in the routing map, like everything else in the mixer.**
+///
+/// It was two grids in a window of their own — one of them keys, the other taps
+/// — and neither of them routed a *channel*: a stereo strip could key a mono
+/// detector and there was nowhere to say how, which is the whole of what "you
+/// cannot downmix a sidechain" was. An effect is drawn exactly as a bus is now:
+/// sources into its detector above, its outputs out to destinations below, a
+/// channel at a time on both.
+#[tracing::instrument(skip_all)]
+pub async fn an_effect_is_routed_in_the_matrix(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 1).await?;
+
+    // A compressor on the first input, which is the one effect here with a
+    // detector to key.
+    driver
+        .press_nth("strip[data-target-type='port'] [data-test='plugins']", 0)
+        .await?;
+    driver
+        .find_one_by("[data-test='plugin-add']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .press_nth(".plugin-chains.adding [data-test='plugin-drop-zone']", 0)
+        .await?;
+    driver
+        .press_nth(
+            "[data-test='plugin-pick'][data-kind='builtin:compressor']",
+            0,
+        )
+        .await?;
+
+    driver.open_window("status-routing").await?;
+    driver.wait_count(EFFECT, 1).await?;
+
+    // Two inputs down the side, and the row for the strip the effect runs on is
+    // not a decision: a detector reading the signal it is placed in is what it
+    // reads when it is not keyed at all.
+    driver.wait_count(KEY_CELL, 1).await?;
+    driver.wait_count(KEY_ON, 0).await?;
+
+    driver.press_nth(KEY_CELL, 0).await?;
+    driver.wait_count(KEY_ON, 1).await?;
+    driver.snapshot("routing-effect").await?;
+
+    // And where its outputs go, which is the other half of the same section.
+    driver.wait_count(TAP_ON, 0).await?;
+    driver.press_nth(TAP_CELL, 0).await?;
+    driver.wait_count(TAP_ON, 1).await?;
+
+    // Both are the server's, not the page's.
+    driver.reload().await?;
+    driver.wait_count(KEY_ON, 1).await?;
+    driver.wait_count(TAP_ON, 1).await?;
+
+    // And the bar takes the whole of it off screen, like every other kind.
+    driver.press_nth(SHOW_EFFECTS, 0).await?;
+    driver.wait_count(EFFECT, 0).await?;
+
+    Ok(())
+}
