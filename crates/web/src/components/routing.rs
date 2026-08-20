@@ -188,6 +188,9 @@ pub(crate) struct Props {
     pub(crate) filter_to: PortId,
     #[prop_or_default]
     pub(crate) filter_bus: Option<BusId>,
+    /// Only this effect's own routes; see [`RoutingFilter::effect`].
+    #[prop_or_default]
+    pub(crate) filter_effect: Option<(ChainHost, PluginId)>,
     /// How much of the graph to draw; see [`RoutingKinds`].
     #[prop_or_default]
     pub(crate) kinds: RoutingKinds,
@@ -270,6 +273,7 @@ impl Component for Routing {
             filter_from,
             filter_to,
             filter_bus,
+            filter_effect,
             kinds,
             onkinds: _,
             onwebsocketerror: _,
@@ -279,6 +283,7 @@ impl Component for Routing {
             || *filter_from != old.filter_from
             || *filter_to != old.filter_to
             || *filter_bus != old.filter_bus
+            || *filter_effect != old.filter_effect
             || *kinds != old.kinds
     }
 
@@ -465,6 +470,7 @@ impl Component for Routing {
         let filter_from = ctx.props().filter_from;
         let filter_to = ctx.props().filter_to;
         let filter_bus = ctx.props().filter_bus;
+        let filter_effect = ctx.props().filter_effect;
 
         // What the bar is letting through. Every section below is a pairing, so
         // each of them asks for both of its ends.
@@ -557,7 +563,11 @@ impl Component for Routing {
         //
         // Hidden while the window is filtered to a bus, which is the one filter
         // a direct out cannot satisfy — it has no bus to be shown under.
-        let direct = (filter_bus.is_none() && show_inputs && show_outputs).then(|| {
+        let direct = (filter_bus.is_none()
+            && filter_effect.is_none()
+            && show_inputs
+            && show_outputs)
+            .then(|| {
             let head = output_head();
             let width = 2 + outputs.len();
 
@@ -646,7 +656,7 @@ impl Component for Routing {
         });
 
         let buses = buses.values().flat_map(|bus| {
-            if !show_buses {
+            if !show_buses || filter_effect.is_some() {
                 return None;
             }
 
@@ -950,6 +960,8 @@ impl Component for Routing {
                 _ => outputs.len(),
             };
 
+            let (host, plugin) = (effect.host, effect.id);
+
             let name = self.l10n.msg(
                 "routing-effect",
                 &args([
@@ -961,7 +973,16 @@ impl Component for Routing {
             Some(html! {
                 <div class="rows" data-test="routing-effect">
                     <h4 class="matrix-title">
-                        <Channel style={effect.style}>{name}</Channel>
+                        // The effect as a whole rather than a channel of it,
+                        // like the bus title above: what this names is the thing
+                        // the two matrices below are about.
+                        <Channel
+                            onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
+                                RoutingFilter::effect(host, plugin)
+                            ))}
+                            style={effect.style}
+                            title={self.l10n.text("routing-only-effect")}
+                        >{name}</Channel>
                     </h4>
 
                     <section

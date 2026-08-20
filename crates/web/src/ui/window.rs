@@ -56,8 +56,8 @@ use yew::prelude::*;
 use crate::components::{
     Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, Feeding, Flow, GraphLinks, Inspector,
     MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, Rules,
-    Section, SessionConfig, Settings, SettingsTab, SidechainsWindow, StripKey, Surface, SurfaceId,
-    SurfaceView, Tracks,
+    Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView,
+    Tracks,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -127,7 +127,6 @@ pub(crate) enum WindowKind {
     /// Filterless, unlike the routing matrix, because a plugin has exactly one
     /// detector: the grid is one-hot down each column and is already as small
     /// as the links make it.
-    Sidechains,
     /// The links between one side of livemix and the rest of the graph,
     /// filtered to the part of it the window is showing.
     Graph(GraphFilter),
@@ -199,6 +198,9 @@ pub(crate) struct RoutingFilter {
     pub(crate) to: PortId,
     /// Only the routes through this bus.
     pub(crate) bus: Option<BusId>,
+    /// Only the routes of this effect: what is keyed into its detector, and
+    /// where its outputs are delivered.
+    pub(crate) effect: Option<(ChainHost, PluginId)>,
 }
 
 /// One of the things a route has an end on, which is what the filter bar over a
@@ -358,6 +360,16 @@ impl RoutingFilter {
     pub(crate) fn bus(bus_id: BusId) -> Self {
         Self {
             bus: Some(bus_id),
+            ..Self::default()
+        }
+    }
+
+    /// Both sides of one effect: what feeds its detector and where its outputs
+    /// go. The window an effect's own chrome opens, and the one the sidechain
+    /// grids used to be.
+    pub(crate) fn effect(host: ChainHost, plugin: PluginId) -> Self {
+        Self {
+            effect: Some((host, plugin)),
             ..Self::default()
         }
     }
@@ -770,7 +782,14 @@ pub(crate) struct OpenWindows {
     /// The window a press just replaced, and what replaced it, so the manager
     /// can hand the new one the box the old one was in. Read once, by the one
     /// thing that acts on it, like `config`.
-    retarget: Option<(WindowKind, WindowKind)>,
+    ///
+    /// **Behind a pointer, unlike everything else here.** A `WindowKind` carries
+    /// whatever the window is aimed at — a routing filter is four identifiers —
+    /// and this context is cloned into a message of every component that reads
+    /// it, so a pair of them inline is a `Msg` an order of magnitude larger than
+    /// any other variant in eight enums. Read once and rarely set: exactly what
+    /// a pointer is for.
+    retarget: Option<Rc<(WindowKind, WindowKind)>>,
     /// The window the last press asked to *see*, whether or not that press was
     /// what opened it.
     ///
@@ -793,7 +812,7 @@ impl OpenWindows {
         config: Option<ConfigTarget>,
         session: Option<SessionId>,
         inspect: Option<(GlobalId, u64)>,
-        retarget: Option<(WindowKind, WindowKind)>,
+        retarget: Option<Rc<(WindowKind, WindowKind)>>,
         shown: Option<WindowKind>,
         press: Callback<(WindowKind, Press)>,
         set: Callback<Rc<BTreeSet<WindowKind>>>,
@@ -845,7 +864,7 @@ impl OpenWindows {
     /// What the last press replaced, for whoever has to move the box.
     #[inline]
     fn retargeted(&self) -> Option<(WindowKind, WindowKind)> {
-        self.retarget
+        self.retarget.as_deref().copied()
     }
 
     /// Open a window, or close it if it is already open.
@@ -1012,9 +1031,7 @@ impl WindowKind {
             // Wider than tall: a surface is read across, like the run of strips
             // it is usually made of.
             WindowKind::Surface(_) => (720.0, 560.0),
-            WindowKind::Routing(_) | WindowKind::Graph(_) | WindowKind::Sidechains => {
-                (1024.0, 640.0)
-            }
+            WindowKind::Routing(_) | WindowKind::Graph(_) => (1024.0, 640.0),
             // Wide enough for a rule and the ports it matches without either
             // wrapping: a rule is read as one line, and so is a match.
             WindowKind::Rules(_) => (640.0, 640.0),
@@ -1064,7 +1081,6 @@ impl WindowKind {
             WindowKind::Surface(id) => AttrValue::from(format!("surface:{id}")),
             WindowKind::Rta => AttrValue::Static("rta"),
             WindowKind::Tracks => AttrValue::Static("tracks"),
-            WindowKind::Sidechains => AttrValue::Static("sidechains"),
             WindowKind::Settings => AttrValue::Static("settings"),
             WindowKind::Config => AttrValue::Static("config"),
             WindowKind::Session => AttrValue::Static("session"),
@@ -1191,11 +1207,10 @@ impl WindowKind {
             // The centre, taking its turn as a tab beside the mixers: a surface
             // is the thing being worked, not a panel beside it.
             //
-            // The rules go there too, beside the routing matrix and the
-            // sidechain grids rather than in a column at the side: all three are
-            // read as a table of what is wired to what, and a rule is a line
-            // that would rather be read whole than wrapped into a panel a strip
-            // wide.
+            // The rules go there too, beside the routing matrix rather than in a
+            // column at the side: both are read as a table of what is wired to
+            // what, and a rule is a line that would rather be read whole than
+            // wrapped into a panel a strip wide.
             WindowKind::Mix(_)
             | WindowKind::Surface(_)
             | WindowKind::Routing(_)
@@ -1203,7 +1218,7 @@ impl WindowKind {
             // A ruler is only readable if the whole of it is on screen at once,
             // which is the same reason the matrices are here.
             | WindowKind::Tracks
-            | WindowKind::Sidechains => DockSide::Center,
+            => DockSide::Center,
             _ => DockSide::Right,
         }
     }
@@ -1243,7 +1258,6 @@ impl WindowKind {
             // second is opened from the first and the pair is one subject.
             WindowKind::Plugins(_) | WindowKind::Plugin(..) => "puzzle-piece",
             WindowKind::Routing(_) => "arrows-right-left",
-            WindowKind::Sidechains => "arrow-turn-down-right",
             WindowKind::Graph(graph) => match graph.direction {
                 Direction::Input => "arrow-right-end-on-rectangle",
                 Direction::Output => "arrow-right-start-on-rectangle",
@@ -1275,7 +1289,6 @@ impl WindowKind {
             WindowKind::Surface(_) => l10n.text("window-surface"),
             WindowKind::Rta => l10n.text("window-rta"),
             WindowKind::Tracks => l10n.text("window-tracks"),
-            WindowKind::Sidechains => l10n.text("window-sidechains"),
             WindowKind::Settings => l10n.text("window-settings"),
             WindowKind::Config => l10n.text("window-config"),
             WindowKind::Dsp => l10n.text("window-dsp"),
@@ -1552,9 +1565,6 @@ struct WinUi {
     config_target: Option<ConfigTarget>,
     /// The session the session window is naming.
     session_target: Option<SessionId>,
-    /// The detector whose keying the sidechain window is showing beneath its
-    /// grid.
-    sidechain_target: Option<(ChainHost, PluginId)>,
     /// Which kinds of thing a routing window is showing; see [`RoutingKinds`].
     routing_kinds: RoutingKinds,
     /// What stretch of its history the DSP chart is showing, and how much of it
@@ -1588,7 +1598,6 @@ impl Default for WinUi {
             settings_tab: SettingsTab::default(),
             config_target: None,
             session_target: None,
-            sidechain_target: None,
             routing_kinds: RoutingKinds::default(),
             dsp_view: DspView::default(),
             rta_attack: Attack::default(),
@@ -1729,12 +1738,12 @@ impl StoredConfigTarget {
 /// one kind or the other.
 #[derive(Debug, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-enum StoredSidechainTarget {
+enum StoredEffect {
     Port { port: String, plugin: String },
     Bus { bus: String, plugin: String },
 }
 
-impl StoredSidechainTarget {
+impl StoredEffect {
     fn from_target((host, plugin): (ChainHost, PluginId)) -> Self {
         let plugin = plugin.to_string();
 
@@ -1796,7 +1805,6 @@ enum StoredWindowKind {
     GraphOutputs,
     Settings,
     Config,
-    Sidechains,
     Dsp,
     Session,
     Rules,
@@ -1821,6 +1829,8 @@ struct StoredFilter {
     to: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     bus: Option<String>,
+    #[musli(default, skip_encoding_if = is_default)]
+    effect: Option<StoredEffect>,
 }
 
 impl StoredFilter {
@@ -1829,6 +1839,7 @@ impl StoredFilter {
             from: (!filter.from.is_empty()).then(|| filter.from.to_string()),
             to: (!filter.to.is_empty()).then(|| filter.to.to_string()),
             bus: filter.bus.map(|bus| bus.to_string()),
+            effect: filter.effect.map(StoredEffect::from_target),
         }
     }
 
@@ -1840,6 +1851,7 @@ impl StoredFilter {
             from: self.from.and_then(|id| id.parse().ok()).unwrap_or_default(),
             to: self.to.and_then(|id| id.parse().ok()).unwrap_or_default(),
             bus: self.bus.and_then(|id| id.parse().ok()),
+            effect: self.effect.and_then(StoredEffect::into_target),
         }
     }
 }
@@ -1966,8 +1978,6 @@ struct StoredWindow {
     config_target: Option<StoredConfigTarget>,
     #[musli(default, skip_encoding_if = is_default)]
     session_target: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
-    sidechain_target: Option<StoredSidechainTarget>,
     /// How much of the graph a routing window is drawing. Absent is all of it,
     /// which is what [`RoutingKinds`]'s own default says and what a row written
     /// before this existed meant.
@@ -1984,7 +1994,7 @@ struct StoredWindow {
 /// An equalizer's section, as stored.
 ///
 /// A shape of its own rather than the [`Section`] it stands for, for the reason
-/// [`StoredSidechainTarget`] is one: what is stored is a format this build has
+/// [`StoredEffect`] is one: what is stored is a format this build has
 /// to go on reading, and a band is named by a number that means nothing without
 /// the word beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
@@ -2032,7 +2042,6 @@ impl StoredWindow {
             WindowKind::Surface(id) => (StoredWindowKind::Surface, Some(id.to_string())),
             WindowKind::Rta => (StoredWindowKind::Rta, None),
             WindowKind::Tracks => (StoredWindowKind::Tracks, None),
-            WindowKind::Sidechains => (StoredWindowKind::Sidechains, None),
             WindowKind::Settings => (StoredWindowKind::Settings, None),
             WindowKind::Config => (StoredWindowKind::Config, None),
             WindowKind::Dsp => (StoredWindowKind::Dsp, None),
@@ -2116,7 +2125,6 @@ impl StoredWindow {
             settings_tab: ui.settings_tab,
             config_target: ui.config_target.map(StoredConfigTarget::from_target),
             session_target: ui.session_target.map(|id| id.to_string()),
-            sidechain_target: ui.sidechain_target.map(StoredSidechainTarget::from_target),
             routing_kinds: ui.routing_kinds,
             dsp_view: ui.dsp_view,
             rta_attack: ui.rta_attack,
@@ -2147,7 +2155,6 @@ impl StoredWindow {
             }
             StoredWindowKind::Rta => WindowKind::Rta,
             StoredWindowKind::Tracks => WindowKind::Tracks,
-            StoredWindowKind::Sidechains => WindowKind::Sidechains,
             StoredWindowKind::Settings => WindowKind::Settings,
             StoredWindowKind::Config => WindowKind::Config,
             StoredWindowKind::Dsp => WindowKind::Dsp,
@@ -2244,9 +2251,6 @@ impl StoredWindow {
                     settings_tab: self.settings_tab,
                     config_target: self.config_target.and_then(StoredConfigTarget::into_target),
                     session_target: self.session_target.and_then(|id| id.parse().ok()),
-                    sidechain_target: self
-                        .sidechain_target
-                        .and_then(StoredSidechainTarget::into_target),
                     routing_kinds: self.routing_kinds,
                     dsp_view: self.dsp_view,
                     rta_attack: self.rta_attack,
@@ -3135,8 +3139,6 @@ pub(crate) enum Msg {
     SetExpanded(api::WindowId, Option<GlobalId>),
     /// Draw more or less of the graph in one routing window.
     SetRoutingKinds(api::WindowId, RoutingKinds),
-    /// Remember which sidechain link the keying window is showing.
-    SelectSidechain(Option<(ChainHost, PluginId)>),
     /// Replace one window with another, in its place. See [`Press::Retarget`].
     Retarget(WindowKind, WindowKind),
     /// Any press this manager makes on a window, forwarded as-is.
@@ -5019,19 +5021,13 @@ impl WindowManager {
             WindowKind::Surface(surface) => html! {
                 <Surface id={surface} disabled={!ctx.props().ready} />
             },
-            WindowKind::Sidechains => html! {
-                <SidechainsWindow
-                    ready={ctx.props().ready}
-                    focus={ui.sidechain_target}
-                    onselect={link.callback(Msg::SelectSidechain)}
-                />
-            },
             WindowKind::Routing(filter) => html! {
                 <Routing
                     ready={ctx.props().ready}
                     filter_from={filter.from}
                     filter_to={filter.to}
                     filter_bus={filter.bus}
+                    filter_effect={filter.effect}
                     kinds={ui.routing_kinds}
                     // This window's own, not the kind's: there is a routing
                     // window per part of the graph anybody has asked about, and
@@ -5719,7 +5715,29 @@ impl WindowManager {
         // one means in terms of the other. This is the button that shows the
         // second, exactly as the links window offers the rules behind its cells.
         if let WindowKind::Plugin(host, plugin) = id {
-            return self.raw_button(ctx, api::RawTarget::Plugin { host, id: plugin });
+            // And where this effect is *wired*: what is keyed into its detector,
+            // and where its outputs are delivered. Reached from here for the
+            // links window's reason — an effect's own window is where somebody
+            // notices that its detector is listening to the wrong thing, and it
+            // has no row of its height to spare for a toolbar of its own.
+            let routes = WindowKind::Routing(RoutingFilter::effect(host, plugin));
+
+            return html! {
+                <>
+                    <span
+                        class="window-btn"
+                        title={self.l10n.text("window-routing-open")}
+                        data-test="show-routes"
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::Press(routes, Press::Show)
+                        })}
+                    >
+                        <span class={classes!("icon", routes.icon())} />
+                    </span>
+
+                    {self.raw_button(ctx, api::RawTarget::Plugin { host, id: plugin })}
+                </>
+            };
         }
 
         // The settings window's own rows, which is where this window came from:
@@ -6825,20 +6843,6 @@ impl Component for WindowManager {
                 }
 
                 ui.routing_kinds = kinds;
-                self.persist_dirty();
-                true
-            }
-            Msg::SelectSidechain(target) => {
-                let id = self.find_or_create(WindowKind::Sidechains);
-                let Some(ui) = self.ui_mut(id) else {
-                    return false;
-                };
-
-                if ui.sidechain_target == target {
-                    return false;
-                }
-
-                ui.sidechain_target = target;
                 self.persist_dirty();
                 true
             }
@@ -8008,7 +8012,6 @@ mod tests {
             WindowKind::Session,
             WindowKind::Dsp,
             WindowKind::Inspector,
-            WindowKind::Sidechains,
             WindowKind::Rules(RulesFilter::All),
             WindowKind::Rules(RulesFilter::Port(PortId::new(3))),
             // The narrower of the two, and the one a row carrying both has to
@@ -8019,7 +8022,14 @@ mod tests {
                 from: PortId::new(1),
                 to: PortId::new(2),
                 bus: Some(BusId::new(3)),
+                effect: None,
             }),
+            // The effect a routing window can be narrowed to, which is the
+            // window the sidechain grids became.
+            WindowKind::Routing(RoutingFilter::effect(
+                ChainHost::Bus { id: BusId::new(2) },
+                PluginId::new(21),
+            )),
             WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
             WindowKind::Plugins(ChainHost::Bus { id: BusId::new(8) }),
         ] {
@@ -8083,7 +8093,6 @@ mod tests {
                 settings_tab: SettingsTab::Graph,
                 config_target: Some(ConfigTarget::BusInput(BusId::new(3), PortId::new(9))),
                 session_target: Some(SessionId::new(7)),
-                sidechain_target: Some((ChainHost::Bus { id: BusId::new(2) }, PluginId::new(21))),
                 dsp_view: DspView {
                     span: 900,
                     end: Some(4_321),
@@ -8103,10 +8112,6 @@ mod tests {
             Some(ConfigTarget::BusInput(BusId::new(3), PortId::new(9)))
         );
         assert_eq!(stored.ui.session_target, Some(SessionId::new(7)));
-        assert_eq!(
-            stored.ui.sidechain_target,
-            Some((ChainHost::Bus { id: BusId::new(2) }, PluginId::new(21)))
-        );
         assert_eq!(
             stored.ui.dsp_view,
             DspView {
@@ -8296,7 +8301,6 @@ mod tests {
             WindowKind::Mix(FIRST_VIEW),
             WindowKind::Surface(SurfaceId::new(1)),
             WindowKind::Routing(RoutingFilter::default()),
-            WindowKind::Sidechains,
             WindowKind::Rules(RulesFilter::All),
             // A ruler is only readable if the whole of it is on screen at once.
             WindowKind::Tracks,

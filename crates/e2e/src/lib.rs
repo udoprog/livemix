@@ -978,11 +978,11 @@ impl TestDriver {
     pub async fn choose(&self, test: &str, choice: &str) -> Result<()> {
         tracing::trace!(test, choice, "Answering a select");
 
-        self.press_nth(By::Css(&format!("[data-test='{test}']")), 0)
+        self.press_nth(By::Css(format!("[data-test='{test}']")), 0)
             .await?;
 
         self.press_nth(
-            By::Css(&format!(
+            By::Css(format!(
                 "[data-test='select-option'][data-choice='{choice}']"
             )),
             0,

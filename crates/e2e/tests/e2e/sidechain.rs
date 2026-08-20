@@ -65,22 +65,20 @@ const SIDECHAIN: &str = "[data-test='plugin-sidechain']";
 const SOURCE: &str = "[data-test='plugin-source']";
 const TAP: &str = "[data-test='select-option']";
 
-/// The matrix window: one column per detector, one row per input port, and a
-/// cell where they meet. `.on` and `.off` are the toggle's own classes, which is
-/// how a made link is told from an offered one.
-const SIDECHAIN_COLUMN: &str = "[data-test='sidechain-column']";
-const SIDECHAIN_OWN: &str = ".sidechain-own";
-const SIDECHAIN_ON: &str = "[data-test='sidechain-cell'] .link-toggle.on";
-const SIDECHAIN_OFF: &str = "[data-test='sidechain-cell'] .link-toggle.off";
-const SIDECHAIN_DETAIL: &str = "[data-test='sidechain-detail']";
+/// The routing window, where an effect is a section of the matrix: sources into
+/// its detector above, its outputs out to destinations below. `.on` and `.off`
+/// are the toggle's own classes, which is how a made link is told from an
+/// offered one.
+const ROUTING_EFFECT: &str = "[data-test='routing-effect']";
+const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
+const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
+const KEY_OFF: &str = "[data-test='routing-key-cell'] .link-toggle.off";
 
-/// The other grid in that window: one row per plugin output, one column per
-/// output port. Free toggles rather than one-hot, because an output is a source
-/// like any other and may feed as many destinations as it is pointed at.
-const TAP_ROW: &str = "[data-test='sidechain-row']";
-const TAP_ON: &str = "[data-test='sidechain-tap-cell'] .link-toggle.on";
-const TAP_OFF: &str = "[data-test='sidechain-tap-cell'] .link-toggle.off";
-const TAP_DETAIL: &str = "[data-test='sidechain-tap-detail']";
+/// The lower half of that section: one row per plugin output, one column per
+/// destination channel. Free toggles rather than one-hot, because an output is a
+/// source like any other and may feed as many destinations as it is pointed at.
+const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
+const TAP_OFF: &str = "[data-test='routing-tap-cell'] .link-toggle.off";
 
 /// The control in the effects window that says which output the rest of the
 /// strip reads.
@@ -367,24 +365,21 @@ pub async fn the_matrix_makes_and_breaks_a_link(
     open_plugin(driver, COMPRESSOR).await?;
     driver.wait_count(SIDECHAIN, 1).await?;
 
-    driver.open_window("status-sidechains").await?;
+    driver.open_window("status-routing").await?;
 
-    // One column for the one detector, and a row per input port. The cell
-    // where the compressor meets the strip it runs on is not offered.
-    driver.wait_count(SIDECHAIN_COLUMN, 1).await?;
-    driver.wait_count(SIDECHAIN_OWN, 1).await?;
+    // One section for the one effect, and a row per input port — except the
+    // strip it runs on, whose row carries no cell at all: a detector reading the
+    // signal it is placed in is what it reads when it is not keyed.
+    driver.wait_count(ROUTING_EFFECT, 1).await?;
+    driver.wait_count(KEY_CELL, 1).await?;
+    driver.wait_count(KEY_ON, 0).await?;
 
-    // Nothing is keyed, so nothing is ticked and there is no link to detail.
-    driver.wait_count(SIDECHAIN_ON, 0).await?;
-    driver.wait_count(SIDECHAIN_DETAIL, 0).await?;
+    driver.find_one_by(KEY_OFF).await?.click().await?;
+    driver.wait_count(KEY_ON, 1).await?;
 
-    // The one cell that can be ticked is input2 against the compressor.
-    driver.find_one_by(SIDECHAIN_OFF).await?.click().await?;
-
-    driver.wait_count(SIDECHAIN_ON, 1).await?;
-    driver.wait_count(SIDECHAIN_DETAIL, 1).await?;
-
-    // The effects window is looking at the same link, so it says so too.
+    // The effects window is looking at the same link, so it says so too. **This
+    // is the point of the test**: the matrix and the control on the effect are
+    // one link and not two pictures of one.
     driver
         .wait_until("the effects window to agree", async || {
             Ok(link_text(driver).await?.contains("input2"))
@@ -392,10 +387,8 @@ pub async fn the_matrix_makes_and_breaks_a_link(
         .await?;
 
     // Ticking the one that is on is how a link is broken.
-    driver.find_one_by(SIDECHAIN_ON).await?.click().await?;
-
-    driver.wait_count(SIDECHAIN_ON, 0).await?;
-    driver.wait_count(SIDECHAIN_DETAIL, 0).await?;
+    driver.find_one_by(KEY_ON).await?.click().await?;
+    driver.wait_count(KEY_ON, 0).await?;
 
     driver
         .wait_until("the effects window to agree it is unkeyed", async || {
@@ -429,31 +422,23 @@ pub async fn the_matrix_taps_a_plugin_output_into_ports(
     open_plugin(driver, REVERB).await?;
     driver.wait_count(EDITOR, 1).await?;
 
-    driver.open_window("status-sidechains").await?;
+    driver.open_window("status-routing").await?;
 
     // Three outputs against two destinations, and nothing routed yet.
-    driver.wait_count(TAP_ROW, 3).await?;
     driver.wait_count(TAP_OFF, 6).await?;
     driver.wait_count(TAP_ON, 0).await?;
-    driver.wait_count(TAP_DETAIL, 0).await?;
 
     driver.press_nth(TAP_OFF, 0).await?;
-
     driver.wait_count(TAP_ON, 1).await?;
-    driver.wait_count(TAP_DETAIL, 1).await?;
 
     // A second destination for the same output. A one-hot column would have
-    // moved the first tick here; this grid keeps both.
+    // moved the first tick here; this half keeps both.
     driver.press_nth(TAP_OFF, 0).await?;
-
     driver.wait_count(TAP_ON, 2).await?;
-    driver.wait_count(TAP_DETAIL, 2).await?;
 
     // And pressing one that is on breaks that tap alone.
     driver.press_nth(TAP_ON, 0).await?;
-
     driver.wait_count(TAP_ON, 1).await?;
-    driver.wait_count(TAP_DETAIL, 1).await?;
 
     Ok(())
 }

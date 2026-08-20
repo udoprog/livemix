@@ -20,7 +20,7 @@ use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::{Carry, ContextMenu, OpenWindows, Over, SizeWatch, WindowKind};
+use crate::ui::{Carry, ContextMenu, OpenWindows, Over, SizeWatch};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -1493,7 +1493,7 @@ impl Plugins {
 
                 if self.sidechain_open {
                     <ContextMenu
-                        icon={WindowKind::Sidechains.icon()}
+                        icon="arrow-turn-down-right"
                         prompt={self.l10n.text("fx-sidechain-prompt")}
                         class="plugin-source-menu"
                         anchor={self.sidechain_anchor.clone()}

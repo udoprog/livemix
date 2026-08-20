@@ -31,9 +31,7 @@ pub(crate) use self::mix_view::{
 };
 
 mod routing;
-mod sidechains;
 pub(crate) use self::routing::Routing;
-pub(crate) use self::sidechains::Sidechains as SidechainsWindow;
 
 mod graph_links;
 pub(crate) use self::graph_links::GraphLinks;

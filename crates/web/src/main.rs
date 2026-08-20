@@ -339,8 +339,9 @@ struct App {
     /// stored: a graph id is one run of the daemon's.
     inspect: Option<(api::GlobalId, u64)>,
     /// What the last press replaced with what, so the window manager can hand
-    /// the replacement the box its predecessor was in.
-    retarget: Option<(WindowKind, WindowKind)>,
+    /// the replacement the box its predecessor was in. Behind a pointer for the
+    /// reason `OpenWindows`'s own field is.
+    retarget: Option<Rc<(WindowKind, WindowKind)>>,
     /// What the last press asked to see, so the manager can bring it forward
     /// whether or not that press is what opened it.
     shown: Option<WindowKind>,
@@ -2009,7 +2010,7 @@ impl Component for App {
                 }
 
                 self.retarget = match press {
-                    Press::Retarget(to) => Some((id, to)),
+                    Press::Retarget(to) => Some(Rc::new((id, to))),
                     _ => None,
                 };
 
@@ -2193,7 +2194,7 @@ impl Component for App {
             self.config_target,
             self.session_target,
             self.inspect,
-            self.retarget,
+            self.retarget.clone(),
             self.shown,
             self.onpresswindow.clone(),
             self.onsetopenwindows.clone(),
@@ -2740,11 +2741,6 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                             WindowKind::Graph(GraphFilter::side(Direction::Output)),
                             "window-graph-outputs",
                             "status-graph-outputs",
-                        )}
-                        {window_entry(
-                            WindowKind::Sidechains,
-                            "window-sidechains",
-                            "status-sidechains",
                         )}
                     </div>
 

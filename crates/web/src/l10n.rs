@@ -355,8 +355,6 @@ mod tests {
             "mix-group-receives",
             "strip-link-hint",
             "strip-unlink-hint",
-            "sidechains-keys",
-            "sidechains-taps",
         ] {
             let text = l10n.msg(key, &args).to_lowercase();
 
