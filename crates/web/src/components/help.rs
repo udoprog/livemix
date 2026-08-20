@@ -180,22 +180,41 @@ pub(crate) fn Help(props: &Props) -> Html {
     };
     let current = hits.get((*hit).min(hits.len().saturating_sub(1))).copied();
 
-    // The page a hit is on is the page being read, which is what "jump to" means
-    // — the rail follows the search rather than the search being confined to
-    // whatever page happens to be up.
-    let (index, page) = match current {
-        Some(found) if found.page < pages.len() => (found.page, pages[found.page]),
-        _ => (index, page),
-    };
+    // **Being sent to a hit is a move like any other.** The page a hit is on is
+    // the page being read — that is what "jump to" means, and the rail follows
+    // the search rather than the search being confined to whatever page happens
+    // to be up.
+    //
+    // But it *moves* the reader rather than standing in for where they are. Read
+    // as an override, which is what this was, the rail was dead for as long as a
+    // search had a hit in it: pressing a row set `at` and the very next render
+    // put the hit's page straight back over it, so a reader who searched could
+    // no longer go anywhere by hand. Now they can, and what they left behind is
+    // still under the field, one press of *next* away.
+    {
+        let at = at.clone();
+
+        use_effect_with(current, move |current| {
+            if let Some(found) = *current {
+                at.set(found.page);
+            }
+        });
+    }
 
     let seen = Cell::new(0usize);
 
-    let highlight = current.map(|hit| markdown::Highlight {
-        needle: query.trim(),
-        at: hit.at,
-        anchor: &found,
-        seen: &seen,
-    });
+    // Only on the page the hit is actually on. `Highlight::at` counts
+    // occurrences *within a page*, so carried onto a page the reader walked to
+    // by hand it would anchor whichever occurrence happened to fall at that
+    // number — the mark of a jump that was not made.
+    let highlight = current
+        .filter(|hit| hit.page == index)
+        .map(|hit| markdown::Highlight {
+            needle: query.trim(),
+            at: hit.at,
+            anchor: &found,
+            seen: &seen,
+        });
 
     // **Sent to a hit, the page goes to it.** The mark is drawn where it is
     // drawn, which for a long page is somewhere below the fold, and a jump that
@@ -204,10 +223,15 @@ pub(crate) fn Help(props: &Props) -> Html {
     // Keyed on the hit rather than run on every render: a search that scrolled
     // the page each time anything else changed would fight a reader who had
     // scrolled away from it themselves.
+    //
+    // On the page as well as the hit, because moving to a hit's page is a render
+    // of its own now (see above) and the mark does not exist until it has
+    // happened. Keyed on the hit alone this fired against the page the reader
+    // was leaving.
     {
         let found = found.clone();
 
-        use_effect_with(current, move |_| {
+        use_effect_with((current, index), move |_| {
             if let Some(element) = found.cast::<web_sys::Element>() {
                 let options = ScrollIntoViewOptions::new();
                 options.set_block(ScrollLogicalPosition::Center);
@@ -276,22 +300,55 @@ pub(crate) fn Help(props: &Props) -> Html {
             format!("{}/{}", at + 1, hits.len())
         };
 
+        let empty = query.trim().is_empty();
+
+        let onclear = {
+            let query = query.clone();
+            let hit = hit.clone();
+
+            Callback::from(move |_: MouseEvent| {
+                hit.set(0);
+                query.set(String::new());
+            })
+        };
+
         html! {
             <help-search>
-                <input
-                    type="search"
-                    class="input-text"
-                    data-test="help-search"
-                    placeholder={l10n.text("help-search")}
-                    title={l10n.text("help-search-hint")}
-                    value={query.to_string()}
-                    {oninput}
-                    {onkeydown}
-                />
-
-                <span class="help-hits" data-test="help-hits">{reading}</span>
-
+                // **The press that empties a field belongs to the field**, so
+                // the two are one run — which is what the swatch and its own
+                // clear already say in `ColorInput`, down to the glyph: a
+                // backspace is what clearing is drawn as everywhere here.
                 <span class="segmented">
+                    <input
+                        type="search"
+                        class="input-text fill"
+                        data-test="help-search"
+                        placeholder={l10n.text("help-search")}
+                        title={l10n.text("help-search-hint")}
+                        value={query.to_string()}
+                        {oninput}
+                        {onkeydown}
+                    />
+
+                    <button
+                        type="button"
+                        class={classes!("btn", empty.then_some("disabled"))}
+                        data-test="help-search-clear"
+                        disabled={empty}
+                        onclick={onclear}
+                        title={l10n.text("help-search-clear")}
+                    >
+                        <span class="icon backspace" />
+                    </button>
+                </span>
+
+                // What was found, and the two presses that walk it. A reading
+                // with the controls that move it beside it, which is the shape
+                // the pager below the page already has.
+                <span class="columns">
+                    <span class="help-hits" data-test="help-hits">{reading}</span>
+
+                    <span class="segmented">
                     <button
                         type="button"
                         class={classes!("btn", hits.is_empty().then_some("disabled"))}
@@ -313,6 +370,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     >
                         <span class="icon arrow-down" />
                     </button>
+                    </span>
                 </span>
             </help-search>
         }
@@ -403,8 +461,6 @@ pub(crate) fn Help(props: &Props) -> Html {
                         <p class="form-hint">{l10n.text(page.kind.key())}</p>
                     </div>
 
-                    {search}
-
                     // The same press as the button below, in the place every
                     // panel in the application carries one.
                     <button
@@ -419,7 +475,17 @@ pub(crate) fn Help(props: &Props) -> Html {
                 </header>
 
                 <help-content>
-                    {rail}
+                    // **The field stands over the contents it filters.** Beside
+                    // the title it read as a property of the page that happened
+                    // to be up; over the rail it reads as what it is, which is a
+                    // way of getting to a page — the same column, and the other
+                    // way of choosing one directly under it.
+                    if search.is_some() || rail.is_some() {
+                        <help-nav>
+                            {search}
+                            {rail}
+                        </help-nav>
+                    }
 
                     <help-body data-test="help-body">
                         {markdown::render(&page.body, &links, highlight.as_ref())}

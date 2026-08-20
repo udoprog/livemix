@@ -80,18 +80,28 @@ help-panel {
 // found. In the header rather than over the page, because it is about the
 // *manual* and not about the page that happens to be up: what it finds sends the
 // reader to whichever page holds it.
+// The field that filters the manual, standing over the contents it filters.
+//
+// A column of two runs rather than one long row: the field with the press that
+// empties it, and under it what was found with the two presses that walk it.
+// One run of all four would be a field a few characters wide, since what they
+// share is the width of the rail.
 help-search {
     display: flex;
-    align-items: center;
-    flex: 0 1 auto;
-    gap: $text-gap-sm;
+    flex-direction: column;
+    flex: 0 0 auto;
+    gap: $padding-sm;
     min-width: 0;
 
-    > .input-text {
-        // Wide enough for a phrase and no wider: the title beside it is what
-        // says where the reader is, and a field that pushed it out of the header
-        // would be a search taking the room of the thing being searched.
-        width: $field-width-sm;
+    > .columns {
+        align-items: center;
+        gap: $text-gap-sm;
+    }
+
+    .input-text {
+        // The field takes the rest of its run; what is beside it is one square
+        // button. `$field-width-sm` was what it took beside the title, where the
+        // room belonged to the title.
         min-width: 0;
     }
 }
@@ -147,6 +157,13 @@ help-content {
     flex-direction: row;
     gap: $padding-xl;
     min-height: 0;
+
+    @include on-mobile {
+        // With the rail gone there is nothing left to stand beside the page, so
+        // the field goes over it rather than in a column of its own.
+        flex-direction: column;
+        gap: $padding;
+    }
 }
 
 // The table of contents: every page livemix ships, in the order they read in.
@@ -154,12 +171,28 @@ help-content {
 // A column of rows rather than a row of tabs, because a manual's contents are
 // read down and a title is a phrase rather than a word — the same argument the
 // settings window's own rail makes, and the same shape.
-help-rail {
+// The column the search and the contents share: two ways to the same place, one
+// over the other.
+help-nav {
     display: flex;
     flex-direction: column;
     flex: 0 0 auto;
+    gap: $padding;
+    width: 13rem;
+    min-height: 0;
+
+    @include on-mobile {
+        // The rail goes (see below), so what is left is the field, and a column
+        // of its own width for one field is a page squeezed for nothing.
+        width: auto;
+    }
+}
+
+help-rail {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
     gap: $padding-xs;
-    width: 12rem;
     min-height: 0;
     overflow-y: auto;
 

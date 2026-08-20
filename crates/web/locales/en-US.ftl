@@ -888,5 +888,6 @@ help-next = The next page
 help-search = Search
 help-search-hint = Search every page of the manual. Enter goes to the next occurrence.
 help-search-none = No “{ $query }”
+help-search-clear = Clear the search
 help-previous = The occurrence before this one
 help-forward = The next occurrence

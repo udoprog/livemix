@@ -304,6 +304,42 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
 
     driver.wait_count(CURRENT, 1).await?;
 
+    // **And a search does not pin the reader to what it found.** The page a hit
+    // is on is where being sent to it *moves* them, not where they are held: the
+    // rail was dead for as long as a search had a hit in it, because pressing a
+    // row set the page and the very next render put the hit's page back over it.
+    driver
+        .find_one_by("[data-test='help-page'][data-page='mixer']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["The mixer"]).await?;
+
+    // What was typed is still there, with what it found still counted: the
+    // reader left the hit, not the search.
+    let standing = driver.find_one_by(HITS).await?.text().await?;
+    ensure!(
+        standing.contains('/'),
+        "walking away from a hit lost the search: {standing}"
+    );
+
+    // And the field's own press empties it, which is what puts the manual back
+    // to being read rather than searched.
+    driver
+        .find_one_by("[data-test='help-search-clear']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(MARKS, 0).await?;
+
+    let cleared = driver.find_one_by(SEARCH).await?.value().await?;
+    ensure!(cleared.is_empty(), "the field still reads {cleared:?}");
+
+    // Cleared from a page the reader walked to, and they are still on it.
+    driver.wait_texts(TITLE, ["The mixer"]).await?;
+
     Ok(())
 }
 
