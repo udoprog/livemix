@@ -520,3 +520,58 @@ pub async fn a_rule_can_be_written_in_the_manual(
 
     Ok(())
 }
+
+/// The bar of the first meter on a demo, which is drawn as what it *covers*.
+const DEMO_METER: &str = "[data-test='help-body'] .help-demo line-meter .cover";
+
+/// **A demo has something going through it.**
+///
+/// A meter reading nothing beside the paragraph explaining what a meter is reads
+/// as a mixer that is not working, which is the wrong lesson for a manual to be
+/// teaching in passing. Everything else about a demo is the real component on a
+/// model that happens to be made up; the levels are the one part of that model
+/// that is not stored anywhere but *arrives*, so the demo states them itself.
+///
+/// Asserted as movement rather than as a number: what is drawn at any one moment
+/// is the meter's own ballistics, and what has to be true is that it is being
+/// given something to follow.
+#[tracing::instrument(skip_all)]
+pub async fn a_demo_has_something_going_through_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='port-matching']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["Port matching"]).await?;
+
+    // One per channel on the demo desk; the first will do.
+    async fn bar(driver: &TestDriver) -> Result<String> {
+        let found = driver.find_all(By::Css(DEMO_METER)).await?;
+        let first = found.first().context("the demo drew no meter at all")?;
+        first.attr("style").await
+    }
+
+    let first = bar(driver).await?;
+    ensure!(!first.is_empty(), "a meter on the demo draws no bar");
+
+    driver
+        .wait_until("the demo's meter to move", async || {
+            Ok(bar(driver).await? != first)
+        })
+        .await?;
+
+    Ok(())
+}

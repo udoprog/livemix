@@ -32,14 +32,20 @@
 //! everything else uses — a demo differs from the desk in exactly one thing, and
 //! that thing is the desk.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
-use api::{Channel, Direction, GlobalId, Insertion, Kind, Polarity, PortId, Style};
+use api::{
+    Channel, Direction, GlobalId, Insertion, Kind, MeterLevels, Polarity, PortId, SampleTarget,
+    Style,
+};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::Closure;
 use yew::prelude::*;
 
 use crate::components::{Inspector, Routing, Rules};
 use crate::error::ErrorSink;
-use crate::state::{Entry, Fader, Global, Port};
+use crate::state::{Entry, Fader, Global, GlobalSamples, Port};
 
 /// What a page may ask for, by the name it writes in the fence.
 ///
@@ -237,22 +243,151 @@ fn desk() -> Global {
 
 /// The routing matrix, on the desk above.
 ///
+/// How often a demo states a meter frame.
+///
+/// Half the rate the real one arrives at, which is still smooth for a meter with
+/// ballistics on it — a meter's motion is drawn *between* frames, so what the
+/// rate decides is how often the target moves rather than how often the bar
+/// does. This is a panel somebody is reading, and a manual doing sixty frames a
+/// second of arithmetic behind the paragraph being read is a manual that costs
+/// more than the desk.
+const FRAME_MS: i32 = 33;
+
+/// A level for one strip at one frame, as a linear gain.
+///
+/// **Programme material rather than a test tone.** Two slow waves whose periods
+/// do not divide into each other, so the loud moments land somewhere new each
+/// time round and nothing reads as a two-second loop; `seed` moves each strip
+/// along its own, so a desk does not pump in unison. No clock and no randomness:
+/// the frame number is the whole of the state, which is what makes a demo draw
+/// the same thing in the same place twice.
+fn programme(frame: u64, seed: f32) -> f32 {
+    let t = frame as f32 * (FRAME_MS as f32 / 1000.0);
+
+    let slow = (t * 0.41 + seed * 2.3).sin();
+    let fast = (t * 1.70 + seed).sin();
+
+    // Weighted toward the slow one, so a peak is something that builds.
+    let shape = ((0.6 * slow + 0.4 * fast) + 1.0) * 0.5;
+
+    // Up to a few dB below the top, and down to where a meter reads as quiet
+    // rather than as nothing: a bar that empties every couple of seconds is one
+    // a reader sees as broken.
+    crate::gain::from_db(-42.0 + shape * 39.0)
+}
+
+/// A desk with something going through it: the demo's model, and a meter frame
+/// stated over it on a timer.
+///
+/// **A meter with nothing arriving reads as a mixer that is not working**, which
+/// is the wrong thing for a manual to be showing beside the paragraph explaining
+/// what a meter is. Everything else about a demo is the real component on a
+/// model that happens to be made up; this is that said about the one part of the
+/// model that is not stored anywhere, and arrives.
+///
+/// It provides *both* contexts, so a demo is one element and the three of them
+/// cannot come to disagree about what they are played on.
+#[derive(Properties, PartialEq)]
+struct BenchProps {
+    children: Html,
+}
+
+#[function_component]
+fn Bench(props: &BenchProps) -> Html {
+    // Built once for the life of the panel, or every render would hand the
+    // component a desk with nothing on it and undo whatever had just been
+    // pressed.
+    let global = use_memo((), |()| desk());
+    let samples = use_state(GlobalSamples::new);
+
+    {
+        let global = global.clone();
+        let samples = samples.clone();
+
+        use_effect_with((), move |()| {
+            // Every strip on the desk, in the order the surface draws them —
+            // which is what `values` answers — so which of them is loud is a
+            // fact about the strip rather than about when the page was opened.
+            let targets = global
+                .ports()
+                .borrow()
+                .values()
+                .map(|port| port.id)
+                .collect::<Vec<_>>();
+
+            let frame = Cell::new(0u64);
+
+            let tick = Closure::<dyn FnMut()>::new(move || {
+                let at = frame.get();
+                frame.set(at.wrapping_add(1));
+
+                let levels = targets
+                    .iter()
+                    .enumerate()
+                    .map(|(n, id)| {
+                        let left = programme(at, n as f32);
+
+                        (
+                            SampleTarget::Port { id: *id },
+                            // The second channel is the same signal a moment
+                            // later, which is what two microphones in one room
+                            // sound like and what keeps a stereo meter from
+                            // reading as one bar drawn twice.
+                            MeterLevels {
+                                left,
+                                right: programme(at.wrapping_add(4), n as f32),
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+
+                let mut next = (*samples).clone();
+                next.samples().borrow_mut().replace(&levels);
+                next.bump();
+                samples.set(next);
+            });
+
+            let handle = web_sys::window().and_then(|window| {
+                window
+                    .set_interval_with_callback_and_timeout_and_arguments_0(
+                        tick.as_ref().unchecked_ref(),
+                        FRAME_MS,
+                    )
+                    .ok()
+                    .map(|id| (window, id))
+            });
+
+            move || {
+                if let Some((window, id)) = handle {
+                    window.clear_interval_with_handle(id);
+                }
+
+                drop(tick);
+            }
+        });
+    }
+
+    html! {
+        <ContextProvider<Global> context={(*global).clone()}>
+            <ContextProvider<GlobalSamples> context={(*samples).clone()}>
+                {props.children.clone()}
+            </ContextProvider<GlobalSamples>>
+        </ContextProvider<Global>>
+    }
+}
+
 /// The whole application's own component: sources down the side, destinations
 /// across the top, and a cell where they meet that can actually be pressed.
 #[function_component]
 fn RoutingDemo() -> Html {
-    // Built once for the life of the panel, or every render would hand the
-    // matrix a desk with nothing on it and undo whatever had just been pressed.
-    let global = use_memo((), |()| desk());
-
     html! {
-        <ContextProvider<Global> context={(*global).clone()}>
+        <Bench>
             // Ready, because the desk is: what that flag says is whether the
             // server has stated the model yet, and this one was stated here.
             // Nothing can raise a websocket error on a connection there is none
             // of, so the sink is a callback nobody hears.
             <Routing ready={true} onwebsocketerror={Callback::noop()} />
-        </ContextProvider<Global>>
+        </Bench>
     }
 }
 
@@ -265,13 +400,7 @@ fn RoutingDemo() -> Html {
 /// server would match it — the same `Rule::is_match`, the same properties.
 #[function_component]
 fn RulesDemo() -> Html {
-    let global = use_memo((), |()| desk());
-
-    html! {
-        <ContextProvider<Global> context={(*global).clone()}>
-            <Rules />
-        </ContextProvider<Global>>
-    }
+    html! { <Bench><Rules /></Bench> }
 }
 
 /// Every node on the demo graph, with the properties each carries — which is
@@ -283,11 +412,5 @@ fn RulesDemo() -> Html {
 /// look inside rather than arranging.
 #[function_component]
 fn InspectorDemo() -> Html {
-    let global = use_memo((), |()| desk());
-
-    html! {
-        <ContextProvider<Global> context={(*global).clone()}>
-            <Inspector />
-        </ContextProvider<Global>>
-    }
+    html! { <Bench><Inspector /></Bench> }
 }

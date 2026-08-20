@@ -27,9 +27,10 @@ pub(crate) const TRIM_MAX: i32 = 240;
 /// Unlike a fader, a trim is linear in decibels across its whole travel: it is a
 /// correction of a fixed number of dB, and never reaches for silence.
 pub(crate) fn trim_to_gain(knob: i32) -> f32 {
-    let db = (knob.clamp(TRIM_MIN, TRIM_MAX) as f32 / TRIM_PER_DB)
-        .clamp(api::MIN_TRIM_DB, api::MAX_TRIM_DB);
-    10.0f32.powf(db / 20.0)
+    from_db(
+        (knob.clamp(TRIM_MIN, TRIM_MAX) as f32 / TRIM_PER_DB)
+            .clamp(api::MIN_TRIM_DB, api::MAX_TRIM_DB),
+    )
 }
 
 /// Map a linear trim gain back to its knob position.
@@ -123,6 +124,15 @@ impl fmt::Display for Db {
 /// the bottom is.
 pub(crate) fn db(gain: f32) -> f32 {
     gain.log10() * 20.0
+}
+
+/// The way back: a level in decibels as the linear gain it is.
+///
+/// The inverse of [`db`], stated beside it rather than spelled out wherever it
+/// is wanted — which is the one place two readings of "how loud is this" could
+/// come to disagree about the arithmetic between them.
+pub(crate) fn from_db(db: f32) -> f32 {
+    10.0f32.powf(db / 20.0)
 }
 
 /// Coerce a value to db.
