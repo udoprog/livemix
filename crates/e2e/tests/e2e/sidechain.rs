@@ -63,7 +63,7 @@ fn slot(kind: &str) -> String {
 /// source a key can be taken from.
 const SIDECHAIN: &str = "[data-test='plugin-sidechain']";
 const SOURCE: &str = "[data-test='plugin-source']";
-const TAP: &str = "[data-test='plugin-source-tap']";
+const TAP: &str = "[data-test='select-option']";
 
 /// The matrix window: one column per detector, one row per input port, and a
 /// cell where they meet. `.on` and `.off` are the toggle's own classes, which is
@@ -331,7 +331,7 @@ pub async fn a_link_carries_where_it_is_tapped(
     driver.find_one_by(SIDECHAIN).await?.click().await?;
     driver.wait_count(TAP, 4).await?;
 
-    let pre = "[data-test='plugin-source-tap'][data-insertion='pre']";
+    let pre = "[data-test='select-option'][data-choice='pre']";
     driver.find_one_by(pre).await?.click().await?;
 
     driver

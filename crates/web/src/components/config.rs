@@ -6,7 +6,9 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ChannelSelect, ColorInput, DcaRides, Dcas, KindSelect, TapSelect};
+use crate::components::{
+    ChannelSelect, Choice, ColorInput, DcaRides, Dcas, KindSelect, TapSelect, choices,
+};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Help, OpenWindows};
@@ -957,11 +959,6 @@ fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
     }
 }
 
-/// A button per insertion point, laid out as a grid: pre-fader on the top row,
-/// post-fader on the bottom, plain on the left and after that side's effects on
-/// the right.
-///
-/// `Unknown` renders as post-fader, matching its runtime behavior.
 /// The glyph for one tap point: the strip drawn as a fader with a star for that
 /// side's effects, and a caret marking where the meter reads.
 ///
@@ -977,49 +974,33 @@ pub(crate) fn tap_glyph(insertion: Insertion) -> Html {
     }
 }
 
+/// The four tap points as the rows a menu offers, with the one it is at marked.
+///
+/// **The points, not the drawing.** What a chooseable row looks like is
+/// [`crate::components::choices`]'s, shared with every other closed choice in
+/// the application; what is here is what is true of tap points — which four
+/// there are, and that each has a picture of itself.
+///
+/// Called by anything placing its own menu around them: a lane's tap point,
+/// which opens where the pointer is rather than under a button.
+/// [`crate::components::TapSelect`] does not, because `Select` already holds
+/// both halves.
 pub(crate) fn insertion_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html {
-    let button = |insertion: Insertion| {
-        // Both halves have to agree for a point to be the one selected, and
-        // `Unknown` answers the same as `PostFader` does to both.
-        let active = current.is_post_fader() == insertion.is_post_fader()
-            && current.has_effects() == insertion.has_effects();
-
-        let onclick = on_change.reform(move |_: MouseEvent| insertion);
-
-        html! {
-            <button class={classes!("form-toggle", "form-toggle-tap", active.then_some("active"))} {onclick}>
-                {tap_glyph(insertion)}
-                <span>{insertion.label()}</span>
-            </button>
-        }
-    };
-
-    html! {
-        <div class="segmented-column">
-            { for Insertion::ALL.iter().copied().map(button) }
-        </div>
-    }
+    choices(&current, &insertion_choices(Insertion::ALL), on_change)
 }
 
-/// A pre/post-fader two-button toggle, for a target with no chains for a tap to
-/// sit either side of. `Unknown` renders as post-fader, matching its runtime
-/// behavior.
-pub(crate) fn fader_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html {
-    let button = |insertion: Insertion| {
-        let active = current.is_post_fader() == insertion.is_post_fader();
-        let onclick = on_change.reform(move |_: MouseEvent| insertion);
-
-        html! {
-            <button class={classes!("form-toggle", "form-toggle-tap", active.then_some("active"))} {onclick}>
-                {tap_glyph(insertion)}
-                <span>{insertion.label()}</span>
-            </button>
-        }
-    };
-
-    html! {
-        <div class="segmented-column">
-            { for Insertion::CHAINS.iter().copied().map(button) }
-        </div>
-    }
+/// The tap points `all` names, each drawn with its own glyph.
+///
+/// Shared with [`crate::components::TapSelect`], so the four buttons in a lane's
+/// menu and the four in a form's are one list said once.
+pub(crate) fn insertion_choices(
+    all: impl IntoIterator<Item = Insertion>,
+) -> Vec<Choice<Insertion>> {
+    all.into_iter()
+        .map(|insertion| {
+            Choice::new(insertion, insertion.label().to_owned())
+                .glyph(tap_glyph(insertion))
+                .key(insertion.short())
+        })
+        .collect()
 }

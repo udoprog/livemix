@@ -122,7 +122,7 @@ const MIX_TABS: &str = "[data-tab^='mix:']";
 /// answer without opening anything — and it stands on the route's own rail, so
 /// every route on screen has one.
 const SOURCE_TAP: &str = "[data-test='source-tap']";
-const TAP_POINTS: &str = ".form-toggle-tap";
+const TAP_POINTS: &str = ".form-toggle-choice";
 
 /// The menu button on the one kind of route strip with no such tap: what a bus
 /// delivers is the finished mix, so there is nothing before it left to read.

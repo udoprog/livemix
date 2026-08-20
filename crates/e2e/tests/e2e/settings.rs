@@ -23,9 +23,9 @@ const RETURN: &str = "[data-test='tracks-return']";
 /// the whole claim is that the menu is not on the page until it is asked for.
 const SOLO_TAP: &str = "[data-test='solo-tap']";
 const CONFIG_METER: &str = "[data-test='config-meter']";
-const TAP_POINTS: &str = ".form-toggle-tap";
-const TAP_POINT_ACTIVE: &str = ".form-toggle-tap.active";
-const TAP_POINT_OTHER: &str = ".form-toggle-tap:not(.active)";
+const TAP_POINTS: &str = ".form-toggle-choice";
+const TAP_POINT_ACTIVE: &str = ".form-toggle-choice.active";
+const TAP_POINT_OTHER: &str = ".form-toggle-choice:not(.active)";
 
 /// The mixer's Edit toggle and what it reveals, for the one test here that
 /// needs a strip to open an edit window on.
@@ -201,12 +201,17 @@ pub async fn the_edit_window_draws_the_same_tap_button(
 /// against: how much room a mix is worked with under full scale, and where a
 /// meter stops drawing anything at all.
 const METERS_TAB: &str = "[data-test='settings-tab-meters']";
-const HEADROOM_OTHER: &str = "[data-test='setting-meters-headroom'] .form-toggle:not(.active)";
-const SILENCE_OTHER: &str = "[data-test='setting-meters-silence'] .form-toggle:not(.active)";
+/// The one button each of those rows answers with, and the list behind it.
+const HEADROOM: &str = "[data-test='meters-headroom']";
+const SILENCE: &str = "[data-test='meters-silence']";
 
-/// Each run in full, which is the same widget the ballistics above them use.
-const HEADROOM: &str = "[data-test='setting-meters-headroom'] .form-toggle";
-const SILENCE: &str = "[data-test='setting-meters-silence'] .form-toggle";
+/// Every meters row, which is the same widget the tap point above them is.
+const METER_CHOOSERS: &str = "[data-test^='setting-meters-'] .btn.value-select";
+
+/// The answers a chooser puts in the menu it opens, and the one it is at.
+const OPTIONS: &str = "[data-test='select-option']";
+const OPTION_ACTIVE: &str = "[data-test='select-option'].active";
+const OPTION_OTHER: &str = "[data-test='select-option']:not(.active)";
 
 /// Any meter on the mixer behind the settings window. What is read off it is the
 /// property the stylesheet cuts its ladder at.
@@ -244,12 +249,14 @@ pub async fn the_levels_a_meter_is_read_against_are_settings(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(METERS_TAB).await?.click().await?;
 
-    // Runs of named answers, like the ballistics above them: these are the
-    // conventions a desk is run to, and a headroom of -17 is nobody's.
-    driver.wait_count(HEADROOM, 5).await?;
-    driver.wait_count(SILENCE, 5).await?;
+    // **Every row on this page answers with its answer**, the way the tap point
+    // does: one button, and the list behind it. Five of them, and not one is a
+    // run of every answer standing on the page.
+    driver.wait_count(METER_CHOOSERS, 5).await?;
+    driver.wait_count(OPTIONS, 0).await?;
+    driver.snapshot("meters-page").await?;
 
-    driver.press_nth(HEADROOM_OTHER, 0).await?;
+    choose(driver, HEADROOM).await?;
 
     driver
         .wait_until("the meters to be banded at the new headroom", async || {
@@ -259,7 +266,7 @@ pub async fn the_levels_a_meter_is_read_against_are_settings(
 
     // And the floor, which cuts the same ladder from the other end.
     let banded = warn_stop(driver).await?;
-    driver.press_nth(SILENCE_OTHER, 0).await?;
+    choose(driver, SILENCE).await?;
 
     driver
         .wait_until("the meters to be cut off at the new floor", async || {
@@ -268,6 +275,33 @@ pub async fn the_levels_a_meter_is_read_against_are_settings(
         .await?;
 
     Ok(())
+}
+
+/// Open one chooser and take an answer that is not the one it is at.
+///
+/// The whole gesture the shape is about: the page carries the answer, the list
+/// is what a press asks for, and taking one from it puts the list away again.
+async fn choose(driver: &TestDriver, button: &str) -> Result<()> {
+    let before = driver.find_one_by(button).await?.text().await?;
+
+    driver.find_one_by(button).await?.click().await?;
+
+    // The answers, with the one it is at marked — which is what makes the list
+    // a reading as well as a choice.
+    driver.wait_count(OPTION_ACTIVE, 1).await?;
+    driver.snapshot("meters-menu").await?;
+
+    driver.press_nth(OPTION_OTHER, 0).await?;
+
+    // Taking one puts the list away: the button is about to say the answer, and
+    // a list left standing over it is the same fact said twice.
+    driver.wait_count(OPTIONS, 0).await?;
+
+    driver
+        .wait_until("the button to name what was just chosen", async || {
+            Ok(driver.find_one_by(button).await?.text().await? != before)
+        })
+        .await
 }
 
 /// Where the ladder turns amber, as the meter itself carries it.

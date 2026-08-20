@@ -31,7 +31,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Channel, SampleSource, Toggle};
+use crate::components::{Channel, SampleSource, TapSelect, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 
@@ -720,27 +720,19 @@ impl Sidechains {
             .map(|p| AttrValue::from(p.name.clone()))
             .unwrap_or_else(|| self.l10n.text("fx-sidechain-missing"));
 
-        let taps = Insertion::ALL.iter().copied().map(|insertion| {
-            let active = d.sidechain.insertion.is_post_fader() == insertion.is_post_fader()
-                && d.sidechain.insertion.has_effects() == insertion.has_effects();
-
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::SetTap(host, plugin, insertion));
-
-            html! {
-                <button
-                    type="button"
-                    class={classes!("form-toggle", active.then_some("active"))}
-                    aria-pressed={active.to_string()}
-                    data-test="sidechain-tap"
-                    data-insertion={insertion.short()}
-                    {onclick}
-                >
-                    {insertion.label()}
-                </button>
-            }
-        });
+        // Where on the source the key is taken, as the one button saying where it
+        // is taken now: the same control the strip's own tap is, and the same
+        // menu behind it. It was a run of all four standing in the panel, which
+        // is a column of buttons three of which are always wrong.
+        let tap = html! {
+            <TapSelect
+                current={d.sidechain.insertion}
+                prompt={self.l10n.text("fx-sidechain-tap")}
+                test="sidechain-tap"
+                onchange={ctx.link().callback(move |insertion| {
+                    Msg::SetTap(host, plugin, insertion)
+                })} />
+        };
 
         // The channel grid is the source's width against the detector's, which
         // is the source's own: a detector is reading a level, so there is no
@@ -777,7 +769,7 @@ impl Sidechains {
 
                 <div class="sidechains-detail-tap">
                     <span>{self.l10n.text("fx-sidechain-tap")}</span>
-                    <div class="segmented-column">{ for taps }</div>
+                    {tap}
                 </div>
 
                 if width > 1 {

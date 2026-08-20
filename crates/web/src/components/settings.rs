@@ -32,7 +32,7 @@ use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
-use crate::components::{Switch, TapSelect};
+use crate::components::{Choice, Select, Switch, TapSelect};
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
@@ -635,43 +635,38 @@ impl Settings {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("meters-global-hint")}</span>
 
-                {self.setting("meters-attack", "meters-attack-hint", options(
-                    Attack::ALL,
+                {self.chooser("meters-attack", "meters-attack-hint",
+                    self.named(Attack::ALL, |value| value.label()),
                     config.attack,
-                    |value: Attack| self.l10n.text(value.label()),
                     link.callback(Msg::SetAttack),
-                ), Some(link.callback(move |()| Msg::SetAttack(fresh.attack))))}
+                    link.callback(move |()| Msg::SetAttack(fresh.attack)))}
 
-                {self.setting("meters-release", "meters-release-hint", options(
-                    Release::ALL,
+                {self.chooser("meters-release", "meters-release-hint",
+                    self.named(Release::ALL, |value| value.label()),
                     config.release,
-                    |value: Release| self.l10n.text(value.label()),
                     link.callback(Msg::SetRelease),
-                ), Some(link.callback(move |()| Msg::SetRelease(fresh.release))))}
+                    link.callback(move |()| Msg::SetRelease(fresh.release)))}
 
-                {self.setting("meters-peak", "meters-peak-hint", options(
-                    PeakHold::ALL,
+                {self.chooser("meters-peak", "meters-peak-hint",
+                    self.named(PeakHold::ALL, |value| value.label()),
                     config.peak,
-                    |value: PeakHold| self.l10n.text(value.label()),
                     link.callback(Msg::SetPeak),
-                ), Some(link.callback(move |()| Msg::SetPeak(fresh.peak))))}
+                    link.callback(move |()| Msg::SetPeak(fresh.peak)))}
 
-                // The one answer here that is a *value* rather than a word, so
-                // it is the one whose buttons read the value; see
+                // The two answers here that are *values* rather than words, so
+                // they are the ones whose rows read the value; see
                 // `Headroom::label`.
-                {self.setting("meters-headroom", "meters-headroom-hint", options(
-                    Headroom::ALL,
+                {self.chooser("meters-headroom", "meters-headroom-hint",
+                    valued(Headroom::ALL, |value| value.label()),
                     config.headroom,
-                    |value: Headroom| AttrValue::from(value.label()),
                     link.callback(Msg::SetHeadroom),
-                ), Some(link.callback(move |()| Msg::SetHeadroom(fresh.headroom))))}
+                    link.callback(move |()| Msg::SetHeadroom(fresh.headroom)))}
 
-                {self.setting("meters-silence", "meters-silence-hint", options(
-                    Silence::ALL,
+                {self.chooser("meters-silence", "meters-silence-hint",
+                    valued(Silence::ALL, |value| value.label()),
                     config.silence,
-                    |value: Silence| AttrValue::from(value.label()),
                     link.callback(Msg::SetSilence),
-                ), Some(link.callback(move |()| Msg::SetSilence(fresh.silence))))}
+                    link.callback(move |()| Msg::SetSilence(fresh.silence)))}
             </div>
         }
     }
@@ -1229,13 +1224,10 @@ impl Settings {
             }
         };
 
-        let modes = SoloMode::ALL.iter().copied().map(|mode| {
-            self.choice(
-                self.l10n.text(mode_label(mode)),
-                solo.mode == mode,
-                link.callback(move |()| Msg::SetSoloMode(mode)),
-            )
-        });
+        let modes = SoloMode::ALL
+            .into_iter()
+            .map(|mode| Choice::new(mode, self.l10n.text(mode_label(mode))))
+            .collect::<Vec<_>>();
 
         // `Auto` is the one mode whose meaning depends on the machine, and the
         // surprise in it is that flagging an output as a monitor silently
@@ -1283,9 +1275,19 @@ impl Settings {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("solo-hint")}</span>
 
+                // The same control every other closed choice on these pages is,
+                // and the reading under it is what `Auto` resolved to; see
+                // `Settings::chooser`, which is this said in one call for the
+                // rows that have nothing under them.
                 {self.setting("solo-mode", "solo-mode-hint", html! {
                     <>
-                        <div class="segmented-column" data-test="solo-mode">{ for modes }</div>
+                        <Select<SoloMode>
+                            current={solo.mode}
+                            options={modes}
+                            prompt={self.l10n.text("solo-mode")}
+                            help={self.l10n.text("solo-mode-hint")}
+                            test="solo-mode"
+                            onchange={link.callback(Msg::SetSoloMode)} />
                         {in_force}
                     </>
                 }, Some(link.callback(move |()| Msg::SetSoloMode(fresh.mode))))}
@@ -1418,20 +1420,16 @@ impl Settings {
                 // A zoom has to hold something still, and which of the two is
                 // right depends on what the hand is doing rather than on
                 // anything livemix can work out; see `api::ZoomFocus`.
-                {self.setting("tracks-zoom-focus", "tracks-zoom-focus-hint", html! {
-                    <div class="segmented-column" data-test="tracks-zoom-focus">
-                        {for api::ZoomFocus::ALL.into_iter().map(|focus| self.choice(
-                            self.l10n.text(match focus {
-                                api::ZoomFocus::Playhead => "tracks-zoom-focus-playhead",
-                                api::ZoomFocus::Pointer => "tracks-zoom-focus-pointer",
-                            }),
-                            focus == ctx.props().tracks.zoom_focus,
-                            link.callback(move |()| Msg::SetZoomFocus(focus)),
-                        ))}
-                    </div>
-                }, Some(link.callback(|()| {
-                    Msg::SetZoomFocus(api::TracksConfig::default().zoom_focus)
-                })))}
+                {self.chooser("tracks-zoom-focus", "tracks-zoom-focus-hint",
+                    self.named(api::ZoomFocus::ALL, |focus| match focus {
+                        api::ZoomFocus::Playhead => "tracks-zoom-focus-playhead",
+                        api::ZoomFocus::Pointer => "tracks-zoom-focus-pointer",
+                    }),
+                    ctx.props().tracks.zoom_focus,
+                    link.callback(Msg::SetZoomFocus),
+                    link.callback(|()| {
+                        Msg::SetZoomFocus(api::TracksConfig::default().zoom_focus)
+                    }))}
 
                 // Rehearsing a passage against editing one; see
                 // `api::TracksConfig::return_on_stop`.
@@ -1592,6 +1590,62 @@ impl Settings {
     /// row that had left the run. Its two elements are the same two cells every
     /// other row has, so the field begins exactly where the addresses above it
     /// do and ends where the row does.
+    /// A setting whose answers are a closed list: one row, one button showing
+    /// the answer, and the rest in the menu behind it.
+    ///
+    /// **The same control the tap point is** ([`Select`], which
+    /// [`TapSelect`] is also built on). It was a run of every answer, which is a
+    /// column of buttons all but one of which are always wrong, standing
+    /// permanently in a form whose other rows are one control each — and it grew
+    /// the form to the width of the longest name whether or not anybody was
+    /// choosing. The strip settled that argument for tap points; this is the
+    /// same answer given to every other closed choice on these pages, so a
+    /// setting does not look like a different kind of question depending on
+    /// which page it is on.
+    ///
+    /// The message key names the row, heads the menu and is what a browser test
+    /// presses it by, which is the arrangement every other row here already has.
+    /// The answers of a setting whose names are *words*, resolved against the
+    /// language the page is being read in.
+    fn named<T, const N: usize>(
+        &self,
+        all: [T; N],
+        key: impl Fn(T) -> &'static str,
+    ) -> Vec<Choice<T>>
+    where
+        T: Copy,
+    {
+        all.into_iter()
+            .map(|value| Choice::new(value, self.l10n.text(key(value))))
+            .collect()
+    }
+
+    fn chooser<T>(
+        &self,
+        key: &'static str,
+        hint: &'static str,
+        options: Vec<Choice<T>>,
+        current: T,
+        on_change: Callback<T>,
+        reset: Callback<()>,
+    ) -> Html
+    where
+        T: Copy + PartialEq + 'static,
+    {
+        let control = html! {
+            <Select<T>
+                {current}
+                {options}
+                prompt={self.l10n.text(key)}
+                help={self.l10n.text(hint)}
+                test={key}
+                onchange={on_change}
+            />
+        };
+
+        self.setting(key, hint, control, Some(reset))
+    }
+
     fn choice_field(
         &self,
         label: impl Into<Html>,
@@ -1859,44 +1913,26 @@ fn mode_label(mode: SoloMode) -> &'static str {
     }
 }
 
+/// The answers of a setting whose names are *values*: a number with a unit on
+/// it, which is the same in every language livemix is read in — exactly as a
+/// plugin parameter's reading is.
+///
+/// A free function rather than a method beside [`Settings::named`], because
+/// there is no language to resolve these against and so nothing to ask of
+/// `self`.
+fn valued<T, const N: usize>(all: [T; N], label: impl Fn(T) -> &'static str) -> Vec<Choice<T>>
+where
+    T: Copy,
+{
+    all.into_iter()
+        .map(|value| Choice::new(value, label(value)))
+        .collect()
+}
+
 /// What a resolved mode is called, for saying which one `Auto` settled on.
 fn routing_label(routing: SoloRouting) -> &'static str {
     match routing {
         SoloRouting::Cue => "solo-mode-cue",
         SoloRouting::InPlace => "solo-mode-in-place",
-    }
-}
-
-/// A button per choice, with the current one marked, for settings whose choices
-/// are a named list rather than an on and an off.
-fn options<T, const N: usize>(
-    all: [T; N],
-    current: T,
-    label: impl Fn(T) -> AttrValue,
-    on_change: Callback<T>,
-) -> Html
-where
-    T: Copy + PartialEq + 'static,
-{
-    let button = |value: T| {
-        let active = value == current;
-        let onclick = on_change.reform(move |_: MouseEvent| value);
-
-        html! {
-            <button
-                type="button"
-                class={classes!("form-toggle", active.then_some("active"))}
-                aria-pressed={active.to_string()}
-                {onclick}
-            >
-                {label(value)}
-            </button>
-        }
-    };
-
-    html! {
-        <div class="segmented-column">
-            { for all.into_iter().map(button) }
-        </div>
     }
 }

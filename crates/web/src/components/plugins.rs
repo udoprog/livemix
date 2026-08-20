@@ -14,6 +14,7 @@ use web_sys::{Document, Element, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
+use crate::components::insertion_toggle;
 use crate::components::{ControlAddress, PluginPicker, plugin_curve, plugin_icon};
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
@@ -1450,36 +1451,23 @@ impl Plugins {
 
         // Where on the source the key is taken. Only once there is a source: an
         // insertion point on nothing is a control that cannot be read.
+        // Where on the source the key is taken. Only once there is a source: an
+        // insertion point on nothing is a control that cannot be read.
+        //
+        // Drawn by `insertion_toggle`, which is where the four points are drawn
+        // for everything else: this was the same four buttons written out again,
+        // which is how a tap point here comes to look like a different control
+        // from a tap point anywhere else. A *run* is right here because this is
+        // already inside a menu — it is the list `Select` would have opened.
         let taps = current.is_keyed().then(|| {
-            let button = |insertion: Insertion| {
-                let active = current.insertion.is_post_fader() == insertion.is_post_fader()
-                    && current.insertion.has_effects() == insertion.has_effects();
-
-                let onclick =
-                    link.callback(move |_: MouseEvent| Msg::SetSidechainTap(id, insertion));
-
-                html! {
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", active.then_some("active"))}
-                        aria-pressed={active.to_string()}
-                        data-test="plugin-source-tap"
-                        data-insertion={insertion.short()}
-                        {onclick}
-                    >
-                        {insertion.label()}
-                    </button>
-                }
-            };
+            let on_change = link.callback(move |insertion| Msg::SetSidechainTap(id, insertion));
 
             html! {
                 <>
                     <div class="context-menu-header">
                         {self.l10n.text("fx-sidechain-tap")}
                     </div>
-                    <div class="segmented-column">
-                        { for Insertion::ALL.iter().copied().map(button) }
-                    </div>
+                    {insertion_toggle(current.insertion, on_change)}
                 </>
             }
         });

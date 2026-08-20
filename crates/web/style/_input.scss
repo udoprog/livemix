@@ -550,10 +550,15 @@ input {
     border-bottom-width: 0;
 }
 
-// A toggle that names a tap point: the glyph for it above its label, so the
-// four of them read as four pictures of the same strip with the caret in four
-// places. The label stays because a picture is quicker to compare than to learn.
-.form-toggle-tap {
+// A toggle that names one answer *with a picture of it*: the glyph beside the
+// label, so a run of them reads as a set of pictures to compare rather than a
+// list to learn. The label stays, because a picture is quicker to compare than
+// it is to learn.
+//
+// Named for what it is rather than for the tap points that were its only user:
+// `components::choices` puts it on any answer carrying a glyph, and a generic
+// row wearing a class called `-tap` is how the next one comes to be a near-copy.
+.form-toggle-choice {
     display: flex;
     flex-direction: row;
     align-items: center;

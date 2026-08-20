@@ -82,7 +82,9 @@ mod inspector;
 pub(crate) use self::inspector::Inspector;
 
 mod config;
-pub(crate) use self::config::{Config, ConfigTarget, fader_toggle, insertion_toggle, tap_glyph};
+pub(crate) use self::config::{
+    Config, ConfigTarget, insertion_choices, insertion_toggle, tap_glyph,
+};
 
 mod clock;
 pub(crate) use self::clock::ClockStatus;
@@ -107,6 +109,9 @@ pub(crate) use self::color_input::ColorInput;
 
 mod switch;
 pub(crate) use self::switch::Switch;
+
+mod select;
+pub(crate) use self::select::{Choice, Face, Select, choices};
 
 mod tap_select;
 pub(crate) use self::tap_select::TapSelect;
