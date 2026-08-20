@@ -2439,3 +2439,47 @@ pub async fn a_drop_below_a_docked_window_divides_the_dock(
 
     Ok(())
 }
+
+/// **The middle button closes a window from its titlebar, tabs or no tabs.**
+///
+/// It closed a *tab*, which is the gesture every tabbed thing has — and a box
+/// holding one window draws its name in the titlebar instead of a tab, so the
+/// gesture stopped working at exactly the box most likely to be closed. The bar
+/// and the tab are one row (`title` is `tabs.is_none()`); they answer the same
+/// press.
+#[tracing::instrument(skip_all)]
+pub async fn the_middle_button_closes_a_window_from_its_titlebar(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SETTINGS: &str = "[data-window='settings']";
+
+    driver.wait_page("page-mix").await?;
+
+    // A box of its own, in a dock of its own, with no tab row: the case the
+    // gesture could not reach.
+    driver.open_window("status-settings").await?;
+    driver.wait_count(SETTINGS, 1).await?;
+    driver.wait_count(TABS, 0).await?;
+
+    let bar = driver
+        .find_one_by(&format!("{SETTINGS} .window-title"))
+        .await?;
+
+    driver.middle_click(&bar).await?;
+    driver.wait_count(SETTINGS, 0).await?;
+
+    // And the buttons standing in that bar are still their own: a middle press
+    // aimed at one of them is not a press on the bar behind it.
+    driver.open_window("status-settings").await?;
+    driver.wait_count(SETTINGS, 1).await?;
+
+    let maximize = driver
+        .find_one_by(&format!("{SETTINGS} [data-test='window-maximize']"))
+        .await?;
+
+    driver.middle_click(&maximize).await?;
+    driver.wait_count(SETTINGS, 1).await?;
+
+    Ok(())
+}

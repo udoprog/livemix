@@ -4567,8 +4567,30 @@ impl WindowManager {
         let on_restore = link.callback(move |_| Msg::RestoreLayout(id));
         let on_close = link.callback(move |_| Msg::Close(kind));
         let on_release = link.callback(|_: MouseEvent| Msg::DragEnd(true));
-        let on_drag_start =
-            link.callback(move |e: MouseEvent| Msg::DragStart(id, DragFrom::Titlebar, e));
+
+        // The middle button closes, on the titlebar exactly as on a tab — a box
+        // holding one window draws its name in the titlebar *instead* of a tab
+        // (`title` is `tabs.is_none()`), so a gesture that worked only on a tab
+        // was one that stopped working the moment a box was down to one window,
+        // which is the box most likely to be closed.
+        let on_drag_start = link.callback(move |e: MouseEvent| {
+            // A middle press is never a drag, and taking it here is also what
+            // keeps the browser's own middle-press gesture (autoscroll) from
+            // being armed over the surface.
+            if e.button() == MIDDLE_BUTTON {
+                e.prevent_default();
+                return Msg::Nothing;
+            }
+
+            Msg::DragStart(id, DragFrom::Titlebar, e)
+        });
+
+        let on_aux_close = link.batch_callback(move |e: MouseEvent| {
+            (e.button() == MIDDLE_BUTTON && kind.closable()).then(|| {
+                e.prevent_default();
+                Msg::Close(kind)
+            })
+        });
 
         let body = match kind {
             WindowKind::Mix(view) => html! {
@@ -4874,6 +4896,7 @@ impl WindowManager {
                         )}
                         ref={self.title_ref(id)}
                         onmousedown={on_drag_start}
+                        onauxclick={on_aux_close}
                         // See the tab's own release handler: a press that beats
                         // the render adding the catcher has to end somewhere,
                         // and this is the only element it can still be over.
@@ -4893,6 +4916,11 @@ impl WindowManager {
                         <span
                             class="window-actions"
                             onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
+                            // And the middle button, which the bar behind these
+                            // now closes on: a press aimed at one of the buttons
+                            // is that button's press and not the bar's, whichever
+                            // button of the mouse it was made with.
+                            onauxclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
                         >
                             {self.window_tools(ctx, kind)}
                             {restore}
@@ -5559,6 +5587,12 @@ impl WindowManager {
             });
 
             let onauxclick = ctx.link().batch_callback(move |e: MouseEvent| {
+                // The titlebar behind this row closes on the middle button too,
+                // and a tab is a press on *that* window: both handlers taking
+                // one press would close the tab and then whatever was in front
+                // of it.
+                e.stop_propagation();
+
                 (e.button() == MIDDLE_BUTTON && kind.closable()).then(|| {
                     e.prevent_default();
                     Msg::Close(kind)

@@ -664,6 +664,30 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Press the middle button over an element.
+    ///
+    /// **Dispatched rather than performed**, for [`Self::wheel`]'s reason: this
+    /// client's action chain names the left and right buttons and not the
+    /// middle one. The whole gesture is delivered — the press, the release and
+    /// the `auxclick` the browser makes of the pair — because a surface that
+    /// answers the middle button answers it in two places at once: the press,
+    /// which is where a drag would otherwise start and where the browser's own
+    /// autoscroll is armed, and the click, which is where the thing is done.
+    pub async fn middle_click(&self, element: &TestElement) -> Result<()> {
+        tracing::trace!("Middle-clicking an element");
+
+        let script = "for (const type of ['mousedown', 'mouseup', 'auxclick']) {\
+             arguments[0].dispatchEvent(new MouseEvent(type, \
+             { button: 1, buttons: 4, bubbles: true, cancelable: true })); \
+         }";
+
+        self.inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
     /// Carry a held drag somewhere else without letting go of it.
     ///
     /// **What a drag is worth testing is what it draws while it is happening**,

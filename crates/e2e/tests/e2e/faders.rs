@@ -109,13 +109,19 @@ pub async fn a_fader_is_drawn_to_the_room_it_is_given(
     driver.set_window_size(TALL.0, TALL.1).await?;
     driver.wait_count(BUS_FADER, 1).await?;
 
+    // Nothing on a fader is drawn until the observer it holds has measured the
+    // box, which is a frame or two after the element is there — so this is
+    // waited for rather than looked at, exactly as the resize below is. The
+    // element existing was the snapshot of a page still moving.
+    driver
+        .wait_until("the fader to be drawn on", async || {
+            let drawn = measure(driver).await?;
+            Ok(drawn.thumb > 0.0 && drawn.marks > 0)
+        })
+        .await?;
+
     let tall = measure(driver).await?;
     driver.snapshot("fader-tall").await?;
-
-    ensure!(
-        tall.thumb > 0.0 && tall.marks > 0,
-        "a fader came up with nothing drawn on it: {tall:?}"
-    );
 
     driver.set_window_size(SHORT.0, SHORT.1).await?;
 

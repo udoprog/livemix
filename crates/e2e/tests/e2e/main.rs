@@ -104,6 +104,7 @@ e2e::harness! {
         a_drop_region_stands_where_the_window_would_land,
         a_drop_where_the_window_already_is_offers_nothing,
         a_drop_below_a_docked_window_divides_the_dock,
+        the_middle_button_closes_a_window_from_its_titlebar,
         a_strips_controls_can_be_reached_by_keyboard,
     },
     persistence::{
