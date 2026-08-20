@@ -66,9 +66,15 @@ pub async fn solo_does_not_move_the_fader(driver: &mut TestDriver, _: &mut Sessi
     Ok(())
 }
 
-/// The cap on the fader, and one mark of the scale beside it.
+/// The cap on the fader, and the ladder beside it.
 const BUS_THUMB: &str = "strip[data-target-type='bus'] fader-thumb";
-const BUS_MARKS: &str = "strip[data-target-type='bus'] fader-mark";
+
+/// The ladder is two stroked paths rather than a box per mark, so how many marks
+/// were drawn is counted in the drawing: one `M` per mark, which is what a
+/// subpath is. The *drawing* is the thing being asked about either way — an
+/// attribute counting them for the sake of a test would be scaffolding, and one
+/// that could disagree with what is on screen.
+const BUS_MARKS: &str = "strip[data-target-type='bus'] .fader-tick";
 
 /// Two window heights far enough apart that the group has to give something up
 /// between them. The mixer's fader asks for four hundred pixels and holds it
@@ -156,7 +162,12 @@ struct Drawn {
 async fn measure(driver: &TestDriver) -> Result<Drawn> {
     let height = px(&driver.find_one_by(BUS_FADER).await?.css("height").await?);
     let thumb = px(&driver.find_one_by(BUS_THUMB).await?.css("height").await?);
-    let marks = driver.find_all(By::Css(BUS_MARKS)).await?.len();
+
+    let mut marks = 0;
+
+    for path in driver.find_all(By::Css(BUS_MARKS)).await? {
+        marks += path.attr("d").await?.matches('M').count();
+    }
 
     Ok(Drawn {
         height,

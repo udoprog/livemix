@@ -475,16 +475,24 @@ fader {
     }
 }
 
-// One mark of the scale. Where it stands, how long it is and how thick are all
-// written on it by the component; what is here is that a mark is centred on the
-// level it names rather than hanging below it.
-fader-mark {
-    display: block;
+// The ladder: one stroked path per thickness, filling the box. Where each mark
+// stands and how long it is are in the path the component builds; how thick it
+// is rides on the path as one inline number. See `scale_of` for why it is a
+// drawing rather than a box per mark.
+.fader-ticks {
     position: absolute;
-    transform: translateY(50%);
-    background: $text-color;
-    border-radius: $border-radius-sm;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
+}
+
+// A mark is centred on the level it names, which is what a stroke down the
+// middle of a line already is; the round cap is the radius the boxes had.
+.fader-tick {
+    fill: none;
+    stroke: $text-color;
+    stroke-linecap: round;
 }
 
 // And the number beside it, set against the left edge of the fader so the marks

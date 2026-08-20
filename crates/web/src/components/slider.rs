@@ -828,7 +828,7 @@ impl Slider {
         }
 
         if self.drawn.scale_differs(&drawn) {
-            self.scale = scale_of(&self.marks, &drawn);
+            self.scale = scale_of(&self.marks, &drawn, width, height);
         }
 
         self.thumb = (drawn.thumb, drawn.thumb * THUMB_RATIO);
@@ -841,29 +841,61 @@ impl Slider {
 ///
 /// A free function rather than a method, so it borrows the marks and the layout
 /// and leaves the component free to be assigned the result.
-fn scale_of(marks: &[Mark], drawn: &Drawn) -> Html {
-    let mut html = Vec::with_capacity(drawn.ticks.len() + drawn.labelled.len());
+///
+/// **The ladder is two paths, not fifty elements.** A mark is a rule a couple of
+/// pixels thick, and fifty of them per fader across a mixer full of strips is a
+/// thousand absolutely positioned boxes for the browser to lay out and paint —
+/// which is what "the fader is laggy" was. They are one stroked path per
+/// thickness now: the ends stay round because a round cap is what a stroke has,
+/// and the drawing costs two nodes whatever the ladder holds.
+///
+/// **The numbers stay HTML**, which is the split the analyzer already makes
+/// (`components/rta.rs`): the box is stretched to whatever the fader is, so
+/// anything inside it is stretched with it, and a rule does not mind while a
+/// glyph does. What it costs the marks is a fraction of a pixel of thickness
+/// between one rebuild of the drawing and the next — which is the tolerance
+/// [`Drawn`] is built out of in the first place.
+fn scale_of(marks: &[Mark], drawn: &Drawn, width: f64, height: f64) -> Html {
+    let mut html = Vec::with_capacity(drawn.labelled.len() + 1);
+
+    let mut major = String::new();
+    let mut minor = String::new();
 
     for &index in &drawn.ticks {
         let mark = &marks[index];
-        let bottom = at_travel(mark.at);
 
-        let (length, thickness) = if mark.major {
-            (MAJOR_LENGTH, drawn.major)
+        // Down the box, where the marks are placed up it: the viewport's origin
+        // is its top corner and a fader's travel is read from the bottom.
+        let y = height * (1.0 - at_travel(mark.at) / 100.0);
+
+        let (length, into) = if mark.major {
+            (MAJOR_LENGTH, &mut major)
         } else {
-            (MINOR_LENGTH, drawn.minor)
+            (MINOR_LENGTH, &mut minor)
         };
 
-        let mut style = String::new();
-        _ = write!(
-            style,
-            "bottom:{bottom:.3}%;height:{thickness:.2}px;left:{:.2}%;right:{:.2}%",
-            (1.0 - length) * 50.0,
-            (1.0 - length) * 50.0
-        );
+        let inset = (1.0 - length) * 0.5 * width;
 
-        html.push(html! { <fader-mark {style}></fader-mark> });
+        _ = write!(
+            into,
+            "M{inset:.2} {y:.2}h{:.2}",
+            (width - inset * 2.0).max(0.0)
+        );
     }
+
+    // Stretched to the box rather than fitted to it, so one drawing serves every
+    // size between two rebuilds; see above.
+    html.push(html! {
+        <svg
+            class="fader-ticks"
+            viewBox={format!("0 0 {width:.2} {height:.2}")}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+        >
+            <path class="fader-tick" d={major} style={format!("stroke-width:{:.2}", drawn.major)} />
+            <path class="fader-tick" d={minor} style={format!("stroke-width:{:.2}", drawn.minor)} />
+        </svg>
+    });
 
     for &index in &drawn.labelled {
         let mark = &marks[index];
