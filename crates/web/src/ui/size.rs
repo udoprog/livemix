@@ -17,9 +17,10 @@
 //!
 //! So the measurement is taken explicitly and handed back.
 
+use js_sys::Array;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
-use web_sys::{Element, ResizeObserver};
+use web_sys::{Element, ResizeObserver, ResizeObserverEntry, ResizeObserverSize};
 use yew::prelude::*;
 
 /// A [`ResizeObserver`] on one element, reporting what it measures.
@@ -28,14 +29,18 @@ use yew::prelude::*;
 /// callback the browser is holding.
 pub(crate) struct SizeWatch {
     observer: Option<ResizeObserver>,
+    /// What is already being watched, so a re-render does not take the
+    /// observation out and put it back; see [`SizeWatch::watch`].
+    observed: Option<Element>,
     /// Held only so it outlives the registration.
-    _callback: Option<Closure<dyn FnMut()>>,
+    _callback: Option<Closure<dyn FnMut(Array)>>,
 }
 
 impl SizeWatch {
     pub(crate) const fn new() -> Self {
         Self {
             observer: None,
+            observed: None,
             _callback: None,
         }
     }
@@ -70,17 +75,24 @@ impl SizeWatch {
     /// A fader is the case: how tall its thumb stands is a share of the width it
     /// is drawn at, capped by the travel it would otherwise eat, so neither
     /// number answers on its own.
+    ///
+    /// **The size comes off the entry, never off the element.** A callback that
+    /// asks `getBoundingClientRect` forces the browser to lay the page out then
+    /// and there, and it does it once per watched element per frame — which
+    /// while a window is being dragged is a layout flush per fader per frame,
+    /// and is what made resizing a mixer crawl. The observer has already
+    /// measured; the entry is that measurement.
     pub(crate) fn watch(&mut self, node: &NodeRef, on_size: Callback<(f64, f64)>) {
         if self.observer.is_none() {
-            let node = node.clone();
-
-            let callback = Closure::<dyn FnMut()>::new(move || {
-                let Some(element) = node.cast::<Element>() else {
+            let callback = Closure::<dyn FnMut(Array)>::new(move |entries: Array| {
+                let Some(entry) = entries.iter().next_back() else {
                     return;
                 };
 
-                let rect = element.get_bounding_client_rect();
-                let (width, height) = (rect.width(), rect.height());
+                let entry = entry.unchecked_into::<ResizeObserverEntry>();
+                let Some((width, height)) = border_box(&entry) else {
+                    return;
+                };
 
                 // A size of zero is an element that is not being drawn: a window
                 // put away, a page not on show. Answering it would report every
@@ -99,14 +111,49 @@ impl SizeWatch {
             self._callback = Some(callback);
         }
 
-        if let (Some(observer), Some(element)) = (self.observer.as_ref(), node.cast::<Element>()) {
+        let Some(element) = node.cast::<Element>() else {
+            return;
+        };
+
+        // **Observed once, not once per render.** `observe` on an element
+        // already being watched drops the observation and takes out a new one,
+        // whose last reported size is nothing — so it reports again on the next
+        // frame. Called from every `rendered`, as it is, that is a spurious
+        // callback for every render of every watched component.
+        if self.observed.as_ref() == Some(&element) {
+            return;
+        }
+
+        if let Some(observer) = self.observer.as_ref() {
             observer.observe(&element);
+            self.observed = Some(element);
         }
     }
 
     pub(crate) fn disconnect(&mut self) {
+        self.observed = None;
+
         if let Some(observer) = self.observer.take() {
             observer.disconnect();
         }
     }
+}
+
+/// One entry's border box, which is what `getBoundingClientRect` used to answer
+/// here: padding and border included, so every threshold written against the old
+/// reading still means what it meant.
+///
+/// The two sizes are *logical* — inline and block — which are width and height
+/// for everything watched here, none of which is in a vertical writing mode. The
+/// content box is the fallback, for the rare browser that reports one and not
+/// the other; it is a little smaller wherever the element has padding, which is
+/// worth having over no reading at all.
+fn border_box(entry: &ResizeObserverEntry) -> Option<(f64, f64)> {
+    if let Some(size) = entry.border_box_size().iter().next() {
+        let size = size.unchecked_into::<ResizeObserverSize>();
+        return Some((size.inline_size(), size.block_size()));
+    }
+
+    let rect = entry.content_rect();
+    Some((rect.width(), rect.height()))
 }

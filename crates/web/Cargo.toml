@@ -66,6 +66,12 @@ features = [
     "PointerEvent",
     "Performance",
     "ResizeObserver",
+    # The observer has already measured by the time it calls back, so the entry
+    # is read instead of the element: asking an element its size forces a layout,
+    # and doing that once per watched box per frame is what a window drag costs.
+    "ResizeObserverEntry",
+    "ResizeObserverSize",
+    "DomRectReadOnly",
     "Storage",
     # Reading what the address says about how this page was opened, which is
     # where the connection's own format is asked for; see `crate::query`.

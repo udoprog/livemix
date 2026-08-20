@@ -120,6 +120,22 @@ const MAJOR_THICKNESS: f64 = 0.008;
 const MINOR_THICKNESS: f64 = 0.005;
 const THICKNESS_MIN: f64 = 1.0;
 
+/// How finely the drawing follows the box, per length it is built from.
+///
+/// **A resize that lands on the same drawing is not a redraw.** An observer
+/// reports every frame a window is being dragged, and answering each one is a
+/// re-render per fader per frame — a mixer full of strips crawls. So the box is
+/// not what is compared: [`Drawn`] is, which is the drawing the box works out
+/// to, and these are the steps below which two of them are the same drawing.
+///
+/// A step each rather than one shared, because the three lengths are three
+/// orders of size: a thumb is tens of pixels and two of them are invisible on
+/// it; a number is set in whole points; a mark is one to three pixels long and a
+/// whole one would be a third of it.
+const THUMB_STEP: f64 = 2.0;
+const LABEL_STEP: f64 = 1.0;
+const THICKNESS_STEP: f64 = 0.5;
+
 /// The numbers a fader's scale carries, and how readily each is given up as
 /// there is less room for them.
 ///
@@ -299,22 +315,104 @@ fn at_db(db: f32) -> f64 {
 /// Greedy by rank rather than along the travel: a scale thinned from one end
 /// down loses whichever mark happens to fall next to one already kept, which on
 /// a fader is as likely to be unity as it is a tick nobody would miss.
-fn thin(marks: &[Mark], travel: f64, gap: f64, labelled: bool) -> Vec<&Mark> {
-    let mut kept: Vec<&Mark> = Vec::new();
+///
+/// Answers *which* marks rather than the marks themselves, because the answer is
+/// then something two layouts can be compared by — and a resize that keeps the
+/// same marks is one that need not rebuild any of them. See [`Drawn`].
+fn thin(marks: &[Mark], travel: f64, gap: f64, labelled: bool) -> Vec<usize> {
+    let mut kept: Vec<usize> = Vec::new();
 
     for rank in 0..=MINOR_RANK {
-        for mark in marks {
+        for (index, mark) in marks.iter().enumerate() {
             if mark.rank != rank || (labelled && mark.label.is_none()) {
                 continue;
             }
 
-            if kept.iter().all(|k| (k.at - mark.at).abs() * travel >= gap) {
-                kept.push(mark);
+            if kept
+                .iter()
+                .all(|&k| (marks[k].at - mark.at).abs() * travel >= gap)
+            {
+                kept.push(index);
             }
         }
     }
 
     kept
+}
+
+/// The drawing as the box works out to it, and the whole of what a resize is
+/// compared by.
+///
+/// **The two halves cost wildly different amounts.** The thumb is one inline
+/// style on one element; the scale is fifty. So they are compared separately:
+/// a fader whose thumb moved a pixel restates the thumb, and one whose ladder
+/// gained a tick rebuilds the ladder. Rebuilding the ladder for the thumb is
+/// what made dragging a window edge crawl.
+#[derive(Debug, Default, PartialEq)]
+struct Drawn {
+    /// How tall the thumb stands, in [`THUMB_STEP`]s. Its width follows.
+    thumb: f64,
+    /// What the numbers are set at, and how thick the two kinds of mark are.
+    label: f64,
+    major: f64,
+    minor: f64,
+    /// Which marks there was room for, and which of those carried a number.
+    ticks: Vec<usize>,
+    labelled: Vec<usize>,
+}
+
+impl Drawn {
+    /// What a box of this size works out to.
+    ///
+    /// Every length is put through [`step`] on the way in, which is what makes
+    /// two nearby boxes compare equal and so cost nothing.
+    fn of(marks: &[Mark], width: f64, height: f64) -> Self {
+        let travel = height * (1.0 - TRAVEL_INSET * 2.0);
+
+        // How big a number can be set here, which is what the column it stands
+        // in will hold. Below the floor it is a smudge rather than a number, and
+        // a fader that narrow has no room for a scale at all.
+        let label = step((width * LABEL_OF_WIDTH).min(LABEL_MAX), LABEL_STEP);
+
+        Self {
+            thumb: step(
+                (width * THUMB_OF_WIDTH)
+                    .min(height * THUMB_OF_HEIGHT)
+                    .max(THUMB_MIN),
+                THUMB_STEP,
+            ),
+            label,
+            major: step(
+                (height * MAJOR_THICKNESS).max(THICKNESS_MIN),
+                THICKNESS_STEP,
+            ),
+            minor: step(
+                (height * MINOR_THICKNESS).max(THICKNESS_MIN),
+                THICKNESS_STEP,
+            ),
+            ticks: thin(marks, travel, MARK_GAP, false),
+            labelled: if label >= LABEL_MIN {
+                thin(marks, travel, label * LABEL_GAP, true)
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    /// Whether the *scale* would come out differently — everything except the
+    /// thumb, which is drawn from `self` directly.
+    fn scale_differs(&self, other: &Self) -> bool {
+        self.label != other.label
+            || self.major != other.major
+            || self.minor != other.minor
+            || self.ticks != other.ticks
+            || self.labelled != other.labelled
+    }
+}
+
+/// A length rounded to the step below which two drawings are the same drawing.
+fn step(value: f64, step: f64) -> f64 {
+    (value / step).round() * step
 }
 
 pub(crate) enum Msg {
@@ -380,10 +478,17 @@ pub(crate) struct Slider {
     /// Nothing is drawn until there is a size, because every part of the drawing
     /// is a length taken off it.
     measured: Option<(f64, f64)>,
-    /// The scale, built when the box or the travel changes and cloned on every
-    /// render after that. **`view` is not where things are built**: a drag pays
-    /// for this once per pointer event otherwise, and a mixer has one of these
-    /// per strip.
+    /// Every mark this travel could carry, before any are given up. Built when
+    /// the *travel* changes rather than when the box does: it is a fact about
+    /// what the fader controls, and a resize does not move any of them.
+    marks: Vec<Mark>,
+    /// What the box last worked out to, and the whole of what a resize is
+    /// compared against; see [`Drawn`].
+    drawn: Drawn,
+    /// The scale, built when [`Drawn`] says it would come out differently and
+    /// cloned on every render after that. **`view` is not where things are
+    /// built**: a drag pays for this once per pointer event otherwise, and a
+    /// mixer has one of these per strip.
     scale: Html,
     /// How the thumb is drawn at this size: its height, its width, both in
     /// pixels.
@@ -553,6 +658,8 @@ impl Component for Slider {
             node: NodeRef::default(),
             size: SizeWatch::new(),
             measured: None,
+            marks: props.scale.marks(props.min, props.max, props.detent),
+            drawn: Drawn::default(),
             scale: Html::default(),
             thumb: (0.0, 0.0),
             holding: None,
@@ -573,7 +680,13 @@ impl Component for Slider {
             || props.max != old.max
             || props.detent != old.detent
         {
-            self.lay_out(ctx);
+            // A different travel is different marks, so the drawing has to be
+            // built again whatever the box works out to — which is what putting
+            // it back to nothing says. Comparing what was drawn is only a way of
+            // ignoring a *resize*, and this is not one.
+            self.marks = props.scale.marks(props.min, props.max, props.detent);
+            self.drawn = Drawn::default();
+            self.lay_out();
         }
 
         moved || props != old
@@ -583,14 +696,16 @@ impl Component for Slider {
         let props = ctx.props();
 
         let value = match msg {
+            // **A resize is answered only if it would draw something else.**
+            // The observer reports every frame a window edge is being dragged,
+            // and a mixer has one of these per strip; see [`Drawn`].
             Msg::Resize(width, height) => {
                 if self.measured == Some((width, height)) {
                     return false;
                 }
 
                 self.measured = Some((width, height));
-                self.lay_out(ctx);
-                return true;
+                return self.lay_out();
             }
             Msg::Set(value) => value,
             Msg::Grab(pointer, value) => {
@@ -695,89 +810,236 @@ impl Slider {
         }
     }
 
-    /// Rebuild the drawing for the box this is now in.
+    /// Work out what the box this is in draws, and report whether it differs
+    /// from what is already drawn.
     ///
     /// Everything here is a length taken off the measurement, so there is
     /// nothing to draw before the first one arrives — which is also why the
     /// thumb comes out zero-sized until then rather than at some size it would
     /// then jump from.
-    fn lay_out(&mut self, ctx: &Context<Self>) {
-        let props = ctx.props();
-
+    ///
+    /// **The answer is compared, not the box.** See [`Drawn`]: a resize that
+    /// lands on the same drawing renders nothing, and one that moves only the
+    /// thumb leaves the fifty elements of the scale alone.
+    fn lay_out(&mut self) -> bool {
         let Some((width, height)) = self.measured else {
-            return;
+            return false;
         };
 
-        let thumb_height = (width * THUMB_OF_WIDTH)
-            .min(height * THUMB_OF_HEIGHT)
-            .max(THUMB_MIN);
+        let drawn = Drawn::of(&self.marks, width, height);
 
-        self.thumb = (thumb_height, thumb_height * THUMB_RATIO);
-
-        let travel = height * (1.0 - TRAVEL_INSET * 2.0);
-        let marks = props.scale.marks(props.min, props.max, props.detent);
-
-        // How big a number can be set here, which is what the column it stands
-        // in will hold. Below the floor it is a smudge rather than a number, and
-        // a fader that narrow has no room for a scale at all.
-        let label_size = (width * LABEL_OF_WIDTH).min(LABEL_MAX);
-
-        let ticks = thin(&marks, travel, MARK_GAP, false);
-
-        let labelled = if label_size >= LABEL_MIN {
-            thin(&marks, travel, label_size * LABEL_GAP, true)
-        } else {
-            Vec::new()
-        };
-
-        let major = (height * MAJOR_THICKNESS).max(THICKNESS_MIN);
-        let minor = (height * MINOR_THICKNESS).max(THICKNESS_MIN);
-
-        let mut html = Vec::with_capacity(ticks.len() + labelled.len());
-
-        for mark in ticks {
-            let bottom = at_travel(mark.at);
-
-            let (length, thickness) = if mark.major {
-                (MAJOR_LENGTH, major)
-            } else {
-                (MINOR_LENGTH, minor)
-            };
-
-            let mut style = String::new();
-            _ = write!(
-                style,
-                "bottom:{bottom:.3}%;height:{thickness:.2}px;left:{:.2}%;right:{:.2}%",
-                (1.0 - length) * 50.0,
-                (1.0 - length) * 50.0
-            );
-
-            html.push(html! { <fader-mark {style}></fader-mark> });
+        if self.drawn == drawn {
+            return false;
         }
 
-        for mark in labelled {
-            let Some(label) = mark.label else {
-                continue;
-            };
-
-            let bottom = at_travel(mark.at);
-
-            let mut style = String::new();
-            _ = write!(
-                style,
-                "bottom:{bottom:.3}%;font-size:{label_size:.2}px;width:{:.2}%",
-                LABEL_COLUMN * 100.0
-            );
-
-            html.push(html! { <fader-label {style}>{label}</fader-label> });
+        if self.drawn.scale_differs(&drawn) {
+            self.scale = scale_of(&self.marks, &drawn);
         }
 
-        self.scale = html.into_iter().collect();
+        self.thumb = (drawn.thumb, drawn.thumb * THUMB_RATIO);
+        self.drawn = drawn;
+        true
     }
+}
+
+/// The marks and the numbers, as the elements they are drawn as.
+///
+/// A free function rather than a method, so it borrows the marks and the layout
+/// and leaves the component free to be assigned the result.
+fn scale_of(marks: &[Mark], drawn: &Drawn) -> Html {
+    let mut html = Vec::with_capacity(drawn.ticks.len() + drawn.labelled.len());
+
+    for &index in &drawn.ticks {
+        let mark = &marks[index];
+        let bottom = at_travel(mark.at);
+
+        let (length, thickness) = if mark.major {
+            (MAJOR_LENGTH, drawn.major)
+        } else {
+            (MINOR_LENGTH, drawn.minor)
+        };
+
+        let mut style = String::new();
+        _ = write!(
+            style,
+            "bottom:{bottom:.3}%;height:{thickness:.2}px;left:{:.2}%;right:{:.2}%",
+            (1.0 - length) * 50.0,
+            (1.0 - length) * 50.0
+        );
+
+        html.push(html! { <fader-mark {style}></fader-mark> });
+    }
+
+    for &index in &drawn.labelled {
+        let mark = &marks[index];
+
+        let Some(label) = mark.label else {
+            continue;
+        };
+
+        let bottom = at_travel(mark.at);
+        let size = drawn.label;
+
+        let mut style = String::new();
+        _ = write!(
+            style,
+            "bottom:{bottom:.3}%;font-size:{size:.2}px;width:{:.2}%",
+            LABEL_COLUMN * 100.0
+        );
+
+        html.push(html! { <fader-label {style}>{label}</fader-label> });
+    }
+
+    html.into_iter().collect()
 }
 
 /// A share of the travel, as the percentage up the box anything standing on it
 /// is placed at. The one place the inset is applied.
 fn at_travel(at: f64) -> f64 {
     (TRAVEL_INSET + at * (1.0 - TRAVEL_INSET * 2.0)) * 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Drawn, MINOR_RANK, Scale, at_db};
+    use crate::gain;
+
+    /// A strip's fader, which is the size all of these are said against.
+    const STRIP: (f64, f64) = (44.0, 400.0);
+
+    fn marks() -> Vec<super::Mark> {
+        Scale::Fader.marks(0, gain::FADER_MAX as i32, gain::UNARY as i32)
+    }
+
+    /// How much of a drag has to cost nothing.
+    ///
+    /// **The box is not what a resize is compared by**, [`Drawn`] is. An
+    /// observer reports every frame a window edge is being dragged, and a mixer
+    /// has a fader per strip, so answering every report is a re-render per fader
+    /// per frame — which is what made resizing a mixer crawl. A quarter is a
+    /// floor with room in it: the real figures are far better than this, and a
+    /// tighter bound would be a test that fails when a constant is tuned rather
+    /// than when the property is lost.
+    const AT_MOST: usize = 4;
+
+    /// Count the drawings a drag across `from..to` in whole pixels works out to.
+    fn drags(marks: &[super::Mark], from: usize, to: usize, vertical: bool) -> (usize, usize) {
+        let mut seen: Vec<Drawn> = Vec::new();
+        let mut rebuilds = 0;
+
+        for n in from..to {
+            let n = n as f64;
+
+            let drawn = if vertical {
+                Drawn::of(marks, STRIP.0, n)
+            } else {
+                Drawn::of(marks, n, STRIP.1)
+            };
+
+            match seen.last() {
+                Some(last) if *last == drawn => continue,
+                Some(last) if last.scale_differs(&drawn) => rebuilds += 1,
+                _ => {}
+            }
+
+            seen.push(drawn);
+        }
+
+        (seen.len(), rebuilds)
+    }
+
+    /// **Most of a drag draws nothing new**, in either axis.
+    #[test]
+    fn a_drag_is_answered_a_handful_of_times_and_not_every_frame() {
+        let marks = marks();
+
+        for (axis, vertical, from, to) in [("height", true, 120, 900), ("width", false, 20, 200)] {
+            let steps = to - from;
+            let (drawings, _) = drags(&marks, from, to, vertical);
+
+            assert!(
+                drawings * AT_MOST <= steps,
+                "a {axis} drag of {steps} pixels drew {drawings} times"
+            );
+        }
+    }
+
+    /// **A thumb that moved leaves the scale alone.** The thumb is one inline
+    /// style and the scale is fifty elements, so the two are compared
+    /// separately — rebuilding the ladder to move a thumb is the expensive half
+    /// of the same mistake.
+    ///
+    /// Stated as a rate rather than as a case: the scale is a share of the
+    /// height and the thumb is a share of the width capped by the height, so
+    /// which of the two moves at any one pixel is not something to assert.
+    #[test]
+    fn a_scale_is_rebuilt_less_often_than_the_drawing_changes() {
+        let marks = marks();
+        let (drawings, rebuilds) = drags(&marks, 120, 900, true);
+
+        assert!(
+            rebuilds < drawings,
+            "every one of the {drawings} drawings a height drag worked out to rebuilt the scale"
+        );
+    }
+
+    /// And the converse of all of it, or comparing drawings would be a way of
+    /// never redrawing at all: a box that has really changed draws something
+    /// else.
+    #[test]
+    fn a_box_that_has_really_changed_draws_something_else() {
+        let marks = marks();
+        let (width, height) = STRIP;
+
+        assert_ne!(
+            Drawn::of(&marks, width, height),
+            Drawn::of(&marks, width, height / 2.0)
+        );
+    }
+
+    /// **A squeezed fader loses marks, never unity.** `thin` works by rank so
+    /// that what goes is whatever is worth least, rather than whatever happens
+    /// to fall beside a mark already kept.
+    #[test]
+    fn a_squeezed_scale_gives_up_its_marks_before_it_gives_up_unity() {
+        let marks = marks();
+        let unity = marks
+            .iter()
+            .position(|m| m.rank == 0)
+            .expect("unity is the mark ranked first");
+
+        let tall = Drawn::of(&marks, STRIP.0, STRIP.1);
+        let short = Drawn::of(&marks, STRIP.0, 90.0);
+
+        assert!(short.ticks.len() < tall.ticks.len());
+        assert!(short.ticks.contains(&unity), "unity went first");
+        assert!(short.labelled.contains(&unity), "unity lost its number");
+    }
+
+    /// The ladder is laid out from the taper rather than drawn against it, so
+    /// the two cannot drift; these are the three positions anything reading a
+    /// fader has an opinion about.
+    #[test]
+    fn the_scale_stands_where_the_taper_puts_it() {
+        assert_eq!(at_db(f32::NEG_INFINITY), 0.0);
+        assert_eq!(
+            at_db(0.0),
+            f64::from(gain::UNARY) / f64::from(gain::FADER_MAX)
+        );
+        assert_eq!(at_db(10.0), 1.0);
+    }
+
+    /// Every mark is placed on the travel and ranked somewhere the thinning can
+    /// reach, or it is one that can never be drawn.
+    #[test]
+    fn every_mark_stands_on_the_travel() {
+        for mark in marks() {
+            assert!(
+                (0.0..=1.0).contains(&mark.at),
+                "{} is off the travel",
+                mark.at
+            );
+            assert!(mark.rank <= MINOR_RANK);
+        }
+    }
 }
