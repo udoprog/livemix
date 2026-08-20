@@ -106,6 +106,7 @@ e2e::harness! {
         a_drop_below_a_docked_window_divides_the_dock,
         the_middle_button_closes_a_window_from_its_titlebar,
         a_titlebar_maximizes_on_a_second_click_and_a_drag_restores_it,
+        a_divider_evens_up_on_a_second_press,
         a_strips_controls_can_be_reached_by_keyboard,
     },
     persistence::{

@@ -2436,7 +2436,16 @@ fn finite_or(value: f64, fallback: f64) -> f64 {
 fn resized_dock(side: DockSide, start_percent: f64, dx: f64, viewport_width: f64) -> f64 {
     let width = viewport_width.max(1.0);
     let maximum = ((width - MIN_MAIN_WIDTH) / width * 100.0).clamp(1.0, 100.0);
-    let minimum = (MIN_DOCK_WIDTH / width * 100.0).min(maximum);
+
+    // **A floor that forbids the width the dock ships at is a floor that is
+    // wrong.** `MIN_DOCK_WIDTH` is a number of pixels and the default is a share
+    // of the screen, and below about 1600px the pixels are the larger of the
+    // two — so on an ordinary laptop the first *click* on the seam widened the
+    // dock by a twentieth of the screen without being dragged anywhere, which
+    // also moved the handle out from under the second press of a double-click.
+    let minimum = (MIN_DOCK_WIDTH / width * 100.0)
+        .min(maximum)
+        .min(DEFAULT_DOCK_PERCENT);
 
     // The left dock's handle is on its right edge and the right dock's on its
     // left, so the same drag grows one and shrinks the other.
@@ -3010,9 +3019,18 @@ pub(crate) enum Msg {
     DockResizeMove(MouseEvent),
     /// Finish resizing the dock and persist its width.
     DockResizeEnd,
+    /// Put this dock back to the share of the viewport it ships with.
+    ///
+    /// A divider dragged to an extreme is the one thing on the workspace with
+    /// no way back short of dragging it out again, past a dock that is by then
+    /// a few pixels wide. Evening it up on a second press is what every editor
+    /// with a rail does about that.
+    EvenDock(DockSide),
     /// Begin dragging the divider below the stack at this position in a side
     /// dock.
     StackResizeStart(DockSide, usize, MouseEvent),
+    /// Give the two stacks either side of that divider their shares back.
+    EvenStacks(DockSide, usize),
     /// Update the two shares either side of that divider.
     StackResizeMove(MouseEvent),
     /// Finish dividing the dock and persist what it settled on.
@@ -3698,7 +3716,10 @@ impl WindowManager {
             .iter()
             .filter_map(|stack| {
                 let front = self.front_of(stack)?;
-                layout.boxes.get(&Group::of(front, &self.ui(front))).copied()
+                layout
+                    .boxes
+                    .get(&Group::of(front, &self.ui(front)))
+                    .copied()
             })
             .collect::<Vec<_>>();
 
@@ -6788,6 +6809,60 @@ impl Component for WindowManager {
                 });
                 true
             }
+            Msg::EvenDock(side) => {
+                // The press that evens the dock up is the second of a pair, and
+                // the first of them began a resize. Ending it here is what stops
+                // the reset being dragged straight back out from an origin two
+                // presses old.
+                self.dock_resize = None;
+
+                let Some(index) = side.width_index() else {
+                    return false;
+                };
+
+                if self.dock_widths[index] == DEFAULT_DOCK_PERCENT {
+                    return false;
+                }
+
+                self.dock_widths[index] = DEFAULT_DOCK_PERCENT;
+                self.persist_dock(side);
+                true
+            }
+            Msg::EvenStacks(side, index) => {
+                // See `EvenDock`: the press before this one began a resize.
+                self.stack_resize = None;
+
+                // Both of them, because a seam is what the two of them share —
+                // the same rule the drag follows. With no share of their own
+                // they divide what the stacks that *have* been dragged to a
+                // size leave over, which is what makes this the way back rather
+                // than a second number to have to undo.
+                let stacks = self.docked_stacks(side, None);
+
+                let mut evened = false;
+
+                for index in [index, index + 1] {
+                    let Some(id) = stacks.get(index).and_then(|stack| stack.first()).copied()
+                    else {
+                        continue;
+                    };
+
+                    if self.ui(id).share.is_none() {
+                        continue;
+                    }
+
+                    let mut ui = self.ui(id);
+                    ui.share = None;
+                    self.set_ui(id, ui);
+                    evened = true;
+                }
+
+                if evened {
+                    self.persist_dirty();
+                }
+
+                evened
+            }
             Msg::DockResizeMove(e) => {
                 let Some(resize) = self.dock_resize else {
                     return false;
@@ -7139,8 +7214,8 @@ impl Component for WindowManager {
             // room, which is what the centre is *for*, but a centre that has
             // been divided is a column like any other — and the region being
             // previewed is one of the things dividing it.
-            let divided = side != DockSide::Center
-                || stacks.len() + usize::from(region.is_some()) > 1;
+            let divided =
+                side != DockSide::Center || stacks.len() + usize::from(region.is_some()) > 1;
 
             let region = region.map(|share| {
                 html! {
@@ -7201,7 +7276,14 @@ impl Component for WindowManager {
                                     .then_some("window-stack-seam-active"),
                             )}
                             title={self.l10n.text("window-resize-stack")}
+                            // And the same on the seam between two boxes; see
+                            // the dock's own handle.
                             onmousedown={ctx.link().callback(move |e: MouseEvent| {
+                                if e.detail() >= 2 {
+                                    e.prevent_default();
+                                    return Msg::EvenStacks(side, index);
+                                }
+
                                 Msg::StackResizeStart(side, index, e)
                             })}
                         />
@@ -7281,7 +7363,16 @@ impl Component for WindowManager {
                                 .then_some("window-dock-seam-active"),
                         )}
                         title={self.l10n.text("window-resize-dock")}
+                        // The second press evens the dock up again. Counted off
+                        // the press for the titlebar's reason: this one starts a
+                        // resize, and the catcher that goes with one takes the
+                        // release, so there is no `dblclick` to wait for.
                         onmousedown={ctx.link().callback(move |e: MouseEvent| {
+                            if e.detail() >= 2 {
+                                e.prevent_default();
+                                return Msg::EvenDock(side);
+                            }
+
                             Msg::DockResizeStart(side, e)
                         })}
                     />
@@ -7351,12 +7442,12 @@ mod tests {
     };
 
     use super::{
-        Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, GraphFilter, Release,
-        ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab, SurfaceId, WINDOW_VERSION,
-        WinUi, Window, WindowKind, bring_to_front, centered, contained, decode_dock, decode_layout,
-        decode_window, dock_insertion_index, dock_window_at, encode_dock, encode_layout,
-        encode_window, order_in_stack, resized, resized_dock, resized_stack, sort_for_render,
-        stack_shares,
+        Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
+        GraphFilter, Release, ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab,
+        SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, centered, contained,
+        decode_dock, decode_layout, decode_window, dock_insertion_index, dock_window_at,
+        encode_dock, encode_layout, encode_window, order_in_stack, resized, resized_dock,
+        resized_stack, sort_for_render, stack_shares,
     };
 
     /// A stored payload, as the column holds it. Written out as JSON in these
@@ -7890,15 +7981,25 @@ mod tests {
     }
 
     /// The share is the stored quantity, so the same number means a narrower
-    /// dock on a narrower screen without anything having to be recalculated;
-    /// only the pixel bounds are re-checked.
+    /// dock on a narrower screen without anything having to be recalculated.
+    ///
+    /// **And a drag that has not moved moves nothing**, at any screen size. The
+    /// pixel floor used to win here: on an 800px screen it demanded forty per
+    /// cent of the whole width, so pressing the handle without dragging it
+    /// widened the dock — and, on a laptop, moved the handle out from under the
+    /// second press of a double-click. A floor that forbids the share the dock
+    /// ships at is a floor that is wrong; see `resized_dock`.
     #[test]
-    fn a_stored_share_survives_a_resize_and_only_the_bounds_are_re_applied() {
+    fn a_stored_share_survives_a_resize_and_a_press_that_never_moved() {
         assert_eq!(resized_dock(DockSide::Right, 30.0, 0.0, 1920.0), 30.0);
         assert_eq!(resized_dock(DockSide::Right, 30.0, 0.0, 1280.0), 30.0);
+        assert_eq!(resized_dock(DockSide::Right, 30.0, 0.0, 800.0), 30.0);
+
+        // The share it ships at is reachable by hand on every screen, which is
+        // the whole of what the floor gives up here.
         assert_eq!(
-            resized_dock(DockSide::Right, 30.0, 0.0, 800.0),
-            320.0 / 800.0 * 100.0
+            resized_dock(DockSide::Right, 30.0, 1920.0, 1280.0),
+            DEFAULT_DOCK_PERCENT
         );
     }
 

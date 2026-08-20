@@ -2536,3 +2536,53 @@ pub async fn a_titlebar_maximizes_on_a_second_click_and_a_drag_restores_it(
 
     Ok(())
 }
+
+/// **A divider evens up on a second press.**
+///
+/// A dock dragged nearly shut, or a column shoved to one end, is the one thing
+/// on the workspace with no way back but dragging it out again — past a handle
+/// that is by then a few pixels from the edge. Every editor with a rail answers
+/// that with a double-click, and so does this.
+#[tracing::instrument(skip_all)]
+pub async fn a_divider_evens_up_on_a_second_press(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SEAM: &str = ".window-dock-seam-right";
+
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    // Something in a side dock, so the side has a seam to drag.
+    driver.open_window("status-settings").await?;
+    driver.wait_count(&format!("{RIGHT_DOCK} > .window"), 1).await?;
+
+    let width = async || -> Result<f64> {
+        Ok(driver.find_one_by(RIGHT_DOCK).await?.rect().await?.width)
+    };
+
+    let before = width().await?;
+
+    // Dragged well out, which is the state there is no way back from.
+    let seam = driver.find_one_by(SEAM).await?;
+    seam.drag_by(-260, 0).await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the dock to take the room it was dragged", async || {
+            Ok(width().await? > before + 100.0)
+        })
+        .await?;
+
+    // And back to what it ships as, without having to find the handle again in
+    // whatever corner it was left in.
+    driver.find_one_by(SEAM).await?.double_click().await?;
+
+    driver
+        .wait_until("the dock to be evened up again", async || {
+            Ok((width().await? - before).abs() < 2.0)
+        })
+        .await?;
+
+    Ok(())
+}
