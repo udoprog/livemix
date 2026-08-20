@@ -13,6 +13,7 @@ use dsp::descriptor::{compressor as comp, eq, expander as exp};
 use dsp::{BandShape, Coeffs, Pass};
 use yew::prelude::*;
 
+use crate::components::meter_stops;
 use crate::state::Plugin;
 
 /// How finely the equalizer response is sampled across the plot.
@@ -738,6 +739,12 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     );
     let cover = 100.0 - props.fraction.clamp(0.0, 1.0) * 100.0;
 
+    // Built once for this meter and cloned after, which is what a `Meter` holds
+    // a field for; see [`meter_stops`]. This is the third copy of one string in
+    // the application and is meant to be: the alternative is a cache outliving
+    // every meter that reads it, to save two allocations.
+    let stops = use_memo((), |()| meter_stops());
+
     // Every reading here carries its unit, the gain reduction included. It went
     // without for a while, to keep its column as narrow as the bar it holds,
     // but a number with no unit beside three that have one reads as a different
@@ -755,7 +762,10 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
         <div class={group}>
             <span class="transfer-readout-label">{props.label}</span>
 
-            <section {class}>
+            // The band stops go on explicitly: this is `.meter`'s markup
+            // written out rather than a `Meter`, so nothing else here carries
+            // the two percentages the ladder is cut at.
+            <section {class} style={(*stops).clone()}>
                 <section class="meter-cover" style={format!("height: {cover}%")} />
             </section>
 

@@ -408,73 +408,95 @@ block.control-plain {
 // The fader and the meters it is read against, which are one group and never
 // two: a fader is read by how far up its own meter the bar is, so a fader drawn
 // without one is a fader that cannot be read. The mixer and a control surface
-// both draw this; what differs is only how tall it is allowed to be.
+// both draw this; what differs is only how much room it is given.
 controls {
     display: flex;
     flex-direction: row;
+    align-items: stretch;
     gap: $text-gap-xs;
+    min-height: 0;
 
-    // Inset at each end, because the fader's own travel is: a meter ruled the
-    // whole way up would read a little high at the top and a little low at the
-    // bottom against the thumb beside it.
+    // Inset at each end, because the fader's travel is: the thumb stands centred
+    // on its position, so half of it hangs past either end and a meter ruled the
+    // whole way up would read high at the top and low at the bottom against it.
+    //
+    // One number, `$fader-inset`, said here and in `components/slider.rs`, where
+    // the marks and the thumb are placed by it. It was a `6%` here and a
+    // hard-coded thumb height there, which agreed at exactly one size.
     > .meter {
-        top: 6%;
-        height: 88%;
+        top: $fader-inset;
+        height: 100% - $fader-inset * 2;
     }
 }
 
-.thumb {
-    flex: 1;
-    margin: 0;
-    padding: 0;
+// The fader itself: a box with a scale drawn in it and a thumb standing on the
+// position. Every length in it comes off the measurement the component takes of
+// this element, so what is stated here is only what does not depend on the size.
+fader {
+    flex: 1 1 auto;
+    position: relative;
+    min-width: 0;
 
-    -webkit-appearance: none;
-    appearance: none;
-    writing-mode: vertical-lr;
-    direction: rtl;
+    cursor: pointer;
+    // The control owns its pointer, so the browser must not decide that a drag
+    // down a fader was a scroll of the panel behind it and take the gesture
+    // away halfway through.
+    touch-action: none;
+    user-select: none;
 
-    vertical-align: bottom;
-
-    background-color: transparent;
-    background-image: url('/assets/notches.svg');
-    background-repeat: no-repeat;
-    background-position-x: center;
-    background-position-y: center;
-    background-size: auto 100%;
-
-    // Browser pseudo-elements, not our own naming: these are what a range
-    // input's parts are called, whatever we call the control.
-    &::-webkit-slider-thumb {
-        height: $thumb-height;
-        width: $thumb-width;
+    &[aria-disabled='true'] {
+        opacity: 0.5;
+        pointer-events: none;
     }
 
-    &::-moz-range-thumb {
-        height: $thumb-height;
-        width: $thumb-width;
-    }
+    // It is a control that takes focus now, and one that is worked with the
+    // arrow keys, so it has to say when it has it.
+    &:focus-visible {
+        outline: none;
 
-    &::-webkit-slider-runnable-track {
-        -webkit-appearance: none;
-        appearance: none;
+        @include ring($primary-color);
     }
+}
 
-    &::-webkit-slider-thumb {
-        -webkit-appearance: none;
-        appearance: none;
-        background: url('/assets/thumb.svg') no-repeat center center;
-        background-size: auto 100%;
-        border: 0;
-        border-radius: $border-radius;
-        cursor: pointer;
-    }
+// One mark of the scale. Where it stands, how long it is and how thick are all
+// written on it by the component; what is here is that a mark is centred on the
+// level it names rather than hanging below it.
+fader-mark {
+    display: block;
+    position: absolute;
+    transform: translateY(50%);
+    background: $text-color;
+    border-radius: $border-radius-sm;
+    pointer-events: none;
+}
 
-    &::-moz-range-thumb {
-        appearance: none;
-        background: url('/assets/thumb.svg') no-repeat center center;
-        background-size: auto 100%;
-        border: 0;
-        border-radius: $border-radius;
-        cursor: pointer;
-    }
+// And the number beside it, set against the left edge of the fader so the marks
+// keep the middle. Bold and tabular, because it is read as a scale rather than
+// as text, and dimmer than the marks so the ladder is what the eye follows.
+fader-label {
+    display: block;
+    position: absolute;
+    left: 0;
+    transform: translateY(50%);
+    color: $hint-color;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    text-align: right;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+// The cap. The one part of the fader that is still a drawing, because it is the
+// one part that is a shape rather than a measurement — and it is stretched to
+// the box rather than fitted into it, since the box is built at the artwork's
+// own two-to-one and the two cannot disagree.
+fader-thumb {
+    display: block;
+    position: absolute;
+    left: 50%;
+    transform: translate(-50%, 50%);
+    background: url('/assets/thumb.svg') no-repeat center center;
+    background-size: 100% 100%;
+    pointer-events: none;
 }

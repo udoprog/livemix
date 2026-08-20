@@ -50,7 +50,7 @@ use web_sys::HtmlInputElement;
 
 use crate::components::{Confirm, Format};
 use crate::error::{Error, ErrorSink, Message};
-use crate::ui::{ContextMenu, WidthWatch, is_typing};
+use crate::ui::{ContextMenu, SizeWatch, is_typing};
 
 /// How much of the timeline is on screen, in seconds, before anything is
 /// zoomed.
@@ -892,11 +892,11 @@ pub(crate) struct Tracks {
     lanes: NodeRef,
     /// How wide the ruler is, and the watcher that keeps it current.
     ///
-    /// **Measured rather than asked of CSS**, for the reason `WidthWatch`
+    /// **Measured rather than asked of CSS**, for the reason `SizeWatch`
     /// exists at all: a container query cannot be used inside a window here, and
     /// this is a *count* rather than a layout — how many readings fit along the
     /// ruler without running into each other.
-    width: WidthWatch,
+    width: SizeWatch,
     ruler_width: f64,
     /// Whether shift is down, which suspends landing for as long as it is.
     ///
@@ -1128,7 +1128,7 @@ impl Component for Tracks {
             pressed: None,
             band: None,
             lanes: NodeRef::default(),
-            width: WidthWatch::new(),
+            width: SizeWatch::new(),
             ruler_width: 0.0,
             shifted: false,
             drafts: HashMap::new(),
@@ -4271,12 +4271,14 @@ impl Tracks {
         let (source_anchor, head_anchor) = self.lane_anchors(track_id);
 
         // A knob rather than a fader, and it takes a row like the strip's trim
-        // and balance do. `.thumb` is the *fader*: it is `writing-mode:
-        // vertical-lr`, because on a strip it is a full-height throw with a
-        // meter beside it — which in a lane head a few centimetres wide is a
-        // sliver on its side. A track's playback level is a trim on a take that
-        // was already recorded at a level, not something ridden while mixing, so
-        // it is the same kind of control those two are.
+        // and balance do. [`Slider`] is the *fader*: a full-height vertical
+        // throw with a meter beside it and a decibel scale down one side, which
+        // in a lane head a few centimetres wide is a sliver on its side. A
+        // track's playback level is a trim on a take that was already recorded
+        // at a level, not something ridden while mixing, so it is the same kind
+        // of control those two are.
+        //
+        // [`Slider`]: crate::components::Slider
         let ongain = link.callback(move |knob: i32| {
             let gain = gain::to_gain(knob.max(0) as u32, gain::FADER_STEPS);
             Msg::SetGain(track_id, gain)

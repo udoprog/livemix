@@ -61,6 +61,7 @@ e2e::harness! {
     },
     faders::{
         solo_does_not_move_the_fader,
+        a_fader_is_drawn_to_the_room_it_is_given(desk),
     },
     format::{
         the_address_can_ask_for_json,

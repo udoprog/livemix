@@ -445,7 +445,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     // there and they are that strip's — which is what the address on them
     // says, and is why a surface holding that fader recognises it here.
     driver
-        .wait_count("strip[data-target-type='direct'] .thumb", 1)
+        .wait_count("strip[data-target-type='direct'] fader", 1)
         .await?;
     driver
         .wait_count("strip[data-target-type='direct'] [data-test='mute']", 1)
@@ -455,7 +455,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         .await?;
 
     let control = driver
-        .find_one_by("strip[data-target-type='direct'] .thumb")
+        .find_one_by("strip[data-target-type='direct'] fader")
         .await?
         .attr("data-control")
         .await?;

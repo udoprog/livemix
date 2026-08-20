@@ -28,14 +28,13 @@ use api::{
     PluginKind, Polarity, PortId, Style, Transfer,
 };
 use wasm_bindgen::UnwrapThrowExt;
-use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
-    MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, StripControl, StripKey,
-    TapSelect, name_length, row,
+    MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale, Slider,
+    StripControl, StripKey, TapSelect, name_length, row,
 };
 use crate::gain;
 use crate::knob::Knob;
@@ -46,7 +45,6 @@ use crate::ui::{
 };
 use crate::wheel::Notch;
 
-const MAX_STRING: &str = "1000";
 const MAX: u32 = gain::FADER_MAX;
 
 /// One notch of the wheel on a fader: a two-hundredth of its travel, which is
@@ -392,15 +390,11 @@ pub(crate) enum Msg {
     SetOpenWindows(OpenWindows),
     /// The shared carry changed: an effect was picked up or put down, anywhere.
     SetCarry(Carry),
+    /// A position the fader beside this strip has been moved to. Where it *is*
+    /// between one of these and the next is [`Slider`]'s answer, not this
+    /// component's: a wheel notch, an arrow key and a drag are all movements
+    /// from where the hand left the control, and only the control knows that.
     SetInput(u32),
-    /// Move the fader by so many notches from wherever it is.
-    ///
-    /// A movement rather than a position, because where it *is* is this
-    /// component's answer: a press carrying the destination has to be rebuilt
-    /// every time the fader moves, which is the one render on this strip worth
-    /// keeping cheap. See [`Presses`], which is where the same reasoning put
-    /// every other toggle here.
-    NudgeInput(i32),
     SetTrim(i32),
     SetBalance(i32),
     /// Invert or restore one channel of an input port.
@@ -1142,7 +1136,6 @@ pub(crate) struct Strip {
     /// Everything this strip draws, as it last drew it. `None` for a strip whose
     /// target has gone.
     look: Option<Look>,
-    node: NodeRef,
     /// The fader position under the hand. It answers to the pointer first and
     /// to the server second; see [`Knob`]. The knobs beside it own theirs the
     /// same way, so there is nothing of theirs here.
@@ -1189,12 +1182,11 @@ pub(crate) struct Strip {
 /// close over an identifier and are as many as the run is long, so they are
 /// built where the run is walked.
 struct Presses {
-    /// The fader: typed into, scrolled over, pressed on, and double-clicked
-    /// back to unity.
-    input: Callback<InputEvent>,
-    change: Callback<Event>,
-    wheel: Callback<WheelEvent>,
-    fader_down: Callback<MouseEvent>,
+    /// The fader, which reports the position it has been moved to; the gestures
+    /// that reach it — the drag, the wheel, the modifier snaps, the keyboard —
+    /// are [`Slider`]'s own, and are the same on every surface that draws one.
+    set_gain: Callback<i32>,
+    /// The position readout beside it, which is a press back to unity.
     unary: Callback<MouseEvent>,
     /// The two knobs, which report a position rather than a change.
     trim: Callback<i32>,
@@ -1241,65 +1233,7 @@ struct Presses {
 impl Presses {
     fn new(link: &html::Scope<Strip>) -> Self {
         Self {
-            input: link.batch_callback(|e: InputEvent| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-                let value = str::parse::<u32>(&input.value()).ok()?;
-                e.prevent_default();
-                Some(Msg::SetInput(value))
-            }),
-            change: link.batch_callback(|e: Event| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-                let value = str::parse::<u32>(&input.value()).ok()?;
-                e.prevent_default();
-                Some(Msg::SetInput(value))
-            }),
-            // The wheel moves the fader *from where it is*, which only the
-            // component knows, so what the press carries is the movement.
-            wheel: link.batch_callback(|e: WheelEvent| Some(Msg::NudgeInput(NOTCH.steps(&e)?))),
-            fader_down: link.batch_callback(|e: MouseEvent| {
-                const LIMIT: f32 = 30.0;
-
-                let fader: HtmlInputElement = e.target_unchecked_into();
-
-                // The two fader positions worth hitting exactly are unity and
-                // silence, and neither is easy to drag onto. A modifier click
-                // jumps straight to one: shift for unity, ctrl to silence. Both
-                // suppress the drag the click would otherwise begin.
-                let snap = if e.shift_key() {
-                    Some(gain::UNARY)
-                } else if e.ctrl_key() {
-                    Some(0)
-                } else {
-                    None
-                };
-
-                if let Some(value) = snap {
-                    e.prevent_default();
-                    return Some(Msg::SetInput(value));
-                }
-
-                let value = fader.value();
-                let min = fader.min();
-                let max = fader.max();
-
-                let (Ok(value), Ok(min), Ok(max)) = (
-                    str::parse::<f32>(&value),
-                    str::parse::<f32>(&min),
-                    str::parse::<f32>(&max),
-                ) else {
-                    return None;
-                };
-
-                let client_height = fader.client_height() as f32;
-                let offset_y = client_height - e.offset_y() as f32;
-                let at = client_height * (value - min) / (max - min);
-
-                if offset_y > at + LIMIT {
-                    e.prevent_default();
-                }
-
-                None
-            }),
+            set_gain: link.callback(|value: i32| Msg::SetInput(value.max(0) as u32)),
             unary: link.callback(|_: MouseEvent| Msg::SetInput(gain::UNARY)),
             trim: link.callback(Msg::SetTrim),
             balance: link.callback(Msg::SetBalance),
@@ -1521,7 +1455,6 @@ impl Component for Strip {
             _dcas,
             _plugins,
             look,
-            node: NodeRef::default(),
             gain: Knob::new(gain::from_gain(initial, gain::FADER_STEPS)),
             chain_over: None,
             chain_add: None,
@@ -1592,15 +1525,6 @@ impl Component for Strip {
                 // The dB readout follows the fader rather than the server, so
                 // it is redrawn here rather than when the change comes back.
                 true
-            }
-            // Resolved against the fader's own position, which is the one this
-            // component holds rather than the one the model last reported: the
-            // knob answers to the pointer first, and a wheel notch is a movement
-            // from where the hand left it.
-            Msg::NudgeInput(steps) => {
-                let value = self.gain.get().saturating_add_signed(steps).min(MAX);
-                ctx.link().send_message(Msg::SetInput(value));
-                false
             }
             Msg::ToggleMute => {
                 let Some(fader) = self.look.as_ref().and_then(|look| look.fader) else {
@@ -2073,11 +1997,6 @@ impl Component for Strip {
     fn changed(&mut self, ctx: &Context<Self>, _: &Self::Properties) -> bool {
         self.reread(ctx);
         true
-    }
-
-    #[inline]
-    fn rendered(&mut self, _: &Context<Self>, _: bool) {
-        sync(&self.node, self.gain.get());
     }
 
     #[inline]
@@ -2728,8 +2647,6 @@ impl Component for Strip {
             Some(Reorder::Idle) | None => None,
         });
 
-        let onmousedown = presses.fader_down.clone();
-
         // One name per strip, and it is the name of the thing being worked: the
         // port for an input or an output, the bus for a bus strip, and the far
         // end for a route. A send is the one case where the name alone is
@@ -2822,7 +2739,8 @@ impl Component for Strip {
         // Pressing the readout and double-clicking the fader are the same
         // gesture: put it back to unity. The fader carries it because that is
         // where the hand already is, and because every other console offers it
-        // there. The first click of the pair has moved the fader by then, so
+        // there — it is [`Slider`]'s `detent` now, which is where a shift-press
+        // lands too. The first click of the pair has moved the fader by then, so
         // what the second one undoes is its own overshoot as much as the
         // original position.
         let unary_gain = presses.unary.clone();
@@ -3112,7 +3030,7 @@ impl Component for Strip {
                             class="clickable"
                             data-test="position"
                             title={self.l10n.text("strip-gain-unity")}
-                            onclick={unary_gain.clone()}
+                            onclick={unary_gain}
                         >
                             {gain_display}
                         </readout>
@@ -3142,22 +3060,23 @@ impl Component for Strip {
                         channel={0}
                         class={classes!((!signal).then_some("unavailable"))} />
 
+                    // The one fader, drawn to whatever room the group has;
+                    // see [`Slider`]. What a strip says about it is only which
+                    // travel it is on — the drag, the wheel, the modifier snaps
+                    // and the scale are the control's own, so a fader here and
+                    // the same fader on a control surface are one control and
+                    // not two drawings of one number.
                     if look.fader.is_some() {
-                        <input
-                            ref={&self.node}
-                            class="thumb"
-                            type="range"
-                            min="0"
-                            max={MAX_STRING}
+                        <Slider
+                            value={self.gain.get() as i32}
+                            min={0}
+                            max={MAX as i32}
+                            detent={gain::UNARY as i32}
+                            scale={Scale::Fader}
+                            notch={NOTCH}
                             disabled={ctx.props().disabled}
-                            data-control={
-                                ControlAddress::Strip(target, StripControl::Gain).to_token()
-                            }
-                            ondblclick={unary_gain}
-                            onwheel={presses.wheel.clone()}
-                            oninput={presses.input.clone()}
-                            onchange={presses.change.clone()}
-                            {onmousedown} />
+                            address={Some(ControlAddress::Strip(target, StripControl::Gain))}
+                            onchange={presses.set_gain.clone()} />
                     }
 
                     if look.channels > 1 {
@@ -3199,23 +3118,4 @@ fn named(block: Block, name: AttrValue) -> Block {
     block
         .body(html! { <span class="fill">{name}</span> })
         .fill()
-}
-
-/// Push an owned position into a range element.
-///
-/// A range input's DOM value does not follow its `value` attribute once the
-/// user has touched it, so every control on the strip is driven imperatively.
-fn sync(node: &NodeRef, value: impl ToString) {
-    let Some(input) = node.cast::<HtmlInputElement>() else {
-        return;
-    };
-
-    let value = value.to_string();
-
-    // Writing a value the element already holds is not free: it moves the
-    // thumb, and doing that under a pointer that is dragging it interrupts the
-    // drag.
-    if input.value() != value {
-        input.set_value(&value);
-    }
 }

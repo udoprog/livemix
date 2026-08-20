@@ -625,6 +625,31 @@ impl TestDriver {
         Ok(())
     }
 
+    /// The same, into `$E2E_SHOTS/<name>.png`, and nothing at all when that is
+    /// unset.
+    ///
+    /// A call to this is left in a test rather than added and taken out again:
+    /// the layout it is asking about is the reason the test exists, and the next
+    /// person with the same question should be able to answer it by setting a
+    /// variable rather than by writing the call. It costs nothing on an ordinary
+    /// run, which is what makes leaving it in honest.
+    ///
+    /// ```text
+    /// E2E_SHOTS=/tmp/shots cargo test -p e2e -- faders::
+    /// ```
+    pub async fn snapshot(&self, name: &str) -> Result<()> {
+        let Some(dir) = std::env::var_os("E2E_SHOTS") else {
+            return Ok(());
+        };
+
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir)?;
+
+        let path = dir.join(format!("{name}.png"));
+        tracing::info!(path = %path.display(), "Writing snapshot");
+        self.screenshot(&path).await
+    }
+
     /// Press the `index`th element matching `by`, re-finding it if the page
     /// moves underneath.
     ///

@@ -281,6 +281,9 @@ pub(crate) struct Meter {
     /// has one for every channel of every strip. It is rebuilt when the
     /// properties say so, which is when it can have changed at all.
     class: Classes,
+    /// Where its bands meet, for the same reason and never rebuilt at all; see
+    /// [`meter_stops`].
+    stops: AttrValue,
 }
 
 impl Component for Meter {
@@ -291,6 +294,7 @@ impl Component for Meter {
         Self {
             core: MeterCore::create(ctx),
             class: classes!("meter", ctx.props().class.clone()),
+            stops: meter_stops(),
         }
     }
 
@@ -324,7 +328,7 @@ impl Component for Meter {
         html! {
             // The bar and the marker are the only things here that are new every
             // frame, because they are the only things that moved.
-            <section class={&self.class}>
+            <section class={&self.class} style={&self.stops}>
                 <section class="meter-cover" style={format!("height: {cover}%")}></section>
 
                 if let Some(peak) = peak {
@@ -350,6 +354,9 @@ pub(crate) struct LineMeterProps {
 /// matrices.
 pub(crate) struct LineMeter {
     core: MeterCore,
+    /// See [`Meter::stops`]. Held again rather than shared with it: one string
+    /// is not worth a cache that outlives every meter holding it.
+    stops: AttrValue,
 }
 
 impl Component for LineMeter {
@@ -359,6 +366,7 @@ impl Component for LineMeter {
     fn create(ctx: &Context<Self>) -> Self {
         Self {
             core: MeterCore::create(ctx),
+            stops: meter_stops(),
         }
     }
 
@@ -379,7 +387,7 @@ impl Component for LineMeter {
         let (bar, peak) = self.core.advance(Some(ctx.props().target), level);
 
         html! {
-            <line-meter class={&ctx.props().class}>
+            <line-meter class={&ctx.props().class} style={&self.stops}>
                 <section class="cover" style={format!("left: {bar}%; right: 0px;")}></section>
 
                 if let Some(peak) = peak {
@@ -399,6 +407,34 @@ impl Component for LineMeter {
 /// samples stop fitting.
 const PEAK_WARN_DB: f32 = -18.0;
 const PEAK_OVER_DB: f32 = 0.0;
+
+/// Where the three bands of a meter's scale meet, as the two percentages of the
+/// travel the stylesheet cuts its gradient at.
+///
+/// **The scale is drawn from the numbers the reading is banded by.** It used to
+/// be `levels.svg`, whose colours changed at exactly −18 dB and unity — which
+/// was true, and was a fact nothing checked and nothing would have said had
+/// either constant moved. The bar's own position comes off the same taper, so
+/// the colour under the bar and the figure beside it are one answer.
+///
+/// **Held by whoever draws a meter, not here.** A meter renders sixty times a
+/// second and this is the same string every time, so it is built once and cloned
+/// after — but by the component, beside the class it already keeps that way. A
+/// cache of its own would be one string shared by every meter in the
+/// application, which saves three allocations and buys a second place to reason
+/// about lifetime for it.
+pub(crate) fn meter_stops() -> AttrValue {
+    let at = |db: f32| {
+        let knob = gain::from_gain(10.0f32.powf(db / 20.0), gain::FADER_STEPS);
+        f64::from(knob) / f64::from(gain::FADER_MAX) * 100.0
+    };
+
+    AttrValue::from(format!(
+        "--meter-warn:{:.2}%;--meter-over:{:.2}%",
+        at(PEAK_WARN_DB),
+        at(PEAK_OVER_DB)
+    ))
+}
 
 /// Which band a reading of `db` decibels falls in, as the class the stylesheet
 /// grounds it with.

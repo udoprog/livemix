@@ -11,7 +11,7 @@ mod block;
 pub(crate) use self::block::{Block, row};
 
 mod slider;
-pub(crate) use self::slider::Slider;
+pub(crate) use self::slider::{Scale, Slider};
 
 mod surface_view;
 pub(crate) use self::surface_view::{Cell, SurfaceConfig, SurfaceConfigs, SurfaceId, SurfaceView};
@@ -48,7 +48,9 @@ mod ballistics;
 pub(crate) use self::ballistics::{Attack, Release};
 
 mod meter;
-pub(crate) use self::meter::{LineMeter, Meter, MeterConfig, PeakReadout, SampleSource};
+pub(crate) use self::meter::{
+    LineMeter, Meter, MeterConfig, PeakReadout, SampleSource, meter_stops,
+};
 
 mod waveform;
 pub(crate) use self::waveform::Waveform;

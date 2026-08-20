@@ -36,7 +36,7 @@ use crate::components::{Switch, TapSelect};
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
-use crate::ui::{Help, WidthWatch};
+use crate::ui::{Help, SizeWatch};
 
 /// Which page of the settings window is showing.
 ///
@@ -261,7 +261,7 @@ pub(crate) struct Settings {
     /// the rail of tabs. Measured rather than guessed from the viewport: the
     /// same window is wide in the centre dock and narrow at the side.
     root: NodeRef,
-    width: WidthWatch,
+    width: SizeWatch,
     narrow: bool,
     /// Whether the address field is being typed into rather than picked from
     /// the list.
@@ -324,7 +324,7 @@ impl Component for Settings {
             sizes_open: false,
             sizes_anchor: NodeRef::default(),
             root: NodeRef::default(),
-            width: WidthWatch::new(),
+            width: SizeWatch::new(),
             narrow: false,
             custom_host: false,
             restarting: None,

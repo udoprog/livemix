@@ -28,7 +28,9 @@ use dsp::Unit;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
-use crate::components::{Block, Meter, Readout, Rotary, Slider, StripKey, StripTarget, tap_glyph};
+use crate::components::{
+    Block, Meter, Readout, Rotary, Scale, Slider, StripKey, StripTarget, tap_glyph,
+};
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::L10n;
@@ -1310,6 +1312,14 @@ impl Component for Control {
                         min={look.min}
                         max={look.max}
                         detent={look.detent}
+                        // Whether the travel is marked in decibels is the same
+                        // question as whether the reading is printed in them, so
+                        // it is asked once: a plugin's parameter is on its
+                        // descriptor's own steps and has no scale to name.
+                        scale={match look.readout {
+                            Some(Readout::Gain) => Scale::Fader,
+                            _ => Scale::Plain,
+                        }}
                         notch={address.notch()}
                         disabled={props.disabled}
                         address={Some(address)}

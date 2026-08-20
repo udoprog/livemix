@@ -29,8 +29,8 @@ pub(crate) use self::language_selector::LanguageSelector;
 mod session_selector;
 pub(crate) use self::session_selector::SessionSelector;
 
-mod width;
-pub(crate) use self::width::WidthWatch;
+mod size;
+pub(crate) use self::size::SizeWatch;
 
 mod relocate;
 pub(crate) use self::relocate::{current_host, current_scheme, follow};

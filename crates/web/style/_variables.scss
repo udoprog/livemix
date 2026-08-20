@@ -1,20 +1,18 @@
 @use 'sass:color';
-@use 'sass:math';
 
-// The size the fader's artwork was cut at. The notches beside it and the thumb
-// on it are images, so the block is drawn at this ratio rather than stretched.
-$fader-base-height: 1000px;
-$fader-base-width: 140px;
-
-$thumb-base-height: 400px;
-$thumb-base-width: 200px;
-
-// The thumb knob is 140 / 1000 the height of the fader, which is the artwork's
-// own ratio rather than a second number that has to be kept in step with it.
-// `math.div` rather than a bare `calc`, so these stay Sass numbers that
-// `math.round` can be applied to further down.
-$thumb-factor: math.div($fader-base-width, $fader-base-height);
-$thumb-ratio: math.div($thumb-base-width, $thumb-base-height);
+// Where a fader's travel begins and ends, as a share of the box it is drawn in.
+//
+// The thumb stands *centred* on its position, so half of it hangs past either
+// end of the travel and this is the room that half is given. Everything in the
+// group is on that one axis: the marks of the fader's own scale, and every meter
+// standing beside it — a fader is read by how far up its own meter the bar is,
+// so a meter ruled the whole way up would read high at the top and low at the
+// bottom against the thumb.
+//
+// **Restated as `TRAVEL_INSET` in `components/slider.rs`**, which is what places
+// the thumb and the marks. The two numbers are one decision and must change
+// together.
+$fader-inset: 7%;
 
 // ---------------------------------------------------------------------------
 // Spacing
@@ -208,6 +206,25 @@ $levels-size: 100px;
 // it was caught at, the marker stands half its own width either side of it, and
 // the two halves drifting apart is a peak that reads a pixel high.
 $meter-marker-width: 2px;
+// How wide a channel meter is drawn. A wall of them is read by comparison, so
+// they are ruled thin and read together; the one meter read on its own is the
+// gain reduction beside a dynamics plot, which states its own width.
+$meter-width: 4px;
+// A meter's scale is a ladder of rungs, drawn rather than scaled from a picture,
+// so a rung is the same size however tall the meter is and a taller meter has
+// more of them rather than fatter ones. `levels.svg` was that picture, cut at
+// forty-one rungs, which meant a short meter's rungs were a smudge and a tall
+// one's were bars.
+$meter-rung: 8px;
+$meter-pitch: 10px;
+// The three bands a level is read in. Where they meet is **not** here: it is
+// `PEAK_WARN_DB` and `PEAK_OVER_DB` in `components/meter.rs`, put on the element
+// as `--meter-warn` and `--meter-over` — the same two numbers `peak_band` grounds
+// the peak readout with, so a meter and the figure beside it cannot come to say
+// different things about one level.
+$meter-under-color: #7aff61;
+$meter-warn-color: #ffbe74;
+$meter-over-color: #ff3030;
 // How far a matrix header will grow to fit its longest name. A vertical header
 // is as tall as what it says, which is the point of it, but a PipeWire port
 // name runs to sixty characters and a header that honoured one of those would
@@ -229,13 +246,23 @@ $channel-max: 16em;
 $strip-width: 64px;
 $knob-width: $strip-width - $padding;
 
-// The fader group at the size the mixer draws it: a strip's width, and the
-// height the artwork above was cut for. Here rather than inside `_mix.scss`
-// because a control surface draws the very same fader, and a fader that came out
-// a different size on one of the two surfaces would not be the same fader — it
-// is one control seen twice, not two drawings of one number.
-$fader-height: math.round(math.div($knob-width * $fader-base-height, $fader-base-width));
-$thumb-height: math.round($fader-height * $thumb-factor);
-$thumb-width: math.round($thumb-height * $thumb-ratio);
+// How tall a fader group stands on a strip, and the least it may be squeezed to.
+//
+// A *preference*, not a size: the group takes the room a strip has spare and
+// gives it back when there is not enough, which is what the fader was rebuilt to
+// be able to do. Here rather than inside `_mix.scss` because a control surface
+// draws the very same fader, and a fader that came out a different size on one
+// of the two surfaces would not be the same fader — it is one control seen
+// twice, not two drawings of one number.
+//
+// The floor is deliberately low. **The fader is the most compressible thing on a
+// strip**: every row above it is a control at control height and cannot be
+// squeezed at all, so a floor that leaves the fader comfortable is one that
+// pushes the mute, the solo and the analyzer off the bottom of a short panel
+// instead — which is the exact failure the fixed 400px had. A fader this short
+// is coarse to drag and still carries a thumb, a few marks, and a wheel and a
+// keyboard that are not coarse at all.
+$fader-height: 400px;
+$fader-height-min: 64px;
 
 $mobile: 768px;

@@ -19,7 +19,7 @@ use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::{Carry, ContextMenu, OpenWindows, Over, WidthWatch, WindowKind};
+use crate::ui::{Carry, ContextMenu, OpenWindows, Over, SizeWatch, WindowKind};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -227,7 +227,7 @@ pub(crate) struct Plugins {
     /// Whether the window is too narrow to hold the slot being edited beside
     /// the chain. Measured rather than guessed from the viewport: the same
     /// window is wide in the centre dock and narrow at the side.
-    width: WidthWatch,
+    width: SizeWatch,
     narrow: bool,
     /// Whether this is the editor being worked on, and so the one an unaimed
     /// key press belongs to. Several may be open at once.
@@ -289,7 +289,7 @@ impl Component for Plugins {
             sidechain_open: false,
             sidechain_anchor: NodeRef::default(),
             root: NodeRef::default(),
-            width: WidthWatch::new(),
+            width: SizeWatch::new(),
             narrow: false,
             active: false,
             listeners: None,

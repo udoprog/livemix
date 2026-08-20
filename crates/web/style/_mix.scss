@@ -173,12 +173,20 @@ strip {
     }
 
     // The fader group is `_controls.scss`'s, because a control surface draws the
-    // same one. What a *strip* says about it is only this: it is drawn at
-    // exactly the height its artwork was cut for, since the notches beside it
-    // and the thumb on it are images. What a strip has spare goes to the chain
-    // above instead, which is text and scales.
+    // same one. What a *strip* says about it is only how much room it asks for:
+    // the height it has always stood at, which it now **gives up** rather than
+    // overflowing when the panel is shorter than that. It was a fixed height,
+    // because the notches beside it and the thumb on it were images cut at one
+    // size, and everything below a fader is what a short panel then cut off —
+    // which is the complaint the rail taps were moved above the fader for.
+    //
+    // What a strip has *spare* still goes to the chain above rather than here:
+    // a taller surface means a longer chain on show. A fader in a control
+    // surface's cell does grow, because there the cell is a size somebody chose
+    // on purpose; see `.control-fader`.
     >controls {
-        height: $fader-height;
+        flex: 0 1 $fader-height;
+        min-height: $fader-height-min;
     }
 
     // **The two questions a strip is read for, on one line**: how far the fader
@@ -415,16 +423,53 @@ add-strip {
     }
 }
 
+// A level, drawn as a ladder of rungs lit from the bottom.
+//
+// **The scale is drawn, not scaled.** It was `levels.svg`, forty-one rungs cut
+// once and stretched to whatever height the meter happened to be, so a short
+// meter's rungs were a smudge and a tall one's were bars. A rung is a fixed size
+// now and a taller meter simply has more of them, which is what a rung means.
+//
+// Two layers doing one job: the colour is a hard-stopped gradient, and the
+// ladder is a repeating mask cut out of it. Where the bands meet is `--meter-warn`
+// and `--meter-over`, written on the element by `components::Meter` from the very
+// constants `peak_band` grounds the peak readout with, so the bar and the figure
+// beside it cannot come to disagree. The fallbacks are the same two levels said
+// in percentages, so a meter still reads if the property never arrives.
+//
+// **On a pseudo-element, not on the meter.** A mask applies to everything an
+// element paints, children included, so a ladder cut out of the meter itself
+// would cut the cover and the peak marker into rungs with it — and the marker's
+// whole job is to be one unbroken line at the level it was caught at. The
+// scale is a layer under the two of them, which is what it always was.
 .meter {
     display: block;
     position: relative;
-    width: 4px;
-    background: url('/assets/levels.svg') no-repeat center center;
-    background-size: auto 100%;
+    width: $meter-width;
     overflow: hidden;
 
-    &.transfer-level {
-        background-image: url('/assets/line-levels.svg');
+    &::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+
+        background-image: linear-gradient(
+            to top,
+            $meter-under-color 0 var(--meter-warn, 43%),
+            $meter-warn-color var(--meter-warn, 43%) var(--meter-over, 76%),
+            $meter-over-color var(--meter-over, 76%) 100%
+        );
+
+        -webkit-mask-image: repeating-linear-gradient(
+            to top,
+            $dark-color 0 $meter-rung,
+            transparent $meter-rung $meter-pitch
+        );
+        mask-image: repeating-linear-gradient(
+            to top,
+            $dark-color 0 $meter-rung,
+            transparent $meter-rung $meter-pitch
+        );
     }
 
     // Gain reduction grows away from 0 dB in the opposite direction to an
@@ -460,45 +505,53 @@ add-strip {
     }
 }
 
+// The same ladder ruled along a band rather than up a strip: sources in a
+// matrix, the foot of a channel's name. `0 dB` is at the right, which is where
+// the cover and the marker are placed from.
+//
+// **The quarter turn is gone with the drawing it turned.** The scale was
+// `line-levels.svg`, drawn vertically, carried on a pseudo-element and rotated
+// ninety degrees, with a percentage `padding-top` used to read the meter's own
+// length back out because a background image cannot be rotated and the element
+// itself also holds the cover and the marker. A gradient simply runs whichever
+// way it is pointed, so this is `.meter` said sideways and nothing else — and it
+// is the same three bands, where the old drawing had a coarser set of its own
+// that nothing said out loud.
 line-meter {
     display: block;
     position: relative;
     width: $levels-size;
-    height: 4px;
+    height: $meter-width;
     overflow: hidden;
 
-    // There is one drawing of the scale (`levels.svg`, drawn vertically) and a
-    // horizontal meter is it given a quarter turn clockwise, so that the top of
-    // it (0 dB) lands at the right, which is where `.cover` and `.peak` are
-    // positioned from. A background image cannot be rotated, so it is carried
-    // by a pseudo-element; it cannot be `line-meter` itself, which also holds
-    // the cover and the peak, and those are placed along the meter's own axis.
-    //
-    // The turned box is as wide as this element is tall and as tall as it is
-    // long, and the length is not known here: a meter ruled along the foot of
-    // a band is `width: auto`. Percentage *padding* resolves against the
-    // containing block's width whichever axis it is on, which is the one way to
-    // read that length back out; `margin: auto` against `inset: 0` then centres
-    // the result, and the rotation is about the centre, so the two agree
-    // whatever the length turns out to be. Everything the drawing overhangs is
-    // clipped by `overflow` above, exactly as it is on a vertical meter.
+    // The scale is a layer of its own for the reason `.meter`'s is: a mask
+    // takes the children with it.
     &::before {
         content: '';
         position: absolute;
         inset: 0;
-        margin: auto;
-        width: 4px;
-        height: 0;
-        padding-top: 100%;
-        transform: rotate(90deg);
-        background: url('/assets/line-levels.svg') no-repeat center center;
-        background-size: auto 100%;
+
+        background-image: linear-gradient(
+            to right,
+            $meter-under-color 0 var(--meter-warn, 43%),
+            $meter-warn-color var(--meter-warn, 43%) var(--meter-over, 76%),
+            $meter-over-color var(--meter-over, 76%) 100%
+        );
+
+        -webkit-mask-image: repeating-linear-gradient(
+            to right,
+            $dark-color 0 $meter-rung,
+            transparent $meter-rung $meter-pitch
+        );
+        mask-image: repeating-linear-gradient(
+            to right,
+            $dark-color 0 $meter-rung,
+            transparent $meter-rung $meter-pitch
+        );
     }
 
     // See `.meter-cover`.
     >.cover {
-        height: 6px;
-        margin-top: -1px;
         position: absolute;
         top: 0;
         left: 0;
