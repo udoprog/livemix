@@ -1768,6 +1768,83 @@ pub async fn a_tab_dragged_along_its_row_is_replaced_by_its_ghost(
     Ok(())
 }
 
+/// **A window's titlebar is the drop region, not the window.**
+///
+/// A drop is measured against a titlebar or a tab strip and nothing else
+/// (`tab_target_at`), but the offer was drawn by ringing the whole panel — so a
+/// window aimed at anywhere in its body lit up and then refused, which is a
+/// surface saying one thing and doing another. The ring is on the bar now, and
+/// this is that difference: the same carry, aimed at the body and then at the
+/// bar above it, answering nothing and then answering.
+#[tracing::instrument(skip_all)]
+pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const JOINING: &str = ".window-joining";
+    const SETTINGS: &str = "[data-window='settings']";
+
+    driver.wait_page("page-mix").await?;
+
+    // A second box, in a dock of its own: the mixer takes the centre and the
+    // settings the right, so there is a whole window to aim at that is not the
+    // one being carried.
+    driver.open_window("status-settings").await?;
+    driver.wait_count(SETTINGS, 1).await?;
+
+    let bar = driver
+        .find_one_by(&format!("{SETTINGS} .window-title"))
+        .await?
+        .rect()
+        .await?;
+
+    let body = driver
+        .find_one_by(&format!("{SETTINGS} .window-panel"))
+        .await?
+        .rect()
+        .await?;
+
+    let carried = driver
+        .find_one_by("[data-window^='mix:'] .window-title")
+        .await?;
+    let from = carried.rect().await?.icenter();
+
+    // Into the middle of the settings panel, which is a long way below its bar.
+    let into = (
+        (body.x + body.width / 2.0) as i64,
+        (body.y + body.height / 2.0) as i64,
+    );
+
+    carried.drag_by(into.0 - from.0, into.1 - from.1).await?;
+
+    driver.wait_count(JOINING, 0).await?;
+
+    // And now up onto the bar, without letting go: the same window, the same
+    // gesture, and this time an offer.
+    let onto = ((bar.x + bar.width / 2.0) as i64, bar.icenter().1);
+
+    driver.move_held(onto.0 - into.0, onto.1 - into.1).await?;
+
+    driver
+        .wait_count(&format!("{SETTINGS} .window-title{JOINING}"), 1)
+        .await?;
+
+    // Said on the bar and nowhere else. A ring on the panel is the offer the
+    // body does not answer for.
+    driver
+        .wait_count(&format!(".window-panel{JOINING}"), 0)
+        .await?;
+
+    // And the offer is good: dropped there, the two take turns in one box.
+    // Which box that is answers to the window now in *front* of it, so it is
+    // asked for by the row rather than by the name it was aimed at.
+    driver.drop_held().await?;
+    driver.wait_count(JOINING, 0).await?;
+    driver.wait_count(TABS, 2).await?;
+
+    Ok(())
+}
+
 /// **A window opened while one is maximized joins it as a tab.**
 ///
 /// A maximized box is drawn over the whole workspace, so a window placed into a

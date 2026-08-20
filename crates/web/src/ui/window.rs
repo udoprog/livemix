@@ -4562,10 +4562,16 @@ impl WindowManager {
             }
         });
 
-        // A drop offering to make this box a group of two. Said on the box
-        // rather than by growing it a tab strip to put a ghost tab in: a strip
-        // that appears under the pointer is the panel below it changing height
-        // while a drop is being aimed at it.
+        // A drop offering to make this box a group of two. **Said on the
+        // titlebar, because the titlebar is the region** — `tab_target_at`
+        // measures against that and the tab strip and against nothing else, so
+        // lighting the whole panel offered a drop over the body of a window that
+        // the body would not have taken.
+        //
+        // Not said by growing the box a tab strip to put a ghost tab in either:
+        // a strip that appears under the pointer is the panel below it changing
+        // height while a drop is being aimed at it, which moves the very thing
+        // being aimed at.
         let joining = matches!(
             self.dock_target,
             Some(DockTarget::Tab { group, .. }) if group == Group::of(id, &ui)
@@ -4680,12 +4686,12 @@ impl WindowManager {
                 // the box would then catch the very same press on its way up and
                 // raise whatever was already showing, putting the window back
                 // in front of the one just asked for.
-                <div
-                    class={classes!("window-panel", joining.then_some("window-joining"))}
-                    onmousedown={on_focus}
-                >
+                <div class="window-panel" onmousedown={on_focus}>
                     <div
-                        class="window-title"
+                        class={classes!(
+                            "window-title",
+                            joining.then_some("window-joining"),
+                        )}
                         ref={self.title_ref(id)}
                         onmousedown={on_drag_start}
                         // See the tab's own release handler: a press that beats

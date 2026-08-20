@@ -279,10 +279,16 @@
     overflow: hidden;
 }
 
-// A drop offering to make this box a group of two. Said by lighting the panel
-// up rather than by growing it a strip with a ghost tab in: a box that has no
-// tabs yet would change height the moment it was aimed at, which moves the very
-// thing being aimed at.
+// A drop offering to make this box a group of two.
+//
+// **On the titlebar, because that is the region.** A drop is measured against a
+// titlebar or a tab strip and nothing else (`tab_target_at`), so a ring around
+// the whole panel was an offer over the body of a window that the body would not
+// have taken — a window aimed at anywhere but its bar lit up and then refused.
+//
+// `dashed-ring` is drawn inside its own edge, so nothing moves while a drop is
+// being aimed at it: a bar that grew a border would move the very thing being
+// aimed at.
 .window-joining {
     @include dashed-ring(rgba($primary-color, 0.75));
 }

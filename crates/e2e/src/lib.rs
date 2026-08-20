@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures_util::FutureExt;
+use thirtyfour::common::types::ElementRect;
 use thirtyfour::prelude::*;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
@@ -543,6 +544,17 @@ impl TestElement {
         Ok(())
     }
 
+    /// Where this element is on screen, and how big it is.
+    ///
+    /// **The one thing about a page a selector cannot ask.** Everything else
+    /// here is asked of an element by name; a drop is aimed at a *place*, so a
+    /// test about where one lands has to know where two elements are with
+    /// respect to each other — which is what [`TestElement::drag_by`] takes.
+    pub async fn rect(&self) -> Result<ElementRect> {
+        tracing::trace!("Measuring element");
+        Ok(self.inner.rect().await?)
+    }
+
     /// One of the element's *computed* CSS properties.
     ///
     /// What the browser resolved, not what the stylesheet says: the question a
@@ -636,6 +648,28 @@ impl TestDriver {
 
         self.inner
             .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
+    /// Carry a held drag somewhere else without letting go of it.
+    ///
+    /// **What a drag is worth testing is what it draws while it is happening**,
+    /// and a gesture that can only ever be aimed once cannot say that a surface
+    /// *stopped* offering something. Aiming at a window's body and then at its
+    /// titlebar is one continuous carry in a hand, and taking it apart into two
+    /// drags asks two questions where the interesting one is the difference.
+    ///
+    /// On the driver rather than on an element, for [`Self::drop_held`]'s
+    /// reason: by now the pointer is over something else entirely.
+    pub async fn move_held(&self, dx: i64, dy: i64) -> Result<()> {
+        tracing::trace!(dx, dy, "Carrying a held drag");
+
+        self.inner
+            .action_chain()
+            .move_by_offset(dx, dy)
+            .perform()
             .await?;
 
         Ok(())
