@@ -1040,6 +1040,9 @@ impl Component for Routing {
                             title={self.l10n.text("routing-open-effect")}
                         >{name}</Channel>
 
+                        // Under the name and on one line: what this effect is
+                        // doing to the strip, and everything else about it.
+                        <div class="matrix-title-actions">
                         // **Whether the strip carries on with what this effect
                         // produced.** Beside the effect's name rather than in
                         // the grids under it, because it is not a routing: it is
@@ -1088,6 +1091,7 @@ impl Component for Routing {
                         >
                             <span class="icon ellipsis-horizontal" />
                         </button>
+                        </div>
                     </h4>
 
                     <section

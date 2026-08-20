@@ -80,6 +80,14 @@
     }
 }
 
+// What the thing a title names is *doing*, on one line under it: a run of
+// controls about what is below them, which is what every other bar here is.
+.matrix-title-actions {
+    @include toolbar;
+
+    justify-content: center;
+}
+
 // A row is a grouping and not a box: its cells are the grid's own items, which
 // is the whole reason every row stands in the same columns.
 .matrix-row {
