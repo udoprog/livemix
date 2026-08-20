@@ -34,6 +34,7 @@
 
 mod buses;
 mod defaults;
+mod eq;
 mod faders;
 mod format;
 mod mixer;
@@ -58,6 +59,9 @@ e2e::harness! {
     },
     defaults::{
         a_fresh_livemix_comes_up_as_a_desk(desk),
+    },
+    eq::{
+        a_band_is_sharpened_by_scrolling_its_handle,
     },
     faders::{
         solo_does_not_move_the_fader,

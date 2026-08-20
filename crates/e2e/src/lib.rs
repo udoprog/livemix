@@ -602,6 +602,34 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Turn the wheel over an element.
+    ///
+    /// **Dispatched rather than performed.** WebDriver has a wheel input source
+    /// and this client does not expose it, so the event is made and delivered in
+    /// the page. Everything above the browser's own delivery is the real thing:
+    /// it reaches the same listener a hand's wheel reaches, through the same
+    /// bubbling, carrying the `deltaY` a notch is read off — which is what these
+    /// gestures are made of (`crate::wheel::Notch` in the frontend).
+    ///
+    /// The one thing it cannot say is whether the page scrolled instead, since
+    /// nothing scrolls a page that was never really scrolled. What it does catch
+    /// is a wheel that reaches nothing at all, which is the failure a control
+    /// taking the wheel actually has.
+    pub async fn wheel(&self, element: &TestElement, delta: f64) -> Result<()> {
+        tracing::trace!(delta, "Turning the wheel over an element");
+
+        let script = format!(
+            "arguments[0].dispatchEvent(new WheelEvent('wheel', \
+             {{ deltaY: {delta}, bubbles: true, cancelable: true }}))"
+        );
+
+        self.inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
     /// Let go of whatever [`TestElement::drag_by`] is holding.
     ///
     /// On the driver rather than on an element, because by now the pointer is

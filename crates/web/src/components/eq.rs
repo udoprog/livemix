@@ -18,6 +18,7 @@ use crate::components::plugin_curve::Viewport;
 use crate::l10n::{L10n, args};
 use crate::param;
 use crate::state::Plugin;
+use crate::wheel::Notch;
 
 /// One thing an equalizer's editor works on at a time.
 ///
@@ -66,6 +67,16 @@ impl Section {
         match self {
             Section::HighPass | Section::LowPass => None,
             Section::Band(index) => Some(eq::band(index, eq::BAND_GAIN)),
+        }
+    }
+
+    /// How sharp it is. Every section has one, which is why the wheel means the
+    /// same thing over every handle.
+    pub(crate) fn q(self) -> usize {
+        match self {
+            Section::HighPass => eq::HIGHPASS_Q,
+            Section::LowPass => eq::LOWPASS_Q,
+            Section::Band(index) => eq::band(index, eq::BAND_Q),
         }
     }
 
@@ -158,6 +169,27 @@ pub(crate) struct NewBand {
     pub(crate) gain: f32,
 }
 
+/// How sharp a section has been scrolled to.
+///
+/// Its own gesture rather than part of [`Move`], because it is its own question:
+/// a handle is *dragged* to where the band sits and *scrolled* to how wide it
+/// is, which is the third dimension of a bell and the one a plot two axes wide
+/// has nowhere to put. It had to be dialled in the panel underneath, which is
+/// the one value being worked on that the picture could not take.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Resonate {
+    pub(crate) section: Section,
+    pub(crate) q: f32,
+}
+
+/// How far one notch of the wheel moves a Q, in the steps a parameter is
+/// positioned in.
+///
+/// The same notch a plugin's parameter takes everywhere else, so the gesture
+/// goes the same distance whether the band is worked from the plot or from the
+/// panel under it; see [`Notch`].
+const Q_NOTCH: Notch = Notch::new(5);
+
 pub(crate) enum Msg {
     /// Keyboard focus moved to a handle.
     Focus(Section),
@@ -166,6 +198,12 @@ pub(crate) enum Msg {
     Press(Section, f64, i32, i32),
     /// The pointer moved while a handle was held, onto a frequency and a level.
     Drag(f64, f64),
+    /// The wheel turned over a handle, by so many steps of its Q.
+    ///
+    /// A movement rather than a value, because where the Q *is* is read from the
+    /// model here — the same reason every other wheel in the application carries
+    /// steps.
+    Resonance(Section, i32),
     /// The plot backdrop was double-clicked at a frequency and level.
     Add(f64, f64),
     SetL10n(L10n),
@@ -218,6 +256,7 @@ pub(crate) struct Props {
     pub(crate) selected: Section,
     pub(crate) onselect: Callback<Section>,
     pub(crate) onmove: Callback<Move>,
+    pub(crate) onresonate: Callback<Resonate>,
     pub(crate) ontoggle: Callback<Section>,
     pub(crate) onadd: Callback<NewBand>,
 }
@@ -315,6 +354,28 @@ impl Component for EqPlot {
                 });
 
                 true
+            }
+            // Resolved against the model's own Q rather than against a value the
+            // press carried: the wheel is a movement from wherever the band is,
+            // and only the model knows that.
+            Msg::Resonance(section, steps) => {
+                let index = section.q();
+                let desc = param(index);
+                let plugin = &ctx.props().plugin;
+
+                let position = param::position_of(desc, plugin.at(index));
+                let q = clamp(desc, param::value_at(desc, position.saturating_add(steps)));
+
+                if q == plugin.at(index) {
+                    return false;
+                }
+
+                // The section being worked on follows the hand, exactly as it
+                // does for a press: a band whose width is being set is the band
+                // whose controls should be under the plot.
+                ctx.props().onselect.emit(section);
+                ctx.props().onresonate.emit(Resonate { section, q });
+                false
             }
             Msg::Add(freq, gain) => {
                 let Some(band) = new_band_at(&ctx.props().plugin, freq, gain) else {
@@ -450,6 +511,16 @@ fn handles(
             let onfocus = link.callback(move |_: FocusEvent| Msg::Focus(section));
             let ondblclick = Callback::from(|event: MouseEvent| event.stop_propagation());
 
+            // **The third dimension of a band, on the gesture that has nowhere
+            // else to go.** A handle is dragged across frequency and up and down
+            // gain, which is both axes the plot has; how sharp it is had to be
+            // dialled in the panel underneath. `Notch` consumes the event
+            // whenever it answers it, so the panel behind does not scroll out
+            // from under the hand setting it.
+            let onwheel = link.batch_callback(move |e: WheelEvent| {
+                Some(Msg::Resonance(section, Q_NOTCH.steps(&e)?))
+            });
+
             html! {
                 <div
                     class={classes!(
@@ -466,6 +537,7 @@ fn handles(
                     {onpointerdown}
                     {onfocus}
                     {ondblclick}
+                    {onwheel}
                 >
                     {section.tag()}
                 </div>

@@ -13,7 +13,7 @@ use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Document, Element, HtmlInputElement};
 use yew::prelude::*;
 
-use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Section};
+use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{ControlAddress, PluginPicker, plugin_curve, plugin_icon};
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
@@ -114,6 +114,9 @@ pub(crate) enum Msg {
     ToggleSection(PluginId, Section),
     /// Put one of its sections where its handle has been dragged.
     MoveSection(PluginId, Move),
+    /// Set how sharp one of its sections is, which is what the wheel over a
+    /// handle asks for.
+    ResonateSection(PluginId, Resonate),
     /// Give it another band, optionally at a backdrop double-click, and work on
     /// that.
     AddBand(PluginId, Option<NewBand>),
@@ -608,6 +611,11 @@ impl Component for Plugins {
                     self.set_param(ctx, plugin_id, param, gain);
                 }
 
+                true
+            }
+            Msg::ResonateSection(plugin_id, resonated) => {
+                let q = eq_ui::param(resonated.section.q());
+                self.set_param(ctx, plugin_id, q, resonated.q);
                 true
             }
             Msg::AddBand(plugin_id, position) => {
@@ -1307,6 +1315,7 @@ impl Plugins {
                     {selected}
                     onselect={link.callback(Msg::SelectSection)}
                     onmove={link.callback(move |moved: Move| Msg::MoveSection(id, moved))}
+                    onresonate={link.callback(move |q: Resonate| Msg::ResonateSection(id, q))}
                     ontoggle={link.callback(move |section: Section| Msg::ToggleSection(id, section))}
                     onadd={link.callback(move |band: NewBand| Msg::AddBand(id, Some(band)))}
                 />
