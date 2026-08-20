@@ -587,6 +587,55 @@ status {
     text-overflow: ellipsis;
 }
 
+// The cross that closes the window a tab names.
+//
+// **On the tab in front and on the one under the pointer, and nowhere else.** A
+// cross on every tab is a row of crosses to read past to find out which window
+// is up, which is the one thing a row of tabs has to say; and it is a
+// destructive control standing where a hand is already reaching to *raise*
+// something.
+//
+// It never shrinks. The row gives up its names before it gives up a tab, so on a
+// crowded titlebar the tab in front is its icon and this — which is exactly the
+// row where closing something is what somebody is trying to do.
+// **It keeps its room whether or not it is showing.** Hidden by taking it out of
+// the row, every tab would change width under the pointer — and the row is what
+// a drop into it is measured across, so a hover would move the very place a drag
+// is being aimed at. Shown by fading in, and not pressable while it is faded
+// out: an invisible control that closes a window is worse than no control.
+.tab-close {
+    @include bare-button;
+
+    flex: 0 0 auto;
+    border-radius: $border-radius-sm;
+    color: $hint-color;
+    opacity: 0;
+    pointer-events: none;
+
+    // Room to be hit, taken back out of the tab's own padding so a tab with a
+    // cross is no wider than the glyph makes it.
+    padding: 0 $padding-xs;
+    margin-right: -$padding-xs;
+
+    .icon {
+        height: 0.85em;
+        --icon-color: currentColor;
+    }
+
+    &:hover,
+    &:focus-visible {
+        background: color.change($danger-color, $alpha: 0.35);
+        color: $light-text-color;
+    }
+}
+
+.tab:hover > .tab-close,
+.tab.active > .tab-close,
+.tab-close:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+}
+
 // The tab a drop would make, standing in the place it would take. It is a tab in
 // every respect that decides how wide it is — the same padding, the same icon,
 // the same name — because what it is showing is the row as it will be, and a

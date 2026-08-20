@@ -445,6 +445,29 @@ impl TestElement {
         Ok(())
     }
 
+    /// Rest the pointer on the element without pressing anything.
+    ///
+    /// The one way to say *a hand has arrived here* with a pointer, which is
+    /// what [`TestElement::focus`] says with a keyboard. A control that is only
+    /// offered while something is hovered — the cross on a background tab — is
+    /// otherwise not reachable at all: the driver refuses to click what the
+    /// page says is not there to be clicked, which is exactly the answer the
+    /// page is meant to give until a hand arrives.
+    pub async fn hover(&self) -> Result<()> {
+        tracing::trace!("Hovering element");
+
+        self.inner.scroll_into_view().await?;
+
+        self.inner
+            .handle()
+            .action_chain()
+            .move_to_element_center(&self.inner)
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
     /// Press the element twice, as one gesture.
     ///
     /// The two presses have to arrive close enough together for the browser to

@@ -129,9 +129,13 @@ pub async fn a_fader_is_drawn_to_the_room_it_is_given(
     // holds, so what is waited for is the second of those having happened —
     // which is exactly what is then asserted.
     driver
-        .wait_until("the fader to give up its height", async || {
-            Ok(measure(driver).await?.height < tall.height)
-        })
+        .wait_until(
+            "the fader to give up its height and redraw its scale",
+            async || {
+                let drawn = measure(driver).await?;
+                Ok(drawn.height < tall.height && drawn.marks > 0)
+            },
+        )
         .await?;
 
     let short = measure(driver).await?;
@@ -172,7 +176,20 @@ async fn measure(driver: &TestDriver) -> Result<Drawn> {
     let mut marks = 0;
 
     for path in driver.find_all(By::Css(BUS_MARKS)).await? {
-        marks += path.attr("d").await?.matches('M').count();
+        // A fader that has just settled on a different drawing replaces its
+        // ladder, and a handle taken before that is stale — which is not a
+        // fader with no marks on it, it is a look taken while the page was
+        // still moving. Answering none puts it back through the wait that
+        // asked, which is where every reading here is taken from.
+        let Ok(d) = path.attr("d").await else {
+            return Ok(Drawn {
+                height,
+                thumb,
+                marks: 0,
+            });
+        };
+
+        marks += d.matches('M').count();
     }
 
     Ok(Drawn {

@@ -2264,7 +2264,9 @@ pub async fn a_drop_region_stands_where_the_window_would_land(
     // And now to the left edge, which is what asks for a dock that is not there.
     let edge = ((row.x + 12.0) as i64, middle.1);
 
-    driver.move_held(edge.0 - middle.0, edge.1 - middle.1).await?;
+    driver
+        .move_held(edge.0 - middle.0, edge.1 - middle.1)
+        .await?;
 
     driver
         .wait_count(&format!("{LEFT_DOCK} {DROP_REGION}"), 1)
@@ -2297,7 +2299,9 @@ pub async fn a_drop_region_stands_where_the_window_would_land(
         (region.y + region.height / 2.0) as i64,
     );
 
-    driver.move_held(inside.0 - edge.0, inside.1 - edge.1).await?;
+    driver
+        .move_held(inside.0 - edge.0, inside.1 - edge.1)
+        .await?;
     driver
         .wait_count(&format!("{LEFT_DOCK} {DROP_REGION}"), 1)
         .await?;
@@ -2384,7 +2388,9 @@ pub async fn a_drop_below_a_docked_window_divides_the_dock(
     // The settings dock to the side, so there is a column with something in it
     // to be divided.
     driver.open_window("status-settings").await?;
-    driver.wait_count(&format!("{RIGHT_DOCK} > .window"), 1).await?;
+    driver
+        .wait_count(&format!("{RIGHT_DOCK} > .window"), 1)
+        .await?;
 
     let panel = driver
         .find_one_by(&format!("{RIGHT_DOCK} > .window"))
@@ -2555,11 +2561,12 @@ pub async fn a_divider_evens_up_on_a_second_press(
 
     // Something in a side dock, so the side has a seam to drag.
     driver.open_window("status-settings").await?;
-    driver.wait_count(&format!("{RIGHT_DOCK} > .window"), 1).await?;
+    driver
+        .wait_count(&format!("{RIGHT_DOCK} > .window"), 1)
+        .await?;
 
-    let width = async || -> Result<f64> {
-        Ok(driver.find_one_by(RIGHT_DOCK).await?.rect().await?.width)
-    };
+    let width =
+        async || -> Result<f64> { Ok(driver.find_one_by(RIGHT_DOCK).await?.rect().await?.width) };
 
     let before = width().await?;
 
@@ -2582,6 +2589,52 @@ pub async fn a_divider_evens_up_on_a_second_press(
         .wait_until("the dock to be evened up again", async || {
             Ok((width().await? - before).abs() < 2.0)
         })
+        .await?;
+
+    Ok(())
+}
+
+/// **A tab closes from the tab.**
+///
+/// The bar's own button closes whatever is in *front*, so a background tab could
+/// only be closed by raising it first — and the middle button is a gesture you
+/// have to already know. The cross is on the tab in front and on the one under
+/// the pointer, which is every row of tabs anybody has used.
+#[tracing::instrument(skip_all)]
+pub async fn a_tab_closes_from_the_tab(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+    const CLOSE: &str = ".window-tabs [data-test='tab-close']";
+
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    // Two windows taking turns in the centre, which is what a second mixer
+    // opened from the status bar does.
+    driver.open_window("status-add-mix").await?;
+    driver.wait_count(TABS, 2).await?;
+
+    let names = driver.find_all_texts(TAB_TEXT).await?;
+
+    // One cross per closable tab, drawn whether or not it is showing: hidden by
+    // taking it out of the row, a hover would change how wide a tab is — and the
+    // row is what a drop into it is measured across.
+    driver.wait_count(CLOSE, 2).await?;
+
+    // The tab that is *not* in front, which is the one the titlebar's own button
+    // cannot reach. Hovered first, because a background tab's cross is offered
+    // to a hand that has arrived and to nobody else.
+    const BACKGROUND: &str = ".window-tabs .tab:not(.active)";
+
+    driver.find_one_by(BACKGROUND).await?.hover().await?;
+    driver
+        .press_nth(&format!("{BACKGROUND} [data-test='tab-close']"), 0)
+        .await?;
+
+    driver.wait_count(TABS, 0).await?;
+    driver
+        .wait_texts(
+            "[data-window^='mix:'] .window-title-text",
+            [names[1].as_str()],
+        )
         .await?;
 
     Ok(())

@@ -5662,20 +5662,66 @@ impl WindowManager {
             // top, and while it is not, this is.
             let onrelease = ctx.link().callback(|_: MouseEvent| Msg::DragEnd(true));
 
+            // The keyboard half of what a `<div>` gives up by not being a
+            // `<button>`; see the tab's own markup for why it is one.
+            let onkeydown = ctx.link().batch_callback(move |e: KeyboardEvent| {
+                matches!(e.key().as_str(), "Enter" | " ").then(|| {
+                    e.prevent_default();
+                    Msg::Focus(id)
+                })
+            });
+
+            // **A tab closes from the tab**, which is what every row of them
+            // has: middle-clicking is a gesture you have to know, and the bar's
+            // own button closes whatever is in *front*, so a background tab
+            // could only be closed by raising it first.
+            //
+            // Shown on the tab in front and on the one under the pointer, and
+            // never allowed to shrink — the row gives up its names first, and a
+            // cross that shrank with them would be a target too small to hit on
+            // exactly the crowded row that most needs one.
+            let close = kind.closable().then(|| {
+                html! {
+                    <button
+                        type="button"
+                        class="tab-close"
+                        title={self.l10n.text("window-close")}
+                        data-test="tab-close"
+                        // The row behind this drags and raises: a press aimed at
+                        // the cross is the cross's alone, whichever way it is
+                        // pressed.
+                        onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
+                        onclick={ctx.link().callback(move |e: MouseEvent| {
+                            e.stop_propagation();
+                            Msg::Close(kind)
+                        })}
+                    >
+                        <span class="icon x-mark" aria-hidden="true" />
+                    </button>
+                }
+            });
+
             tabs.push(html! {
-                <button
+                // **A `<div>` rather than a `<button>`**, and the only element
+                // here that gives that up: a tab holds a second control now, and
+                // a button inside a button is markup the browser takes apart.
+                // What a button is is stated by hand instead — the role, the tab
+                // stop and the two keys — exactly as `components::Block` does,
+                // and for the same reason.
+                <div
                     // Keyed, so that the ghost opening a place in the row is one
                     // insertion rather than every tab after it being patched
                     // into the node its neighbour was drawn in.
                     key={id.get() as u128}
-                    type="button"
+                    role="tab"
+                    tabindex="0"
                     ref={self.tab_ref(id)}
                     class={classes!(
                         "tab",
                         (front == Some(id)).then_some("active"),
                         (carried == Some(id)).then_some("tab-dragging"),
                     )}
-                    aria-pressed={(front == Some(id)).to_string()}
+                    aria-selected={(front == Some(id)).to_string()}
                     // The window this raises, named the way the window's own
                     // chrome names itself — a tab is the only handle there is on
                     // one that is behind another.
@@ -5693,12 +5739,14 @@ impl WindowManager {
                     title={self.window_title(kind)}
                     onmousedown={ondrag}
                     onmouseup={onrelease}
+                    {onkeydown}
                     {onauxclick}
                     {onclick}
                 >
                     <span class={classes!("icon", kind.icon())} aria-hidden="true" />
                     <span class="tab-text">{self.window_title(kind)}</span>
-                </button>
+                    {close}
+                </div>
             });
         }
 
@@ -5709,7 +5757,11 @@ impl WindowManager {
         }
 
         Some(html! {
-            <div class="window-tabs" ref={self.group_ref(&self.tabs_refs, group)}>
+            <div
+                class="window-tabs"
+                role="tablist"
+                ref={self.group_ref(&self.tabs_refs, group)}
+            >
                 { for tabs }
             </div>
         })
