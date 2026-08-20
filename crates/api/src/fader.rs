@@ -10,14 +10,25 @@
 //!
 //! The taper is fine where a fader is ridden and coarse down towards silence,
 //! which is what a real fader's travel does: the top third of it is the ten
-//! decibels either side of unity, and the bottom tenth is everything below -60
-//! dB down to silence.
+//! decibels either side of unity, and the bottom tenth runs from -60 dB down to
+//! the point where a signal has stopped being one.
 
-use core::f32::consts;
 use core::ops::Range;
 
-/// How steeply the bottom segment approaches silence.
-const SEG1_TAPER: f32 = 1.0;
+/// Where a fader gives up and calls it silence.
+///
+/// **Every segment is linear in decibels, this one included**, which it was not:
+/// the bottom stretch used to approach `-inf` logarithmically, so the first step
+/// off silence was already -64 dB and the whole of the bottom seven per cent of
+/// the travel was four decibels and then a cliff. What a hand found there was a
+/// fader that did nothing until it hit the end and went quiet.
+///
+/// A hundred and twenty decibels below full scale is far below the noise floor
+/// of anything that could have produced the signal — twenty bits of dynamic
+/// range — so it is silence for every purpose a mixer has, and the bottom of the
+/// travel is a real sixty decibels of fade rather than a cliff with a taper
+/// drawn on it.
+pub const FADER_SILENCE_DB: f32 = -120.0;
 
 /// One stretch of a fader's travel, and the decibels it spans.
 pub struct Step {
@@ -37,7 +48,7 @@ impl Step {
 /// The last segment reaches past unity: a fader is ridden up as well as down,
 /// and a channel that has to be boosted has nowhere else to be boosted from.
 pub static FADER_STEPS: &[Step] = &[
-    Step::new(0..70, f32::NEG_INFINITY..-60.0),
+    Step::new(0..70, FADER_SILENCE_DB..-60.0),
     Step::new(70..290, -60.0..-30.0),
     Step::new(290..530, -30.0..-10.0),
     Step::new(530..760, -10.0..0.0),
@@ -58,23 +69,23 @@ pub const FADER_UNITY: u32 = 760;
 pub const FADER_MAX: u32 = 1000;
 
 /// Map an integer knob position to a linear gain.
+///
+/// **The bottom of the travel is silence and the rest is one rule.** Every
+/// segment interpolates linearly in decibels, so what is left of the special
+/// cases is the one position that is not a level at all; see
+/// [`FADER_SILENCE_DB`].
 pub fn to_gain(knob: u32, steps: &[Step]) -> f32 {
     let knob = knob.clamp(0, FADER_MAX);
 
-    let [first, steps @ .., last] = steps else {
+    let [first, .., last] = steps else {
         return 0.0;
     };
 
+    if knob <= first.knob.start {
+        return 0.0;
+    }
+
     let db = 'db: {
-        if knob <= first.knob.start {
-            return 0.0;
-        };
-
-        if knob <= first.knob.end {
-            let t = (knob - first.knob.start) as f32 / (first.knob.end - first.knob.start) as f32;
-            break 'db first.db.end + SEG1_TAPER * t.ln();
-        }
-
         for step in steps {
             if knob <= step.knob.end {
                 let t = (knob - step.knob.start) as f32 / (step.knob.end - step.knob.start) as f32;
@@ -95,7 +106,7 @@ pub fn to_gain(knob: u32, steps: &[Step]) -> f32 {
 
 /// Map a linear gain back to the knob position that produces it.
 pub fn from_gain(gain: f32, steps: &[Step]) -> u32 {
-    let [first, steps @ .., last] = steps else {
+    let [first, .., last] = steps else {
         return 0;
     };
 
@@ -105,10 +116,10 @@ pub fn from_gain(gain: f32, steps: &[Step]) -> u32 {
         return 0;
     }
 
-    if db <= first.db.end {
-        let t = consts::E.powf(db - first.db.end) / SEG1_TAPER;
-        let knob = t * (first.knob.end - first.knob.start) as f32;
-        return knob.round() as u32;
+    // Anything at or under the bottom of the travel is the bottom of the travel.
+    // Silence arrives here as `-inf`, which no arithmetic below would survive.
+    if db <= first.db.start {
+        return first.knob.start;
     }
 
     for step in steps {
@@ -143,10 +154,42 @@ pub fn slider_to_gain(position: f64) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{FADER_MAX, FADER_STEPS, FADER_UNITY, gain_to_slider, slider_to_gain, to_gain};
+    use super::{
+        FADER_MAX, FADER_SILENCE_DB, FADER_STEPS, FADER_UNITY, gain_to_slider, slider_to_gain,
+        to_gain,
+    };
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.001
+    }
+
+    /// **The bottom of the travel is a fade, not a cliff.**
+    ///
+    /// It approached silence logarithmically, so one step off the bottom was
+    /// already -64 dB and the remaining sixty-nine steps of the segment covered
+    /// the four decibels up to -60: what a hand found down there was a fader
+    /// that did nothing at all until it hit the end and went quiet. Every
+    /// segment is linear in decibels now, and this is the one that was not.
+    #[test]
+    fn the_bottom_of_the_travel_fades_rather_than_falling_off() {
+        let db = |knob| to_gain(knob, FADER_STEPS).log10() * 20.0;
+
+        // The end of the travel is silence itself rather than a very small
+        // number, because a muted channel has to be muted.
+        assert_eq!(to_gain(0, FADER_STEPS), 0.0);
+
+        assert!(
+            db(1) < FADER_SILENCE_DB + 2.0,
+            "a step off silence is {} dB, and used to be -64",
+            db(1)
+        );
+
+        // Half the segment is half its decibels, which is the whole of what
+        // "linear" buys and the whole of what was missing.
+        let half = (FADER_SILENCE_DB + -60.0) / 2.0;
+        assert!(close(db(35).round(), half), "half way is {} dB", db(35));
+
+        assert!(close(db(70).round(), -60.0), "the top is {} dB", db(70));
     }
 
     /// The two ends and the detent, which are the three positions anything

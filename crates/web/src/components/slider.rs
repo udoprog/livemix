@@ -161,12 +161,18 @@ const LADDER: &[(f32, &str, u8)] = &[
 
 /// The unnumbered marks between them: a stretch of the scale and the step it is
 /// divided by, finest over the region a fader is actually ridden in.
-const MINORS: &[(f32, f32, f32)] = &[(-10.0, 10.0, 1.0), (-30.0, -10.0, 2.0), (-60.0, -30.0, 2.5)];
-
-/// Below −60 dB there are no decibels left to step in — the last stretch of the
-/// travel runs to silence — so its marks are placed along the travel instead,
-/// which is what the eye is reading them as down there anyway.
-const SILENCE_MARKS: u32 = 3;
+///
+/// The last of them runs to [`api::fader::FADER_SILENCE_DB`] and is marked in
+/// the decibels it spans, like every other. It could not be: the bottom of the
+/// travel used to approach silence logarithmically, so there were no decibels
+/// down there to step in and its marks had to be placed along the travel
+/// instead — which is what the scale reading `-60` a hair off `-∞` was saying.
+const MINORS: &[(f32, f32, f32)] = &[
+    (-10.0, 10.0, 1.0),
+    (-30.0, -10.0, 2.0),
+    (-60.0, -30.0, 2.5),
+    (api::fader::FADER_SILENCE_DB, -60.0, 10.0),
+];
 
 /// The rank every unnumbered mark carries: last to be drawn, first to go.
 const MINOR_RANK: u8 = 4;
@@ -236,17 +242,6 @@ impl Scale {
                             rank: MINOR_RANK,
                         });
                     }
-                }
-
-                let floor = at_db(-60.0);
-
-                for n in 1..=SILENCE_MARKS {
-                    marks.push(Mark {
-                        at: floor * f64::from(n) / f64::from(SILENCE_MARKS + 1),
-                        label: None,
-                        major: false,
-                        rank: MINOR_RANK,
-                    });
                 }
 
                 marks
