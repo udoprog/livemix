@@ -2867,6 +2867,14 @@ fn dock_window_at(
 
     if let Some(window) = windows.get_mut(&id) {
         window.ui.floating = false;
+        // **A window carried somewhere is a window restored**, which is what a
+        // titlebar drag means on every desktop. Left maximized it would be
+        // drawn over the whole workspace wherever it was dropped, so the drag
+        // that just aimed it at a dock would appear to have done nothing at
+        // all. Joining a box is the exception and is not this function's: a
+        // maximized box is where the window is going, and it takes that from
+        // the box like everything else about where the box is.
+        window.ui.maximized = false;
         window.ui.region = None;
         // Whatever share the stack it was in had is that stack's, not this
         // window's: standing up a new one is asking for a share of the side
@@ -3986,6 +3994,11 @@ impl WindowManager {
         if let Some(window) = self.windows.get_mut(&drag.id) {
             window.ui.region = None;
             window.ui.share = None;
+            // Carried out of the box it was in and let go, which restores it;
+            // see `dock_window_at`. Maximized *and* floating is a window drawn
+            // over the whole workspace, so the corner it was let go at would
+            // never be seen.
+            window.ui.maximized = false;
             self.dirty.borrow_mut().insert(drag.id);
         }
 
@@ -4582,6 +4595,20 @@ impl WindowManager {
                 return Msg::Nothing;
             }
 
+            // **Double-clicking a titlebar maximizes and restores**, which is
+            // the one window gesture every desktop has and the only one here
+            // that had no answer but the button beside it.
+            //
+            // Counted off the *press* rather than waited for as a `dblclick`,
+            // because the press is what starts a drag: the catcher that a drag
+            // puts over the viewport takes the release, so no `click` ever
+            // lands on the bar and the browser never makes a `dblclick` of the
+            // pair. `detail` is the count the browser has already kept.
+            if e.detail() >= 2 {
+                e.prevent_default();
+                return Msg::ToggleMaximize(id);
+            }
+
             Msg::DragStart(id, DragFrom::Titlebar, e)
         });
 
@@ -4919,7 +4946,10 @@ impl WindowManager {
                             // And the middle button, which the bar behind these
                             // now closes on: a press aimed at one of the buttons
                             // is that button's press and not the bar's, whichever
-                            // button of the mouse it was made with.
+                            // button of the mouse it was made with. The second
+                            // press of a double-click needs nothing more said:
+                            // the bar counts that off its own `mousedown`, which
+                            // the line above already stops.
                             onauxclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
                         >
                             {self.window_tools(ctx, kind)}

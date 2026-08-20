@@ -445,6 +445,28 @@ impl TestElement {
         Ok(())
     }
 
+    /// Press the element twice, as one gesture.
+    ///
+    /// The two presses have to arrive close enough together for the browser to
+    /// make a `dblclick` of them, which is what an action chain does and two
+    /// clicks in a row do not promise.
+    pub async fn double_click(&self) -> Result<()> {
+        tracing::trace!("Double-clicking element");
+
+        // See `context_click`: an action chain is aimed at a point, and a point
+        // is only reachable once it is on screen.
+        self.inner.scroll_into_view().await?;
+
+        self.inner
+            .handle()
+            .action_chain()
+            .double_click_element(&self.inner)
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
     /// Right-click the element.
     ///
     /// The one gesture in the application that is not a plain press: a

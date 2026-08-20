@@ -2483,3 +2483,56 @@ pub async fn the_middle_button_closes_a_window_from_its_titlebar(
 
     Ok(())
 }
+
+/// **A titlebar maximizes on a second click, and a drag restores it.**
+///
+/// The two window gestures every desktop has that the workspace had no answer
+/// for but the button: a maximized box stayed maximized through a drag, so it
+/// went on covering the workspace wherever it was aimed and the gesture read as
+/// having done nothing at all.
+#[tracing::instrument(skip_all)]
+pub async fn a_titlebar_maximizes_on_a_second_click_and_a_drag_restores_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const MAXIMIZED: &str = ".window-maximized";
+
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    let bar = "[data-window^='mix:'] .window-title";
+
+    driver.wait_count(MAXIMIZED, 0).await?;
+    driver.find_one_by(bar).await?.double_click().await?;
+    driver.wait_count(MAXIMIZED, 1).await?;
+
+    // And back, which is the half a button that only ever maximized would leave
+    // somebody stuck in.
+    driver.find_one_by(bar).await?.double_click().await?;
+    driver.wait_count(MAXIMIZED, 0).await?;
+
+    // Maximized again, and this time carried into the left dock: the drop
+    // restores it, or the window would still be over the whole workspace.
+    driver.find_one_by(bar).await?.double_click().await?;
+    driver.wait_count(MAXIMIZED, 1).await?;
+
+    let row = driver.find_one_by(WORKSPACE).await?.rect().await?;
+    let carried = driver.find_one_by(bar).await?;
+    let from = carried.rect().await?.icenter();
+
+    let edge = ((row.x + 12.0) as i64, (row.y + row.height / 2.0) as i64);
+    carried.drag_by(edge.0 - from.0, edge.1 - from.1).await?;
+
+    driver
+        .wait_count(&format!("{LEFT_DOCK} {DROP_REGION}"), 1)
+        .await?;
+
+    driver.drop_held().await?;
+
+    driver.wait_count(MAXIMIZED, 0).await?;
+    driver
+        .wait_count(&format!("{LEFT_DOCK} > .window"), 1)
+        .await?;
+
+    Ok(())
+}

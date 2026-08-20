@@ -130,6 +130,16 @@
         opacity: 0.5;
     }
 
+    // A *maximized* box is over the whole workspace, so a drag of one would be
+    // aimed at docks it is covering: the region saying where the drop lands
+    // would be drawn behind the very window being carried. It goes under them
+    // for the length of the gesture — the drop is about to restore it anyway,
+    // and half-lit under the docks is what a box being carried already looks
+    // like everywhere else.
+    &-maximized#{&}-dragging {
+        z-index: 400;
+    }
+
     // Chrome is for windows that are over something. A docked panel is not: it
     // is set into the surface, and a border and a tinted titlebar around every
     // one of them only draws boxes around the parts of one screen.
