@@ -101,6 +101,9 @@ e2e::harness! {
         a_window_opened_over_a_maximized_one_joins_it,
         a_tab_dragged_along_its_row_is_replaced_by_its_ghost,
         a_titlebar_is_the_drop_region_and_the_body_is_not,
+        a_drop_region_stands_where_the_window_would_land,
+        a_drop_where_the_window_already_is_offers_nothing,
+        a_drop_below_a_docked_window_divides_the_dock,
         a_strips_controls_can_be_reached_by_keyboard,
     },
     persistence::{

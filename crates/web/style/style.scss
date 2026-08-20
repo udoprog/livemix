@@ -600,7 +600,9 @@ status {
 .tab.tab-ghost {
     @include dashed-ring(rgba($primary-color, 0.75));
 
-    background: transparent;
+    // The same wash every other offered place wears (`.window-joining`, a
+    // dock's drop region): a ghost is a place, and a place is ground.
+    background: color.change($primary-color, $alpha: 0.25);
     color: rgba($light-text-color, 0.75);
     pointer-events: none;
 }

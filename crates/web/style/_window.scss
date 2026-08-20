@@ -80,110 +80,35 @@
         min-height: 0;
     }
 
-    // The dock a drag is currently offering to put the window in.
+    // Where a window being dragged would land, standing in the column as the
+    // box it would become.
     //
-    // Drawn just inside its own edge rather than set in from it: the dock is
-    // exactly the region a drop would land in now that the gutter around it
-    // belongs to the workspace, so an outline standing off from it would be
-    // claiming less ground than the drop actually takes.
+    // **It takes the room the drop gives it**, which is the room its share says
+    // (`shares_around_drop`) — so the boxes beside it move aside exactly as far
+    // as they will once it is let go, and an empty dock coming forward pushes
+    // the centre over by its own width. A preview drawn as an outline over
+    // things that had not moved was a preview of nothing in particular: it said
+    // *this dock* where the question being asked is *where in it*.
     //
-    // The outline and nothing else. A dock holding panels is already exactly as
-    // wide as the drop would land in, and a minimum size imposed on it here
-    // would widen a narrow one the moment it was aimed at, moving the whole row
-    // sideways under a drag, which is the one thing a preview must not do. What
-    // needs a size of its own is the empty dock below, which has nothing in it
-    // to be the size of.
-    &-targeted {
-        @include dashed-ring(rgba($primary-color, 0.55));
-    }
-
-    // A dock holding nothing previews a drop over the workspace rather than in
-    // it; see `overlay` in `window.rs`. Its width is still the share it is set
-    // to, inline, which against the row now means a share of the row instead of
-    // a share taken out of it.
+    // Nothing eases into place. A region tracks the pointer, so an animated one
+    // is a preview of where the pointer was rather than of where it is, and a
+    // gesture is read by looking at what is under the hand now.
     //
-    // Above the docks it is drawn over, and below the window being dragged,
-    // which has to stay on top of its own preview.
-    &-empty {
-        position: absolute;
-        top: 0;
-        bottom: 0;
-        z-index: 550;
-        // Laid over the row rather than into it, so a size of its own costs
-        // nothing beside it.
-        min-width: min(20rem, calc(100vw - #{$padding-xl}));
-        min-height: 5rem;
-
-        &.window-dock-left {
-            left: 0;
-        }
-
-        &.window-dock-right {
-            right: 0;
-        }
-    }
-
-    // Where a window being dragged would land in a side dock.
-    //
-    // **It takes no room of its own.** A slot that stood the height of a panel
-    // pushed every box below it down as the pointer crossed each seam, which
-    // moves the boxes the drop is measured against: the target under the
-    // pointer then changes because of the preview drawn for it, and the column
-    // shudders between two arrangements at the boundary. So it lays a mark over
-    // the gap the boxes already have between them, the same way
-    // `.window-stack-seam` lays its handle over one.
-    &-drop-slot {
-        flex: 0 0 0;
-        position: relative;
-        z-index: 4;
-        // A zero-height item is still one more item in the column, and the
-        // column puts a gap either side of it. This gives that gap back, so
-        // nothing on either side of the mark moves at all.
-        margin-block: -($padding * 0.5);
+    // The same drawing as the mixer's own gaps and the slot that adds a strip: a
+    // dashed edge saying a thing could go here, over the wash that says it is
+    // being aimed at.
+    &-drop-region {
+        flex: 1 1 0;
+        min-height: 0;
+        border-radius: $border-radius;
+        background: color.change($primary-color, $alpha: 0.22);
         pointer-events: none;
 
-        &::after {
-            content: '';
-            position: absolute;
-            left: 0;
-            right: 0;
-            // Centred on the seam between the two boxes, which is two of the
-            // column's gaps wide: the handle that moves that seam stands between
-            // them and takes no room either.
-            top: -$padding;
-            height: $padding;
-            border-radius: $border-radius-sm;
-            background: rgba($primary-color, 0.75);
-            box-shadow: 0 0 $padding rgba($primary-color, 0.75);
-        }
-
-        // At either end of the column there is a gap on one side of the mark and
-        // the dock's own edge on the other, and a dock clips what reaches past
-        // it, so a mark centred on the edge is half drawn at best and, at the
-        // foot of a column whose boxes fill it, not drawn at all. It takes the
-        // gap that is there instead, and lies across the near edge of the box it
-        // would land beside.
-        &:first-child {
-            margin-block: 0 (-$padding);
-
-            &::after {
-                top: 0;
-            }
-        }
-
-        &:last-child {
-            margin-block: -$padding 0;
-        }
-
-        // A dock holding nothing else: both ends at once, and no gap on either
-        // side to lie in.
-        &:only-child {
-            margin-block: 0;
-
-            &::after {
-                top: 0;
-            }
-        }
+        // Two pixels, not the hairline a ring is elsewhere: this is drawn over
+        // a workspace of panels that are themselves edged, at the size of a
+        // panel, and at one pixel it read as one more empty box rather than as
+        // a place being offered.
+        @include dashed-ring($primary-color, 2px);
     }
 }
 
@@ -286,10 +211,15 @@
 // the whole panel was an offer over the body of a window that the body would not
 // have taken — a window aimed at anywhere but its bar lit up and then refused.
 //
-// `dashed-ring` is drawn inside its own edge, so nothing moves while a drop is
-// being aimed at it: a bar that grew a border would move the very thing being
+// The bar filled rather than merely ringed, which is the same answer the drop
+// regions in a dock give: what is being offered is a *place*, and a place reads
+// as ground rather than as an edge. Nothing here grows — `dashed-ring` is drawn
+// inside the bar's own edge and the wash is behind what the bar already holds —
+// because a bar that gained a border or a strip would move the very thing being
 // aimed at.
 .window-joining {
+    background: color.change($primary-color, $alpha: 0.25);
+
     @include dashed-ring(rgba($primary-color, 0.75));
 }
 

@@ -2205,3 +2205,237 @@ pub async fn a_strips_controls_can_be_reached_by_keyboard(
 
     Ok(())
 }
+
+/// The workspace, and the pieces of it a drop is aimed at.
+const WORKSPACE: &str = ".workspace-row";
+const WORKSPACE_CENTER: &str = ".workspace-center";
+const LEFT_DOCK: &str = ".window-dock-left";
+const RIGHT_DOCK: &str = ".window-dock-right";
+
+/// Where a drop would land, standing in the column as the box it would become.
+const DROP_REGION: &str = ".window-dock-drop-region";
+
+/// **A drop is previewed by the room it takes, not by an outline around a dock.**
+///
+/// A ring around the side said *this dock* where the question being asked is
+/// *where in it*, and an empty dock previewed itself as an overlay so that
+/// nothing moved — which is a preview of a drop that moves everything. The
+/// region stands in the row at the share the drop gives it, so the centre is
+/// pushed over by exactly the width the new dock is about to take.
+///
+/// A side dock that is holding nothing is reached from the edge of the browser
+/// window and nowhere else: the middle of the screen is what a window is dragged
+/// *through* on the way out of a dock, and a side that claimed a fifth of the
+/// screen while empty would be reserving it for a panel that is not there.
+#[tracing::instrument(skip_all)]
+pub async fn a_drop_region_stands_where_the_window_would_land(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    // One mixer, in the centre, and so nothing offered anywhere.
+    driver.wait_count(DROP_REGION, 0).await?;
+
+    let row = driver.find_one_by(WORKSPACE).await?.rect().await?;
+    let before = driver.find_one_by(WORKSPACE_CENTER).await?.rect().await?;
+
+    let carried = driver
+        .find_one_by("[data-window^='mix:'] .window-title")
+        .await?;
+
+    let from = carried.rect().await?.icenter();
+
+    // The middle of the screen first, which is the deadzone: a drag has to be
+    // able to cross the workspace without being offered a dock at every point
+    // of it.
+    let middle = (
+        (row.x + row.width / 2.0) as i64,
+        (row.y + row.height / 2.0) as i64,
+    );
+
+    carried
+        .drag_by(middle.0 - from.0, middle.1 - from.1)
+        .await?;
+
+    driver.wait_count(DROP_REGION, 0).await?;
+
+    // And now to the left edge, which is what asks for a dock that is not there.
+    let edge = ((row.x + 12.0) as i64, middle.1);
+
+    driver.move_held(edge.0 - middle.0, edge.1 - middle.1).await?;
+
+    driver
+        .wait_count(&format!("{LEFT_DOCK} {DROP_REGION}"), 1)
+        .await?;
+
+    // The room the drop takes, taken now. Nothing else on the row says where a
+    // window is going as plainly as the surface making space for it.
+    driver
+        .wait_until("the centre to give the new dock its room", async || {
+            let now = driver.find_one_by(WORKSPACE_CENTER).await?.rect().await?;
+            Ok(now.width < before.width - 1.0)
+        })
+        .await?;
+
+    // What the region actually looks like standing in the row is the whole
+    // reason this exists; see `TestDriver::snapshot`.
+    driver.snapshot("window-drop-region-empty-dock").await?;
+
+    // The region is what the pointer is now inside of, so the offer has to
+    // survive the pointer being there: a band pinned to the edge would collapse
+    // the very ghost it had just put up.
+    let region = driver
+        .find_one_by(&format!("{LEFT_DOCK} {DROP_REGION}"))
+        .await?
+        .rect()
+        .await?;
+
+    let inside = (
+        (region.x + region.width - 8.0) as i64,
+        (region.y + region.height / 2.0) as i64,
+    );
+
+    driver.move_held(inside.0 - edge.0, inside.1 - edge.1).await?;
+    driver
+        .wait_count(&format!("{LEFT_DOCK} {DROP_REGION}"), 1)
+        .await?;
+
+    // Dropped, the mixer is the left dock and the preview is gone.
+    driver.drop_held().await?;
+    driver.wait_count(DROP_REGION, 0).await?;
+    driver
+        .wait_count(&format!("{LEFT_DOCK} > .window"), 1)
+        .await?;
+
+    Ok(())
+}
+
+/// **A drop that puts a window back where it already is does nothing.**
+///
+/// A lone centre window aimed at the centre's own band is a gesture that has
+/// asked for the arrangement it is looking at. It used to be answered like any
+/// other drop — the surface lit up, and the drop took the window out of its
+/// column and put it back — where the honest answer is no offer at all, so that
+/// a hand which has changed its mind can simply let go.
+#[tracing::instrument(skip_all)]
+pub async fn a_drop_where_the_window_already_is_offers_nothing(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    let row = driver.find_one_by(WORKSPACE).await?.rect().await?;
+
+    let carried = driver
+        .find_one_by("[data-window^='mix:'] .window-title")
+        .await?;
+
+    let from = carried.rect().await?.icenter();
+
+    // The bottom of the centre, which is where a second box is stood up under
+    // the first — and with only one box in the column, under it is where it
+    // already is.
+    let under = (
+        (row.x + row.width / 2.0) as i64,
+        (row.y + row.height - 8.0) as i64,
+    );
+
+    carried.drag_by(under.0 - from.0, under.1 - from.1).await?;
+
+    driver.wait_count(DROP_REGION, 0).await?;
+    driver.wait_count(".window-joining", 0).await?;
+
+    // And the same at the top of it, which is the other half of the same
+    // question.
+    let over = (under.0, (row.y + 8.0) as i64);
+    driver.move_held(over.0 - under.0, over.1 - under.1).await?;
+
+    driver.wait_count(DROP_REGION, 0).await?;
+
+    // Let go, and nothing has happened: the window is docked in the centre, as
+    // it was. A drop with nothing to apply must not be read as the drag having
+    // left the dock, which is what floats a window.
+    driver.drop_held().await?;
+    driver.wait_count(".window-floating", 0).await?;
+    driver
+        .wait_count(".window-dock-center > .window", 1)
+        .await?;
+
+    Ok(())
+}
+
+/// **A dock already holding a window is divided by a drop below it.**
+///
+/// Which is the other half of the rule the titlebar carries: aimed at the bar,
+/// the drop makes a tab of the box that is there; aimed anywhere else down the
+/// side, it stands a box of its own beside it. The region says which by standing
+/// where that box would, at the share the two of them will divide the side into.
+#[tracing::instrument(skip_all)]
+pub async fn a_drop_below_a_docked_window_divides_the_dock(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    // The settings dock to the side, so there is a column with something in it
+    // to be divided.
+    driver.open_window("status-settings").await?;
+    driver.wait_count(&format!("{RIGHT_DOCK} > .window"), 1).await?;
+
+    let panel = driver
+        .find_one_by(&format!("{RIGHT_DOCK} > .window"))
+        .await?
+        .rect()
+        .await?;
+
+    let carried = driver
+        .find_one_by("[data-window^='mix:'] .window-title")
+        .await?;
+
+    let from = carried.rect().await?.icenter();
+
+    // The lower half of what is there, which targets the gap under it.
+    let under = (
+        (panel.x + panel.width / 2.0) as i64,
+        (panel.y + panel.height * 0.8) as i64,
+    );
+
+    carried.drag_by(under.0 - from.0, under.1 - from.1).await?;
+
+    // Under the box that is there, and not a tab of it: a tab is the titlebar
+    // and nothing else.
+    driver
+        .wait_count(&format!("{RIGHT_DOCK} > {DROP_REGION}:last-child"), 1)
+        .await?;
+    driver.wait_count(".window-joining", 0).await?;
+
+    // The box gives up half the column to it, which is the column the drop
+    // makes.
+    driver
+        .wait_until("the docked box to give the region its share", async || {
+            let now = driver
+                .find_one_by(&format!("{RIGHT_DOCK} > .window"))
+                .await?
+                .rect()
+                .await?;
+
+            Ok(now.height < panel.height * 0.75)
+        })
+        .await?;
+
+    driver.snapshot("window-drop-region-divided-dock").await?;
+
+    // Dropped, the side holds two boxes and neither is a tab of the other.
+    driver.drop_held().await?;
+    driver.wait_count(DROP_REGION, 0).await?;
+    driver
+        .wait_count(&format!("{RIGHT_DOCK} > .window"), 2)
+        .await?;
+    driver.wait_count(TABS, 0).await?;
+
+    Ok(())
+}
