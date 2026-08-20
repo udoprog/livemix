@@ -512,16 +512,99 @@ fader-label {
     pointer-events: none;
 }
 
-// The cap. The one part of the fader that is still a drawing, because it is the
-// one part that is a shape rather than a measurement — and it is stretched to
-// the box rather than fitted into it, since the box is built at the artwork's
-// own two-to-one and the two cannot disagree.
+// The cap.
+//
+// **Drawn, not stretched.** It was `thumb.svg`, a picture cut at two-to-one and
+// scaled to whatever box it was given — so the one width it could be drawn at
+// was half its height, and anything else took its corners and its grooves out of
+// round with it. It is a banded gradient in a rounded box now: every band is a
+// share of the height, the sides are a share of the width, and the corner is the
+// one length that is neither (`--thumb-corner`, written by the component off the
+// height alone). A wider cap is the same cap with more of it in the middle.
+//
+// Two layers and no elements: `::before` is the cap and `::after` is the line
+// across it, so a thumb costs one node however it is drawn.
 fader-thumb {
     display: block;
     position: absolute;
     left: 50%;
     transform: translate(-50%, 50%);
-    background: url('/assets/thumb.svg') no-repeat center center;
-    background-size: 100% 100%;
     pointer-events: none;
+
+    &::before,
+    &::after {
+        content: '';
+        position: absolute;
+    }
+
+    // The body: the two caps and the bands between them, flattened into one
+    // run of stops. The colours are the artwork's, composited where it laid a
+    // translucent groove over a band, because a gradient is one sequence and
+    // cannot paint over itself.
+    // The margin the artwork carried inside its own box — ten units of two
+    // hundred across and of four hundred down — kept, so that every fader on
+    // the surface stands exactly where it stood.
+    &::before {
+        inset: 2.5% 5%;
+        border-radius: var(--thumb-corner, 2px);
+        background: linear-gradient(
+            to bottom,
+            #747474 0%,
+            #414141 20%,
+            // The lit rule under the top cap.
+            #393939 20%,
+            #676767 20.5%,
+            #212121 21.05%,
+            #3d3d3d 21.05%,
+            #3d3d3d 27.89%,
+            // A groove: dark at its top edge, light at its bottom, which is what
+            // makes it read as cut into the cap rather than laid on it.
+            #1d1d1d 27.89%,
+            #535353 30%,
+            #3d3d3d 30%,
+            #3d3d3d 32.89%,
+            #4c4c4c 32.89%,
+            #4c4c4c 40.53%,
+            #252525 40.53%,
+            #5a5a5a 42.63%,
+            #4c4c4c 42.63%,
+            #4c4c4c 46.32%,
+            // The seat the line sits in.
+            #2c2c2c 46.32%,
+            #5d5d5d 53.68%,
+            #4c4c4c 53.68%,
+            #4c4c4c 57.37%,
+            #252525 57.37%,
+            #5a5a5a 59.47%,
+            #4c4c4c 59.47%,
+            #4c4c4c 63.16%,
+            #6d6d6d 63.16%,
+            #6d6d6d 70%,
+            #353535 70%,
+            #6b6b6b 72.11%,
+            #6d6d6d 72.11%,
+            #6d6d6d 78.95%,
+            // And the lit rule over the bottom cap.
+            #5a5a5a 78.95%,
+            #727272 79.5%,
+            #444444 80%,
+            #515151 80%,
+            #3d3d3d 100%
+        );
+    }
+
+    // The line across the middle, which is what a hand reads the position off.
+    // Inset from the sides of the cap rather than the box, and rounded in
+    // proportion to the cap's own corner.
+    // The line across the middle, which is what a hand reads the position off.
+    // Placed in the box the whole drawing is measured in, like everything else
+    // here, and rounded in proportion to the cap's own corner.
+    &::after {
+        top: 47.5%;
+        height: 5%;
+        left: 8.55%;
+        right: 8.55%;
+        border-radius: calc(var(--thumb-corner, 2px) * 0.45);
+        background: linear-gradient(to bottom, #f63d3d, #511010);
+    }
 }

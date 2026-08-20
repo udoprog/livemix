@@ -75,8 +75,23 @@ const THUMB_OF_HEIGHT: f64 = TRAVEL_INSET * 2.0;
 /// meet, which is where the numbers come from.
 const THUMB_OF_WIDTH: f64 = 1.08;
 
-/// The artwork is twice as tall as it is wide, so one number sizes it.
+/// How wide the thumb stands against its own height.
+///
+/// **The width is free now**, which is what the drawing being drawn rather than
+/// stretched buys: the cap was a picture cut at two-to-one, so anything else
+/// squashed its corners and its grooves along with it, and this was the only
+/// width it could be. Changing this number is the whole of what widening one
+/// takes. It is still a half, so that the mixer's own strip is the strip it was.
 const THUMB_RATIO: f64 = 0.5;
+
+/// The corner of the cap, as a share of its *height*.
+///
+/// Off the height alone, never off whichever axis is shorter: the corner is a
+/// feature of the drawing at the size the drawing is read at, so a cap that is
+/// made wider is the same cap with more of it in the middle — which is exactly
+/// what a picture stretched to a new aspect could not say. Taken from the
+/// artwork this replaces, where it was 13 units of 400.
+const THUMB_CORNER: f64 = 13.0 / 400.0;
 
 /// The smallest a thumb may be drawn. Below this it is not something a hand
 /// could take hold of, and a fader too small to work is better drawn as a bar
@@ -761,7 +776,16 @@ impl Component for Slider {
         let (height, width) = self.thumb;
         let bottom = at_travel(at);
 
-        let thumb = format!("bottom:{bottom:.3}%;height:{height:.2}px;width:{width:.2}px");
+        // The corner in pixels rather than in per cent: a percentage radius
+        // resolves against each axis on its own, so it is an *ellipse* the
+        // moment the box is not square — which is the distortion the drawing
+        // was replaced to be rid of. See `THUMB_CORNER`.
+        let corner = height * THUMB_CORNER;
+
+        let thumb = format!(
+            "bottom:{bottom:.3}%;height:{height:.2}px;width:{width:.2}px;\
+             --thumb-corner:{corner:.2}px"
+        );
 
         html! {
             <fader
