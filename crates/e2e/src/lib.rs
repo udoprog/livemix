@@ -913,6 +913,40 @@ impl TestDriver {
         self.press_nth(TABS, at).await
     }
 
+    /// Press a key with nothing in particular focused, the way a hand does when
+    /// it has just opened something with the pointer.
+    ///
+    /// On the driver rather than on an element for the reason
+    /// [`Self::drop_held`] is: what answers a key press over an open menu is a
+    /// listener on the *document*, since the button that opened it is what still
+    /// holds focus and nothing in the menu has any.
+    pub async fn press_key(&self, key: Key) -> Result<()> {
+        tracing::trace!(?key, "Pressing a key");
+        self.inner.action_chain().send_keys(key).perform().await?;
+        Ok(())
+    }
+
+    /// Which answer of a menu has focus, as its `data-choice`, and `None` where
+    /// nothing is focused or what is carries no name.
+    ///
+    /// The one observation about focus the suite makes. By name rather than by
+    /// identity, because WebDriver has no way of asking whether two handles are
+    /// the same element — and `data-choice` rather than `data-test`, because
+    /// every row of a `Select` is `select-option` and what tells them apart is
+    /// the answer each stands for.
+    pub async fn focused_choice(&self) -> Result<Option<String>> {
+        let found = self
+            .inner
+            .execute(
+                "return document.activeElement \
+                 && document.activeElement.getAttribute('data-choice')",
+                Vec::new(),
+            )
+            .await?;
+
+        Ok(found.json().as_str().map(str::to_owned))
+    }
+
     /// Put down whatever menu is up, the way a hand does: press the page behind
     /// it.
     ///

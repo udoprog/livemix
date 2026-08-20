@@ -7,7 +7,8 @@
 //! there for why, and for what a menu painted inside a window looks like.
 
 use wasm_bindgen::JsCast;
-use web_sys::{Element, HtmlElement, MouseEvent};
+use wasm_bindgen::prelude::Closure;
+use web_sys::{Element, HtmlElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::error::ErrorSink;
@@ -71,7 +72,27 @@ pub(crate) struct Props {
     pub(crate) children: Children,
 }
 
+/// What a key press over an open menu means.
+///
+/// **On the document, not on the menu.** A menu is opened by pressing a button,
+/// and that button keeps focus — nothing inside the popover has it, and nothing
+/// in the application puts it there, so a handler on the popover would answer to
+/// a key nobody can press. Which is the same argument the plugin editor's own
+/// listener makes; see `components::plugins`.
+pub(crate) enum Msg {
+    /// Escape, which closes it. The one gesture every popover in every
+    /// application answers, and the only one that works when the pointer has
+    /// wandered off the menu — the backdrop closes a menu by being *clicked*,
+    /// so a reader who opened one by accident had to click to be rid of it.
+    Dismiss,
+    /// Down or up, which walks the rows.
+    Walk(i32),
+}
+
 pub(crate) struct ContextMenu {
+    /// The document listener, held only so it outlives its registration:
+    /// dropping it detaches the callback the browser holds.
+    keydown: Option<Closure<dyn FnMut(KeyboardEvent)>>,
     /// The popover element, measured after render to clamp it on-screen.
     menu: NodeRef,
     /// The zero-size marker standing where the pointer was, for a menu opened by
@@ -92,7 +113,7 @@ pub(crate) struct ContextMenu {
 }
 
 impl Component for ContextMenu {
-    type Message = ();
+    type Message = Msg;
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
@@ -106,12 +127,68 @@ impl Component for ContextMenu {
             .context::<PortalHost>(Callback::noop())
             .expect("Expected portal host in context");
 
+        // Registered for as long as the menu is on screen, which is the whole of
+        // its life: a `ContextMenu` is built when one opens and dropped when it
+        // closes, so there is no state here saying whether to listen.
+        let keydown = document().map(|document| {
+            let link = ctx.link().clone();
+
+            let keydown = Closure::<dyn FnMut(KeyboardEvent)>::new(move |e: KeyboardEvent| {
+                let message = match e.key().as_str() {
+                    "Escape" => Msg::Dismiss,
+                    // **Not while something is being typed into.** A menu can
+                    // hold a field — the grid a lane is snapped to is a run of
+                    // stops and a number — and in one the arrows are the
+                    // caret's, or the field's own step. Escape still closes,
+                    // because a menu put up by accident has to go away whatever
+                    // has focus in it.
+                    _ if typing(&e) => return,
+                    "ArrowDown" => Msg::Walk(1),
+                    "ArrowUp" => Msg::Walk(-1),
+                    _ => return,
+                };
+
+                // The arrows would otherwise scroll the page out from under the
+                // menu, and Escape is not the browser's while one is up.
+                e.prevent_default();
+                link.send_message(message);
+            });
+
+            _ = document
+                .add_event_listener_with_callback("keydown", keydown.as_ref().unchecked_ref());
+
+            keydown
+        });
+
         Self {
+            keydown,
             menu: NodeRef::default(),
             pointer: NodeRef::default(),
             placed: None,
             errors,
             portal,
+        }
+    }
+
+    fn destroy(&mut self, _: &Context<Self>) {
+        let (Some(keydown), Some(document)) = (self.keydown.take(), document()) else {
+            return;
+        };
+
+        _ = document
+            .remove_event_listener_with_callback("keydown", keydown.as_ref().unchecked_ref());
+    }
+
+    fn update(&mut self, ctx: &Context<Self>, message: Msg) -> bool {
+        match message {
+            Msg::Dismiss => {
+                ctx.props().on_close.emit(());
+                false
+            }
+            Msg::Walk(by) => {
+                self.walk(by);
+                false
+            }
         }
     }
 
@@ -272,4 +349,68 @@ impl Component for ContextMenu {
 
         self.portal.draw(menu)
     }
+}
+
+impl ContextMenu {
+    /// Move focus by `by` rows through what the menu holds.
+    ///
+    /// **The rows are whatever is in it that can be pressed**, asked of the DOM
+    /// rather than of a list this keeps: a menu's body is its host's, and every
+    /// one of them is different — a run of blocks, a column of choices, a form.
+    /// A list built here would be one more thing each host had to remember to
+    /// state, and a menu whose rows it did not know about is a menu the arrows
+    /// walk past.
+    ///
+    /// From the row that has focus, or from the end the press came from when
+    /// nothing in the menu does — which is what makes the first Down land on the
+    /// first row and the first Up on the last.
+    fn walk(&self, by: i32) {
+        let Some(menu) = self.menu.cast::<Element>() else {
+            return;
+        };
+
+        let Ok(rows) = menu.query_selector_all("button:not([disabled]), [tabindex]") else {
+            return;
+        };
+
+        let count = rows.length() as i32;
+
+        if count == 0 {
+            return;
+        }
+
+        let focused = document()
+            .and_then(|document| document.active_element())
+            .and_then(|active| (0..count).find(|n| rows.get(*n as u32).as_ref() == Some(&active)));
+
+        let to = match focused {
+            Some(at) => (at + by).rem_euclid(count),
+            None if by > 0 => 0,
+            None => count - 1,
+        };
+
+        if let Some(row) = rows
+            .get(to as u32)
+            .and_then(|n| n.dyn_into::<HtmlElement>().ok())
+        {
+            _ = row.focus();
+        }
+    }
+}
+
+fn document() -> Option<web_sys::Document> {
+    web_sys::window()?.document()
+}
+
+/// Whether the press landed in something a key is being typed into.
+///
+/// Asked of what the press reached rather than of what has focus, since they are
+/// the same thing for a keystroke and the target is what the event already
+/// carries.
+fn typing(e: &KeyboardEvent) -> bool {
+    let Some(target) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
+        return false;
+    };
+
+    matches!(target.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
 }

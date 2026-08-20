@@ -318,3 +318,77 @@ async fn warn_stop(driver: &TestDriver) -> Result<String> {
 
     meter.attr("style").await
 }
+
+/// **A menu answers Escape, and the arrows walk it.**
+///
+/// A menu is put up by pressing a button and that button keeps focus, so nothing
+/// inside one has any: what listens is the *document*, which is the same
+/// argument the plugin editor's own listener makes. It matters more than it did
+/// — every closed choice in the application is a menu since
+/// `components::Select`, where the answers used to be a run of buttons standing
+/// in the form — and until now the only way out of one was to click, which is a
+/// long way to go to be rid of something opened by accident.
+///
+/// Asserted on a `Select`, whose rows are buttons. A strip's menu is a run of
+/// `Block`s, which are `<block>` elements with an `onclick`: not focusable, so
+/// the arrows have nothing to move between there. That is a gap of its own and
+/// is written down as one.
+#[tracing::instrument(skip_all)]
+pub async fn a_menu_answers_the_keyboard(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+    const MENU: &str = ".context-menu";
+    const ROWS: &str = ".context-menu [data-test='select-option']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(SOLO_TAB).await?.click().await?;
+
+    // The solo page's tap point: one button showing the answer, with the four of
+    // them behind it.
+    driver.wait_count(MENU, 0).await?;
+    driver.press_nth(SOLO_TAP, 0).await?;
+    driver.wait_count(MENU, 1).await?;
+
+    let rows = driver.find_all(By::Css(ROWS)).await?;
+    ensure!(rows.len() > 1, "a menu with one row cannot be walked");
+
+    // What it opened showing, to compare against once it has been walked and
+    // given up on.
+    let showing = driver.find_all_texts(TAP_POINT_ACTIVE).await?;
+    ensure!(showing.len() == 1, "the menu lit {} answers", showing.len());
+
+    // Down lands on the first row, and again on the second — so what is focused
+    // moves rather than merely being set.
+    driver.press_key(Key::Down).await?;
+    let first = driver.focused_choice().await?;
+
+    driver.press_key(Key::Down).await?;
+    let second = driver.focused_choice().await?;
+
+    ensure!(
+        first.is_some() && first != second,
+        "the arrows did not walk the menu: {first:?} then {second:?}"
+    );
+
+    // And Up comes back, which is what makes it a walk rather than two ways of
+    // reaching the top.
+    driver.press_key(Key::Up).await?;
+    ensure!(
+        driver.focused_choice().await? == first,
+        "up did not undo down"
+    );
+
+    // Escape puts it away.
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(MENU, 0).await?;
+
+    // And nothing was chosen on the way out: the answer is the one it opened
+    // showing. A key that closed a menu by pressing whatever it had walked to
+    // would be a setting changed by giving up on changing it.
+    driver.press_nth(SOLO_TAP, 0).await?;
+    driver.wait_count(MENU, 1).await?;
+    driver
+        .wait_texts(TAP_POINT_ACTIVE, [showing[0].as_str()])
+        .await?;
+
+    Ok(())
+}

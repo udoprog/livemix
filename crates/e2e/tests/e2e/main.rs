@@ -138,6 +138,7 @@ e2e::harness! {
         a_tap_point_is_one_button_with_the_points_behind_it,
         the_edit_window_draws_the_same_tap_button,
         the_levels_a_meter_is_read_against_are_settings,
+        a_menu_answers_the_keyboard,
     },
     sidechain::{
         only_a_detector_is_offered_a_sidechain,
