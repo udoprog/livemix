@@ -12,7 +12,7 @@
 
 use std::cell::RefCell;
 
-use api::{BusId, PortId, SampleTarget, ValueExt};
+use api::{BusId, ChainHost, PluginId, PortId, SampleTarget, ValueExt};
 use musli::{Decode, Encode};
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -125,6 +125,9 @@ pub(crate) enum SampleSource {
     BusInput(BusId, PortId),
     /// A bus: everything the bus delivers, after its own fader.
     Bus(BusId),
+    /// One of an effect's outputs, which is a channel somebody routes and so
+    /// carries a level beside its name like any other.
+    PluginOut(ChainHost, PluginId, u8),
 }
 
 impl SampleSource {
@@ -141,6 +144,9 @@ impl SampleSource {
             SampleSource::Port(id) => Some(SampleTarget::Port { id }),
             SampleSource::BusInput(bus, port) => Some(SampleTarget::BusInput { bus, port }),
             SampleSource::Bus(id) => Some(SampleTarget::Bus { id }),
+            SampleSource::PluginOut(host, id, output) => {
+                Some(SampleTarget::PluginOut { host, id, output })
+            }
         }
     }
 }

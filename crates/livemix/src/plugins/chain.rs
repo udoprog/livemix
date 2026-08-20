@@ -6,13 +6,14 @@ use std::sync::Arc;
 use api::{ChainHost, Insertion, PluginId, PluginKind, PluginTap, Sidechain, Value};
 
 use crate::audio_math as math;
+use crate::meter::PeakMeter;
 use crate::mixer::{Sidechains, SpectrumTap, TapRoute, Taps};
-use crate::shared::{AtomicPluginLevels, AtomicSpectrum};
+use crate::shared::{AtomicPluginLevels, AtomicPluginMeters, AtomicSpectrum};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use crate::gain_smoother::GainSmoother;
 
-use super::{Aux, Blocks, Bypass, ConfigKey, Ctx, Levels, Outs, Plugin};
+use super::{Aux, Blocks, Bypass, ConfigKey, Ctx, Levels, MAX_CHANNELS, Outs, Plugin};
 
 /// One plugin in a chain, plus everything needed to keep it current.
 struct Slot {
@@ -62,6 +63,16 @@ struct Slot {
     rate: f32,
     /// Where the operating point is published for the UI.
     levels: Arc<AtomicPluginLevels>,
+    /// What each of this plugin's outputs is producing, and where that is
+    /// published. An output is a channel somebody routes, so it carries a level
+    /// beside its name in the matrix exactly as a port's channel does.
+    ///
+    /// **Only what is rendered.** An output nothing carries on with and nothing
+    /// taps is not computed at all (see `Taps`), and running a stage to draw a
+    /// bar nobody is listening to would be the picture deciding what the DSP
+    /// does — so it reads silence, which is what it is producing.
+    meters: [[PeakMeter; MAX_CHANNELS]; dsp::MAX_OUTPUTS],
+    meter_cells: Arc<AtomicPluginMeters>,
     /// Where this slot's own spectrum is published for the UI.
     spectrum_cell: Arc<AtomicSpectrum>,
     /// The bank analysing what leaves this plugin, allocated only while
@@ -88,6 +99,7 @@ impl Slot {
         taps: Vec<PluginTap>,
         settings: BTreeMap<ConfigKey, Value>,
         levels: Arc<AtomicPluginLevels>,
+        meter_cells: Arc<AtomicPluginMeters>,
         spectrum_cell: Arc<AtomicSpectrum>,
     ) -> Self {
         Self {
@@ -106,6 +118,8 @@ impl Slot {
             configured: false,
             rate: 0.0,
             levels,
+            meters: [[PeakMeter::default(); MAX_CHANNELS]; dsp::MAX_OUTPUTS],
+            meter_cells,
             spectrum_cell,
             spectrum: None,
         }
@@ -160,10 +174,23 @@ impl Chain {
     /// all of a block's configuration is settled before any of it is processed.
     pub(crate) fn advance(&mut self, ctx: &Ctx, cycle_nanos: u64, alpha: f32) {
         let mut active = false;
+        let decay = PeakMeter::decay_multiplier(cycle_nanos);
 
         for slot in &mut self.slots {
             slot.advance(ctx, cycle_nanos, alpha);
             active |= slot.engaged();
+
+            // Every output meter falls over the cycle before this cycle's peak
+            // is folded in, exactly as a strip's do in `Analysis::decay` — and
+            // here rather than where they are fed for that method's reason: a
+            // bypassed slot never reaches the feed, and a bar frozen where it
+            // was when the plugin was switched off is a reading of a signal
+            // that stopped.
+            for output in &mut slot.meters {
+                for meter in output {
+                    meter.decay_by(decay);
+                }
+            }
 
             // Cleared here rather than where a bank is fed, for the same reason
             // a strip's are cleared in `Analysis::decay`: what a bank was given
@@ -243,6 +270,27 @@ impl Chain {
             .iter()
             .filter(|slot| slot.output as usize != dsp::OUTPUT_MAIN)
             .map(move |slot| (host, slot.id, slot.output))
+    }
+
+    /// What one output of the first slot in this chain last published.
+    ///
+    /// For the rig only: the audio path publishes into the shared cells, and a
+    /// test asserting on those would be asserting on the sampler's clock as much
+    /// as on the DSP.
+    #[cfg(test)]
+    pub(crate) fn plugin_meter(&self, output: u8) -> api::MeterLevels {
+        let Some(slot) = self.slots.first() else {
+            return api::MeterLevels::default();
+        };
+
+        let Some(meters) = slot.meters.get(output as usize) else {
+            return api::MeterLevels::default();
+        };
+
+        api::MeterLevels {
+            left: meters[0].level(),
+            right: meters[1].level(),
+        }
     }
 
     /// Every output of this chain's plugins that is delivered to a port.
@@ -415,6 +463,45 @@ impl Chain {
                 }
             }
 
+            // What each output is producing, read where the analyzer reads and
+            // for the same reason: after the crossfade, so a plugin on its way
+            // out meters at the level it is actually contributing. The main
+            // output is the block itself, which is what processing in place
+            // means; the rest are the scratch `Taps` rendered them into.
+            for output in 0..dsp::MAX_OUTPUTS {
+                let levels = if output == dsp::OUTPUT_MAIN {
+                    Some(&*audio)
+                } else {
+                    None
+                };
+
+                if let Some(blocks) = levels {
+                    for channel in 0..blocks.channels().min(MAX_CHANNELS) {
+                        let Some(block) = blocks.get(channel) else {
+                            continue;
+                        };
+
+                        slot.meters[output][channel].attack(math::peak_abs(block));
+                    }
+                } else if let Some(blocks) = outs.get(output) {
+                    for channel in 0..blocks.channels().min(MAX_CHANNELS) {
+                        let Some(block) = blocks.get(channel) else {
+                            continue;
+                        };
+
+                        slot.meters[output][channel].attack(math::peak_abs(block));
+                    }
+                }
+
+                slot.meter_cells.store(
+                    output,
+                    api::MeterLevels {
+                        left: slot.meters[output][0].level(),
+                        right: slot.meters[output][1].level(),
+                    },
+                );
+            }
+
             // **And the strip goes on with what it was carrying**, where the
             // chain does not carry on with this slot. Last, so that everything
             // reading what the plugin produced has already read it: the taps
@@ -480,6 +567,7 @@ impl Chain {
                     want.taps.clone(),
                     want.settings.clone(),
                     want.levels.clone(),
+                    want.meters.clone(),
                     want.spectrum.clone(),
                 ),
             };
@@ -506,6 +594,7 @@ impl Chain {
                 slot.configured = false;
             }
             slot.levels = want.levels.clone();
+            slot.meter_cells = want.meters.clone();
 
             // A surviving slot re-adopts the cell as well, and hands it to the
             // bank it already has: a plugin whose host was re-attached would
@@ -536,6 +625,7 @@ struct Wanted {
     taps: Vec<PluginTap>,
     settings: BTreeMap<ConfigKey, Value>,
     levels: Arc<AtomicPluginLevels>,
+    meters: Arc<AtomicPluginMeters>,
     spectrum: Arc<AtomicSpectrum>,
 }
 
@@ -606,6 +696,7 @@ impl Inserts {
                     sidechain: p.sidechain,
                     output: p.output,
                     in_chain: p.in_chain,
+                    meters: p.meters.clone(),
                     taps: p.taps.clone(),
                     settings: p
                         .settings()
@@ -656,7 +747,7 @@ mod tests {
 
     use api::{PluginId, PluginKind, Sidechain, Value};
 
-    use crate::shared::{AtomicPluginLevels, AtomicSpectrum};
+    use crate::shared::{AtomicPluginLevels, AtomicPluginMeters, AtomicSpectrum};
 
     use super::{Chain, Slot};
     use crate::plugins::ConfigKey;
@@ -672,6 +763,7 @@ mod tests {
             Vec::new(),
             BTreeMap::new(),
             AtomicPluginLevels::shared(),
+            AtomicPluginMeters::shared(),
             AtomicSpectrum::shared(),
         );
         slot.configured = true;

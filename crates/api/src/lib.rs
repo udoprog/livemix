@@ -1273,6 +1273,25 @@ pub enum SampleTarget {
     /// question a plugin does not have.
     #[musli(Text, name = "plugin")]
     Plugin { host: ChainHost, id: PluginId },
+    /// The signal one of a plugin's outputs is producing.
+    ///
+    /// **A meter and not a spectrum.** [`SampleTarget::Plugin`] is the one point
+    /// a plugin's *analyzer* can honestly be drawn at; an output is one of
+    /// several things a plugin makes, and each of them is a channel somebody
+    /// routes — so each has a level beside its name in the matrix, exactly as a
+    /// port's channel does. `output` indexes the descriptor, `0` being the main
+    /// signal.
+    ///
+    /// **What is not rendered reads silence**, and that is the honest answer: an
+    /// output nothing carries on with and nothing taps is not computed at all,
+    /// and running a reverb's wet stage to draw a bar nobody is listening to
+    /// would be the picture deciding what the DSP does.
+    #[musli(Text, name = "plugin-out")]
+    PluginOut {
+        host: ChainHost,
+        id: PluginId,
+        output: u8,
+    },
 }
 
 impl SampleTarget {
@@ -1290,7 +1309,7 @@ impl SampleTarget {
     #[inline]
     pub fn tap(self, insertion: Insertion) -> Insertion {
         match self {
-            SampleTarget::Plugin { .. } => Insertion::Unknown,
+            SampleTarget::Plugin { .. } | SampleTarget::PluginOut { .. } => Insertion::Unknown,
             _ => insertion,
         }
     }

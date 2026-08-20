@@ -415,7 +415,7 @@ impl Component for Rta {
                     // spectrum exists for exactly as long as its editor is open,
                     // and this list only ever holds the sources of the combined
                     // RTA, which a plugin is never one of.
-                    SampleTarget::Plugin { .. } => {}
+                    SampleTarget::Plugin { .. } | SampleTarget::PluginOut { .. } => {}
                 }
 
                 return false;
@@ -1052,9 +1052,9 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> AttrValue 
                 .unwrap_or(bus)
         }
         // Only ever reached if a plugin's spectrum is drawn somewhere that names
-        // its sources. Its editor does not: the plot *is* the plugin, and
-        // saying so beside it would be labelling a window with its own title.
-        SampleTarget::Plugin { host, id } => global
+        // its sources, which its editor does not; and an output's meter is drawn
+        // beside a name the matrix has already written.
+        SampleTarget::Plugin { host, id } | SampleTarget::PluginOut { host, id, .. } => global
             .plugins()
             .borrow()
             .chain(host)

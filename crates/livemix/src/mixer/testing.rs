@@ -889,6 +889,25 @@ impl Rig {
         self.controls(target).meter.load()
     }
 
+    /// What one of the attached plugin's outputs last published, which is what
+    /// the routing matrix draws beside that output's name.
+    ///
+    /// Only what is *rendered*: an output nothing carries on with and nothing
+    /// taps is not computed at all, and reads the silence it is producing.
+    pub fn plugin_meter(&self, output: u8) -> MeterLevels {
+        let Some((target, ..)) = self.attached.as_ref() else {
+            panic!("nothing has been attached to meter");
+        };
+
+        let inserts = match target {
+            Target::Input(i) => &self.mixer.inputs[self.inputs[*i].slot].inserts,
+            Target::Bus(i) => &self.mixer.buses[self.buses[*i].slot].inserts,
+            Target::Output(i) => &self.mixer.outputs[self.outputs[*i].slot].inserts,
+        };
+
+        inserts.pre.plugin_meter(output)
+    }
+
     /// The spectrum this target last published, as magnitudes per band, along
     /// with how many channels and bands it covers.
     pub fn spectrum(&self, target: Target) -> (Vec<f32>, usize, usize) {

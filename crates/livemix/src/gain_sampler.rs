@@ -74,6 +74,29 @@ impl GainSampler {
             }
         }
 
+        {
+            // An effect's outputs, which are channels somebody routes: each has
+            // a level beside its name in the routing matrix, exactly as a port's
+            // channel does. One entry per output the *descriptor* declares, so a
+            // cell for an output this kind has not got is never read.
+            let plugins = state.plugins().lock();
+
+            for (&host, chain) in plugins.iter() {
+                for plugin in chain {
+                    for output in 0..dsp::descriptor(plugin.kind).outputs.len() {
+                        self.samples.push((
+                            SampleTarget::PluginOut {
+                                host,
+                                id: plugin.id,
+                                output: output as u8,
+                            },
+                            plugin.meters.load(output),
+                        ));
+                    }
+                }
+            }
+        }
+
         state.update_client_samples(self.samples.iter().map(|(t, v)| (t, *v)));
         Ok(())
     }

@@ -2069,6 +2069,61 @@ fn a_tapped_plugin_output_reaches_the_port_it_names() {
     assert_eq!(untapped.published(1, 0), &vec![0.0f32; 64][..]);
 }
 
+/// Every output an effect actually renders reads what it is producing.
+///
+/// **An output is a channel somebody routes**, so it carries a level beside its
+/// name in the routing matrix exactly as a port's channel does. What is *not*
+/// rendered reads silence, and that is the honest answer rather than a gap: an
+/// output nothing carries on with and nothing taps is not computed at all, and
+/// running a stage to draw a bar nobody is listening to would be the picture
+/// deciding what the DSP does.
+#[test]
+fn an_effects_outputs_read_what_they_are_producing() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    // Fully wet, and the dry output tapped: two of the three are rendered, and
+    // the third is not asked for by anything.
+    rig.tap_builtin(
+        Target::Input(0),
+        PluginKind::Reverb,
+        plugin_settings(&[("mix", 100.0)]),
+        dsp::OUTPUT_MAIN as u8,
+        [(dsp::OUTPUT_DRY as u8, 1, ChannelMap::AUTO)],
+    );
+
+    rig.feed(0, &ramp_block(64));
+    settle(&mut rig);
+
+    // The main output is the block the plugin processed in place, so it reads
+    // whatever the reverb is handing the chain.
+    assert!(
+        rig.plugin_meter(dsp::OUTPUT_MAIN as u8).left > 0.0,
+        "an effect's main output read nothing while it was processing"
+    );
+
+    // And the dry, which is rendered because it is tapped, reads the signal as
+    // it arrived — the ramp's own peak.
+    assert!(
+        (rig.plugin_meter(dsp::OUTPUT_DRY as u8).left - 1.0).abs() < 0.01,
+        "the dry output read {} rather than the block it was handed",
+        rig.plugin_meter(dsp::OUTPUT_DRY as u8).left
+    );
+
+    // The wet is neither carried on with nor tapped, so nothing renders it and
+    // there is nothing for it to be reading.
+    assert_eq!(rig.plugin_meter(dsp::OUTPUT_WET as u8).left, 0.0);
+}
+
 /// A slot the chain does not carry on with leaves the strip carrying what it was
 /// carrying, and still delivers everywhere it is tapped.
 ///

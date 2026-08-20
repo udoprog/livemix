@@ -4,10 +4,10 @@
 
 mod shared;
 pub(crate) use self::shared::{
-    AtomicMeter, AtomicPluginLevels, AtomicPolarity, AtomicSpectrum, AtomicState, AtomicTrack,
-    AtomicValue, Bus, BusInput, BusOutput, Dca, GraphLink, Health, Placement, Plugin, Port,
-    PortOutput, Recording, RuntimeLink, Session, Shared, SharedState, Snippet, State, Timings,
-    Track, TrackState,
+    AtomicMeter, AtomicPluginLevels, AtomicPluginMeters, AtomicPolarity, AtomicSpectrum,
+    AtomicState, AtomicTrack, AtomicValue, Bus, BusInput, BusOutput, Dca, GraphLink, Health,
+    Placement, Plugin, Port, PortOutput, Recording, RuntimeLink, Session, Shared, SharedState,
+    Snippet, State, Timings, Track, TrackState,
 };
 
 mod client;

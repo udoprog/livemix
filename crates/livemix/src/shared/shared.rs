@@ -6224,6 +6224,14 @@ pub struct Plugin {
     pub(crate) taps: Vec<PluginTap>,
     /// Lock-free operating levels written by the audio backend.
     pub(crate) levels: Arc<AtomicPluginLevels>,
+    /// The level each of this plugin's outputs is producing, one cell per
+    /// output the descriptor declares.
+    ///
+    /// An output is a channel somebody routes, so it has a meter beside its name
+    /// in the matrix exactly as a port's channel does. Allocated with the plugin
+    /// for the reason the spectrum is: a cell written to later still has to have
+    /// somewhere to publish.
+    pub(crate) meters: Arc<AtomicPluginMeters>,
     /// Latest spectrum magnitudes of the signal *leaving* this plugin.
     ///
     /// One cell, not the four a strip carries: a plugin hands the chain a single
@@ -6275,6 +6283,7 @@ impl Plugin {
             in_chain: self.in_chain,
             taps: self.taps.clone(),
             levels: AtomicPluginLevels::shared(),
+            meters: AtomicPluginMeters::shared(),
             spectrum: AtomicSpectrum::shared(),
         }
     }
@@ -6346,6 +6355,7 @@ impl Plugin {
             in_chain,
             taps,
             levels: AtomicPluginLevels::shared(),
+            meters: AtomicPluginMeters::shared(),
             spectrum: AtomicSpectrum::shared(),
         }
     }
@@ -6812,6 +6822,46 @@ impl AtomicSpectrum {
 /// Both channels are packed into one atomic so a stereo target's levels are
 /// always read as a consistent pair, exactly like [`AtomicState`]. A mono target
 /// leaves the right channel at zero.
+/// One meter cell per output a plugin can declare.
+///
+/// A fixed array rather than a list sized by the descriptor: `dsp::MAX_OUTPUTS`
+/// is three, so the whole thing is three words, and a plugin's outputs are
+/// indexed by the descriptor either way — a cell for an output this kind has not
+/// got is simply never written and never read.
+#[derive(Debug)]
+pub struct AtomicPluginMeters {
+    outputs: [AtomicMeter; dsp::MAX_OUTPUTS],
+}
+
+impl AtomicPluginMeters {
+    /// A fresh set, all silent.
+    #[inline]
+    pub(crate) fn shared() -> Arc<Self> {
+        Arc::new(Self {
+            outputs: std::array::from_fn(|_| AtomicMeter {
+                bits: AtomicU64::new(AtomicMeter::pack(MeterLevels::default())),
+            }),
+        })
+    }
+
+    /// The level one output is producing.
+    #[inline]
+    pub(crate) fn load(&self, output: usize) -> MeterLevels {
+        match self.outputs.get(output) {
+            Some(meter) => meter.load(),
+            None => MeterLevels::default(),
+        }
+    }
+
+    /// Store the latest level for one output.
+    #[inline]
+    pub(crate) fn store(&self, output: usize, levels: MeterLevels) {
+        if let Some(meter) = self.outputs.get(output) {
+            meter.store(levels);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct AtomicMeter {
     bits: AtomicU64,

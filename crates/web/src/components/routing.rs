@@ -1395,7 +1395,16 @@ impl Routing {
                             )}
                             style={effect.style.port_style()}
                         >
-                            <Channel style={effect.style}>{name}</Channel>
+                            // An output is a channel somebody routes, so it
+                            // reads like one: what it is producing, beside its
+                            // name. Only what is *rendered* — an output nothing
+                            // carries on with and nothing taps is not computed
+                            // at all, and reads the silence it is producing.
+                            <Channel
+                                style={effect.style}
+                                source={SampleSource::PluginOut(host, plugin, output)}
+                                channel={channel}
+                            >{name}</Channel>
                         </section>
 
                         {for ticks}
