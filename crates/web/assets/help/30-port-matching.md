@@ -155,10 +155,10 @@ written in quotes, exactly like a value:
 
 ## Regular expressions
 
-Patterns are [`regex-lite`] regular expressions, which is the syntax of the
-`regex` crate without its Unicode tables: `\d`, `\w` and `\s` are ASCII, and
-`\p{...}` classes are not available. There are no backreferences and no
-lookaround, as in every finite-automaton engine.
+Patterns are ordinary regular expressions, with two limits worth knowing before
+one surprises you. The character classes are ASCII — `\d`, `\w` and `\s` match
+what they match in English and `\p{...}` classes are not available — and there
+are no backreferences and no lookaround.
 
 A pattern is **unanchored**, so `port.name ~ "capture"` matches
 `capture_FL`. Use `^` and `$` for a whole-value match.
@@ -169,8 +169,6 @@ port.name ~ "^capture_(FL|FR)$"
 
 A pattern is compiled as the rule is parsed, so one that does not compile is an
 error at the pattern, not a rule that quietly matches nothing.
-
-[`regex-lite`]: https://docs.rs/regex-lite
 
 ## The canonical form
 

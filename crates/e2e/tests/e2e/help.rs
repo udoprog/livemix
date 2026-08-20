@@ -215,7 +215,8 @@ const SEARCH: &str = "[data-test='help-search']";
 const HITS: &str = "[data-test='help-hits']";
 const FORWARD: &str = "[data-test='help-forward']";
 
-/// A heading cell of the one table the manual has, on `Running livemix`.
+/// A heading cell of a table in the manual. `Port matching` has them: what each
+/// comparison means, and what each way of writing one is written back as.
 const TABLE_HEAD: &str = "[data-test='help-body'] .help-table th";
 const TABLE: &str = "[data-test='help-body'] .help-table table";
 
@@ -264,23 +265,6 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
     driver.wait_count(CURRENT, 1).await?;
     driver.snapshot("help-search").await?;
 
-    // A table in the manual is a table: `display: block` on one takes it out of
-    // the layout that makes a row a row, so the scrolling is the wrapper's.
-    // Nothing shipped a table until the manual did.
-    let display = driver.find_one_by(TABLE).await?.css("display").await?;
-    ensure!(
-        display == "table",
-        "the manual's table is laid out as {display}"
-    );
-
-    let heads = driver.find_all(By::Css(TABLE_HEAD)).await?;
-    ensure!(heads.len() >= 2, "a table with one heading is not a table");
-
-    for cell in heads {
-        let display = cell.css("display").await?;
-        ensure!(display == "table-cell", "a heading cell is {display}");
-    }
-
     let landed = driver.find_one_by(TITLE).await?.text().await?;
     ensure!(
         landed != "Welcome to livemix",
@@ -316,6 +300,39 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
 
     driver.wait_texts(TITLE, ["The mixer"]).await?;
 
+    // A table in the manual is a table: `display: block` on one takes it out of
+    // the layout that makes a row a row, so the scrolling is the wrapper's.
+    // Nothing shipped a table until the manual did.
+    //
+    // On the page that has them, which is reached by hand: what page a *hit* is
+    // on is a fact about the manual's prose and not something to assert against.
+    driver
+        .find_one_by("[data-test='help-page'][data-page='port-matching']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["Port matching"]).await?;
+
+    let tables = driver.find_all(By::Css(TABLE)).await?;
+    ensure!(!tables.is_empty(), "the page that has tables has none");
+
+    for table in tables {
+        let display = table.css("display").await?;
+        ensure!(
+            display == "table",
+            "a table in the manual is laid out as {display}"
+        );
+    }
+
+    let heads = driver.find_all(By::Css(TABLE_HEAD)).await?;
+    ensure!(heads.len() >= 2, "a table with one heading is not a table");
+
+    for cell in heads {
+        let display = cell.css("display").await?;
+        ensure!(display == "table-cell", "a heading cell is {display}");
+    }
+
     // What was typed is still there, with what it found still counted: the
     // reader left the hit, not the search.
     let standing = driver.find_one_by(HITS).await?.text().await?;
@@ -338,7 +355,7 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
     ensure!(cleared.is_empty(), "the field still reads {cleared:?}");
 
     // Cleared from a page the reader walked to, and they are still on it.
-    driver.wait_texts(TITLE, ["The mixer"]).await?;
+    driver.wait_texts(TITLE, ["Port matching"]).await?;
 
     Ok(())
 }

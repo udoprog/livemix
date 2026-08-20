@@ -3,48 +3,29 @@ title: Running livemix
 kind: reference
 version: 0.0.0
 
-## Development
+## Starting it
 
-The server and the frontend run as two processes.
+livemix is one program. Start it from a launcher, from a keyboard shortcut, or
+by running `livemix` in a terminal; whichever way, what opens is this surface in
+a browser.
 
-```sh
-# The backend. `--bind` is needed here and only here: livemix listens on a port
-# the system picks unless told otherwise, and trunk proxies to a fixed one.
-cargo run -p livemix -- --bind localhost:8140
-
-# The frontend: serves the UI and proxies /ws to the backend (see Trunk.toml).
-trunk serve --config Trunk.toml
-```
-
-Then open the URL trunk prints. The development build does not embed the
-frontend, so no `trunk build` is needed first; edit and reload.
-
-Only one livemix runs per desktop session: a second `cargo run` hands over to
-the first and opens its UI rather than starting beside it. `--no-single-instance`
-gives that up, which is what running two mixers against two `--db` files needs.
-
-## A single binary
-
-The `bundle` feature embeds the compiled frontend into the server, so it ships
-as one self-contained executable. Build the frontend first:
-
-```sh
-trunk build --release
-cargo build -p livemix --release --features bundle
-```
-
-The binary then serves both the UI and `/ws` on its bind address, which defaults
-to `localhost` on a port the operating system picks. It is written to the log at
-startup, and it is deliberately not something anybody has to know: the tray icon
-opens the UI, so does the desktop entry, and so does running `livemix` again.
+Only one runs per desktop session. Starting livemix while it is already running
+does not start a second one — it hands the request to the copy that is already
+there and opens its UI, which is why the launcher, the tray icon and running the
+command again all do the same thing. `--no-single-instance` gives that up, which
+is what running two mixers against two `--db` files needs.
 
 ## Where livemix listens
 
 Nothing stored means `localhost` and a port the system picks, which is what keeps
 livemix from colliding with whatever else on the machine wanted a well-known
-number. The Address page of the settings window is where that is changed: an
-interface out of the ones this machine actually has, or one typed in, and a fixed
-port where an address that stays put is wanted.
+number. The number is written to the log at startup, and it is deliberately not
+something anybody has to know: the tray icon opens the UI, so does the desktop
+entry, and so does running `livemix` again.
+
+The Address page of the settings window is where that is changed: an interface
+out of the ones this machine actually has, or one typed in, and a fixed port
+where an address that stays put is wanted.
 
 It is the one setting livemix cannot apply to itself while it is running, since
 the address is what every open browser is connected through. So the page stores
@@ -64,6 +45,10 @@ sessions and the application-level settings) is in one SQLite database, at
 `<config_dir>/livemix.db` unless `--db` says otherwise. Nothing is stored
 outside it except the desktop-integration files described below, which are not
 livemix's own state so much as the desktop's.
+
+Recordings are the exception, because they are not settings: takes are ordinary
+WAV files under `$XDG_DATA_HOME/livemix/tracks`, or wherever the tracks window
+has been pointed.
 
 ## Installing into the desktop
 
@@ -104,19 +89,3 @@ on the graph clock page of the settings window, and mixes either way.
 for staying out of everything else's way. That is only the default: the switch on
 the same settings page overrules it in either direction, and takes effect without
 a restart.
-
-## Feature flags
-
-| Feature | What it does |
-| --- | --- |
-| `bundle` | Embeds the compiled frontend into the binary. |
-| `timings` | Logs per-cycle timings from the audio backend. |
-
-## Tests
-
-```sh
-cargo test --workspace
-
-# Browser tests, which drive a real Firefox through geckodriver.
-trunk build && cargo test -p e2e
-```
