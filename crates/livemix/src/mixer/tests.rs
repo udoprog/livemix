@@ -2069,6 +2069,69 @@ fn a_tapped_plugin_output_reaches_the_port_it_names() {
     assert_eq!(untapped.published(1, 0), &vec![0.0f32; 64][..]);
 }
 
+/// A slot the chain does not carry on with leaves the strip carrying what it was
+/// carrying, and still delivers everywhere it is tapped.
+///
+/// **This is what an effect in a send is**, and it is a different question from
+/// which output the chain reads: that one moves what carries on, this one says
+/// whether any of it does. A reverb at full mix is the case worth asserting on,
+/// because the two answers are as far apart as they get — the strip either
+/// carries the reverberation or the signal that caused it, and one of them is
+/// the input block exactly.
+#[test]
+fn a_slot_out_of_the_chain_leaves_the_strip_alone_and_still_delivers() {
+    use api::PluginKind;
+
+    // Output 0 carries the ordinary path, so it says what the strip came out
+    // with; output 1 is fed by nothing except the tap.
+    let build = || {
+        Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build()
+    };
+
+    let programme = ramp_block(64);
+    let config = plugin_settings(&[("mix", 100.0)]);
+
+    let mut sent = build();
+    sent.tap_builtin_out_of_chain(
+        Target::Input(0),
+        PluginKind::Reverb,
+        config.clone(),
+        dsp::OUTPUT_MAIN as u8,
+        [(dsp::OUTPUT_DRY as u8, 1, ChannelMap::AUTO)],
+    );
+    sent.feed(0, &programme);
+    settle(&mut sent);
+
+    // The strip carries what it was carrying, exactly.
+    assert_eq!(sent.published(0, 0), &programme[..]);
+
+    // And the plugin ran: what it was tapped for is still delivered.
+    assert_eq!(sent.published(1, 0), &programme[..]);
+
+    // The same plugin *in* the chain, which is the contrast that says the first
+    // assertion is about this setting and not about a reverb that does nothing.
+    let mut inserted = build();
+    inserted.tap_builtin(
+        Target::Input(0),
+        PluginKind::Reverb,
+        config,
+        dsp::OUTPUT_MAIN as u8,
+        [(dsp::OUTPUT_DRY as u8, 1, ChannelMap::AUTO)],
+    );
+    inserted.feed(0, &programme);
+    settle(&mut inserted);
+
+    assert_ne!(inserted.published(0, 0), &programme[..]);
+}
+
 /// Pointing a slot at another of its outputs changes what the chain carries on
 /// with, and nothing else about the strip.
 ///

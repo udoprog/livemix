@@ -521,6 +521,7 @@ impl Rig {
             settings,
             Sidechain::NONE,
             dsp::OUTPUT_MAIN as u8,
+            true,
             Vec::new(),
         )];
 
@@ -569,6 +570,7 @@ impl Rig {
             dsp::OUTPUT_MAIN as u8,
             Vec::new(),
             true,
+            true,
         );
     }
 
@@ -595,7 +597,47 @@ impl Rig {
             })
             .collect();
 
-        self.attach_routed_builtin(target, kind, settings, Sidechain::NONE, output, taps, true);
+        self.attach_routed_builtin(
+            target,
+            kind,
+            settings,
+            Sidechain::NONE,
+            output,
+            taps,
+            true,
+            true,
+        );
+    }
+
+    /// The same, with the chain **not** carrying on with what the plugin
+    /// produced: it runs, its taps deliver, and the strip goes on with what it
+    /// was carrying. See [`api::SetPluginInChainRequest`].
+    pub fn tap_builtin_out_of_chain(
+        &mut self,
+        target: Target,
+        kind: PluginKind,
+        settings: BTreeMap<ConfigKey, Value>,
+        output: u8,
+        taps: impl IntoIterator<Item = (u8, usize, ChannelMap)>,
+    ) {
+        let taps = taps
+            .into_iter()
+            .map(|(from, to, channels)| {
+                let port = self.mixer.outputs[self.outputs[to].slot].id;
+                PluginTap::new(from, port, channels)
+            })
+            .collect();
+
+        self.attach_routed_builtin(
+            target,
+            kind,
+            settings,
+            Sidechain::NONE,
+            output,
+            taps,
+            true,
+            false,
+        );
     }
 
     /// Engage or bypass whatever [`Rig::tap_builtin`] or [`Rig::attach_builtin`]
@@ -607,7 +649,9 @@ impl Rig {
             panic!("nothing has been attached to engage or bypass");
         };
 
-        self.attach_routed_builtin(target, kind, settings, sidechain, output, taps, enabled);
+        self.attach_routed_builtin(
+            target, kind, settings, sidechain, output, taps, enabled, true,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -620,6 +664,7 @@ impl Rig {
         output: u8,
         taps: Vec<PluginTap>,
         enabled: bool,
+        in_chain: bool,
     ) {
         // Kept so that engaging or bypassing it later restates the whole plugin,
         // which is what the control plane does and what keeps a slot's identity.
@@ -641,6 +686,7 @@ impl Rig {
             settings,
             sidechain,
             output,
+            in_chain,
             taps,
         )];
 
@@ -1174,6 +1220,7 @@ impl Builder {
                 settings,
                 Sidechain::NONE,
                 dsp::OUTPUT_MAIN as u8,
+                true,
                 Vec::new(),
             )];
 
@@ -1260,6 +1307,7 @@ impl Builder {
                 settings,
                 Sidechain::NONE,
                 dsp::OUTPUT_MAIN as u8,
+                true,
                 Vec::new(),
             )];
 

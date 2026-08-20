@@ -1222,6 +1222,7 @@ impl Component for App {
                         settings,
                         sidechain,
                         output,
+                        in_chain,
                         taps,
                     }) => {
                         // See `PortUpdated`: every chain is repeated in the
@@ -1237,6 +1238,7 @@ impl Component for App {
                                 settings: settings.into_iter().collect(),
                                 sidechain,
                                 output,
+                                in_chain,
                                 taps,
                             },
                         ) {

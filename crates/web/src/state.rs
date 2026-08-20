@@ -852,6 +852,10 @@ pub(crate) struct Plugin {
     /// Which of its outputs carries on down the chain. `0`, the main output, is
     /// the ordinary case.
     pub(crate) output: u8,
+    /// Whether the chain carries on with what it produced at all. True is what
+    /// a plugin in a chain means; false is an effect whose result leaves only
+    /// where it is tapped. See [`api::SetPluginInChainRequest`].
+    pub(crate) in_chain: bool,
     /// Every output of it that is delivered to a port. Usually empty.
     pub(crate) taps: Vec<PluginTap>,
 }
@@ -2876,6 +2880,35 @@ impl Global {
                 host,
                 plugin_id,
                 output,
+            },
+        );
+    }
+
+    /// Say whether the chain carries on with what one plugin produced.
+    ///
+    /// Applied here as it goes; see `set_port_analyze`. **Not a bypass**: the
+    /// plugin runs either way, its detector reads and its taps deliver. Off is
+    /// an effect in a send — it works on the signal and hands the result
+    /// somewhere else, and the strip carries on with what it was carrying.
+    pub(crate) fn set_plugin_in_chain(&self, host: ChainHost, plugin_id: PluginId, in_chain: bool) {
+        let changed = self
+            .plugins()
+            .borrow_mut()
+            .get_mut(host, plugin_id)
+            .is_some_and(|plugin| set(&mut plugin.in_chain, Some(in_chain)));
+
+        if !changed {
+            return;
+        }
+
+        self.plugins_changed(Change::One(host));
+
+        self.send(
+            Message::UpdatingPlugins,
+            api::SetPluginInChainRequest {
+                host,
+                plugin_id,
+                in_chain,
             },
         );
     }

@@ -2637,6 +2637,7 @@ pub(crate) fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Opt
         ConfigField::Ord => Value::i64(i64::from(p.order)),
         ConfigField::Enabled => Value::i64(i64::from(p.enabled)),
         ConfigField::Output => Value::i64(i64::from(p.output)),
+        ConfigField::InChain => Value::i64(i64::from(p.in_chain)),
         _ => return None,
     })
 }
@@ -3300,12 +3301,14 @@ fn plugin_from(
         kind,
         insertion: Insertion::Unknown,
         order: 0,
-        // A plugin nobody has bypassed is running, which is the one default here
-        // that is not the zero: the row worth writing says it is *not*.
+        // A plugin nobody has bypassed is running, and one nobody has taken out
+        // of its chain is in it: the two defaults here that are not the zero,
+        // because the row worth writing in each case says it is *not*.
         enabled: true,
         settings: BTreeMap::new(),
         sidechain,
         output: 0,
+        in_chain: true,
         taps,
     };
 
@@ -3323,6 +3326,7 @@ fn plugin_from(
             ConfigField::Ord => plugin.order = value as u32,
             ConfigField::Enabled => plugin.enabled = value != 0,
             ConfigField::Output => plugin.output = value.try_into().unwrap_or(0),
+            ConfigField::InChain => plugin.in_chain = value != 0,
             _ => {}
         }
     }
@@ -3631,6 +3635,7 @@ mod tests {
                 settings: BTreeMap::from([(ConfigField::Mix.key(), Value::f64(0.3))]),
                 sidechain: Sidechain::NONE,
                 output: 0,
+                in_chain: true,
                 taps: Vec::new(),
             }],
         );
@@ -3684,6 +3689,7 @@ mod tests {
                 settings: BTreeMap::new(),
                 sidechain: Sidechain::NONE,
                 output: 0,
+                in_chain: true,
                 taps: Vec::new(),
             }],
         );

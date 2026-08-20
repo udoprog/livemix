@@ -347,6 +347,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPluginInChain;
+    impl Endpoint for SetPluginInChain {
+        impl Request for SetPluginInChainRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetPluginTap;
     impl Endpoint for SetPluginTap {
         impl Request for SetPluginTapRequest;
@@ -5477,6 +5483,31 @@ pub struct SetPluginOutputRequest {
     pub output: u8,
 }
 
+/// Whether the chain carries on with what one plugin produced.
+///
+/// **On is what a plugin in a chain means**, and off is the other thing an
+/// effect can be: one that runs on the signal and hands the result somewhere
+/// else entirely, leaving the strip carrying what it was carrying. A reverb with
+/// this off and its wet output tapped into a pair of speakers is a *send*, and
+/// nothing on the strip it sits on is any wetter for it.
+///
+/// Not the same question as [`SetPluginOutputRequest`], which asks *which* of
+/// several outputs the chain reads: that one moves what the chain carries on
+/// with, this one says whether it carries on with any of it. A plugin with one
+/// output has no answer to the first and the same answer to this as any other.
+///
+/// It is not a bypass either: the plugin runs, its detector reads, its taps
+/// deliver and its analyzer draws. What changes is the one thing this names.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPluginInChainRequest {
+    /// The chain host the plugin belongs to.
+    pub host: ChainHost,
+    /// The plugin to update.
+    pub plugin_id: PluginId,
+    /// Whether the chain carries on with what it produced.
+    pub in_chain: bool,
+}
+
 /// Deliver one of a plugin's outputs to an output port, or stop delivering it.
 ///
 /// Shaped like [`SetBusOutputChannelsRequest`], because it is the same kind of
@@ -5873,9 +5904,26 @@ pub struct PluginUpdatedEvent {
     /// Which of its outputs carries on down the chain. `0`, the main output, is
     /// the ordinary case.
     pub output: u8,
+    /// Whether the chain carries on with what it produced at all. See
+    /// [`SetPluginInChainRequest`].
+    ///
+    /// **Defaulted, and defaulted to `true`**: a plugin is in the chain it is
+    /// in, so an event from a build that did not carry this says exactly what an
+    /// ordinary one says.
+    #[musli(default = in_chain, skip_encoding_if = is_in_chain)]
+    pub in_chain: bool,
     /// Every output of it that is delivered somewhere, in no particular order.
     /// Usually empty.
     pub taps: Vec<PluginTap>,
+}
+
+/// What [`PluginUpdatedEvent::in_chain`] is when nobody has said otherwise.
+fn in_chain() -> bool {
+    true
+}
+
+fn is_in_chain(in_chain: &bool) -> bool {
+    *in_chain
 }
 
 /// A plugin has been removed.

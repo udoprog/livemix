@@ -469,6 +469,26 @@ impl Bypass {
         }
     }
 
+    /// Put the captured signal back, whole.
+    ///
+    /// What a slot the chain does not carry on with leaves behind: the plugin
+    /// ran and everything it produced has already been rendered and delivered,
+    /// and this is the strip going on with what it was carrying.
+    fn restore(&self, audio: &mut Blocks<'_>) {
+        for channel in 0..self.len {
+            let Some(dry) = self.channels.get(channel) else {
+                continue;
+            };
+
+            let Some(wet) = audio.get_mut(channel) else {
+                continue;
+            };
+
+            let len = wet.len().min(dry.len());
+            wet[..len].copy_from_slice(&dry[..len]);
+        }
+    }
+
     /// Cross from the captured signal to the processed one, `start` to `end`.
     fn blend(&self, audio: &mut Blocks<'_>, start: f32, end: f32) {
         for channel in 0..self.len {

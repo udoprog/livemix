@@ -1416,6 +1416,7 @@ async fn handler(
                 .collect(),
             sidechain: p.sidechain,
             output: p.output,
+            in_chain: p.in_chain,
             taps: p.taps.clone(),
         })
     }
@@ -2111,6 +2112,15 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.set_plugin_output(request.host, request.plugin_id, request.output);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPluginInChain => {
+                let Some(request) = incoming.read::<api::SetPluginInChainRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_plugin_in_chain(request.host, request.plugin_id, request.in_chain);
 
                 outgoing.write(api::Empty);
             }

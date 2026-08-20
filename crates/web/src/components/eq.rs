@@ -603,6 +603,7 @@ mod tests {
             settings: BTreeMap::new(),
             sidechain: Sidechain::NONE,
             output: 0,
+            in_chain: true,
             taps: Vec::new(),
         }
     }

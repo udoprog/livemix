@@ -256,6 +256,34 @@ pub async fn an_effect_is_routed_in_the_matrix(
     driver.wait_count(KEY_ON, 1).await?;
     driver.wait_count(TAP_ON, 1).await?;
 
+    // Whether the strip carries on with what the effect produced, which is the
+    // one thing about an effect here that is not a routing: it decides what the
+    // *chain* reads, where the two grids are about what feeds it and what
+    // leaves it. On until somebody says otherwise.
+    const IN_CHAIN: &str = "[data-test='routing-in-chain']";
+
+    ensure!(
+        driver.find_one_by(IN_CHAIN).await?.pressed().await?,
+        "an effect came up already taken out of the chain it is in"
+    );
+
+    driver.press_nth(IN_CHAIN, 0).await?;
+
+    driver
+        .wait_until("the effect to be taken out of its chain", async || {
+            Ok(!driver.find_one_by(IN_CHAIN).await?.pressed().await?)
+        })
+        .await?;
+
+    // And it is the server's: a reload is the only way to ask what was stored.
+    driver.reload().await?;
+
+    driver
+        .wait_until("the effect to come back out of its chain", async || {
+            Ok(!driver.find_one_by(IN_CHAIN).await?.pressed().await?)
+        })
+        .await?;
+
     // And the bar takes the whole of it off screen, like every other kind.
     driver.press_nth(SHOW_EFFECTS, 0).await?;
     driver.wait_count(EFFECT, 0).await?;

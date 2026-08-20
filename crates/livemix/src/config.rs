@@ -906,6 +906,10 @@ pub(crate) struct Plugin {
     /// Which of its outputs carries on down the chain. `0`, the main output, is
     /// the ordinary case.
     pub(crate) output: u8,
+    /// Whether the chain carries on with what it produced at all. True is what
+    /// a plugin in a chain means; false is an effect whose result leaves only
+    /// where it is tapped.
+    pub(crate) in_chain: bool,
     /// Every output of it that is delivered to a port. Usually empty.
     pub(crate) taps: Vec<PluginTap>,
 }
@@ -922,6 +926,7 @@ impl Plugin {
             self.settings.clone(),
             self.sidechain,
             self.output,
+            self.in_chain,
             self.taps.clone(),
         )
     }

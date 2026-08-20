@@ -113,6 +113,9 @@ struct Effect {
     style: Style,
     width: usize,
     sidechain: Sidechain,
+    /// Whether the chain carries on with what it produced; see
+    /// [`api::SetPluginInChainRequest`].
+    in_chain: bool,
 }
 
 impl Effect {
@@ -173,6 +176,8 @@ pub(crate) enum Msg {
     /// of an unused route brings it into the mix; unticking its last one takes
     /// it back out.
     Toggle(Cell),
+    /// Say whether the chain carries on with what one effect produced.
+    ToggleInChain(ChainHost, PluginId),
     /// Show or hide one kind of thing. Reported up rather than kept here: how
     /// much of the graph a window is drawing is the window's, so it survives
     /// being closed and comes back with it.
@@ -302,6 +307,15 @@ impl Component for Routing {
             Msg::ShowRoutes(filter) => {
                 self.open_windows.show_routing(filter);
                 false
+            }
+            Msg::ToggleInChain(host, plugin) => {
+                let Some(effect) = self.effect_of(host, plugin) else {
+                    return false;
+                };
+
+                self.global
+                    .set_plugin_in_chain(host, plugin, !effect.in_chain);
+                true
             }
             Msg::ToggleKind(kind) => {
                 let kinds = ctx.props().kinds.toggled(kind);
@@ -983,6 +997,34 @@ impl Component for Routing {
                             style={effect.style}
                             title={self.l10n.text("routing-only-effect")}
                         >{name}</Channel>
+
+                        // **Whether the strip carries on with what this effect
+                        // produced.** Beside the effect's name rather than in
+                        // the grids under it, because it is not a routing: it is
+                        // the one thing about an effect that decides what the
+                        // *chain* reads, and the two grids are about what leaves
+                        // it and what feeds it. On until somebody says
+                        // otherwise, which is what a plugin in a chain means.
+                        <button
+                            type="button"
+                            class={classes!(
+                                "form-toggle",
+                                effect.in_chain.then_some("active"),
+                            )}
+                            data-test="routing-in-chain"
+                            aria-pressed={effect.in_chain.to_string()}
+                            title={self.l10n.text("routing-in-chain-hint")}
+                            onclick={ctx.link().callback(move |_: MouseEvent| {
+                                Msg::ToggleInChain(host, plugin)
+                            })}
+                        >
+                            <span class={classes!("icon", if effect.in_chain {
+                                "link"
+                            } else {
+                                "arrow-turn-down-right"
+                            })} />
+                            <span>{self.l10n.text("routing-in-chain")}</span>
+                        </button>
                     </h4>
 
                     <section
@@ -1343,6 +1385,7 @@ impl Routing {
                     style,
                     width,
                     sidechain: plugin.sidechain,
+                    in_chain: plugin.in_chain,
                 });
             }
         }

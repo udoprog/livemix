@@ -39,6 +39,15 @@ struct Slot {
     /// [`Taps`] and copied over that block once the plugin has run, which is
     /// what turns a reverb in an insert into a reverb in a send.
     output: u8,
+    /// Whether the chain carries on with what this slot produced.
+    ///
+    /// **Not a bypass.** The plugin runs either way — its detector reads, its
+    /// taps are rendered and delivered, its analyzer draws — and what this
+    /// decides is only whether the block it produced is what the next slot, the
+    /// fader and everything after them read. False is an effect in a send: it
+    /// works on the signal and hands the result somewhere else, and the strip
+    /// carries on with what it was carrying.
+    in_chain: bool,
     /// Every output of this plugin that is delivered to a port.
     ///
     /// Held here so that the set of them can be rebuilt from the chains
@@ -75,6 +84,7 @@ impl Slot {
         enabled: bool,
         sidechain: Sidechain,
         output: u8,
+        in_chain: bool,
         taps: Vec<PluginTap>,
         settings: BTreeMap<ConfigKey, Value>,
         levels: Arc<AtomicPluginLevels>,
@@ -86,6 +96,7 @@ impl Slot {
             enabled,
             sidechain,
             output,
+            in_chain,
             taps,
             // A slot that arrives engaged has no previous signal to be
             // continuous with, so it starts fully in rather than fading up.
@@ -277,7 +288,11 @@ impl Chain {
             // crossed rather than switched between.
             let crossfading = start != 1.0 || end != 1.0;
 
-            if crossfading {
+            // The block as it arrived, kept where it is going to be wanted
+            // again: crossed with what the plugin produced while a slot is
+            // fading in or out, and put back whole where the chain does not
+            // carry on with this slot at all.
+            if crossfading || !slot.in_chain {
                 bypass.capture(audio);
             }
 
@@ -400,6 +415,16 @@ impl Chain {
                 }
             }
 
+            // **And the strip goes on with what it was carrying**, where the
+            // chain does not carry on with this slot. Last, so that everything
+            // reading what the plugin produced has already read it: the taps
+            // were rendered above, the analyzer is fed from the block it made,
+            // and this is only the run continuing past a slot whose result
+            // leaves somewhere else. See `Slot::in_chain`.
+            if !slot.in_chain {
+                bypass.restore(audio);
+            }
+
             // A plugin that reports neither leaves its cell alone rather than
             // publishing silence over what was last read: an equalizer draws its
             // curve from its parameters and has no operating point to show.
@@ -451,6 +476,7 @@ impl Chain {
                     want.enabled,
                     want.sidechain,
                     want.output,
+                    want.in_chain,
                     want.taps.clone(),
                     want.settings.clone(),
                     want.levels.clone(),
@@ -470,6 +496,7 @@ impl Chain {
             slot.enabled = want.enabled;
             slot.sidechain = want.sidechain;
             slot.output = want.output;
+            slot.in_chain = want.in_chain;
             slot.taps.clear();
             slot.taps.extend_from_slice(&want.taps);
             slot.engaged
@@ -505,6 +532,7 @@ struct Wanted {
     enabled: bool,
     sidechain: Sidechain,
     output: u8,
+    in_chain: bool,
     taps: Vec<PluginTap>,
     settings: BTreeMap<ConfigKey, Value>,
     levels: Arc<AtomicPluginLevels>,
@@ -577,6 +605,7 @@ impl Inserts {
                     enabled: p.enabled,
                     sidechain: p.sidechain,
                     output: p.output,
+                    in_chain: p.in_chain,
                     taps: p.taps.clone(),
                     settings: p
                         .settings()
@@ -639,6 +668,7 @@ mod tests {
             true,
             Sidechain::NONE,
             dsp::OUTPUT_MAIN as u8,
+            true,
             Vec::new(),
             BTreeMap::new(),
             AtomicPluginLevels::shared(),

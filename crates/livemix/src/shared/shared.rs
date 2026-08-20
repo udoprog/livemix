@@ -4500,6 +4500,32 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::PluginsChanged(host));
     }
 
+    /// Say whether the chain carries on with what one plugin produced.
+    ///
+    /// Not a bypass: the plugin runs either way, its detector reads, its taps
+    /// deliver and its analyzer draws. What this decides is the one thing it
+    /// names — see [`api::SetPluginInChainRequest`].
+    pub(crate) fn set_plugin_in_chain(&self, host: ChainHost, plugin_id: PluginId, in_chain: bool) {
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(plugin) = plugins
+                .get_mut(&host)
+                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
+            else {
+                return;
+            };
+
+            if plugin.in_chain == in_chain {
+                return;
+            }
+
+            plugin.in_chain = in_chain;
+        }
+
+        self.notify(ClientEvent::PluginsChanged(host));
+    }
+
     /// Deliver one of a plugin's outputs to an output port, or stop delivering
     /// it.
     ///
@@ -6182,6 +6208,14 @@ pub struct Plugin {
     /// is the only output most of them have. Pointing the chain at another one
     /// is what turns a reverb in an insert into a reverb in a send.
     pub(crate) output: u8,
+    /// Whether the chain carries on with what this plugin produced.
+    ///
+    /// True is what a plugin in a chain means, and false is the other thing an
+    /// effect can be: one that runs on the signal and hands the result somewhere
+    /// else, leaving the strip carrying what it was carrying. A different
+    /// question from [`Self::output`], which asks *which* of several outputs the
+    /// chain reads. See [`api::SetPluginInChainRequest`].
+    pub(crate) in_chain: bool,
     /// Every output of this plugin that is delivered to a port, at most one
     /// entry per (output, port) pairing. Usually empty.
     ///
@@ -6214,6 +6248,7 @@ impl Plugin {
             BTreeMap::new(),
             Sidechain::NONE,
             dsp::OUTPUT_MAIN as u8,
+            true,
             Vec::new(),
         )
     }
@@ -6237,6 +6272,7 @@ impl Plugin {
             settings: self.settings.clone(),
             sidechain: self.sidechain,
             output: self.output,
+            in_chain: self.in_chain,
             taps: self.taps.clone(),
             levels: AtomicPluginLevels::shared(),
             spectrum: AtomicSpectrum::shared(),
@@ -6258,6 +6294,7 @@ impl Plugin {
         mut settings: BTreeMap<ConfigKey, Value>,
         sidechain: Sidechain,
         output: u8,
+        in_chain: bool,
         mut taps: Vec<PluginTap>,
     ) -> Self {
         let descriptor = dsp::descriptor(kind);
@@ -6306,6 +6343,7 @@ impl Plugin {
             // input until it does.
             sidechain,
             output,
+            in_chain,
             taps,
             levels: AtomicPluginLevels::shared(),
             spectrum: AtomicSpectrum::shared(),
@@ -8020,6 +8058,7 @@ mod tests {
             Default::default(),
             api::Sidechain::NONE,
             7,
+            true,
             vec![
                 PluginTap::new(0, port, ChannelMap::AUTO),
                 PluginTap::new(7, port, ChannelMap::AUTO),

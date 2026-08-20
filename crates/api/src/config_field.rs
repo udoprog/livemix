@@ -198,6 +198,7 @@ fields! {
     Highpass = "highpass",
     Lowpass = "lowpass",
     Output = "output",
+    InChain = "in_chain",
 
     // Reverb.
     Damping = "damping",
@@ -491,19 +492,20 @@ impl ConfigField {
     ///
     /// These share a table with the plugin's *parameters* and are told apart by
     /// being in this list. That is safe rather than merely tidy: no descriptor
-    /// names a bare `insertion`, `ord`, `enabled` or `output` — the equalizer's
-    /// `output.gain` is a different key — and a plugin refuses a setting its
+    /// names a bare `insertion`, `ord`, `enabled`, `output` or `in_chain` — the
+    /// equalizer's `output.gain` is a different key — and a plugin refuses a setting its
     /// descriptor does not name, so a request naming one of these is already
     /// refused and the structure has one door into it.
     ///
     /// `kind` is not here, for the reason `direction` is not in
     /// [`ConfigField::PORT_ROW`]: it decides which plugin is instantiated at
     /// all, so it is the one value with no safe default.
-    pub const PLUGIN_ROW: [ConfigField; 4] = [
+    pub const PLUGIN_ROW: [ConfigField; 5] = [
         ConfigField::Insertion,
         ConfigField::Ord,
         ConfigField::Enabled,
         ConfigField::Output,
+        ConfigField::InChain,
     ];
 
     /// Everything one lane keeps in `track_config`, which is everything about
