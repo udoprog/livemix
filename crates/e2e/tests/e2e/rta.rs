@@ -85,3 +85,67 @@ pub async fn the_analyzer_opens_when_a_strip_is_analyzed(
 
     Ok(())
 }
+
+/// One source row, and the press on it that stops analyzing that source.
+const RTA_SOURCE: &str = "[data-window='rta'] [data-test='rta-source']";
+const RTA_SOURCE_NAME: &str = "[data-window='rta'] .rta-source-name";
+const RTA_SOURCE_REMOVE: &str = "[data-window='rta'] [data-test='rta-source-remove']";
+
+/// The plot's box standing empty, which is what the panel looks like for the
+/// whole of this suite: nothing here has a soundcard, so no spectrum ever
+/// arrives.
+const RTA_WAITING: &str = "[data-window='rta'] .rta-plot-waiting";
+
+/// **What is being analyzed is listed whether or not anything is arriving.**
+///
+/// The panel used to answer "waiting for audio" as its *whole* self, which took
+/// the list of sources with it — so somebody who had turned three analyzers on
+/// and was looking at a mixer with no signal in it could neither see which
+/// three nor turn one back off, and the one way out was to go and find each
+/// strip again. Every assertion here is made with the plot still waiting, which
+/// is the whole point of it and also the only state this suite can produce.
+#[tracing::instrument(skip_all)]
+pub async fn the_analyzer_lists_its_sources_while_the_plot_waits(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.find_one_by(PORT_ANALYZE).await?.click().await?;
+    driver.wait_count(RTA_WINDOW, 1).await?;
+
+    // The plot has nothing to draw and says so; the list beside it still names
+    // what it would be drawing.
+    driver.wait_count(RTA_WAITING, 1).await?;
+    driver.wait_texts(RTA_SOURCE_NAME, ["input1"]).await?;
+
+    // A second source joins the list rather than replacing it.
+    driver.find_one_by(BUS_ANALYZE).await?.click().await?;
+    driver
+        .wait_texts(RTA_SOURCE_NAME, ["input1", "main"])
+        .await?;
+
+    // **A source leaves the analyzer by its own toggle**, so dropping it here
+    // is the strip's button going back off — not a second piece of state
+    // saying the same thing in another place.
+    driver.press_nth(RTA_SOURCE_REMOVE, 0).await?;
+    driver.wait_texts(RTA_SOURCE_NAME, ["main"]).await?;
+    driver.wait_count(RTA_SOURCE, 1).await?;
+
+    driver
+        .wait_until("the strip's analyzer to go back off", async || {
+            Ok(!driver.find_one_by(PORT_ANALYZE).await?.pressed().await?)
+        })
+        .await?;
+
+    // And the window is still up, because the bus is still being analyzed.
+    driver.wait_count(RTA_WINDOW, 1).await?;
+    driver.wait_count(RTA_WAITING, 1).await?;
+
+    Ok(())
+}

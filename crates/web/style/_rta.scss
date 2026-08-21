@@ -197,7 +197,17 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    height: 100%;
     color: $plot-rule-color;
+}
+
+// The plot's box before there is anything to draw in it. It keeps the ground
+// and the corner the plot has, because what is missing is the *drawing*: a
+// panel that gave the space back would resize itself the moment the first
+// frame arrived, under a hand already reaching for the controls above it.
+.rta-plot-waiting {
+    background: $plot-background-color;
+    border-radius: $border-radius;
 }
 
 // What the analyzer is drawing, listed under the plot. The panel keeps standing

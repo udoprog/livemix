@@ -596,121 +596,133 @@ impl Component for Rta {
 
         // The main analyzer waits for real spectrum data. An embedded equalizer
         // can draw its response immediately, before its first analyzer frame.
-        if (published_count.is_none() && ctx.props().target.is_none()) || sample_rate <= 0.0 {
-            return html! {
-                <div class="rta">
+        let waiting =
+            (published_count.is_none() && ctx.props().target.is_none()) || sample_rate <= 0.0;
+
+        // **The plot is what is waiting, not the panel.** This used to return
+        // the whole window as one line of text, which took the list of sources
+        // with it — so somebody who had turned three analyzers on and was
+        // looking at a mixer with no signal in it could neither see which three
+        // nor turn one back off, and the one door out was to go and find each
+        // strip again. The list says what is being analyzed whether or not
+        // anything is arriving; that is the question it answers.
+        let plot = if waiting {
+            html! {
+                <div class="rta-plot-wrap rta-plot-waiting">
                     <div class="rta-empty">{self.l10n.text("rta-waiting")}</div>
                 </div>
-            };
-        }
-
-        let f_max = sample_rate / 2.0;
-        let published = borrow.spectrum_bands();
-
-        // A frame's own ranges are only usable when they describe the magnitudes
-        // that arrived with it. An embedded equalizer draws before its first
-        // frame, when there are neither, and falls back to the resolution it
-        // asked for, since otherwise it would have no axis to place anything on.
-        let ranges = if !published.is_empty() && published.len() == published_count.unwrap_or(0) {
-            published.to_vec()
+            }
         } else {
-            (0..self.requested_bands)
-                .map(|index| api::spectrum_band(index, self.requested_bands, sample_rate as u32))
-                .collect()
-        };
+            let f_max = sample_rate / 2.0;
+            let published = borrow.spectrum_bands();
 
-        let view = Viewport {
-            width: VB_W,
-            height: VB_H,
-            f_min: 0.0,
-            f_max,
-            zero_fraction: 1.0 / ranges.len().max(1) as f64,
-            floor_db: ctx.props().floor_db,
-            ceiling_db: ctx.props().ceiling_db,
-        };
+            // A frame's own ranges are only usable when they describe the magnitudes
+            // that arrived with it. An embedded equalizer draws before its first
+            // frame, when there are neither, and falls back to the resolution it
+            // asked for, since otherwise it would have no axis to place anything on.
+            let ranges = if !published.is_empty() && published.len() == published_count.unwrap_or(0)
+            {
+                published.to_vec()
+            } else {
+                (0..self.requested_bands)
+                    .map(|index| {
+                        api::spectrum_band(index, self.requested_bands, sample_rate as u32)
+                    })
+                    .collect()
+            };
 
-        let bands = analyzer_bands(&view, &ranges);
+            let view = Viewport {
+                width: VB_W,
+                height: VB_H,
+                f_min: 0.0,
+                f_max,
+                zero_fraction: 1.0 / ranges.len().max(1) as f64,
+                floor_db: ctx.props().floor_db,
+                ceiling_db: ctx.props().ceiling_db,
+            };
 
-        let x_of = |f: f64| view.x_of(f);
-        let y_of = |db: f64| view.y_of(db);
+            let bands = analyzer_bands(&view, &ranges);
 
-        // A spectrum is a level against full scale, and is drawn over the whole
-        // height whatever scale the grid is labelled in; see `Props::floor_db`.
-        // On the analyzer the two are the same mapping, which is why this was one
-        // of them until an equalizer wanted a scale of its own.
-        let spectrum_y = |db: f64| ((-db) / FLOOR_DB).clamp(0.0, 1.0) * VB_H;
+            let x_of = |f: f64| view.x_of(f);
+            let y_of = |db: f64| view.y_of(db);
 
-        // Build a trace (per-band dB) for each analyzed channel that has data.
-        let mut displayed = self.displayed.borrow_mut();
-        let elapsed = displayed.begin_frame();
-        let ballistics = Ballistics::new(self.attack, self.release);
+            // A spectrum is a level against full scale, and is drawn over the whole
+            // height whatever scale the grid is labelled in; see `Props::floor_db`.
+            // On the analyzer the two are the same mapping, which is why this was one
+            // of them until an equalizer wanted a scale of its own.
+            let spectrum_y = |db: f64| ((-db) / FLOOR_DB).clamp(0.0, 1.0) * VB_H;
 
-        let series: Vec<Series> = traces
-            .iter()
-            .enumerate()
-            .filter_map(|(i, (target, at, channel, name))| {
-                let magnitudes = borrow.spectrum(*target, *at, *channel)?;
+            // Build a trace (per-band dB) for each analyzed channel that has data.
+            let mut displayed = self.displayed.borrow_mut();
+            let elapsed = displayed.begin_frame();
+            let ballistics = Ballistics::new(self.attack, self.release);
 
-                if magnitudes.len() < 3 {
-                    return None;
-                }
+            let series: Vec<Series> = traces
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (target, at, channel, name))| {
+                    let magnitudes = borrow.spectrum(*target, *at, *channel)?;
 
-                // Floored at the level this project treats as silence, so a
-                // band that has decayed away reads as gone rather than as an
-                // arbitrarily small number.
-                let incoming = magnitudes
-                    .iter()
-                    .take(bands.len())
-                    .map(|&mag| dsp::to_db(mag))
-                    .collect();
-                let db = displayed.apply((*target, *channel), incoming, elapsed, ballistics);
+                    if magnitudes.len() < 3 {
+                        return None;
+                    }
 
-                Some(Series {
-                    name: name.clone(),
-                    color: PALETTE[i % PALETTE.len()],
-                    db,
+                    // Floored at the level this project treats as silence, so a
+                    // band that has decayed away reads as gone rather than as an
+                    // arbitrarily small number.
+                    let incoming = magnitudes
+                        .iter()
+                        .take(bands.len())
+                        .map(|&mag| dsp::to_db(mag))
+                        .collect();
+                    let db = displayed.apply((*target, *channel), incoming, elapsed, ballistics);
+
+                    Some(Series {
+                        name: name.clone(),
+                        color: PALETTE[i % PALETTE.len()],
+                        db,
+                    })
                 })
-            })
-            .collect();
+                .collect();
 
-        let db_lines = db_lines(ctx.props().ceiling_db, ctx.props().floor_db);
+            let db_lines = db_lines(ctx.props().ceiling_db, ctx.props().floor_db);
 
-        // The SVG contains only geometry. Labels are HTML overlays so their text
-        // remains the same physical size when a floating window is resized.
-        let db_grid = db_lines.iter().map(|&db| {
+            // The SVG contains only geometry. Labels are HTML overlays so their text
+            // remains the same physical size when a floating window is resized.
+            let db_grid = db_lines.iter().map(|&db| {
         let y = y_of(db);
         html! { <line class="rta-grid" x1="0" y1={y.to_string()} x2={VB_W.to_string()} y2={y.to_string()} /> }
     });
 
-        let db_labels = db_lines.iter().map(|&db| {
-            let y = y_of(db);
-            let edge = if db >= ctx.props().ceiling_db {
-                "rta-axis-label-top"
-            } else if db <= -ctx.props().floor_db {
-                "rta-axis-label-bottom"
-            } else {
-                "rta-axis-label-middle"
-            };
+            let db_labels = db_lines.iter().map(|&db| {
+                let y = y_of(db);
+                let edge = if db >= ctx.props().ceiling_db {
+                    "rta-axis-label-top"
+                } else if db <= -ctx.props().floor_db {
+                    "rta-axis-label-bottom"
+                } else {
+                    "rta-axis-label-middle"
+                };
 
-            html! {
-                <span
-                    class={classes!("rta-axis-label", "rta-db-label", edge)}
-                    style={format!("top: {}%", y / VB_H * 100.0)}
-                >
-                    {format!("{db:.0} dB")}
-                </span>
-            }
-        });
+                html! {
+                    <span
+                        class={classes!("rta-axis-label", "rta-db-label", edge)}
+                        style={format!("top: {}%", y / VB_H * 100.0)}
+                    >
+                        {format!("{db:.0} dB")}
+                    </span>
+                }
+            });
 
-        // Frequency marks within range. Collected rather than filtered twice
-        // because the labels need to know which of them is the last one.
-        let freqs = FREQ_LINES
-            .iter()
-            .copied()
-            .filter(|&f| f < f_max)
-            .collect::<Vec<_>>();
+            // Frequency marks within range. Collected rather than filtered twice
+            // because the labels need to know which of them is the last one.
+            let freqs = FREQ_LINES
+                .iter()
+                .copied()
+                .filter(|&f| f < f_max)
+                .collect::<Vec<_>>();
 
-        let freq_grid = freqs
+            let freq_grid = freqs
             .iter()
             .map(|&f| {
                 let x = x_of(f);
@@ -718,106 +730,106 @@ impl Component for Rta {
             })
             .collect::<Html>();
 
-        let freq_labels = freqs.iter().map(|&f| {
-            let x = x_of(f);
+            let freq_labels = freqs.iter().map(|&f| {
+                let x = x_of(f);
 
-            // A label at either end is pulled inside rather than centred on its
-            // own mark. Half of one hanging past the edge is not merely untidy:
-            // these are absolutely positioned, so a box past the edge is
-            // scrollable overflow, and the panel grows a horizontal scrollbar
-            // over a few pixels of text.
-            //
-            // Decided by where the mark is, not by it being the last one. The
-            // top mark is 20 kHz and the plot reaches Nyquist, so the last mark
-            // is against the edge at the usual rates and well inside it at the
-            // ones that do not get that far, and a label pulled in from a mark
-            // that had room is a label no longer over the line it names.
-            let edge = if f == 0.0 {
-                Some("rta-frequency-label-start")
-            } else if x / VB_W >= LABEL_EDGE_FRACTION {
-                Some("rta-frequency-label-end")
-            } else {
-                None
-            };
+                // A label at either end is pulled inside rather than centred on its
+                // own mark. Half of one hanging past the edge is not merely untidy:
+                // these are absolutely positioned, so a box past the edge is
+                // scrollable overflow, and the panel grows a horizontal scrollbar
+                // over a few pixels of text.
+                //
+                // Decided by where the mark is, not by it being the last one. The
+                // top mark is 20 kHz and the plot reaches Nyquist, so the last mark
+                // is against the edge at the usual rates and well inside it at the
+                // ones that do not get that far, and a label pulled in from a mark
+                // that had room is a label no longer over the line it names.
+                let edge = if f == 0.0 {
+                    Some("rta-frequency-label-start")
+                } else if x / VB_W >= LABEL_EDGE_FRACTION {
+                    Some("rta-frequency-label-end")
+                } else {
+                    None
+                };
 
-            html! {
-                <span
-                    class={classes!("rta-axis-label", "rta-frequency-label", edge)}
-                    style={format!("left: {}%", x / VB_W * 100.0)}
-                >
-                    {fmt_freq(f)}
-                </span>
-            }
-        });
+                html! {
+                    <span
+                        class={classes!("rta-axis-label", "rta-frequency-label", edge)}
+                        style={format!("left: {}%", x / VB_W * 100.0)}
+                    >
+                        {fmt_freq(f)}
+                    </span>
+                }
+            });
 
-        // The analyzer has one bar per frequency band. Multiple enabled sources
-        // contribute their loudest value to it; their individual values remain in
-        // the hover readout below.
-        let gap = VB_W / bands.len().max(1) as f64 * 0.14;
+            // The analyzer has one bar per frequency band. Multiple enabled sources
+            // contribute their loudest value to it; their individual values remain in
+            // the hover readout below.
+            let gap = VB_W / bands.len().max(1) as f64 * 0.14;
 
-        // Where the ramp turns, which is what every meter in the application
-        // calls "close to clipping"; see `magnitude_color`.
-        let headroom = self.meters.headroom;
+            // Where the ramp turns, which is what every meter in the application
+            // calls "close to clipping"; see `magnitude_color`.
+            let headroom = self.meters.headroom;
 
-        let bars = bands.iter().enumerate().map(|(band_index, band)| {
-            let db = series
-                .iter()
-                .filter_map(|series| series.db.get(band_index))
-                .copied()
-                .fold(-FLOOR_DB as f32, f32::max);
-            let slot_x = band.t_lo * VB_W;
-            let slot_width = (band.t_hi - band.t_lo) * VB_W;
-            let bar_width = (slot_width - gap).max(1.0);
-            let x = slot_x + (slot_width - bar_width) * 0.5;
-            let y = spectrum_y(db as f64);
+            let bars = bands.iter().enumerate().map(|(band_index, band)| {
+                let db = series
+                    .iter()
+                    .filter_map(|series| series.db.get(band_index))
+                    .copied()
+                    .fold(-FLOOR_DB as f32, f32::max);
+                let slot_x = band.t_lo * VB_W;
+                let slot_width = (band.t_hi - band.t_lo) * VB_W;
+                let bar_width = (slot_width - gap).max(1.0);
+                let x = slot_x + (slot_width - bar_width) * 0.5;
+                let y = spectrum_y(db as f64);
 
-            html! {
-                <rect
-                    class="rta-bar"
-                    x={x.to_string()}
-                    y={y.to_string()}
-                    width={bar_width.to_string()}
-                    height={(VB_H - y).max(0.0).to_string()}
-                    style={format!("fill: {}", magnitude_color(db, headroom))}
-                />
-            }
-        });
+                html! {
+                    <rect
+                        class="rta-bar"
+                        x={x.to_string()}
+                        y={y.to_string()}
+                        width={bar_width.to_string()}
+                        height={(VB_H - y).max(0.0).to_string()}
+                        style={format!("fill: {}", magnitude_color(db, headroom))}
+                    />
+                }
+            });
 
-        // Only what the owner handed down, which is the equalizer editor's own
-        // curve over its own spectrum. The analyzer window draws none: it is
-        // there to show what the signal *is*, and every analyzed channel's chain
-        // laid over it made it a picture of what several unrelated equalizers
-        // are doing instead: a wall of curves belonging to strips you were not
-        // looking at, in colours that only meant which trace they came from.
-        let explicit_overlay = (!ctx.props().equalizers.is_empty()).then(|| {
-            html! {
-                <EqOverlay
-                    plugins={ctx.props().equalizers.clone()}
-                    rate={sample_rate as f32}
-                    view={view}
-                    color={"#4fc3f7".to_owned()}
-                />
-            }
-        });
+            // Only what the owner handed down, which is the equalizer editor's own
+            // curve over its own spectrum. The analyzer window draws none: it is
+            // there to show what the signal *is*, and every analyzed channel's chain
+            // laid over it made it a picture of what several unrelated equalizers
+            // are doing instead: a wall of curves belonging to strips you were not
+            // looking at, in colours that only meant which trace they came from.
+            let explicit_overlay = (!ctx.props().equalizers.is_empty()).then(|| {
+                html! {
+                    <EqOverlay
+                        plugins={ctx.props().equalizers.clone()}
+                        rate={sample_rate as f32}
+                        view={view}
+                        color={"#4fc3f7".to_owned()}
+                    />
+                }
+            });
 
-        // Hover cursor + readout.
-        let cursor = hover.map(|t| {
+            // Hover cursor + readout.
+            let cursor = hover.map(|t| {
         let x = t * VB_W;
         html! { <line class="rta-cursor" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H.to_string()} /> }
     });
 
-        // The band the hover falls in: the one whose extent covers it, or the
-        // last, since nothing lies beyond the right edge. A plot that has not
-        // settled on a resolution yet has no bands to report at all.
-        let hovered = hover.and_then(|t| {
-            let last = bands.len().checked_sub(1)?;
-            let index = bands.iter().position(|b| t < b.t_hi).unwrap_or(last);
-            Some((index, bands.get(index)?))
-        });
+            // The band the hover falls in: the one whose extent covers it, or the
+            // last, since nothing lies beyond the right edge. A plot that has not
+            // settled on a resolution yet has no bands to report at all.
+            let hovered = hover.and_then(|t| {
+                let last = bands.len().checked_sub(1)?;
+                let index = bands.iter().position(|b| t < b.t_hi).unwrap_or(last);
+                Some((index, bands.get(index)?))
+            });
 
-        let readout = match hovered {
-            Some((bi, band)) => {
-                let rows = series.iter().map(|s| {
+            let readout = match hovered {
+                Some((bi, band)) => {
+                    let rows = series.iter().map(|s| {
                     let db = s.db.get(bi).copied().unwrap_or(dsp::SILENCE_DB);
                     html! {
                         <div class="rta-readout-row">
@@ -828,64 +840,91 @@ impl Component for Rta {
                     }
                 });
 
-                html! {
-                    <div class="rta-readout">
-                        <div class="rta-readout-freq">{format!("{} – {}", fmt_freq(band.f_lo), fmt_freq(band.f_hi))}</div>
-                        { for rows }
-                    </div>
+                    html! {
+                        <div class="rta-readout">
+                            <div class="rta-readout-freq">{format!("{} – {}", fmt_freq(band.f_lo), fmt_freq(band.f_hi))}</div>
+                            { for rows }
+                        </div>
+                    }
                 }
+                None => html! {
+                    <div class="rta-readout rta-readout-idle">{self.l10n.text("rta-hover")}</div>
+                },
+            };
+
+            let onmousemove = {
+                let link = ctx.link().clone();
+                let svg_ref = self.svg_ref.clone();
+                Callback::from(move |e: MouseEvent| {
+                    let Some(el) = svg_ref.cast::<Element>() else {
+                        return;
+                    };
+
+                    // Measure the svg directly (client_x is viewport-relative), so the
+                    // reading is correct no matter which child the event bubbled
+                    // from. Yew's delegated dispatch makes `current_target` unreliable.
+                    let rect = el.get_bounding_client_rect();
+                    let w = rect.width();
+
+                    if w > 0.0 {
+                        let t = ((e.client_x() as f64 - rect.left()) / w).clamp(0.0, 1.0);
+                        link.send_message(Msg::Hover(Some(t)));
+                    }
+                })
+            };
+
+            let onmouseleave = ctx.link().callback(|_: MouseEvent| Msg::Hover(None));
+            let onplotdoubleclick = {
+                let svg_ref = self.svg_ref.clone();
+                let callback = ctx.props().onplotdoubleclick.clone();
+
+                Callback::from(move |event: MouseEvent| {
+                    let Some(svg) = svg_ref.cast::<Element>() else {
+                        return;
+                    };
+
+                    let rect = svg.get_bounding_client_rect();
+                    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+                        return;
+                    }
+
+                    let across = ((f64::from(event.client_x()) - rect.left()) / rect.width())
+                        .clamp(0.0, 1.0);
+                    let down = ((f64::from(event.client_y()) - rect.top()) / rect.height())
+                        .clamp(0.0, 1.0);
+
+                    callback.emit(PlotPoint {
+                        freq: view.freq_at(across),
+                        db: view.db_at(down),
+                    });
+                })
+            };
+
+            html! {
+                <div class="rta-plot-wrap" ondblclick={onplotdoubleclick}>
+                    <svg
+                        ref={self.svg_ref.clone()}
+                        class="rta-plot"
+                        tabindex="0"
+                        viewBox={format!("0 0 {VB_W} {VB_H}")}
+                        preserveAspectRatio="none"
+                        {onmousemove}
+                        {onmouseleave}
+                    >
+                        { for db_grid }
+                        { freq_grid }
+                        { for bars }
+                        { explicit_overlay }
+                        { cursor }
+                    </svg>
+                    { for db_labels }
+                    { for freq_labels }
+                    { readout }
+                    // Last, so anything interactive an owner lays over the plot
+                    // is on top of the readout rather than under it.
+                    { ctx.props().overlay.as_ref().map(|overlay| overlay.emit(view)) }
+                </div>
             }
-            None => html! {
-                <div class="rta-readout rta-readout-idle">{self.l10n.text("rta-hover")}</div>
-            },
-        };
-
-        let onmousemove = {
-            let link = ctx.link().clone();
-            let svg_ref = self.svg_ref.clone();
-            Callback::from(move |e: MouseEvent| {
-                let Some(el) = svg_ref.cast::<Element>() else {
-                    return;
-                };
-
-                // Measure the svg directly (client_x is viewport-relative), so the
-                // reading is correct no matter which child the event bubbled
-                // from. Yew's delegated dispatch makes `current_target` unreliable.
-                let rect = el.get_bounding_client_rect();
-                let w = rect.width();
-
-                if w > 0.0 {
-                    let t = ((e.client_x() as f64 - rect.left()) / w).clamp(0.0, 1.0);
-                    link.send_message(Msg::Hover(Some(t)));
-                }
-            })
-        };
-
-        let onmouseleave = ctx.link().callback(|_: MouseEvent| Msg::Hover(None));
-        let onplotdoubleclick = {
-            let svg_ref = self.svg_ref.clone();
-            let callback = ctx.props().onplotdoubleclick.clone();
-
-            Callback::from(move |event: MouseEvent| {
-                let Some(svg) = svg_ref.cast::<Element>() else {
-                    return;
-                };
-
-                let rect = svg.get_bounding_client_rect();
-                if rect.width() <= 0.0 || rect.height() <= 0.0 {
-                    return;
-                }
-
-                let across =
-                    ((f64::from(event.client_x()) - rect.left()) / rect.width()).clamp(0.0, 1.0);
-                let down =
-                    ((f64::from(event.client_y()) - rect.top()) / rect.height()).clamp(0.0, 1.0);
-
-                callback.emit(PlotPoint {
-                    freq: view.freq_at(across),
-                    db: view.db_at(down),
-                });
-            })
         };
 
         let attack_controls = Attack::ALL.into_iter().map(|next| {
@@ -948,11 +987,12 @@ impl Component for Rta {
                         .callback(move |_: MouseEvent| Msg::RemoveSource(target));
 
                     html! {
-                        <div class="rta-source">
+                        <div class="rta-source" data-test="rta-source">
                             <span class="rta-swatch" style={color} />
                             <span class="rta-source-name">{name.clone()}</span>
                             <button
                                 class="rta-source-remove"
+                                data-test="rta-source-remove"
                                 title={self.l10n.msg("rta-stop", &args([("name", name.as_str())]))}
                                 onclick={onremove}
                             >
@@ -992,29 +1032,7 @@ impl Component for Rta {
                         </div>
                     </div>
                 </div>
-                <div class="rta-plot-wrap" ondblclick={onplotdoubleclick}>
-                    <svg
-                        ref={self.svg_ref.clone()}
-                        class="rta-plot"
-                        tabindex="0"
-                        viewBox={format!("0 0 {VB_W} {VB_H}")}
-                        preserveAspectRatio="none"
-                        {onmousemove}
-                        {onmouseleave}
-                    >
-                        { for db_grid }
-                        { freq_grid }
-                        { for bars }
-                        { explicit_overlay }
-                        { cursor }
-                    </svg>
-                    { for db_labels }
-                    { for freq_labels }
-                    { readout }
-                    // Last, so anything interactive an owner lays over the plot
-                    // is on top of the readout rather than under it.
-                    { ctx.props().overlay.as_ref().map(|overlay| overlay.emit(view)) }
-                </div>
+                {plot}
                 {sources}
             </div>
         }
