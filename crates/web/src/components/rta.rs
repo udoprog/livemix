@@ -12,13 +12,16 @@
 //! frequency ranges arrive together.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use api::{BusId, ChainHost, Insertion, PortId, SampleTarget};
+use musli::{Decode, Encode};
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::{JsCast, UnwrapThrowExt};
-use web_sys::{Element, MouseEvent, ResizeObserver};
+use wasm_bindgen::{Clamped, JsCast, UnwrapThrowExt};
+use web_sys::{
+    CanvasRenderingContext2d, Element, HtmlCanvasElement, ImageData, MouseEvent, ResizeObserver,
+};
 use yew::prelude::*;
 
 use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
@@ -144,6 +147,212 @@ impl BallisticsDisplay {
     }
 }
 
+/// Which reading of the same data the analyzer is drawing.
+///
+/// Two answers, and neither is the absence of the other, so it is a run of two
+/// rather than a switch: bars say what the signal *is* across the spectrum
+/// right now, and a waterfall says what it has been — the same magnitudes, with
+/// time on the axis the level was on and the level carried by colour instead. A
+/// mode that rings, a room that comes and goes with a door, a gate chattering
+/// on a snare: each of those is one bar twitching in the first reading and a
+/// shape you can point at in the second.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) enum RtaView {
+    #[default]
+    Bars,
+    Spectrogram,
+}
+
+impl RtaView {
+    pub(crate) const ALL: [Self; 2] = [Self::Bars, Self::Spectrogram];
+
+    /// The message this reading is named by; see [`Attack::label`].
+    fn label(self) -> &'static str {
+        match self {
+            Self::Bars => "rta-view-bars",
+            Self::Spectrogram => "rta-view-spectrogram",
+        }
+    }
+
+    /// What the browser suite names this button by. Not the label: that is
+    /// whatever language the surface is in, and a test written against it is a
+    /// test that breaks on a translation.
+    fn test_name(self) -> &'static str {
+        match self {
+            Self::Bars => "bars",
+            Self::Spectrogram => "spectrogram",
+        }
+    }
+}
+
+/// How much of the recent past the waterfall holds, and how finely it is ruled.
+///
+/// Eight seconds is about as far back as a thing you just heard is still the
+/// thing you are looking for; past that a waterfall is a log rather than an
+/// instrument, and this one is read while a hand is on a fader.
+const SPECTROGRAM_SECONDS: f32 = 8.0;
+const SPECTROGRAM_ROWS: usize = 240;
+
+/// **A row is a slice of time, not a redraw.** The panel re-renders whenever
+/// anything it watches moves, which is not the clock the spectra arrive on — so
+/// a waterfall ruled by renders would run at whatever rate the rest of the
+/// window happened to be busy at, and two of them side by side would disagree
+/// about how long a second is.
+const ROW_SECONDS: f32 = SPECTROGRAM_SECONDS / SPECTROGRAM_ROWS as f32;
+
+/// The waterfall's own memory: what the folded spectrum has been, newest first.
+#[derive(Default)]
+struct Spectrogram {
+    /// Newest at the front, because that is the end the drawing starts from:
+    /// row zero is the top of the picture and the moment being watched.
+    rows: VecDeque<Vec<f32>>,
+    /// The row being written, folded over however many frames land inside it.
+    /// A burst shorter than a row still marks the row it fell in.
+    pending: Vec<f32>,
+    /// How much of a row's worth of time `pending` has collected.
+    filled: f32,
+    /// Bumped whenever `rows` moves, so the canvas is repainted for a new row
+    /// rather than for every render of the window it is in.
+    revision: u64,
+}
+
+impl Spectrogram {
+    /// Fold one frame's levels in, committing a row each time its time passes.
+    fn advance(&mut self, levels: &[f32], elapsed: f32) {
+        if levels.is_empty() {
+            return;
+        }
+
+        // The resolution moved — the panel was resized, so the bands were asked
+        // for again — and what is arriving now is not the same shape as what
+        // was written before it. The history goes with it: a waterfall whose
+        // rows are ruled differently from each other is one where a frequency
+        // is in a different place on every line, which is worse than an empty
+        // one and takes a few seconds to become obviously wrong.
+        if self.pending.len() != levels.len() {
+            self.rows.clear();
+            self.pending = vec![f32::NEG_INFINITY; levels.len()];
+            self.filled = 0.0;
+            self.revision = self.revision.wrapping_add(1);
+        }
+
+        for (held, &level) in self.pending.iter_mut().zip(levels) {
+            *held = held.max(level);
+        }
+
+        self.filled += elapsed;
+
+        if self.filled < ROW_SECONDS {
+            return;
+        }
+
+        // One row for however long the gap was, never a row per row's worth of
+        // it: a window that was off screen for a minute has nothing to say
+        // about that minute, and drawing the level it came back at across the
+        // whole picture is a sustained note that never happened.
+        self.filled = 0.0;
+
+        let row = std::mem::replace(&mut self.pending, vec![f32::NEG_INFINITY; levels.len()]);
+        self.rows.push_front(row);
+        self.rows.truncate(SPECTROGRAM_ROWS);
+        self.revision = self.revision.wrapping_add(1);
+    }
+}
+
+/// The waterfall's colour ramp, as positions on the axis paired with the colour
+/// the ramp reaches there.
+///
+/// **Not `magnitude_color`, and for a reason that is about what each drawing
+/// has to spend.** A bar says its level by how *tall* it is, so colour there is
+/// a qualifier and can start at a bright blue; a spectrogram has nothing but
+/// colour, so its ramp must run up out of the plot's own dark — silence drawn
+/// as a bright anything is a solid sheet with the loud parts merely different.
+///
+/// The turn into the hot half is placed at the configured headroom, which is
+/// what every meter and every peak readout on the desk calls "close to
+/// clipping"; see [`magnitude_color`], which puts its own turn in the same
+/// place. So the two readings of one signal agree about when it is getting
+/// loud, and a headroom of −12 moves both.
+fn temperature_stops(headroom: Headroom) -> [(f32, [u8; 3]); 6] {
+    const COLORS: [[u8; 3]; 6] = [
+        // The plot's own ground: nothing here.
+        [0, 0, 0],
+        [24, 15, 82],
+        [104, 26, 122],
+        // Where the headroom lands, and where the ramp turns hot.
+        [204, 62, 78],
+        [246, 148, 30],
+        [252, 252, 191],
+    ];
+
+    let floor = FLOOR_DB as f32;
+    let hot = ((floor + headroom.db()) / floor).clamp(0.05, 0.95);
+    let positions = [
+        0.0,
+        hot * 0.35,
+        hot * 0.7,
+        hot,
+        hot + (1.0 - hot) * 0.5,
+        1.0,
+    ];
+
+    let mut stops = [(0.0, [0; 3]); 6];
+
+    for (stop, (at, color)) in stops.iter_mut().zip(positions.into_iter().zip(COLORS)) {
+        *stop = (at, color);
+    }
+
+    stops
+}
+
+/// One level's colour on that ramp.
+fn temperature_color(db: f32, headroom: Headroom) -> [u8; 3] {
+    let stops = temperature_stops(headroom);
+    let at = ((db + FLOOR_DB as f32) / FLOOR_DB as f32).clamp(0.0, 1.0);
+
+    let mut upper = 1;
+
+    while upper < stops.len() - 1 && at > stops[upper].0 {
+        upper += 1;
+    }
+
+    let (lower_at, from) = stops[upper - 1];
+    let (upper_at, to) = stops[upper];
+    let span = upper_at - lower_at;
+    let amount = if span > 0.0 {
+        ((at - lower_at) / span).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    let mix = |channel: usize| {
+        (f32::from(from[channel]) + (f32::from(to[channel]) - f32::from(from[channel])) * amount)
+            .round() as u8
+    };
+
+    [mix(0), mix(1), mix(2)]
+}
+
+/// The same ramp as a CSS gradient, for the key drawn under the plot.
+///
+/// Off the same stops rather than a list written out beside them: a legend that
+/// disagreed with the picture it explains is worse than no legend, and it would
+/// disagree silently the first time the headroom moved.
+fn temperature_gradient(headroom: Headroom) -> String {
+    let mut gradient = String::from("background: linear-gradient(to right");
+
+    for (at, [r, g, b]) in temperature_stops(headroom) {
+        gradient.push_str(&format!(", rgb({r}, {g}, {b}) {:.1}%", at * 100.0));
+    }
+
+    gradient.push(')');
+    gradient
+}
+
+/// Where the waterfall is ruled across, in seconds back from now.
+const TIME_LINES: [f32; 5] = [0.0, 2.0, 4.0, 6.0, 8.0];
+
 /// One analyzer trace: a name, colour, and its per-band levels in dB.
 struct Series {
     name: AttrValue,
@@ -203,6 +412,8 @@ pub(crate) enum Msg {
     /// stop analyzing it — and stopping the analysis is what costs the setting
     /// on the strip, which is somebody else's answer.
     FilterSource(SampleTarget),
+    /// Read the same data the other way: bars, or the waterfall.
+    SetView(RtaView),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -284,6 +495,15 @@ pub(crate) struct Props {
     /// whole set: the owner holds the set and this says which of it moved.
     #[prop_or_default]
     pub(crate) onfilter: Callback<SampleTarget>,
+    /// Controlled reading for the main RTA. Embedded analyzers leave it unset
+    /// and stay on the bars: an equalizer's plot is a *curve* over a spectrum,
+    /// and a waterfall under a response curve is two pictures of two different
+    /// things sharing one frame.
+    #[prop_or_default]
+    pub(crate) mode: Option<RtaView>,
+    /// Reports a reading to the layout-owning window manager.
+    #[prop_or_default]
+    pub(crate) onview: Callback<RtaView>,
 }
 
 pub(crate) struct Rta {
@@ -305,9 +525,22 @@ pub(crate) struct Rta {
     _meters_handle: ContextHandle<MeterConfig>,
     hover: Option<f64>,
     svg_ref: NodeRef,
+    canvas_ref: NodeRef,
     attack: Attack,
     release: Release,
+    mode: RtaView,
     displayed: RefCell<BallisticsDisplay>,
+    /// What the waterfall has seen. Written where the bars are folded — the
+    /// same fold, so the two readings cannot come to disagree — and read where
+    /// the canvas is painted.
+    ///
+    /// **Kept whichever reading is showing.** Switching to the waterfall would
+    /// otherwise start it empty and take eight seconds to say anything, which
+    /// is exactly the eight seconds somebody switching to it wants to look at.
+    spectrogram: RefCell<Spectrogram>,
+    /// Which revision of it is on the canvas, so a render that changed nothing
+    /// about the past does not repaint it.
+    painted: Option<u64>,
     view_id: u32,
     requested_bands: usize,
     registered: bool,
@@ -361,9 +594,13 @@ impl Component for Rta {
             _meters_handle,
             hover: None,
             svg_ref: NodeRef::default(),
+            canvas_ref: NodeRef::default(),
             attack: ctx.props().attack.unwrap_or_default(),
             release: ctx.props().release.unwrap_or_default(),
+            mode: ctx.props().mode.unwrap_or_default(),
             displayed: RefCell::new(BallisticsDisplay::default()),
+            spectrogram: RefCell::new(Spectrogram::default()),
+            painted: None,
             view_id: NEXT_VIEW_ID.fetch_add(1, Ordering::Relaxed),
             requested_bands: api::DEFAULT_SPECTRUM_BANDS,
             registered: false,
@@ -450,6 +687,21 @@ impl Component for Rta {
                 ctx.props().onfilter.emit(target);
                 return false;
             }
+            Msg::SetView(mode) => {
+                if self.mode == mode {
+                    return false;
+                }
+
+                self.mode = mode;
+
+                // The canvas that was painted has left the document, and the
+                // one that comes back is a different element with nothing on
+                // it. A `NodeRef` does not say so — it goes on answering with
+                // the node it was last given — so what stops the next paint
+                // being skipped as unchanged is forgetting here.
+                self.painted = None;
+                ctx.props().onview.emit(mode);
+            }
         }
 
         true
@@ -462,6 +714,15 @@ impl Component for Rta {
 
         if let Some(release) = ctx.props().release {
             self.release = release;
+        }
+
+        if let Some(mode) = ctx.props().mode
+            && self.mode != mode
+        {
+            self.mode = mode;
+            // See `Msg::SetView`: a fresh canvas has nothing on it, whatever
+            // the history's revision says.
+            self.painted = None;
         }
 
         if ctx.props().target != old.target {
@@ -504,6 +765,8 @@ impl Component for Rta {
         ) {
             observer.observe(&element);
         }
+
+        self.paint_spectrogram();
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
@@ -638,7 +901,7 @@ impl Component for Rta {
         // anything is arriving; that is the question it answers.
         let plot = if waiting {
             html! {
-                <div class="rta-plot-wrap rta-plot-waiting">
+                <div class="rta-plot-wrap">
                     <div class="rta-empty">{self.l10n.text("rta-waiting")}</div>
                 </div>
             }
@@ -724,33 +987,103 @@ impl Component for Rta {
                 })
                 .collect();
 
+            // Where the ramp turns, which is what every meter in the application
+            // calls "close to clipping"; see `magnitude_color`.
+            let headroom = self.meters.headroom;
+
+            // **One fold, read two ways.** Every source that is being drawn
+            // contributes its loudest value to each band; that is what a bar is,
+            // and it is what one line of the waterfall is. Folded once here
+            // rather than once per drawing, so the two readings of one signal
+            // cannot come to disagree about what the signal was.
+            let folded = (0..bands.len())
+                .map(|band| {
+                    series
+                        .iter()
+                        .filter_map(|series| series.db.get(band))
+                        .copied()
+                        .fold(-FLOOR_DB as f32, f32::max)
+                })
+                .collect::<Vec<_>>();
+
+            // Written whichever reading is showing; see `Rta::spectrogram`. It
+            // is the same `elapsed` the bars move on, so a row is a slice of
+            // the same clock.
+            self.spectrogram.borrow_mut().advance(&folded, elapsed);
+
+            let waterfall = self.mode == RtaView::Spectrogram;
+
             let db_lines = db_lines(ctx.props().ceiling_db, ctx.props().floor_db);
 
             // The SVG contains only geometry. Labels are HTML overlays so their text
             // remains the same physical size when a floating window is resized.
-            let db_grid = db_lines.iter().map(|&db| {
+            // **The vertical axis belongs to whichever reading is showing.** On
+            // the bars it is level; on the waterfall it is time, and a decibel
+            // scale left standing beside a picture that is not measured in
+            // decibels is a ruler against the wrong thing. What the waterfall
+            // says about level it says in the key under the plot.
+            let db_grid = (!waterfall).then(|| {
+                db_lines.iter().map(|&db| {
         let y = y_of(db);
         html! { <line class="rta-grid" x1="0" y1={y.to_string()} x2={VB_W.to_string()} y2={y.to_string()} /> }
-    });
+    }).collect::<Html>()
+            });
 
-            let db_labels = db_lines.iter().map(|&db| {
-                let y = y_of(db);
-                let edge = if db >= ctx.props().ceiling_db {
-                    "rta-axis-label-top"
-                } else if db <= -ctx.props().floor_db {
-                    "rta-axis-label-bottom"
-                } else {
-                    "rta-axis-label-middle"
-                };
+            let db_labels = (!waterfall).then(|| {
+                db_lines
+                    .iter()
+                    .map(|&db| {
+                        let y = y_of(db);
+                        let edge = if db >= ctx.props().ceiling_db {
+                            "rta-axis-label-top"
+                        } else if db <= -ctx.props().floor_db {
+                            "rta-axis-label-bottom"
+                        } else {
+                            "rta-axis-label-middle"
+                        };
 
-                html! {
-                    <span
-                        class={classes!("rta-axis-label", "rta-db-label", edge)}
-                        style={format!("top: {}%", y / VB_H * 100.0)}
-                    >
-                        {format!("{db:.0} dB")}
-                    </span>
-                }
+                        html! {
+                            <span
+                                class={classes!("rta-axis-label", "rta-db-label", edge)}
+                                style={format!("top: {}%", y / VB_H * 100.0)}
+                            >
+                                {format!("{db:.0} dB")}
+                            </span>
+                        }
+                    })
+                    .collect::<Html>()
+            });
+
+            // How far back down the picture a moment is. Now is the top, which
+            // is the way round a waterfall is read: the newest line arrives
+            // where the eye already is and the past falls away from it.
+            let time_labels = waterfall.then(|| {
+                TIME_LINES
+                    .iter()
+                    .map(|&seconds| {
+                        let down = seconds / SPECTROGRAM_SECONDS;
+                        let edge = if seconds <= 0.0 {
+                            "rta-axis-label-top"
+                        } else if seconds >= SPECTROGRAM_SECONDS {
+                            "rta-axis-label-bottom"
+                        } else {
+                            "rta-axis-label-middle"
+                        };
+
+                        html! {
+                            <span
+                                class={classes!("rta-axis-label", "rta-db-label", edge)}
+                                style={format!("top: {}%", f64::from(down) * 100.0)}
+                            >
+                                {if seconds <= 0.0 {
+                                    self.l10n.text("rta-now")
+                                } else {
+                                    AttrValue::from(format!("-{seconds:.0} s"))
+                                }}
+                            </span>
+                        }
+                    })
+                    .collect::<Html>()
             });
 
             // Frequency marks within range. Collected rather than filtered twice
@@ -806,31 +1139,55 @@ impl Component for Rta {
             // the hover readout below.
             let gap = VB_W / bands.len().max(1) as f64 * 0.14;
 
-            // Where the ramp turns, which is what every meter in the application
-            // calls "close to clipping"; see `magnitude_color`.
-            let headroom = self.meters.headroom;
-
-            let bars = bands.iter().enumerate().map(|(band_index, band)| {
-                let db = series
+            let bars = (!waterfall).then(|| {
+                bands
                     .iter()
-                    .filter_map(|series| series.db.get(band_index))
-                    .copied()
-                    .fold(-FLOOR_DB as f32, f32::max);
-                let slot_x = band.t_lo * VB_W;
-                let slot_width = (band.t_hi - band.t_lo) * VB_W;
-                let bar_width = (slot_width - gap).max(1.0);
-                let x = slot_x + (slot_width - bar_width) * 0.5;
-                let y = spectrum_y(db as f64);
+                    .enumerate()
+                    .map(|(band_index, band)| {
+                        let db = folded.get(band_index).copied().unwrap_or(-FLOOR_DB as f32);
+                        let slot_x = band.t_lo * VB_W;
+                        let slot_width = (band.t_hi - band.t_lo) * VB_W;
+                        let bar_width = (slot_width - gap).max(1.0);
+                        let x = slot_x + (slot_width - bar_width) * 0.5;
+                        let y = spectrum_y(db as f64);
 
+                        html! {
+                            <rect
+                                class="rta-bar"
+                                x={x.to_string()}
+                                y={y.to_string()}
+                                width={bar_width.to_string()}
+                                height={(VB_H - y).max(0.0).to_string()}
+                                style={format!("fill: {}", magnitude_color(db, headroom))}
+                            />
+                        }
+                    })
+                    .collect::<Html>()
+            });
+
+            // The waterfall itself, under the grid and the cursor: it is the
+            // ground the rest of the plot is read against, exactly as the bars
+            // are drawn over the same lines. Painted in `paint_spectrogram`,
+            // which is the whole of what this component does outside the
+            // virtual DOM.
+            let canvas = waterfall.then(|| {
                 html! {
-                    <rect
-                        class="rta-bar"
-                        x={x.to_string()}
-                        y={y.to_string()}
-                        width={bar_width.to_string()}
-                        height={(VB_H - y).max(0.0).to_string()}
-                        style={format!("fill: {}", magnitude_color(db, headroom))}
-                    />
+                    <canvas ref={self.canvas_ref.clone()} class="rta-spectrogram" />
+                }
+            });
+
+            // What a colour on it means, since colour is the only thing the
+            // waterfall has to say a level with. Off the same stops the picture
+            // is painted from: a key that disagreed with its picture would be
+            // worse than none, and it would start disagreeing silently the
+            // first time somebody moved the headroom.
+            let key = waterfall.then(|| {
+                html! {
+                    <div class="rta-key">
+                        <span class="rta-key-label">{fmt_level(-FLOOR_DB as f32)}</span>
+                        <span class="rta-key-ramp" style={temperature_gradient(headroom)} />
+                        <span class="rta-key-label">{"0 dB"}</span>
+                    </div>
                 }
             });
 
@@ -940,29 +1297,34 @@ impl Component for Rta {
             };
 
             html! {
-                <div class="rta-plot-wrap" ondblclick={onplotdoubleclick}>
-                    <svg
-                        ref={self.svg_ref.clone()}
-                        class="rta-plot"
-                        tabindex="0"
-                        viewBox={format!("0 0 {VB_W} {VB_H}")}
-                        preserveAspectRatio="none"
-                        {onmousemove}
-                        {onmouseleave}
-                    >
-                        { for db_grid }
-                        { freq_grid }
-                        { for bars }
-                        { explicit_overlay }
-                        { cursor }
-                    </svg>
-                    { for db_labels }
-                    { for freq_labels }
-                    { readout }
-                    // Last, so anything interactive an owner lays over the plot
-                    // is on top of the readout rather than under it.
-                    { ctx.props().overlay.as_ref().map(|overlay| overlay.emit(view)) }
-                </div>
+                <>
+                    <div class="rta-plot-wrap" ondblclick={onplotdoubleclick}>
+                        { canvas }
+                        <svg
+                            ref={self.svg_ref.clone()}
+                            class="rta-plot"
+                            tabindex="0"
+                            viewBox={format!("0 0 {VB_W} {VB_H}")}
+                            preserveAspectRatio="none"
+                            {onmousemove}
+                            {onmouseleave}
+                        >
+                            { db_grid }
+                            { freq_grid }
+                            { bars }
+                            { explicit_overlay }
+                            { cursor }
+                        </svg>
+                        { db_labels }
+                        { time_labels }
+                        { for freq_labels }
+                        { readout }
+                        // Last, so anything interactive an owner lays over the plot
+                        // is on top of the readout rather than under it.
+                        { ctx.props().overlay.as_ref().map(|overlay| overlay.emit(view)) }
+                    </div>
+                    { key }
+                </>
             }
         };
 
@@ -999,6 +1361,44 @@ impl Component for Rta {
                 >
                     {self.l10n.text(next.label())}
                 </button>
+            }
+        });
+
+        // Which reading of the data is showing. The window's alone: an embedded
+        // analyzer is a *curve* over a spectrum, and a waterfall under a
+        // response curve is two pictures of two different things sharing one
+        // frame. A run of two rather than a switch, because neither reading is
+        // the absence of the other — and the same run the two ballistics
+        // beside it are, since it is the same kind of question about the same
+        // plot.
+        let view_controls = ctx.props().target.is_none().then(|| {
+            let chips = RtaView::ALL
+                .into_iter()
+                .map(|next| {
+                    let selected = self.mode == next;
+                    let onclick = ctx.link().callback(move |_: MouseEvent| Msg::SetView(next));
+
+                    html! {
+                        <button
+                            type="button"
+                            class={classes!("chip", selected.then_some("selected"))}
+                            data-test={format!("rta-view-{}", next.test_name())}
+                            aria-pressed={selected.to_string()}
+                            {onclick}
+                        >
+                            {self.l10n.text(next.label())}
+                        </button>
+                    }
+                })
+                .collect::<Html>();
+
+            html! {
+                <div class="rta-ballistics">
+                    <span class="rta-ballistics-label">{self.l10n.text("rta-view")}</span>
+                    <div class="chips" role="group" aria-label="RTA reading">
+                        { chips }
+                    </div>
+                </div>
             }
         });
 
@@ -1090,6 +1490,7 @@ impl Component for Rta {
         html! {
             <div class={classes!("rta", ctx.props().target.is_some().then_some("rta-embedded"))}>
                 <div class="rta-toolbar">
+                    { view_controls }
                     <div class="rta-ballistics">
                         <span class="rta-ballistics-label">{self.l10n.text("meters-attack")}</span>
                         <div class="chips" role="group" aria-label="RTA bar attack time">
@@ -1107,6 +1508,99 @@ impl Component for Rta {
                 {sources}
             </div>
         }
+    }
+}
+
+impl Rta {
+    /// Paint the waterfall, and only when there is something new to paint.
+    ///
+    /// **Imperative, and it has to be.** A row is a few hundred pixels and
+    /// there are two hundred and forty rows: as SVG that is fifty thousand
+    /// elements rebuilt sixty times a second, which is not a drawing, it is a
+    /// document. The canvas is the whole of what this component does outside
+    /// the virtual DOM, and it is why the picture is written here rather than
+    /// in `view`.
+    ///
+    /// The bitmap is exactly one pixel per band per row and the element is
+    /// stretched over the plot by the stylesheet, so what smooths the picture
+    /// is the browser's own scaling — the same thing that makes the bars line
+    /// up with the axis, since a band's index *is* its position across.
+    fn paint_spectrogram(&mut self) {
+        let Some(canvas) = self.canvas_ref.cast::<HtmlCanvasElement>() else {
+            // Bars are showing, or the plot is still waiting. Forget what was
+            // painted: the canvas that held it is gone, so the next one to
+            // appear is blank however unchanged the history is.
+            self.painted = None;
+            return;
+        };
+
+        let history = self.spectrogram.borrow();
+
+        if self.painted == Some(history.revision) {
+            return;
+        }
+
+        let Some(width) = history
+            .rows
+            .front()
+            .map(Vec::len)
+            .filter(|&width| width > 0)
+        else {
+            return;
+        };
+
+        let height = SPECTROGRAM_ROWS;
+
+        // Resizing a canvas clears it, so it is only ever done when the size
+        // really moved — which is the resolution changing, and the history was
+        // dropped with it.
+        if canvas.width() != width as u32 {
+            canvas.set_width(width as u32);
+        }
+
+        if canvas.height() != height as u32 {
+            canvas.set_height(height as u32);
+        }
+
+        // Transparent where the waterfall has not filled yet, so a panel just
+        // opened shows the plot's own ground below what it has seen rather than
+        // eight seconds of black claiming to be silence.
+        let mut rgba = vec![0u8; width * height * 4];
+        let headroom = self.meters.headroom;
+
+        for (y, row) in history.rows.iter().enumerate().take(height) {
+            for (x, &db) in row.iter().take(width).enumerate() {
+                let [r, g, b] = temperature_color(db, headroom);
+                let at = (y * width + x) * 4;
+                rgba[at] = r;
+                rgba[at + 1] = g;
+                rgba[at + 2] = b;
+                rgba[at + 3] = u8::MAX;
+            }
+        }
+
+        let Ok(image) = ImageData::new_with_u8_clamped_array_and_sh(
+            Clamped(&rgba),
+            width as u32,
+            height as u32,
+        ) else {
+            return;
+        };
+
+        let Some(context) = canvas
+            .get_context("2d")
+            .ok()
+            .flatten()
+            .and_then(|context| context.dyn_into::<CanvasRenderingContext2d>().ok())
+        else {
+            return;
+        };
+
+        if context.put_image_data(&image, 0.0, 0.0).is_err() {
+            return;
+        }
+
+        self.painted = Some(history.revision);
     }
 }
 
@@ -1205,8 +1699,9 @@ fn magnitude_color(db: f32, headroom: Headroom) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Attack, BAND1_OF_BAND2, Ballistics, BallisticsDisplay, FLOOR_DB, Headroom, Release,
-        Viewport, analyzer_bands, bands_for_width, magnitude_color,
+        Attack, BAND1_OF_BAND2, Ballistics, BallisticsDisplay, FLOOR_DB, Headroom, ROW_SECONDS,
+        Release, SPECTROGRAM_ROWS, Spectrogram, Viewport, analyzer_bands, bands_for_width,
+        magnitude_color, temperature_color, temperature_gradient, temperature_stops,
     };
     use api::{PortId, SampleTarget};
 
@@ -1338,6 +1833,138 @@ mod tests {
         assert!(bands.windows(2).all(|pair| {
             (pair[0].f_hi - pair[1].f_lo).abs() < 0.01 && (pair[0].t_hi - pair[1].t_lo).abs() < 1e-9
         }));
+    }
+
+    /// A row is a slice of time, and what happens inside it is folded into it.
+    #[test]
+    fn a_waterfall_row_is_a_slice_of_time() {
+        let mut waterfall = Spectrogram::default();
+
+        // Nothing is committed until a row's worth of time has passed, so a
+        // panel rendering at sixty frames a second does not lay down sixty
+        // lines of the same moment.
+        waterfall.advance(&[-40.0], ROW_SECONDS * 0.4);
+        assert!(waterfall.rows.is_empty());
+
+        // The loudest thing that happened inside the row is what the row says.
+        // A transient shorter than a line still marks the line it fell in,
+        // which is the whole reason a waterfall is worth looking at.
+        waterfall.advance(&[-6.0], ROW_SECONDS * 0.4);
+        waterfall.advance(&[-40.0], ROW_SECONDS * 0.4);
+
+        assert_eq!(waterfall.rows.front().map(Vec::as_slice), Some(&[-6.0][..]));
+        assert_eq!(waterfall.rows.len(), 1);
+    }
+
+    /// Newest first, and no deeper than the picture it is drawn into.
+    #[test]
+    fn a_waterfall_is_bounded_and_ordered_newest_first() {
+        let mut waterfall = Spectrogram::default();
+
+        for step in 0..SPECTROGRAM_ROWS + 20 {
+            waterfall.advance(&[-(step as f32)], ROW_SECONDS);
+        }
+
+        assert_eq!(waterfall.rows.len(), SPECTROGRAM_ROWS);
+
+        // The front is the last thing that happened; the back is the oldest
+        // row still in the picture, and everything before it has fallen off.
+        let newest = -((SPECTROGRAM_ROWS + 19) as f32);
+        let oldest = -((20) as f32);
+
+        assert_eq!(
+            waterfall.rows.front().map(Vec::as_slice),
+            Some(&[newest][..])
+        );
+        assert_eq!(
+            waterfall.rows.back().map(Vec::as_slice),
+            Some(&[oldest][..])
+        );
+    }
+
+    /// **A resolution change takes the history with it.** The bands are asked
+    /// for again whenever the panel is resized, and rows ruled differently from
+    /// each other put one frequency in a different place on every line — which
+    /// is worse than an empty picture and takes a few seconds to look wrong.
+    #[test]
+    fn resizing_the_panel_drops_what_was_ruled_at_the_old_resolution() {
+        let mut waterfall = Spectrogram::default();
+
+        waterfall.advance(&[-10.0, -20.0], ROW_SECONDS);
+        assert_eq!(waterfall.rows.len(), 1);
+
+        waterfall.advance(&[-10.0, -20.0, -30.0], ROW_SECONDS);
+
+        assert_eq!(waterfall.rows.len(), 1);
+        assert_eq!(waterfall.rows.front().map(Vec::len), Some(3));
+    }
+
+    /// The waterfall's ramp runs from the plot's own dark and turns hot exactly
+    /// where the bars beside it do — the configured headroom, which is what
+    /// every meter on the desk calls "close to clipping".
+    #[test]
+    fn the_temperature_ramp_turns_where_the_headroom_is() {
+        for headroom in Headroom::ALL {
+            // Silence is the ground. A spectrogram has nothing but colour to
+            // say a level with, so anything else here is a solid sheet with the
+            // loud parts merely different.
+            assert_eq!(temperature_color(-FLOOR_DB as f32, headroom), [0, 0, 0]);
+
+            // Full scale is the top of the ramp.
+            assert_eq!(temperature_color(0.0, headroom), [252, 252, 191]);
+
+            // And the turn lands on the stop it was placed at, whichever
+            // headroom is set — which is the half of this that a fixed ramp
+            // would get wrong the moment somebody moved it. Read off the stops
+            // rather than written out, since which colour that is is the ramp's
+            // business and this is about *where* it falls.
+            assert_eq!(
+                temperature_color(headroom.db(), headroom),
+                temperature_stops(headroom)[3].1,
+                "the turn is not at the headroom for {headroom:?}"
+            );
+
+            // **The ramp only ever gets brighter.** A spectrogram says level
+            // with brightness before it says it with hue — hue is what tells
+            // two loud things apart, brightness is what says they are loud —
+            // so a ramp that dipped anywhere would draw a quiet band as though
+            // it were louder than the one beside it.
+            let luminance = |[r, g, b]: [u8; 3]| {
+                0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)
+            };
+
+            let mut previous = -1.0;
+
+            for step in 0..=FLOOR_DB as i32 {
+                let db = -(FLOOR_DB as f32) + step as f32;
+                let next = luminance(temperature_color(db, headroom));
+
+                assert!(
+                    next >= previous,
+                    "the ramp dips at {db} dB for {headroom:?}: {previous} then {next}"
+                );
+
+                previous = next;
+            }
+        }
+    }
+
+    /// The key under the plot is built from the very stops the picture is
+    /// painted from, so the two cannot come to disagree.
+    #[test]
+    fn the_key_is_the_same_ramp_the_picture_is_painted_from() {
+        for headroom in Headroom::ALL {
+            let gradient = temperature_gradient(headroom);
+
+            for (at, [r, g, b]) in temperature_stops(headroom) {
+                let stop = format!("rgb({r}, {g}, {b}) {:.1}%", at * 100.0);
+
+                assert!(
+                    gradient.contains(&stop),
+                    "the key is missing {stop}: {gradient}"
+                );
+            }
+        }
     }
 
     #[test]

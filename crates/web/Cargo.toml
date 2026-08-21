@@ -52,6 +52,13 @@ features = [
     "File",
     "FileList",
     "XmlHttpRequest",
+    # The analyzer's waterfall, which is the one drawing in this application
+    # that is not made of elements: it is a pixel per band per row, two hundred
+    # and forty rows deep, redrawn as each row arrives. As SVG that is fifty
+    # thousand nodes rebuilt behind a panel somebody is watching a fader on.
+    "CanvasRenderingContext2d",
+    "HtmlCanvasElement",
+    "ImageData",
     "CssStyleDeclaration",
     "DataTransfer",
     "Document",

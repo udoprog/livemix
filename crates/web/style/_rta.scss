@@ -52,25 +52,86 @@
     font-size: $font-size-sm;
 }
 
+// **The ground belongs to the box, not to the drawing in it.** There are two
+// drawings now — the bars in an `svg` and the waterfall on a canvas, one of
+// them behind the other — so a ground painted by whichever was on top would
+// either cover the one underneath or leave the box transparent when neither is
+// there. The corner comes with it, and clips both.
 .rta-plot-wrap {
     position: relative;
     flex: 0 0 auto;
     height: 220px;
     min-height: 0;
+    background: $plot-background-color;
+    border-radius: $border-radius;
+    overflow: hidden;
 }
 
 .rta-plot {
     display: block;
     width: 100%;
     height: 100%;
-    background: $plot-background-color;
-    border-radius: $border-radius;
+
+    // **Positioned so that it paints over the waterfall.** A positioned element
+    // is painted after every static one whatever the document order says, so
+    // the canvas under this — which is positioned, having to fill the box —
+    // would otherwise cover the grid, the cursor and the curve. Positioned
+    // itself, the two are in the same group and the order they are written in
+    // is the order they are drawn in.
+    position: relative;
 
     // An overlaid equalizer curve is drawn past the edges on purpose (see
     // `Viewport::curve_y_of`), so the plot is what cuts it off. The browser
     // default for an outermost `svg`, restated because the drawing now depends
     // on it rather than merely tolerating it.
     overflow: hidden;
+}
+
+// The waterfall, under the grid and the cursor: it is the *ground* this plot is
+// read against in that reading, exactly as the bars are drawn over the same
+// lines in the other one.
+//
+// Its bitmap is one pixel per band per row and the element is stretched over
+// the whole box, so what smooths the picture is the browser's own scaling —
+// left smooth on purpose. A band is already several pixels wide on any real
+// panel, and `pixelated` would draw the eight seconds as a grid of tiles and
+// invite them to be read as data at a resolution they do not have.
+.rta-spectrogram {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    // The plot above it is what the pointer is aimed at — the cursor, the
+    // readout and a double-click on the backdrop are all its — and this is the
+    // ground under that.
+    pointer-events: none;
+}
+
+// What a colour on the waterfall means, since colour is the only thing that
+// reading has to say a level with. Under the plot rather than over it: it is
+// consulted once and then known, where anything laid on the picture is in the
+// way of it for as long as the panel is open.
+.rta-key {
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
+    flex: 0 0 auto;
+    font-size: $font-size-sm;
+    color: $hint-color;
+}
+
+.rta-key-ramp {
+    flex: 1;
+    height: $padding-sm;
+    border-radius: $border-radius-sm;
+
+    @include ring($border-color);
+}
+
+.rta-key-label {
+    flex: 0 0 auto;
+    font-variant-numeric: tabular-nums;
 }
 
 .window-floating .rta-plot-wrap {
@@ -201,14 +262,6 @@
     color: $plot-rule-color;
 }
 
-// The plot's box before there is anything to draw in it. It keeps the ground
-// and the corner the plot has, because what is missing is the *drawing*: a
-// panel that gave the space back would resize itself the moment the first
-// frame arrived, under a hand already reaching for the controls above it.
-.rta-plot-waiting {
-    background: $plot-background-color;
-    border-radius: $border-radius;
-}
 
 // What the analyzer is drawing, listed under the plot. The panel keeps standing
 // once its last source is dropped, so this is also where it says it is empty.

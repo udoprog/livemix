@@ -56,9 +56,9 @@ use yew::prelude::*;
 
 use crate::components::{
     Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, Feeding, Flow, GraphLinks, Inspector,
-    MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, Rules,
-    Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView,
-    Tracks,
+    MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta,
+    RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
+    SurfaceView, Tracks,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -1611,6 +1611,9 @@ struct WinUi {
     /// are reading is a reason to stop looking at it, not a reason to stop
     /// measuring it — and it would be somebody else's setting you spent.
     rta_hidden: BTreeSet<SampleTarget>,
+    /// Which reading of the analyzer's data is showing: the bars, or the
+    /// waterfall behind them.
+    rta_view: RtaView,
 }
 
 impl Default for WinUi {
@@ -1641,6 +1644,7 @@ impl Default for WinUi {
             rta_attack: Attack::default(),
             rta_release: Release::default(),
             rta_hidden: BTreeSet::new(),
+            rta_view: RtaView::default(),
         }
     }
 }
@@ -2036,6 +2040,8 @@ struct StoredWindow {
     /// row is the same thing the wire carries and reads as what it is.
     #[musli(default, skip_encoding_if = is_default)]
     rta_hidden: BTreeSet<SampleTarget>,
+    #[musli(default, skip_encoding_if = is_default)]
+    rta_view: RtaView,
 }
 
 /// An equalizer's section, as stored.
@@ -2177,6 +2183,7 @@ impl StoredWindow {
             rta_attack: ui.rta_attack,
             rta_release: ui.rta_release,
             rta_hidden: ui.rta_hidden,
+            rta_view: ui.rta_view,
         }
     }
 
@@ -2304,6 +2311,7 @@ impl StoredWindow {
                     rta_attack: self.rta_attack,
                     rta_release: self.rta_release,
                     rta_hidden: self.rta_hidden,
+                    rta_view: self.rta_view,
                 },
                 viewport,
             ),
@@ -3221,6 +3229,8 @@ pub(crate) enum Msg {
     SetRtaRelease(Release),
     /// Take one analyzer source out of the drawing, or put it back.
     FilterRtaSource(SampleTarget),
+    /// Persist which reading of the analyzer's data is showing.
+    SetRtaView(RtaView),
     /// Persist what stretch of its history the DSP chart is showing.
     SetDspView(DspView),
     /// Begin dragging a window from its titlebar or its tab. Docked windows pop
@@ -3407,6 +3417,7 @@ pub(crate) struct WindowManager {
     on_rta_attack: Callback<Attack>,
     on_rta_release: Callback<Release>,
     on_rta_filter: Callback<SampleTarget>,
+    on_rta_view: Callback<RtaView>,
     on_dsp_view: Callback<DspView>,
     on_settings_tab: Callback<SettingsTab>,
     on_reset_layout: Callback<()>,
@@ -5116,6 +5127,8 @@ impl WindowManager {
                     onrelease={self.on_rta_release.clone()}
                     hidden={ui.rta_hidden.clone()}
                     onfilter={self.on_rta_filter.clone()}
+                    mode={Some(ui.rta_view)}
+                    onview={self.on_rta_view.clone()}
                 />
             },
             WindowKind::Settings => html! {
@@ -6401,6 +6414,7 @@ impl Component for WindowManager {
             on_rta_attack: link.callback(Msg::SetRtaAttack),
             on_rta_release: link.callback(Msg::SetRtaRelease),
             on_rta_filter: link.callback(Msg::FilterRtaSource),
+            on_rta_view: link.callback(Msg::SetRtaView),
             on_dsp_view: link.callback(Msg::SetDspView),
             on_settings_tab: link.callback(Msg::SetSettingsTab),
             on_reset_layout: link.callback(|()| Msg::ResetLayout),
@@ -7051,6 +7065,20 @@ impl Component for WindowManager {
                     ui.rta_hidden.insert(target);
                 }
 
+                self.persist_dirty();
+                true
+            }
+            Msg::SetRtaView(view) => {
+                let id = self.find_or_create(WindowKind::Rta);
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
+
+                if ui.rta_view == view {
+                    return false;
+                }
+
+                ui.rta_view = view;
                 self.persist_dirty();
                 true
             }

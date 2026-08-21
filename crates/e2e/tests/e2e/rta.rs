@@ -94,7 +94,7 @@ const RTA_SOURCE_REMOVE: &str = "[data-window='rta'] [data-test='rta-source-remo
 /// The plot's box standing empty, which is what the panel looks like for the
 /// whole of this suite: nothing here has a soundcard, so no spectrum ever
 /// arrives.
-const RTA_WAITING: &str = "[data-window='rta'] .rta-plot-waiting";
+const RTA_WAITING: &str = "[data-window='rta'] .rta-empty";
 
 /// **What is being analyzed is listed whether or not anything is arriving.**
 ///
@@ -216,6 +216,81 @@ pub async fn a_source_is_filtered_out_of_the_plot_without_being_turned_off(
     driver.press_nth(RTA_SOURCE_FILTERED, 0).await?;
     driver.wait_count(RTA_SOURCE_SHOWN, 2).await?;
     driver.wait_count(RTA_FILTERED_NAME, 0).await?;
+
+    Ok(())
+}
+
+/// Which reading of the data the panel is drawing. In the toolbar, which stands
+/// whether or not anything is arriving — so this is one of the two halves of
+/// the spectrogram a suite with no soundcard can reach. What it *draws* is the
+/// other half, and it is checked where it can be: `rta.rs`'s own unit tests.
+const RTA_VIEW_BARS: &str = "[data-window='rta'] [data-test='rta-view-bars']";
+const RTA_VIEW_SPECTROGRAM: &str = "[data-window='rta'] [data-test='rta-view-spectrogram']";
+
+/// **Which reading is showing is the window's, and it is remembered.**
+///
+/// Bars and a waterfall are two readings of one signal and neither is the
+/// absence of the other, so this is a run of two beside the ballistics rather
+/// than a switch. It belongs to the window for the same reason the ballistics
+/// do — it is about the drawing, not about the mixer — and the reload is what
+/// asks that, since everything on screen before one is the browser's own copy.
+#[tracing::instrument(skip_all)]
+pub async fn the_analyzer_remembers_which_reading_is_showing(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.find_one_by(PORT_ANALYZE).await?.click().await?;
+    driver.wait_count(RTA_WINDOW, 1).await?;
+
+    // The bars are what an analyzer nobody has asked otherwise of is showing.
+    assert!(driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?);
+    assert!(
+        !driver
+            .find_one_by(RTA_VIEW_SPECTROGRAM)
+            .await?
+            .pressed()
+            .await?
+    );
+
+    driver
+        .find_one_by(RTA_VIEW_SPECTROGRAM)
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_until("the waterfall to be the reading showing", async || {
+            Ok(driver
+                .find_one_by(RTA_VIEW_SPECTROGRAM)
+                .await?
+                .pressed()
+                .await?
+                && !driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?)
+        })
+        .await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    driver
+        .wait_until(
+            "the waterfall to still be the reading showing",
+            async || {
+                Ok(driver
+                    .find_one_by(RTA_VIEW_SPECTROGRAM)
+                    .await?
+                    .pressed()
+                    .await?)
+            },
+        )
+        .await?;
 
     Ok(())
 }

@@ -486,6 +486,10 @@ rta-unnamed-port = Channel
 rta-unnamed-bus = Bus
 rta-unnamed-plugin = Effect
 rta-hover = Hover a band for levels
+rta-view = Reading
+rta-view-bars = Bars
+rta-view-spectrogram = Spectrogram
+rta-now = now
 
 ## Strip settings window (config.rs)
 

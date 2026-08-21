@@ -136,6 +136,7 @@ e2e::harness! {
         the_analyzer_opens_when_a_strip_is_analyzed,
         the_analyzer_lists_its_sources_while_the_plot_waits,
         a_source_is_filtered_out_of_the_plot_without_being_turned_off,
+        the_analyzer_remembers_which_reading_is_showing,
     },
     sessions::{
         joining_a_session_puts_the_surface_back,

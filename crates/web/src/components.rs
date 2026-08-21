@@ -58,7 +58,7 @@ mod clear_solo;
 pub(crate) use self::clear_solo::ClearSolo;
 
 mod rta;
-pub(crate) use self::rta::Rta;
+pub(crate) use self::rta::{Rta, RtaView};
 
 mod plugin_curve;
 
