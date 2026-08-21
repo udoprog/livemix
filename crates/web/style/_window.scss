@@ -211,6 +211,13 @@
     min-width: 0;
     min-height: 0;
     background: $input-background-color;
+    // The same corner every control, menu and floating box already wears. A
+    // docked panel deliberately carries no chrome — no border, no tinted bar —
+    // but a corner is geometry rather than chrome, and it was the one
+    // square-cut thing on a surface where everything down to a 4px meter rule
+    // is rounded. `overflow: hidden` was already here, so the corners clip
+    // whatever the panel holds.
+    border-radius: $border-radius;
     overflow: hidden;
 }
 
