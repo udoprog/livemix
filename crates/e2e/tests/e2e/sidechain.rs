@@ -523,6 +523,51 @@ pub async fn only_a_plugin_with_several_outputs_chooses_one(
     Ok(())
 }
 
+/// The routing window follows a switch thrown on the effect's own window.
+///
+/// The in-chain switch is one fact drawn in two rooms, and the matrix redraws
+/// for a plugin change made anywhere — the effect's editor, another browser —
+/// not only for one made in the matrix itself. It sat showing the old answer
+/// until something else happened to redraw it, because the one window drawn
+/// from three stores was listening to two of them.
+#[tracing::instrument(skip_all)]
+pub async fn the_routing_window_follows_an_effects_own_switch(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const EDITOR_IN_CHAIN: &str = "[data-test='plugin-in-chain']";
+    const ROUTING_IN_CHAIN: &str = "[data-test='routing-in-chain']";
+
+    driver.wait_page("page-mix").await?;
+    add_inputs(driver, 1).await?;
+    press_effects(driver).await?;
+
+    add_plugin(driver, COMPRESSOR).await?;
+    open_plugin(driver, COMPRESSOR).await?;
+    driver.wait_count(EDITOR, 1).await?;
+
+    // The editor stands in a side dock and the routing window in the centre,
+    // so both switches are on screen at once.
+    driver.open_window("status-routing").await?;
+
+    driver
+        .wait_until("the matrix to show the effect in its chain", async || {
+            driver.find_one_by(ROUTING_IN_CHAIN).await?.pressed().await
+        })
+        .await?;
+
+    // Thrown on the effect, read in the matrix.
+    driver.press_nth(EDITOR_IN_CHAIN, 0).await?;
+
+    driver
+        .wait_until("the matrix to follow the effect's own switch", async || {
+            Ok(!driver.find_one_by(ROUTING_IN_CHAIN).await?.pressed().await?)
+        })
+        .await?;
+
+    Ok(())
+}
+
 /// An effect's own window reads its outputs and the links standing on them.
 ///
 /// Below the parameters: what each output is producing, whether the chain

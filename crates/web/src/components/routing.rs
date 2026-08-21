@@ -219,6 +219,12 @@ pub(crate) struct Routing {
     /// listener is how you stop watching.
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
+    /// The effects are as much of what this draws as the strips are: their
+    /// sections, their keys and taps, and the in-chain switch in each title.
+    /// Without this, a change made anywhere else — the plugin's own editor,
+    /// another browser — left the matrix showing the old answer until
+    /// something else happened to redraw it.
+    _plugins: Listener<Change<ChainHost>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
@@ -257,6 +263,7 @@ impl Component for Routing {
 
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
+        let _plugins = global.on_plugins(ctx.link().callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
@@ -273,6 +280,7 @@ impl Component for Routing {
             _global_handle,
             _ports,
             _buses,
+            _plugins,
             l10n,
             _l10n_handle,
             open_windows,
