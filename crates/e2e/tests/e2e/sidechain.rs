@@ -523,6 +523,63 @@ pub async fn only_a_plugin_with_several_outputs_chooses_one(
     Ok(())
 }
 
+/// Whether the chain carries on with an effect is on the effect's own window,
+/// beside which output it carries — the same switch the routing window offers,
+/// saying the same words, because it is the same fact about the same slot.
+///
+/// On the plugin because that is where somebody working the effect is: taking a
+/// reverb out of its chain is how it becomes a send, and having to open the
+/// routing window to say so is a second window for a fact about the one already
+/// open.
+#[tracing::instrument(skip_all)]
+pub async fn an_effect_is_taken_out_of_its_chain_from_its_own_window(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const IN_CHAIN: &str = "[data-test='plugin-in-chain']";
+
+    driver.wait_page("page-mix").await?;
+    add_inputs(driver, 1).await?;
+    press_effects(driver).await?;
+
+    add_plugin(driver, COMPRESSOR).await?;
+    open_plugin(driver, COMPRESSOR).await?;
+    driver.wait_count(EDITOR, 1).await?;
+
+    // On until somebody says otherwise, which is what a plugin in a chain
+    // means.
+    ensure!(
+        driver.find_one_by(IN_CHAIN).await?.pressed().await?,
+        "an effect came up already taken out of the chain it is in"
+    );
+
+    driver.press_nth(IN_CHAIN, 0).await?;
+
+    driver
+        .wait_until("the effect to be taken out of its chain", async || {
+            Ok(!driver.find_one_by(IN_CHAIN).await?.pressed().await?)
+        })
+        .await?;
+
+    // And it is the server's: a reload is the only way to ask what was stored
+    // rather than what this browser last drew.
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    // The arrangement comes back with the page, so the rail is already open;
+    // raising it and pressing the slot is what puts the editor back in front.
+    raise_chain(driver).await?;
+    open_plugin(driver, COMPRESSOR).await?;
+
+    driver
+        .wait_until("the effect to come back out of its chain", async || {
+            Ok(!driver.find_one_by(IN_CHAIN).await?.pressed().await?)
+        })
+        .await?;
+
+    Ok(())
+}
+
 /// A link survives the page being reloaded, which is the only way to ask what
 /// the *server* holds rather than what this browser last drew.
 #[tracing::instrument(skip_all)]

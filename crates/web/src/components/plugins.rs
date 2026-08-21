@@ -109,6 +109,9 @@ pub(crate) enum Msg {
     /// `SetParam` for the same reason a key is not: it names a wire rather than
     /// taking a number in a range.
     SetOutput(PluginId, u8),
+    /// Say whether the chain carries on with what this plugin produced at all,
+    /// which is the question beside that one: off is an effect in a send.
+    ToggleInChain(PluginId),
     /// Work on one section of the equalizer being edited.
     SelectSection(Section),
     /// Engage or bypass one of its sections.
@@ -579,6 +582,15 @@ impl Component for Plugins {
             }
             Msg::SetOutput(plugin_id, output) => {
                 self.global.set_plugin_output(host, plugin_id, output);
+                true
+            }
+            Msg::ToggleInChain(plugin_id) => {
+                let Some(plugin) = self.plugin(host, plugin_id) else {
+                    return false;
+                };
+
+                self.global
+                    .set_plugin_in_chain(host, plugin_id, !plugin.in_chain);
                 true
             }
             Msg::SelectSection(section) => {
@@ -1152,13 +1164,18 @@ impl Plugins {
         }
     }
 
-    /// Which of this plugin's outputs carries on down the chain.
+    /// The plugin's place in the run it is standing in: whether the chain
+    /// carries on with what it produced at all, and — where it makes more than
+    /// one thing — which of its outputs.
     ///
-    /// Only drawn for a plugin that has more than one, which is nearly none of
-    /// them: a control offering a single choice is a question with one answer.
+    /// The output choice is only drawn for a plugin that has more than one,
+    /// which is nearly none of them: a control offering a single choice is a
+    /// question with one answer. The in-chain toggle is every plugin's, because
+    /// every plugin can be an effect in a send; it says the same words here as
+    /// it says in the routing window, since it is the same switch.
     ///
     /// It sits above the parameters rather than among them because it is not
-    /// one: every control below it shapes the signal, and this one decides which
+    /// one: every control below it shapes the signal, and this row decides which
     /// signal the rest of the strip gets. It is the same distinction that keeps
     /// the key out of the parameter grid, from the other end of the plugin, and
     /// the two are deliberately drawn alike.
@@ -1169,37 +1186,63 @@ impl Plugins {
     fn chain_output(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
         let outputs = plugin.outputs();
 
-        if outputs.len() < 2 {
-            return html! {};
-        }
-
         let id = plugin.id;
         let link = ctx.link();
         let current = plugin.output;
 
-        let buttons = outputs.iter().enumerate().map(|(index, out)| {
-            let output = index as u8;
-            let active = output == current;
-            let onclick = link.callback(move |_: MouseEvent| Msg::SetOutput(id, output));
+        let choice = (outputs.len() >= 2).then(|| {
+            let buttons = outputs.iter().enumerate().map(|(index, out)| {
+                let output = index as u8;
+                let active = output == current;
+                let onclick = link.callback(move |_: MouseEvent| Msg::SetOutput(id, output));
+
+                html! {
+                    <button
+                        type="button"
+                        class={classes!("form-toggle", active.then_some("active"))}
+                        aria-pressed={active.to_string()}
+                        data-test="plugin-output"
+                        data-output={output.to_string()}
+                        {onclick}
+                    >
+                        {out.name}
+                    </button>
+                }
+            });
 
             html! {
-                <button
-                    type="button"
-                    class={classes!("form-toggle", active.then_some("active"))}
-                    aria-pressed={active.to_string()}
-                    data-test="plugin-output"
-                    data-output={output.to_string()}
-                    {onclick}
-                >
-                    {out.name}
-                </button>
+                <>
+                    <span
+                        class="plugin-output-name"
+                        title={self.l10n.text("fx-output-hint")}
+                    >{self.l10n.text("fx-output")}</span>
+                    <div class="segmented" title={self.l10n.text("fx-output-hint")}>
+                        { for buttons }
+                    </div>
+                </>
             }
         });
 
+        let in_chain = plugin.in_chain;
+
         html! {
-            <div class="plugin-output" title={self.l10n.text("fx-output-hint")}>
-                <span class="plugin-output-name">{self.l10n.text("fx-output")}</span>
-                <div class="segmented">{ for buttons }</div>
+            <div class="plugin-output">
+                {choice}
+                <button
+                    type="button"
+                    class={classes!("form-toggle", in_chain.then_some("active"))}
+                    data-test="plugin-in-chain"
+                    aria-pressed={in_chain.to_string()}
+                    title={self.l10n.text("routing-in-chain-hint")}
+                    onclick={link.callback(move |_: MouseEvent| Msg::ToggleInChain(id))}
+                >
+                    <span class={classes!("icon", if in_chain {
+                        "link"
+                    } else {
+                        "arrow-turn-down-right"
+                    })} />
+                    <span>{self.l10n.text("routing-in-chain")}</span>
+                </button>
             </div>
         }
     }
