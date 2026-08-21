@@ -44,7 +44,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use api::{
-    BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SessionId, ValueExt,
+    BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SampleTarget, SessionId,
+    ValueExt,
 };
 use musli::{Decode, Encode};
 use musli_web::web03::prelude::*;
@@ -1601,6 +1602,15 @@ struct WinUi {
     /// How the analyzer's bars rise and fall.
     rta_attack: Attack,
     rta_release: Release,
+    /// The analyzer sources the panel is not drawing.
+    ///
+    /// **Filtered, not turned off.** What a strip's analyzer toggle answers is
+    /// whether the mixer is measuring that signal at all, and it belongs to the
+    /// strip; this answers which of what is being measured this panel is
+    /// showing, and belongs to the window. A pair drawn over the one trace you
+    /// are reading is a reason to stop looking at it, not a reason to stop
+    /// measuring it — and it would be somebody else's setting you spent.
+    rta_hidden: BTreeSet<SampleTarget>,
 }
 
 impl Default for WinUi {
@@ -1630,6 +1640,7 @@ impl Default for WinUi {
             dsp_view: DspView::default(),
             rta_attack: Attack::default(),
             rta_release: Release::default(),
+            rta_hidden: BTreeSet::new(),
         }
     }
 }
@@ -2017,6 +2028,14 @@ struct StoredWindow {
     rta_attack: Attack,
     #[musli(default, skip_encoding_if = is_default)]
     rta_release: Release,
+    /// Stored as the `api` type itself, where its neighbours above get a
+    /// `Stored*` shape of their own. Those are crate-local types named by
+    /// numbers that mean nothing without the word beside them; a
+    /// [`SampleTarget`] is already a tagged enum with a spelled-out name per
+    /// variant and identifiers that write themselves out, so what lands in the
+    /// row is the same thing the wire carries and reads as what it is.
+    #[musli(default, skip_encoding_if = is_default)]
+    rta_hidden: BTreeSet<SampleTarget>,
 }
 
 /// An equalizer's section, as stored.
@@ -2157,6 +2176,7 @@ impl StoredWindow {
             dsp_view: ui.dsp_view,
             rta_attack: ui.rta_attack,
             rta_release: ui.rta_release,
+            rta_hidden: ui.rta_hidden,
         }
     }
 
@@ -2283,6 +2303,7 @@ impl StoredWindow {
                     dsp_view: self.dsp_view,
                     rta_attack: self.rta_attack,
                     rta_release: self.rta_release,
+                    rta_hidden: self.rta_hidden,
                 },
                 viewport,
             ),
@@ -3198,6 +3219,8 @@ pub(crate) enum Msg {
     SetRtaAttack(Attack),
     /// Persist the main analyzer's falling-bar speed.
     SetRtaRelease(Release),
+    /// Take one analyzer source out of the drawing, or put it back.
+    FilterRtaSource(SampleTarget),
     /// Persist what stretch of its history the DSP chart is showing.
     SetDspView(DspView),
     /// Begin dragging a window from its titlebar or its tab. Docked windows pop
@@ -3383,6 +3406,7 @@ pub(crate) struct WindowManager {
     window_keys: RefCell<HashMap<WindowKind, AttrValue>>,
     on_rta_attack: Callback<Attack>,
     on_rta_release: Callback<Release>,
+    on_rta_filter: Callback<SampleTarget>,
     on_dsp_view: Callback<DspView>,
     on_settings_tab: Callback<SettingsTab>,
     on_reset_layout: Callback<()>,
@@ -5090,6 +5114,8 @@ impl WindowManager {
                     release={Some(ui.rta_release)}
                     onattack={self.on_rta_attack.clone()}
                     onrelease={self.on_rta_release.clone()}
+                    hidden={ui.rta_hidden.clone()}
+                    onfilter={self.on_rta_filter.clone()}
                 />
             },
             WindowKind::Settings => html! {
@@ -6374,6 +6400,7 @@ impl Component for WindowManager {
             window_keys: RefCell::new(HashMap::new()),
             on_rta_attack: link.callback(Msg::SetRtaAttack),
             on_rta_release: link.callback(Msg::SetRtaRelease),
+            on_rta_filter: link.callback(Msg::FilterRtaSource),
             on_dsp_view: link.callback(Msg::SetDspView),
             on_settings_tab: link.callback(Msg::SetSettingsTab),
             on_reset_layout: link.callback(|()| Msg::ResetLayout),
@@ -7008,6 +7035,22 @@ impl Component for WindowManager {
                 }
 
                 ui.rta_release = release;
+                self.persist_dirty();
+                true
+            }
+            Msg::FilterRtaSource(target) => {
+                let id = self.find_or_create(WindowKind::Rta);
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
+
+                // A press is a press on what is *there*, so this reads the set
+                // and flips it rather than being told which way to go; see the
+                // house rule about `Msg::ToggleMute`.
+                if !ui.rta_hidden.remove(&target) {
+                    ui.rta_hidden.insert(target);
+                }
+
                 self.persist_dirty();
                 true
             }

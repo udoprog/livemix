@@ -12,7 +12,7 @@
 //! frequency ranges arrive together.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use api::{BusId, ChainHost, Insertion, PortId, SampleTarget};
@@ -194,6 +194,15 @@ pub(crate) enum Msg {
     Resize(f64),
     /// Drop one source from the analyzer, by turning its own toggle off.
     RemoveSource(SampleTarget),
+    /// Take one source out of the *drawing*, leaving its analysis running.
+    ///
+    /// A different question from [`Msg::RemoveSource`], and the reason both
+    /// exist: removing is about what the mixer is measuring, filtering is about
+    /// what this panel is showing. A stereo pair drawn over the one trace you
+    /// are trying to read is a reason to stop looking at it, not a reason to
+    /// stop analyzing it — and stopping the analysis is what costs the setting
+    /// on the strip, which is somebody else's answer.
+    FilterSource(SampleTarget),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -262,6 +271,19 @@ pub(crate) struct Props {
     /// Reports a release selection to the layout-owning window manager.
     #[prop_or_default]
     pub(crate) onrelease: Callback<Release>,
+    /// The sources this panel is *not* drawing.
+    ///
+    /// Wholly the owner's, with no local fallback — unlike the two ballistics
+    /// above, which an embedded analyzer keeps for itself. An embedded one is
+    /// fixed to a single target and lists no sources at all, so the only panel
+    /// that can filter is the analyzer window, and that one always has a
+    /// window manager behind it holding the answer.
+    #[prop_or_default]
+    pub(crate) hidden: BTreeSet<SampleTarget>,
+    /// Reports that one source's visibility was flipped. The target, not the
+    /// whole set: the owner holds the set and this says which of it moved.
+    #[prop_or_default]
+    pub(crate) onfilter: Callback<SampleTarget>,
 }
 
 pub(crate) struct Rta {
@@ -418,6 +440,14 @@ impl Component for Rta {
                     SampleTarget::Plugin { .. } | SampleTarget::PluginOut { .. } => {}
                 }
 
+                return false;
+            }
+            Msg::FilterSource(target) => {
+                // Nothing is held here: the set is the window's, so the answer
+                // comes back as a prop and the redraw comes with it. Answering
+                // locally as well would be the same fact in two places, and the
+                // one that is not stored is the one that would win.
+                ctx.props().onfilter.emit(target);
                 return false;
             }
         }
@@ -661,6 +691,15 @@ impl Component for Rta {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, (target, at, channel, name))| {
+                    // Filtered out of the drawing, and *after* the numbering:
+                    // `i` is what picks the colour, so a source dropped out of
+                    // the picture must not shuffle the colours of the ones left
+                    // in it. A trace that changed colour when its neighbour was
+                    // hidden would undo the whole point of hiding it.
+                    if ctx.props().hidden.contains(target) {
+                        return None;
+                    }
+
                     let magnitudes = borrow.spectrum(*target, *at, *channel)?;
 
                     if magnitudes.len() < 3 {
@@ -972,24 +1011,56 @@ impl Component for Rta {
                 .iter()
                 .map(|(target, _, name)| {
                     let target = *target;
+                    let hidden = ctx.props().hidden.contains(&target);
 
                     // The swatch is the colour of the source's first trace, so a
                     // row and the trace it names are recognisably the same
                     // thing. A source that has not published a frame yet has no
                     // trace to take a colour from.
+                    //
+                    // Filtered out, it is the same colour drawn hollow — the
+                    // row still says which trace it *would* be, which is what
+                    // makes putting it back a decision rather than a guess.
                     let color = traces
                         .iter()
                         .position(|(t, ..)| *t == target)
-                        .map(|i| format!("background: {}", PALETTE[i % PALETTE.len()]));
+                        .map(|i| PALETTE[i % PALETTE.len()])
+                        .map(|color| {
+                            if hidden {
+                                format!("box-shadow: inset 0 0 0 1px {color}")
+                            } else {
+                                format!("background: {color}")
+                            }
+                        });
 
                     let onremove = ctx
                         .link()
                         .callback(move |_: MouseEvent| Msg::RemoveSource(target));
+                    let onfilter = ctx
+                        .link()
+                        .callback(move |_: MouseEvent| Msg::FilterSource(target));
+
+                    let title = if hidden { "rta-show" } else { "rta-hide" };
 
                     html! {
-                        <div class="rta-source" data-test="rta-source">
-                            <span class="rta-swatch" style={color} />
-                            <span class="rta-source-name">{name.clone()}</span>
+                        <div
+                            class={classes!("rta-source", hidden.then_some("rta-source-hidden"))}
+                            data-test="rta-source"
+                        >
+                            // The swatch and the name are one press, and the
+                            // bin is another beside it: a button inside a button
+                            // is markup the browser takes apart, which is the
+                            // same reason a tab carries its own close.
+                            <button
+                                class="rta-source-filter"
+                                data-test="rta-source-filter"
+                                aria-pressed={(!hidden).to_string()}
+                                title={self.l10n.msg(title, &args([("name", name.as_str())]))}
+                                onclick={onfilter}
+                            >
+                                <span class="rta-swatch" style={color} />
+                                <span class="rta-source-name">{name.clone()}</span>
+                            </button>
                             <button
                                 class="rta-source-remove"
                                 data-test="rta-source-remove"

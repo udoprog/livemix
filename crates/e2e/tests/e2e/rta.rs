@@ -149,3 +149,73 @@ pub async fn the_analyzer_lists_its_sources_while_the_plot_waits(
 
     Ok(())
 }
+
+/// A source row's own press — the swatch and the name — and what it says about
+/// itself. `aria-pressed` rather than a class: it is the attribute an assistive
+/// technology reads, so a state only a colour carries is one neither this nor a
+/// screen reader can ask about.
+const RTA_SOURCE_FILTER: &str = "[data-window='rta'] [data-test='rta-source-filter']";
+const RTA_SOURCE_SHOWN: &str =
+    "[data-window='rta'] [data-test='rta-source-filter'][aria-pressed='true']";
+const RTA_SOURCE_FILTERED: &str =
+    "[data-window='rta'] [data-test='rta-source-filter'][aria-pressed='false']";
+const RTA_FILTERED_NAME: &str = "[data-window='rta'] .rta-source-hidden .rta-source-name";
+
+/// **Filtering a source out of the plot is not turning its analyzer off.**
+///
+/// Two questions that look like one until you have three traces over each
+/// other: whether the mixer is *measuring* a signal belongs to the strip, and
+/// whether this panel is *drawing* it belongs to the window. Taking a pair off
+/// the plot to read the trace underneath must not spend the setting on
+/// somebody's channel — which is the only thing the panel could do about it
+/// before, and it is the one press that cannot be undone from here.
+///
+/// It is the window's, so it is stored with the window, and the reload is what
+/// asks that: everything on screen before one is the browser's own copy.
+#[tracing::instrument(skip_all)]
+pub async fn a_source_is_filtered_out_of_the_plot_without_being_turned_off(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.find_one_by(PORT_ANALYZE).await?.click().await?;
+    driver.find_one_by(BUS_ANALYZE).await?.click().await?;
+
+    // Both sources joined the panel drawn, which is what a source that nobody
+    // has filtered is.
+    driver.wait_count(RTA_SOURCE_FILTER, 2).await?;
+    driver.wait_count(RTA_SOURCE_SHOWN, 2).await?;
+
+    driver.press_nth(RTA_SOURCE_FILTER, 0).await?;
+
+    // One of the two is out of the drawing, and it is the one that was pressed.
+    driver.wait_count(RTA_SOURCE_SHOWN, 1).await?;
+    driver.wait_texts(RTA_FILTERED_NAME, ["input1"]).await?;
+
+    // **And its analyzer is still on.** The row stays in the list for the same
+    // reason: it is still one of the analyzer's sources, and what changed is
+    // only that the plot is not showing it.
+    driver.wait_count(RTA_SOURCE_FILTER, 2).await?;
+    assert!(driver.find_one_by(PORT_ANALYZE).await?.pressed().await?);
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    driver.wait_count(RTA_SOURCE_FILTER, 2).await?;
+    driver.wait_texts(RTA_FILTERED_NAME, ["input1"]).await?;
+    assert!(driver.find_one_by(PORT_ANALYZE).await?.pressed().await?);
+
+    // The same press puts it back, which is the way out of a filter that a
+    // strip's own toggle is not.
+    driver.press_nth(RTA_SOURCE_FILTERED, 0).await?;
+    driver.wait_count(RTA_SOURCE_SHOWN, 2).await?;
+    driver.wait_count(RTA_FILTERED_NAME, 0).await?;
+
+    Ok(())
+}

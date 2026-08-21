@@ -236,12 +236,48 @@
     min-width: 0;
 }
 
+// The swatch and the name are one press: what it toggles is whether this
+// source is *drawn*, which is a different question from whether it is being
+// analyzed at all — that one is the bin beside it, and it spends a setting on
+// somebody's strip.
+//
+// Drawn as the line it already was rather than as a button. A row of grounds
+// under a plot is a second list competing with the traces it names, and the
+// whole of what this row has to say is a colour and a name.
+.rta-source-filter {
+    @include bare-button;
+    @include pressable;
+
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
+    flex: 1;
+    min-width: 0;
+    padding: $padding-xs $padding-sm;
+    border-radius: $border-radius;
+
+    &:hover {
+        background: $hover-color;
+    }
+}
+
 .rta-source-name {
     flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+// Filtered out of the drawing. Dimmed rather than struck through or moved to
+// the bottom: it is still one of the analyzer's sources and still in the order
+// the rest are read in, and what has changed is only that the plot is not
+// showing it. The swatch is drawn hollow in its own colour (see the component),
+// so the row still says which trace it would be.
+.rta-source-hidden {
+    .rta-source-name {
+        color: $hint-color;
+    }
 }
 
 .rta-source-remove {
