@@ -371,6 +371,18 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPluginOutView;
+    impl Endpoint for SetPluginOutView {
+        impl Request for SetPluginOutViewRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type RemovePluginOutView;
+    impl Endpoint for RemovePluginOutView {
+        impl Request for RemovePluginOutViewRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetConfig;
     impl Endpoint for SetConfig {
         impl Request for SetConfigRequest;
@@ -5590,6 +5602,31 @@ pub struct SetAnalyzerSettingRequest<'de> {
 /// Stop considering a rendered analyzer view's requirements.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveAnalyzerViewRequest {
+    pub view_id: u32,
+}
+
+/// Say that a rendered view is reading what one plugin's outputs are producing.
+///
+/// An output nothing carries on with and nothing taps is not computed at all,
+/// so its meter reads the silence it is producing — which is the honest answer
+/// until somebody is looking at the bar. This is what asks for those outputs to
+/// be rendered anyway, for exactly as long as something draws them: the same
+/// transient per-view shape as [`SetAnalyzerSettingRequest`], because it is the
+/// same kind of requirement — the picture needs the signal, and only while it
+/// is on screen.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPluginOutViewRequest {
+    /// Browser-local identifier for the component publishing this requirement.
+    pub view_id: u32,
+    /// The chain host the plugin belongs to.
+    pub host: ChainHost,
+    /// The plugin whose outputs the view is reading.
+    pub plugin_id: PluginId,
+}
+
+/// Stop rendering outputs for one view's sake.
+#[derive(Debug, Encode, Decode)]
+pub struct RemovePluginOutViewRequest {
     pub view_id: u32,
 }
 

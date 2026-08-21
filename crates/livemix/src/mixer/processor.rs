@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use anyhow::Result;
-use api::{BusId as ApiBusId, ChainHost, Direction, Insertion, SampleTarget, TrackTarget};
+use api::{BusId as ApiBusId, ChainHost, Direction, Insertion, PluginId, SampleTarget, TrackTarget};
 
 use crate::audio_math::{self as math, FlushDenormals};
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
@@ -77,6 +77,12 @@ pub(crate) struct Processor {
     pub(crate) sidechains: Sidechains,
     /// Every plugin output anything asks for, and where each one is delivered.
     pub(crate) taps: Taps,
+    /// Which plugins' outputs a rendered view is reading, keyed by the client
+    /// and view that asked — the meter half of what `spectrum`'s views are for
+    /// the analyzer. A watched plugin has all of its outputs rendered, so the
+    /// bar beside each reads what it is producing rather than the silence an
+    /// uncomputed output honestly is; see [`Self::refresh_taps`].
+    pub(crate) plugin_out_views: HashMap<(usize, u32), (ChainHost, PluginId)>,
     /// Every recording track that could capture, and where each of them taps.
     pub(crate) captures: Captures,
     /// Every recording track that could play, and where each of them injects.
@@ -428,6 +434,7 @@ impl Processor {
             solo: SoloBus::default(),
             sidechains: Sidechains::default(),
             taps: Taps::default(),
+            plugin_out_views: HashMap::new(),
             captures: Captures::default(),
             playbacks: Playbacks::default(),
             tape: None,
@@ -1297,7 +1304,47 @@ impl Processor {
             .flat_map(|(host, inserts)| inserts.tap_routes(host))
             .collect::<Vec<_>>();
 
-        self.taps.want(rendered, routes);
+        // What a rendered view is reading joins the set exactly as a chain's
+        // own needs do: an output being drawn is rendered for as long as it is
+        // on a screen, and stops costing anything the moment it is not.
+        let views = &self.plugin_out_views;
+        let watched = hosts()
+            .flat_map(|(host, inserts)| {
+                inserts.watched_outputs(host, move |id| {
+                    views.values().any(|&(h, p)| h == host && p == id)
+                })
+            })
+            .collect::<Vec<_>>();
+
+        self.taps.want(rendered.into_iter().chain(watched), routes);
+    }
+
+    /// Say which plugin one rendered view is reading the outputs of, and render
+    /// them for as long as it is.
+    pub(crate) fn set_plugin_out_view(
+        &mut self,
+        client_id: usize,
+        view_id: u32,
+        host: ChainHost,
+        plugin_id: PluginId,
+    ) {
+        if self.plugin_out_views.insert((client_id, view_id), (host, plugin_id))
+            == Some((host, plugin_id))
+        {
+            return;
+        }
+
+        self.refresh_taps();
+    }
+
+    /// Forget one view's watch. Control plane only, like every other
+    /// re-establishment here.
+    pub(crate) fn remove_plugin_out_view(&mut self, client_id: usize, view_id: u32) {
+        if self.plugin_out_views.remove(&(client_id, view_id)).is_none() {
+            return;
+        }
+
+        self.refresh_taps();
     }
 
     /// Re-establish which output ports anything can reach.

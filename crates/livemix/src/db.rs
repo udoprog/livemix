@@ -894,6 +894,8 @@ impl Pending {
                 | ClientEvent::RuntimeLinksChanged
                 | ClientEvent::AnalyzerSettingChanged { .. }
                 | ClientEvent::AnalyzerViewRemoved { .. }
+                | ClientEvent::PluginOutViewChanged { .. }
+                | ClientEvent::PluginOutViewRemoved { .. }
                 | ClientEvent::SessionPresenceChanged
                 | ClientEvent::JoinSession(_)
                 | ClientEvent::TransportChanged

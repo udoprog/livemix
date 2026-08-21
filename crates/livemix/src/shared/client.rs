@@ -170,6 +170,20 @@ pub enum ClientEvent {
     },
     /// A rendered analyzer disappeared or its client disconnected.
     AnalyzerViewRemoved { client_id: usize, view_id: u32 },
+    /// A rendered view started, or moved, its watch on one plugin's outputs.
+    ///
+    /// What it asks of the audio thread is that those outputs be rendered, so
+    /// the meter beside each of them reads what it is producing rather than the
+    /// silence an uncomputed output honestly is. See
+    /// [`api::SetPluginOutViewRequest`].
+    PluginOutViewChanged {
+        client_id: usize,
+        view_id: u32,
+        host: ChainHost,
+        plugin_id: PluginId,
+    },
+    /// A plugin-output view disappeared or its client disconnected.
+    PluginOutViewRemoved { client_id: usize, view_id: u32 },
     /// A plugin has been removed. Always followed by a `PluginsChanged` for the
     /// same host, so the deletion lands before the chain is re-stated.
     ///
@@ -624,6 +638,18 @@ impl SharedClient {
                     value: value.clone(),
                 });
             }
+        }
+
+        // The plugin-output views for the same reason: a fresh audio backend
+        // has to know which outputs are being watched before it decides what to
+        // render.
+        for (&(client_id, view_id), &(host, plugin_id)) in shared.plugin_out_views().lock().iter() {
+            push(ClientEvent::PluginOutViewChanged {
+                client_id,
+                view_id,
+                host,
+                plugin_id,
+            });
         }
     }
 

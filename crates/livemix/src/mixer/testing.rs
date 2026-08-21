@@ -15,8 +15,8 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 
 use api::{
-    BusId as ApiBusId, ChannelMap, Insertion, Kind, MeterLevels, PluginId, PluginKind, PluginTap,
-    Polarity, PortId as ApiPortId, Sidechain, Value,
+    BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MeterLevels, PluginId, PluginKind,
+    PluginTap, Polarity, PortId as ApiPortId, Sidechain, Value,
 };
 
 use crate::plugins::ConfigKey;
@@ -652,6 +652,35 @@ impl Rig {
         self.attach_routed_builtin(
             target, kind, settings, sidechain, output, taps, enabled, true,
         );
+    }
+
+    /// Watch or stop watching the attached plugin's outputs, exactly as a
+    /// rendered view drawing their meters does
+    /// ([`api::SetPluginOutViewRequest`]): watched outputs are rendered whether
+    /// or not anything is routed from them, for as long as the watch stands.
+    pub fn watch_attached_outputs(&mut self, watching: bool) {
+        let Some((target, ..)) = self.attached.clone() else {
+            panic!("nothing has been attached to watch");
+        };
+
+        let host = match target {
+            Target::Input(i) => ChainHost::Port {
+                id: self.mixer.inputs[self.inputs[i].slot].id,
+            },
+            Target::Bus(i) => ChainHost::Bus {
+                id: self.mixer.buses[self.buses[i].slot].id,
+            },
+            Target::Output(i) => ChainHost::Port {
+                id: self.mixer.outputs[self.outputs[i].slot].id,
+            },
+        };
+
+        if watching {
+            self.mixer
+                .set_plugin_out_view(0, 0, host, PluginId::new(9_000));
+        } else {
+            self.mixer.remove_plugin_out_view(0, 0);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

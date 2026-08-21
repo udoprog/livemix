@@ -246,6 +246,7 @@ impl Shared {
                 runtime_links: Mutex::new(Vec::new()),
                 plugins: Mutex::new(plugins),
                 analyzer_views: Mutex::new(HashMap::new()),
+                plugin_out_views: Mutex::new(HashMap::new()),
                 tracks: Mutex::new(
                     config
                         .tracks
@@ -576,6 +577,13 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn analyzer_views(&self) -> &Mutex<HashMap<(usize, u32), AnalyzerView>> {
         &self.inner.analyzer_views
+    }
+
+    /// Live plugin-output requirements, keyed the same way: which plugin's
+    /// outputs each rendered view is reading.
+    #[inline]
+    pub(crate) fn plugin_out_views(&self) -> &Mutex<HashMap<(usize, u32), (ChainHost, PluginId)>> {
+        &self.inner.plugin_out_views
     }
 
     /// Set one application-level JSON configuration value.
@@ -4718,6 +4726,49 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::AnalyzerViewRemoved { client_id, view_id });
     }
 
+    /// Say which plugin one rendered view is reading the outputs of.
+    ///
+    /// The same transient, per-view shape as an analyzer requirement, for the
+    /// same reason: what it asks of the audio thread lasts exactly as long as
+    /// the view asking, and nothing about it is anybody's setting.
+    pub(crate) fn set_plugin_out_view(
+        &self,
+        client_id: usize,
+        view_id: u32,
+        host: ChainHost,
+        plugin_id: PluginId,
+    ) {
+        {
+            let mut views = self.inner.plugin_out_views.lock();
+
+            if views.insert((client_id, view_id), (host, plugin_id)) == Some((host, plugin_id)) {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::PluginOutViewChanged {
+            client_id,
+            view_id,
+            host,
+            plugin_id,
+        });
+    }
+
+    /// Stop rendering outputs for one view's sake.
+    pub(crate) fn remove_plugin_out_view(&self, client_id: usize, view_id: u32) {
+        if self
+            .inner
+            .plugin_out_views
+            .lock()
+            .remove(&(client_id, view_id))
+            .is_none()
+        {
+            return;
+        }
+
+        self.notify(ClientEvent::PluginOutViewRemoved { client_id, view_id });
+    }
+
     /// Add a persistent link between a livemix port and an external port.
     pub(crate) fn add_graph_link(&self, port: PortId, channel: u32, rule: Rule) {
         let direction = {
@@ -4964,6 +5015,10 @@ pub(super) struct Inner {
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
     // Non-persistent analyzer requirements, one settings map per rendered view.
     analyzer_views: Mutex<HashMap<(usize, u32), AnalyzerView>>,
+    // Non-persistent plugin-output requirements: which plugin's outputs each
+    // rendered view is reading, so the audio thread renders them while — and
+    // only while — a meter somewhere is drawing them.
+    plugin_out_views: Mutex<HashMap<(usize, u32), (ChainHost, PluginId)>>,
     // Recording tracks, each holding the takes on it. Global rather than
     // session-scoped, like every other part of the model except a view: everyone
     // connected is looking at the same tape.
@@ -5044,6 +5099,32 @@ impl Inner {
             self.notify(
                 ChannelId::NONE,
                 ClientEvent::AnalyzerViewRemoved {
+                    client_id: index,
+                    view_id,
+                },
+            );
+        }
+
+        // Its plugin-output views go the same way, or the audio thread would go
+        // on rendering outputs for a meter nobody is drawing any more.
+        let removed = {
+            let mut views = self.plugin_out_views.lock();
+            let ids = views
+                .keys()
+                .filter_map(|&(client_id, view_id)| (client_id == index).then_some(view_id))
+                .collect::<Vec<_>>();
+
+            for view_id in &ids {
+                views.remove(&(index, *view_id));
+            }
+
+            ids
+        };
+
+        for view_id in removed {
+            self.notify(
+                ChannelId::NONE,
+                ClientEvent::PluginOutViewRemoved {
                     client_id: index,
                     view_id,
                 },

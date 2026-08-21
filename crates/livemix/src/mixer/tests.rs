@@ -2124,6 +2124,75 @@ fn an_effects_outputs_read_what_they_are_producing() {
     assert_eq!(rig.plugin_meter(dsp::OUTPUT_WET as u8).left, 0.0);
 }
 
+/// An output nothing routes still reads while something is watching it.
+///
+/// The routing matrix draws a meter beside every output of an effect, and a bar
+/// that only moves once the output is routed reads as an effect producing
+/// nothing — which is the report this exists to prevent. A rendered view
+/// therefore asks for the outputs it is drawing
+/// ([`api::SetPluginOutViewRequest`]), the audio thread renders them for as long
+/// as the ask stands, and the ask ends with the view: the picture decides what
+/// the DSP does only while somebody is looking at it.
+#[test]
+fn a_watched_output_reads_without_being_routed() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    // Fully wet, main output carried on, nothing tapped: neither the dry nor
+    // the wet is asked for by anything in the mix.
+    rig.tap_builtin(
+        Target::Input(0),
+        PluginKind::Reverb,
+        plugin_settings(&[("mix", 100.0)]),
+        dsp::OUTPUT_MAIN as u8,
+        [],
+    );
+
+    rig.feed(0, &ramp_block(64));
+    settle(&mut rig);
+
+    assert_eq!(rig.plugin_meter(dsp::OUTPUT_DRY as u8).left, 0.0);
+    assert_eq!(rig.plugin_meter(dsp::OUTPUT_WET as u8).left, 0.0);
+
+    // Watched, both are rendered: the dry reads the block as it arrived, and
+    // the wet reads the reverberation it is producing.
+    rig.watch_attached_outputs(true);
+    rig.feed(0, &ramp_block(64));
+    settle(&mut rig);
+
+    assert!(
+        (rig.plugin_meter(dsp::OUTPUT_DRY as u8).left - 1.0).abs() < 0.01,
+        "a watched dry output read {} rather than the block it was handed",
+        rig.plugin_meter(dsp::OUTPUT_DRY as u8).left
+    );
+    assert!(
+        rig.plugin_meter(dsp::OUTPUT_WET as u8).left > 0.0,
+        "a watched wet output read nothing while the reverb was producing"
+    );
+
+    // And the ask ends with the view: nothing renders the outputs any more, so
+    // the meters run down instead of holding a reading of a signal that is
+    // still being produced but no longer being watched.
+    rig.watch_attached_outputs(false);
+
+    let held = rig.plugin_meter(dsp::OUTPUT_DRY as u8).left;
+    rig.feed(0, &ramp_block(64));
+    settle(&mut rig);
+
+    assert!(
+        rig.plugin_meter(dsp::OUTPUT_DRY as u8).left < held * 0.9,
+        "an unwatched output went on being rendered"
+    );
+}
+
 /// A slot the chain does not carry on with leaves the strip carrying what it was
 /// carrying, and still delivers everywhere it is tapped.
 ///

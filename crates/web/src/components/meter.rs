@@ -11,6 +11,7 @@
 //! and its marker have got to, which only exists between frames.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use api::{BusId, ChainHost, PluginId, PortId, SampleTarget, ValueExt};
 use musli::{Decode, Encode};
@@ -148,6 +149,106 @@ impl SampleSource {
                 Some(SampleTarget::PluginOut { host, id, output })
             }
         }
+    }
+}
+
+/// Identifies plugin-output watches to the server, per component instance.
+static NEXT_OUT_VIEW_ID: AtomicU32 = AtomicU32::new(1);
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct PluginOutsWatchProps {
+    /// The chain host the plugin belongs to.
+    pub(crate) host: ChainHost,
+    /// The plugin whose output meters are on screen.
+    pub(crate) plugin: PluginId,
+}
+
+pub(crate) enum PluginOutsWatchMsg {
+    /// The connection the watch was registered on has been replaced.
+    Reconnected,
+}
+
+/// The ask behind a plugin-output meter.
+///
+/// An output nothing carries on with and nothing taps is not computed at all,
+/// so its meter reads the silence it is producing — until something asks. This
+/// is the ask ([`api::SetPluginOutViewRequest`]): while it is mounted the
+/// backend renders the named plugin's outputs, and unmounting withdraws it, so
+/// the rendering costs exactly as long as a bar is drawing it.
+///
+/// A component rather than a call so that the ask's lifetime *is* the
+/// picture's: whatever draws meters for a plugin's outputs stands one of these
+/// beside them, and mounting, unmounting and the reconnect that loses the old
+/// registration are all handled here once. It draws nothing.
+pub(crate) struct PluginOutsWatch {
+    global: crate::Global,
+    _global_handle: ContextHandle<crate::Global>,
+    /// Held because dropping it is how you stop hearing about reconnects.
+    _connection: crate::state::Listener<()>,
+    view_id: u32,
+}
+
+impl PluginOutsWatch {
+    /// State the watch as the props currently aim it. The view identifier stays
+    /// the same, so a re-aim moves the watch rather than leaking one.
+    fn register(&self, ctx: &Context<Self>) {
+        self.global
+            .set_plugin_out_view(self.view_id, ctx.props().host, ctx.props().plugin);
+    }
+}
+
+impl Component for PluginOutsWatch {
+    type Message = PluginOutsWatchMsg;
+    type Properties = PluginOutsWatchProps;
+
+    fn create(ctx: &Context<Self>) -> Self {
+        let (global, _global_handle) = ctx
+            .link()
+            .context::<crate::Global>(Callback::noop())
+            .expect_throw("missing global");
+
+        let _connection = global.on_connection(
+            ctx.link()
+                .callback(|()| PluginOutsWatchMsg::Reconnected),
+        );
+
+        let this = Self {
+            global,
+            _global_handle,
+            _connection,
+            view_id: NEXT_OUT_VIEW_ID.fetch_add(1, Ordering::Relaxed),
+        };
+
+        this.register(ctx);
+        this
+    }
+
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+        match msg {
+            // What this registered went with the old connection, so it has to
+            // be asked for again.
+            PluginOutsWatchMsg::Reconnected => self.register(ctx),
+        }
+
+        false
+    }
+
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        if ctx.props() != old {
+            self.register(ctx);
+        }
+
+        false
+    }
+
+    fn destroy(&mut self, _: &Context<Self>) {
+        // Sending is synchronous and the model outlives this component, exactly
+        // as when an analyzer view goes.
+        self.global.remove_plugin_out_view(self.view_id);
+    }
+
+    fn view(&self, _: &Context<Self>) -> Html {
+        Html::default()
     }
 }
 

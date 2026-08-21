@@ -10,7 +10,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Channel, SampleSource, TapSelect, Toggle};
+use crate::components::{Channel, PluginOutsWatch, SampleSource, TapSelect, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
 use crate::ui::{ContextMenu, OpenWindows, RoutingFilter, RoutingKind, RoutingKinds};
@@ -1422,6 +1422,13 @@ impl Routing {
                 {head.clone()}
                 {self.output_channels_row(ctx, outputs, head.is_none())}
                 {for rows}
+                // The ask behind the meters above: while these rows are on
+                // screen the backend renders every output, so a bar reads what
+                // its output is producing whether or not anything is routed
+                // from it yet — which is exactly when somebody is here to wire
+                // it. Withdrawn with the rows, so an unwatched output goes back
+                // to costing nothing.
+                <PluginOutsWatch host={host} plugin={plugin} />
             </>
         }
     }

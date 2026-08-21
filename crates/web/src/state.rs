@@ -4767,6 +4767,29 @@ impl Global {
         );
     }
 
+    /// Say that one rendered view is reading what a plugin's outputs are
+    /// producing, so the backend renders them while it is.
+    #[inline]
+    pub(crate) fn set_plugin_out_view(&self, view_id: u32, host: ChainHost, plugin_id: PluginId) {
+        self.send(
+            Message::UpdatingConfig,
+            api::SetPluginOutViewRequest {
+                view_id,
+                host,
+                plugin_id,
+            },
+        );
+    }
+
+    /// Say that such a view has gone.
+    #[inline]
+    pub(crate) fn remove_plugin_out_view(&self, view_id: u32) {
+        self.send(
+            Message::UpdatingConfig,
+            api::RemovePluginOutViewRequest { view_id },
+        );
+    }
+
     /// Remove a session. Whoever was in it is moved to the default one.
     #[inline]
     pub(crate) fn remove_session(&self, session_id: SessionId) {

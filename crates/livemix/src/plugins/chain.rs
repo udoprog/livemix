@@ -272,6 +272,28 @@ impl Chain {
             .map(move |slot| (host, slot.id, slot.output))
     }
 
+    /// Every output of this chain's plugins that has to be rendered because a
+    /// view is *reading* it: a meter beside an output's name reads only what is
+    /// rendered, so a view showing a plugin's outputs asks for all of them.
+    ///
+    /// The main output is not among them for [`Chain::chain_outputs`]' reason:
+    /// it is the block the plugin processed in place, and its meter reads that
+    /// block whether or not anything else asked for it.
+    #[inline]
+    pub(crate) fn watched_outputs<'a>(
+        &'a self,
+        host: ChainHost,
+        wanted: impl Fn(PluginId) -> bool + Copy + 'a,
+    ) -> impl Iterator<Item = (ChainHost, PluginId, u8)> + 'a {
+        self.slots
+            .iter()
+            .filter(move |slot| wanted(slot.id))
+            .flat_map(move |slot| {
+                (dsp::OUTPUT_MAIN + 1..dsp::descriptor(slot.kind).outputs.len())
+                    .map(move |output| (host, slot.id, output as u8))
+            })
+    }
+
     /// What one output of the first slot in this chain last published.
     ///
     /// For the rig only: the audio path publishes into the shared cells, and a
@@ -667,6 +689,18 @@ impl Inserts {
     #[inline]
     pub(crate) fn tap_routes(&self, host: ChainHost) -> impl Iterator<Item = TapRoute> + '_ {
         self.pre.tap_routes(host).chain(self.post.tap_routes(host))
+    }
+
+    /// Every output either chain has to render because a view is reading it.
+    #[inline]
+    pub(crate) fn watched_outputs<'a>(
+        &'a self,
+        host: ChainHost,
+        wanted: impl Fn(PluginId) -> bool + Copy + 'a,
+    ) -> impl Iterator<Item = (ChainHost, PluginId, u8)> + 'a {
+        self.pre
+            .watched_outputs(host, wanted)
+            .chain(self.post.watched_outputs(host, wanted))
     }
 
     /// Apply one setting delta to whichever insertion contains the plugin.

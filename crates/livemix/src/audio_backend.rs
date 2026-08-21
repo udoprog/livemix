@@ -3135,6 +3135,17 @@ impl Bridge {
                 ClientEvent::AnalyzerViewRemoved { client_id, view_id } => {
                     mixer.spectrum.remove_view(client_id, view_id);
                 }
+                ClientEvent::PluginOutViewChanged {
+                    client_id,
+                    view_id,
+                    host,
+                    plugin_id,
+                } => {
+                    mixer.set_plugin_out_view(client_id, view_id, host, plugin_id);
+                }
+                ClientEvent::PluginOutViewRemoved { client_id, view_id } => {
+                    mixer.remove_plugin_out_view(client_id, view_id);
+                }
                 ClientEvent::PluginRemoved(..) => {
                     // Always followed by a `PluginsChanged` for the same host,
                     // which is what adopts the chain the removal left behind.

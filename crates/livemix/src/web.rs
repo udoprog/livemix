@@ -915,6 +915,8 @@ async fn handler(
                 }
                 ClientEvent::AnalyzerSettingChanged { .. }
                 | ClientEvent::AnalyzerViewRemoved { .. }
+                | ClientEvent::PluginOutViewChanged { .. }
+                | ClientEvent::PluginOutViewRemoved { .. }
                 | ClientEvent::ForceQuantum(_) => {
                     // Originated here and addressed to the audio backend, which
                     // is the only client holding a PipeWire connection to act on
@@ -2161,6 +2163,29 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.remove_analyzer_view(self.client.index(), request.view_id);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPluginOutView => {
+                let Some(request) = incoming.read::<api::SetPluginOutViewRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_plugin_out_view(
+                    self.client.index(),
+                    request.view_id,
+                    request.host,
+                    request.plugin_id,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemovePluginOutView => {
+                let Some(request) = incoming.read::<api::RemovePluginOutViewRequest>() else {
+                    return Ok(());
+                };
+
+                shared.remove_plugin_out_view(self.client.index(), request.view_id);
 
                 outgoing.write(api::Empty);
             }
