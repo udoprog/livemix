@@ -166,7 +166,10 @@
     }
 
     &:focus-visible {
-        outline: $ring-width solid $primary-color;
+        // `$focus-ring-width`, not the edge weight: this ring is not describing
+        // a box, it is answering "which control am I on" from wherever the
+        // reader is looking. See the token.
+        outline: $focus-ring-width solid $primary-color;
         outline-offset: $offset;
     }
 }

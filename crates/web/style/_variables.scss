@@ -59,6 +59,20 @@ $border-radius: 5px;
 // is the same weight wherever it is drawn.
 $ring-width: 1px;
 
+// **And the one ring that is not an edge**: where the hand is, when it came by
+// keyboard. Twice the weight, because this one is not describing a box — it is
+// the answer to "which control am I on", read from wherever the reader happens
+// to be looking rather than from the control being examined. A single pixel of
+// teal outside a rounded corner on a cool grey ground is a line you find by
+// knowing it is there, which is no use to the reader who needs it; two is the
+// floor every current accessibility guideline settles on for the same reason.
+//
+// Only `focus-ring` uses it. A *field* still lights its own edge instead
+// (`ring($primary-color)`), and deliberately at the edge's own weight: that
+// treatment is a change of colour to a line that was already drawn, where a
+// heavier one would read as the box having grown a border.
+$focus-ring-width: 2px;
+
 // ---------------------------------------------------------------------------
 // Colour
 // ---------------------------------------------------------------------------
