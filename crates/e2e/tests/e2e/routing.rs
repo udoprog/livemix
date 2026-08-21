@@ -158,6 +158,13 @@ pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
     // shows: the direct matrix, and the one bus a fresh livemix has.
     driver.wait_count(DIRECT, 1).await?;
     driver.wait_count(BUS_MATRIX, 1).await?;
+
+    // And all of it is one grid: sections are `display: contents`, so every
+    // tick in the window stands in a column that begins at the same place.
+    driver
+        .wait_count("[data-test='routing-matrix']", 1)
+        .await?;
+
     driver.snapshot("routing-filters").await?;
 
     // Buses off leaves the shortest path there is.
@@ -336,19 +343,26 @@ pub async fn a_routing_window_narrows_to_one_effect(
     driver.wait_count(BUS_MATRIX, 1).await?;
     driver.wait_count(EFFECT, 2).await?;
 
-    // Narrowed to the compressor, everything else leaves the window with it.
+    // Which effect the first section is about, read before narrowing: the
+    // order the sections come up in is the model's business, not this test's.
+    const TITLE: &str = "[data-test='routing-effect'] .matrix-title channel";
+
+    let first = driver
+        .find_all(By::Css(TITLE))
+        .await?
+        .first()
+        .ok_or_else(|| anyhow!("no effect section to narrow to"))?
+        .text()
+        .await?;
+
+    // Narrowed to that effect, everything else leaves the window with it.
     driver.press_nth(MENU, 0).await?;
     driver.press_nth(ONLY, 0).await?;
 
     driver.wait_count(EFFECT, 1).await?;
     driver.wait_count(DIRECT, 0).await?;
     driver.wait_count(BUS_MATRIX, 0).await?;
-    driver
-        .wait_texts(
-            &format!("{EFFECT} .matrix-title channel"),
-            ["Compressor on input1"],
-        )
-        .await?;
+    driver.wait_texts(TITLE, [first.as_str()]).await?;
 
     // And the titlebar's clear widens it back to the whole graph.
     driver.press_nth(CLEAR, 0).await?;

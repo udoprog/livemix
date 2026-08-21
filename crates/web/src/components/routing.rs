@@ -612,13 +612,11 @@ impl Component for Routing {
         //
         // Hidden while the window is filtered to a bus, which is the one filter
         // a direct out cannot satisfy — it has no bus to be shown under.
-        let direct = (filter_bus.is_none()
-            && filter_effect.is_none()
-            && show_inputs
-            && show_outputs)
-            .then(|| {
+        let show_direct =
+            filter_bus.is_none() && filter_effect.is_none() && show_inputs && show_outputs;
+
+        let direct = show_direct.then(|| {
             let head = output_head();
-            let width = 2 + outputs.len();
 
             let rows = input_runs.iter().map(|run| {
                 let from = run.port;
@@ -681,7 +679,7 @@ impl Component for Routing {
             }).collect::<Vec<_>>();
 
             html! {
-                <div class="rows">
+                <section class="matrix-section" data-test="routing-direct">
                     // Named and explained on hover, exactly as the bus titles
                     // below explain their `stereo` chip: a sentence set under
                     // the name would be the widest thing in the window and would
@@ -692,17 +690,79 @@ impl Component for Routing {
                         </span>
                     </h4>
 
-                    <section
-                        class="matrix"
-                        data-test="routing-direct"
-                        style={format!("grid-template-columns: repeat({width}, max-content);")}>
-                        {head.clone()}
-                        {output_channels_row(head.is_none())}
-                        {for rows}
-                    </section>
-                </div>
+                    {head.clone()}
+                    {output_channels_row(head.is_none())}
+                    {for rows}
+                </section>
             }
         });
+
+        // Every effect on screen, settled ahead of the sections because the
+        // window is one grid and the effects hold columns of their own; the
+        // markup for each is built further down, beside the buses'.
+        let shown_effects = if show_effects {
+            self.effects()
+        } else {
+            Vec::new()
+        }
+        .into_iter()
+        .filter(|effect| match filter_bus {
+            // A window narrowed to one bus shows the effects *on* that bus,
+            // which are as much its routing as its sends are.
+            Some(bus) => effect.host == ChainHost::Bus { id: bus },
+            None => true,
+        })
+        // A window narrowed to one effect shows that effect and nothing else —
+        // which is what the filter *is*, and what every press that opens the
+        // routing through an effect asks for.
+        .filter(|effect| match filter_effect {
+            Some((host, id)) => effect.host == host && effect.id == id,
+            None => true,
+        })
+        .collect::<Vec<_>>();
+
+        // **The whole window is one grid**, so its column count is settled
+        // before the first row of it is drawn: two columns of names, then as
+        // many tick columns as the widest section on screen needs. One grid is
+        // what lines every tick in the window up in columns that begin at the
+        // same place — two grids are two column sets, however carefully they
+        // are stacked. A section the bar has turned off is not a set of columns
+        // the grid has to leave room for.
+        let mut ticks = 0usize;
+
+        if show_direct {
+            ticks = ticks.max(outputs.len());
+        }
+
+        if show_buses && filter_effect.is_none() {
+            for bus in buses.values() {
+                if let Some(filter_bus) = filter_bus
+                    && bus.id != filter_bus
+                {
+                    continue;
+                }
+
+                if show_inputs {
+                    ticks = ticks.max(bus.channels().len());
+                }
+
+                if show_outputs {
+                    ticks = ticks.max(outputs.len());
+                }
+            }
+        }
+
+        for effect in &shown_effects {
+            if show_inputs && dsp::descriptor(effect.kind).takes_sidechain() {
+                ticks = ticks.max(effect.width);
+            }
+
+            if show_outputs {
+                ticks = ticks.max(outputs.len());
+            }
+        }
+
+        let width = 2 + ticks;
 
         let buses = buses.values().flat_map(|bus| {
             if !show_buses || filter_effect.is_some() {
@@ -725,20 +785,12 @@ impl Component for Routing {
             // nothing about a source reaches a destination except through the
             // bus mix.
             //
-            // **Both sides are drawn in one grid all the same**, as many columns
-            // wide as the wider of them, so that the column of names is one
-            // width for both and every tick in the window stands in a column
-            // that begins at the same place. Two grids are two column sets, and
-            // the two sides of one bus reading as two ragged tables is the same
-            // fact said twice in two shapes.
-            // As wide as whichever of the two halves is on screen and wider; a
-            // half the bar has turned off is not a set of columns this grid has
-            // to leave room for.
-            let width = 2 + match (show_inputs, show_outputs) {
-                (true, true) => channels.max(outputs.len()),
-                (true, false) => channels,
-                _ => outputs.len(),
-            };
+            // **Both sides stand in the window's one grid**, so the column of
+            // names is one width for both and every tick in the window stands
+            // in a column that begins at the same place. Two grids are two
+            // column sets, and the two sides of one bus reading as two ragged
+            // tables is the same fact said twice in two shapes — which is as
+            // true across sections as it was across the halves of one bus.
 
             // The bus, across the top, over the channels being routed into it.
             // A row of its own above the channel heads, and only where there is
@@ -815,9 +867,7 @@ impl Component for Routing {
             };
 
             let matrix = html! {
-                <section
-                    class="matrix"
-                    style={format!("grid-template-columns: repeat({width}, max-content);")}>
+                <>
                     {bus_head}
 
                     if show_inputs {
@@ -934,11 +984,11 @@ impl Component for Routing {
 
                     {for out_rows}
                     }
-                </section>
+                </>
             };
 
             let content = html! {
-                <div class="rows" data-test="routing-bus">
+                <section class="matrix-section" data-test="routing-bus">
                     <h4 class="matrix-title">
                         // The whole bus rather than one channel of it: what this
                         // names is the bus the two matrices below are about, so
@@ -957,7 +1007,7 @@ impl Component for Routing {
                     </h4>
 
                     {matrix}
-                </div>
+                </section>
             };
 
             Some(content)
@@ -975,26 +1025,9 @@ impl Component for Routing {
         // other taps, and neither of them routed a *channel*: a stereo strip
         // could key a mono detector and there was nowhere to say how. They are
         // the same routing as everything else here and are read the same way.
-        let effects = if show_effects {
-            self.effects()
-        } else {
-            Vec::new()
-        }
-        .into_iter()
-        .filter(|effect| match filter_bus {
-            // A window narrowed to one bus shows the effects *on* that bus,
-            // which are as much its routing as its sends are.
-            Some(bus) => effect.host == ChainHost::Bus { id: bus },
-            None => true,
-        })
-        // A window narrowed to one effect shows that effect and nothing else —
-        // which is what the filter *is*, and what every press that opens the
-        // routing through an effect asks for.
-        .filter(|effect| match filter_effect {
-            Some((host, id)) => effect.host == host && effect.id == id,
-            None => true,
-        })
-        .filter_map(|effect| {
+        let effects = shown_effects
+            .into_iter()
+            .filter_map(|effect| {
             let outs = dsp::descriptor(effect.kind).outputs;
             let keyed = dsp::descriptor(effect.kind).takes_sidechain();
 
@@ -1010,12 +1043,6 @@ impl Component for Routing {
                 return None;
             }
 
-            let width = 2 + match (keys.is_some(), taps.is_some()) {
-                (true, true) => effect.width.max(outputs.len()),
-                (true, false) => effect.width,
-                _ => outputs.len(),
-            };
-
             let (host, plugin) = (effect.host, effect.id);
 
             let name = self.l10n.msg(
@@ -1027,7 +1054,7 @@ impl Component for Routing {
             );
 
             Some(html! {
-                <div class="rows" data-test="routing-effect">
+                <section class="matrix-section" data-test="routing-effect">
                     <h4 class="matrix-title">
                         // The effect as a whole rather than a channel of it,
                         // like the bus title above: what this names is the thing
@@ -1101,14 +1128,9 @@ impl Component for Routing {
                         </div>
                     </h4>
 
-                    <section
-                        class="matrix"
-                        style={format!("grid-template-columns: repeat({width}, max-content);")}
-                    >
-                        {keys}
-                        {taps}
-                    </section>
-                </div>
+                    {keys}
+                    {taps}
+                </section>
             })
         })
         .collect::<Vec<_>>();
@@ -1116,9 +1138,15 @@ impl Component for Routing {
         html! {
             <div class="rows">
                 {self.filter_bar(ctx)}
-                {direct}
-                {for buses}
-                {for effects}
+                <section
+                    class="matrix"
+                    data-test="routing-matrix"
+                    style={format!("grid-template-columns: repeat({width}, max-content);")}
+                >
+                    {direct}
+                    {for buses}
+                    {for effects}
+                </section>
                 {self.effect_menu(ctx)}
             </div>
         }

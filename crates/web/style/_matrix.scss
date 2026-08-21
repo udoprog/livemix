@@ -46,15 +46,6 @@
     gap: $padding;
 }
 
-// What the matrix under it is about: the channel it is a matrix *of*, and
-// whatever is said about that channel beside it.
-//
-// Centred, over a matrix that is itself centred, rather than left against an
-// edge neither of them is at. The band is capped ($channel-max) because this is
-// the one band in the application standing on its own: everywhere else a run of
-// them, or the column they are in, decides how wide they are, and with nothing
-// deciding it here the band grows to whatever the name comes to and takes the
-// meter ruled along its foot with it.
 // The bar over the matrices saying how much of the graph is being drawn.
 //
 // A row of the same toggles the mixer's edit bar uses for which groups a view
@@ -68,7 +59,30 @@
     @include toolbar;
 }
 
+// One section of a grid holding several: the direct matrix, one bus, one
+// effect. A grouping and not a box, exactly as a row is, and for the same
+// reason: its rows are the grid's own items, which is what stands every
+// section's ticks in the same columns. What the wrapper itself carries is the
+// section's identity (`data-test`), since `display: contents` leaves it
+// nothing else.
+.matrix-section {
+    display: contents;
+}
+
+// What the rows under it are about: the channel they are a matrix *of*, and
+// whatever is said about that channel beside it. A row of the grid spanning
+// every column, so a title never decides how wide a column of ticks is drawn —
+// the same trick `.matrix-group-detail` uses, for the same reason. The band is
+// capped ($channel-max) because this is the one band in the application
+// standing on its own: everywhere else a run of them, or the column they are
+// in, decides how wide they are, and with nothing deciding it here the band
+// grows to whatever the name comes to and takes the meter ruled along its foot
+// with it.
 .matrix-title {
+    grid-column: 1 / -1;
+    width: 0;
+    min-width: 100%;
+
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -78,6 +92,13 @@
     > channel {
         max-width: $channel-max;
     }
+}
+
+// The break between two sections goes over the title that begins the lower
+// one: a run of rows the same distance apart is read as one matrix however it
+// is labelled, which is `.matrix-split`'s own rule one level up.
+.matrix-section + .matrix-section > .matrix-title {
+    margin-top: $padding-xl;
 }
 
 // What the thing a title names is *doing*, on one line under it: a run of
