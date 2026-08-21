@@ -141,8 +141,11 @@
     }
 
     // Chrome is for windows that are over something. A docked panel is not: it
-    // is set into the surface, and a border and a tinted titlebar around every
-    // one of them only draws boxes around the parts of one screen.
+    // is set into the surface, and a *border* around every one of them only
+    // draws boxes around the parts of one screen. That was said of the tinted
+    // head too, and it was wrong about that one — a dock of three panels with
+    // no heads is one undivided sheet; see `.window-title`, which every panel
+    // wears now and this one wears deeper.
     &-floating {
         // Positioned against the viewport; left/top are set inline as the user
         // drags. Sits above the dock and page content.
@@ -172,11 +175,11 @@
         // paint over them.
         overflow: hidden;
 
+        // The head every panel now carries, taken deeper: a floating box is
+        // over something rather than set into the surface, so it is the one
+        // that earns real chrome. The rule under it is `.window-title`'s own.
         > .window-panel > .window-title {
             background: color.scale($input-background-color, $lightness: -25%);
-            // A rule *across* the panel rather than around it: it separates two
-            // things stacked in a box, and nothing about it meets a corner.
-            border-bottom: $ring-width solid $border-color;
         }
     }
 
@@ -332,6 +335,24 @@
     font-weight: bold;
     user-select: none;
     cursor: grab;
+
+    // **A panel needs a head.** A docked one had none — no ground, no rule —
+    // on the argument that chrome is for windows standing over something, and
+    // that is still right about a *border*, which draws a box around a part of
+    // one screen. It is not right about the bar: a dock holding three panels
+    // was one undivided sheet with three names down it, and which name went
+    // with which body was a question you answered by reading them.
+    //
+    // Faint on purpose, and darker rather than lighter: the workspace showing
+    // between two panels is the lighter of the two grounds, so a head lifted
+    // toward it would close the seam it is there to make legible. A floating
+    // box takes the same head deeper below — it is over something, so it earns
+    // the chrome a docked one does not.
+    background: color.scale($input-background-color, $lightness: -12%);
+    // A rule *across* the panel rather than around it: it separates two things
+    // stacked in a box, and nothing about it meets a corner. This was the
+    // floating bar's alone and is the same line for the same reason.
+    border-bottom: $ring-width solid $border-color;
 
     // The window's own picture. Sized here because `.icon` is `height: 100%` by
     // default, which in a flex row with no definite height resolves to no
