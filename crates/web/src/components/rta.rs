@@ -26,6 +26,7 @@ use yew::prelude::*;
 
 use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
+use crate::components::seam::{Seam, Seamed};
 use crate::components::{Headroom, MeterConfig};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -147,7 +148,7 @@ impl BallisticsDisplay {
     }
 }
 
-/// Which reading of the same data the analyzer is drawing.
+/// One reading of the analyzer's data — the thing a toggle in the run names.
 ///
 /// Bars say what the signal *is* across the spectrum right now, and a waterfall
 /// says what it has been — the same magnitudes, with time on the axis the level
@@ -155,57 +156,21 @@ impl BallisticsDisplay {
 /// that comes and goes with a door, a gate chattering on a snare: each of those
 /// is one bar twitching in the first reading and a shape you can point at in the
 /// second.
-///
-/// **Which is why the two of them together is the third answer and not a
-/// contradiction.** Neither reading is the absence of the other, and the
-/// question a hand on a fader is usually asking — is that ring still there, is
-/// that the room or the source — is answered by watching a bar move *and*
-/// seeing what it has been doing. They divide the plot rather than sharing it:
-/// the frequency axis runs the whole height and belongs to both, where level and
-/// time are each measured against half of it, because a decibel scale beside a
-/// picture that is not measured in decibels is a ruler against the wrong thing.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-pub(crate) enum RtaView {
-    #[default]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RtaReading {
     Bars,
-    Both,
     Spectrogram,
 }
 
-impl RtaView {
-    /// In the order the run is read: each reading alone, with the two of them
-    /// together between, which is what they have in common.
-    pub(crate) const ALL: [Self; 3] = [Self::Bars, Self::Both, Self::Spectrogram];
-
-    /// Whether the bars are part of this reading.
-    fn bars(self) -> bool {
-        matches!(self, Self::Bars | Self::Both)
-    }
-
-    /// Whether the waterfall is part of this reading.
-    fn waterfall(self) -> bool {
-        matches!(self, Self::Spectrogram | Self::Both)
-    }
-
-    /// How much of the plot's height the bars are drawn into, measured from the
-    /// top. **The one place the division is decided**: the bars, the decibel
-    /// grid and its labels are scaled by it, the waterfall and its clock take
-    /// what is left, and a second number anywhere would be the two readings
-    /// disagreeing about where they meet.
-    fn bars_span(self) -> f64 {
-        match self {
-            Self::Bars => 1.0,
-            Self::Both => 0.5,
-            Self::Spectrogram => 0.0,
-        }
-    }
+impl RtaReading {
+    /// In signal order, which here is the order they are stacked in: what the
+    /// signal is now above what it has been.
+    const ALL: [Self; 2] = [Self::Bars, Self::Spectrogram];
 
     /// The message this reading is named by; see [`Attack::label`].
     fn label(self) -> &'static str {
         match self {
             Self::Bars => "rta-view-bars",
-            Self::Both => "rta-view-both",
             Self::Spectrogram => "rta-view-spectrogram",
         }
     }
@@ -216,11 +181,83 @@ impl RtaView {
     fn test_name(self) -> &'static str {
         match self {
             Self::Bars => "bars",
-            Self::Both => "both",
             Self::Spectrogram => "spectrogram",
         }
     }
 }
+
+/// Which readings the analyzer is drawing.
+///
+/// **Two switches, and this is what they can add up to.** Neither reading is the
+/// absence of the other, so each is turned on and off on its own — and the
+/// question a hand on a fader is usually asking, *is that ring still there, is
+/// that the room or the source*, is answered by watching a bar move while
+/// seeing what it has been doing. What makes it one stored answer rather than
+/// two bools is the state that is missing from it: a plot showing neither
+/// reading is not a reading of anything, so [`RtaView::toggled`] refuses the
+/// press that would leave one and the run has no way to say it.
+///
+/// The two of them divide the plot rather than sharing it: the frequency axis
+/// runs the whole height and belongs to both, where level and time are each
+/// measured against a share of it, because a decibel scale beside a picture that
+/// is not measured in decibels is a ruler against the wrong thing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) enum RtaView {
+    #[default]
+    Bars,
+    Both,
+    Spectrogram,
+}
+
+impl RtaView {
+    /// Whether `reading` is one of the ones showing.
+    fn shows(self, reading: RtaReading) -> bool {
+        match reading {
+            RtaReading::Bars => matches!(self, Self::Bars | Self::Both),
+            RtaReading::Spectrogram => matches!(self, Self::Spectrogram | Self::Both),
+        }
+    }
+
+    /// This reading with `reading` switched, or `None` when that press would
+    /// leave the plot drawing nothing.
+    fn toggled(self, reading: RtaReading) -> Option<Self> {
+        match (self, reading) {
+            (Self::Both, RtaReading::Bars) => Some(Self::Spectrogram),
+            (Self::Both, RtaReading::Spectrogram) => Some(Self::Bars),
+            (Self::Bars, RtaReading::Spectrogram) | (Self::Spectrogram, RtaReading::Bars) => {
+                Some(Self::Both)
+            }
+            // The last one standing. It stays lit and stops answering rather
+            // than turning the plot off.
+            (Self::Bars, RtaReading::Bars) | (Self::Spectrogram, RtaReading::Spectrogram) => None,
+        }
+    }
+
+    /// How much of the plot's height the bars are drawn into, measured from the
+    /// top. **The one place the division is decided**: the bars, the decibel
+    /// grid and its labels are scaled by it, the waterfall and its clock take
+    /// what is left, and a second number anywhere would be the two readings
+    /// disagreeing about where they meet.
+    ///
+    /// `split` is where a hand has put the seam, and nothing outside these
+    /// bounds is drawable: a division dragged shut hides a reading somebody
+    /// would then have to know was there. Unset is even, which is what two
+    /// readings of one signal are worth until somebody says otherwise — the
+    /// same thing `WinUi::share` means of two boxes in a dock.
+    fn span(self, split: Option<f64>) -> f64 {
+        match self {
+            Self::Bars => 1.0,
+            Self::Both => split.unwrap_or(EVEN).clamp(SPLIT_MIN, SPLIT_MAX),
+            Self::Spectrogram => 0.0,
+        }
+    }
+}
+
+/// An even division, and how near the ends a hand may put one.
+const EVEN: f64 = 0.5;
+const SPLIT_MIN: f64 = 0.15;
+const SPLIT_MAX: f64 = 0.85;
 
 /// How much of the recent past the waterfall holds, and how finely it is ruled.
 ///
@@ -448,8 +485,10 @@ pub(crate) enum Msg {
     /// stop analyzing it — and stopping the analysis is what costs the setting
     /// on the strip, which is somebody else's answer.
     FilterSource(SampleTarget),
-    /// Read the same data the other way: bars, or the waterfall.
-    SetView(RtaView),
+    /// Switch one of the two readings on or off.
+    ToggleReading(RtaReading),
+    /// A hand on the seam between the two readings.
+    Seam(Seamed),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -540,6 +579,15 @@ pub(crate) struct Props {
     /// Reports a reading to the layout-owning window manager.
     #[prop_or_default]
     pub(crate) onview: Callback<RtaView>,
+    /// Where the seam between the two readings stands, when both are showing.
+    /// Unset is even.
+    #[prop_or_default]
+    pub(crate) split: Option<f64>,
+    /// Reports where a hand has left that seam. **On the release and not on the
+    /// move**: what is on the other end of this is a stored row, and a drag
+    /// reports a hundred positions on the way to the one worth remembering.
+    #[prop_or_default]
+    pub(crate) onsplit: Callback<Option<f64>>,
 }
 
 pub(crate) struct Rta {
@@ -565,6 +613,13 @@ pub(crate) struct Rta {
     attack: Attack,
     release: Release,
     mode: RtaView,
+    /// Where the seam between the two readings stands.
+    ///
+    /// **Held here as well as stored**, exactly as `mode` is, and for one more
+    /// reason: a drag reports every position it passes through and only the
+    /// last is worth writing down, so this is what the picture follows while a
+    /// hand is on it and the owner is told once, on the release.
+    split: Option<f64>,
     displayed: RefCell<BallisticsDisplay>,
     /// What the waterfall has seen. Written where the bars are folded — the
     /// same fold, so the two readings cannot come to disagree — and read where
@@ -634,6 +689,7 @@ impl Component for Rta {
             attack: ctx.props().attack.unwrap_or_default(),
             release: ctx.props().release.unwrap_or_default(),
             mode: ctx.props().mode.unwrap_or_default(),
+            split: ctx.props().split,
             displayed: RefCell::new(BallisticsDisplay::default()),
             spectrogram: RefCell::new(Spectrogram::default()),
             painted: None,
@@ -723,20 +779,46 @@ impl Component for Rta {
                 ctx.props().onfilter.emit(target);
                 return false;
             }
-            Msg::SetView(mode) => {
-                if self.mode == mode {
+            Msg::ToggleReading(reading) => {
+                // The last reading standing answers `None`. Nothing to do and
+                // nothing to say: the button is already `disabled`, and this is
+                // the keyboard and everything else arriving at the same rule.
+                let Some(mode) = self.mode.toggled(reading) else {
                     return false;
-                }
+                };
 
                 self.mode = mode;
 
-                // The canvas that was painted has left the document, and the
-                // one that comes back is a different element with nothing on
-                // it. A `NodeRef` does not say so — it goes on answering with
-                // the node it was last given — so what stops the next paint
-                // being skipped as unchanged is forgetting here.
+                // The canvas that was painted has left the document, or the one
+                // that comes back is a different element with nothing on it. A
+                // `NodeRef` does not say so — it goes on answering with the
+                // node it was last given — so what stops the next paint being
+                // skipped as unchanged is forgetting here.
                 self.painted = None;
                 ctx.props().onview.emit(mode);
+            }
+            // **The move is drawn and the release is reported.** What is on the
+            // other end of `onsplit` is a stored row, so a drag that wrote as it
+            // went would spend a hundred writes reaching the one position
+            // anybody meant.
+            Msg::Seam(Seamed::Moving(at)) => {
+                if self.split == Some(at) {
+                    return false;
+                }
+
+                self.split = Some(at);
+            }
+            Msg::Seam(Seamed::Settled) => {
+                ctx.props().onsplit.emit(self.split);
+                return false;
+            }
+            Msg::Seam(Seamed::Even) => {
+                if self.split.is_none() {
+                    return false;
+                }
+
+                self.split = None;
+                ctx.props().onsplit.emit(None);
             }
         }
 
@@ -756,9 +838,16 @@ impl Component for Rta {
             && self.mode != mode
         {
             self.mode = mode;
-            // See `Msg::SetView`: a fresh canvas has nothing on it, whatever
-            // the history's revision says.
+            // See `Msg::ToggleReading`: a fresh canvas has nothing on it,
+            // whatever the history's revision says.
             self.painted = None;
+        }
+
+        // Adopted whichever way it moved, `None` included: unset is a division
+        // and not the absence of one, so a seam put back to even by another
+        // panel of the same window has to arrive here as even.
+        if ctx.props().split != old.split {
+            self.split = ctx.props().split;
         }
 
         if ctx.props().target != old.target {
@@ -1052,9 +1141,9 @@ impl Component for Rta {
             // in decibels is scaled into the top of it, what is in seconds
             // takes what is left. With one reading showing, the share is the
             // whole and the arithmetic falls away to what it was.
-            let bars_shown = self.mode.bars();
-            let waterfall = self.mode.waterfall();
-            let span = self.mode.bars_span();
+            let bars_shown = self.mode.shows(RtaReading::Bars);
+            let waterfall = self.mode.shows(RtaReading::Spectrogram);
+            let span = self.mode.span(self.split);
 
             let db_lines = db_lines(ctx.props().ceiling_db, ctx.props().floor_db);
 
@@ -1221,7 +1310,9 @@ impl Component for Rta {
             // from it, so it is the present moment as well as a floor — and
             // without it the tallest bars and the loudest row read as one
             // picture that happens to change colour halfway down.
-            let divide = (bars_shown && waterfall).then(|| {
+            let split = bars_shown && waterfall;
+
+            let divide = split.then(|| {
                 html! {
                     <line
                         class="rta-grid rta-plot-divide"
@@ -1229,6 +1320,25 @@ impl Component for Rta {
                         y1={floor_y.to_string()}
                         x2={VB_W.to_string()}
                         y2={floor_y.to_string()}
+                    />
+                }
+            });
+
+            // And the hand on that line. **How much of the plot each reading
+            // gets is a decision, not a constant**: a waterfall is what you
+            // want most of the box for while you are hunting a ring, and the
+            // bars are what you want it for while you are riding a fader.
+            // Double-clicking it puts the two back level, which is the way back
+            // from a division dragged nearly shut — the same answer the dividers
+            // between two docked boxes give.
+            let seam = split.then(|| {
+                html! {
+                    <Seam
+                        at={span}
+                        min={SPLIT_MIN}
+                        max={SPLIT_MAX}
+                        title={self.l10n.text("rta-split")}
+                        onseam={ctx.link().callback(Msg::Seam)}
                     />
                 }
             });
@@ -1397,6 +1507,7 @@ impl Component for Rta {
                         { db_labels }
                         { time_labels }
                         { for freq_labels }
+                        { seam }
                         { readout }
                         // Last, so anything interactive an owner lays over the plot
                         // is on top of the readout rather than under it.
@@ -1443,29 +1554,45 @@ impl Component for Rta {
             }
         });
 
-        // Which reading of the data is showing. The window's alone: an embedded
-        // analyzer is a *curve* over a spectrum, and a waterfall under a
-        // response curve is two pictures of two different things sharing one
-        // frame. A run of two rather than a switch, because neither reading is
-        // the absence of the other — and the same run the two ballistics
-        // beside it are, since it is the same kind of question about the same
-        // plot.
+        // Which readings are showing. The window's alone: an embedded analyzer
+        // is a *curve* over a spectrum, and a waterfall under a response curve
+        // is two pictures of two different things sharing one frame.
+        //
+        // **One switch per reading, and no button standing for the pair.** They
+        // are two readings of one signal and neither is the absence of the
+        // other, so what each answers is whether it is drawn — a third chip
+        // saying "both" would be the run restating what two of its own members
+        // already say, and a press on it would be two answers given at once.
+        // The same run the two ballistics beside it are, since it is the same
+        // kind of question about the same plot.
         let view_controls = ctx.props().target.is_none().then(|| {
-            let chips = RtaView::ALL
+            let chips = RtaReading::ALL
                 .into_iter()
-                .map(|next| {
-                    let selected = self.mode == next;
-                    let onclick = ctx.link().callback(move |_: MouseEvent| Msg::SetView(next));
+                .map(|reading| {
+                    let selected = self.mode.shows(reading);
+
+                    // **The last reading standing cannot be switched off**: a
+                    // plot drawing neither is not a reading of anything. It
+                    // stays lit and stops answering, which is what it means —
+                    // this is what is showing — where a dimmed one would say it
+                    // was bypassed.
+                    let only = self.mode.toggled(reading).is_none();
+
+                    let onclick = ctx
+                        .link()
+                        .callback(move |_: MouseEvent| Msg::ToggleReading(reading));
 
                     html! {
                         <button
                             type="button"
                             class={classes!("chip", selected.then_some("selected"))}
-                            data-test={format!("rta-view-{}", next.test_name())}
+                            data-test={format!("rta-view-{}", reading.test_name())}
                             aria-pressed={selected.to_string()}
+                            disabled={only}
+                            title={only.then(|| self.l10n.text("rta-view-only"))}
                             {onclick}
                         >
-                            {self.l10n.text(next.label())}
+                            {self.l10n.text(reading.label())}
                         </button>
                     }
                 })
@@ -1779,7 +1906,8 @@ fn magnitude_color(db: f32, headroom: Headroom) -> String {
 mod tests {
     use super::{
         Attack, BAND1_OF_BAND2, Ballistics, BallisticsDisplay, FLOOR_DB, Headroom, ROW_SECONDS,
-        Release, RtaView, SPECTROGRAM_ROWS, Spectrogram, Viewport, analyzer_bands, bands_for_width,
+        Release, RtaReading, RtaView, SPECTROGRAM_ROWS, Spectrogram, Viewport, analyzer_bands,
+        bands_for_width,
         magnitude_color, temperature_color, temperature_gradient, temperature_stops,
     };
     use api::{PortId, SampleTarget};
@@ -2060,25 +2188,78 @@ mod tests {
     /// somewhere its own axis is not would be a picture that lies quietly.
     #[test]
     fn the_two_readings_divide_the_plot_between_them() {
-        for view in RtaView::ALL {
-            let span = view.bars_span();
+        for view in [RtaView::Bars, RtaView::Both, RtaView::Spectrogram] {
+            let span = view.span(None);
 
-            assert_eq!(view.bars(), span > 0.0, "{view:?} draws bars nowhere");
+            for reading in RtaReading::ALL {
+                let drawn = match reading {
+                    RtaReading::Bars => span > 0.0,
+                    RtaReading::Spectrogram => span < 1.0,
+                };
 
-            assert_eq!(
-                view.waterfall(),
-                span < 1.0,
-                "{view:?} leaves the waterfall no room"
-            );
+                assert_eq!(
+                    view.shows(reading),
+                    drawn,
+                    "{view:?} says it shows {reading:?} and gives it no room"
+                );
+            }
         }
 
-        assert_eq!(RtaView::Bars.bars_span(), 1.0);
-        assert_eq!(RtaView::Spectrogram.bars_span(), 0.0);
+        assert_eq!(RtaView::Bars.span(None), 1.0);
+        assert_eq!(RtaView::Spectrogram.span(None), 0.0);
 
-        // The one reading that is two: neither picture is the whole box, and
-        // between them there is none of it left over.
-        assert!(RtaView::Both.bars());
-        assert!(RtaView::Both.waterfall());
-        assert!(RtaView::Both.bars_span() > 0.0 && RtaView::Both.bars_span() < 1.0);
+        // Unset is even. It is what two readings of one signal are worth until
+        // somebody has said otherwise, and it is what a double-click on the
+        // seam puts back.
+        assert_eq!(RtaView::Both.span(None), 0.5);
+    }
+
+    /// **A division dragged shut would hide a reading**, and what is hidden
+    /// here is not a panel with a handle on it but half of a picture: the run
+    /// of chips would go on saying that both are showing.
+    #[test]
+    fn a_seam_cannot_be_dragged_over_either_reading() {
+        for at in [-1.0, 0.0, 0.01, 1.0, 2.0] {
+            let span = RtaView::Both.span(Some(at));
+
+            assert!(
+                span > 0.0 && span < 1.0,
+                "a split of {at} leaves a reading nothing: {span}"
+            );
+        }
+    }
+
+    /// **Neither reading is the absence of the other, and the plot has to draw
+    /// one of them.** Two switches over three answers: every press moves to
+    /// another of the three, except the one that would leave the plot empty,
+    /// which is refused rather than obeyed.
+    #[test]
+    fn the_last_reading_standing_cannot_be_switched_off() {
+        assert_eq!(RtaView::Bars.toggled(RtaReading::Bars), None);
+        assert_eq!(
+            RtaView::Spectrogram.toggled(RtaReading::Spectrogram),
+            None,
+            "the waterfall alone can be switched off"
+        );
+
+        // And every other press is a reading joining or leaving the one that
+        // stays, which between them is the whole of what the two switches can
+        // say.
+        assert_eq!(
+            RtaView::Bars.toggled(RtaReading::Spectrogram),
+            Some(RtaView::Both)
+        );
+        assert_eq!(
+            RtaView::Spectrogram.toggled(RtaReading::Bars),
+            Some(RtaView::Both)
+        );
+        assert_eq!(
+            RtaView::Both.toggled(RtaReading::Bars),
+            Some(RtaView::Spectrogram)
+        );
+        assert_eq!(
+            RtaView::Both.toggled(RtaReading::Spectrogram),
+            Some(RtaView::Bars)
+        );
     }
 }

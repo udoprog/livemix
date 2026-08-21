@@ -1611,9 +1611,14 @@ struct WinUi {
     /// are reading is a reason to stop looking at it, not a reason to stop
     /// measuring it — and it would be somebody else's setting you spent.
     rta_hidden: BTreeSet<SampleTarget>,
-    /// Which reading of the analyzer's data is showing: the bars, or the
-    /// waterfall behind them.
+    /// Which readings of the analyzer's data are showing: the bars, the
+    /// waterfall, or the two of them dividing the plot.
     rta_view: RtaView,
+    /// Where the seam between those two readings stands, as a fraction of the
+    /// plot measured from the top. **Unset is even**, which is what two
+    /// readings of one signal are worth until somebody says otherwise — the
+    /// same thing `share` above means of two boxes in a dock.
+    rta_split: Option<f64>,
 }
 
 impl Default for WinUi {
@@ -1645,6 +1650,7 @@ impl Default for WinUi {
             rta_release: Release::default(),
             rta_hidden: BTreeSet::new(),
             rta_view: RtaView::default(),
+            rta_split: None,
         }
     }
 }
@@ -2042,6 +2048,8 @@ struct StoredWindow {
     rta_hidden: BTreeSet<SampleTarget>,
     #[musli(default, skip_encoding_if = is_default)]
     rta_view: RtaView,
+    #[musli(default, skip_encoding_if = is_default)]
+    rta_split: Option<f64>,
 }
 
 /// An equalizer's section, as stored.
@@ -2184,6 +2192,7 @@ impl StoredWindow {
             rta_release: ui.rta_release,
             rta_hidden: ui.rta_hidden,
             rta_view: ui.rta_view,
+            rta_split: ui.rta_split,
         }
     }
 
@@ -2312,6 +2321,7 @@ impl StoredWindow {
                     rta_release: self.rta_release,
                     rta_hidden: self.rta_hidden,
                     rta_view: self.rta_view,
+                    rta_split: self.rta_split,
                 },
                 viewport,
             ),
@@ -3229,8 +3239,10 @@ pub(crate) enum Msg {
     SetRtaRelease(Release),
     /// Take one analyzer source out of the drawing, or put it back.
     FilterRtaSource(SampleTarget),
-    /// Persist which reading of the analyzer's data is showing.
+    /// Persist which readings of the analyzer's data are showing.
     SetRtaView(RtaView),
+    /// Persist where the seam between those two readings was let go.
+    SetRtaSplit(Option<f64>),
     /// Persist what stretch of its history the DSP chart is showing.
     SetDspView(DspView),
     /// Begin dragging a window from its titlebar or its tab. Docked windows pop
@@ -3418,6 +3430,7 @@ pub(crate) struct WindowManager {
     on_rta_release: Callback<Release>,
     on_rta_filter: Callback<SampleTarget>,
     on_rta_view: Callback<RtaView>,
+    on_rta_split: Callback<Option<f64>>,
     on_dsp_view: Callback<DspView>,
     on_settings_tab: Callback<SettingsTab>,
     on_reset_layout: Callback<()>,
@@ -5129,6 +5142,8 @@ impl WindowManager {
                     onfilter={self.on_rta_filter.clone()}
                     mode={Some(ui.rta_view)}
                     onview={self.on_rta_view.clone()}
+                    split={ui.rta_split}
+                    onsplit={self.on_rta_split.clone()}
                 />
             },
             WindowKind::Settings => html! {
@@ -6415,6 +6430,7 @@ impl Component for WindowManager {
             on_rta_release: link.callback(Msg::SetRtaRelease),
             on_rta_filter: link.callback(Msg::FilterRtaSource),
             on_rta_view: link.callback(Msg::SetRtaView),
+            on_rta_split: link.callback(Msg::SetRtaSplit),
             on_dsp_view: link.callback(Msg::SetDspView),
             on_settings_tab: link.callback(Msg::SetSettingsTab),
             on_reset_layout: link.callback(|()| Msg::ResetLayout),
@@ -7079,6 +7095,23 @@ impl Component for WindowManager {
                 }
 
                 ui.rta_view = view;
+                self.persist_dirty();
+                true
+            }
+            // **Written on the release**, which is what the panel reports: a
+            // seam is dragged through a hundred positions on the way to the one
+            // worth remembering, and every one of these is a config row.
+            Msg::SetRtaSplit(split) => {
+                let id = self.find_or_create(WindowKind::Rta);
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
+
+                if ui.rta_split == split {
+                    return false;
+                }
+
+                ui.rta_split = split;
                 self.persist_dirty();
                 true
             }

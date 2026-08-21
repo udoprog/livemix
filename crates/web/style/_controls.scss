@@ -596,3 +596,50 @@ fader-thumb {
         background: linear-gradient(to bottom, #f63d3d, #511010);
     }
 }
+
+// The boundary between two things stacked in one box, dragged to divide it.
+//
+// **It lays itself over the boundary rather than beside it**, so grabbing it is
+// grabbing the space between the two rather than a strip of one of them, and
+// nothing it does moves either of them. `top` is written inline by whoever owns
+// the division, since only they know where it currently stands.
+//
+// The same drawing the workspace's own seams wear (`.window-stack-seam`), and
+// for the same reasons: nothing until it is pointed at, because a line standing
+// permanently across a picture is chrome over the very thing being read; and
+// held visible for the length of the drag, because a pointer captured by the
+// handle is no longer hovering anything.
+.seam {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: $padding * 2;
+    // Centred on the division rather than hanging below it: what is being
+    // aimed at is the line, and a band that started there would put the line
+    // at the very top edge of its own target.
+    transform: translateY(-50%);
+    // Over both drawings it stands between, which is the whole of what it is
+    // laid on. A sibling-local ordering, so a small bare number; see the
+    // layer ladder in `_variables.scss` for the ones that are not.
+    z-index: 5;
+    cursor: ns-resize;
+    // A drag of this is a drag and not a scroll. Without it a touch on the
+    // handle scrolls whatever is behind it and the division never moves.
+    touch-action: none;
+
+    &::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 50%;
+        border-top: 2px dotted rgba($light-text-color, 0.4);
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    &:hover::after,
+    &-active::after {
+        opacity: 1;
+    }
+}

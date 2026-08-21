@@ -57,6 +57,10 @@ pub(crate) use self::waveform::Waveform;
 mod clear_solo;
 pub(crate) use self::clear_solo::ClearSolo;
 
+// No re-export: the analyzer is the only thing dividing a box by hand so far,
+// and it reaches this the way `plugin_curve` is reached — by its own path.
+mod seam;
+
 mod rta;
 pub(crate) use self::rta::{Rta, RtaView};
 

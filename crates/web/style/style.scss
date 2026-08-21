@@ -317,8 +317,17 @@ h6 {
     @include ring($border-color);
     @include pressable;
 
-    &:hover {
+    &:hover:not(:disabled) {
         background: $hover-background-color;
+    }
+
+    // **A chip that cannot be pressed is not a chip that is off.** The one case
+    // there is is the analyzer's last reading standing, which has to go on
+    // saying *this is what is showing* — so it keeps its ground and gives up
+    // only the answer to the pointer. Dimming is what `.bypassed` below means
+    // here, and it would say the opposite.
+    &:disabled {
+        cursor: default;
     }
 
     &.selected {

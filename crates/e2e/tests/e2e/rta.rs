@@ -220,20 +220,22 @@ pub async fn a_source_is_filtered_out_of_the_plot_without_being_turned_off(
     Ok(())
 }
 
-/// Which reading of the data the panel is drawing. In the toolbar, which stands
-/// whether or not anything is arriving — so this is one of the two halves of
-/// the spectrogram a suite with no soundcard can reach. What it *draws* is the
-/// other half, and it is checked where it can be: `rta.rs`'s own unit tests.
+/// Which readings the panel is drawing. In the toolbar, which stands whether or
+/// not anything is arriving — so these are the half of the spectrogram a suite
+/// with no soundcard can reach. What it *draws*, and the seam that divides the
+/// two readings when both are up, are inside a plot that is waiting for audio
+/// for the whole of this suite; those are checked where they can be, in
+/// `rta.rs`'s own unit tests.
 const RTA_VIEW_BARS: &str = "[data-window='rta'] [data-test='rta-view-bars']";
-const RTA_VIEW_BOTH: &str = "[data-window='rta'] [data-test='rta-view-both']";
 const RTA_VIEW_SPECTROGRAM: &str = "[data-window='rta'] [data-test='rta-view-spectrogram']";
 
-/// **Which reading is showing is the window's, and it is remembered.**
+/// **Which readings are showing is the window's, and it is remembered.**
 ///
 /// Bars and a waterfall are two readings of one signal and neither is the
-/// absence of the other — which is why the run has a third answer holding both
-/// of them, and why it is a run rather than a switch. It belongs to the window
-/// for the same reason the ballistics do — it is about the drawing, not about
+/// absence of the other, so each is a switch of its own and both can be up at
+/// once — with no third button standing for the pair, which would be the run
+/// restating what two of its own members already say. They belong to the window
+/// for the same reason the ballistics do — they are about the drawing, not about
 /// the mixer — and the reload is what asks that, since everything on screen
 /// before one is the browser's own copy.
 #[tracing::instrument(skip_all)]
@@ -253,7 +255,6 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
 
     // The bars are what an analyzer nobody has asked otherwise of is showing.
     assert!(driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?);
-    assert!(!driver.find_one_by(RTA_VIEW_BOTH).await?.pressed().await?);
     assert!(
         !driver
             .find_one_by(RTA_VIEW_SPECTROGRAM)
@@ -262,31 +263,12 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
             .await?
     );
 
-    // Both of them at once, which is one answer of three and not two of them
-    // held down together.
-    driver.find_one_by(RTA_VIEW_BOTH).await?.click().await?;
+    // **And it cannot be switched off while it is the only one**: a plot
+    // drawing neither reading is not a reading of anything.
+    assert!(!driver.find_one_by(RTA_VIEW_BARS).await?.enabled().await?);
 
-    driver
-        .wait_until("both readings to be what is showing", async || {
-            Ok(driver.find_one_by(RTA_VIEW_BOTH).await?.pressed().await?
-                && !driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?
-                && !driver
-                    .find_one_by(RTA_VIEW_SPECTROGRAM)
-                    .await?
-                    .pressed()
-                    .await?)
-        })
-        .await?;
-
-    driver.reload().await?;
-    driver.wait_page("page-mix").await?;
-
-    driver
-        .wait_until("both readings to have survived the reload", async || {
-            Ok(driver.find_one_by(RTA_VIEW_BOTH).await?.pressed().await?)
-        })
-        .await?;
-
+    // The waterfall joins it rather than replacing it, and now either one can
+    // be given up because the other is there to be left with.
     driver
         .find_one_by(RTA_VIEW_SPECTROGRAM)
         .await?
@@ -294,13 +276,55 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
         .await?;
 
     driver
-        .wait_until("the waterfall to be the reading showing", async || {
+        .wait_until("both readings to be showing", async || {
+            Ok(driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?
+                && driver
+                    .find_one_by(RTA_VIEW_SPECTROGRAM)
+                    .await?
+                    .pressed()
+                    .await?)
+        })
+        .await?;
+
+    assert!(driver.find_one_by(RTA_VIEW_BARS).await?.enabled().await?);
+    assert!(
+        driver
+            .find_one_by(RTA_VIEW_SPECTROGRAM)
+            .await?
+            .enabled()
+            .await?
+    );
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    driver
+        .wait_until("both readings to have survived the reload", async || {
+            Ok(driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?
+                && driver
+                    .find_one_by(RTA_VIEW_SPECTROGRAM)
+                    .await?
+                    .pressed()
+                    .await?)
+        })
+        .await?;
+
+    // And the bars give way, leaving the waterfall the one that cannot.
+    driver.find_one_by(RTA_VIEW_BARS).await?.click().await?;
+
+    driver
+        .wait_until("the waterfall to be the one reading showing", async || {
             Ok(driver
                 .find_one_by(RTA_VIEW_SPECTROGRAM)
                 .await?
                 .pressed()
                 .await?
-                && !driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?)
+                && !driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?
+                && !driver
+                    .find_one_by(RTA_VIEW_SPECTROGRAM)
+                    .await?
+                    .enabled()
+                    .await?)
         })
         .await?;
 
@@ -308,16 +332,13 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
     driver.wait_page("page-mix").await?;
 
     driver
-        .wait_until(
-            "the waterfall to still be the reading showing",
-            async || {
-                Ok(driver
-                    .find_one_by(RTA_VIEW_SPECTROGRAM)
-                    .await?
-                    .pressed()
-                    .await?)
-            },
-        )
+        .wait_until("the waterfall to still be the reading showing", async || {
+            Ok(driver
+                .find_one_by(RTA_VIEW_SPECTROGRAM)
+                .await?
+                .pressed()
+                .await?)
+        })
         .await?;
 
     Ok(())

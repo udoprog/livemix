@@ -488,8 +488,9 @@ rta-unnamed-plugin = Effect
 rta-hover = Hover a band for levels
 rta-view = Reading
 rta-view-bars = Bars
-rta-view-both = Both
 rta-view-spectrogram = Spectrogram
+rta-view-only = The plot has to show one of the two
+rta-split = Drag to divide the plot; double-click to even it up
 rta-now = now
 
 ## Strip settings window (config.rs)
