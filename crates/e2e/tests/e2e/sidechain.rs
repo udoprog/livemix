@@ -561,7 +561,11 @@ pub async fn the_routing_window_follows_an_effects_own_switch(
 
     driver
         .wait_until("the matrix to follow the effect's own switch", async || {
-            Ok(!driver.find_one_by(ROUTING_IN_CHAIN).await?.pressed().await?)
+            Ok(!driver
+                .find_one_by(ROUTING_IN_CHAIN)
+                .await?
+                .pressed()
+                .await?)
         })
         .await?;
 

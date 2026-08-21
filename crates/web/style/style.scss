@@ -301,7 +301,7 @@ h6 {
     background: color.scale($input-background-color, $lightness: -15%);
     color: $text-color;
     font: inherit;
-    font-size: 0.72rem;
+    font-size: $font-size-sm;
     white-space: nowrap;
     cursor: pointer;
 

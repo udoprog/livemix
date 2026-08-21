@@ -152,7 +152,7 @@ data {
     text-overflow: ellipsis;
     white-space: nowrap;
     font-family: $monospace-font;
-    font-size: 0.85em;
+    font-size: $font-size-note;
     color: $light-text-color;
     user-select: text;
     cursor: text;
@@ -174,7 +174,7 @@ bullet {
     border-radius: $border-radius;
     background: color.scale($input-background-color, $lightness: 15%);
     color: $light-text-color;
-    font-size: 0.8em;
+    font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
     // It says what it counts on hover and nowhere else, so the pointer has to
     // say there is something to hover.

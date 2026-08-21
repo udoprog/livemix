@@ -49,7 +49,7 @@
 
 .rta-ballistics-label {
     color: $hint-color;
-    font-size: 0.75rem;
+    font-size: $font-size-sm;
 }
 
 .rta-plot-wrap {
@@ -87,7 +87,7 @@
 .rta-axis-label {
     position: absolute;
     color: $plot-rule-color;
-    font-size: 11px;
+    font-size: $font-size-sm;
     line-height: 1;
     white-space: nowrap;
     pointer-events: none;
@@ -152,7 +152,7 @@
 
     background: $scrim-color;
     border-radius: $border-radius;
-    font-size: 11px;
+    font-size: $font-size-sm;
     pointer-events: none;
 
     @include ring($border-color);
@@ -212,7 +212,7 @@
     gap: $padding-xs;
     padding-top: $padding;
     border-top: $ring-width solid $border-color;
-    font-size: 0.75rem;
+    font-size: $font-size-sm;
 }
 
 .rta-sources-empty {

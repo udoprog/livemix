@@ -32,7 +32,7 @@
 // ahead of it rather than as a second column of equals.
 .dsp-timing-share {
     font-variant-numeric: tabular-nums;
-    font-size: 0.85em;
+    font-size: $font-size-note;
 }
 
 // The track the load fills. Its height is deliberately modest and is one of the

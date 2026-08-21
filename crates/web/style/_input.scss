@@ -201,7 +201,7 @@ input {
 // `$hint-color`, rather than the body colour scaled down to within a shade of
 // it in this one file.
 .form-hint {
-    font-size: 0.8em;
+    font-size: $font-size-detail;
     color: $hint-color;
 }
 
@@ -270,7 +270,7 @@ input {
 
     // The label it hangs off is bold and set in the heading colour; the
     // sentence inside is neither.
-    font-size: 0.8em;
+    font-size: $font-size-detail;
     font-weight: normal;
     color: $text-color;
     cursor: default;

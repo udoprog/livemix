@@ -103,7 +103,7 @@
 .tracks-tick {
     position: absolute;
     bottom: 0;
-    font-size: 0.7rem;
+    font-size: $font-size-sm;
     color: $hint-color;
     // Nudged off its own line so the label reads as belonging to the mark
     // rather than sitting astride it.
@@ -178,7 +178,7 @@
     border-radius: $border-radius-sm;
     background: $link-color;
     color: $dark-text-color;
-    font-size: 0.7rem;
+    font-size: $font-size-sm;
     font-variant-numeric: tabular-nums;
     font-family: $monospace-font;
     white-space: nowrap;
@@ -522,7 +522,7 @@ span.tracks-name {
 
     > .lane-item-label {
         color: $hint-color;
-        font-size: 0.75rem;
+        font-size: $font-size-sm;
     }
 }
 
@@ -551,7 +551,7 @@ span.tracks-name {
     align-items: baseline;
     gap: $padding-sm;
     min-width: 0;
-    font-size: 0.75rem;
+    font-size: $font-size-sm;
     color: inherit;
     text-align: left;
 

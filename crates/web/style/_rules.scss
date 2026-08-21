@@ -39,7 +39,7 @@
     flex: 0 1 auto;
     min-width: 0;
     color: $hint-color;
-    font-size: 0.75rem;
+    font-size: $font-size-sm;
 }
 
 // The channel a rule is on, drawn as the strip draws it: the same element and

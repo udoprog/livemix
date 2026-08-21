@@ -210,6 +210,17 @@ $font-stack: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 
 $font-size: 18px;
 $font-size-sm: 12px;
+
+// The two sub-body sizes said *against their surroundings*, in `em` because
+// what they are is a step down from wherever they stand: `detail` is a dense
+// panel's own size (the plugin editor's controls, the outputs panel, a form's
+// fine print), and `note` is a line set just under the text around it (a
+// menu's hint, a reading's caption). The absolute small for annotations that
+// must read the same wherever they are — an axis label, a badge, a chip — is
+// `$font-size-sm` above. They were fourteen hand-written sizes spread over
+// 0.7–0.95 in three units, which is two or three roles written many ways.
+$font-size-detail: 0.78em;
+$font-size-note: 0.85em;
 // **The smallest anything is set in, and it is a floor rather than a size.** A
 // name too long for the band it is in is set down to fit; past this it is
 // clipped instead, because a name nobody can read is not a name that fits.
