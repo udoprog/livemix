@@ -159,6 +159,22 @@ $meter-unlit-color: rgba($dark-color, 0.82);
 $scrim-color: rgba($dark-color, 0.8);
 $shadow-color: rgba($dark-color, 0.5);
 
+// **A raised thing casts two shadows, not one.** The ambient one above is the
+// room's — broad, soft, and what says how far off the page something is. This
+// is the other: the tight dark line directly under an edge, where the light
+// cannot reach at all. A single blur is what a *picture* of a raised thing has;
+// what makes one read as actually lifted is that the near shadow is sharp and
+// the far one is not, and it costs one more layer in a declaration that is
+// already written in one place.
+$shadow-contact-color: rgba($dark-color, 0.4);
+
+// And the edge the light *does* reach: a hairline along the top of anything
+// raised. On a dark desk this is half of what says "above" — a surface with a
+// shadow under it and no lit edge reads as a hole rather than as a lid. Faint
+// on purpose; laid over the ring rather than beside it, so it tints the top of
+// an edge that is already there instead of drawing a second line inside it.
+$lit-edge-color: rgba($light-color, 0.06);
+
 // What a plot is drawn on. Darker than anything else in the application,
 // because a spectrum and a transfer curve are read as light on dark and the
 // panel around them is already the input background.

@@ -35,12 +35,10 @@
 
     background: $input-background-color;
     border-radius: $border-radius;
-    // The outline and the shadow are one declaration because they are one
-    // property: a `ring` written separately would replace the drop shadow rather
-    // than joining it, and the menu would lift off the page without an edge.
-    box-shadow:
-        inset 0 0 0 $ring-width $border-color,
-        0 4px 16px $shadow-color;
+    // Put up in front of the work and taken down again, so it stands at the
+    // further of the two heights; see `raised`, which this rule's own comment
+    // asked four other rules to copy.
+    @include raised($lifted: true);
 }
 
 .context-menu-header {

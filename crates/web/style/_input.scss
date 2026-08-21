@@ -276,25 +276,19 @@ input {
 
     background: $input-background-color;
     border-radius: $border-radius;
-    // One declaration; see `.context-menu`.
-    box-shadow:
-        inset 0 0 0 $ring-width $border-color,
-        0 4px 16px $shadow-color;
+    @include raised($lifted: true);
 }
 
 // The edge of a bubble says which of the three marks raised it, so a sentence
 // caught out of the corner of the eye is placed before it is read. After the
-// bubble itself, since it is the same declaration said again in another colour.
+// bubble itself, since it is the same box at the same height and only the edge
+// differs — which is the whole of what these two now say.
 .form-mistake-bubble {
-    box-shadow:
-        inset 0 0 0 $ring-width $danger-color,
-        0 4px 16px $shadow-color;
+    @include raised($danger-color, $lifted: true);
 }
 
 .form-conflict-bubble {
-    box-shadow:
-        inset 0 0 0 $ring-width $warning-color,
-        0 4px 16px $shadow-color;
+    @include raised($warning-color, $lifted: true);
 }
 
 .form-range {

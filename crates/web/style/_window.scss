@@ -167,9 +167,7 @@
         // One declaration; see `.context-menu`. The edge is drawn inside the box
         // rather than around it, so a floating window is exactly as big as a
         // docked one holding the same thing.
-        box-shadow:
-            inset 0 0 0 $ring-width $border-color,
-            0 2px 8px $shadow-color;
+        @include raised;
         // The corners belong to the box now, so the panel filling it cannot
         // paint over them.
         overflow: hidden;
@@ -259,7 +257,11 @@
     font-weight: bold;
     white-space: nowrap;
     pointer-events: none;
-    box-shadow: 0 2px 8px $shadow-color;
+    // The same height a floating window stands at, which is what it is about to
+    // become. No edge of its own: it is a label hung off the pointer rather than
+    // a box, so the ring is passed `transparent` and what is left is the lit top
+    // and the two shadows.
+    @include raised(transparent);
 
     .icon {
         flex: 0 0 auto;

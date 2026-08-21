@@ -418,7 +418,11 @@ status {
     50% {
         background-color: transparent;
         color: $solo-color;
-        box-shadow: inset 0 0 0 1px $solo-color;
+        // The house's own line, not a hand-written one a pixel wide: this is
+        // the last `inset 0 0 0` in the tree that was not `ring`, and a lamp
+        // blinking at a weight nothing else on the desk uses is a lamp that
+        // stops matching it the day the weight changes.
+        @include ring($solo-color);
     }
 }
 
