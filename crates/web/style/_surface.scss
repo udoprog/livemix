@@ -21,7 +21,7 @@ $surface-handle: 20px;
   flex-direction: column;
   gap: $padding;
   height: 100%;
-  padding: $padding;
+  // The window body's inset is the one there is; see `.window-body`.
   overflow: auto;
 }
 

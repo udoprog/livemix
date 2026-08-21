@@ -145,6 +145,15 @@
     vector-effect: non-scaling-stroke;
 }
 
+// Where the two readings meet when both are showing: the foot the bars stand on
+// and the edge the newest row of the waterfall hangs from. Drawn as a rule
+// rather than as one more grid line, because it is not a value on either axis —
+// it is the end of one picture and the start of the next, and at the grid's own
+// weight the tallest bars simply ran into the loudest row.
+.rta-plot-divide {
+    stroke: $plot-rule-color;
+}
+
 .rta-axis-label {
     position: absolute;
     color: $plot-rule-color;

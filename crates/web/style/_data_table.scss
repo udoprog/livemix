@@ -280,10 +280,9 @@
     min-width: 0;
 }
 
-// The inspector is one long list read down, so it takes the padding a page
-// takes and lets the table inside it have the width.
+// The inspector is one long list read down, and the table inside it has the
+// width. The inset is the window body's; see `.window-body`.
 .inspector-page {
-    padding: $padding-lg;
     min-width: 0;
 }
 

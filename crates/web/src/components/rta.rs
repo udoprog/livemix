@@ -149,28 +149,63 @@ impl BallisticsDisplay {
 
 /// Which reading of the same data the analyzer is drawing.
 ///
-/// Two answers, and neither is the absence of the other, so it is a run of two
-/// rather than a switch: bars say what the signal *is* across the spectrum
-/// right now, and a waterfall says what it has been — the same magnitudes, with
-/// time on the axis the level was on and the level carried by colour instead. A
-/// mode that rings, a room that comes and goes with a door, a gate chattering
-/// on a snare: each of those is one bar twitching in the first reading and a
-/// shape you can point at in the second.
+/// Bars say what the signal *is* across the spectrum right now, and a waterfall
+/// says what it has been — the same magnitudes, with time on the axis the level
+/// was on and the level carried by colour instead. A mode that rings, a room
+/// that comes and goes with a door, a gate chattering on a snare: each of those
+/// is one bar twitching in the first reading and a shape you can point at in the
+/// second.
+///
+/// **Which is why the two of them together is the third answer and not a
+/// contradiction.** Neither reading is the absence of the other, and the
+/// question a hand on a fader is usually asking — is that ring still there, is
+/// that the room or the source — is answered by watching a bar move *and*
+/// seeing what it has been doing. They divide the plot rather than sharing it:
+/// the frequency axis runs the whole height and belongs to both, where level and
+/// time are each measured against half of it, because a decibel scale beside a
+/// picture that is not measured in decibels is a ruler against the wrong thing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) enum RtaView {
     #[default]
     Bars,
+    Both,
     Spectrogram,
 }
 
 impl RtaView {
-    pub(crate) const ALL: [Self; 2] = [Self::Bars, Self::Spectrogram];
+    /// In the order the run is read: each reading alone, with the two of them
+    /// together between, which is what they have in common.
+    pub(crate) const ALL: [Self; 3] = [Self::Bars, Self::Both, Self::Spectrogram];
+
+    /// Whether the bars are part of this reading.
+    fn bars(self) -> bool {
+        matches!(self, Self::Bars | Self::Both)
+    }
+
+    /// Whether the waterfall is part of this reading.
+    fn waterfall(self) -> bool {
+        matches!(self, Self::Spectrogram | Self::Both)
+    }
+
+    /// How much of the plot's height the bars are drawn into, measured from the
+    /// top. **The one place the division is decided**: the bars, the decibel
+    /// grid and its labels are scaled by it, the waterfall and its clock take
+    /// what is left, and a second number anywhere would be the two readings
+    /// disagreeing about where they meet.
+    fn bars_span(self) -> f64 {
+        match self {
+            Self::Bars => 1.0,
+            Self::Both => 0.5,
+            Self::Spectrogram => 0.0,
+        }
+    }
 
     /// The message this reading is named by; see [`Attack::label`].
     fn label(self) -> &'static str {
         match self {
             Self::Bars => "rta-view-bars",
+            Self::Both => "rta-view-both",
             Self::Spectrogram => "rta-view-spectrogram",
         }
     }
@@ -181,6 +216,7 @@ impl RtaView {
     fn test_name(self) -> &'static str {
         match self {
             Self::Bars => "bars",
+            Self::Both => "both",
             Self::Spectrogram => "spectrogram",
         }
     }
@@ -1011,29 +1047,37 @@ impl Component for Rta {
             // the same clock.
             self.spectrogram.borrow_mut().advance(&folded, elapsed);
 
-            let waterfall = self.mode == RtaView::Spectrogram;
+            // How the box is divided between the two readings. One number, and
+            // everything measured down the plot is placed against it: what is
+            // in decibels is scaled into the top of it, what is in seconds
+            // takes what is left. With one reading showing, the share is the
+            // whole and the arithmetic falls away to what it was.
+            let bars_shown = self.mode.bars();
+            let waterfall = self.mode.waterfall();
+            let span = self.mode.bars_span();
 
             let db_lines = db_lines(ctx.props().ceiling_db, ctx.props().floor_db);
 
             // The SVG contains only geometry. Labels are HTML overlays so their text
             // remains the same physical size when a floating window is resized.
-            // **The vertical axis belongs to whichever reading is showing.** On
-            // the bars it is level; on the waterfall it is time, and a decibel
-            // scale left standing beside a picture that is not measured in
-            // decibels is a ruler against the wrong thing. What the waterfall
-            // says about level it says in the key under the plot.
-            let db_grid = (!waterfall).then(|| {
+            // **A vertical axis belongs to the reading it measures**, and goes
+            // no further than that reading does: level down the bars' share of
+            // the plot, time down the waterfall's. A decibel scale beside a
+            // picture that is not measured in decibels is a ruler against the
+            // wrong thing, whether that picture is the whole box or half of it.
+            // What the waterfall says about level it says in the key underneath.
+            let db_grid = bars_shown.then(|| {
                 db_lines.iter().map(|&db| {
-        let y = y_of(db);
+        let y = y_of(db) * span;
         html! { <line class="rta-grid" x1="0" y1={y.to_string()} x2={VB_W.to_string()} y2={y.to_string()} /> }
     }).collect::<Html>()
             });
 
-            let db_labels = (!waterfall).then(|| {
+            let db_labels = bars_shown.then(|| {
                 db_lines
                     .iter()
                     .map(|&db| {
-                        let y = y_of(db);
+                        let y = y_of(db) * span;
                         let edge = if db >= ctx.props().ceiling_db {
                             "rta-axis-label-top"
                         } else if db <= -ctx.props().floor_db {
@@ -1054,14 +1098,17 @@ impl Component for Rta {
                     .collect::<Html>()
             });
 
-            // How far back down the picture a moment is. Now is the top, which
-            // is the way round a waterfall is read: the newest line arrives
-            // where the eye already is and the past falls away from it.
+            // How far back down the picture a moment is. Now is the top of the
+            // waterfall's own share, which is the way round one is read: the
+            // newest line arrives where the eye already is and the past falls
+            // away from it. Shown beside the bars, that top is where the bars
+            // end — so the newest line is the one nearest what the bars are
+            // saying, and the two readings meet at the present moment.
             let time_labels = waterfall.then(|| {
                 TIME_LINES
                     .iter()
                     .map(|&seconds| {
-                        let down = seconds / SPECTROGRAM_SECONDS;
+                        let down = span + f64::from(seconds / SPECTROGRAM_SECONDS) * (1.0 - span);
                         let edge = if seconds <= 0.0 {
                             "rta-axis-label-top"
                         } else if seconds >= SPECTROGRAM_SECONDS {
@@ -1073,7 +1120,7 @@ impl Component for Rta {
                         html! {
                             <span
                                 class={classes!("rta-axis-label", "rta-db-label", edge)}
-                                style={format!("top: {}%", f64::from(down) * 100.0)}
+                                style={format!("top: {}%", down * 100.0)}
                             >
                                 {if seconds <= 0.0 {
                                     self.l10n.text("rta-now")
@@ -1139,7 +1186,11 @@ impl Component for Rta {
             // the hover readout below.
             let gap = VB_W / bands.len().max(1) as f64 * 0.14;
 
-            let bars = (!waterfall).then(|| {
+            // Every bar stands on the foot of the bars' own share of the plot,
+            // which is the whole of it unless the waterfall is under them.
+            let floor_y = VB_H * span;
+
+            let bars = bars_shown.then(|| {
                 bands
                     .iter()
                     .enumerate()
@@ -1149,7 +1200,7 @@ impl Component for Rta {
                         let slot_width = (band.t_hi - band.t_lo) * VB_W;
                         let bar_width = (slot_width - gap).max(1.0);
                         let x = slot_x + (slot_width - bar_width) * 0.5;
-                        let y = spectrum_y(db as f64);
+                        let y = spectrum_y(db as f64) * span;
 
                         html! {
                             <rect
@@ -1157,7 +1208,7 @@ impl Component for Rta {
                                 x={x.to_string()}
                                 y={y.to_string()}
                                 width={bar_width.to_string()}
-                                height={(VB_H - y).max(0.0).to_string()}
+                                height={(floor_y - y).max(0.0).to_string()}
                                 style={format!("fill: {}", magnitude_color(db, headroom))}
                             />
                         }
@@ -1165,14 +1216,41 @@ impl Component for Rta {
                     .collect::<Html>()
             });
 
+            // Where the two readings meet, drawn only when there are two. The
+            // bars stand on this line and the newest row of the waterfall hangs
+            // from it, so it is the present moment as well as a floor — and
+            // without it the tallest bars and the loudest row read as one
+            // picture that happens to change colour halfway down.
+            let divide = (bars_shown && waterfall).then(|| {
+                html! {
+                    <line
+                        class="rta-grid rta-plot-divide"
+                        x1="0"
+                        y1={floor_y.to_string()}
+                        x2={VB_W.to_string()}
+                        y2={floor_y.to_string()}
+                    />
+                }
+            });
+
             // The waterfall itself, under the grid and the cursor: it is the
             // ground the rest of the plot is read against, exactly as the bars
             // are drawn over the same lines. Painted in `paint_spectrogram`,
             // which is the whole of what this component does outside the
             // virtual DOM.
+            //
+            // **Its share is written here rather than in the stylesheet**, off
+            // the very number the clock beside it is placed with: a rule saying
+            // half and a label saying half are two places to say where the two
+            // readings meet, and a picture whose axis has slipped off it is a
+            // picture that lies quietly.
             let canvas = waterfall.then(|| {
                 html! {
-                    <canvas ref={self.canvas_ref.clone()} class="rta-spectrogram" />
+                    <canvas
+                        ref={self.canvas_ref.clone()}
+                        class="rta-spectrogram"
+                        style={format!("top: {}%; height: {}%", span * 100.0, (1.0 - span) * 100.0)}
+                    />
                 }
             });
 
@@ -1312,6 +1390,7 @@ impl Component for Rta {
                             { db_grid }
                             { freq_grid }
                             { bars }
+                            { divide }
                             { explicit_overlay }
                             { cursor }
                         </svg>
@@ -1700,7 +1779,7 @@ fn magnitude_color(db: f32, headroom: Headroom) -> String {
 mod tests {
     use super::{
         Attack, BAND1_OF_BAND2, Ballistics, BallisticsDisplay, FLOOR_DB, Headroom, ROW_SECONDS,
-        Release, SPECTROGRAM_ROWS, Spectrogram, Viewport, analyzer_bands, bands_for_width,
+        Release, RtaView, SPECTROGRAM_ROWS, Spectrogram, Viewport, analyzer_bands, bands_for_width,
         magnitude_color, temperature_color, temperature_gradient, temperature_stops,
     };
     use api::{PortId, SampleTarget};
@@ -1972,5 +2051,34 @@ mod tests {
         assert_eq!(bands_for_width(96.0), api::MIN_SPECTRUM_BANDS);
         assert_eq!(bands_for_width(380.0), 64);
         assert_eq!(bands_for_width(10_000.0), api::MAX_SPECTRUM_BANDS);
+    }
+
+    /// **A reading takes all of the plot or none of it, and the two of them
+    /// together take it all between them.** Every position measured down the
+    /// picture — the bars' feet, the decibel grid, the waterfall's top edge and
+    /// its clock — is placed from this one number, so a reading that was drawn
+    /// somewhere its own axis is not would be a picture that lies quietly.
+    #[test]
+    fn the_two_readings_divide_the_plot_between_them() {
+        for view in RtaView::ALL {
+            let span = view.bars_span();
+
+            assert_eq!(view.bars(), span > 0.0, "{view:?} draws bars nowhere");
+
+            assert_eq!(
+                view.waterfall(),
+                span < 1.0,
+                "{view:?} leaves the waterfall no room"
+            );
+        }
+
+        assert_eq!(RtaView::Bars.bars_span(), 1.0);
+        assert_eq!(RtaView::Spectrogram.bars_span(), 0.0);
+
+        // The one reading that is two: neither picture is the whole box, and
+        // between them there is none of it left over.
+        assert!(RtaView::Both.bars());
+        assert!(RtaView::Both.waterfall());
+        assert!(RtaView::Both.bars_span() > 0.0 && RtaView::Both.bars_span() < 1.0);
     }
 }

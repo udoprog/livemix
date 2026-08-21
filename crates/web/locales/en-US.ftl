@@ -488,6 +488,7 @@ rta-unnamed-plugin = Effect
 rta-hover = Hover a band for levels
 rta-view = Reading
 rta-view-bars = Bars
+rta-view-both = Both
 rta-view-spectrogram = Spectrogram
 rta-now = now
 

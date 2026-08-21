@@ -2511,6 +2511,24 @@ pub async fn a_titlebar_maximizes_on_a_second_click_and_a_drag_restores_it(
     driver.find_one_by(bar).await?.double_click().await?;
     driver.wait_count(MAXIMIZED, 1).await?;
 
+    // **A maximized box is flush with the workspace's own edges**, so its
+    // corners have nothing to be corners of: an absolutely positioned box is
+    // laid against its ancestor's padding box, which is to say over the margin
+    // a docked window keeps, and a radius there is a rounded corner against a
+    // square screen with the page showing through the notch.
+    let cut = driver
+        .find_one_by(&format!("{MAXIMIZED} > .window-panel"))
+        .await?
+        .css("border-top-left-radius")
+        .await?;
+
+    ensure!(
+        cut == "0px",
+        "a maximized window is cut to a corner it does not have: {cut:?}"
+    );
+
+    driver.snapshot("window-maximized").await?;
+
     // And back, which is the half a button that only ever maximized would leave
     // somebody stuck in.
     driver.find_one_by(bar).await?.double_click().await?;

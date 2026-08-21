@@ -792,7 +792,9 @@ workspace {
     display: flex;
     flex-direction: column;
     gap: $padding;
-    padding: $padding-xl;
+    // No inset of its own: the window body it stands in is what holds the panel
+    // clear of its own edges, and a second one here was that distance paid
+    // twice — see `.window-body`.
     // Every group is as tall as the surface, which only holds if the surface is
     // given the whole of the box it is in rather than being sized by the strips
     // and letting the window body scroll them.

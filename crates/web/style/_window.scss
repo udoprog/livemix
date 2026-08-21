@@ -198,6 +198,17 @@
         inset: 0;
         z-index: $layer-maximized;
         background: var(--background-color);
+
+        // **Nothing is cut to a corner that has nothing to be a corner of.**
+        // An absolutely positioned box is laid against its ancestor's *padding*
+        // box, so a maximized window covers the workspace's own margin and ends
+        // flush with the viewport on three sides and the status bar on the
+        // fourth. A radius there is a rounded corner against a square screen,
+        // with the page showing through the notch — which is what a window that
+        // is standing over everything is precisely not.
+        > .window-panel {
+            border-radius: 0;
+        }
     }
 }
 
@@ -496,6 +507,15 @@ $resize-cursors: (
     }
 }
 
+// What the box shows, under the head naming it.
+//
+// **The inset is this element's, and only this element's.** Every window used to
+// pay it twice — the body's, plus whatever the thing inside restated on top: a
+// mixer stood its strips twenty-four pixels below the rule and eight from the
+// name above them, so the head read as a bar laid on the panel rather than as
+// the top of it. The same argument the workspace row makes about the gaps
+// between docks, one level in: one number is one distance only while one element
+// owns it.
 .window-body {
     flex: 1 1 auto;
     min-height: 0;

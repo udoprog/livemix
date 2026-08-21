@@ -225,15 +225,17 @@ pub async fn a_source_is_filtered_out_of_the_plot_without_being_turned_off(
 /// the spectrogram a suite with no soundcard can reach. What it *draws* is the
 /// other half, and it is checked where it can be: `rta.rs`'s own unit tests.
 const RTA_VIEW_BARS: &str = "[data-window='rta'] [data-test='rta-view-bars']";
+const RTA_VIEW_BOTH: &str = "[data-window='rta'] [data-test='rta-view-both']";
 const RTA_VIEW_SPECTROGRAM: &str = "[data-window='rta'] [data-test='rta-view-spectrogram']";
 
 /// **Which reading is showing is the window's, and it is remembered.**
 ///
 /// Bars and a waterfall are two readings of one signal and neither is the
-/// absence of the other, so this is a run of two beside the ballistics rather
-/// than a switch. It belongs to the window for the same reason the ballistics
-/// do — it is about the drawing, not about the mixer — and the reload is what
-/// asks that, since everything on screen before one is the browser's own copy.
+/// absence of the other — which is why the run has a third answer holding both
+/// of them, and why it is a run rather than a switch. It belongs to the window
+/// for the same reason the ballistics do — it is about the drawing, not about
+/// the mixer — and the reload is what asks that, since everything on screen
+/// before one is the browser's own copy.
 #[tracing::instrument(skip_all)]
 pub async fn the_analyzer_remembers_which_reading_is_showing(
     driver: &mut TestDriver,
@@ -251,6 +253,7 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
 
     // The bars are what an analyzer nobody has asked otherwise of is showing.
     assert!(driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?);
+    assert!(!driver.find_one_by(RTA_VIEW_BOTH).await?.pressed().await?);
     assert!(
         !driver
             .find_one_by(RTA_VIEW_SPECTROGRAM)
@@ -258,6 +261,31 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
             .pressed()
             .await?
     );
+
+    // Both of them at once, which is one answer of three and not two of them
+    // held down together.
+    driver.find_one_by(RTA_VIEW_BOTH).await?.click().await?;
+
+    driver
+        .wait_until("both readings to be what is showing", async || {
+            Ok(driver.find_one_by(RTA_VIEW_BOTH).await?.pressed().await?
+                && !driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?
+                && !driver
+                    .find_one_by(RTA_VIEW_SPECTROGRAM)
+                    .await?
+                    .pressed()
+                    .await?)
+        })
+        .await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    driver
+        .wait_until("both readings to have survived the reload", async || {
+            Ok(driver.find_one_by(RTA_VIEW_BOTH).await?.pressed().await?)
+        })
+        .await?;
 
     driver
         .find_one_by(RTA_VIEW_SPECTROGRAM)
