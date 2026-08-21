@@ -161,9 +161,7 @@ pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
 
     // And all of it is one grid: sections are `display: contents`, so every
     // tick in the window stands in a column that begins at the same place.
-    driver
-        .wait_count("[data-test='routing-matrix']", 1)
-        .await?;
+    driver.wait_count("[data-test='routing-matrix']", 1).await?;
 
     driver.snapshot("routing-filters").await?;
 
@@ -321,7 +319,10 @@ pub async fn a_routing_window_narrows_to_one_effect(
     // Two effects on two strips, so narrowing has something to leave out.
     for (index, kind) in [(0, "builtin:compressor"), (1, "builtin:reverb")] {
         driver
-            .press_nth("strip[data-target-type='port'] [data-test='plugins']", index)
+            .press_nth(
+                "strip[data-target-type='port'] [data-test='plugins']",
+                index,
+            )
             .await?;
         driver
             .find_one_by("[data-test='plugin-add']")

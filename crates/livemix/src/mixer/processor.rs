@@ -4,7 +4,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use anyhow::Result;
-use api::{BusId as ApiBusId, ChainHost, Direction, Insertion, PluginId, SampleTarget, TrackTarget};
+use api::{
+    BusId as ApiBusId, ChainHost, Direction, Insertion, PluginId, SampleTarget, TrackTarget,
+};
 
 use crate::audio_math::{self as math, FlushDenormals};
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
@@ -1328,7 +1330,9 @@ impl Processor {
         host: ChainHost,
         plugin_id: PluginId,
     ) {
-        if self.plugin_out_views.insert((client_id, view_id), (host, plugin_id))
+        if self
+            .plugin_out_views
+            .insert((client_id, view_id), (host, plugin_id))
             == Some((host, plugin_id))
         {
             return;
@@ -1340,7 +1344,11 @@ impl Processor {
     /// Forget one view's watch. Control plane only, like every other
     /// re-establishment here.
     pub(crate) fn remove_plugin_out_view(&mut self, client_id: usize, view_id: u32) {
-        if self.plugin_out_views.remove(&(client_id, view_id)).is_none() {
+        if self
+            .plugin_out_views
+            .remove(&(client_id, view_id))
+            .is_none()
+        {
             return;
         }
 

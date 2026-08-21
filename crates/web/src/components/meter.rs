@@ -207,10 +207,8 @@ impl Component for PluginOutsWatch {
             .context::<crate::Global>(Callback::noop())
             .expect_throw("missing global");
 
-        let _connection = global.on_connection(
-            ctx.link()
-                .callback(|()| PluginOutsWatchMsg::Reconnected),
-        );
+        let _connection =
+            global.on_connection(ctx.link().callback(|()| PluginOutsWatchMsg::Reconnected));
 
         let this = Self {
             global,

@@ -1028,112 +1028,112 @@ impl Component for Routing {
         let effects = shown_effects
             .into_iter()
             .filter_map(|effect| {
-            let outs = dsp::descriptor(effect.kind).outputs;
-            let keyed = dsp::descriptor(effect.kind).takes_sidechain();
+                let outs = dsp::descriptor(effect.kind).outputs;
+                let keyed = dsp::descriptor(effect.kind).takes_sidechain();
 
-            // The detector, across the top, over the channels being routed
-            // into it — and only where the effect has one to route into.
-            let keys = (keyed && show_inputs)
-                .then(|| self.key_half(ctx, &effect, &inputs, &input_runs, press));
+                // The detector, across the top, over the channels being routed
+                // into it — and only where the effect has one to route into.
+                let keys = (keyed && show_inputs)
+                    .then(|| self.key_half(ctx, &effect, &inputs, &input_runs, press));
 
-            let taps = show_outputs
-                .then(|| self.tap_half(ctx, &effect, outs, &outputs, output_head(), press));
+                let taps = show_outputs
+                    .then(|| self.tap_half(ctx, &effect, outs, &outputs, output_head(), press));
 
-            if keys.is_none() && taps.is_none() {
-                return None;
-            }
+                if keys.is_none() && taps.is_none() {
+                    return None;
+                }
 
-            let (host, plugin) = (effect.host, effect.id);
+                let (host, plugin) = (effect.host, effect.id);
 
-            let name = self.l10n.msg(
-                "routing-effect",
-                &args([
-                    ("kind", effect.kind.label()),
-                    ("host", effect.host_name.as_str()),
-                ]),
-            );
+                let name = self.l10n.msg(
+                    "routing-effect",
+                    &args([
+                        ("kind", effect.kind.label()),
+                        ("host", effect.host_name.as_str()),
+                    ]),
+                );
 
-            Some(html! {
-                <section class="matrix-section" data-test="routing-effect">
-                    <h4 class="matrix-title">
-                        // The effect as a whole rather than a channel of it,
-                        // like the bus title above: what this names is the thing
-                        // the two matrices below are about.
-                        //
-                        // **A press opens its own window**, which is where what
-                        // it *does* is set: its parameters, its curve, what it
-                        // is called. What this window says is where it is wired,
-                        // and somebody reading that who presses the name is
-                        // asking about the effect. Narrowing to it is one row of
-                        // the menu beside this.
-                        <Channel
-                            onclick={ctx.link().callback(move |()| Msg::ShowEffect(
-                                host, plugin,
-                            ))}
-                            style={effect.style}
-                            title={self.l10n.text("routing-open-effect")}
-                        >{name}</Channel>
+                Some(html! {
+                    <section class="matrix-section" data-test="routing-effect">
+                        <h4 class="matrix-title">
+                            // The effect as a whole rather than a channel of it,
+                            // like the bus title above: what this names is the thing
+                            // the two matrices below are about.
+                            //
+                            // **A press opens its own window**, which is where what
+                            // it *does* is set: its parameters, its curve, what it
+                            // is called. What this window says is where it is wired,
+                            // and somebody reading that who presses the name is
+                            // asking about the effect. Narrowing to it is one row of
+                            // the menu beside this.
+                            <Channel
+                                onclick={ctx.link().callback(move |()| Msg::ShowEffect(
+                                    host, plugin,
+                                ))}
+                                style={effect.style}
+                                title={self.l10n.text("routing-open-effect")}
+                            >{name}</Channel>
 
-                        // Under the name and on one line: what this effect is
-                        // doing to the strip, and everything else about it.
-                        <div class="matrix-title-actions">
-                        // **Whether the strip carries on with what this effect
-                        // produced.** Beside the effect's name rather than in
-                        // the grids under it, because it is not a routing: it is
-                        // the one thing about an effect that decides what the
-                        // *chain* reads, and the two grids are about what leaves
-                        // it and what feeds it. On until somebody says
-                        // otherwise, which is what a plugin in a chain means.
-                        <button
-                            type="button"
-                            class={classes!(
-                                "form-toggle",
-                                effect.in_chain.then_some("active"),
-                            )}
-                            data-test="routing-in-chain"
-                            aria-pressed={effect.in_chain.to_string()}
-                            title={self.l10n.text("routing-in-chain-hint")}
-                            onclick={ctx.link().callback(move |_: MouseEvent| {
-                                Msg::ToggleInChain(host, plugin)
-                            })}
-                        >
-                            <span class={classes!("icon", if effect.in_chain {
-                                "link"
-                            } else {
-                                "arrow-turn-down-right"
-                            })} />
-                            <span>{self.l10n.text("routing-in-chain")}</span>
-                        </button>
+                            // Under the name and on one line: what this effect is
+                            // doing to the strip, and everything else about it.
+                            <div class="matrix-title-actions">
+                            // **Whether the strip carries on with what this effect
+                            // produced.** Beside the effect's name rather than in
+                            // the grids under it, because it is not a routing: it is
+                            // the one thing about an effect that decides what the
+                            // *chain* reads, and the two grids are about what leaves
+                            // it and what feeds it. On until somebody says
+                            // otherwise, which is what a plugin in a chain means.
+                            <button
+                                type="button"
+                                class={classes!(
+                                    "form-toggle",
+                                    effect.in_chain.then_some("active"),
+                                )}
+                                data-test="routing-in-chain"
+                                aria-pressed={effect.in_chain.to_string()}
+                                title={self.l10n.text("routing-in-chain-hint")}
+                                onclick={ctx.link().callback(move |_: MouseEvent| {
+                                    Msg::ToggleInChain(host, plugin)
+                                })}
+                            >
+                                <span class={classes!("icon", if effect.in_chain {
+                                    "link"
+                                } else {
+                                    "arrow-turn-down-right"
+                                })} />
+                                <span>{self.l10n.text("routing-in-chain")}</span>
+                            </button>
 
-                        // Everything about this effect that is set once and
-                        // left, which is the same place a strip keeps its own:
-                        // one press away from a window somebody is reading
-                        // across.
-                        <button
-                            type="button"
-                            class="btn btn-input"
-                            data-test="routing-effect-menu"
-                            title={self.l10n.text("routing-effect-menu")}
-                            onclick={ctx.link().callback(move |e: MouseEvent| {
-                                Msg::ToggleMenu(Some((
-                                    host,
-                                    plugin,
-                                    f64::from(e.client_x()),
-                                    f64::from(e.client_y()),
-                                )))
-                            })}
-                        >
-                            <span class="icon ellipsis-horizontal" />
-                        </button>
-                        </div>
-                    </h4>
+                            // Everything about this effect that is set once and
+                            // left, which is the same place a strip keeps its own:
+                            // one press away from a window somebody is reading
+                            // across.
+                            <button
+                                type="button"
+                                class="btn btn-input"
+                                data-test="routing-effect-menu"
+                                title={self.l10n.text("routing-effect-menu")}
+                                onclick={ctx.link().callback(move |e: MouseEvent| {
+                                    Msg::ToggleMenu(Some((
+                                        host,
+                                        plugin,
+                                        f64::from(e.client_x()),
+                                        f64::from(e.client_y()),
+                                    )))
+                                })}
+                            >
+                                <span class="icon ellipsis-horizontal" />
+                            </button>
+                            </div>
+                        </h4>
 
-                    {keys}
-                    {taps}
-                </section>
+                        {keys}
+                        {taps}
+                    </section>
+                })
             })
-        })
-        .collect::<Vec<_>>();
+            .collect::<Vec<_>>();
 
         html! {
             <div class="rows">
