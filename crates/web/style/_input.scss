@@ -365,8 +365,7 @@ input {
         color: $dark-text-color;
     }
 
-    @include focus-ring;
-    @include control-motion;
+    @include pressable;
 }
 
 // **A choice's control, which is the choice**: it names the current option and

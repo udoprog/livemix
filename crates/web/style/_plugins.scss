@@ -270,8 +270,7 @@
     background: transparent;
     cursor: pointer;
 
-    @include focus-ring;
-    @include control-motion;
+    @include pressable;
 
     &:hover {
         background: $hover-color;

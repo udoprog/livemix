@@ -91,6 +91,15 @@ $hover-background-color: color.scale($input-background-color, $lightness: 6%);
 // whatever it happens to sit on rather than replacing it.
 $hover-color: rgba($light-color, 0.12);
 
+// **The same wash again, for the moment a control is actually being held.** One
+// step further than the hand resting on it, and the same white over any ground,
+// so a press reads the same on a glyph on a titlebar as on a lit mute — the two
+// have nothing else in common to say it with. See `press-response`, which is
+// what stops a desk full of buttons from being a desk full of pictures of
+// buttons: every one of them answered a hover and none of them answered a
+// press, and on a mixer the state a press asks for is a round trip away.
+$press-color: rgba($light-color, 0.22);
+
 // The text colours lean the same few degrees cool as the grounds they sit on;
 // text tinted against its ground reads as a different material rather than as
 // writing on it.

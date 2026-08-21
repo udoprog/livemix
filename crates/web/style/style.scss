@@ -265,8 +265,7 @@ h6 {
         cursor: pointer;
     }
 
-    @include focus-ring;
-    @include control-motion;
+    @include pressable;
 
     @include block-variant($text-color, $hover: true);
     @include block-variants($hover: true);
@@ -300,8 +299,7 @@ h6 {
     cursor: pointer;
 
     @include ring($border-color);
-    @include focus-ring;
-    @include control-motion;
+    @include pressable;
 
     &:hover {
         background: $hover-background-color;
@@ -569,8 +567,7 @@ status {
     border-radius: $border-radius;
 
     @include ring($border-color);
-    @include focus-ring;
-    @include control-motion;
+    @include pressable;
 
     .icon {
         flex: 0 0 auto;

@@ -143,6 +143,43 @@
         opacity $transition-fast ease;
 }
 
+// What being *held* looks like, which until now was nothing at all: the three
+// `:active` rules in this tree are all `cursor: grabbing`, so every button in
+// the application answered the hand hovering over it and none of them answered
+// the press. On a desk that matters more than it does elsewhere — what a press
+// asks for is a round trip away, so between the press and the answer there was
+// no evidence the press had landed, which is exactly the moment a control is
+// pressed a second time.
+//
+// A wash laid over whatever ground the control has rather than a colour
+// replacing it, so this is one declaration for a glyph on a titlebar, a tinted
+// block, a lit mute and a tab alike — the four have no ground in common and
+// nothing else to say it with. `background-image` because that is the layer
+// above `background-color`: a variant's own tint, a strip's port colour and a
+// disabled control's wash are all set there and none of them is disturbed.
+//
+// **Not a transform and not a filter**, for the reason `control-motion` gives
+// and one more: both make an element a containing block for `position: fixed`,
+// and every menu in this application is fixed and placed from viewport
+// coordinates.
+@mixin press-response {
+    &:active:not(:disabled):not(.disabled) {
+        background-image: linear-gradient($press-color, $press-color);
+    }
+}
+
+// Everything a control does about the hand: the ring where it was reached by
+// keyboard, the wash under a hover, and the deeper one while it is held.
+//
+// Nine rules already asked for the first two together, one after the other,
+// which is a vocabulary in everything but name — and the day a fourth answer is
+// added it is these nine that have to be found again.
+@mixin pressable($offset: 1px) {
+    @include focus-ring($offset);
+    @include control-motion;
+    @include press-response;
+}
+
 // **A number the controls beside it move**: the playhead's clock, the zoom's
 // span. Not a control — there is nowhere to press — but part of the run all the
 // same, so it stands on the ground a control does at the same height with the

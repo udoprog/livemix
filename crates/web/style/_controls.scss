@@ -34,8 +34,7 @@ block {
     // **A block a hand can reach without a pointer says where the hand is.**
     // The ring is the house's own; see `focus-ring`, which this treatment
     // became.
-    @include focus-ring;
-    @include control-motion;
+    @include pressable;
 
     // A block whose whole label is a glyph: inset it so it reads as a symbol on
     // a button rather than as a filled tile, and paint it in the colour the
