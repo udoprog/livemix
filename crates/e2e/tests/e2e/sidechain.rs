@@ -523,6 +523,48 @@ pub async fn only_a_plugin_with_several_outputs_chooses_one(
     Ok(())
 }
 
+/// An effect's own window reads its outputs and the links standing on them.
+///
+/// Below the parameters: what each output is producing, whether the chain
+/// carries on with it, and every port a tap delivers it to. The links are made
+/// in the routing window; what this asserts is that making one shows up where
+/// the effect is being worked, without that window having to be open.
+#[tracing::instrument(skip_all)]
+pub async fn an_effects_window_reads_its_outputs_and_links(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const OUT_ROW: &str = "[data-test='plugin-out-row']";
+    const OUT_CHAIN: &str = "[data-test='plugin-out-chain']";
+    const OUT_TAP: &str = "[data-test='plugin-out-tap']";
+
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+    press_effects(driver).await?;
+    add_plugin(driver, REVERB).await?;
+    open_plugin(driver, REVERB).await?;
+    driver.wait_count(EDITOR, 1).await?;
+
+    // Three outputs, each a row of the panel; the chain carries the main one,
+    // and nothing is tapped anywhere yet.
+    driver.wait_count(OUT_ROW, 3).await?;
+    driver.wait_count(OUT_CHAIN, 1).await?;
+    driver.wait_count(OUT_TAP, 0).await?;
+
+    // Tap the main output into the one destination, from the window links are
+    // made in. Three outputs against one port is three cells, main first.
+    driver.open_window("status-routing").await?;
+    driver.wait_count(TAP_OFF, 3).await?;
+    driver.press_nth(TAP_OFF, 0).await?;
+    driver.wait_count(TAP_ON, 1).await?;
+
+    // And the effect's own window says so, naming the destination.
+    driver.wait_count(OUT_TAP, 1).await?;
+    driver.wait_texts(OUT_TAP, ["output1"]).await?;
+
+    Ok(())
+}
+
 /// Whether the chain carries on with an effect is on the effect's own window,
 /// beside which output it carries — the same switch the routing window offers,
 /// saying the same words, because it is the same fact about the same slot.

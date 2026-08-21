@@ -436,6 +436,72 @@
     }
 }
 
+// What each of the plugin's outputs is producing, and where it goes: the
+// effect's own reading of the wiring the routing window makes. Below the
+// parameters because none of it is one — the controls above shape the signal,
+// and this says what is leaving with it.
+.plugin-outs {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-sm;
+    font-size: 0.78em;
+}
+
+.plugin-outs-name {
+    color: $hint-color;
+}
+
+// One output: its band, with the meter reading what it is producing, and the
+// links standing on it beside it. The band takes a fixed share so the rows
+// line up down the panel; the chips wrap in the room that is left.
+.plugin-out-row {
+    display: flex;
+    align-items: center;
+    gap: $padding;
+
+    > channel {
+        flex: 0 0 auto;
+        min-width: $field-width-sm;
+        max-width: $channel-max;
+    }
+
+    > .chips {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+}
+
+// The chain carrying on with an output is a link like the taps beside it, but
+// it is set elsewhere (the row above the parameters), so it reads rather than
+// presses.
+.plugin-out-chain {
+    display: inline-flex;
+    align-items: center;
+    gap: $text-gap-sm;
+    opacity: 0.7;
+    white-space: nowrap;
+
+    > .icon {
+        height: 1em;
+    }
+}
+
+// A destination a tap delivers into, in that port's own colours; pressing it
+// opens the routing window narrowed to this effect, which is where the link is
+// made and broken. The compound selector is what lets the port's colour win
+// over `.chip`'s own ground, which is emitted after this partial.
+.chip.plugin-out-tap {
+    display: inline-flex;
+    align-items: center;
+    gap: $text-gap-sm;
+
+    @include port-colour;
+
+    > .icon {
+        height: 1em;
+    }
+}
+
 // The point on the source the key is taken from, said beside the source rather
 // than only inside the menu: a link read as "input1" alone is half a link.
 .plugin-sidechain-tap {

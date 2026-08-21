@@ -15,12 +15,14 @@ use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::insertion_toggle;
-use crate::components::{ControlAddress, PluginPicker, plugin_curve, plugin_icon};
+use crate::components::{
+    Channel, ControlAddress, PluginOutsWatch, PluginPicker, SampleSource, plugin_curve, plugin_icon,
+};
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::{Carry, ContextMenu, OpenWindows, Over, SizeWatch};
+use crate::ui::{Carry, ContextMenu, OpenWindows, Over, RoutingFilter, SizeWatch};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -112,6 +114,9 @@ pub(crate) enum Msg {
     /// Say whether the chain carries on with what this plugin produced at all,
     /// which is the question beside that one: off is an effect in a send.
     ToggleInChain(PluginId),
+    /// Open the routing window narrowed to this effect, which is where the
+    /// links the outputs panel reads are made.
+    ShowEffectRoutes(PluginId),
     /// Work on one section of the equalizer being edited.
     SelectSection(Section),
     /// Engage or bypass one of its sections.
@@ -592,6 +597,11 @@ impl Component for Plugins {
                 self.global
                     .set_plugin_in_chain(host, plugin_id, !plugin.in_chain);
                 true
+            }
+            Msg::ShowEffectRoutes(plugin_id) => {
+                self.windows
+                    .show_routing(RoutingFilter::effect(host, plugin_id));
+                false
             }
             Msg::SelectSection(section) => {
                 // Choosing a section is working on this editor, which is also
@@ -1160,6 +1170,118 @@ impl Plugins {
                 {head}
                 {self.chain_output(ctx, plugin)}
                 {body}
+                {self.outs_panel(ctx, plugin)}
+            </div>
+        }
+    }
+
+    /// What each of this plugin's outputs is producing, and where it goes: the
+    /// links standing on each, read from where the effect is worked.
+    ///
+    /// Below the parameters because none of it is one — the controls above
+    /// shape the signal, and this says what is leaving with it. The links
+    /// themselves are *made* in the routing window, so every press here opens
+    /// it, narrowed to this effect; what this panel adds is being able to see,
+    /// without leaving the effect, that something is coming out and where it is
+    /// going.
+    fn outs_panel(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
+        let host = ctx.props().host;
+        let id = plugin.id;
+
+        // The host strip's colours, which are the effect's own everywhere it is
+        // drawn: a plugin processes whatever the strip hands it and has no
+        // layout or colours of itself.
+        let style = match host {
+            ChainHost::Port { id } => self.global.ports().borrow().get(&id).map(|p| p.style),
+            ChainHost::Bus { id } => self.global.buses().borrow().get(&id).map(|b| b.style),
+        }
+        .unwrap_or_default();
+
+        let ports = self.global.ports().borrow();
+        let link = ctx.link();
+        let open = link.callback(move |()| Msg::ShowEffectRoutes(id));
+
+        let rows = plugin
+            .outputs()
+            .iter()
+            .enumerate()
+            .map(|(index, out)| {
+                let output = index as u8;
+
+                // The chain, where this is the output it carries on with — a
+                // link like the taps beside it, except that it is set in the
+                // row above rather than in the routing window.
+                let chain = (plugin.in_chain && plugin.output == output).then(|| {
+                    html! {
+                        <span
+                            class="plugin-out-chain"
+                            data-test="plugin-out-chain"
+                            title={self.l10n.text("fx-out-chain-hint")}
+                        >
+                            <span class="icon link" aria-hidden="true" />
+                            <span>{self.l10n.text("fx-out-chain")}</span>
+                        </span>
+                    }
+                });
+
+                let taps = plugin
+                    .taps
+                    .iter()
+                    .filter(|tap| tap.output == output)
+                    .map(|tap| {
+                        // A destination that has gone away is still what the
+                        // tap names, so it says so rather than disappearing.
+                        let (name, style) = match ports.get(&tap.port) {
+                            Some(port) => (AttrValue::from(port.name.clone()), port.style),
+                            None => (self.l10n.text("fx-out-tap-missing"), Style::default()),
+                        };
+
+                        html! {
+                            <button
+                                type="button"
+                                class="chip plugin-out-tap"
+                                style={style.port_style()}
+                                title={self.l10n.text("window-routing-open")}
+                                data-test="plugin-out-tap"
+                                onclick={link.callback(move |_: MouseEvent| {
+                                    Msg::ShowEffectRoutes(id)
+                                })}
+                            >
+                                <span class="icon arrow-turn-down-right" aria-hidden="true" />
+                                <span>{name}</span>
+                            </button>
+                        }
+                    })
+                    .collect::<Vec<_>>();
+
+                html! {
+                    <div class="plugin-out-row" data-test="plugin-out-row">
+                        <Channel
+                            {style}
+                            source={SampleSource::PluginOut(host, id, output)}
+                            onclick={Some(open.clone())}
+                            title={self.l10n.text("window-routing-open")}
+                        >{out.name}</Channel>
+                        <div class="chips">
+                            {chain}
+                            {for taps}
+                        </div>
+                    </div>
+                }
+            })
+            .collect::<Vec<_>>();
+
+        html! {
+            <div class="plugin-outs" data-test="plugin-outs">
+                <span class="plugin-outs-name" title={self.l10n.text("fx-outs-hint")}>
+                    {self.l10n.text("fx-outs")}
+                </span>
+                {for rows}
+                // The ask behind the meters above: the outputs are rendered
+                // while this panel is on screen, so each bar reads what its
+                // output is producing whether or not anything is wired to it
+                // yet.
+                <PluginOutsWatch {host} plugin={id} />
             </div>
         }
     }
