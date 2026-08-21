@@ -342,7 +342,15 @@
     display: flex;
     align-items: center;
     gap: $text-gap;
-    padding: $padding-sm $padding;
+    // **One number, both ways.** It was `$padding-sm $padding`, and what that
+    // reads as is a bar padded twice as far at the ends as at the edges: a
+    // titlebar button is a square with its own glyph inset, so the ink at the
+    // right stood sixteen pixels from the panel while the ink at the top stood
+    // twelve. The even one is the larger, not the smaller — at four the cross
+    // that closes the window is against the corner of the panel, and this is
+    // the inset `.window-body` keeps below, so the name in the head and the
+    // first thing under it now begin at the same place.
+    padding: $padding;
     font-weight: bold;
     user-select: none;
     cursor: grab;
