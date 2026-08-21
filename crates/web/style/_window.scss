@@ -100,7 +100,7 @@
     &-drop-region {
         flex: 1 1 0;
         min-height: 0;
-        border-radius: $border-radius;
+        border-radius: $border-radius-lg;
         background: color.change($primary-color, $alpha: 0.22);
         pointer-events: none;
 
@@ -163,7 +163,7 @@
         // both docked and floating boxes alike, and the tab that is up is lit
         // rather than being continuous with anything; see `.window-tabs`.
         background: var(--background-color);
-        border-radius: $border-radius;
+        border-radius: $border-radius-lg;
         // One declaration; see `.context-menu`. The edge is drawn inside the box
         // rather than around it, so a floating window is exactly as big as a
         // docked one holding the same thing.
@@ -209,13 +209,18 @@
     min-width: 0;
     min-height: 0;
     background: $input-background-color;
-    // The same corner every control, menu and floating box already wears. A
-    // docked panel deliberately carries no chrome — no border, no tinted bar —
-    // but a corner is geometry rather than chrome, and it was the one
-    // square-cut thing on a surface where everything down to a 4px meter rule
-    // is rounded. `overflow: hidden` was already here, so the corners clip
-    // whatever the panel holds.
-    border-radius: $border-radius;
+    // A surface's corner, which is a step softer than the controls standing on
+    // it: a panel cut to the same radius as the button inside it reads as a
+    // bigger button. A docked panel deliberately carries no chrome — no border,
+    // no tinted bar — but a corner is geometry rather than chrome, and it was
+    // the one square-cut thing on a surface where everything down to a 4px
+    // meter rule is rounded. `overflow: hidden` was already here, so the
+    // corners clip whatever the panel holds.
+    //
+    // **The box's own frame is cut to the same radius** (`.window-floating`),
+    // and has to be: the panel fills the frame and the frame clips it, so two
+    // radii would show as a sliver of the workspace's colour in each corner.
+    border-radius: $border-radius-lg;
     overflow: hidden;
 }
 

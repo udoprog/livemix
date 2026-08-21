@@ -34,7 +34,7 @@
     padding: $padding-xl;
 
     background: $input-background-color;
-    border-radius: $border-radius;
+    border-radius: $border-radius-lg;
     // Put up in front of the work and taken down again, so it stands at the
     // further of the two heights; see `raised`, which this rule's own comment
     // asked four other rules to copy.

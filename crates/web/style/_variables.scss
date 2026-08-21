@@ -52,8 +52,19 @@ $text-gap-lg: 0.75em;
 // Two radii: the one every control is cut to, and the one for things too small
 // to take it: a token, a swatch, a 4px meter rule, where the full radius would
 // eat the whole shape.
+// Three radii, and the ladder is about *what the corner belongs to* rather
+// than about size: `sm` is for things too small to take the full cut — a
+// token, a swatch, a 4px meter rule, where the radius would eat the shape —
+// the middle one is every control, and `lg` is the surfaces a control stands
+// *in*: a panel, a menu, a bubble, a floating box.
+//
+// A panel cut to the same radius as the button inside it reads as a bigger
+// button; what says "this is the thing the controls are on" is that its corner
+// is softer than theirs. One step, not a scale — the two have to be
+// tellable apart at a glance and there is nothing between them worth having.
 $border-radius-sm: 2px;
 $border-radius: 5px;
+$border-radius-lg: 8px;
 
 // How thick a ring is; see `ring` in `_mixins.scss`. One width, so a highlight
 // is the same weight wherever it is drawn.

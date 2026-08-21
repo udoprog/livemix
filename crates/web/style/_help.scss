@@ -42,7 +42,7 @@ help-panel {
 
     padding: $padding-xl;
     background: $input-background-color;
-    border-radius: $border-radius;
+    border-radius: $border-radius-lg;
 
     @include raised($lifted: true);
 
