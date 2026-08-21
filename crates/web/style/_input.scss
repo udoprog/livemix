@@ -16,7 +16,6 @@ input {
 // is not always in a form: moving one between views must not silently unstyle
 // it.
 .input-text, .input-color {
-    box-sizing: border-box;
     margin: 0;
 
     @include control-height;

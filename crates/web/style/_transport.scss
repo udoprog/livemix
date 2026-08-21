@@ -39,7 +39,6 @@ input.transport-clock {
     border: 1px solid $border-color;
     color: $text-color;
     font-size: inherit;
-    box-sizing: border-box;
 
     &:focus {
         border-color: $link-color;

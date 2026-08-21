@@ -21,7 +21,6 @@ channel {
     height: $input-height;
     gap: $text-gap-sm;
 
-    box-sizing: border-box;
     padding: 0 $padding-lg;
     overflow: hidden;
 
@@ -285,7 +284,6 @@ group {
     // across whatever width the strips settled on, a percentage resolves
     // against the group only once it has one, so it cannot feed back into it.
     .group-title {
-        box-sizing: border-box;
         width: 0;
         min-width: 100%;
 
@@ -354,7 +352,6 @@ pages {
 // following it. Sizing the square first and letting the text find its own way
 // into it is what put a line break in the middle of a number.
 page {
-    box-sizing: border-box;
     flex: 0 0 auto;
     min-width: $input-height;
     aspect-ratio: 1;
@@ -799,7 +796,6 @@ workspace {
     // Every group is as tall as the surface, which only holds if the surface is
     // given the whole of the box it is in rather than being sized by the strips
     // and letting the window body scroll them.
-    box-sizing: border-box;
     height: 100%;
     min-height: 0;
 

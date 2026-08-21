@@ -262,7 +262,6 @@
     // The same height the timeline beside it takes, so the two halves of a lane
     // stay one row however tall it has been dragged.
     height: var(--lane-height);
-    box-sizing: border-box;
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -362,7 +361,6 @@ span.tracks-name {
     justify-content: center;
     gap: 1px;
 
-    box-sizing: border-box;
     padding: $padding-sm * 0.5 $padding-sm;
     border-radius: $border-radius;
     overflow: hidden;
@@ -398,7 +396,6 @@ span.tracks-name {
 // they can be used is the ring under the pointer, drawn on the box rather than
 // around it because a border appearing on hover would move the text under it.
 %tracks-band-line {
-    box-sizing: border-box;
     width: 100%;
     margin: 0;
     padding: 1px 2px;
@@ -662,7 +659,6 @@ span.tracks-name {
     align-items: center;
     justify-content: center;
 
-    box-sizing: border-box;
     min-height: $input-height * 1.5;
     margin: $padding-sm;
     padding: 0;
@@ -719,7 +715,6 @@ span.tracks-name {
     // which on a lane dragged short is most of it.
     top: calc(var(--take-top) + #{$padding * 0.5});
     height: calc(var(--take-height) - #{$padding});
-    box-sizing: border-box;
     background: color.scale($primary-color, $lightness: -30%);
     border: 1px solid color.scale($primary-color, $lightness: 10%);
     cursor: grab;
