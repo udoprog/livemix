@@ -42,6 +42,23 @@ section {
 html {
     width: 100%;
     height: 100%;
+
+    // Both are inherited, so the root says it once for every scroll container
+    // in the application: a thin thumb in the overlay wash, on no track — the
+    // browser's own light chrome was the one element on the desk still drawn
+    // for a white page. Thin rather than none: `scrollbar-width: none` stays a
+    // per-place decision (the strip run hides its own on purpose), where this
+    // is only how the ones that remain are dressed.
+    scrollbar-width: thin;
+    scrollbar-color: rgba($light-color, 0.18) transparent;
+}
+
+// What being selected looks like: the accent, as a wash rather than the
+// browser's own blue — the one ground on the desk that never came from a
+// token. The text keeps its colour; a third of the primary is a marker over
+// it, not a new surface under it.
+::selection {
+    background: rgba($primary-color, 0.35);
 }
 
 body {
