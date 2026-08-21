@@ -949,19 +949,23 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
     // a number, because the number is `$input-height` on a desktop and
     // `$input-height-touch` under a thumb — what has to hold is that a tab is
     // whichever of the two everything else in the row is.
-    async fn tall(driver: &TestDriver, selector: &str) -> Result<f64> {
+    async fn measured(driver: &TestDriver, selector: &str, property: &str) -> Result<f64> {
         let found = driver.find_all(By::Css(selector)).await?;
 
         let first = found
             .first()
             .with_context(|| format!("{selector}: nothing to measure"))?;
 
-        let height = first.css("height").await?;
+        let length = first.css(property).await?;
 
-        height
+        length
             .trim_end_matches("px")
             .parse()
-            .with_context(|| format!("{selector}: {height:?} is not a height"))
+            .with_context(|| format!("{selector}: {length:?} is not a {property}"))
+    }
+
+    async fn tall(driver: &TestDriver, selector: &str) -> Result<f64> {
+        measured(driver, selector, "height").await
     }
 
     // The bar the tabs are in, and a button at the other end of that same bar.
@@ -993,6 +997,23 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
 
     ensure!(!named.is_empty(), "a tab carries no name to hover for");
 
+    // **The cross that closes it is a square.** It was a glyph with a little
+    // padding either side, so the ground that lights under the pointer was a
+    // squat rectangle — which is the one thing on the bar that is not shaped
+    // like something to press.
+    const CLOSE: &str = ".window-tabs .tab.active .tab-close";
+
+    let down = tall(driver, CLOSE).await?;
+    let across = measured(driver, CLOSE, "width").await?;
+
+    ensure!(
+        (across - down).abs() < 1.0,
+        "the cross that closes a tab is not square: {across} by {down}"
+    );
+
+    // Held under the pointer for the picture, since the ground it is being
+    // asked about is the one it only wears while it is being aimed at.
+    driver.find_one_by(CLOSE).await?.hover().await?;
     driver.snapshot("window-tabs").await?;
 
     // Squeezed, the names go and the icons stay: what a tab is called is on the

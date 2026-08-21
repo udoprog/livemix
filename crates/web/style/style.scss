@@ -641,15 +641,32 @@ status {
     @include bare-button;
 
     flex: 0 0 auto;
-    border-radius: $border-radius-sm;
+
+    // **A square, cornered like everything else that is pressed.** It was a
+    // glyph with a little padding either side, so what lit under the pointer
+    // was a squat rectangle the height of the cross — narrower than it was
+    // wide, cut to a radius small enough to read as square, and nothing like
+    // the buttons at the other end of the same bar. A target is a shape, not a
+    // margin around a picture: the box is stated here and the cross is centred
+    // in it, the same way `.window-btn` holds its own glyph.
+    //
+    // Sized in `em` rather than at `control-height`, because this stands
+    // *inside* a control rather than beside one — a second full-height button
+    // in a tab is a tab that is all button — and so that it grows with the row
+    // it is in when the type does.
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5em;
+    height: 1.5em;
+    border-radius: $border-radius;
     color: $hint-color;
     opacity: 0;
     pointer-events: none;
 
-    // Room to be hit, taken back out of the tab's own padding so a tab with a
-    // cross is no wider than the glyph makes it.
-    padding: 0 $padding-xs;
-    margin-right: -$padding-xs;
+    // No margin pulling it into the tab's own edge: at a glyph's width that
+    // bought a couple of pixels back, and at a square's it sits the ground on
+    // top of the corner the tab is cut to.
 
     .icon {
         height: 0.85em;
