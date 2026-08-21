@@ -71,8 +71,14 @@ $ring-width: 1px;
 $light-color: #ffffff;
 $dark-color: #000000;
 
-$background-color: #2a2a2a;
-$input-background-color: #222222;
+// Both grounds lean slightly cool rather than sitting on dead-neutral grey:
+// the desaturated blue is what makes a dark surface read as a made thing
+// instead of an unlit one, and it is the ground the desks this lives beside
+// (DAWs, editors, the desktop's own dark theme) have settled on. The lean is
+// deliberately faint — the port colours, the meters and the plots are the
+// saturated things here, and the ground's job is to stay under them.
+$background-color: #26282d;
+$input-background-color: #1e2024;
 
 // A line between two things, and the wash under the one being pointed at. Both
 // are the input background lifted rather than colours of their own, so a change
@@ -85,16 +91,22 @@ $hover-background-color: color.scale($input-background-color, $lightness: 6%);
 // whatever it happens to sit on rather than replacing it.
 $hover-color: rgba($light-color, 0.12);
 
-$text-color: #d9d9d9;
+// The text colours lean the same few degrees cool as the grounds they sit on;
+// text tinted against its ground reads as a different material rather than as
+// writing on it.
+$text-color: #d8dade;
 // Headings are the body colour today and named all the same, because a heading
 // is a role and the day it stops being the body colour is the day one line here
 // has to change rather than forty selectors.
 $heading-color: $text-color;
-$hint-color: #999999;
-$light-text-color: #fafafa;
+$hint-color: #979ba1;
+$light-text-color: #f8f9fb;
 $dark-text-color: #101010;
 
-$primary-color: #81b1b4;
+// A shade more chroma than the near-grey teal it was: on the cooler ground the
+// old value read as another grey, and the accent is the one colour that has to
+// say "this is the chosen one" from across a desk.
+$primary-color: #79bec5;
 // The accent that marks a *selection*: a chosen tab, the section being edited,
 // the curve a plot is drawn in. Lifted out of the primary rather than picked
 // separately: the two were two hand-written teals ten percent apart, which is
