@@ -291,6 +291,74 @@ pub async fn an_effect_is_routed_in_the_matrix(
     Ok(())
 }
 
+/// **A routing window narrowed to one effect shows that effect and nothing
+/// else.**
+///
+/// The filter is what every press that opens the routing *through* an effect
+/// asks for — the effect window's own button, a destination chip in its
+/// outputs panel, the row in its matrix menu — so it is also the default view
+/// arrived at from one. The way back is the titlebar's own clear, exactly as
+/// for a window narrowed to a port or a bus.
+#[tracing::instrument(skip_all)]
+pub async fn a_routing_window_narrows_to_one_effect(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const MENU: &str = "[data-test='routing-effect-menu']";
+    const ONLY: &str = "[data-test='routing-only-effect']";
+    const CLEAR: &str = "[data-test='clear-filter']";
+
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 1).await?;
+
+    // Two effects on two strips, so narrowing has something to leave out.
+    for (index, kind) in [(0, "builtin:compressor"), (1, "builtin:reverb")] {
+        driver
+            .press_nth("strip[data-target-type='port'] [data-test='plugins']", index)
+            .await?;
+        driver
+            .find_one_by("[data-test='plugin-add']")
+            .await?
+            .click()
+            .await?;
+        driver
+            .press_nth(".plugin-chains.adding [data-test='plugin-drop-zone']", 0)
+            .await?;
+        driver
+            .press_nth(&format!("[data-test='plugin-pick'][data-kind='{kind}']"), 0)
+            .await?;
+    }
+
+    driver.open_window("status-routing").await?;
+
+    // Everything: the direct matrix, the bus, and both effects.
+    driver.wait_count(DIRECT, 1).await?;
+    driver.wait_count(BUS_MATRIX, 1).await?;
+    driver.wait_count(EFFECT, 2).await?;
+
+    // Narrowed to the compressor, everything else leaves the window with it.
+    driver.press_nth(MENU, 0).await?;
+    driver.press_nth(ONLY, 0).await?;
+
+    driver.wait_count(EFFECT, 1).await?;
+    driver.wait_count(DIRECT, 0).await?;
+    driver.wait_count(BUS_MATRIX, 0).await?;
+    driver
+        .wait_texts(
+            &format!("{EFFECT} .matrix-title channel"),
+            ["Compressor on input1"],
+        )
+        .await?;
+
+    // And the titlebar's clear widens it back to the whole graph.
+    driver.press_nth(CLEAR, 0).await?;
+    driver.wait_count(EFFECT, 2).await?;
+    driver.wait_count(DIRECT, 1).await?;
+    driver.wait_count(BUS_MATRIX, 1).await?;
+
+    Ok(())
+}
+
 /// **What an effect is wired to is the matrix; what it *does* is its own
 /// window.**
 ///

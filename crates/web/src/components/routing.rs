@@ -987,6 +987,13 @@ impl Component for Routing {
             Some(bus) => effect.host == ChainHost::Bus { id: bus },
             None => true,
         })
+        // A window narrowed to one effect shows that effect and nothing else —
+        // which is what the filter *is*, and what every press that opens the
+        // routing through an effect asks for.
+        .filter(|effect| match filter_effect {
+            Some((host, id)) => effect.host == host && effect.id == id,
+            None => true,
+        })
         .filter_map(|effect| {
             let outs = dsp::descriptor(effect.kind).outputs;
             let keyed = dsp::descriptor(effect.kind).takes_sidechain();

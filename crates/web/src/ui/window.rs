@@ -1353,6 +1353,34 @@ impl WindowKind {
                 ))
             }
             WindowKind::Routing(filter) => {
+                // Titled after the effect and the strip it runs on, exactly as
+                // the effect's own window is: that pair is what tells two of
+                // these apart.
+                if let Some((host, plugin_id)) = filter.effect {
+                    let plugins = global.plugins().borrow();
+
+                    let Some(plugin) = plugins.chain(host).iter().find(|p| p.id == plugin_id)
+                    else {
+                        return l10n.text("window-routing");
+                    };
+
+                    let name = match host {
+                        ChainHost::Port { id } => {
+                            let ports = global.ports().borrow();
+                            ports.get(&id).map(|p| p.name.clone()).unwrap_or_default()
+                        }
+                        ChainHost::Bus { id } => {
+                            let buses = global.buses().borrow();
+                            buses.get(&id).map(|b| b.name.clone()).unwrap_or_default()
+                        }
+                    };
+
+                    return AttrValue::from(l10n.msg(
+                        "window-routing-effect",
+                        &args([("kind", plugin.kind.label().to_owned()), ("host", name)]),
+                    ));
+                }
+
                 if let Some(bus_id) = filter.bus {
                     let buses = global.buses().borrow();
                     let name = buses.get(&bus_id).map(|b| b.name.as_str()).unwrap_or("?");

@@ -126,6 +126,7 @@ e2e::harness! {
         a_direct_out_is_routed_a_channel_at_a_time,
         a_routing_window_draws_the_kinds_it_is_asked_for,
         an_effect_is_routed_in_the_matrix,
+        a_routing_window_narrows_to_one_effect,
         an_effects_own_window_and_settings_are_one_press_away,
     },
     rules::{

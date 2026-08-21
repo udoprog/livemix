@@ -700,6 +700,7 @@ status-raw = Show what livemix has actually stored, key by key
 # verb every route in livemix is described with, ends swapped.
 window-routing-port = Routing · { $direction } · { $name }
 window-routing-bus = Routing · { $name }
+window-routing-effect = Routing · { $kind } on { $host }
 window-graph-inputs = Inputs
 window-graph-outputs = Outputs
 window-graph-port = { $side } · { $name }
