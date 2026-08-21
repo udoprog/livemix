@@ -64,6 +64,19 @@ body {
     // Once, here: everything else inherits, and the two places that mean the
     // monospace face say `$monospace-font`.
     font-family: $font-stack;
+    // **Every sentence in the application was set solid.** Meyer's reset puts
+    // `line-height: 1` on the body — right for 2011, where a reset's job was to
+    // take the browser's own leading off before a page put its own back, and
+    // this tree never put any back. So a hint that wrapped, a refusal, an empty
+    // panel's explanation and every menu row long enough to run to two lines had
+    // their descenders against the next line's ascenders. The manual was the one
+    // place that noticed, and it says `1.55` locally.
+    //
+    // A line is set once, here, and given up only where leading is not a height:
+    // the six rules that already pin `1` are readings and glyphs sized by
+    // their own box, and `vertical-text` gives it up because a sideways line's
+    // leading is measured *across* the column.
+    line-height: $line-height;
     color: $text-color;
     background-color: var(--background-color);
 }
@@ -77,6 +90,9 @@ h4,
 h5,
 h6 {
     color: $heading-color;
+    // Short, large, and taken in at once, so it closes up: the leading that is
+    // right for a wrapped sentence is a gap between two lines of a title.
+    line-height: $line-height-heading;
 }
 
 h1,

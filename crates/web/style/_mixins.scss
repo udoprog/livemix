@@ -76,9 +76,15 @@
 // likely to be opened in. Keep it on a leaf: a transform is a containing block
 // for `position: fixed`, and every menu in the app is fixed and placed from
 // viewport coordinates.
+// **Leading is a width here, not a height**, which is the one thing that makes
+// this different from ordinary text: the line box of a sideways line is
+// measured across the column it stands in, so the body's leading would widen
+// every name column in every matrix by nearly half. A vertical header is one
+// line and never wraps, so it has no leading to give up.
 @mixin vertical-text {
     writing-mode: vertical-rl;
     transform: rotate(180deg);
+    line-height: 1;
 }
 
 // A label that carries its own explanation. The question mark sits immediately

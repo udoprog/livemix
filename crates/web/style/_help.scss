@@ -266,7 +266,7 @@ help-body {
     min-width: 0;
     min-height: 0;
     overflow-y: auto;
-    line-height: 1.55;
+    line-height: $line-height-prose;
 
     // Room for the scrollbar, so that what is as wide as the column — a picture
     // at `max-width: 100%`, a table — is not the thing the scrollbar is drawn

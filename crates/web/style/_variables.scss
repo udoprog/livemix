@@ -236,6 +236,19 @@ $font-stack: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 $font-size: 18px;
 $font-size-sm: 12px;
 
+// How far apart two lines of the same paragraph stand. Two answers: text that
+// is *read* is set at `$line-height`, and a heading — which is short, large,
+// and read in one go — closes up, because leading that is right for a wrapped
+// sentence is a gap at 1.6em. The manual asked for its own `1.55` when nothing
+// else on the desk had any at all; it is the same decision, said where every
+// other line can hear it.
+// A third answer for the one thing here that is *read* rather than consulted:
+// a page of the manual is paragraphs somebody sits down with, and prose wants
+// more air than a panel of labels does.
+$line-height: 1.4;
+$line-height-heading: 1.2;
+$line-height-prose: 1.55;
+
 // The two sub-body sizes said *against their surroundings*, in `em` because
 // what they are is a step down from wherever they stand: `detail` is a dense
 // panel's own size (the plugin editor's controls, the outputs panel, a form's
