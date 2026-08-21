@@ -358,6 +358,8 @@
     cursor: pointer;
     opacity: 0.7;
 
+    @include focus-ring;
+
     @include control-height;
     @include control-height($property: width);
 

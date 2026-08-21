@@ -233,13 +233,9 @@ input {
 
     // Reaching the mark by keyboard is what opens it, so the ring is shown only
     // then; a pointer opening one would otherwise leave a ring behind it.
-    &:focus {
-        outline: none;
-    }
+    @include focus-ring($offset: $ring-width);
 
     &:focus-visible {
-        outline: $ring-width solid $primary-color;
-        outline-offset: $ring-width;
         border-radius: 50%;
     }
 }
@@ -369,6 +365,8 @@ input {
         background: $primary-color;
         color: $dark-text-color;
     }
+
+    @include focus-ring;
 }
 
 // **A choice's control, which is the choice**: it names the current option and

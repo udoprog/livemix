@@ -107,6 +107,31 @@
     box-shadow: inset 0 0 0 $width $color;
 }
 
+// The ring keyboard focus wears, wherever it lands.
+//
+// Only where it was reached *by keyboard* — a control is lit by being pressed,
+// and a ring left behind by a pointer is a second thing on screen claiming to
+// be the current one. Outside the box rather than inset, because a control's
+// own tint is a fill: an inset ring on a lit mute is a line inside a red
+// square, which is the one place it cannot be seen.
+//
+// This was `Block`'s treatment, hand-written there and at two other sites while
+// everything else pressed fell back to the browser's own ring — a grey box
+// around some controls and nothing around others is two answers to where the
+// hand is. Fields and the fader keep their inset swap (`ring($primary-color)`
+// on `:focus`): a field's outline is already a ring, and lighting it is a
+// change of colour rather than a second line around the first.
+@mixin focus-ring($offset: 1px) {
+    &:focus {
+        outline: none;
+    }
+
+    &:focus-visible {
+        outline: $ring-width solid $primary-color;
+        outline-offset: $offset;
+    }
+}
+
 // **A number the controls beside it move**: the playhead's clock, the zoom's
 // span. Not a control — there is nowhere to press — but part of the run all the
 // same, so it stands on the ground a control does at the same height with the
