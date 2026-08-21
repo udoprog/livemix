@@ -720,6 +720,44 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Pin whatever scrolls this element sideways to the far end of its travel.
+    ///
+    /// **The nearest ancestor that actually scrolls**, found by asking rather
+    /// than named by the caller: which box holds the overflow is the very thing
+    /// a test about scrolling is asking after, and a selector here would be the
+    /// test agreeing with the stylesheet by construction.
+    ///
+    /// `scroll_into_view` is not this. That one stops as soon as the element is
+    /// visible, which is short of the end of the travel — and the end is where a
+    /// scroll container's trailing padding either exists or turns out never to
+    /// have been reachable.
+    pub async fn scroll_to_far_end(&self, element: &TestElement) -> Result<()> {
+        tracing::trace!("Scrolling an element's box to the end of its travel");
+
+        // **Asked of the computed style, not of `scrollWidth` alone.** An
+        // element with `overflow: visible` reports the width of what is hanging
+        // out of it too, so a walk that only compared the two would stop at the
+        // first box the content is wider than — which is the box that does *not*
+        // scroll, and setting `scrollLeft` on one of those does nothing at all,
+        // silently.
+        let script = "let node = arguments[0].parentElement; \
+             while (node) { \
+                 const how = getComputedStyle(node).overflowX; \
+                 if ((how === 'auto' || how === 'scroll') \
+                     && node.scrollWidth > node.clientWidth) { \
+                     break; \
+                 } \
+                 node = node.parentElement; \
+             } \
+             if (node) { node.scrollLeft = node.scrollWidth; }";
+
+        self.inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
     /// Press the middle button over an element.
     ///
     /// **Dispatched rather than performed**, for [`Self::wheel`]'s reason: this

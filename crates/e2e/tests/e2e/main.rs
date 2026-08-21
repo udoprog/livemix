@@ -109,6 +109,7 @@ e2e::harness! {
         a_divider_evens_up_on_a_second_press,
         a_tab_closes_from_the_tab,
         a_right_click_opens_the_windows_own_menu,
+        a_scrolled_mixer_keeps_its_inset(desk),
         a_strips_controls_can_be_reached_by_keyboard,
     },
     persistence::{

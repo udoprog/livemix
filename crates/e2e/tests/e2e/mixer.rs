@@ -2744,3 +2744,66 @@ pub async fn a_right_click_opens_the_windows_own_menu(
 
     Ok(())
 }
+
+/// **A desk too wide for its dock keeps its inset at the far end too.**
+///
+/// The strips used to overflow all the way out to the window body, and a scroll
+/// container's own trailing padding is no part of the region a scroll can reach
+/// — so the run ended hard against the edge of the panel while it began eight
+/// pixels inside it, and the mixer read as though it had been cut off rather
+/// than scrolled. What moves is the run of strips now, in a box the body has
+/// already inset on every side.
+///
+/// Measured rather than looked at: the far end of the run against the far edge
+/// of the panel, once the last strip has been scrolled to.
+#[tracing::instrument(skip_all)]
+pub async fn a_scrolled_mixer_keeps_its_inset(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const STRIP: &str = "[data-window^='mix:'] strip";
+    const PANEL: &str = "[data-window^='mix:'] .window-panel";
+
+    // Narrow, and then given more desk than fits in it. The window is the
+    // narrow half — a browser will not open one as small as the strips would
+    // need — so the run is lengthened until it is wider than the dock: the
+    // four channels it ships with, four more, a bus and an output.
+    driver.set_window_size(560, 700).await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(STRIP, 6).await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    for _ in 0..4 {
+        driver.press_nth("[data-test='add-input']", 0).await?;
+    }
+
+    driver.wait_count(STRIP, 10).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    let panel = driver.find_one_by(PANEL).await?.rect().await?;
+
+    let strips = driver.find_all(By::Css(STRIP)).await?;
+
+    let last = strips
+        .last()
+        .context("the desk has no strips to scroll to")?;
+
+    // To the *end* of the travel and not merely into view: short of the end,
+    // every scroll container has room to spare and the question is not being
+    // asked. Which box scrolls is found rather than named, since which box that
+    // is is exactly what this is about.
+    driver.scroll_to_far_end(last).await?;
+
+    let end = last.rect().await?;
+    let inset = (panel.x + panel.width) - (end.x + end.width);
+
+    ensure!(
+        inset >= 4.0,
+        "the far end of a scrolled mixer is against the panel: {inset}px"
+    );
+
+    driver.snapshot("mixer-scrolled").await?;
+
+    Ok(())
+}

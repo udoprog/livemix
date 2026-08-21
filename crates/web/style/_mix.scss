@@ -264,6 +264,20 @@ groups {
     // faders end up stubs in a window with room to spare.
     flex: 1 1 auto;
     min-height: 0;
+
+    // **The strips are what scrolls, not the window body.**
+    //
+    // A desk wider than the dock it is in used to overflow all the way out to
+    // the body, and a scroll container's own trailing padding is no part of the
+    // region a scroll can reach — so the last strip ended hard against the edge
+    // of the panel, while the first one stood eight pixels in. Scrolled here,
+    // the box that moves is one the body has already inset on every side, and
+    // the far end of the run is as far from the panel as the near end is.
+    //
+    // It is also the honest answer to *what moves*: the bar above says what the
+    // mixer is and what is on show, which is not something to have to scroll
+    // back to reach.
+    overflow: auto;
 }
 
 group {
