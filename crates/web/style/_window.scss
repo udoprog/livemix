@@ -359,6 +359,7 @@
     opacity: 0.7;
 
     @include focus-ring;
+    @include control-motion;
 
     @include control-height;
     @include control-height($property: width);

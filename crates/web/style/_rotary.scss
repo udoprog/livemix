@@ -149,7 +149,7 @@
     z-index: 20;
 
     opacity: 0;
-    transition: opacity 80ms ease;
+    transition: opacity $transition-fast ease;
 
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius;

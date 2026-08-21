@@ -367,6 +367,7 @@ input {
     }
 
     @include focus-ring;
+    @include control-motion;
 }
 
 // **A choice's control, which is the choice**: it names the current option and

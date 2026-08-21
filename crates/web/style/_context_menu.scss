@@ -114,6 +114,7 @@
     }
 
     @include focus-ring;
+    @include control-motion;
 
     // The one being looked through now. Marked by weight rather than by a fill,
     // so that hovering another row still reads as the thing under the pointer.

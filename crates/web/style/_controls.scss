@@ -35,6 +35,7 @@ block {
     // The ring is the house's own; see `focus-ring`, which this treatment
     // became.
     @include focus-ring;
+    @include control-motion;
 
     // A block whose whole label is a glyph: inset it so it reads as a symbol on
     // a button rather than as a filled tile, and paint it in the colour the

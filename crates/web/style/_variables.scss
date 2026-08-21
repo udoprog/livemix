@@ -165,6 +165,19 @@ $plot-rule-color: rgba($light-color, 0.45);
 $plot-cursor-color: rgba($light-color, 0.55);
 
 // ---------------------------------------------------------------------------
+// Motion
+// ---------------------------------------------------------------------------
+
+// Two durations, not a scale: fast is a control answering the hand (a hover
+// wash, a glyph appearing, a gap opening), quick enough to feel attached to
+// the pointer and still an arrival rather than a snap; slow is a reading
+// settling on its own clock (the DSP bar easing between two once-a-second
+// values). They were 80ms, three 100ms and a 0.3s written out at five sites —
+// two speeds spelled five ways.
+$transition-fast: 80ms;
+$transition-slow: 300ms;
+
+// ---------------------------------------------------------------------------
 // Type
 // ---------------------------------------------------------------------------
 

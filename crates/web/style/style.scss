@@ -255,6 +255,7 @@ h6 {
     }
 
     @include focus-ring;
+    @include control-motion;
 
     @include block-variant($text-color, $hover: true);
     @include block-variants($hover: true);
@@ -289,6 +290,7 @@ h6 {
 
     @include ring($border-color);
     @include focus-ring;
+    @include control-motion;
 
     &:hover {
         background: $hover-background-color;
@@ -558,6 +560,7 @@ status {
 
     @include ring($border-color);
     @include focus-ring;
+    @include control-motion;
 
     .icon {
         flex: 0 0 auto;
@@ -679,4 +682,21 @@ status {
     font-size: 1em;
     text-align: left;
     color: $warning-color;
+}
+
+// Motion is a courtesy, and this is the floor under all of it: a desk asked to
+// hold still holds still. One guard rather than an opt-out per animation,
+// which is how two of the three animations came to have none. Durations are
+// collapsed rather than the animations removed, so anything that ends in a
+// state (a spinner's angle, a pulse's resting opacity) lands there instead of
+// sticking mid-frame; the `!important` is the point — this outranks every
+// declaration above by design.
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
 }

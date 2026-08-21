@@ -67,9 +67,9 @@
     flex: 0 0 $padding-sm;
     border-radius: $border-radius;
     transition:
-        flex-basis 100ms ease,
-        background 100ms ease,
-        outline-color 100ms ease;
+        flex-basis $transition-fast ease,
+        background $transition-fast ease,
+        outline-color $transition-fast ease;
 
     // Transparent until the chain is asked where things can go, so the gap holds
     // its size and the outline is only ever a change of colour.
@@ -90,7 +90,7 @@
     // The gap itself takes the press; a glyph that took it would be a target
     // the size of the glyph rather than the size of the gap.
     pointer-events: none;
-    transition: opacity 100ms ease;
+    transition: opacity $transition-fast ease;
 }
 
 // Revealed by a *mode* (add mode, or a drag in progress) and never by a
@@ -272,6 +272,7 @@
     cursor: pointer;
 
     @include focus-ring;
+    @include control-motion;
 
     &:hover {
         background: $hover-color;

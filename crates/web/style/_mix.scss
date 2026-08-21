@@ -619,8 +619,8 @@ chain-drop {
     flex: 0 0 4px;
     border-radius: $border-radius-sm;
     transition:
-        flex-basis 100ms ease,
-        background 100ms ease;
+        flex-basis $transition-fast ease,
+        background $transition-fast ease;
 }
 
 // The `+` a revealed gap holds. Only ever rendered while the surface is
@@ -641,7 +641,7 @@ chain-drop {
     // The gap itself takes the press. A glyph that took it would be a target
     // the size of the glyph rather than the size of the gap.
     pointer-events: none;
-    transition: opacity 100ms ease;
+    transition: opacity $transition-fast ease;
 }
 
 // Revealed by a *mode* (the surface being unlocked, or a drag in progress) and

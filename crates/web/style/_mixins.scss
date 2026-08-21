@@ -132,6 +132,17 @@
     }
 }
 
+// How a control answers the hand: the wash and the tint arrive over
+// `$transition-fast` rather than snapping. Only colour and opacity — never a
+// length or a position, which on a control would put the target itself in
+// motion under the pointer aiming at it.
+@mixin control-motion {
+    transition:
+        background-color $transition-fast ease,
+        color $transition-fast ease,
+        opacity $transition-fast ease;
+}
+
 // **A number the controls beside it move**: the playhead's clock, the zoom's
 // span. Not a control — there is nowhere to press — but part of the run all the
 // same, so it stands on the ground a control does at the same height with the
