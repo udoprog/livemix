@@ -3311,6 +3311,11 @@ pub(crate) struct WindowManager {
     /// The session window is aimed the same way the edit window is, so its title
     /// and whether it still has anything to show follow the sessions.
     _sessions: Listener<()>,
+    /// An effect's window — and a routing window narrowed to one — is titled
+    /// after the plugin, so the titles follow the chains: without this a window
+    /// restored before the chains were announced kept saying the effect was
+    /// gone after it had arrived.
+    _plugins: Listener<Change<api::ChainHost>>,
     _config: Listener<Change<api::ConfigKey>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
@@ -6299,6 +6304,7 @@ impl Component for WindowManager {
         let _buses = global.on_buses(link.callback(|_| Msg::Changed));
         let _dcas = global.on_dcas(link.callback(|_| Msg::Changed));
         let _sessions = global.on_sessions(link.callback(|()| Msg::Changed));
+        let _plugins = global.on_plugins(link.callback(|_| Msg::Changed));
         let _config = global.on_config(link.callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
@@ -6342,6 +6348,7 @@ impl Component for WindowManager {
             _buses,
             _dcas,
             _sessions,
+            _plugins,
             _config,
             l10n,
             _l10n_handle,
