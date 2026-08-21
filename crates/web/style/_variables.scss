@@ -156,6 +156,14 @@ $plot-cursor-color: rgba($light-color, 0.55);
 // Type
 // ---------------------------------------------------------------------------
 
+// The face the application reads in: the platform's own UI face, which is what
+// `system-ui` asks for, with the closest widely-installed faces behind it. It
+// was two declarations that disagreed — `html` asked for Segoe and `body`
+// overrode it with Arial, so everything rendered in Arial (or whatever a Linux
+// desktop substitutes for it) while the stylesheet claimed otherwise. A desk
+// should sit in the face the desktop around it uses.
+$font-stack: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
 $font-size: 18px;
 $font-size-sm: 12px;
 // **The smallest anything is set in, and it is a floor rather than a size.** A

@@ -87,7 +87,7 @@
 // a disabled input, because a control that cannot be worked is a control that
 // asks to be tried.
 .form-reading {
-    font-family: monospace;
+    font-family: $monospace-font;
     word-break: break-all;
     opacity: 0.85;
 }
