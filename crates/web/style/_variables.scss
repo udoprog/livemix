@@ -165,6 +165,25 @@ $plot-rule-color: rgba($light-color, 0.45);
 $plot-cursor-color: rgba($light-color, 0.55);
 
 // ---------------------------------------------------------------------------
+// Layers
+// ---------------------------------------------------------------------------
+
+// The application's pile, named from the ground up. Only the layers of the
+// *application* are here: a row standing over the row below it, a handle over
+// its own track, a bubble over its own knob are orderings between siblings
+// inside one stacking context, and stay small bare numbers where they are —
+// they mean nothing to the pile. The values are the ones the surface grew up
+// with, kept rather than renumbered; what naming them buys is that a new layer
+// is placed by reading one list rather than by grepping for numbers.
+$layer-carried-maximized: 400; // a maximized box being carried, under the docks
+$layer-dock: 500; // the three docks
+$layer-maximized: 1000; // a maximized box over the workspace
+$layer-menu: 1020; // menus and their backdrops, over any window
+$layer-drag-catcher: 1050; // the catcher over everything while a drag runs
+$layer-ghost: 1100; // what a drag carries, hung off the pointer
+$layer-overlay: 1200; // help, and the bubble explaining a control
+
+// ---------------------------------------------------------------------------
 // Motion
 // ---------------------------------------------------------------------------
 

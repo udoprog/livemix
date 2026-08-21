@@ -259,7 +259,7 @@ input {
 // menu, since it is raised from inside one and explains what is under it.
 .form-help-bubble {
     position: fixed;
-    z-index: 1200;
+    z-index: $layer-overlay;
     left: var(--pop-left);
     top: var(--pop-top);
     visibility: hidden;

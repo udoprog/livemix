@@ -45,7 +45,7 @@
     min-height: 0;
     max-width: 100vw;
     overflow: auto;
-    z-index: 500;
+    z-index: $layer-dock;
 
     // The sides are each given their own share of the viewport, inline, and
     // neither is ever defined in terms of the other. The centre takes what they
@@ -137,7 +137,7 @@
     // and half-lit under the docks is what a box being carried already looks
     // like everywhere else.
     &-maximized#{&}-dragging {
-        z-index: 400;
+        z-index: $layer-carried-maximized;
     }
 
     // Chrome is for windows that are over something. A docked panel is not: it
@@ -195,7 +195,7 @@
     &-maximized {
         position: absolute;
         inset: 0;
-        z-index: 1000;
+        z-index: $layer-maximized;
         background: var(--background-color);
     }
 }
@@ -244,7 +244,7 @@
 // is staying where it is; a floating window is itself what follows the pointer.
 .window-ghost {
     position: fixed;
-    z-index: 1100;
+    z-index: $layer-ghost;
     display: flex;
     align-items: center;
     gap: $text-gap-sm;
@@ -488,7 +488,7 @@ $resize-cursors: (
     inset: 0;
     // Above every floating panel and every menu: while a window is being
     // dragged, nothing else is being aimed at.
-    z-index: 1050;
+    z-index: $layer-drag-catcher;
     cursor: grabbing;
     background: transparent;
 }

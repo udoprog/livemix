@@ -11,7 +11,7 @@
     // Above every window, including a maximized one: a menu is opened from a
     // window and is unusable behind it. Still below the drag catcher, which is
     // the one thing that means to cover everything.
-    z-index: 1020;
+    z-index: $layer-menu;
 }
 
 .context-menu {
