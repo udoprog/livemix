@@ -221,6 +221,17 @@ $font-size-sm: 12px;
 // 0.7–0.95 in three units, which is two or three roles written many ways.
 $font-size-detail: 0.78em;
 $font-size-note: 0.85em;
+
+// The two steps *up*, on the same ladder and for the same reason: `lg` is a
+// line that leads what is under it (a subheading, a banner across a page), and
+// `xl` is the one figure on a page worth crossing the room for — a title, or
+// the DSP window's headroom. The headings were the only things set above the
+// body and they wrote their two sizes at four sites, one of which was not a
+// heading at all, so a heading and the reading that wanted to be as large as
+// one had no way of saying they were the same size but by both saying `1.6em`.
+$font-size-lg: 1.2em;
+$font-size-xl: 1.6em;
+
 // **The smallest anything is set in, and it is a floor rather than a size.** A
 // name too long for the band it is in is set down to fit; past this it is
 // clipped instead, because a name nobody can read is not a name that fits.

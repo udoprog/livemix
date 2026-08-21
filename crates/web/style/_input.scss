@@ -388,7 +388,7 @@ input {
     background: color.scale($input-background-color, $lightness: 8%);
     color: $text-color;
     font: inherit;
-    font-size: 0.95em;
+    font-size: $font-size-note;
     text-align: center;
     white-space: nowrap;
     cursor: pointer;

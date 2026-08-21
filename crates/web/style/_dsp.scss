@@ -15,7 +15,7 @@
 // crossing the room to read; everything else on the page is what it was worked
 // out from.
 .dsp-headroom-value {
-    font-size: 1.6em;
+    font-size: $font-size-xl;
     line-height: 1;
 }
 
@@ -97,7 +97,7 @@
     position: absolute;
     right: $padding-sm;
     color: $plot-rule-color;
-    font-size: 0.7em;
+    font-size: $font-size-sm;
     font-variant-numeric: tabular-nums;
     line-height: 1;
     pointer-events: none;
