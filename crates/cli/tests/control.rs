@@ -110,7 +110,9 @@ async fn the_desk_is_listed_and_a_strip_is_moved() -> Result<()> {
     // they are mixed to, and the bus between them.
     for expected in ["in Ch 1", "in Ch 4", "out main", "bus main"] {
         ensure!(
-            listing.lines().any(|line| squashed(line).starts_with(expected)),
+            listing
+                .lines()
+                .any(|line| squashed(line).starts_with(expected)),
             "no {expected:?} in\n{listing}"
         );
     }

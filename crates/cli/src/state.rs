@@ -164,9 +164,7 @@ impl Strips {
 
             let packet = packet.map_err(|error| anyhow!("{error}"))?;
 
-            let event = packet
-                .decode_event()
-                .map_err(|error| anyhow!("{error}"))?;
+            let event = packet.decode_event().map_err(|error| anyhow!("{error}"))?;
 
             match event {
                 api::StateEvent::Started => break,

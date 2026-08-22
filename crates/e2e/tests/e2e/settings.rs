@@ -419,6 +419,10 @@ pub async fn a_menu_answers_the_keyboard(driver: &mut TestDriver, _: &mut Sessio
 /// the application does is mark the root element — so what is asserted here is
 /// the mark *and* a colour that actually moved. The mark alone would pass with a
 /// stylesheet that had never been given a second palette.
+///
+/// It starts from the shipped desk (`desk`) for the sake of the snapshot alone:
+/// what a palette looks like is not a question a mixer with nothing on it can
+/// answer.
 #[tracing::instrument(skip_all)]
 pub async fn the_desk_can_be_read_in_daylight(
     driver: &mut TestDriver,
@@ -441,7 +445,11 @@ pub async fn the_desk_can_be_read_in_daylight(
         "the shipped desk is marked as something"
     );
 
-    let dark = driver.find_one_by("status").await?.css("background-color").await?;
+    let dark = driver
+        .find_one_by("status")
+        .await?
+        .css("background-color")
+        .await?;
 
     driver.press_nth(THEME, 0).await?;
     driver.press_nth(LIGHT, 0).await?;
@@ -453,12 +461,22 @@ pub async fn the_desk_can_be_read_in_daylight(
         })
         .await?;
 
-    let light = driver.find_one_by("status").await?.css("background-color").await?;
+    let light = driver
+        .find_one_by("status")
+        .await?
+        .css("background-color")
+        .await?;
 
     ensure!(
         light != dark,
         "the ground did not move: {dark:?} either way"
     );
+
+    // The camera for the palette. Nothing is compared — see the note on
+    // `snapshot` — but this is where a question about how either desk *looks*
+    // gets answered, so the call is left standing rather than added and taken
+    // out again.
+    driver.snapshot("desk-in-daylight").await?;
 
     // Stored, not merely applied: it is a session-scoped row like the layout.
     driver.reload().await?;
@@ -483,6 +501,104 @@ pub async fn the_desk_can_be_read_in_daylight(
             Ok(root.attr("data-theme").await.unwrap_or_default().is_empty())
         })
         .await?;
+
+    Ok(())
+}
+
+/// **Neither desk is one flat sheet.**
+///
+/// The five grounds a surface is built from — the workspace, a panel, a recess
+/// cut into one, a control standing on one, and a thing put up in front of the
+/// work — were derived by walking one ladder in the theme's own direction. That
+/// is exactly the thing which cannot be derived: on a light desk *up and down are
+/// the same direction*, so the ladder walked from one end and a recess came out
+/// brighter than the panel it was cut into. A docked titlebar, a meter's well,
+/// the settings rail's bar and every menu were all a shade of white on white, and
+/// the desk read as one sheet of paper with writing on it.
+///
+/// **What is asserted is each thing against what it *stands on*, and not all five
+/// against each other.** Two grounds far apart on the desk are free to be the
+/// same colour — on the light desk a control on a panel and a menu over one are
+/// both white, and never meet. What may not happen is a thing being the colour of
+/// the very surface it is drawn on, which is what every one of these pairs is.
+#[tracing::instrument(skip_all)]
+pub async fn neither_desk_is_one_flat_sheet(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    // Read off elements rather than off the custom properties, because what is
+    // being asked is whether the desk is legible and not whether the tokens
+    // differ: a token nothing draws with is a token that can differ all it likes.
+    const WORKSPACE: &str = ".workspace-row";
+    const PANEL: &str = ".window-panel";
+    const TITLEBAR: &str = ".window-title";
+    const CONTROL: &str = "strip [data-test='strip-menu']";
+    const MENU: &str = ".context-menu";
+    const MENU_ROW: &str = ".context-menu block.config";
+
+    /// The first thing matching, which for a desk full of strips is as good as
+    /// any: they are all drawn by the one component.
+    async fn ground(driver: &mut TestDriver, name: &'static str) -> Result<String> {
+        let all = driver.find_all(By::Css(name.to_owned())).await?;
+
+        let Some(first) = all.first() else {
+            bail!("nothing on the desk matches {name}");
+        };
+
+        Ok(first.css("background-color").await?)
+    }
+
+    async fn stands_clear(
+        driver: &mut TestDriver,
+        desk: &str,
+        on: &'static str,
+        it: &'static str,
+    ) -> Result<()> {
+        let under = ground(driver, on).await?;
+        let over = ground(driver, it).await?;
+
+        ensure!(
+            under != over,
+            "on the {desk} desk {it} is the same ground as the {on} it stands on: {under}"
+        );
+
+        Ok(())
+    }
+
+    async fn legible(driver: &mut TestDriver, desk: &str) -> Result<()> {
+        stands_clear(driver, desk, WORKSPACE, PANEL).await?;
+        stands_clear(driver, desk, PANEL, TITLEBAR).await?;
+        stands_clear(driver, desk, PANEL, CONTROL).await?;
+
+        // The menu is the one surface here that is not on screen until something
+        // asks for it, and the row inside it is the pair that matters: a menu
+        // over a panel is held up by its shadow as well, where a row on a menu
+        // has only its own ground to stand on.
+        driver.press_nth(CONTROL, 0).await?;
+        driver.wait_count(MENU, 1).await?;
+
+        stands_clear(driver, desk, PANEL, MENU).await?;
+        stands_clear(driver, desk, MENU, MENU_ROW).await?;
+
+        driver.close_menu().await?;
+        Ok(())
+    }
+
+    driver.wait_page("page-mix").await?;
+    legible(driver, "dark").await?;
+
+    driver.open_window("status-settings").await?;
+    driver.press_nth(LAYOUT_TAB, 0).await?;
+    driver.choose("theme", "light").await?;
+
+    driver
+        .wait_until("the root to be marked as the light desk", async || {
+            let root = driver.find_one_by("html").await?;
+            Ok(root.attr("data-theme").await.unwrap_or_default() == "light")
+        })
+        .await?;
+
+    legible(driver, "light").await?;
 
     Ok(())
 }

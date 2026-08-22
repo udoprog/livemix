@@ -56,10 +56,9 @@ use yew::prelude::*;
 
 use crate::components::{
     Attack, Config, ConfigTarget, Confirm, Dsp, DspView, FIRST_VIEW, Feeding, Flow, GraphLinks,
-    Inspector,
-    MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta,
-    RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
-    SurfaceView, Tracks,
+    Inspector, MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing,
+    Rta, RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface,
+    SurfaceId, SurfaceView, Tracks,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};

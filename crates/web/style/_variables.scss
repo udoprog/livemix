@@ -119,6 +119,14 @@ $input-background-color: var(--input-background-color);
 $border-color: var(--border-color);
 $hover-background-color: var(--hover-background-color);
 
+// The ground of anything **put up in front of the work** and taken down again: a
+// menu, a bubble, the help card. Every one of them was the panel's own colour,
+// held up by the shadow alone — which works on a dark desk, whose shadow is half
+// black, and does not on a light one, where the same drawing is a menu you have
+// to look for the edges of. See `raised`, which draws the rest of what one of
+// these is.
+$overlay-color: var(--overlay-color);
+
 // The two steps a control takes off the panel it stands on, and the two it takes
 // into it. One ladder rather than the dozen hand-written scales these were: a
 // lit tab and a lit button are the same lit, and a well and a recessed titlebar
@@ -189,6 +197,20 @@ $bus-color: var(--bus-color);
 // at all, so nothing beside it on the surface is what it sums.
 $dca-color: var(--dca-color);
 
+// What a control with no colour of its own looks like when it is on: the menu
+// that is open, the effects rail that is showing, stop while the tape is still.
+// It has nothing to turn up, so it swaps ends with the desk — and **how far it
+// swaps is the theme's**, because the arithmetic that makes a lamp on a dark desk
+// makes a hole in a light one. See `--block-lit-color`; `$dark-text-color` is
+// what is written on it.
+$block-lit-color: var(--block-lit-color);
+
+// **What the fader cap is machined out of.** The one token here naming a
+// material rather than a role: every band of the cap is `theme.gloss()` of this,
+// which is toward white or toward black in *both* themes, because a moulded
+// object is lit from above whichever room it is in. See `fader-thumb`.
+$fader-cap-color: var(--fader-cap-color);
+
 // What a meter's scale is dimmed to where the bar has not reached.
 //
 // Laid over the scale rather than replacing it: the colours say where the useful
@@ -238,6 +260,26 @@ $plot-background-color: #14161a;
 $plot-grid-color: rgba($light-color, 0.12);
 $plot-rule-color: rgba($light-color, 0.45);
 $plot-cursor-color: rgba($light-color, 0.55);
+
+// **And the four colours a plot is allowed to say something in**, which are the
+// dark desk's own accents written out.
+//
+// The same argument as the three above, and it is not a small one: a curve, an
+// equalizer handle and a DSP column were `$link-color`, `$success-color`,
+// `$warning-color` and `$danger-color` — the *desk's* accents — which was
+// invisible for as long as the desk was only ever dark. A light desk's accents
+// are those same hues carried down until they hold against pale, and every one
+// of them is then a dark colour drawn on a near-black plot: a response curve
+// that all but disappeared, a headroom column the same value as the ground
+// under it.
+//
+// What a plot is drawn in is decided by the plot, which is the same picture on
+// either desk. **Nothing outside a plot may use these**, and nothing inside one
+// may use the desk's.
+$plot-accent-color: #91cacf;
+$plot-success-color: #87e475;
+$plot-warning-color: #d9a300;
+$plot-danger-color: #f55b56;
 
 // ---------------------------------------------------------------------------
 // Layers

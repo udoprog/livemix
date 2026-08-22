@@ -727,7 +727,11 @@ pub async fn a_right_click_inside_a_menu_leaves_it_standing(
     driver.wait_count(MENU, 0).await?;
 
     // The backdrop still answers for what it covers, which is everything else.
-    driver.find_one_by(".context-catcher").await?.context_click().await?;
+    driver
+        .find_one_by(".context-catcher")
+        .await?
+        .context_click()
+        .await?;
     driver.wait_count(TRIM, 0).await?;
 
     Ok(())
@@ -834,7 +838,8 @@ pub async fn a_closed_surface_is_kept_and_reopened_from_its_page(
     const OPEN: &str = "[data-test='surfaces-open']";
     const FORGET: &str = "[data-test='surfaces-forget']";
     const FORGET_CONFIRM: &str = "[data-test='surfaces-forget-confirm']";
-    const CLOSE: &str = "//*[@data-window[starts-with(., 'surface:')]]//*[@data-test='window-close']";
+    const CLOSE: &str =
+        "//*[@data-window[starts-with(., 'surface:')]]//*[@data-test='window-close']";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;

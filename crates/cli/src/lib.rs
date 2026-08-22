@@ -122,7 +122,6 @@ pub async fn run(args: Args) -> Result<()> {
 /// in-process, which is how this crate's own tests reach a real server without
 /// a subprocess and without a port anybody has to guess.
 pub async fn control(url: &str, command: Command) -> Result<Option<String>> {
-
     // Descriptive, for the reason `crates/web` asks for it: a configuration
     // value crosses as `musli::value::Value`, and decoding one asks the decoder
     // what it is looking at. A name is a configuration value, so a strip has no
@@ -198,7 +197,10 @@ async fn url(args: &Args) -> Result<String> {
         return Ok(websocket_url(&url));
     }
 
-    tracing::debug!("Nothing said where livemix is; trying {}", locate::DEFAULT_URL);
+    tracing::debug!(
+        "Nothing said where livemix is; trying {}",
+        locate::DEFAULT_URL
+    );
     Ok(websocket_url(locate::DEFAULT_URL))
 }
 
@@ -265,9 +267,6 @@ mod tests {
         // What the tray actually publishes, brackets and all: an IPv6 literal
         // is bracketed because the colons in it are otherwise the one before
         // the port, and nothing here may take that apart.
-        assert_eq!(
-            websocket_url("http://[::1]:8140"),
-            "ws://[::1]:8140/ws"
-        );
+        assert_eq!(websocket_url("http://[::1]:8140"), "ws://[::1]:8140/ws");
     }
 }

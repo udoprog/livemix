@@ -212,7 +212,7 @@ strip {
 
         >readout {
             @include reading;
-            @include block-variant($text-color, $hover: true);
+            @include block-plain;
 
             height: math.div($input-height, 2);
             border-radius: 0;
@@ -837,7 +837,11 @@ workspace {
             aspect-ratio: 1;
             border-radius: $border-radius;
 
-            background: rgba($dark-color, 0.35);
+            // A well cut into the button, said the way every other wash on this
+            // desk is said. It was `rgba($dark-color, 0.35)` — a third of black,
+            // which on a white button is a heavy grey tile rather than a count
+            // set into one.
+            background: $hover-color;
         }
     }
 }

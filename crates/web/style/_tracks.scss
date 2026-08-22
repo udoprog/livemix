@@ -407,7 +407,7 @@ span.tracks-name {
     font-family: inherit;
 
     &:hover {
-        @include ring(rgba($light-color, 0.25));
+        @include ring($border-color);
     }
 
     &:focus-visible {

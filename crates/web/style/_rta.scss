@@ -225,7 +225,12 @@
     font-size: $font-size-sm;
     pointer-events: none;
 
-    @include ring($border-color);
+    // **On the plot, so lit like the plot.** The box inherited the body's text
+    // colour, which is the desk's — right for as long as the desk was only ever
+    // dark, and a near-black reading on a near-black chip the day it was not.
+    color: $plot-rule-color;
+
+    @include ring(rgba($light-color, 0.18));
 
     &-idle {
         color: $plot-rule-color;
@@ -233,8 +238,13 @@
     }
 }
 
+// The frequency under the cursor, which is the one figure in the readout being
+// looked for. **Written in the plot's own ink**, like everything else standing on
+// one: this box is a scrim over the analyzer, and the analyzer is the same dark
+// picture on either desk — `$heading-color` is the *desk's* strongest text, so a
+// light desk printed it near-black on a near-black chip.
 .rta-readout-freq {
-    color: $heading-color;
+    color: $light-color;
     font-weight: bold;
 }
 

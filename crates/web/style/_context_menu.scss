@@ -33,11 +33,22 @@
     gap: $padding-xl;
     padding: $padding-xl;
 
-    background: $input-background-color;
+    // **A menu is a surface, and a surface carries its own ladder.** Everything
+    // inside one reads `--input-background-color` and `--raised-color` for what
+    // it is standing on and what it is drawn in; re-pointing the two here is
+    // what makes a row of a menu a control *on the menu* rather than a control
+    // on whatever panel the menu happens to be over. Without it the light desk
+    // drew a white button on a white sheet — the sheet and the control are the
+    // same colour there, because white is where both ladders end.
+    --input-background-color: var(--overlay-color);
+    --raised-color: var(--overlay-raised-color);
+
+    background: $overlay-color;
     border-radius: $border-radius-lg;
     // Put up in front of the work and taken down again, so it stands at the
     // further of the two heights; see `raised`, which this rule's own comment
-    // asked four other rules to copy.
+    // asked four other rules to copy — and `--overlay-color`, which is the
+    // ground that goes with that height.
     @include raised($lifted: true);
 }
 

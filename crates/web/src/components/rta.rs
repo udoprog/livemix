@@ -1907,8 +1907,8 @@ mod tests {
     use super::{
         Attack, BAND1_OF_BAND2, Ballistics, BallisticsDisplay, FLOOR_DB, Headroom, ROW_SECONDS,
         Release, RtaReading, RtaView, SPECTROGRAM_ROWS, Spectrogram, Viewport, analyzer_bands,
-        bands_for_width,
-        magnitude_color, temperature_color, temperature_gradient, temperature_stops,
+        bands_for_width, magnitude_color, temperature_color, temperature_gradient,
+        temperature_stops,
     };
     use api::{PortId, SampleTarget};
 

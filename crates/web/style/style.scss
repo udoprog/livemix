@@ -52,13 +52,19 @@ html {
     height: 100%;
 
     // Both are inherited, so the root says it once for every scroll container
-    // in the application: a thin thumb in the overlay wash, on no track — the
+    // in the application: a thin thumb in the hand's own wash, on no track — the
     // browser's own light chrome was the one element on the desk still drawn
     // for a white page. Thin rather than none: `scrollbar-width: none` stays a
     // per-place decision (the strip run hides its own on purpose), where this
     // is only how the ones that remain are dressed.
+    //
+    // **The wash and not white.** It was `rgba($light-color, 0.18)`, which is a
+    // thumb the desk can be read through on a dark panel and a thumb that is not
+    // there at all on a light one — the browser's own chrome put back, one desk
+    // later. `$hover-color` is the theme's answer to "a wash over whatever this
+    // happens to be on", which is exactly what a scrollbar is drawn over.
     scrollbar-width: thin;
-    scrollbar-color: rgba($light-color, 0.18) transparent;
+    scrollbar-color: $hover-color transparent;
 }
 
 // What being selected looks like: the accent, as a wash rather than the
@@ -296,7 +302,7 @@ h6 {
 
     @include pressable;
 
-    @include block-variant($text-color, $hover: true);
+    @include block-plain;
     @include block-variants($hover: true);
 
     &-input {
@@ -343,11 +349,17 @@ h6 {
         cursor: default;
     }
 
+    // The chosen one: the accent washed into the chip's own ground, and the
+    // accent itself at its edge. It was `sink($link-color, 30%)` — the accent
+    // carried toward the desk — which on a dark desk is a teal chip read with
+    // white on it and on a light one is a mid teal read with near-black on it,
+    // and the second of those is a muddy button rather than a chosen one. See
+    // `theme.wash`.
     &.selected {
-        background: theme.sink($link-color, 30%);
+        background: theme.wash($primary-color, 22%, $sunken-color);
         color: $light-text-color;
 
-        @include ring($link-color);
+        @include ring($primary-color);
     }
 
     // Bypassed, or out of circuit: it keeps its place and its name, so what it
@@ -635,11 +647,17 @@ status {
         background: $raised-color;
     }
 
+    // **The one being read**, and it has to say so from across the room: a
+    // window's tab row and the settings rail are both read by finding the one
+    // that is up. The accent's own wash under it as well as around it — a ring
+    // alone is a one-pixel line, which on the dark desk had the panel's own
+    // step to help it and on a light one had a white tab on a near-white panel
+    // and nothing else.
     &.active {
-        background: $raised-color;
+        background: theme.wash($primary-color, 14%, $raised-color);
         color: $light-text-color;
 
-        @include ring($link-color);
+        @include ring($primary-color);
     }
 }
 

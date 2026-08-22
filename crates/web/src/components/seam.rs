@@ -90,7 +90,9 @@ impl Component for Seam {
                 }
 
                 let props = ctx.props();
-                props.onseam.emit(Seamed::Moving(at.clamp(props.min, props.max)));
+                props
+                    .onseam
+                    .emit(Seamed::Moving(at.clamp(props.min, props.max)));
 
                 // Nothing here moved: where the seam is drawn is `at`, which
                 // comes back as a prop from whoever was just told.

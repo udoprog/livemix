@@ -170,15 +170,19 @@
 // The tint a column takes from its own worst cycle, so a run of them reads the
 // same way the headroom bar above does. One custom property rather than three
 // fills, because the three shapes in a column are one reading drawn three ways.
+// The plot's own three and not the desk's: a column stands on `.dsp-chart`,
+// which is `$plot-background-color` on either desk, and the light desk's warning
+// is a dark ochre that a near-black ground gives nothing back. See
+// `$plot-accent-color` for the rule these four belong to.
 .dsp-chart-column {
-    --dsp-band-color: #{$success-color};
+    --dsp-band-color: #{$plot-success-color};
 
     &.tight {
-        --dsp-band-color: #{$warning-color};
+        --dsp-band-color: #{$plot-warning-color};
     }
 
     &.over {
-        --dsp-band-color: #{$danger-color};
+        --dsp-band-color: #{$plot-danger-color};
     }
 }
 
@@ -199,7 +203,7 @@
 // The average itself, drawn solid across the box: the one line in the column
 // that is a number rather than a range.
 .dsp-chart-average {
-    fill: $light-text-color;
+    fill: $light-color;
 }
 
 // The line none of them may cross.
@@ -225,7 +229,7 @@
 // mark on this plot, which is exactly why it has a lane and not a height on
 // the cycle-time scale.
 .dsp-chart-glitch {
-    fill: $danger-color;
+    fill: $plot-danger-color;
 }
 
 // The glitch count beside the toolbar's DSP icon. Present only when something

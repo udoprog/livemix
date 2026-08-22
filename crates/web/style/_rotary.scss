@@ -153,14 +153,22 @@
 
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius;
-    background: $scrim-color;
+    // **An overlay, not a scrim.** What this stands over is the desk — a knob on
+    // a strip, on a surface cell, in a plugin's panel — so it is the same thing
+    // a menu and a bubble are, and takes the same ground. It was `$scrim-color`,
+    // which is black four fifths of the way and belongs to what is dropped over
+    // a *plot*: with `$text-color` on it, a light desk drew a near-black reading
+    // on a near-black chip, so turning a trim knob printed nothing at all.
+    background: $overlay-color;
     color: $text-color;
     font-weight: bold;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     pointer-events: none;
 
-    @include ring($border-color);
+    // The edge and the drop a thing put up in front of the work carries, which
+    // is what the ring alone was standing in for.
+    @include raised($lifted: true);
 }
 
 .rotary:hover > .rotary-bubble,

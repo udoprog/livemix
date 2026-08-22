@@ -1,3 +1,4 @@
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -220,7 +221,7 @@ block.menu,
 block.receives,
 block.sends,
 block.plugins {
-    @include block-variant($text-color, $hover: true);
+    @include block-plain;
 }
 
 block.mute {
@@ -302,7 +303,7 @@ block.export,
 // purpose with none is a `block` with no ground at all, which among other things
 // leaves a joined pair of them with nothing to look joined.
 block.reorder {
-    @include block-variant($text-color, $hover: true);
+    @include block-plain;
 }
 
 // The analyzer, where it and the meter above it read from, and whether the port
@@ -346,7 +347,7 @@ block.sources {
 // no hover and no pressed state, which reads as a caption floating among the
 // buttons rather than as one of them. That is what this was.
 block.source {
-    @include block-variant($text-color, $hover: true);
+    @include block-plain;
 }
 
 // Polarity, one button per channel at the head of the strip. Tinted like the
@@ -356,7 +357,7 @@ block.source {
 // button on a row of two says which *side* is flipped less clearly than two
 // different pictures do.
 block.polarity {
-    @include block-variant($text-color, $hover: true);
+    @include block-plain;
 }
 
 // Taking the strip off the surface. Drawn in the danger colour throughout rather
@@ -407,7 +408,7 @@ block.link.active > .icon {
 // draws that no strip does. Tinted like the plain controls, because what it is
 // is whatever the plugin called it and there is no colour that could say so.
 block.control-plain {
-    @include block-variant($text-color, $hover: true);
+    @include block-plain;
 }
 
 // The fader and the meters it is read against, which are one group and never
@@ -526,9 +527,16 @@ fader-thumb {
     }
 
     // The body: the two caps and the bands between them, flattened into one
-    // run of stops. The colours are the artwork's, composited where it laid a
-    // translucent groove over a band, because a gradient is one sequence and
-    // cannot paint over itself.
+    // run of stops.
+    //
+    // **Every stop is `theme.gloss()` of one colour**, where they were nineteen
+    // hardcoded greys — a photograph of a cap for a dark room, which is what a
+    // light desk inherited: a charred block sitting in a pale well, and the one
+    // control on the surface that plainly had not been told the desk had
+    // changed. The amounts are that drawing measured back out of it, so the dark
+    // cap is the same cap to the byte and a light desk gets the same object in
+    // its own material. See `--fader-cap-color`.
+    //
     // The margin the artwork carried inside its own box — ten units of two
     // hundred across and of four hundred down — kept, so that every fader on
     // the surface stands exactly where it stood.
@@ -537,48 +545,53 @@ fader-thumb {
         border-radius: var(--thumb-corner, 2px);
         background: linear-gradient(
             to bottom,
-            #747474 0%,
-            #414141 20%,
+            theme.gloss($fader-cap-color, 22.3%) 0%,
+            theme.gloss($fader-cap-color, -14.5%) 20%,
             // The lit rule under the top cap.
-            #393939 20%,
-            #676767 20.5%,
-            #212121 21.05%,
-            #3d3d3d 21.05%,
-            #3d3d3d 27.89%,
+            theme.gloss($fader-cap-color, -25%) 20%,
+            theme.gloss($fader-cap-color, 15.1%) 20.5%,
+            theme.gloss($fader-cap-color, -56.6%) 21.05%,
+            theme.gloss($fader-cap-color, -19.7%) 21.05%,
+            theme.gloss($fader-cap-color, -19.7%) 27.89%,
             // A groove: dark at its top edge, light at its bottom, which is what
             // makes it read as cut into the cap rather than laid on it.
-            #1d1d1d 27.89%,
-            #535353 30%,
-            #3d3d3d 30%,
-            #3d3d3d 32.89%,
-            #4c4c4c 32.89%,
-            #4c4c4c 40.53%,
-            #252525 40.53%,
-            #5a5a5a 42.63%,
-            #4c4c4c 42.63%,
-            #4c4c4c 46.32%,
+            theme.gloss($fader-cap-color, -61.8%) 27.89%,
+            theme.gloss($fader-cap-color, 3.9%) 30%,
+            theme.gloss($fader-cap-color, -19.7%) 30%,
+            theme.gloss($fader-cap-color, -19.7%) 32.89%,
+            $fader-cap-color 32.89%,
+            $fader-cap-color 40.53%,
+            theme.gloss($fader-cap-color, -51.3%) 40.53%,
+            theme.gloss($fader-cap-color, 7.8%) 42.63%,
+            $fader-cap-color 42.63%,
+            $fader-cap-color 46.32%,
             // The seat the line sits in.
-            #2c2c2c 46.32%,
-            #5d5d5d 53.68%,
-            #4c4c4c 53.68%,
-            #4c4c4c 57.37%,
-            #252525 57.37%,
-            #5a5a5a 59.47%,
-            #4c4c4c 59.47%,
-            #4c4c4c 63.16%,
-            #6d6d6d 63.16%,
-            #6d6d6d 70%,
-            #353535 70%,
-            #6b6b6b 72.11%,
-            #6d6d6d 72.11%,
-            #6d6d6d 78.95%,
+            theme.gloss($fader-cap-color, -42.1%) 46.32%,
+            theme.gloss($fader-cap-color, 9.5%) 53.68%,
+            $fader-cap-color 53.68%,
+            $fader-cap-color 57.37%,
+            theme.gloss($fader-cap-color, -51.3%) 57.37%,
+            theme.gloss($fader-cap-color, 7.8%) 59.47%,
+            $fader-cap-color 59.47%,
+            $fader-cap-color 63.16%,
+            theme.gloss($fader-cap-color, 18.4%) 63.16%,
+            theme.gloss($fader-cap-color, 18.4%) 70%,
+            theme.gloss($fader-cap-color, -30.3%) 70%,
+            theme.gloss($fader-cap-color, 17.3%) 72.11%,
+            theme.gloss($fader-cap-color, 18.4%) 72.11%,
+            theme.gloss($fader-cap-color, 18.4%) 78.95%,
             // And the lit rule over the bottom cap.
-            #5a5a5a 78.95%,
-            #727272 79.5%,
-            #444444 80%,
-            #515151 80%,
-            #3d3d3d 100%
+            theme.gloss($fader-cap-color, 7.8%) 78.95%,
+            theme.gloss($fader-cap-color, 21.2%) 79.5%,
+            theme.gloss($fader-cap-color, -10.5%) 80%,
+            theme.gloss($fader-cap-color, 2.8%) 80%,
+            theme.gloss($fader-cap-color, -19.7%) 100%
         );
+
+        // The cap stands off the scale it is read against, which on a pale desk
+        // is the only thing separating a light cap from the light well behind
+        // it. Contact only: a cap is *on* the fader, not floating over it.
+        box-shadow: 0 1px 2px $shadow-contact-color;
     }
 
     // The line across the middle, which is what a hand reads the position off.

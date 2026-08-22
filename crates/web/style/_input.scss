@@ -1,11 +1,110 @@
 @use 'sass:color';
+@use 'sass:math';
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
 input {
+    // Whatever the browser still draws itself — a checkbox's tick, a field's
+    // caret, the selection inside one — is drawn in the desk's own accent
+    // rather than in the platform's blue.
+    accent-color: $primary-color;
+
     &[type=checkbox] {
         border: $ring-width solid $border-color;
     }
+}
+
+// **The one control livemix did not draw**, and it showed: a plugin's
+// parameters, the meter test tone and the surface's sizes were `<input
+// type="range">` with nothing said about them at all, so every one of them was
+// the browser's own — a blue bar and a grey pill, on a desk where the accent is
+// teal and where nothing else is a stock widget. It read as a control that had
+// not been told the theme had changed, which on a light desk was the first thing
+// the eye landed on.
+//
+// The fader on a strip is not this and never was (`components/slider.rs`): a
+// range element's thumb takes a width and a height and nothing else, which is
+// why the mixer's own is a pointer-driven `role="slider"`. What is left for this
+// is every *ordinary* number a hand slides, and those want the browser's own
+// keyboard handling and its own step arithmetic.
+//
+// Both vendors' pseudo-elements, and they may not be combined into one selector:
+// a rule listing a pseudo-element the browser does not know is dropped whole.
+$range-track: 0.375rem;
+$range-thumb: 1rem;
+
+input[type='range'] {
+    // The rest of the box is the track and the thumb below.
+    appearance: none;
+    -webkit-appearance: none;
+    margin: 0;
+    width: 100%;
+    height: $range-thumb;
+    background: transparent;
+    cursor: pointer;
+
+    @include focus-ring;
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+}
+
+// The groove. A well cut into the panel, which is what the ladder's sunken end
+// is for, with the same hairline everything else recessed carries.
+@mixin range-track {
+    height: $range-track;
+    border-radius: $range-track;
+    background-color: $sunken-deep-color;
+
+    @include ring($border-color);
+}
+
+// And the cap: a control standing off the panel, so the raised end of the same
+// ladder, ringed and with the contact shadow anything lifted carries. Centred on
+// the groove by hand, because a webkit thumb is laid against the top of the
+// track rather than its middle.
+@mixin range-thumb {
+    appearance: none;
+    -webkit-appearance: none;
+    width: $range-thumb;
+    height: $range-thumb;
+    border: 0;
+    border-radius: 50%;
+    background-color: $raised-color;
+    box-shadow:
+        inset 0 0 0 $ring-width $border-color,
+        0 1px 2px $shadow-contact-color;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+    @include range-track;
+}
+
+input[type='range']::-moz-range-track {
+    @include range-track;
+}
+
+// **What is behind the cap is the accent**, which is the whole of what a range
+// says that a bare groove does not: how far along it is. Firefox draws it; the
+// webkit half has no such pseudo-element and goes without, which is the honest
+// cost of not reimplementing the control.
+input[type='range']::-moz-range-progress {
+    height: $range-track;
+    border-radius: $range-track;
+    background-color: $primary-color;
+}
+
+input[type='range']::-webkit-slider-thumb {
+    @include range-thumb;
+
+    margin-top: math.div($range-track - $range-thumb, 2);
+}
+
+input[type='range']::-moz-range-thumb {
+    @include range-thumb;
 }
 
 // Anything the user types or picks a value in. Sized and outlined to match
@@ -274,7 +373,7 @@ input {
     color: $text-color;
     cursor: default;
 
-    background: $input-background-color;
+    background: $overlay-color;
     border-radius: $border-radius-lg;
     @include raised($lifted: true);
 }
@@ -497,10 +596,13 @@ input {
         border-inline-end: $ring-width solid $border-color;
     }
 
-    // The chosen row is a light fill carrying dark text, so what divides them
-    // has to be dark as well; the resting rule would be a shadow on it.
+    // The chosen row is a saturated fill, so what divides its two halves has to
+    // be a wash of whatever is *written* on that fill — the resting rule would
+    // be a shadow on it. It was `rgba($dark-color, 0.25)`, which is that said
+    // for a desk whose accents are pale; on a light desk the fill is a deep
+    // teal and a quarter of black on it is a line nobody can see.
     > .form-toggle.active > :first-child:not(:last-child) {
-        border-inline-end-color: rgba($dark-color, 0.25);
+        border-inline-end-color: theme.alpha($dark-text-color, 25%);
     }
 
     > .form-toggle > .input-text {

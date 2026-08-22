@@ -245,7 +245,15 @@
 
     padding: 0 $padding;
     border-radius: $border-radius;
-    background-color: $input-background-color;
+    // **A well, not the panel.** It was `$input-background-color` — the panel
+    // itself — so a reading standing in a toolbar on that panel had no ground at
+    // all and read as a caption that happened to be bold. A number a control
+    // moves is an instrument display, and a display is set *into* a desk;
+    // `--sunken-color` is the theme's own answer to that on either desk, where a
+    // panel-on-panel is only invisible on both.
+    background-color: $sunken-color;
+
+    @include ring($border-color);
 
     color: $light-text-color;
     font-family: $monospace-font;
@@ -352,6 +360,21 @@ $variants: (
     }
 }
 
+// A tinted control: its own colour carried most of the way to the desk for the
+// ground, the colour itself for the word, and **a hairline of the same colour
+// around it**.
+//
+// The hairline is what makes one of these a control rather than a stain. A wash
+// at three tenths is a shape with no edge — on a dark desk that reads as a
+// slightly warmer patch of panel, and on a light one, where the same three
+// tenths of a near-white ground lands a good deal further from the panel, it
+// reads as a *disabled* button, which is exactly the wrong thing for a mute to
+// say. One line of its own colour at the edge is the cheapest thing that says
+// "this is a switch, and it is off".
+//
+// It is an inset shadow because every edge in this application is (see `ring`),
+// and because a block's lit state is a fill: a line inside the fill goes on
+// saying where the control ends when its ground has become the accent itself.
 @mixin block-variant($color, $hover: false) {
     @include colorize($color);
 
@@ -362,6 +385,45 @@ $variants: (
     }
 
     background-color: theme.sink($color, 70%);
+
+    @include ring(theme.alpha($color, 32%));
+
+    border-width: 0;
+}
+
+// A control with nothing to say about itself: a menu button, the effects rail,
+// the window a strip opens. **A ground of its own rather than a tint of its
+// text**, which is what these were — `block-variant($text-color)`, the text
+// carried seven tenths of the way to the desk, so a plain button's ground was
+// derived from the colour of the writing on it.
+//
+// That was near enough on the dark desk, where the panel is already most of the
+// way to black and three tenths of a near-white text lands a shade above it. It
+// is not near enough on a light one: three tenths of a near-black text over
+// white is a mid grey, and a row of mid-grey buttons on a pale panel is the
+// look of a form that has been switched off. `--raised-color` is the theme's
+// own answer to "a control standing on the panel", and it is one step in the
+// right direction on both desks.
+@mixin block-plain {
+    color: $text-color;
+    background-color: $raised-color;
+
+    @include ring($border-color);
+
+    // Lit is a **swap of ends with the desk**, which is what these have always
+    // done: a plain block has no colour of its own to turn up. How far it swaps
+    // is `--block-lit-color`, and it is the theme's rather than `lift($text-color,
+    // 20%)`, which was the same arithmetic on both — a lamp on a dark desk and a
+    // hole cut in a light one. See the token.
+    &.active {
+        color: $dark-text-color;
+        background-color: $block-lit-color;
+    }
+
+    &:not(.disabled):not(.active):hover {
+        background-color: $raised-high-color !important;
+    }
+
     border-width: 0;
 }
 

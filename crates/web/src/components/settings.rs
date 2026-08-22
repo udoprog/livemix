@@ -1569,10 +1569,9 @@ impl Settings {
             let config = self.surfaces.config(id);
             let armed = self.forget == Some(id);
 
-            let count = self.l10n.msg(
-                "surfaces-controls",
-                &args([("count", config.cells.len())]),
-            );
+            let count = self
+                .l10n
+                .msg("surfaces-controls", &args([("count", config.cells.len())]));
 
             html! {
                 <div class={classes!("form-toggle", armed.then_some("active"))} key={id}>

@@ -647,14 +647,22 @@
     // Dark on light and light on dark: the plot's own colours sit between the
     // two, so a handle is legible whatever it happens to be sitting over.
     //
+    // **Both of these are the plot's inks and never the desk's.** A handle
+    // stands *on* the analyzer, which is the one surface here that does not turn
+    // over (see `$plot-background-color`), so a colour taken from the theme is a
+    // colour picked against the wrong ground: `$light-text-color` on the `.off`
+    // handle below is the brightest thing the theme has on a dark desk and the
+    // *darkest* on a light one, so a light desk drew near-black numbers on a
+    // near-black disc and the six band labels simply vanished.
+    //
     // A border is right here and nowhere else in the application: a circle has no
     // corners for one to mitre at, and this one is the handle's own outline
     // rather than a state laid on top of it, which is what `.selected` below
     // is, and why that one is a shadow.
     &.on {
         border: 2px solid rgba($dark-color, 0.55);
-        background: $link-color;
-        color: $dark-text-color;
+        background: $plot-accent-color;
+        color: $plot-background-color;
     }
 
     // Engaged or not, a handle stays where it is and stays draggable. Filled
@@ -662,7 +670,7 @@
     &.off {
         border: 2px dashed rgba($light-color, 0.8);
         background: $scrim-color;
-        color: $light-text-color;
+        color: $light-color;
     }
 
     &.selected {
@@ -717,10 +725,14 @@
     align-self: start;
 }
 
+// The reading itself, and so the plot's own accent rather than the desk's: this
+// is drawn on the analyzer, which is the same dark picture in daylight, and the
+// light desk's link is a deep teal that a near-black ground swallows. See
+// `$plot-accent-color`.
 .plugin-curve,
 .transfer-curve {
     fill: none;
-    stroke: $link-color;
+    stroke: $plot-accent-color;
     stroke-width: 1.5;
     vector-effect: non-scaling-stroke;
 }
@@ -746,8 +758,15 @@
 // opacity, which follows the filter's rolloff and is capped well short of
 // opaque; see `PASS_SHADE_MAX`. The spectrum underneath has to stay readable:
 // it is what says whether there is anything down there left to cut.
+//
+// **The plot's own ground, not the theme's.** What this draws is a band being
+// taken *away*, which is the picture fading back toward what it is painted on —
+// and the picture is the same dark plot on either desk. It was
+// `$dark-text-color`, near-black in both themes back when that token did not
+// turn over; the day it did, a light desk shaded a stopband by making it
+// brighter than the spectrum around it.
 .plugin-eq-stopband-fade stop {
-    stop-color: $dark-text-color;
+    stop-color: $plot-background-color;
 }
 
 .plugin-eq-bypassed,
@@ -849,7 +868,7 @@
 }
 
 .transfer-point {
-    fill: $link-color;
+    fill: $plot-accent-color;
 }
 
 @media (max-width: 42rem) {

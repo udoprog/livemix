@@ -481,7 +481,6 @@ impl Component for Surface {
                 Msg::SetName(input.value())
             });
 
-
             html! {
                 <div class="surface-bar">
                     <input

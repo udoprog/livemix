@@ -470,9 +470,7 @@ fn newer_than(path: &Path, written: SystemTime) -> Result<bool> {
         return Ok(false);
     }
 
-    for entry in fs::read_dir(path)
-        .with_context(|| anyhow!("Reading {}", path.display()))?
-    {
+    for entry in fs::read_dir(path).with_context(|| anyhow!("Reading {}", path.display()))? {
         if newer_than(&entry?.path(), written)? {
             return Ok(true);
         }

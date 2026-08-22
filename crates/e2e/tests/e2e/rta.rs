@@ -332,13 +332,16 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
     driver.wait_page("page-mix").await?;
 
     driver
-        .wait_until("the waterfall to still be the reading showing", async || {
-            Ok(driver
-                .find_one_by(RTA_VIEW_SPECTROGRAM)
-                .await?
-                .pressed()
-                .await?)
-        })
+        .wait_until(
+            "the waterfall to still be the reading showing",
+            async || {
+                Ok(driver
+                    .find_one_by(RTA_VIEW_SPECTROGRAM)
+                    .await?
+                    .pressed()
+                    .await?)
+            },
+        )
         .await?;
 
     Ok(())
