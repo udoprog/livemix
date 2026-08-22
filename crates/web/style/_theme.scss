@@ -1,0 +1,231 @@
+@use 'sass:color';
+
+// The palette, twice.
+//
+// Every colour in the application is a custom property emitted from here, and
+// [`_variables.scss`] holds nothing but the names for them. That is what lets a
+// theme be *switched* rather than compiled: a stylesheet whose colours are Sass
+// variables has one palette baked into it, and two of those is two stylesheets
+// that drift.
+//
+// # Which way is up
+//
+// A theme is not a list of colours, it is a list of colours **and a direction**.
+// On a dark desk a control lifted off the panel is lighter than it; on a light
+// one there is nowhere lighter to go, and the same lift is a step *down*. So the
+// two directions are themselves tokens — `--toward-fore` is away from the
+// ground, `--toward-back` is into it — and `lift()` and `sink()` below are
+// written against them.
+//
+// They are `color-mix` rather than `color.scale` because that is the whole
+// point: a mix of two custom properties is resolved by the browser, where
+// `color.scale` is resolved by the compiler and would need the palette back at
+// build time. It is not the same curve `color.scale` walks, but it is the same
+// curve *everywhere*, which is what a ladder of shades has to be.
+//
+// # What does not turn over
+//
+// The plot colours. A spectrum, a transfer curve and the analyzer's own bands
+// are an instrument display read as light on dark, and the strokes on them are
+// chosen in `components/rta.rs` for a dark ground. A plot that inverted with the
+// desk would be a bright yellow band on white, which is not a paler version of
+// the same reading — it is an unreadable one.
+
+/// A step away from the ground: a control lifted off the panel, a row that is
+/// lit, the wash under the hand.
+@function lift($color, $amount) {
+    @return color-mix(in srgb, var(--toward-fore) $amount, #{$color});
+}
+
+/// A step into the ground: a well, a recess, the bar a floating panel is headed
+/// with.
+@function sink($color, $amount) {
+    @return color-mix(in srgb, var(--toward-back) $amount, #{$color});
+}
+
+/// A colour made partly transparent, said the way the two above are said.
+///
+/// `color.scale($alpha: -40%)` again, and here for the same reason: the colour
+/// being faded is a custom property by the time this runs.
+@function fade($color, $amount) {
+    @return color-mix(in srgb, transparent $amount, #{$color});
+}
+
+/// A colour at a stated opacity, as `color.change($alpha: …)` was.
+///
+/// Said as what is *left* rather than as what is taken away, because that is
+/// what every call site here means: a wash at eighteen percent is eighteen
+/// percent of the colour, not eighteen percent less of it.
+@function alpha($color, $amount) {
+    @return color-mix(in srgb, #{$color} $amount, transparent);
+}
+
+/// Emit one theme.
+///
+/// The arguments are the decisions a theme makes; everything else on the desk is
+/// derived from them here, so a third theme is one more call and no other edit.
+///
+/// `$fore` and `$back` are the two directions, and they are the theme's answer
+/// to "which way is away from the ground" — not a colour anything is drawn in.
+@mixin tokens(
+    $ground,
+    $surface,
+    $text,
+    $hint,
+    $strong-text,
+    $on-accent,
+    $primary,
+    $danger,
+    $warning,
+    $success,
+    $mute,
+    $solo,
+    $record,
+    $bus,
+    $dca,
+    $fore,
+    $back,
+    // How hard the room's light falls, which is a fact about the theme rather
+    // than about any one panel: a dark desk needs a deep shadow to lift a menu
+    // off it, and the same shadow on a light one is a smudge.
+    $shadow,
+    $shadow-contact,
+    // The hairline along the top of anything raised, which is the other half of
+    // what says "above" on a dark desk. On a light one there is no lit edge to
+    // find, so a theme may ask for none.
+    $lit-edge
+) {
+    --toward-fore: #{$fore};
+    --toward-back: #{$back};
+
+    --background-color: #{$ground};
+    --input-background-color: #{$surface};
+
+    // A line between two things, and the wash under the one being pointed at.
+    // Both are the panel stepped rather than colours of their own, so a change
+    // to the surface carries them with it.
+    --border-color: #{lift($surface, 11%)};
+    --hover-background-color: #{lift($surface, 6%)};
+
+    // The three steps a control takes off the panel it stands on: pointed at,
+    // held, and chosen. One ladder rather than the dozen hand-written scales
+    // these were, so a lit tab and a lit button are the same lit.
+    --raised-color: #{lift($surface, 12%)};
+    --raised-high-color: #{lift($surface, 20%)};
+
+    // And the three into it: a well, a bar, the ground under a panel's own
+    // head. Into the ground in *both* themes — a recess is darker on a light
+    // desk as much as on a dark one, which is the one place the two directions
+    // are the same direction.
+    --sunken-color: #{color-mix(in srgb, #{$back} 12%, #{$surface})};
+    --sunken-deep-color: #{color-mix(in srgb, #{$back} 25%, #{$surface})};
+
+    // The wash a control takes when the hand is on it, and the one it takes
+    // while it is actually being held. Laid over whatever it happens to sit on
+    // rather than replacing it, so a glyph on a titlebar and a lit mute answer
+    // a press the same way.
+    --hover-color: #{rgba($fore, 0.12)};
+    --press-color: #{rgba($fore, 0.22)};
+
+    --text-color: #{$text};
+    --heading-color: #{$text};
+    --hint-color: #{$hint};
+    // The strongest text this theme has, for the one line that is being looked
+    // at. Named for its role rather than for its lightness: on a dark desk it is
+    // the brightest thing here and on a light one it is the darkest.
+    --light-text-color: #{$strong-text};
+    // What is written *on* a saturated fill. It does not turn over with the
+    // theme: a danger button is the same red either way, and what reads on it is
+    // decided by the red rather than by the desk.
+    --dark-text-color: #{$on-accent};
+
+    --primary-color: #{$primary};
+    --link-color: #{lift($primary, 18%)};
+    --link-hover-color: #{lift($primary, 45%)};
+
+    --danger-color: #{$danger};
+    --warning-color: #{$warning};
+    --success-color: #{$success};
+    --mute-color: #{$mute};
+    --solo-color: #{$solo};
+    --record-color: #{$record};
+    --bus-color: #{$bus};
+    --dca-color: #{$dca};
+
+    // What a meter's scale is dimmed to where the bar has not reached, and the
+    // two things dropped over the surface. Black in both themes: a scrim is an
+    // absence of light, and one made of white is a fog.
+    --meter-unlit-color: #{rgba(#000000, 0.82)};
+    --scrim-color: #{rgba(#000000, 0.8)};
+    --shadow-color: #{rgba(#000000, $shadow)};
+    --shadow-contact-color: #{rgba(#000000, $shadow-contact)};
+    --lit-edge-color: #{rgba($fore, $lit-edge)};
+}
+
+/// The desk livemix has always been, and still is unless somebody says
+/// otherwise.
+@mixin dark {
+    @include tokens(
+        // Both grounds lean slightly cool rather than sitting on dead-neutral
+        // grey: the desaturated blue is what makes a dark surface read as a
+        // made thing instead of an unlit one.
+        $ground: #26282d,
+        $surface: #1e2024,
+        $text: #d8dade,
+        $hint: #979ba1,
+        $strong-text: #f8f9fb,
+        $on-accent: #101010,
+        $primary: #79bec5,
+        $danger: #f55b56,
+        $warning: #d9a300,
+        $success: #87e475,
+        $mute: #c97d7d,
+        $solo: #c9c88f,
+        $record: #e0574f,
+        $bus: #b18fb4,
+        $dca: #8fb4a4,
+        $fore: #ffffff,
+        $back: #000000,
+        $shadow: 0.5,
+        $shadow-contact: 0.4,
+        $lit-edge: 0.06
+    );
+}
+
+/// The same desk in daylight.
+///
+/// **The panel is above the ground here, where on the dark desk it is below
+/// it.** That is not an inconsistency: what a panel has to be is *away from* the
+/// workspace it stands on, and away is lighter on a light desk. Everything
+/// derived follows through `--toward-fore`.
+///
+/// The accents are the same hues carried down until they hold against a white
+/// panel rather than a near-black one. A colour that reads as a warning on a
+/// dark desk is a pastel on a light one, and a pastel says nothing.
+@mixin light {
+    @include tokens(
+        $ground: #dcdee3,
+        $surface: #f4f5f8,
+        $text: #2b2e34,
+        $hint: #62666d,
+        $strong-text: #14161a,
+        $on-accent: #101010,
+        $primary: #2f8590,
+        $danger: #c2322d,
+        $warning: #8a6600,
+        $success: #2f7d2a,
+        $mute: #a94c4c,
+        $solo: #7e7c3a,
+        $record: #c0392f,
+        $bus: #7c5680,
+        $dca: #467f6a,
+        $fore: #000000,
+        $back: #ffffff,
+        // Lighter than the dark desk's, and there at all: a panel on a pale
+        // ground is lifted by a soft shadow where on a dark one it is lifted by
+        // a deep one and a lit edge. There is no lit edge here to find.
+        $shadow: 0.2,
+        $shadow-contact: 0.14,
+        $lit-edge: 0
+    );
+}

@@ -479,6 +479,13 @@ layout-reset = Reset the layout
 layout-reset-hint = Closes every window, puts the docks back to their share of the screen and gives every panel its own height again. This window goes with the rest of them.
 layout-reset-action = Reset
 
+# Which desk the surface is read on. Beside the arrangement rather than on a page
+# of its own: both are what the workspace looks like and both are the session's.
+theme = Appearance
+theme-hint = Which desk this screen reads. Stored against the session, so two people on one livemix can be in different rooms; the mixer itself is the same either way.
+theme-dark = Dark
+theme-light = Light
+
 ## Stored settings (raw.rs)
 
 raw-global-hint = Settings for this machine, exactly as they are stored: the key each one is keyed by, and the payload kept against it. Shared by everyone connected, whichever session they are in.

@@ -12,6 +12,7 @@ use e2e::prelude::*;
 /// two of the pages.
 const SETTINGS_ENTRY: &str = "status-settings";
 const SOLO_TAB: &str = "[data-test='settings-tab-solo']";
+const LAYOUT_TAB: &str = "[data-test='settings-tab-layout']";
 const TRACKS_TAB: &str = "[data-test='settings-tab-tracks']";
 
 /// Two of the settings that used to be a pair of buttons apiece.
@@ -407,6 +408,80 @@ pub async fn a_menu_answers_the_keyboard(driver: &mut TestDriver, _: &mut Sessio
     driver.wait_count(MENU, 1).await?;
     driver
         .wait_texts(TAP_POINT_ACTIVE, [showing[0].as_str()])
+        .await?;
+
+    Ok(())
+}
+
+/// **The desk can be read in daylight, and which desk it is is the session's.**
+///
+/// The palette is custom properties emitted twice (`style/_theme.scss`), and all
+/// the application does is mark the root element — so what is asserted here is
+/// the mark *and* a colour that actually moved. The mark alone would pass with a
+/// stylesheet that had never been given a second palette.
+#[tracing::instrument(skip_all)]
+pub async fn the_desk_can_be_read_in_daylight(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const THEME: &str = "[data-test='theme']";
+    const LIGHT: &str = "[data-choice='light']";
+    const DARK: &str = "[data-choice='dark']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window("status-settings").await?;
+    driver.press_nth(LAYOUT_TAB, 0).await?;
+
+    // The desk livemix ships as is the *absence* of the mark, so that a page
+    // whose settings have not arrived is already the desk it ships with rather
+    // than a flash of the other one.
+    let root = driver.find_one_by("html").await?;
+    ensure!(
+        root.attr("data-theme").await.unwrap_or_default().is_empty(),
+        "the shipped desk is marked as something"
+    );
+
+    let dark = driver.find_one_by("status").await?.css("background-color").await?;
+
+    driver.press_nth(THEME, 0).await?;
+    driver.press_nth(LIGHT, 0).await?;
+
+    driver
+        .wait_until("the root to be marked as the light desk", async || {
+            let root = driver.find_one_by("html").await?;
+            Ok(root.attr("data-theme").await.unwrap_or_default() == "light")
+        })
+        .await?;
+
+    let light = driver.find_one_by("status").await?.css("background-color").await?;
+
+    ensure!(
+        light != dark,
+        "the ground did not move: {dark:?} either way"
+    );
+
+    // Stored, not merely applied: it is a session-scoped row like the layout.
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    driver
+        .wait_until("the light desk to come back", async || {
+            let root = driver.find_one_by("html").await?;
+            Ok(root.attr("data-theme").await.unwrap_or_default() == "light")
+        })
+        .await?;
+
+    // And put back, which is the same row written the other way.
+    driver.open_window("status-settings").await?;
+    driver.press_nth(LAYOUT_TAB, 0).await?;
+    driver.press_nth(THEME, 0).await?;
+    driver.press_nth(DARK, 0).await?;
+
+    driver
+        .wait_until("the shipped desk to come back unmarked", async || {
+            let root = driver.find_one_by("html").await?;
+            Ok(root.attr("data-theme").await.unwrap_or_default().is_empty())
+        })
         .await?;
 
     Ok(())

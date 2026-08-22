@@ -318,7 +318,7 @@ help-body {
     code {
         padding: 0 $padding-xs;
         border-radius: $border-radius-sm;
-        background: color.scale($input-background-color, $lightness: -15%);
+        background: $sunken-color;
         font-family: $monospace-font;
         font-size: $font-size-sm;
     }
@@ -327,7 +327,7 @@ help-body {
         margin: 0;
         padding: $padding;
         border-radius: $border-radius;
-        background: color.scale($input-background-color, $lightness: -15%);
+        background: $sunken-color;
         // A code block is the one thing here that may be wider than the sheet,
         // and it takes its own scrollbar rather than giving the page one.
         overflow-x: auto;
@@ -389,7 +389,7 @@ help-body {
         max-height: 22rem;
         padding: $padding;
         border-radius: $border-radius;
-        background: color.scale($input-background-color, $lightness: -15%);
+        background: $sunken-color;
         overflow: auto;
 
         @include ring($border-color);

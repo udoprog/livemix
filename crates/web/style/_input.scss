@@ -351,7 +351,7 @@ input {
     user-select: none;
 
     &:hover {
-        background: color.scale($input-background-color, $lightness: 10%);
+        background: $raised-color;
     }
 
     &.active {
@@ -377,7 +377,7 @@ input {
     padding: $padding-xs $padding-sm;
     border: 0;
     border-radius: $border-radius;
-    background: color.scale($input-background-color, $lightness: 8%);
+    background: $hover-background-color;
     color: $text-color;
     font: inherit;
     font-size: $font-size-note;
@@ -388,7 +388,7 @@ input {
     @include ring($border-color);
 
     &:hover {
-        background: color.scale($input-background-color, $lightness: 20%);
+        background: $raised-high-color;
 
         @include ring($link-color);
     }

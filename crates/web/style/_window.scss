@@ -1,4 +1,5 @@
 @use 'sass:color';
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -101,7 +102,7 @@
         flex: 1 1 0;
         min-height: 0;
         border-radius: $border-radius-lg;
-        background: color.change($primary-color, $alpha: 0.22);
+        background: theme.alpha($primary-color, 22%);
         pointer-events: none;
 
         // Two pixels, not the hairline a ring is elsewhere: this is drawn over
@@ -179,7 +180,7 @@
         // over something rather than set into the surface, so it is the one
         // that earns real chrome. The rule under it is `.window-title`'s own.
         > .window-panel > .window-title {
-            background: color.scale($input-background-color, $lightness: -25%);
+            background: $sunken-deep-color;
         }
     }
 
@@ -252,7 +253,7 @@
 // because a bar that gained a border or a strip would move the very thing being
 // aimed at.
 .window-joining {
-    background: color.change($primary-color, $alpha: 0.25);
+    background: theme.alpha($primary-color, 25%);
 
     @include dashed-ring(rgba($primary-color, 0.75));
 }
@@ -272,7 +273,7 @@
     margin: $padding-lg 0 0 $padding-lg;
     padding: $padding-sm $padding;
     border-radius: $border-radius;
-    background: color.scale($input-background-color, $lightness: -15%);
+    background: $sunken-color;
     font-weight: bold;
     white-space: nowrap;
     pointer-events: none;
@@ -367,7 +368,7 @@
     // toward it would close the seam it is there to make legible. A floating
     // box takes the same head deeper below — it is over something, so it earns
     // the chrome a docked one does not.
-    background: color.scale($input-background-color, $lightness: -12%);
+    background: $sunken-color;
     // A rule *across* the panel rather than around it: it separates two things
     // stacked in a box, and nothing about it meets a corner. This was the
     // floating bar's alone and is the same line for the same reason.

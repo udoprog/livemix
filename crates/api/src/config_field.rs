@@ -247,6 +247,11 @@ fields! {
     Graph = "graph",
     Solo = "solo",
     Layout = "layout",
+    // Whether the desk is read in daylight. Session-scoped like the layout
+    // beside it and for the same reason: two people on one livemix are looking
+    // at one mixer from two screens, and which of them is in a dark room is not
+    // a fact about the mixer.
+    Theme = "theme",
     // Where livemix listens. Global rather than session-scoped, and the one
     // setting that cannot take effect until the next start; see `ServerConfig`.
     Server = "server",

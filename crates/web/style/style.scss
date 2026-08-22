@@ -1,4 +1,5 @@
 @use 'sass:color';
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -30,8 +31,20 @@
 @use 'data_table';
 @use 'help';
 
+// **The palette, and the one place a desk is dark or light.** Everything else in
+// the application names a custom property; see `_theme.scss` for what a theme
+// *is* and why a step away from the ground is a different direction on each of
+// them.
+//
+// Marked on the root element rather than on the body, so the browser has the
+// ground before the first paint and there is no flash of the other desk on the
+// way in; `crate::theme` is what writes it.
 :root {
-    --background-color: #{$background-color};
+    @include theme.dark;
+}
+
+:root[data-theme='light'] {
+    @include theme.light;
 }
 
 html {
@@ -307,7 +320,7 @@ h6 {
     padding: $padding-sm $padding;
     border: 0;
     border-radius: $border-radius;
-    background: color.scale($input-background-color, $lightness: -15%);
+    background: $sunken-color;
     color: $text-color;
     font: inherit;
     font-size: $font-size-sm;
@@ -331,7 +344,7 @@ h6 {
     }
 
     &.selected {
-        background: color.scale($link-color, $lightness: -30%);
+        background: theme.sink($link-color, 30%);
         color: $light-text-color;
 
         @include ring($link-color);
@@ -559,7 +572,7 @@ status {
         // is darker than it, and the tab that is up has to read against both. It
         // was the panel's colour, which docked was the colour of the bar itself.
         &.active {
-            background: color.scale($input-background-color, $lightness: 12%);
+            background: $raised-color;
             color: $light-text-color;
             box-shadow: none;
         }
@@ -619,11 +632,11 @@ status {
     }
 
     &:hover {
-        background: color.scale($input-background-color, $lightness: 12%);
+        background: $raised-color;
     }
 
     &.active {
-        background: color.scale($input-background-color, $lightness: 12%);
+        background: $raised-color;
         color: $light-text-color;
 
         @include ring($link-color);
@@ -699,7 +712,7 @@ status {
 
     &:hover,
     &:focus-visible {
-        background: color.change($danger-color, $alpha: 0.35);
+        background: theme.alpha($danger-color, 35%);
         color: $light-text-color;
     }
 }
@@ -726,7 +739,7 @@ status {
 
     // The same wash every other offered place wears (`.window-joining`, a
     // dock's drop region): a ghost is a place, and a place is ground.
-    background: color.change($primary-color, $alpha: 0.25);
+    background: theme.alpha($primary-color, 25%);
     color: rgba($light-text-color, 0.75);
     pointer-events: none;
 }

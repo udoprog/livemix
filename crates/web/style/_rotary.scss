@@ -87,16 +87,16 @@
     background:
         radial-gradient(
             closest-side,
-            color.scale($input-background-color, $lightness: 25%) 68%,
+            $raised-high-color 68%,
             transparent 69%
         ),
         conic-gradient(
             from 180deg,
-            color.scale($input-background-color, $lightness: -30%) 0deg,
-            color.scale($input-background-color, $lightness: -30%) 45deg,
+            $sunken-deep-color 0deg,
+            $sunken-deep-color 45deg,
             var(--rotary-color) 45deg,
             var(--rotary-color) 315deg,
-            color.scale($input-background-color, $lightness: -30%) 315deg
+            $sunken-deep-color 315deg
         );
     // The ring is only as bright as the knob is far from its detent, so a
     // centred knob is a plain dial and a maxed one glows.

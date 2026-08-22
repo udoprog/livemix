@@ -1,4 +1,5 @@
 @use 'sass:color';
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -43,7 +44,7 @@
     position: relative;
     height: $padding-lg;
     overflow: hidden;
-    background: color.scale($input-background-color, $lightness: -30%);
+    background: $sunken-deep-color;
     border-radius: $border-radius;
 
     @include ring($border-color);
@@ -58,7 +59,7 @@
         bottom: 0;
         left: 80%;
         width: $ring-width;
-        background: color.scale($warning-color, $alpha: -40%);
+        background: theme.fade($warning-color, 40%);
     }
 }
 
@@ -157,7 +158,7 @@
 // The band being dragged out. Over everything, because it is the only thing on
 // the plot that is not a reading: it says what is about to be looked at.
 .dsp-chart-selection {
-    fill: color.scale($link-color, $alpha: -80%);
+    fill: theme.fade($link-color, 80%);
     stroke: $link-color;
     stroke-width: 1;
     vector-effect: non-scaling-stroke;

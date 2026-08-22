@@ -65,6 +65,7 @@ use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Global, Listener};
 use crate::stored::is_default;
+use crate::theme::ThemeConfig;
 use crate::ui::ContextMenu;
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
@@ -3341,6 +3342,9 @@ pub(crate) struct Props {
     pub(crate) server: api::ServerConfig,
     /// Where recordings are written, as stored. Passed through like the rest.
     pub(crate) tracks: api::TracksConfig,
+    /// Which desk this browser is reading, as stored. Passed through like the
+    /// rest: the stylesheet is what draws it.
+    pub(crate) theme: ThemeConfig,
     /// The session being looked through. Moving to another one is the only
     /// thing that puts the surface back to what it ships as, which is why the
     /// window manager is told which it is rather than inferring it from a layout
@@ -5189,6 +5193,7 @@ impl WindowManager {
                     solo={ctx.props().solo}
                     server={ctx.props().server.clone()}
                     tracks={ctx.props().tracks.clone()}
+                    theme={ctx.props().theme}
                     ontab={self.on_settings_tab.clone()}
                     onresetlayout={self.on_reset_layout.clone()}
                 />

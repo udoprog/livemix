@@ -6,6 +6,7 @@
 // it docks in the centre.
 
 @use 'sass:color';
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -715,8 +716,8 @@ span.tracks-name {
     // which on a lane dragged short is most of it.
     top: calc(var(--take-top) + #{$padding * 0.5});
     height: calc(var(--take-height) - #{$padding});
-    background: color.scale($primary-color, $lightness: -30%);
-    border: 1px solid color.scale($primary-color, $lightness: 10%);
+    background: theme.sink($primary-color, 30%);
+    border: 1px solid theme.lift($primary-color, 10%);
     cursor: grab;
     overflow: hidden;
 
@@ -744,7 +745,7 @@ span.tracks-name {
     // more than whether it is picked, and the ring above says the second thing
     // without taking the first away.
     &.selected:not(.recording) {
-        background: color.scale($link-color, $lightness: -42%);
+        background: theme.sink($link-color, 42%);
     }
 
     // And the waveform, which is most of what a take actually shows. Left
@@ -752,14 +753,14 @@ span.tracks-name {
     &.selected .tracks-wave {
         rect,
         polygon {
-            fill: color.scale($link-color, $lightness: 55%);
+            fill: theme.lift($link-color, 55%);
         }
     }
 
     // A take still being written. It grows as it is recorded, so it is tinted to
     // say that what is on screen is not yet the whole of it.
     &.recording {
-        background: color.scale($record-color, $lightness: -35%);
+        background: theme.sink($record-color, 35%);
         border-color: $record-color;
         cursor: default;
     }
@@ -790,8 +791,8 @@ span.tracks-name {
             45deg,
             transparent,
             transparent 4px,
-            color.change($danger-color, $alpha: 0.35) 4px,
-            color.change($danger-color, $alpha: 0.35) 8px
+            theme.alpha($danger-color, 35%) 4px,
+            theme.alpha($danger-color, 35%) 8px
         );
     }
 
@@ -845,6 +846,6 @@ span.tracks-name {
 
     rect,
     polygon {
-        fill: color.scale($primary-color, $lightness: 30%);
+        fill: theme.lift($primary-color, 30%);
     }
 }

@@ -88,85 +88,106 @@ $focus-ring-width: 2px;
 // Colour
 // ---------------------------------------------------------------------------
 
-// The two ends of the range every wash, scrim and shadow is mixed from. Nothing
-// else in the application may write a bare `rgba(255, 255, 255, …)`: an overlay
-// is white or black at some opacity, and saying which of the two it is by
-// spelling out three channels is how the same wash came to exist at eight
-// different strengths.
+// **Every colour here is a name for a custom property, and the properties are
+// emitted by `_theme.scss`.** Nothing in this file decides what a colour *is*
+// any more: a stylesheet whose palette is baked in at compile time has one
+// palette, and a desk that can be switched from dark to light needs the
+// browser to be holding it. What is kept is the names, the roles and the
+// reasons, because those are the same in every theme.
+//
+// A shade *derived* from one of these is `theme.lift()` or `theme.sink()`,
+// which are `color-mix` over the theme's own direction; see there for why a
+// step away from the ground is lighter on one desk and darker on the other.
+
+// The two ends of the range a wash is mixed from, for the few places that mix
+// one by hand. Nothing else may write a bare `rgba(255, 255, 255, …)`: an
+// overlay is white or black at some opacity, and saying which by spelling out
+// three channels is how the same wash came to exist at eight strengths.
+//
+// **Absolute, and not the theme's.** Which of the two a wash should be is the
+// theme's answer and is `--toward-fore` / `--toward-back`; these two are for
+// the scrims and plot inks that are the same on any desk.
 $light-color: #ffffff;
 $dark-color: #000000;
 
-// Both grounds lean slightly cool rather than sitting on dead-neutral grey:
-// the desaturated blue is what makes a dark surface read as a made thing
-// instead of an unlit one, and it is the ground the desks this lives beside
-// (DAWs, editors, the desktop's own dark theme) have settled on. The lean is
-// deliberately faint — the port colours, the meters and the plots are the
-// saturated things here, and the ground's job is to stay under them.
-$background-color: #26282d;
-$input-background-color: #1e2024;
+$background-color: var(--background-color);
+$input-background-color: var(--input-background-color);
 
 // A line between two things, and the wash under the one being pointed at. Both
-// are the input background lifted rather than colours of their own, so a change
+// are the input background stepped rather than colours of their own, so a change
 // to the surface carries them with it.
-$border-color: color.scale($input-background-color, $lightness: 11%);
-$hover-background-color: color.scale($input-background-color, $lightness: 6%);
+$border-color: var(--border-color);
+$hover-background-color: var(--hover-background-color);
+
+// The two steps a control takes off the panel it stands on, and the two it takes
+// into it. One ladder rather than the dozen hand-written scales these were: a
+// lit tab and a lit button are the same lit, and a well and a recessed titlebar
+// are the same depth.
+$raised-color: var(--raised-color);
+$raised-high-color: var(--raised-high-color);
+$sunken-color: var(--sunken-color);
+$sunken-deep-color: var(--sunken-deep-color);
 
 // The wash a control takes on hover when what is under it is not the input
 // background: a glyph button on a titlebar, a cell in a matrix. Laid over
 // whatever it happens to sit on rather than replacing it.
-$hover-color: rgba($light-color, 0.12);
+$hover-color: var(--hover-color);
 
 // **The same wash again, for the moment a control is actually being held.** One
-// step further than the hand resting on it, and the same white over any ground,
+// step further than the hand resting on it, and the same wash over any ground,
 // so a press reads the same on a glyph on a titlebar as on a lit mute — the two
 // have nothing else in common to say it with. See `press-response`, which is
 // what stops a desk full of buttons from being a desk full of pictures of
 // buttons: every one of them answered a hover and none of them answered a
 // press, and on a mixer the state a press asks for is a round trip away.
-$press-color: rgba($light-color, 0.22);
+$press-color: var(--press-color);
 
 // The text colours lean the same few degrees cool as the grounds they sit on;
 // text tinted against its ground reads as a different material rather than as
 // writing on it.
-$text-color: #d8dade;
+$text-color: var(--text-color);
 // Headings are the body colour today and named all the same, because a heading
 // is a role and the day it stops being the body colour is the day one line here
 // has to change rather than forty selectors.
-$heading-color: $text-color;
-$hint-color: #979ba1;
-$light-text-color: #f8f9fb;
-$dark-text-color: #101010;
+$heading-color: var(--heading-color);
+$hint-color: var(--hint-color);
+// The strongest text the theme has, for the one line being looked at, and the
+// text written *on* a saturated fill. The names say which end of a *dark* desk
+// each is; what they mean is the role, and on a light desk the first of them is
+// the darkest thing here. Kept rather than renamed, because the role is what
+// forty selectors already ask for.
+$light-text-color: var(--light-text-color);
+$dark-text-color: var(--dark-text-color);
 
-// A shade more chroma than the near-grey teal it was: on the cooler ground the
-// old value read as another grey, and the accent is the one colour that has to
-// say "this is the chosen one" from across a desk.
-$primary-color: #79bec5;
+// A shade more chroma than the near-grey teal it was: the accent is the one
+// colour that has to say "this is the chosen one" from across a desk.
+$primary-color: var(--primary-color);
 // The accent that marks a *selection*: a chosen tab, the section being edited,
-// the curve a plot is drawn in. Lifted out of the primary rather than picked
+// the curve a plot is drawn in. Stepped out of the primary rather than picked
 // separately: the two were two hand-written teals ten percent apart, which is
 // near enough to read as one colour and far enough to look like a mistake where
 // they met.
-$link-color: color.scale($primary-color, $lightness: 18%);
-$link-hover-color: color.scale($link-color, $lightness: 40%);
+$link-color: var(--link-color);
+$link-hover-color: var(--link-hover-color);
 
-$danger-color: #f55b56;
-$warning-color: #d9a300;
-$success-color: #87e475;
-$mute-color: #c97d7d;
-$solo-color: #c9c88f;
+$danger-color: var(--danger-color);
+$warning-color: var(--warning-color);
+$success-color: var(--success-color);
+$mute-color: var(--mute-color);
+$solo-color: var(--solo-color);
 // Arming for recording. A colour of its own rather than one of the two above:
 // arming is neither a question about the mix (mute) nor one about listening
 // (solo, the analyzer), and it is the one switch here whose consequence is a
 // file on a disk. Red, because that is what a record button is, and away from
 // the mute's red so the two are not confusable on the same row.
-$record-color: #e0574f;
+$record-color: var(--record-color);
 
 // A bus leads the group of routes feeding it, so its strip is tinted to
 // separate it from them at a glance.
-$bus-color: #b18fb4;
+$bus-color: var(--bus-color);
 // A DCA is tinted for the opposite reason a bus is: no signal passes through it
 // at all, so nothing beside it on the surface is what it sums.
-$dca-color: #8fb4a4;
+$dca-color: var(--dca-color);
 
 // What a meter's scale is dimmed to where the bar has not reached.
 //
@@ -176,13 +197,13 @@ $dca-color: #8fb4a4;
 // the one part of a meter that can be read while it is idle, and left the bar
 // looking like a coloured shape appearing out of nothing rather than like the
 // scale it is lighting up.
-$meter-unlit-color: rgba($dark-color, 0.82);
+$meter-unlit-color: var(--meter-unlit-color);
 
 // What is dropped over the surface, and what is dropped behind something raised
 // off it. A bubble and a menu are the same distance off the page, so they carry
 // the same shadow.
-$scrim-color: rgba($dark-color, 0.8);
-$shadow-color: rgba($dark-color, 0.5);
+$scrim-color: var(--scrim-color);
+$shadow-color: var(--shadow-color);
 
 // **A raised thing casts two shadows, not one.** The ambient one above is the
 // room's — broad, soft, and what says how far off the page something is. This
@@ -191,19 +212,23 @@ $shadow-color: rgba($dark-color, 0.5);
 // what makes one read as actually lifted is that the near shadow is sharp and
 // the far one is not, and it costs one more layer in a declaration that is
 // already written in one place.
-$shadow-contact-color: rgba($dark-color, 0.4);
+$shadow-contact-color: var(--shadow-contact-color);
 
 // And the edge the light *does* reach: a hairline along the top of anything
 // raised. On a dark desk this is half of what says "above" — a surface with a
 // shadow under it and no lit edge reads as a hole rather than as a lid. Faint
 // on purpose; laid over the ring rather than beside it, so it tints the top of
-// an edge that is already there instead of drawing a second line inside it.
-$lit-edge-color: rgba($light-color, 0.06);
+// an edge that is already there instead of drawing a second line inside it. On
+// a light desk there is no lit edge to find and it is nothing at all.
+$lit-edge-color: var(--lit-edge-color);
 
-// What a plot is drawn on. Darker than anything else in the application,
-// because a spectrum and a transfer curve are read as light on dark and the
-// panel around them is already the input background.
-$plot-background-color: color.scale($input-background-color, $lightness: -40%);
+// **What a plot is drawn on, and it does not turn over with the desk.** A
+// spectrum and a transfer curve are read as light on dark, and the strokes on
+// them are picked in `components/rta.rs` for a dark ground: a plot that
+// inverted would be a bright yellow band on white, which is not a paler reading
+// but an unreadable one. So these four stay where they are in every theme, and
+// are the one part of the palette that is still a colour rather than a name.
+$plot-background-color: #14161a;
 
 // The three weights anything drawn *on* a plot is allowed to take: the grid it
 // is read against, a rule or a label standing on it, and the cursor being

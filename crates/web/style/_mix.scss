@@ -1,4 +1,5 @@
 @use 'sass:color';
+@use 'theme';
 @use 'sass:math';
 @use 'variables' as *;
 @use 'mixins' as *;
@@ -148,7 +149,7 @@ strip {
     // identical strips is not something you can pick out at a glance. The ring
     // is offset into the gap between strips, so nothing moves as it appears.
     &.drop-target {
-        background-color: color.scale($primary-color, $alpha: -85%);
+        background-color: theme.fade($primary-color, 85%);
         outline: 2px solid $primary-color;
         outline-offset: $padding-xs;
         border-radius: $border-radius;
@@ -393,7 +394,7 @@ page {
     // square reads as a mistake rather than as a target. A fill cannot be
     // clipped, and is the louder of the two anyway.
     &.target {
-        background-color: color.scale($primary-color, $lightness: 45%);
+        background-color: theme.lift($primary-color, 45%);
         color: $dark-text-color;
     }
 }
@@ -412,12 +413,12 @@ add-strip {
     min-height: 6em;
 
     border-radius: $border-radius;
-    color: color.scale($text-color, $lightness: -20%);
+    color: theme.sink($text-color, 20%);
     font-size: $font-size-sm;
     cursor: pointer;
     user-select: none;
 
-    @include dashed-ring(color.scale($text-color, $alpha: -60%));
+    @include dashed-ring(theme.fade($text-color, 60%));
 
     .icon {
         height: 1.5em;
@@ -600,7 +601,7 @@ chain {
     padding: $ring-width;
     border-bottom-left-radius: $border-radius;
     border-bottom-right-radius: $border-radius;
-    background-color: color.scale($input-background-color, $lightness: -35%);
+    background-color: $sunken-deep-color;
 
     // The chain is the one part of a strip that has no size of its own, so it
     // is what the strip's spare height goes to. Everything else is drawn at a
@@ -669,11 +670,11 @@ chain.dragging chain-drop {
     }
 
     &.pre-fader {
-        background: color.change($danger-color, $alpha: 0.25);
+        background: theme.alpha($danger-color, 25%);
     }
 
     &.post-fader {
-        background: color.change($success-color, $alpha: 0.25);
+        background: theme.alpha($success-color, 25%);
     }
 }
 
@@ -690,11 +691,11 @@ chain.dragging chain-drop.target {
     }
 
     &.pre-fader {
-        background: color.change($danger-color, $alpha: 0.5);
+        background: theme.alpha($danger-color, 50%);
     }
 
     &.post-fader {
-        background: color.change($success-color, $alpha: 0.5);
+        background: theme.alpha($success-color, 50%);
     }
 }
 
@@ -746,7 +747,7 @@ chain-slot {
     // The fader is not something that can be switched or opened, so it is
     // marked rather than made to look pressable.
     &.chain-fader {
-        background-color: color.scale($input-background-color, $lightness: -25%);
+        background-color: $sunken-deep-color;
         cursor: default;
     }
 
@@ -760,7 +761,7 @@ chain-slot {
         }
 
         &:hover {
-            background-color: color.scale($input-background-color, $lightness: 12%);
+            background-color: $raised-color;
         }
     }
 
@@ -772,18 +773,18 @@ chain-slot {
     // Last, because these carry the same weight as the plain hover above and
     // would otherwise lose the tie to it.
     &.pre-fader {
-        background: color.change($danger-color, $alpha: 0.08);
+        background: theme.alpha($danger-color, 8%);
 
         &:hover {
-            background: color.change($danger-color, $alpha: 0.18);
+            background: theme.alpha($danger-color, 18%);
         }
     }
 
     &.post-fader {
-        background: color.change($success-color, $alpha: 0.08);
+        background: theme.alpha($success-color, 8%);
 
         &:hover {
-            background: color.change($success-color, $alpha: 0.18);
+            background: theme.alpha($success-color, 18%);
         }
     }
 

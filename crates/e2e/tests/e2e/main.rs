@@ -158,6 +158,7 @@ e2e::harness! {
         the_edit_window_draws_the_same_tap_button,
         the_levels_a_meter_is_read_against_are_settings,
         a_menu_answers_the_keyboard,
+        the_desk_can_be_read_in_daylight,
     },
     sidechain::{
         only_a_detector_is_offered_a_sidechain,

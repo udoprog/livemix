@@ -1,4 +1,5 @@
 @use 'sass:color';
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -111,13 +112,13 @@
     }
 
     &.pre-fader {
-        outline-color: color.change($danger-color, $alpha: 0.5);
-        background: color.change($danger-color, $alpha: 0.18);
+        outline-color: theme.alpha($danger-color, 50%);
+        background: theme.alpha($danger-color, 18%);
     }
 
     &.post-fader {
-        outline-color: color.change($success-color, $alpha: 0.5);
-        background: color.change($success-color, $alpha: 0.18);
+        outline-color: theme.alpha($success-color, 50%);
+        background: theme.alpha($success-color, 18%);
     }
 }
 
@@ -136,12 +137,12 @@
 
     &.pre-fader {
         outline-color: $danger-color;
-        background: color.change($danger-color, $alpha: 0.45);
+        background: theme.alpha($danger-color, 45%);
     }
 
     &.post-fader {
         outline-color: $success-color;
-        background: color.change($success-color, $alpha: 0.45);
+        background: theme.alpha($success-color, 45%);
     }
 }
 
@@ -157,7 +158,7 @@
 
     &:hover,
     &.selected {
-        background: color.scale($input-background-color, $lightness: 12%);
+        background: $raised-color;
     }
 
     &.selected {
@@ -173,21 +174,21 @@
     }
 
     &.pre-fader {
-        background: color.change($danger-color, $alpha: 0.08);
+        background: theme.alpha($danger-color, 8%);
     }
 
     &.post-fader {
-        background: color.change($success-color, $alpha: 0.08);
+        background: theme.alpha($success-color, 8%);
     }
 
     &.pre-fader:hover,
     &.pre-fader.selected {
-        background: color.change($danger-color, $alpha: 0.16);
+        background: theme.alpha($danger-color, 16%);
     }
 
     &.post-fader:hover,
     &.post-fader.selected {
-        background: color.change($success-color, $alpha: 0.16);
+        background: theme.alpha($success-color, 16%);
     }
 
     &:active {
@@ -204,7 +205,7 @@
 
     .icon {
         height: 1em;
-        --icon-color: #{color.scale($heading-color, $lightness: -30%)};
+        --icon-color: #{theme.sink($heading-color, 30%)};
     }
 }
 
@@ -225,7 +226,7 @@
 
 .plugin-fader-line {
     height: 2px;
-    background: color.change($heading-color, $alpha: 0.55);
+    background: theme.alpha($heading-color, 55%);
 }
 
 .plugin-fader-label {
@@ -332,7 +333,7 @@
     // with nothing on screen saying it is on is a mode you leave by accident,
     // and this one changes what a press on the chain means.
     &.active {
-        background: color.change($primary-color, $alpha: 0.22);
+        background: theme.alpha($primary-color, 22%);
         color: $primary-color;
 
         @include ring($primary-color);
@@ -583,7 +584,7 @@
     white-space: nowrap;
     text-align: right;
     font-variant-numeric: tabular-nums;
-    color: color.scale($text-color, $lightness: -20%);
+    color: theme.sink($text-color, 20%);
 }
 
 .plugin-param input[type='range'] {

@@ -169,7 +169,7 @@ bullet {
     min-width: 1.5em;
     padding: 0 $padding-xs;
     border-radius: $border-radius;
-    background: color.scale($input-background-color, $lightness: 15%);
+    background: $raised-color;
     color: $light-text-color;
     font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;

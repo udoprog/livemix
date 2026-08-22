@@ -10,6 +10,7 @@ mod query;
 mod session;
 mod state;
 mod stored;
+mod theme;
 mod ui;
 mod wheel;
 
@@ -26,6 +27,7 @@ use yew::prelude::*;
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale, args};
 use crate::state::{Change, Entry, GlobalTimings, Listener, use_changes};
+use crate::theme::ThemeConfig;
 use crate::ui::{
     Carried, Carry, ContextMenu, ErrorBox, GraphFilter, LanguageSelector, OpenWindows, PortalHost,
     Press, RoutingFilter, SessionSelector, WindowKind, WindowManager,
@@ -368,6 +370,11 @@ struct App {
     /// and the one of them that decides whether anything is drawn at all rather
     /// than how: see [`components::Help`].
     tutorial: TutorialConfig,
+    /// Which desk this browser is reading, which is a session-scoped setting
+    /// like the layout; see [`mod@theme`]. Held decoded here beside the others,
+    /// and *applied* to the document on the way past — the stylesheet is what
+    /// draws it, so nothing takes it as a prop.
+    theme: ThemeConfig,
     /// Whether somebody asked to read the introduction *again*, which is the one
     /// way it is shown that has nothing to do with the cutoff. Not stored, and
     /// not derived from anything: it is a press, and it lasts until the sheet is
@@ -472,6 +479,22 @@ impl App {
             )
         };
 
+        // The desk itself, which is the session's as much as the arrangement is.
+        // Applied here rather than by whoever changed it: a change made on
+        // another screen arrives as a stored row like any other, and this is the
+        // one door every one of them comes through.
+        let theme = self
+            .global
+            .session_configs()
+            .borrow()
+            .get(&ThemeConfig::KEY)
+            .and_then(ThemeConfig::decode)
+            .unwrap_or_default();
+
+        if self.theme != theme {
+            theme::apply(theme.theme);
+        }
+
         // Which strips are on show is one person's view of a mixer everyone is
         // sharing, so it is the one of the three kept per session. Assembled
         // from a row per mixer rather than decoded from one payload: a mixer
@@ -494,6 +517,7 @@ impl App {
             || self.server != server
             || self.tracks != tracks
             || self.tutorial != tutorial
+            || self.theme != theme
             || *self.mix != mix
             || *self.surfaces != surfaces;
 
@@ -503,6 +527,7 @@ impl App {
         self.server = server;
         self.tracks = tracks;
         self.tutorial = tutorial;
+        self.theme = theme;
         self.mix = Rc::new(mix);
         self.surfaces = Rc::new(surfaces);
         changed
@@ -686,6 +711,7 @@ impl Component for App {
             server: api::ServerConfig::default(),
             tracks: api::TracksConfig::default(),
             tutorial: TutorialConfig::default(),
+            theme: ThemeConfig::default(),
             tutorial_asked: false,
             mix: Rc::new(MixConfigs::default()),
             editing: Rc::new(BTreeSet::new()),
@@ -2284,6 +2310,7 @@ impl Component for App {
                                     solo={self.solo}
                                     server={self.server.clone()}
                                     tracks={self.tracks.clone()}
+                                    theme={self.theme}
                                     session={self.session}
                                     {ready}
                                     onwebsocketerror={self.onwebsocketerror.clone()}

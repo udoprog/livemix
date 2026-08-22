@@ -36,6 +36,7 @@ use crate::components::{Choice, Confirm, Select, SurfaceId, SurfaceView, Switch,
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
+use crate::theme::{Theme, ThemeConfig};
 use crate::ui::{Help, OpenWindows, SizeWatch, WindowKind};
 
 /// Which page of the settings window is showing.
@@ -162,6 +163,8 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     SetMixView(MixView),
     SetSurfaceView(SurfaceView),
+    /// Read the desk in the dark, or in daylight.
+    SetTheme(Theme),
     SetOpenWindows(OpenWindows),
     /// Show a surface, making its window if it has none. This is how a surface
     /// that was closed is reached again.
@@ -260,6 +263,10 @@ pub(crate) struct Props {
     /// stored comes from the server, through `Global::transport`, for the reason
     /// the bound address does: only the server can ask the platform.
     pub(crate) tracks: api::TracksConfig,
+    /// Which desk this browser is reading, as stored. Passed through like the
+    /// rest; what *draws* it is the stylesheet, and `crate::theme` is what puts
+    /// it in force.
+    pub(crate) theme: ThemeConfig,
     pub(crate) ontab: Callback<SettingsTab>,
     /// Ask for the whole arrangement of windows to be put back to what it ships
     /// as. Owned by the window manager, like the page on show is.
@@ -421,6 +428,7 @@ impl Component for Settings {
                 self.surfaces = surfaces;
                 true
             }
+            Msg::SetTheme(theme) => self.store_theme(ctx, ThemeConfig { theme }),
             Msg::SetOpenWindows(open_windows) => {
                 self.open_windows = open_windows;
                 false
@@ -1644,9 +1652,24 @@ impl Settings {
     }
 
     fn layout_page(&self, ctx: &Context<Self>) -> Html {
+        let themes = Theme::ALL
+            .into_iter()
+            .map(|theme| Choice::new(theme, self.l10n.text(theme.label())).key(theme.key()))
+            .collect::<Vec<_>>();
+
         html! {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("layout-hint")}</span>
+
+                // Which desk this is read on, beside the arrangement rather
+                // than on a page of its own: both are what the *workspace*
+                // looks like, both are the session's, and neither is a
+                // question about audio.
+                {self.chooser("theme", "theme-hint",
+                    themes,
+                    ctx.props().theme.theme,
+                    ctx.link().callback(Msg::SetTheme),
+                    ctx.link().callback(|()| Msg::SetTheme(Theme::default())))}
 
                 {self.field("layout-reset", "layout-reset-hint", html! {
                     <button
@@ -1912,6 +1935,22 @@ impl Settings {
 
         self.global
             .set_config(MeterConfig::KEY, payload, MeterConfig::SCOPE);
+
+        false
+    }
+
+    /// Store which desk this browser reads. See [`Settings::store_meters`].
+    fn store_theme(&mut self, ctx: &Context<Self>, next: ThemeConfig) -> bool {
+        if next == ctx.props().theme {
+            return false;
+        }
+
+        let Some(payload) = next.encode() else {
+            return false;
+        };
+
+        self.global
+            .set_config(ThemeConfig::KEY, payload, ThemeConfig::SCOPE);
 
         false
     }
