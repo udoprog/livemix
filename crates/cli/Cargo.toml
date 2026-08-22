@@ -10,11 +10,6 @@ path = "src/main.rs"
 [dependencies]
 api = { path = "../api" }
 dsp = { path = "../dsp" }
-# For `Db::server_config` alone, which is what says where a livemix that was
-# started with the default `--bind localhost:0` is actually listening. Reading
-# the row here rather than repeating the query is the point: there is one answer
-# to where livemix listens, and it is the one the server itself reads.
-livemix = { path = "../livemix" }
 
 # `tungstenite029` is the client half of the same protocol `crates/web` speaks,
 # so this talks to livemix through the API livemix already has rather than
@@ -22,11 +17,28 @@ livemix = { path = "../livemix" }
 musli-web = { version = "0.4.6", default-features = false, features = ["tungstenite029", "format-descriptive"] }
 
 anyhow = "1.0.98"
-clap = { version = "4.5", features = ["derive"] }
-directories-next = "2.0.0"
-tokio = { version = "1.45", features = ["macros", "rt-multi-thread", "time", "net", "sync"] }
+# `env` so `--url` and `LIVEMIX_URL` are one option said once, and appear
+# together in `--help` rather than only in prose somewhere.
+clap = { version = "4.5", features = ["derive", "env"] }
+tokio = { version = "1.45", features = ["macros", "rt-multi-thread", "time", "sync"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["fmt", "env-filter"] }
 
+# Only Linux has a session bus to ask where livemix is; everywhere else the
+# default and `--url` are the whole answer. Same shape as `realtime` and
+# `systray` take for a platform with no backend.
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio-dbus = "0.2.0"
+tokio-dbus-runtime = "0.2.0"
+
+# Unconditional, because build dependencies resolve against the host and
+# `build.rs` decides for itself whether the target wants any bindings.
+[build-dependencies]
+tokio-dbus-codegen = "0.2.0"
+
 [dev-dependencies]
+# The tests stand a real livemix up in-process, on a database in memory, exactly
+# as `crates/e2e` does. It is a development dependency and not a dependency:
+# nothing the tool itself does goes anywhere near the server's own code.
+livemix = { path = "../livemix" }
 tokio = { version = "1.45", features = ["macros", "rt-multi-thread", "time", "net", "sync"] }

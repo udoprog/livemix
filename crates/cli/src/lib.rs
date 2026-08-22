@@ -8,14 +8,10 @@
 //! # Where livemix is
 //!
 //! There is no fixed address to assume: the default launch is `--bind
-//! localhost:0`, a port nobody chose. So `--url` says where, and with nothing
-//! said the stored `server` row is read out of livemix's own configuration
-//! database — the same row `livemix` itself reads before binding, through the
-//! same call, because two answers to where livemix listens is one too many.
-//!
-//! A database that names no port (the default, which is what the operating
-//! system picks) leaves nothing to go on, and that is what `--url` is for: the
-//! address is logged at startup and shown in the browser's status bar.
+//! localhost:0`, a port nobody chose. So the running mixer is asked — the tray
+//! already publishes the URL its Open entry goes to — and `--url` or
+//! `LIVEMIX_URL` overrules that where somebody knows better. See
+//! [`mod@locate`].
 //!
 //! # What it can reach
 //!
@@ -26,9 +22,8 @@
 //! line.
 
 mod channel;
+mod locate;
 mod state;
-
-use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args as ClapArgs, Parser, Subcommand};
@@ -56,15 +51,10 @@ pub struct Args {
     /// Where livemix is listening, as `host:port`, `http://host:port` or
     /// `ws://host:port/ws`.
     ///
-    /// With nothing said, the address stored in livemix's configuration
-    /// database is used.
-    #[clap(long, global = true)]
+    /// With nothing said, the running mixer is asked where it is; failing that,
+    /// the default address is tried.
+    #[clap(long, global = true, env = "LIVEMIX_URL")]
     pub url: Option<String>,
-    /// Custom path to the database the address is read from. The same flag
-    /// `livemix` itself takes, so a second mixer is reached by naming the same
-    /// database it was started with.
-    #[clap(long, global = true)]
-    pub db: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -195,53 +185,21 @@ async fn talk(
 
 /// Where to point the socket.
 ///
-/// `--url` is taken as written, in whichever of the three spellings a person
-/// would reach for; anything else is the stored address, read through livemix's
-/// own `Db` so that this and the server cannot come to disagree about what is
-/// stored.
+/// Said, then asked, then guessed; see [`mod@locate`] for what each of those
+/// three means. Whichever answers, it is put through [`websocket_url`], so a
+/// tray publishing an `http://` address and a person typing `host:port` reach
+/// the same place.
 async fn url(args: &Args) -> Result<String> {
     if let Some(url) = &args.url {
         return Ok(websocket_url(url));
     }
 
-    let path = match &args.db {
-        Some(db) => db.clone(),
-        None => directories_next::ProjectDirs::from("se", "tedro", "livemix")
-            .context("No configuration directory for this platform")?
-            .config_dir()
-            .join("livemix.db"),
-    };
-
-    // Asked before it is opened, because `Db::open` *makes* one: a mixer that
-    // has never run would otherwise be answered with an empty database it had
-    // just been given, and then with a puzzle about why it names no address.
-    if !path.exists() {
-        bail!(
-            "No configuration database at {}. Pass --url, or --db if livemix \
-             was started against another one.",
-            path.display()
-        );
+    if let Some(url) = locate::discover().await {
+        return Ok(websocket_url(&url));
     }
 
-    let db = livemix::Db::open(&path)
-        .with_context(|| anyhow!("Opening {}", path.display()))?;
-
-    let bind = db
-        .server_config()
-        .await
-        .with_context(|| anyhow!("Reading {}", path.display()))?
-        .and_then(|config| config.bind)
-        .filter(|bind| !bind.is_random())
-        .with_context(|| {
-            anyhow!(
-                "{} names no fixed address, so where livemix is listening is \
-                 whatever the operating system gave it. Pass --url; the address \
-                 is logged at startup and shown in the status bar.",
-                path.display()
-            )
-        })?;
-
-    Ok(websocket_url(&bind.to_string()))
+    tracing::debug!("Nothing said where livemix is; trying {}", locate::DEFAULT_URL);
+    Ok(websocket_url(locate::DEFAULT_URL))
 }
 
 /// The three spellings of one address, said the one way the socket wants.
@@ -302,6 +260,14 @@ mod tests {
         assert_eq!(
             websocket_url("https://mixer.example:443"),
             "wss://mixer.example:443/ws"
+        );
+
+        // What the tray actually publishes, brackets and all: an IPv6 literal
+        // is bracketed because the colons in it are otherwise the one before
+        // the port, and nothing here may take that apart.
+        assert_eq!(
+            websocket_url("http://[::1]:8140"),
+            "ws://[::1]:8140/ws"
         );
     }
 }
