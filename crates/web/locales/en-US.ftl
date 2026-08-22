@@ -60,6 +60,7 @@ session-colour-title = The colour this session is picked out in
 session-text-colour-hint = What colour this session's name is written in. Cleared, it keeps the colour it would otherwise have had.
 session-text-colour-title = The colour this session's name is written in
 session-remove-heading = Session
+session-remove-prompt = Remove?
 session-remove-hint = Remove this session (requires confirmation)
 session-remove-cascade = Removing a session takes its layout and what it was showing with it. Anyone in it is moved to the default session, which cannot be removed.
 
@@ -541,14 +542,12 @@ config-dca-rides = Riding
 config-dca-rides-hint = The strips this DCA is riding. Click one to take it back out; adding one is done from that strip's own settings.
 config-routes-hint = See routes for this { $noun }
 config-remove = Remove
-config-remove-armed = Remove?
 config-remove-prompt = Remove?
 config-remove-hint = Remove this { $noun } (requires confirmation)
 config-remove-cascade = Removing a { $noun } takes its routes and its plugin chain with it.
 config-trim-reset = Click to reset to 0 dB
 colour-none = No colour to clear
 colour-clear = Clear this colour
-confirm = Confirm
 cancel = Cancel
 
 ## Plugin chains and the equalizer (plugins.rs, eq.rs)

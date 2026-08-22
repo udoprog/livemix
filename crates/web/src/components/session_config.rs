@@ -14,7 +14,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::ColorInput;
+use crate::components::{ColorInput, Confirm};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::state::Listener;
@@ -58,6 +58,8 @@ pub(crate) struct SessionConfig {
     /// driven straight from the model would be rewritten mid-word.
     name: Option<String>,
     arm_remove: bool,
+    /// The button the confirmation hangs off, measured to place the menu.
+    remove_anchor: NodeRef,
 }
 
 impl Component for SessionConfig {
@@ -92,6 +94,7 @@ impl Component for SessionConfig {
             _l10n_handle,
             name: None,
             arm_remove: false,
+            remove_anchor: NodeRef::default(),
         }
     }
 
@@ -272,6 +275,13 @@ impl SessionConfig {
     ///
     /// The default session has none: it is where clients go when the session
     /// they were in disappears, so something has to be left standing.
+    ///
+    /// **The question is a [`Confirm`] against the button**, as it is for every
+    /// other removal. It used to be a row of three buttons that grew in place —
+    /// the word *Remove?*, a tick and a cross — so confirming a removal looked
+    /// like a different gesture depending on what was being removed, and what it
+    /// cost arrived as a line of hint text under the form rather than beside the
+    /// press.
     fn remove_field(&self, ctx: &Context<Self>, session_id: SessionId) -> Html {
         if session_id.is_default() {
             return Html::default();
@@ -279,56 +289,19 @@ impl SessionConfig {
 
         let cascade = self.l10n.text("session-remove-cascade");
 
-        let armed_cascade = self.arm_remove.then(|| {
+        let confirm = self.arm_remove.then(|| {
             html! {
-                <span class="form-hint">{cascade.clone()}</span>
+                <Confirm
+                    prompt={self.l10n.text("session-remove-prompt")}
+                    cost={cascade.clone()}
+                    action={self.l10n.text("config-remove")}
+                    anchor={self.remove_anchor.clone()}
+                    onconfirm={ctx.link().callback(|()| Msg::RemoveSession)}
+                    oncancel={ctx.link().callback(|()| Msg::ArmRemove(false))}
+                    test="session-remove-confirm"
+                />
             }
         });
-
-        let remove = if self.arm_remove {
-            let onconfirm = ctx.link().callback(|_: MouseEvent| Msg::RemoveSession);
-            let oncancel = ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(false));
-
-            html! {
-                <>
-                    <span class="btn btn-input disabled">
-                        {self.l10n.text("config-remove-armed")}
-                    </span>
-                    <button
-                        type="button"
-                        class="btn btn-danger"
-                        onclick={onconfirm}
-                        title={self.l10n.text("confirm")}
-                        data-test="session-remove-confirm"
-                    >
-                        <span class="icon trash" />
-                    </button>
-                    <button
-                        type="button"
-                        class="btn btn-primary"
-                        onclick={oncancel}
-                        title={self.l10n.text("cancel")}
-                    >
-                        <span class="icon x-mark" />
-                    </button>
-                </>
-            }
-        } else {
-            let onremove = ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(true));
-
-            html! {
-                <button
-                    type="button"
-                    class="btn"
-                    onclick={onremove}
-                    title={self.l10n.text("session-remove-hint")}
-                    data-test="session-remove"
-                >
-                    <span class="icon trash" />
-                    <span>{self.l10n.text("config-remove")}</span>
-                </button>
-            }
-        };
 
         html! {
             <div class="form-field">
@@ -336,8 +309,20 @@ impl SessionConfig {
                     {self.l10n.text("session-remove-heading")}
                     <Help text={cascade} />
                 </label>
-                <div class="segmented">{remove}</div>
-                {armed_cascade}
+                <div class="segmented">
+                    <button
+                        ref={self.remove_anchor.clone()}
+                        type="button"
+                        class={classes!("btn", self.arm_remove.then_some("active"))}
+                        onclick={ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(true))}
+                        title={self.l10n.text("session-remove-hint")}
+                        data-test="session-remove"
+                    >
+                        <span class="icon trash" />
+                        <span>{self.l10n.text("config-remove")}</span>
+                    </button>
+                </div>
+                {confirm}
             </div>
         }
     }

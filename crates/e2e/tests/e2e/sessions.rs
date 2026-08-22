@@ -41,9 +41,12 @@ const MIX_WINDOW: &str = "[data-window^='mix:']";
 const SESSION_NAME: &str = "[data-test='session-name']";
 const SESSION_SELECT_NAME: &str = "[data-test='session-select'] .session-name";
 
-/// Removing a session: the press that arms it and the one that means it.
+/// Removing a session: the press that arms it and the one that means it, and
+/// the line of the confirmation that says what the removal costs — which is what
+/// makes it the shared menu rather than a row of buttons grown in place.
 const SESSION_REMOVE: &str = "[data-test='session-remove']";
 const SESSION_REMOVE_CONFIRM: &str = "[data-test='session-remove-confirm']";
+const CONFIRM_COST: &str = ".context-menu [data-test='confirm-cost']";
 
 /// Every session on offer in the picker, and the two halves of one option: the
 /// button that joins it, marked when it is the one being looked through.
@@ -262,7 +265,12 @@ pub async fn a_removed_session_leaves_the_picker_that_removed_it(
     // Asking for a session joins it and opens it to be named, so the window
     // that removes it again is already up.
     driver.wait_count(SESSION_WINDOW, 1).await?;
+    driver.wait_count(CONFIRM_COST, 0).await?;
     driver.find_one_by(SESSION_REMOVE).await?.click().await?;
+
+    // A menu against the button that armed it, saying what the removal takes
+    // with it — the same question every other removal asks, in the same shape.
+    driver.wait_count(CONFIRM_COST, 1).await?;
     driver
         .find_one_by(SESSION_REMOVE_CONFIRM)
         .await?

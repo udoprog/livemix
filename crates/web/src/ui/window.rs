@@ -55,7 +55,8 @@ use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::{
-    Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, Feeding, Flow, GraphLinks, Inspector,
+    Attack, Config, ConfigTarget, Confirm, Dsp, DspView, FIRST_VIEW, Feeding, Flow, GraphLinks,
+    Inspector,
     MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta,
     RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
     SurfaceView, Tracks,
@@ -5867,29 +5868,23 @@ impl WindowManager {
             && let Some(target) = self.config_aim()
             && let Some((routes, noun)) = self.config_actions(target)
         {
+            // The same [`Confirm`] every other removal puts up, rather than a
+            // menu assembled here: two spellings of one question are two
+            // gestures the moment either of them is touched.
             let confirm = self.confirm_remove.then(|| {
                 html! {
-                    <ContextMenu
-                        icon="trash"
+                    <Confirm
                         prompt={self.l10n.text("config-remove-prompt")}
+                        cost={self.l10n.msg(
+                            "config-remove-cascade",
+                            &args([("noun", noun.as_str())]),
+                        )}
+                        action={self.l10n.text("config-remove")}
                         anchor={self.remove_anchor.clone()}
-                        on_close={link.callback(|()| Msg::ArmRemove(false))}
-                    >
-                        <p class="form-hint">
-                            {self.l10n.msg(
-                                "config-remove-cascade",
-                                &args([("noun", noun.as_str())]),
-                            )}
-                        </p>
-                        <button
-                            class="btn btn-danger"
-                            data-test="config-remove-confirm"
-                            onclick={link.callback(|_: MouseEvent| Msg::RemoveTarget)}
-                        >
-                            <span class="icon trash" />
-                            <span>{self.l10n.text("config-remove")}</span>
-                        </button>
-                    </ContextMenu>
+                        onconfirm={link.callback(|()| Msg::RemoveTarget)}
+                        oncancel={link.callback(|()| Msg::ArmRemove(false))}
+                        test="config-remove-confirm"
+                    />
                 }
             });
 
