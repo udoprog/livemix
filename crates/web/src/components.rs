@@ -5,7 +5,9 @@ mod rotary;
 pub(crate) use self::rotary::{Readout, Rotary};
 
 mod control;
-pub(crate) use self::control::{Control, ControlAddress, StripControl, Widget};
+pub(crate) use self::control::{
+    Control, ControlAddress, StripControl, Widget, channel_name, named,
+};
 
 mod block;
 pub(crate) use self::block::{Block, row};

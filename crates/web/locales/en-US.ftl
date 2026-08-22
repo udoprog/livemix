@@ -195,6 +195,29 @@ surfaces-add-action = Add a surface
 # The menu a right-click on any control opens. Pressing right-click a second time
 # gives the browser's own menu instead.
 control-menu = Control
+# What was aimed at: the control first, the strip it is on second, because the
+# menu is about the control and the strip is which one of them.
+control-subject = { $control } on { $strip }
+# What each control is called on a surface, where nothing around it says.
+# The words the strip already has are the strip's own keys (strip-mute,
+# config-monitor, strip-polarity-title) rather than a second spelling here; only
+# the controls the strip names with a sentence needed a word of their own.
+control-gain = Fader
+control-trim = Trim
+control-balance = Balance
+control-analyze = Analyzer
+control-tap = Meter tap
+control-record = Record arm
+control-polarity = Polarity of { $channel }
+# And what each one does, for the mark beside the menu's heading. Only written
+# here where the strip had no sentence of its own to lend.
+control-mute-hint = Whether this strip is heard. A mute is the fader's target rather than a switch in the path, so it arrives over a few milliseconds instead of as a click.
+control-solo-hint = Whether this strip is soloed. What that does depends on the solo mode: in cue it copies the strip into the monitors and moves nothing else, in place it pulls everything not soloed down in the mix itself.
+control-polarity-hint = Whether this channel is inverted on its way in, ahead of the meter and the fader. What it is for is a pair of microphones on one source arriving out of phase with each other.
+control-tap-hint = Where this strip's meter and analyzer read: either side of its fader, and either side of the effects around it. It moves the reading, never the audio.
+control-source-tap-hint = Where this route is taken from: either side of the source strip's fader, and either side of the effects around it. This one does move audio — a send taken from before a take is played in carries the strip without it.
+control-record-hint = Whether this strip is armed for recording. It has no state of its own: it stands for the lanes tapping this strip, and pressing it arms every one of them.
+control-param-hint = A parameter of an effect in this strip's chain. What its travel means is the plugin's, and is read from the live plugin rather than from a copy — two plugins spell a key the same and mean different ranges by it.
 control-add-to = Add to { $name }
 control-add-to-new = Add to a new surface
 control-remove-from = Remove from { $name }

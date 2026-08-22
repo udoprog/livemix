@@ -34,7 +34,7 @@ use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
     MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale, Slider,
-    StripControl, StripKey, TapSelect, name_length, row,
+    StripControl, StripKey, TapSelect, channel_name, name_length, row,
 };
 use crate::gain;
 use crate::knob::Knob;
@@ -2820,22 +2820,9 @@ impl Component for Strip {
             (0..channels).map(move |channel| {
                 let inverted = polarity.inverted(channel);
 
-                let name = l10n.text(match (channels, channel) {
-                    (1, _) => "strip-polarity-channel-mono",
-                    (2, 0) => "strip-polarity-channel-left",
-                    (2, 1) => "strip-polarity-channel-right",
-                    _ => "strip-polarity-channel-n",
-                });
-
-                // A layout wider than a pair has no side to name, so the button
-                // says which number it is instead.
-                let name = if channels > 2 {
-                    AttrValue::from(
-                        l10n.msg("strip-polarity-channel-n", &args([("index", channel + 1)])),
-                    )
-                } else {
-                    name
-                };
+                // Shared with the surface, which names the same channel in the
+                // menu that borrows this button; see `control::channel_name`.
+                let name = channel_name(channels, channel, &l10n);
 
                 let title = l10n.msg(
                     if inverted {

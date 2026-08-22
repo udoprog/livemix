@@ -34,7 +34,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
-use crate::components::{ControlAddress, SurfaceId, SurfaceView, Swatch, Widget};
+use crate::components::{ControlAddress, SurfaceId, SurfaceView, Swatch, Widget, named};
 use crate::l10n::{L10n, args};
 use crate::ui::{ContextMenu, OpenWindows, WindowKind, copy};
 
@@ -315,10 +315,38 @@ impl ControlMenu {
         let reading = address.read(&self.global);
         let holders = self.view.holding(address);
 
-        let label = reading
-            .as_ref()
-            .map(|r| r.label.clone())
-            .unwrap_or_else(|| address.to_token());
+        // **What the control is, then which strip it is on** — in that order,
+        // because the menu is about the control and the strip is which one of
+        // them. It named the strip alone, so right-clicking a mute, a solo and a
+        // trim on one channel opened three menus headed identically, and the
+        // only way to tell what had been aimed at was to add it and look. The
+        // sentence saying what the control *does* goes behind the heading rather
+        // than across it; see `ContextMenu::help`.
+        //
+        // A control that is no longer there has neither, and the token is what
+        // is left — the same thing a cell outliving what it names draws, and
+        // what this menu's own last button copies.
+        let (label, help) = match &reading {
+            Some(reading) => {
+                let named = named(address, reading, &self.l10n);
+
+                let label = match address.strip() {
+                    Some(_) => AttrValue::from(self.l10n.msg(
+                        "control-subject",
+                        &args([
+                            ("control", named.name.to_string()),
+                            ("strip", reading.label.clone()),
+                        ]),
+                    )),
+                    // A parameter is inside a chain rather than on a strip, and
+                    // its own name is already the plugin's word for it.
+                    None => named.name,
+                };
+
+                (label, Some(named.hint))
+            }
+            None => (AttrValue::from(address.to_token()), None),
+        };
 
         let current = holders
             .first()
@@ -404,6 +432,7 @@ impl ControlMenu {
                 class="control-menu"
                 prompt={self.l10n.text("control-menu")}
                 label={label}
+                {help}
                 at={(aim.x, aim.y)}
                 on_close={link.callback(|()| Msg::Close)}
             >

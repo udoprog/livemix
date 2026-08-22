@@ -741,6 +741,136 @@ pub async fn a_right_click_inside_a_menu_leaves_it_standing(
     Ok(())
 }
 
+/// **A borrowed knob says what it is, in the mixer's own words.**
+///
+/// A strip says what a knob is by where it stands — under a name band, at the
+/// head of a column — and a surface is a grid of squares somebody arranged, so
+/// a knob on one has to carry its own caption. It carried the *reading*
+/// instead: a trim and a balance taken from one channel were two dials over two
+/// numbers, with the same port name above each and nothing anywhere saying
+/// which was which. The value has a place already (the bubble, and the hover
+/// title); the caption had none.
+#[tracing::instrument(skip_all)]
+pub async fn a_knob_on_a_surface_says_what_it_is(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const KNOBS: &str = ".rotary[data-control]";
+    const CAPTION: &str = ".rotary[data-control] .rotary-label";
+    const CELL_CAPTION: &str = "[data-test='surface-cell'] .rotary-label";
+
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    // Stereo, so the strip carries a balance beside its trim. One knob would
+    // not show the thing this is about: two of them borrowed from one channel.
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver.choose("kind", "stereo").await?;
+    driver.close_menu().await?;
+    raise(driver, MIX_TAB).await?;
+
+    // What the strip prints under each dial, which is what a surface has to
+    // print too — read rather than spelled out here, so this asserts the two
+    // agree rather than asserting a pair of strings twice.
+    driver.press_nth(STRIP_MENU, 0).await?;
+    driver.wait_count(KNOBS, 2).await?;
+    let on_strip = driver.find_all_texts(CAPTION).await?;
+
+    ensure!(
+        on_strip.len() == 2 && on_strip.iter().all(|c| !c.is_empty()),
+        "a stereo input's menu should hold a trim and a balance, both captioned: {on_strip:?}"
+    );
+
+    // The first onto a surface of its own, the second onto that one. The menu
+    // goes down with the press, so the strip's menu is opened again between.
+    driver.find_all(By::Css(KNOBS)).await?[0]
+        .context_click()
+        .await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(ADD_TO_NEW).await?.click().await?;
+    driver.wait_count(SURFACE_WINDOW, 1).await?;
+
+    driver.close_menu().await?;
+    raise(driver, MIX_TAB).await?;
+    driver.press_nth(STRIP_MENU, 0).await?;
+    driver.wait_count(KNOBS, 2).await?;
+    driver.find_all(By::Css(KNOBS)).await?[1]
+        .context_click()
+        .await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(ADD_TO).await?.click().await?;
+
+    driver.close_menu().await?;
+    raise(driver, SURFACE_TAB).await?;
+    driver.wait_count(CELL, 2).await?;
+
+    let expected: [&str; 2] = [&on_strip[0], &on_strip[1]];
+    driver.wait_texts(CELL_CAPTION, expected).await?;
+    driver.snapshot("knobs-on-a-surface").await?;
+
+    Ok(())
+}
+
+/// **The menu names the control it was opened over, and says what it does.**
+///
+/// Every control in the application opens the same menu, so what the menu is
+/// headed by is the only thing saying what was aimed at. It named the *strip*
+/// alone: a mute, a solo and a trim on one channel opened three menus reading
+/// identically, and the only way to find out which had been aimed at was to add
+/// it and look. The sentence goes behind the heading rather than across it —
+/// a popover is sized by what is in it.
+#[tracing::instrument(skip_all)]
+pub async fn the_menu_names_the_control_it_was_opened_over(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const TRIM: &str = ".rotary[data-control]";
+    // Scoped to *this* menu. A control inside a strip's menu is still a control,
+    // so right-clicking one leaves two popovers stacked and a bare
+    // `.context-menu-header` finds both.
+    const HEADER: &str = ".context-menu.control-menu .context-menu-header";
+    const HELP: &str = ".context-menu.control-menu .context-menu-header .form-help";
+
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    // The mute first. Whatever the heading reads, it has to hold both the
+    // control and the strip, and the mark carrying the sentence has to be there.
+    driver.find_one_by(PORT_MUTE).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.wait_count(HELP, 1).await?;
+
+    let over_mute = driver.find_one_by(HEADER).await?.text().await?;
+    ensure!(
+        over_mute.contains("input1"),
+        "the menu should name the strip: {over_mute:?}"
+    );
+
+    driver.close_menu().await?;
+    driver.wait_count(MENU, 0).await?;
+
+    // And the trim on the same strip, which must not read the same.
+    driver.press_nth(STRIP_MENU, 0).await?;
+    driver.wait_count(TRIM, 1).await?;
+    driver.find_one_by(TRIM).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+
+    let over_trim = driver.find_one_by(HEADER).await?.text().await?;
+    ensure!(
+        over_trim.contains("input1"),
+        "the menu should name the strip: {over_trim:?}"
+    );
+    ensure!(
+        over_trim != over_mute,
+        "two controls on one strip opened menus headed the same: {over_trim:?}"
+    );
+
+    driver.snapshot("control-menu-named").await?;
+    Ok(())
+}
+
 /// **A knob is drawn to the box it is given, and only a surface gives it one.**
 ///
 /// The same component in two boxes: in a strip's menu it is the size a knob is

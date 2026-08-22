@@ -33,7 +33,7 @@ use crate::components::{
 };
 use crate::gain;
 use crate::knob::Knob;
-use crate::l10n::L10n;
+use crate::l10n::{L10n, args};
 use crate::param;
 use crate::state::{Change, Fader, Global, Listener};
 use crate::wheel::Notch;
@@ -960,6 +960,135 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
     }
 }
 
+/// What one control *is*, in the three lengths the application asks for it.
+///
+/// **A cell has to say what it holds.** A strip says it by where a control
+/// stands — a knob at the head of the strip under a name band is that strip's
+/// trim, and nothing else it could be — where a surface is a grid of squares
+/// somebody arranged, and two of them borrowed from one strip read as the same
+/// control drawn twice. So a borrowed control carries its own name, and it is
+/// the mixer's: the caption under a knob on a surface is the caption under the
+/// same knob on the strip it came from.
+///
+/// One function for all three because they are one answer at different lengths,
+/// and a control named in three places is a control that comes to be called
+/// three things.
+pub(crate) struct Named {
+    /// The few characters a knob prints under its dial — `TRIM`, `BAL`,
+    /// `FADER` — which is exactly what the mixer's own knobs print. `None` for
+    /// a control no knob is drawn for, where the cell falls back to the reading.
+    pub(crate) caption: Option<AttrValue>,
+    /// A word for it, which heads a menu about it and titles the knob.
+    pub(crate) name: AttrValue,
+    /// The sentence saying what it does and what moving it costs.
+    ///
+    /// Carried *behind* a menu's heading rather than across it: a popover is
+    /// sized by what is in it, and a sentence explaining a row of buttons is
+    /// several times wider than the buttons. See [`crate::ui::ContextMenu`]'s
+    /// `help`.
+    pub(crate) hint: AttrValue,
+}
+
+/// What a control is called. See [`Named`].
+///
+/// The words are the ones already on the strip wherever the strip has one —
+/// `strip-mute`, `config-monitor`, `strip-polarity-title` — because a second key
+/// saying *Mute* is a second key that can be translated differently, which is
+/// the argument [`Control`] holds its `l10n` under. Only the controls the strip
+/// names with a sentence rather than a word needed one of their own.
+pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Named {
+    let (target, control) = match address {
+        ControlAddress::Strip(target, control) => (target, control),
+        // A parameter is named by the plugin that declares it, and there is one
+        // name: the dial prints it, the menu is headed by it. What differs per
+        // plugin is the *range*, which is why the descriptor is resolved live —
+        // see [`ControlAddress::Param`].
+        ControlAddress::Param(..) => {
+            let name = AttrValue::from(look.label.clone());
+
+            return Named {
+                caption: Some(name.clone()),
+                name,
+                hint: l10n.text("control-param-hint"),
+            };
+        }
+    };
+
+    let (caption, name, hint) = match control {
+        StripControl::Gain => (
+            Some("strip-chain-fader"),
+            "control-gain",
+            "strip-chain-fader-hint",
+        ),
+        StripControl::Mute => (Some("strip-mute-label"), "strip-mute", "control-mute-hint"),
+        StripControl::Solo => (Some("strip-solo-label"), "strip-solo", "control-solo-hint"),
+        StripControl::SoloSafe => (None, "config-solo-safe", "config-solo-safe-hint"),
+        StripControl::Trim => (Some("strip-trim-label"), "control-trim", "strip-trim"),
+        StripControl::Balance => (
+            Some("strip-balance-label"),
+            "control-balance",
+            "strip-balance",
+        ),
+        StripControl::Analyze => (None, "control-analyze", "strip-analyze"),
+        StripControl::Tap => (None, "control-tap", "control-tap-hint"),
+        StripControl::Monitor => (None, "config-monitor", "config-monitor-hint"),
+        StripControl::Record => (
+            Some("strip-record-label"),
+            "control-record",
+            "control-record-hint",
+        ),
+        // The one control that is per channel, so it is the one whose name has
+        // to say which. The channel is named the way the strip's own buttons
+        // name it (`channel_name`), or a menu and the button it was taken from
+        // would call one channel two things.
+        StripControl::Polarity(channel) => {
+            let channel = channel_name(look.channels, channel, l10n);
+
+            return Named {
+                caption: None,
+                name: AttrValue::from(
+                    l10n.msg("control-polarity", &args([("channel", &*channel)])),
+                ),
+                hint: l10n.text("control-polarity-hint"),
+            };
+        }
+    };
+
+    // A route reads the far end's level, so a tap on one says what *travels*
+    // rather than where the meter is read — two questions the strip is careful
+    // to keep apart, and a menu that borrowed the meter's wording would put them
+    // back together.
+    let hint = match (control, target) {
+        (StripControl::Tap, StripTarget::Send(..)) => "control-source-tap-hint",
+        _ => hint,
+    };
+
+    Named {
+        caption: caption.map(|key| l10n.text(key)),
+        name: l10n.text(name),
+        hint: l10n.text(hint),
+    }
+}
+
+/// What one channel of a strip is called.
+///
+/// Lifted out of the strip's polarity buttons so a control borrowed onto a
+/// surface is about the same channel by the same word. A layout wider than a
+/// pair has no side to name, so it is numbered instead — from one, because that
+/// is how the rest of the application counts channels to a reader.
+pub(crate) fn channel_name(channels: usize, channel: usize, l10n: &L10n) -> AttrValue {
+    if channels > 2 {
+        return AttrValue::from(l10n.msg("strip-polarity-channel-n", &args([("index", channel + 1)])));
+    }
+
+    l10n.text(match (channels, channel) {
+        (1, _) => "strip-polarity-channel-mono",
+        (2, 0) => "strip-polarity-channel-left",
+        (2, 1) => "strip-polarity-channel-right",
+        _ => "strip-polarity-channel-n",
+    })
+}
+
 /// How one control is drawn: the class the stylesheet tints from, what the
 /// button is called, and what stands inside it. See [`face`].
 struct Face {
@@ -1006,27 +1135,34 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
         return value(look);
     };
 
+    // **The title is the control's own hint, not a word beside it.** A button on
+    // a surface is a square with a glyph on it and nothing around it saying what
+    // strip it came from or what pressing it costs — which is the whole of what
+    // the strip supplies by standing it in a column under a name band. See
+    // [`Named`].
+    let title = named(address, look, l10n).hint;
+
     match control {
         StripControl::Mute => Face {
             class: "mute",
-            title: l10n.text("strip-mute"),
+            title,
             body: html! { {l10n.text("strip-mute-label")} },
         },
         StripControl::Solo => Face {
             class: "solo",
-            title: l10n.text("strip-solo"),
+            title,
             body: html! { {l10n.text("strip-solo-label")} },
         },
         StripControl::SoloSafe => glyph(
             "solo-safe",
-            l10n.text("config-solo-safe"),
+            title,
             if look.on { "lock-closed" } else { "lock-open" },
         ),
-        StripControl::Analyze => glyph("analyze", l10n.text("strip-analyze"), "chart-bar"),
-        StripControl::Record => glyph("record", l10n.text("strip-record"), "record-circle"),
+        StripControl::Analyze => glyph("analyze", title, "chart-bar"),
+        StripControl::Record => glyph("record", title, "record-circle"),
         StripControl::Monitor => glyph(
             "monitor",
-            l10n.text("config-monitor"),
+            title,
             if look.on {
                 "speaker-wave"
             } else {
@@ -1037,7 +1173,7 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
         // circle with a line through it against one with a level row of dots.
         StripControl::Polarity(_) => glyph(
             "polarity",
-            AttrValue::from(look.label.clone()),
+            title,
             if look.on {
                 "minus-circle"
             } else {
@@ -1052,7 +1188,7 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
         // reading's text.
         StripControl::Tap => Face {
             class: "meter-tap",
-            title: l10n.text("strip-meter-tap-title"),
+            title,
             body: match tap_points(target).get(look.position.max(0) as usize) {
                 Some(&insertion) => tap_glyph(insertion),
                 None => html! { <span class="control-value">{&look.text}</span> },
@@ -1348,25 +1484,41 @@ impl Component for Control {
             // back to the bare reading. `widgets` never offers this, so only a
             // cell stored by another build can arrive here.
             Widget::Knob => match look.readout {
-                Some(readout) => html! {
-                    <Rotary
-                        value={self.knob.get()}
-                        min={look.min}
-                        max={look.max}
-                        detent={look.detent}
-                        label={look.text.clone()}
-                        name={look.label.clone()}
-                        {readout}
-                        step={address.notch().coarse()}
-                        disabled={props.disabled}
-                        // A cell is a size somebody chose on purpose, which is
-                        // the one place a knob is given a box rather than being
-                        // one; see `Rotary`'s `fill`. It is the same thing
-                        // `.control-fader` says for the fader.
-                        fill={true}
-                        address={Some(address)}
-                        onchange={presses.set.clone()} />
-                },
+                Some(readout) => {
+                    // **The same caption the mixer prints, under the same dial.**
+                    // The value was here, which read as the only thing the cell
+                    // said about itself — a trim, a balance and a fader borrowed
+                    // from one strip were three knobs over three numbers, with
+                    // the strip's name above each and nothing anywhere saying
+                    // which was which. The reading has its own place already
+                    // (`.rotary-bubble`, and the hover title), where the caption
+                    // had none. A control with no caption of its own keeps the
+                    // reading rather than going bare.
+                    let named = named(address, look, &self.l10n);
+                    let caption = named
+                        .caption
+                        .unwrap_or_else(|| AttrValue::from(look.text.clone()));
+
+                    html! {
+                        <Rotary
+                            value={self.knob.get()}
+                            min={look.min}
+                            max={look.max}
+                            detent={look.detent}
+                            label={caption}
+                            name={named.name}
+                            {readout}
+                            step={address.notch().coarse()}
+                            disabled={props.disabled}
+                            // A cell is a size somebody chose on purpose, which
+                            // is the one place a knob is given a box rather than
+                            // being one; see `Rotary`'s `fill`. It is the same
+                            // thing `.control-fader` says for the fader.
+                            fill={true}
+                            address={Some(address)}
+                            onchange={presses.set.clone()} />
+                    }
+                }
                 None => readout_of(look),
             },
             // The strip's own button, tint, glyph and all. See [`face`].
