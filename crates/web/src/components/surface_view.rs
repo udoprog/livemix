@@ -106,10 +106,71 @@ impl Cell {
     }
 }
 
+/// **The colour a surface nobody has coloured is drawn in**, worked out from its
+/// own identifier.
+///
+/// A [`SurfaceId`] is already a random `u64` ([`SurfaceConfigs::new_id`]), so
+/// there is nothing to draw and nothing to store: the randomness a colour wants
+/// is randomness the surface already has. A colour *derived* from the identity
+/// is also stable in the one way a stored one would not be — it survives a
+/// payload this build cannot read, and two browsers looking at one session agree
+/// about it without either having written anything down.
+///
+/// The mixing step is a 64-bit Fibonacci hash. Identifiers are random, so the
+/// low bits alone would do; multiplying by the golden ratio and taking the top
+/// bits is what makes the *sequence* spread — two surfaces made a moment apart
+/// still land far away from each other on the wheel, which is the whole point.
+///
+/// Fully saturated and mid-light, so one colour reads on either desk: the
+/// swatches are small, and a pale one is a grey dot on a light panel while a deep
+/// one is a hole on a dark one.
+fn auto_color(id: SurfaceId) -> api::Color {
+    const GOLDEN: u64 = 0x9e37_79b9_7f4a_7c15;
+
+    let hue = (id.get().wrapping_mul(GOLDEN) >> 40) % 360;
+    hsl(hue as f64, 0.62, 0.55)
+}
+
+/// HSL to the colour everything else here is said in.
+///
+/// Written out because it is four lines and one dependency fewer, and because
+/// what is wanted is one point on the wheel rather than a colour space: every
+/// call has the same saturation and lightness and differs only in the hue.
+fn hsl(hue: f64, saturation: f64, lightness: f64) -> api::Color {
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let sector = hue / 60.0;
+    let second = chroma * (1.0 - (sector % 2.0 - 1.0).abs());
+    let base = lightness - chroma / 2.0;
+
+    let (r, g, b) = match sector as u32 {
+        0 => (chroma, second, 0.0),
+        1 => (second, chroma, 0.0),
+        2 => (0.0, chroma, second),
+        3 => (0.0, second, chroma),
+        4 => (second, 0.0, chroma),
+        _ => (chroma, 0.0, second),
+    };
+
+    let byte = |v: f64| ((v + base) * 255.0).round().clamp(0.0, 255.0) as u8;
+
+    api::Color::new(byte(r), byte(g), byte(b), 0xff)
+}
+
 /// One control surface: what it is called, how wide it is, and what is on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceConfig {
     pub(crate) name: String,
+    /// What this surface is drawn in wherever it is *named* — the rows of the
+    /// control menu, the Surfaces page, the glyph on its own tab.
+    ///
+    /// [`api::Color::EMPTY`] is the never-chosen sentinel every other colour in
+    /// livemix uses, and here it does more than mean "unstyled": it means the
+    /// colour is [`auto_color`]'s, worked out from the identifier. So a surface
+    /// has a colour from the moment it exists, which is what makes a run of
+    /// untitled ones tellable apart at all — the complaint this answers is that
+    /// three of them read *Surface*, *Surface*, *Surface* in the one menu that
+    /// puts a control on one.
+    pub(crate) color: api::Color,
     pub(crate) columns: usize,
     /// How many rows the surface reads in, which is the fewest it draws rather
     /// than a cap on what is on it. See [`Self::rows`].
@@ -121,6 +182,7 @@ impl Default for SurfaceConfig {
     fn default() -> Self {
         Self {
             name: String::new(),
+            color: api::Color::EMPTY,
             columns: DEFAULT_COLUMNS,
             rows: DEFAULT_ROWS,
             cells: Vec::new(),
@@ -309,6 +371,15 @@ impl SurfaceConfig {
         }
     }
 
+    /// The same surface in another colour, or back to the one its identifier
+    /// gives it ([`api::Color::EMPTY`]).
+    pub(crate) fn with_color(&self, color: api::Color) -> Self {
+        Self {
+            color,
+            ..self.clone()
+        }
+    }
+
     /// The same surface a different number of rows tall.
     ///
     /// Nothing is moved, unlike [`Self::with_columns`] — and the asymmetry is
@@ -344,6 +415,7 @@ impl SurfaceConfig {
         StoredSurface {
             version: SURFACE_VERSION,
             name: self.name.clone(),
+            color: self.color,
             columns: self.columns,
             // What was *asked for*, never `rows()`: writing back the number the
             // contents forced would make the next control added the reason the
@@ -367,6 +439,7 @@ impl SurfaceConfig {
     fn from_stored(stored: StoredSurface) -> Self {
         Self {
             name: stored.name,
+            color: stored.color,
             columns: stored.columns.clamp(1, MAX_SPAN),
             rows: stored.rows.clamp(1, MAX_SPAN),
             cells: stored
@@ -430,6 +503,13 @@ struct StoredSurface {
     version: u32,
     #[musli(default, skip_encoding_if = is_default)]
     name: String,
+    /// Added without a version bump, for the reason `rows` below was: a payload
+    /// written before it existed has none, reads as [`api::Color::EMPTY`], and
+    /// that is exactly the surface [`auto_color`] answers for. There is nothing
+    /// an older build could read wrongly either — it did not read this field and
+    /// drew no colour at all, which is the state it is already in.
+    #[musli(default, skip_encoding_if = is_default)]
+    color: api::Color,
     #[musli(default = default_columns, skip_encoding_if = is_default_columns)]
     columns: usize,
     /// Added after the fact and deliberately without a version bump: a payload
@@ -604,6 +684,35 @@ impl SurfaceView {
         l10n.text("surface-untitled")
     }
 
+    /// **What tells two untitled surfaces apart**, which is the whole reason a
+    /// surface has a colour: [`Self::name_of`] answers *Surface* for every one of
+    /// them, so a menu offering three of them offered the same row three times.
+    ///
+    /// The stored colour, or the one the identifier gives it. Resolved here and
+    /// nowhere else, so a swatch in the control menu, a row on the Surfaces page
+    /// and the glyph on the surface's own tab cannot come to disagree.
+    pub(crate) fn color_of(&self, id: SurfaceId) -> api::Color {
+        let stored = self.configs.get(id).color;
+
+        if stored != api::Color::EMPTY {
+            return stored;
+        }
+
+        auto_color(id)
+    }
+
+    /// The colour as it is *stored*, which is what a picker is opened on: the
+    /// difference between "this colour" and "the one it would have anyway" is
+    /// exactly what the picker's clear button is for, and a resolved colour
+    /// handed to it would leave nothing to clear.
+    pub(crate) fn chosen_color(&self, id: SurfaceId) -> api::Color {
+        self.configs.get(id).color
+    }
+
+    pub(crate) fn set_color(&self, id: SurfaceId, color: api::Color) {
+        self.set_config(id, self.configs.get(id).with_color(color));
+    }
+
     /// Whether one surface may be rearranged: cells moved, resized and removed.
     ///
     /// Off by default, and more plainly warranted here than on a mixer: every
@@ -690,7 +799,9 @@ mod tests {
 
     use api::ValueExt;
 
-    use super::{Cell, DEFAULT_COLUMNS, DEFAULT_ROWS, SurfaceConfig, SurfaceConfigs, SurfaceId};
+    use super::{
+        Cell, DEFAULT_COLUMNS, DEFAULT_ROWS, SurfaceConfig, SurfaceConfigs, SurfaceId, auto_color,
+    };
     use crate::components::{ControlAddress, StripControl, StripTarget, Widget};
 
     /// A stored payload, as the column holds it. Written out as JSON in these
@@ -723,6 +834,49 @@ mod tests {
     /// covered where it can be: `crates/e2e`.
     fn id() -> SurfaceId {
         SurfaceId::new(0x1f)
+    }
+
+    /// **A colour nobody chose is not stored, and is still a colour.**
+    ///
+    /// The two halves of what makes a run of untitled surfaces legible: nothing
+    /// is written down for a surface whose colour was never set — so a payload
+    /// says what somebody changed, and one written before surfaces had colours
+    /// at all reads exactly as one that was never coloured — and a surface has
+    /// one all the same, worked out from its own identifier.
+    #[test]
+    fn an_unchosen_colour_is_the_identifiers_own() {
+        let configs = SurfaceConfigs::default().with(id(), SurfaceConfig::default());
+        let payload = configs.encode(id()).expect("encodes");
+
+        let json = payload.to_json().expect("a payload is JSON");
+
+        assert!(
+            !json.contains("color"),
+            "a colour nobody chose was written down: {json}"
+        );
+
+        // Distinct from `EMPTY`, which is what the row holds: an identifier with
+        // no colour against it still draws as something.
+        assert_ne!(auto_color(id()), api::Color::EMPTY);
+
+        // And it is the identifier's, not the position's: two surfaces made one
+        // after the other are the case the whole colour exists for.
+        assert_ne!(auto_color(id()), auto_color(SurfaceId::new(0x20)));
+    }
+
+    /// A colour somebody *did* choose survives the round trip, and beats the
+    /// derived one.
+    #[test]
+    fn a_chosen_colour_is_stored_and_read_back() {
+        let chosen = api::Color::new(0x12, 0x34, 0x56, 0xff);
+        let config = SurfaceConfig::default().with_color(chosen);
+        let configs = SurfaceConfigs::default().with(id(), config);
+        let payload = configs.encode(id()).expect("encodes");
+
+        assert_eq!(
+            SurfaceConfigs::decode(&payload).map(|c| c.color),
+            Some(chosen)
+        );
     }
 
     #[test]

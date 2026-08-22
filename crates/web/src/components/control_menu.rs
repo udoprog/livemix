@@ -34,7 +34,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
-use crate::components::{ControlAddress, SurfaceId, SurfaceView, Widget};
+use crate::components::{ControlAddress, SurfaceId, SurfaceView, Swatch, Widget};
 use crate::l10n::{L10n, args};
 use crate::ui::{ContextMenu, OpenWindows, WindowKind, copy};
 
@@ -339,13 +339,23 @@ impl ControlMenu {
             .into_iter()
             .filter(|id| !holders.contains(id));
 
+        // **Every row carries the surface's colour**, which is the only thing on
+        // it that tells one surface from another: a session with three surfaces
+        // nobody has named offered *Add to Surface* three times, and picking the
+        // right one was a matter of trying them. A surface has a colour from the
+        // moment it exists (`SurfaceView::color_of`), so this needs nothing to
+        // have been set up first — which is the whole point, since not naming
+        // them is exactly the case that was broken.
         let add = elsewhere.map(|id| {
             let name = self.view.name_of(id, &self.l10n);
             let onclick = link.callback(move |_: MouseEvent| Msg::Add(id));
 
             html! {
                 <button class="btn" data-test="control-add" {onclick}>
-                    {self.l10n.msg("control-add-to", &args([("name", name.to_string())]))}
+                    <Swatch color={self.view.color_of(id)} />
+                    <span class="fill">
+                        {self.l10n.msg("control-add-to", &args([("name", name.to_string())]))}
+                    </span>
                 </button>
             }
         });
@@ -356,7 +366,10 @@ impl ControlMenu {
 
             html! {
                 <button class="btn danger" data-test="control-remove" {onclick}>
-                    {self.l10n.msg("control-remove-from", &args([("name", name.to_string())]))}
+                    <Swatch color={self.view.color_of(id)} />
+                    <span class="fill">
+                        {self.l10n.msg("control-remove-from", &args([("name", name.to_string())]))}
+                    </span>
                 </button>
             }
         });

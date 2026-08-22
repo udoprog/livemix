@@ -18,6 +18,18 @@
     align-items: center;
 }
 
+// **A run that goes to the next line rather than off the end of one.**
+//
+// One word beside `.columns`, because whether a run may wrap is a fact about
+// what is in it: a row of controls about one thing can be read on two lines, and
+// a row whose members only mean anything side by side cannot. A settings page in
+// a side dock is the case that wanted it — a run that would not wrap gave the
+// panel a horizontal scrollbar, which is the one direction a page of settings
+// has no business moving in.
+.columns.wrap {
+    flex-wrap: wrap;
+}
+
 // **Take the room the rest of the line does not need.**
 //
 // One word, everywhere something is laid out beside something else: a member of

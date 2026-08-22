@@ -112,6 +112,9 @@ pub(crate) use self::channel_select::ChannelSelect;
 mod color_input;
 pub(crate) use self::color_input::ColorInput;
 
+mod swatch;
+pub(crate) use self::swatch::Swatch;
+
 mod switch;
 pub(crate) use self::switch::Switch;
 

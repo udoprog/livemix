@@ -5301,7 +5301,7 @@ impl WindowManager {
         let title = tabs.is_none().then(|| {
             html! {
                 <>
-                    <span class={classes!("icon", kind.icon())} aria-hidden="true" />
+                    {self.window_icon(kind)}
                     <span class="window-title-text">{self.window_title(kind)}</span>
                 </>
             }
@@ -5572,6 +5572,34 @@ impl WindowManager {
     /// what it is *aimed at*, which is not part of its identity the way a
     /// routing window's filter is, so the answer lives here, where the aim is,
     /// rather than being reached for from inside the id.
+    /// The glyph naming one window, in whatever colour that window has.
+    ///
+    /// **A surface is the one window with a colour of its own**, and it has one
+    /// for the reason it has a name: to be told apart from the other surfaces.
+    /// Two of them open as tabs both read *Surface* and both wear the same grid
+    /// glyph, so the tab strip had exactly the problem the control menu had.
+    /// Tinting the glyph says it in the room a tab has, which is a square — where
+    /// a swatch beside the name would be one more thing on a row that already
+    /// gives its names up first when it runs out of width.
+    ///
+    /// One helper rather than the four call sites each writing the span, because
+    /// a tab, a ghost, a titlebar and the row in the windows menu are the same
+    /// glyph and the day one of them disagrees is a bug nobody sees.
+    fn window_icon(&self, kind: WindowKind) -> Html {
+        let style = match kind {
+            WindowKind::Surface(id) => {
+                api::Style::new(api::Color::EMPTY, self.surfaces.color_of(id))
+                    .icon_style()
+                    .to_string()
+            }
+            _ => String::new(),
+        };
+
+        html! {
+            <span class={classes!("icon", kind.icon())} {style} aria-hidden="true" />
+        }
+    }
+
     fn window_title(&self, id: WindowKind) -> AttrValue {
         // A surface is titled after itself, for the reason a mixer is titled
         // after its view: it is what tells two of them apart on a row of tabs,
@@ -6090,7 +6118,7 @@ impl WindowManager {
             .map(|kind| {
                 html! {
                     <div key="tab-ghost" class="tab tab-ghost" aria-hidden="true">
-                        <span class={classes!("icon", kind.icon())} aria-hidden="true" />
+                        {self.window_icon(kind)}
                         <span class="tab-text">{self.window_title(kind)}</span>
                     </div>
                 }
@@ -6268,7 +6296,7 @@ impl WindowManager {
                     {onauxclick}
                     {onclick}
                 >
-                    <span class={classes!("icon", kind.icon())} aria-hidden="true" />
+                    {self.window_icon(kind)}
                     <span class="tab-text">{self.window_title(kind)}</span>
                     {close}
                 </div>
@@ -8063,7 +8091,7 @@ impl Component for WindowManager {
                         class="window-ghost"
                         style={format!("left: {}px; top: {}px;", drag.x, drag.y)}
                     >
-                        <span class={classes!("icon", kind.icon())} aria-hidden="true" />
+                        {self.window_icon(kind)}
                         <span class="tab-text">{self.window_title(kind)}</span>
                     </div>
                 }

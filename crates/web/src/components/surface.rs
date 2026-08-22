@@ -42,7 +42,7 @@ use web_sys::{HtmlElement, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::components::{
-    Cell, Control, MAX_SPAN, NumberSelect, SurfaceConfig, SurfaceId, SurfaceView,
+    Cell, ColorInput, Control, MAX_SPAN, NumberSelect, SurfaceConfig, SurfaceId, SurfaceView,
 };
 use crate::l10n::L10n;
 
@@ -103,6 +103,7 @@ pub(crate) enum Msg {
     Up(PointerEvent),
     Remove(usize),
     SetName(String),
+    SetColor(api::Color),
     SetColumns(usize),
     SetRows(usize),
 }
@@ -327,6 +328,10 @@ impl Component for Surface {
                     .set_config(id, self.view.config(id).with_name(name));
                 false
             }
+            Msg::SetColor(color) => {
+                self.view.set_color(id, color);
+                false
+            }
             Msg::SetColumns(columns) => {
                 self.view
                     .set_config(id, self.view.config(id).with_columns(columns));
@@ -483,6 +488,22 @@ impl Component for Surface {
 
             html! {
                 <div class="surface-bar">
+                    // **Beside the name, because it is the other half of the
+                    // same question.** What a surface is called and what colour
+                    // it is are both how it is picked out of a list of them —
+                    // and the colour is the half that works before anybody has
+                    // typed anything, which is the case that wanted fixing.
+                    //
+                    // Opened on the colour the surface already has
+                    // (`auto`), so the picker starts from what is on screen
+                    // rather than from black; clearing puts it back to the one
+                    // its identifier gives it.
+                    <ColorInput
+                        value={self.view.chosen_color(id)}
+                        auto={self.view.color_of(id)}
+                        title={self.l10n.text("surface-color")}
+                        onchange={link.callback(Msg::SetColor)} />
+
                     <input
                         class="input-text"
                         type="text"

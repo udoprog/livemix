@@ -319,6 +319,44 @@ h6 {
     gap: $padding-sm;
 }
 
+// **A button whose label takes the line reads from the left.**
+//
+// `.btn` centres what is in it, which is right for a button sized by its own
+// word and wrong the moment something in it `.fill`s: a swatch and a name in a
+// list come out centred in whatever width the row happens to have, so a column
+// of them has every name starting somewhere different.
+//
+// Decided by what is *in* the button rather than by a class the caller adds —
+// the same answer `row:has(> block.fill)` gives one square along, and for the
+// same reason: it is a fact about the contents either way, and a flag is one
+// more thing to forget.
+.btn:has(> .fill) {
+    justify-content: start;
+    text-align: start;
+}
+
+// **A colour, drawn as a colour and nothing else** (`components::Swatch`): what
+// tells two things with the same name apart. A surface's, wherever one is named.
+//
+// Sized off the line it stands on rather than in pixels, so it is the same
+// weight beside a menu row's text as beside a settings page's, and round because
+// it is a mark against a name rather than a control to be pressed — every square
+// thing in this application is something a hand can do something to.
+//
+// It carries an edge of its own, and needs one: a swatch is at its most useful
+// on a colour nobody chose, and one of those may land arbitrarily close to the
+// ground it is drawn on.
+.swatch {
+    flex: 0 0 auto;
+    display: inline-block;
+    width: 0.85em;
+    height: 0.85em;
+    border-radius: 50%;
+    background: var(--port-color, #{$hint-color});
+
+    @include ring(theme.alpha($text-color, 25%));
+}
+
 // A small pressable label: one band of an equalizer, one attack time for the
 // analyzer's bars. They were two rules a couple of tenths of a rem apart, saying
 // the same thing about the same kind of control.

@@ -192,6 +192,7 @@ e2e::harness! {
         a_surface_reads_in_the_rows_it_is_given,
         the_bin_takes_a_control_off_the_surface,
         a_plugin_parameter_carries_an_address,
+        two_untitled_surfaces_are_told_apart_by_colour,
     },
     tracks::{
         a_grid_can_be_any_interval_in_seconds,

@@ -409,6 +409,10 @@ pub async fn a_control_can_be_added_to_a_surface_that_already_exists(
     driver.wait_count(MENU, 1).await?;
     driver.wait_count(ADD_TO, 1).await?;
 
+    // The camera for the menu's own shape: a row per surface, each carrying the
+    // colour that tells it from the next. Left in — what this test is about is
+    // the offer being legible, and that is a question about a picture.
+    driver.snapshot("control-menu").await?;
     driver.find_one_by(ADD_TO).await?.click().await?;
 
     // On the surface that was already open, not a second one.
@@ -853,6 +857,12 @@ pub async fn a_closed_surface_is_kept_and_reopened_from_its_page(
     driver.press_nth(SURFACES_TAB, 0).await?;
     driver.wait_count(OPEN, 1).await?;
 
+    // The camera for the page. Left in: it is a list of made things in a panel
+    // that may be a narrow dock, which is a layout question and was a layout
+    // bug — the row used to run off the right edge and take the page's scrollbar
+    // with it.
+    driver.snapshot("surfaces-page").await?;
+
     // Pressing its name is how it comes back, with what was put on it.
     driver.press_nth(OPEN, 0).await?;
     driver.wait_count(SURFACE_WINDOW, 1).await?;
@@ -869,6 +879,74 @@ pub async fn a_closed_surface_is_kept_and_reopened_from_its_page(
 
     driver.wait_count(OPEN, 0).await?;
     driver.wait_count(SURFACE_WINDOW, 0).await?;
+
+    Ok(())
+}
+
+/// **Two surfaces nobody has named are still two surfaces.**
+///
+/// Every one of them is called *Surface* until somebody types something, so the
+/// menu that puts a control on one offered *Add to Surface* twice and there was
+/// nothing on either row saying which was which: picking the right one was a
+/// matter of trying one and undoing it. A colour is what answers that, and it is
+/// worked out from the surface's own identifier (`surface_view::auto_color`), so
+/// it is there from the moment the surface is — which is the whole point, since
+/// not naming them is exactly the case that was broken.
+///
+/// What is asserted is the *difference*, not either colour. Which hue a surface
+/// lands on is the identifier's business and the identifier is random; that two
+/// of them differ is the claim, and it is the one a change to the mixing step
+/// could quietly lose.
+#[tracing::instrument(skip_all)]
+pub async fn two_untitled_surfaces_are_told_apart_by_colour(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SETTINGS: &str = "status-settings";
+    const SURFACES_TAB: &str = "[data-test='settings-tab-surfaces']";
+    const ADD: &str = "[data-test='surfaces-add']";
+    const SWATCH: &str = "[data-test='swatch']";
+
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    // Two, made from the page rather than from the menu, so neither has been
+    // named and neither has anything on it: the plainest version of the case.
+    driver.open_window(SETTINGS).await?;
+    driver.press_nth(SURFACES_TAB, 0).await?;
+    driver.press_nth(ADD, 0).await?;
+    driver.press_nth(SURFACES_TAB, 0).await?;
+    driver.press_nth(ADD, 0).await?;
+
+    raise(driver, MIX_TAB).await?;
+    driver.find_one_by(PORT_MUTE).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+
+    // Both offered, and both named the same thing — which is the premise.
+    driver.wait_count(ADD_TO, 2).await?;
+
+    let names = driver.find_all_texts(ADD_TO).await?;
+
+    ensure!(
+        names.len() == 2 && names[0] == names[1],
+        "the two surfaces are not both untitled: {names:?}"
+    );
+
+    // And told apart all the same.
+    let swatches = driver
+        .find_all(By::Css(format!("{ADD_TO} {SWATCH}")))
+        .await?;
+
+    ensure!(swatches.len() == 2, "a row is missing its colour");
+
+    let first = swatches[0].css("background-color").await?;
+    let second = swatches[1].css("background-color").await?;
+
+    ensure!(
+        first != second,
+        "both untitled surfaces are drawn in {first}, so the menu offers the \
+         same row twice"
+    );
 
     Ok(())
 }

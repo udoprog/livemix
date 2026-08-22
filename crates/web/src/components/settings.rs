@@ -32,7 +32,9 @@ use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
-use crate::components::{Choice, Confirm, Select, SurfaceId, SurfaceView, Switch, TapSelect};
+use crate::components::{
+    Choice, ColorInput, Confirm, Select, SurfaceId, SurfaceView, Swatch, Switch, TapSelect,
+};
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
@@ -172,6 +174,9 @@ pub(crate) enum Msg {
     /// Make one, and open it. A surface with nothing on it is what a
     /// right-click has to have somewhere to land.
     AddSurface,
+    /// Set one surface's colour, or `Color::EMPTY` to put it back to the one its
+    /// identifier gives it.
+    SetSurfaceColor(SurfaceId, api::Color),
     /// Arm or disarm the confirmation over one surface's remove button.
     ArmForgetSurface(Option<SurfaceId>),
     /// Unmake one for good, cells and all.
@@ -445,6 +450,10 @@ impl Component for Settings {
                 // `components::control_menu`'s own add.
                 let id = self.surfaces.add_surface();
                 self.open_windows.show(WindowKind::Surface(id));
+                false
+            }
+            Msg::SetSurfaceColor(id, color) => {
+                self.surfaces.set_color(id, color);
                 false
             }
             Msg::ArmForgetSurface(id) => {
@@ -1574,21 +1583,51 @@ impl Settings {
                 .msg("surfaces-controls", &args([("count", config.cells.len())]));
 
             html! {
-                <div class={classes!("form-toggle", armed.then_some("active"))} key={id}>
-                    // The name is what is pressed, because what a list of things
-                    // somebody built is *for* is getting back to one of them.
+                // **A card per surface, and the run inside it wraps.** It was a
+                // `.form-toggle` in a `.segmented-table` — a two-column subgrid
+                // whose second column held the count and the bin in a `.columns`
+                // that would not shrink — so in a side dock the row ran off the
+                // right edge and the page scrolled sideways. A settings page has
+                // no business scrolling sideways: what a narrow panel should do
+                // is put the controls on the next line, which is what a wrapping
+                // flex row does and what a subgrid cannot.
+                // **The name takes a line and the rest share the one under it.**
+                // Everything on one line shrank the name until it was clipped —
+                // a flex item gives up its width before its container gives up
+                // and wraps — and what a list of made things is read by is
+                // exactly the name. So the press that opens it is the whole of
+                // the first line, and what is *about* it stands under that.
+                <div class={classes!("card", armed.then_some("armed"))} key={id}>
+                    // What a list of things somebody built is *for* is getting
+                    // back to one of them, so the name is the press. The swatch
+                    // on it is what the eye looks for: it is the same colour and
+                    // the same shape as the one on this surface's row of the
+                    // control menu, which is where telling them apart matters.
                     <button
                         type="button"
-                        class="form-toggle-label"
+                        class="btn fill"
                         data-test="surfaces-open"
                         title={self.l10n.text("surfaces-open-hint")}
                         onclick={link.callback(move |_: MouseEvent| Msg::ShowSurface(id))}
                     >
-                        {self.surfaces.name_of(id, &self.l10n)}
+                        <Swatch color={self.surfaces.color_of(id)} />
+                        <span class="fill">{self.surfaces.name_of(id, &self.l10n)}</span>
                     </button>
 
-                    <span class="columns">
+                    <div class="columns wrap">
                         <span class="form-hint fill">{count}</span>
+
+                        // The colour, set where the surface is picked out of a
+                        // run of them — which is where being able to tell one
+                        // from the next is worth the most. Opened on the colour
+                        // it already has, so the picker starts from what is on
+                        // screen; clearing goes back to the one its identifier
+                        // gives it rather than to no colour at all.
+                        <ColorInput
+                            value={self.surfaces.chosen_color(id)}
+                            auto={self.surfaces.color_of(id)}
+                            title={self.l10n.text("surface-color")}
+                            onchange={link.callback(move |color| Msg::SetSurfaceColor(id, color))} />
 
                         <button
                             ref={armed.then(|| self.forget_anchor.clone()).unwrap_or_default()}
@@ -1602,7 +1641,7 @@ impl Settings {
                         >
                             <span class="icon trash" />
                         </button>
-                    </span>
+                    </div>
                 </div>
             }
         });
@@ -1624,7 +1663,7 @@ impl Settings {
         let list = if self.surfaces.ids().is_empty() {
             html! { <span class="form-hint">{self.l10n.text("surfaces-none")}</span> }
         } else {
-            html! { <div class="segmented-column segmented-table">{for rows}</div> }
+            html! { <div class="rows form-wide">{for rows}</div> }
         };
 
         html! {
@@ -1633,7 +1672,14 @@ impl Settings {
 
                 {list}
 
-                {self.field("surfaces-add", "surfaces-add-hint", html! {
+                // **Not a `field`.** Every other row on a settings page is a
+                // label and the control that answers it, which is what `field`
+                // draws — and the label column is a fixed share, so in a side
+                // dock it took most of the line and pushed the button off the
+                // end. Making a surface answers no question: it is an act, like
+                // the bin on each row above, and it stands under the list it adds
+                // to rather than beside a name for itself.
+                <div class="columns form-wide">
                     <button
                         type="button"
                         class="btn btn-primary"
@@ -1643,7 +1689,7 @@ impl Settings {
                         <span class="icon plus" />
                         <span>{self.l10n.text("surfaces-add-action")}</span>
                     </button>
-                })}
+                </div>
 
                 {confirm}
             </div>

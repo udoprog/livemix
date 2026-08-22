@@ -293,6 +293,20 @@ $surface-handle: 20px;
   & + & {
     margin-top: $padding-sm;
     padding-top: $padding-sm;
-    border-top: $ring-width solid $input-background-color;
+    border-top: $ring-width solid $border-color;
+  }
+
+  // **A column of rows is read down its left edge**, which `.btn` does not do on
+  // its own: it centres its label, which is right for a button sized by its own
+  // word and wrong for a stack of them the width of the menu. It showed the
+  // moment the surface rows grew a swatch — those left-align themselves
+  // (`.btn:has(> .fill)`) and the rows under them did not, so one list was
+  // ragged down the middle.
+  //
+  // Not on the run of widgets beside it: that is a `.segmented`, a single
+  // control divided, and each answer in one is centred in its own share.
+  > .btn {
+    justify-content: start;
+    text-align: start;
   }
 }

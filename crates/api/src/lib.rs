@@ -3544,6 +3544,27 @@ impl IntoPropValue<IString> for PortStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IconStyle(Style);
 
+/// Written out rather than only converted, for the reason [`PortStyle`]'s is: a
+/// caller with something else to say in the same `style` attribute has to be
+/// able to put the two together. It was `IntoPropValue` alone, which is the same
+/// string reachable from exactly one kind of call site.
+impl fmt::Display for IconStyle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Style { text_color, .. } = self.0;
+
+        // Unlike a port's band, an unchosen icon colour is *said* — as
+        // `currentColor`, the glyph taking the colour of whatever is written
+        // beside it. Custom properties inherit, so a glyph inside something that
+        // set one would otherwise be drawn in a colour chosen for its container
+        // rather than for it.
+        if text_color != Color::EMPTY {
+            write!(f, "--icon-color: {text_color};")
+        } else {
+            write!(f, "--icon-color: currentColor;")
+        }
+    }
+}
+
 #[cfg(feature = "yew")]
 impl IntoPropValue<Option<IString>> for IconStyle {
     #[inline]
@@ -3554,20 +3575,9 @@ impl IntoPropValue<Option<IString>> for IconStyle {
 
 #[cfg(feature = "yew")]
 impl IntoPropValue<IString> for IconStyle {
+    #[inline]
     fn into_prop_value(self) -> IString {
-        use core::fmt::Write;
-
-        let Style { text_color, .. } = self.0;
-
-        let mut s = String::with_capacity(64);
-
-        if text_color != Color::EMPTY {
-            _ = write!(s, " --icon-color: {text_color};");
-        } else {
-            _ = write!(s, " --icon-color: currentColor;");
-        }
-
-        s.into()
+        self.to_string().into()
     }
 }
 

@@ -568,6 +568,48 @@ input[type='range']::-moz-range-thumb {
 // names looked like when each was a tag inside its own button. `subgrid` is what
 // carries the run's columns through the row's own box, and a row must have one,
 // since it is the thing that is pressed, filled and lit.
+// **One thing in a list of them, standing on the panel it is listed on.**
+//
+// A generic class rather than `.surfaces-row`, for the reason `.chip` and
+// `.menu-option` are generic: the next list of made things will not be surfaces,
+// and a near-copy is how two lists come to be two shapes. What it is is a
+// control's ground, a control's edge and a panel's corner — a step softer than
+// the buttons standing on it, which is what says the buttons are on it rather
+// than that it is one.
+//
+// It carries no layout of its own: what goes inside is a `.columns wrap`, or a
+// `.rows`, or whatever the list is a list of. A card that laid its own contents
+// out would be a card that only suits the first thing put in one.
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-sm;
+    min-width: 0;
+
+    padding: $padding;
+    border-radius: $border-radius-lg;
+    background-color: $raised-color;
+
+    @include ring($border-color);
+
+    // A name longer than the card is cut with an ellipsis rather than widening
+    // it: a flex item's floor is its content, so without this one long surface
+    // name is a page that scrolls sideways — the very thing this row was
+    // rebuilt to stop doing.
+    > .btn > .fill {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    // Armed for removal: the row says so, rather than only the button in it. A
+    // confirmation opens *over* the row it is about, so what is being asked
+    // about has to be legible underneath.
+    &.armed {
+        @include ring($danger-color);
+    }
+}
+
 .segmented-column.segmented-table {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);

@@ -164,6 +164,12 @@ surface-editing-hint = Lock the surface again, so its controls can be worked
 surface-empty = Right-click any control, anywhere, to put it here
 surface-resize = Drag to resize, a square at a time
 surface-remove = Take this control off the surface
+# **What tells two untitled surfaces apart.** Every surface has a colour from the
+# moment it is made, worked out from its own identifier — so the run of them in
+# the control menu is legible before anybody has named anything, which is the
+# case that was broken. Clearing it puts it back to that one rather than to no
+# colour at all.
+surface-color = What colour this surface is drawn in wherever it is named
 surface-columns = How many columns the surface reads in
 surface-rows = How many rows the surface reads in, which is how tall one square is
 
@@ -182,9 +188,7 @@ surfaces-open-hint = Show this surface
 surfaces-forget-hint = Unmake this surface (requires confirmation)
 surfaces-forget-prompt = Remove?
 surfaces-forget-cascade = Unmaking a surface takes its grid and every control on it. The controls themselves are untouched: a cell is a reference to a fader, not a copy of one.
-surfaces-add = Surface
-surfaces-add-hint = Make an empty surface and show it, ready for controls to be right-clicked onto
-surfaces-add-action = Add
+surfaces-add-action = Add a surface
 
 # The menu a right-click on any control opens. Pressing right-click a second time
 # gives the browser's own menu instead.
