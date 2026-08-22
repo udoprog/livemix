@@ -499,7 +499,14 @@ status {
     // what makes a box with six windows in it still a titlebar.
     flex: 0 1 auto;
     min-width: 0;
-    gap: $padding-xs;
+    // **Wider apart than the smallest step there is.** At two pixels the space
+    // between two tabs was the narrowest distance anywhere in the titlebar —
+    // narrower than the gap between the window's own icon and the row, which is
+    // the bar's `$text-gap` — so a run of tabs read as one control that had been
+    // cut up rather than as several. Half the bar's own gap: they are a run and
+    // belong together, and it is the tabs' padding below that does most of the
+    // separating.
+    gap: $padding-sm;
     // A row of tabs is read across; one that wrapped would push the panel under
     // it down every time another was added.
     overflow-x: auto;
@@ -516,7 +523,15 @@ status {
         flex: 0 1 auto;
         min-width: 0;
         // Across only: the height is `.tab`'s, which is every control's.
-        padding: 0 $padding-sm;
+        //
+        // **And the same number the bar itself is inset by.** At four the name
+        // on a lit tab stood half as far from its own edge as the name in a
+        // titlebar stands from the panel's, which is the argument
+        // `.window-title` already makes about its own padding: a tab is a
+        // smaller thing than a titlebar, not a differently proportioned one.
+        // Narrower than `.tab`'s own `$padding-lg`, since these take turns in a
+        // row that has the window's buttons to fit beside it.
+        padding: 0 $padding;
         border-radius: $border-radius;
         box-shadow: none;
 
