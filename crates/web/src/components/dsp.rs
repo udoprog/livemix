@@ -430,9 +430,10 @@ fn columns(
 /// here until it has been given a name, rather than quietly going unreported by
 /// both the readings that walk this: the panel's own rows, and the readout
 /// saying what one column of the chart is made of.
-fn counters(health: &api::HealthEvent) -> [(&'static str, u64); 9] {
+fn counters(health: &api::HealthEvent) -> [Counter; 10] {
     let api::HealthEvent {
         input_xruns,
+        input_inactive,
         output_xruns,
         input_size_mismatch,
         output_size_mismatch,
@@ -443,20 +444,49 @@ fn counters(health: &api::HealthEvent) -> [(&'static str, u64); 9] {
         track_underruns,
     } = *health;
 
+    let fault = |name, value| Counter {
+        name,
+        value,
+        fault: true,
+    };
+
     [
-        ("dsp-health-input-xruns", input_xruns),
-        ("dsp-health-output-xruns", output_xruns),
-        ("dsp-health-input-size", input_size_mismatch),
-        ("dsp-health-output-size", output_size_mismatch),
-        ("dsp-health-output-stalled", output_stalled),
-        ("dsp-health-output-inactive", output_inactive),
-        ("dsp-health-cycles-skipped", cycles_skipped),
+        fault("dsp-health-input-xruns", input_xruns),
+        fault("dsp-health-output-xruns", output_xruns),
+        fault("dsp-health-input-size", input_size_mismatch),
+        fault("dsp-health-output-size", output_size_mismatch),
+        fault("dsp-health-output-stalled", output_stalled),
+        // The one counter here that is *expected* to move. See `Counter::fault`.
+        Counter {
+            name: "dsp-health-input-inactive",
+            value: input_inactive,
+            fault: false,
+        },
+        fault("dsp-health-output-inactive", output_inactive),
+        fault("dsp-health-cycles-skipped", cycles_skipped),
         // The two the disk can cause. Last, because they are the only ones here
         // that say nothing about whether the *mix* is running: a recording that
         // lost a block is a hole in a file, not a gap in what was heard.
-        ("dsp-health-track-overruns", track_overruns),
-        ("dsp-health-track-underruns", track_underruns),
+        fault("dsp-health-track-overruns", track_overruns),
+        fault("dsp-health-track-underruns", track_underruns),
     ]
+}
+
+/// One counter of a window, as the panel reports it.
+struct Counter {
+    /// The l10n key naming it. Its hint is the same key with `-hint`.
+    name: &'static str,
+    value: u64,
+    /// Whether a non-zero value here is something that went *wrong*.
+    ///
+    /// Every counter but one: `input_inactive` reads non-zero for a few cycles
+    /// every time anything starts playing, because a link is silent by
+    /// construction until both ends of it have run a cycle. Painted red it would
+    /// be a warning that has to be ignored to be used, which is the thing this
+    /// panel already refuses to be — and it is left out of
+    /// [`api::HealthEvent::total`] for the same reason, so the tray and the
+    /// status badge agree with what is shown here.
+    fault: bool,
 }
 
 pub(crate) enum Msg {
@@ -712,14 +742,15 @@ impl Component for Dsp {
         // behind the mark beside its name, what having moved at all would mean.
         // A counter is read by whether it is zero; the paragraph saying why it
         // might not be is only wanted once it isn't.
-        let row = |name: &str, hint: &str, value: u64| {
-            let value_color = (value > 0).then_some("text-danger");
+        let row = |counter: Counter| {
+            let Counter { name, value, fault } = counter;
+            let value_color = (fault && value > 0).then_some("text-danger");
 
             html! {
                 <div class="form-field">
                     <span class="form-label">
                         {l10n.text(name)}
-                        <Help text={l10n.text(hint)} />
+                        <Help text={l10n.text(&format!("{name}-hint"))} />
                     </span>
                     <span class={classes!("form-value", value_color)}>{value.to_string()}</span>
                 </div>
@@ -850,7 +881,7 @@ impl Component for Dsp {
                 // of *now*: what the machine is doing this minute, which is the
                 // question the status bar's badge and the tray icon are both
                 // answering with this very number.
-                {row("dsp-recent", "dsp-recent-hint", recent)}
+                {row(Counter { name: "dsp-recent", value: recent, fault: true })}
 
                 {self.chart(ctx, load, frame.as_ref())}
 
@@ -892,7 +923,7 @@ impl Component for Dsp {
                         // Walked rather than spelled out, so that a counter added
                         // to `api::HealthEvent` cannot be reported here and
                         // nowhere else. See `counters`.
-                        {for counters(&focus.health).map(|(name, value)| row(name, &format!("{name}-hint"), value))}
+                        {for counters(&focus.health).into_iter().map(row)}
 
                         <div class="form-rule" />
                     </>

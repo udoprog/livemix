@@ -804,7 +804,22 @@ impl Processor {
                         window.input_xruns += 1;
                         continue;
                     }
+                    // A source that has not started is not one that fell behind.
+                    Delivery::Inactive => {
+                        window.input_inactive += 1;
+                        continue;
+                    }
                 };
+
+                // A chunk of no samples is a peer taking no part in this cycle --
+                // a stream paused, draining, or not yet rolling -- rather than a
+                // block that arrived truncated. Read as a short block it ticked
+                // `input_size_mismatch`, which says a rate or quantum
+                // disagreement and is the wrong thing to go looking for.
+                if input.is_empty() {
+                    window.input_inactive += 1;
+                    continue;
+                }
 
                 mixes += 1;
 
@@ -813,12 +828,19 @@ impl Processor {
                 // block size: the surplus is dropped and any shortfall stays
                 // silent, either of which is audible.
                 //
+                // **Either direction, not just the shortfall.** A source running
+                // through an adaptive resampler delivers `duration ± 1` in
+                // alternation, and counting only the short blocks made a rate
+                // deficit and a rate surplus read as two different conditions
+                // when they are one. An empty block is neither, and is taken out
+                // above.
+                //
                 // TODO: If input length is longer than duration, we have a
                 // surplus that can be buffered and used in the next cycle. The
                 // transport would have to be told to leave the buffer
                 // outstanding rather than reclaiming it, and we would need to
                 // keep track of where our read cursor is.
-                if input.len() < duration {
+                if input.len() != duration {
                     window.input_size_mismatch += 1;
                 }
 
@@ -2063,6 +2085,7 @@ impl Processor {
                     duration = self.duration,
                     graph_rate = self.graph_rate,
                     input_xruns = self.window.input_xruns,
+                    input_inactive = self.window.input_inactive,
                     output_xruns = self.window.output_xruns,
                     input_size_mismatch = self.window.input_size_mismatch,
                     output_size_mismatch = self.window.output_size_mismatch,

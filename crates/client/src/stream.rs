@@ -3,6 +3,7 @@ use core::fmt;
 use core::mem;
 use core::mem::MaybeUninit;
 use core::slice;
+use core::sync::atomic::AtomicBool;
 
 use core::time::Duration;
 use std::collections::HashSet;
@@ -2120,6 +2121,7 @@ impl Stream {
                         mix_id,
                         direction: port.direction,
                         io: MixIo::Sync(region),
+                        delivered: AtomicBool::new(false),
                     });
                 }
             }
@@ -2136,6 +2138,7 @@ impl Stream {
                         mix_id,
                         direction: port.direction,
                         io: MixIo::Async(region),
+                        delivered: AtomicBool::new(false),
                     });
                 }
             }

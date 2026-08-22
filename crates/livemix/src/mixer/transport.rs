@@ -105,6 +105,19 @@ pub(crate) enum Delivery<'a> {
     /// cannot be waited for, since the block is due now, so its contribution is
     /// silence, which is an xrun.
     Missed,
+    /// A source took no part in this cycle, and had none to take: its buffers
+    /// are not negotiated yet, or it has never delivered a block.
+    ///
+    /// Silence like [`Delivery::Missed`], and told apart from it for the reason
+    /// [`Acquire::Unnegotiated`] is told apart from [`Acquire::Busy`] on the way
+    /// out — a source starting up has dropped nothing, and counting it as an
+    /// xrun means every stream that begins playing paints a fault across the
+    /// whole desk's health window.
+    ///
+    /// An **empty** [`Delivery::Block`] reads the same way and is classified by
+    /// the mixer rather than answered here: what a block of no samples means is
+    /// one rule, and it has to hold whichever transport delivered it.
+    Inactive,
 }
 
 /// The sources feeding one input port this cycle.

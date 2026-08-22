@@ -4089,10 +4089,24 @@ impl Deliveries for PipeWireDeliveries<'_> {
 
         let mix = self.mixes.next()?;
 
+        // A mix whose buffers have not arrived yet has nothing behind it, and
+        // asking it for a block is the one call that answers `NoBufferForMix` --
+        // an error, which on this path ends the audio thread for the life of the
+        // process over a link that had simply not finished being set up.
+        if !mix.is_negotiated() {
+            return Some(Delivery::Inactive);
+        }
+
         // A source that has not handed over its buffer by the time this
-        // cycle runs cannot be waited for: the block is due now.
+        // cycle runs cannot be waited for: the block is due now. Whether that is
+        // a fault depends on whether it has ever delivered one -- see
+        // `PortMixInner::delivered`.
         if !mix.have_data(self.cycle) {
-            return Some(Delivery::Missed);
+            return Some(if mix.has_delivered() {
+                Delivery::Missed
+            } else {
+                Delivery::Inactive
+            });
         }
 
         let ib = match mix.next_input(self.cycle) {
@@ -4127,7 +4141,10 @@ impl Deliveries for PipeWireDeliveries<'_> {
         };
 
         // Stored before the slice is taken, so what the reader gets borrows
-        // from `self` and lives until the next call to `release`.
+        // from `self` and lives until the next call to `release`. An empty chunk
+        // is handed on as the block it is rather than filtered here: what a
+        // block of no samples *means* is the mixer's rule, and it has to be the
+        // same one whichever transport delivered it.
         let (_, region) = self.current.insert((ib, region));
         Some(Delivery::Block(region.as_slice()))
     }
@@ -4216,14 +4233,28 @@ fn cross_channel(
         for mix in input.mixes() {
             peers = true;
 
+            // A mix with no buffers yet is a link still being set up, and asking
+            // it for a block is the call that answers an error. Same rule as
+            // `PipeWireDeliveries::next`.
+            if !mix.is_negotiated() {
+                health.input_inactive += 1;
+                continue;
+            }
+
             // **Nothing ready from a peer that is linked**, so this cycle
             // carries silence where that peer's block should have been. On the
             // auxiliary side of an output device that peer is the mixer itself,
             // which makes this the counter to watch when a device crackles: it
             // says the two ends of livemix's own link are not meeting cycle for
-            // cycle.
+            // cycle -- but only once it has met at all, since a peer that has
+            // never delivered has dropped nothing.
             if !mix.have_data(cycle) {
-                health.input_xruns += 1;
+                if mix.has_delivered() {
+                    health.input_xruns += 1;
+                } else {
+                    health.input_inactive += 1;
+                }
+
                 continue;
             }
 
@@ -4243,8 +4274,12 @@ fn cross_channel(
                 let n = (*len).min(samples.len());
 
                 // A block that is not a whole cycle long is one that has been
-                // truncated or is about to be padded with silence.
-                if samples.len() != *len {
+                // truncated or is about to be padded with silence. An empty one
+                // is neither: it is a peer with nothing to say this cycle, which
+                // belongs with the rest of the not-yet.
+                if samples.is_empty() {
+                    health.input_inactive += 1;
+                } else if samples.len() != *len {
                     health.input_size_mismatch += 1;
                 }
 

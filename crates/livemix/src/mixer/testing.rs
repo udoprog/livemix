@@ -37,6 +37,9 @@ enum Feed {
     /// A source that did not hand over in time.
     #[default]
     Missed,
+    /// A source that has nothing to hand over yet: still negotiating, never
+    /// started, or handing over an empty block.
+    Inactive,
 }
 
 /// Whether an output port can give up a buffer this cycle.
@@ -100,6 +103,13 @@ impl Fake {
     pub fn miss(&mut self, port: usize, source: usize) {
         let feeds = entry(&mut self.inputs, port);
         *entry(feeds, source) = Feed::Missed;
+    }
+
+    /// Have one source take no part in the next cycle without having dropped
+    /// anything: still negotiating, not started, or handing over an empty block.
+    pub fn inactive(&mut self, port: usize, source: usize) {
+        let feeds = entry(&mut self.inputs, port);
+        *entry(feeds, source) = Feed::Inactive;
     }
 
     /// The block most recently published to an output port.
@@ -238,6 +248,7 @@ impl Deliveries for FakeDeliveries<'_> {
         Some(match self.feeds.next()? {
             Feed::Block(samples) => Delivery::Block(samples),
             Feed::Missed => Delivery::Missed,
+            Feed::Inactive => Delivery::Inactive,
         })
     }
 }

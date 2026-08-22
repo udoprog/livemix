@@ -4270,7 +4270,8 @@ pub struct TimingsEvent {
 /// what they are counting.
 pub const HEALTH_WINDOW: usize = 60;
 
-/// DSP health counters. Any non-zero value is an audible glitch.
+/// DSP health counters. Any non-zero value [`HealthEvent::total`] counts is an
+/// audible glitch.
 ///
 /// Every buffer in a process cycle is exactly one cycle (`node.duration`) long,
 /// and the cycle cannot wait for anything: audio that is not there when the
@@ -4278,14 +4279,21 @@ pub const HEALTH_WINDOW: usize = 60;
 /// truncated or padded. The counters name exactly those two failures, on each
 /// side of the mix.
 ///
-/// Two further counters cover failures that leave no gap behind and so are
+/// Three further counters cover failures that leave no gap behind and so are
 /// invisible to the four above: a peer that never reads what it was handed
-/// ([`Self::output_stalled`]), and a port that silently takes no part in the
-/// cycle at all ([`Self::output_inactive`]). Both can run for minutes while
-/// every other counter reads zero.
+/// ([`Self::output_stalled`]), and a port on either side that silently takes no
+/// part in the cycle at all ([`Self::input_inactive`],
+/// [`Self::output_inactive`]). All three can run for minutes while every other
+/// counter reads zero.
 ///
-/// The same six numbers say two different things depending on where they are
-/// read, and the difference matters:
+/// **Not-yet is not a fault, and the inactive pair is where it goes.** A port or
+/// a mix still negotiating, or one that has never produced a block, is silent
+/// without having dropped anything, and counting it as an xrun would mean every
+/// link ever made reads as a glitch for as long as the window holds it. Only one
+/// of the pair is left out of [`Self::total`], though — see there.
+///
+/// The same numbers say two different things depending on where they are read,
+/// and the difference matters:
 ///
 /// - As **running totals**, inside the backend, where the audio thread only ever
 ///   adds to them.
@@ -4304,7 +4312,26 @@ pub const HEALTH_WINDOW: usize = 60;
 pub struct HealthEvent {
     /// A connected input mix had no data ready when the cycle ran, so it
     /// contributed silence.
+    ///
+    /// Only counted once that source has delivered at least one block. Before
+    /// that it is [`Self::input_inactive`] instead — see there for why.
     pub input_xruns: u64,
+    /// An input mix took no part in the cycle and had none to take: its buffers
+    /// were not negotiated yet, it had never delivered a block, or the block it
+    /// handed over was empty.
+    ///
+    /// The way in of what [`Self::output_inactive`] is on the way out, and told
+    /// apart from [`Self::input_xruns`] for the same reason. A mix is listed
+    /// from the moment its IO area is mapped, which is before its buffers exist
+    /// and before the peer has run a cycle, and an async IO area decouples the
+    /// two ends by a further cycle — so every source that starts playing is
+    /// silent for a few cycles by construction. Counted as xruns, that painted a
+    /// fault across a rolling minute of the whole desk's health every time
+    /// anything began to play.
+    ///
+    /// Sustained counts are the reading worth having: a source that never
+    /// finishes negotiating, or one still linked that has stopped producing.
+    pub input_inactive: u64,
     /// An output port had no free buffer when the cycle ran, so it produced
     /// nothing at all.
     pub output_xruns: u64,
@@ -4355,12 +4382,28 @@ impl HealthEvent {
         self.total() == 0
     }
 
-    /// Every counter added up, which is what anything reporting *whether*
-    /// something went wrong wants rather than what.
+    /// Every counter that names a *fault*, added up — which is what anything
+    /// reporting whether something went wrong wants rather than what.
+    ///
+    /// **[`Self::input_inactive`] is deliberately not in it.** It reads non-zero
+    /// for a few cycles every time anything starts playing, because a link is
+    /// silent by construction until both of its ends have run a cycle, and
+    /// silence mixed for a source with nothing to give is the correct output
+    /// rather than a gap in anything. Counted here it would colour the tray and
+    /// the status badge for a rolling minute after every stream that begins — a
+    /// warning that has to be ignored to be used, which is what this reading was
+    /// made a rolling minute to stop being. It is still reported in the DSP
+    /// panel, where a sustained count is the reading worth having.
+    ///
+    /// [`Self::output_inactive`] *is* counted, and the asymmetry is real: a
+    /// silent output port leaves its peers re-reading the block they already
+    /// have, which is audible. A silent input leaves silence, which is what the
+    /// source was giving.
     #[inline]
     pub fn total(&self) -> u64 {
         let HealthEvent {
             input_xruns,
+            input_inactive: _,
             output_xruns,
             input_size_mismatch,
             output_size_mismatch,
@@ -4393,6 +4436,7 @@ impl HealthEvent {
     pub fn since(&self, baseline: &HealthEvent) -> HealthEvent {
         HealthEvent {
             input_xruns: self.input_xruns.saturating_sub(baseline.input_xruns),
+            input_inactive: self.input_inactive.saturating_sub(baseline.input_inactive),
             output_xruns: self.output_xruns.saturating_sub(baseline.output_xruns),
             input_size_mismatch: self
                 .input_size_mismatch
@@ -4419,6 +4463,7 @@ impl HealthEvent {
     #[inline]
     pub fn merge(&mut self, other: &HealthEvent) {
         self.input_xruns = self.input_xruns.saturating_add(other.input_xruns);
+        self.input_inactive = self.input_inactive.saturating_add(other.input_inactive);
         self.output_xruns = self.output_xruns.saturating_add(other.output_xruns);
         self.input_size_mismatch = self
             .input_size_mismatch
@@ -6734,10 +6779,43 @@ mod tests {
 
     use super::{
         AddGraphLinkRequest, BusId, Channel, ChannelMap, Color, DEFAULT_SPECTRUM_BANDS, DcaId,
-        Direction, GraphLinkId, GraphLinkUpdatedEvent, Insertion, MAX_CHANNELS, PEAK_BUCKET,
-        PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, Rule, SessionId, StateEvent,
-        ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
+        Direction, GraphLinkId, GraphLinkUpdatedEvent, HealthEvent, Insertion, MAX_CHANNELS,
+        PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, Rule, SessionId,
+        StateEvent, ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
+
+    /// A source that has not started yet is reported, but it is not a fault.
+    ///
+    /// A link is silent by construction until both of its ends have run a cycle,
+    /// so `input_inactive` moves every time anything begins to play. In the
+    /// total it coloured the tray and the status badge for a rolling minute
+    /// afterwards — a warning that has to be ignored to be used.
+    #[test]
+    fn an_inactive_input_is_reported_without_being_a_fault() {
+        let health = HealthEvent {
+            input_inactive: 7,
+            ..HealthEvent::default()
+        };
+
+        assert_eq!(health.total(), 0);
+        assert!(health.is_clean());
+
+        // It still travels, merges and subtracts like every other counter; it is
+        // only the fault reading that leaves it out.
+        let mut merged = health;
+        merged.merge(&health);
+        assert_eq!(merged.input_inactive, 14);
+        assert_eq!(merged.since(&health).input_inactive, 7);
+
+        // And the counter beside it, for the same source once it has delivered
+        // at least one block, is a fault as it always was.
+        let stalled = HealthEvent {
+            input_xruns: 1,
+            ..health
+        };
+
+        assert_eq!(stalled.total(), 1);
+    }
 
     /// **An identifier is written as what it is called.**
     ///

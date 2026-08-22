@@ -473,6 +473,35 @@ fn a_missed_delivery_contributes_silence_and_counts_an_xrun() {
     assert_eq!(rig.mixer.window.input_xruns, 1);
 }
 
+/// A source that has nothing to give yet is silent without being an xrun.
+///
+/// A mix is listed from the moment its IO area is mapped, which is before its
+/// buffers exist and before the peer has run a cycle, so every source that
+/// starts playing is empty for a few cycles by construction. Counted as xruns
+/// that painted a fault across a rolling minute of the whole desk's health every
+/// time anything began to play.
+#[test]
+fn a_source_that_has_not_started_is_inactive_not_an_xrun() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let port = rig.input_port(0, 0);
+    rig.transport.inactive(port, 0);
+    rig.cycle().expect("cycle");
+
+    // Silence either way; what differs is which counter says so.
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+    assert_eq!(rig.mixer.window.input_xruns, 0);
+    assert_eq!(rig.mixer.window.input_inactive, 1);
+    assert_eq!(rig.mixer.window.input_size_mismatch, 0);
+}
+
 /// A source that delivers less than a whole cycle leaves the rest of the block
 /// silent rather than stale, and says so.
 #[test]
@@ -494,6 +523,57 @@ fn a_short_block_leaves_a_silent_tail() {
     assert_eq!(&out[..16], &[1.0f32; 16][..]);
     assert_eq!(&out[16..], &vec![0.0f32; 48][..]);
     assert_eq!(rig.mixer.window.input_size_mismatch, 1);
+    assert_eq!(rig.mixer.window.input_inactive, 0);
+}
+
+/// A source that delivers *more* than a whole cycle is the same disagreement
+/// seen from the other side, and is counted the same.
+///
+/// Only the shortfall used to be, which made a rate deficit and a rate surplus
+/// read as two different conditions -- and a source running through an adaptive
+/// resampler alternates between them.
+#[test]
+fn a_long_block_is_truncated_and_counted() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let port = rig.input_port(0, 0);
+    rig.transport.feed(port, 0, &[1.0; 80]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![1.0f32; 64][..]);
+    assert_eq!(rig.mixer.window.input_size_mismatch, 1);
+}
+
+/// An empty block is a peer with nothing to say this cycle, not a truncated one.
+///
+/// It reads as a block of zero samples, so the size check called it a
+/// mismatch -- which points at a rate or quantum disagreement, and is the wrong
+/// thing to go looking for when a stream is merely paused or not yet rolling.
+#[test]
+fn an_empty_block_is_inactive_not_a_size_mismatch() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let port = rig.input_port(0, 0);
+    rig.transport.feed(port, 0, &[]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+    assert_eq!(rig.mixer.window.input_size_mismatch, 0);
+    assert_eq!(rig.mixer.window.input_inactive, 1);
 }
 
 /// An output with no free buffer takes no part in the cycle: nothing is

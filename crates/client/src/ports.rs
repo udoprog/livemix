@@ -4,6 +4,7 @@ use core::mem::{self, ManuallyDrop};
 use core::ptr::NonNull;
 
 use core::str::FromStr;
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::slice;
@@ -498,6 +499,21 @@ pub(crate) struct PortMixInner {
     pub(crate) direction: Direction,
     /// The IO area (synchronous or async).
     pub(crate) io: MixIo,
+    /// Whether this mix has ever handed a block over.
+    ///
+    /// **A source that has never produced anything cannot have dropped
+    /// anything.** A mix exists from the moment `port_set_io` maps its IO area,
+    /// which is before `use_buffers` has given it any buffers and well before
+    /// the peer node has run a cycle — and an async area decouples the two ends
+    /// by a cycle besides ([`PortMixInner::slot`]), so the first cycle after any
+    /// link is unconditionally empty. Read as a missed block, every source
+    /// starting up looked like an xrun.
+    ///
+    /// Latched rather than counted: it answers *starting up* against *stalled*,
+    /// and the distinction only has one edge. It lives on the IO area rather
+    /// than beside the port because a re-link maps a new area, and a new link
+    /// starting up is exactly what should read as starting up again.
+    pub(crate) delivered: AtomicBool,
 }
 
 impl PortMixInner {
@@ -631,6 +647,31 @@ impl<'a> PortMix<'a> {
         self.mix.status(slot) & Status::HAVE_DATA
     }
 
+    /// Whether `use_buffers` has given this mix anything to hand over yet.
+    ///
+    /// The IO area arrives first and the buffers after it, so a mix can be
+    /// listed and still have nothing behind it. That window is a setup state
+    /// rather than a missed block, and it is also the one in which
+    /// [`Self::next_input`] would answer `NoBufferForMix` — an error, where the
+    /// caller wants a not-yet.
+    ///
+    /// An **input** port's question. An output port's buffers are one set keyed
+    /// `MixId::INVALID` and shared by every mix, so this reads false for all of
+    /// them; [`Port::next_output`] is where that side asks.
+    pub fn is_negotiated(&self) -> bool {
+        self.buffers.iter().any(|b| b.mix_id == self.mix.mix_id)
+    }
+
+    /// Whether this mix has ever handed a block over.
+    ///
+    /// **A source that has never produced anything cannot have dropped
+    /// anything**, so until this answers `true` an empty cycle is a source
+    /// starting up rather than one that fell behind. Latched on the IO area, so
+    /// a re-link starts over: a new link starting up is starting up.
+    pub fn has_delivered(&self) -> bool {
+        self.mix.delivered.load(Ordering::Relaxed)
+    }
+
     /// Get the next input buffer for the given graph `cycle`.
     ///
     /// The caller should check that the mix has data with
@@ -660,6 +701,11 @@ impl<'a> PortMix<'a> {
         if let Ok(index) = usize::try_from(id)
             && let Some(buffer) = b.buffers.get(index)
         {
+            // Latched here rather than by the caller: this is the one place a
+            // block actually changes hands, so every reader gets the same answer
+            // out of `has_delivered` without having to remember to say so.
+            self.mix.delivered.store(true, Ordering::Relaxed);
+
             return Ok(PortInputBuffer {
                 buffer,
                 mix: self.mix,
