@@ -69,6 +69,13 @@ const MIX_TITLE: &str = "[data-window^='mix:'] .window-title-text";
 const INSPECTOR_ENTRY: &str = "status-inspector";
 const INSPECTOR_WINDOW: &str = "[data-window='inspector']";
 
+/// A second mixer, and the tabs the centre grows once there is more than one
+/// window taking turns in it. A mixer asked for here is numbered at random, so
+/// it is the one thing on a surface that the arrangement livemix ships cannot
+/// name.
+const ADD_MIX: &str = "status-add-mix";
+const MIX_CLOSE: &str = "[data-window^='mix:'] .window-btn[title='Close']";
+
 #[tracing::instrument(skip_all)]
 pub async fn joining_a_session_puts_the_surface_back(
     driver: &mut TestDriver,
@@ -420,6 +427,71 @@ pub async fn a_session_is_left_and_come_back_to_in_both_directions(
     driver.wait_count(SESSION_WINDOW, 1).await?;
     driver.wait_count(INSPECTOR_WINDOW, 0).await?;
     driver.wait_count(MIX_WINDOW, 1).await?;
+
+    Ok(())
+}
+
+/// What a session was left showing survives being joined *through* the
+/// arrangement livemix ships, which is a different question from
+/// [`a_session_comes_back_to_the_arrangement_it_was_left_in`] and was answered
+/// wrongly for as long as nothing on the surface was drawn from a stored row
+/// that arrangement could not also name.
+///
+/// Joining puts the surface back to what livemix ships and lays the session's
+/// own rows over it, so the manager publishes what is open twice in one pass:
+/// the shipped arrangement, then the real one. The second publication was
+/// compared against the context the app had last handed *down* — a round trip
+/// behind, and by then already the real one — found equal to it and dropped,
+/// which left the app holding the *first*. Handed back, that read as every
+/// window the session has having just been closed, and the surface went blank
+/// and stayed blank: the closes are re-applied over every later load, and
+/// written out behind them.
+///
+/// Every part of the fixture is load-bearing, and the bug hides if any of it is
+/// left out. The mixer is asked for from the status bar, so it is numbered at
+/// random and the shipped arrangement cannot name it; the one livemix ships
+/// with is closed, so the two sets have nothing in common at all — sharing one
+/// window is enough to make the second publication differ from the stale value
+/// and go out; and the inspector is a panel in a dock of its own, so it can be
+/// counted apart from the mixer.
+#[tracing::instrument(skip_all)]
+pub async fn a_join_does_not_close_what_the_shipped_arrangement_cannot_name(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(MIX_WINDOW, 1).await?;
+
+    // The one livemix ships with goes, and one asked for takes its place: a
+    // mixer from the status bar is numbered at random, so what this session
+    // shows now has nothing in common with what a join puts up on its way past.
+    driver.find_one_by(MIX_CLOSE).await?.click().await?;
+    driver.wait_count(MIX_WINDOW, 0).await?;
+    driver.open_window(ADD_MIX).await?;
+    driver.wait_count(MIX_WINDOW, 1).await?;
+
+    driver.open_window(INSPECTOR_ENTRY).await?;
+    driver.wait_count(INSPECTOR_WINDOW, 1).await?;
+
+    // Somewhere else to be. Asking for a session joins it, so the surface goes
+    // back to what livemix ships and this arrangement is left stored.
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.find_one_by(SESSION_ADD).await?.click().await?;
+    driver.wait_count(SESSION_WINDOW, 1).await?;
+    driver.wait_count(INSPECTOR_WINDOW, 0).await?;
+
+    // And back, which is the join this is about.
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.wait_count(SESSION_OPTIONS, 2).await?;
+    driver
+        .find_one_by(SESSION_JOIN_OTHER)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(MIX_WINDOW, 1).await?;
+    driver.wait_count(INSPECTOR_WINDOW, 1).await?;
+    driver.wait_count(SESSION_WINDOW, 0).await?;
 
     Ok(())
 }

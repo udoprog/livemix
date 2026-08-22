@@ -1000,10 +1000,17 @@ impl OpenWindows {
     }
 
     /// Make the open windows match a saved layout exactly.
+    ///
+    /// **Said every time, never compared against what this context holds.** The
+    /// context is what the app last handed *down*, which is a round trip behind
+    /// whatever the manager has just worked out: two publications in one pass —
+    /// which is exactly what joining a session is, the shipped arrangement and
+    /// then the session's own — leave the second one looking identical to the
+    /// stale value and dropped, so the app is left holding the first. The app
+    /// drops a set equal to the one it already has, which is where this belongs:
+    /// it is the only side of the round trip that knows what it holds.
     fn set_open(&self, open: BTreeSet<WindowKind>) {
-        if *self.open != open {
-            self.set.emit(Rc::new(open));
-        }
+        self.set.emit(Rc::new(open));
     }
 
     #[inline]
@@ -6641,13 +6648,28 @@ impl Component for WindowManager {
 
                 // Closed windows keep their record, so reopening one puts it
                 // back where it was left rather than positioning it afresh.
-                for kind in closed {
-                    if let Some(id) = self.find(kind)
-                        && let Some(window) = self.windows.get_mut(&id)
-                        && window.open
-                    {
-                        window.open = false;
-                        self.dirty.borrow_mut().insert(id);
+                //
+                // **Behind the same gate the opens are behind**, and for a
+                // sharper reason than symmetry: a set that arrives without the
+                // revision having moved is not somebody closing a window, it is
+                // the app restating what it holds — a join, a reconnect, or this
+                // manager's own publication coming back round. Read as presses,
+                // a *stale* restatement closes everything it does not mention,
+                // which is what left a session joined from another one showing
+                // nothing at all: `changed` publishes the shipped arrangement on
+                // its way past (`apply_layout`), the session's own arrangement
+                // is published behind it, and the first of those is what came
+                // back — naming a mixer this session does not have and closing
+                // every window it does.
+                if should_persist {
+                    for kind in closed {
+                        if let Some(id) = self.find(kind)
+                            && let Some(window) = self.windows.get_mut(&id)
+                            && window.open
+                        {
+                            window.open = false;
+                            self.dirty.borrow_mut().insert(id);
+                        }
                     }
                 }
 
