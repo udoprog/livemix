@@ -2807,3 +2807,56 @@ pub async fn a_scrolled_mixer_keeps_its_inset(
 
     Ok(())
 }
+
+/// **A titlebar carries the box and everything taking turns in it; a tab carries
+/// one window out of it.**
+///
+/// That is what `DragFrom` has said all along and what the drop did not do:
+/// every placement named the one window the bar happened to be showing, so a box
+/// dragged by its bar arrived somewhere holding one tab and left the rest of
+/// itself behind in the dock it came from. Two windows went in and two came out,
+/// in different places, from a gesture that moves a window.
+///
+/// The second half is asserted beside it, because "never split" is the wrong fix
+/// and passes the first half on its own.
+#[tracing::instrument(skip_all)]
+pub async fn a_box_dragged_by_its_titlebar_carries_every_tab_in_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    // Two windows taking turns in one box, which is what a second mixer does.
+    driver.open_window("status-add-mix").await?;
+    driver.wait_count(TABS, 2).await?;
+    driver.wait_count(".window", 1).await?;
+
+    // Held by the bar itself rather than by a tab: the row of tabs is at the
+    // near end and the buttons at the far one, so the middle of a bar this wide
+    // is the blank between them.
+    let title = driver
+        .find_one_by("[data-window^='mix:'] .window-title")
+        .await?;
+
+    let from = title.rect().await?.icenter();
+    title.drag_by(120 - from.0, 500 - from.1).await?;
+    driver.drop_held().await?;
+
+    // One box, over the workspace, with both of its tabs.
+    driver.wait_count(".window", 1).await?;
+    driver.wait_count(".window-floating", 1).await?;
+    driver.wait_count(TABS, 2).await?;
+
+    // And the tab behind it, pulled off and let go somewhere else, is still how
+    // a box is taken apart.
+    let tab = driver.find_one_by(".window-tabs .tab:not(.active)").await?;
+    let from = tab.rect().await?.icenter();
+    tab.drag_by(900 - from.0, 700 - from.1).await?;
+    driver.drop_held().await?;
+
+    driver.wait_count(".window", 2).await?;
+    driver.wait_count(TABS, 0).await?;
+
+    Ok(())
+}

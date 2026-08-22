@@ -3024,19 +3024,19 @@ fn order_in_dock(
     windows: &mut Windows,
     side: DockSide,
     mut stacks: Vec<Vec<api::WindowId>>,
-    id: api::WindowId,
+    carried: &[api::WindowId],
     index: usize,
 ) {
     // Out of whatever stack it was in, wherever that was: a window is in one box
     // at a time, and the caller has just said which.
     for stack in &mut stacks {
-        stack.retain(|window_id| *window_id != id);
+        stack.retain(|window_id| !carried.contains(window_id));
     }
 
     stacks.retain(|stack| !stack.is_empty());
 
     let index = index.min(stacks.len());
-    stacks.insert(index, vec![id]);
+    stacks.insert(index, carried.to_vec());
 
     for (dock_order, window_id) in stacks.into_iter().flatten().enumerate() {
         let Some(window) = windows.get_mut(&window_id) else {
@@ -3109,22 +3109,32 @@ fn docked_ids(windows: &Windows, side: DockSide) -> Vec<api::WindowId> {
         .collect()
 }
 
-/// Dock `id` as a stack of its own at `index` in `side`.
+/// Dock `carried` as a stack of its own at `index` in `side`.
 ///
 /// A stack of its own, always: this is the drop that lands *between* stacks, and
-/// joining one is [`order_in_stack`]. So the window leaves whatever region it
-/// was a tab of, which is what makes dragging a tab out into the column below it
-/// the way a group is taken apart.
+/// joining one is [`order_in_stack`].
+///
+/// **`carried` is a box, which is usually one window and sometimes all of one.**
+/// A tab dropped here is one window and leaves whatever region it was part of,
+/// which is what makes dragging a tab out into the column below it the way a
+/// group is taken apart; a whole box dropped here arrives whole, and the region
+/// its windows already share is what keeps them together.
 fn dock_window_at(
     windows: &mut Windows,
     side: DockSide,
     stacks: Vec<Vec<api::WindowId>>,
-    id: api::WindowId,
+    carried: &[api::WindowId],
     index: usize,
 ) {
-    order_in_dock(windows, side, stacks, id, index);
+    order_in_dock(windows, side, stacks, carried, index);
 
-    if let Some(window) = windows.get_mut(&id) {
+    let alone = carried.len() == 1;
+
+    for &id in carried {
+        let Some(window) = windows.get_mut(&id) else {
+            continue;
+        };
+
         window.ui.floating = false;
         // **A window carried somewhere is a window restored**, which is what a
         // titlebar drag means on every desktop. Left maximized it would be
@@ -3134,7 +3144,11 @@ fn dock_window_at(
         // maximized box is where the window is going, and it takes that from
         // the box like everything else about where the box is.
         window.ui.maximized = false;
-        window.ui.region = None;
+
+        if alone {
+            window.ui.region = None;
+        }
+
         // Whatever share the stack it was in had is that stack's, not this
         // window's: standing up a new one is asking for a share of the side
         // like every other stack that has never been dragged.
@@ -4460,14 +4474,23 @@ impl WindowManager {
     /// Dragged out rather than pressed out, so the pointer says where it goes
     /// and only the size comes from the window, which is the one thing
     /// [`Self::float_geometry`] is still asked for here.
-    fn float_at(&mut self, drag: Drag) {
+    fn float_at(&mut self, drag: Drag, carried: &[api::WindowId]) {
         // Out of the box it was taking turns in, before anything about where it
         // is is written. Placement is carried across every window of a box, so a
         // tab that floats while still naming its region takes the rest of the box
         // into the middle of the screen with it, and a tab pulled out is
         // precisely how a group is taken apart.
+        //
+        // **Unless the box itself is what is being carried**, in which case the
+        // region is what holds it together and taking the front window out of it
+        // is the very thing a titlebar drag is not: the rest of the box follows
+        // through `set_ui` below, which writes placement to every window naming
+        // the same region.
         if let Some(window) = self.windows.get_mut(&drag.id) {
-            window.ui.region = None;
+            if carried.len() == 1 {
+                window.ui.region = None;
+            }
+
             window.ui.share = None;
             // Carried out of the box it was in and let go, which restores it;
             // see `dock_window_at`. Maximized *and* floating is a window drawn
@@ -4925,7 +4948,7 @@ impl WindowManager {
             }
             None => {
                 let stacks = self.docked_stacks(side, Some(id));
-                dock_window_at(&mut self.windows, side, stacks, id, 0);
+                dock_window_at(&mut self.windows, side, stacks, &[id], 0);
                 self.dirty
                     .borrow_mut()
                     .extend(docked_ids(&self.windows, side));
@@ -6968,7 +6991,7 @@ impl Component for WindowManager {
                     // no box to join has not asked to be a tab of one.
                     let stacks = self.docked_stacks(ui.dock, Some(id));
                     let index = stacks.len();
-                    dock_window_at(&mut self.windows, ui.dock, stacks, id, index);
+                    dock_window_at(&mut self.windows, ui.dock, stacks, &[id], index);
                     self.dirty
                         .borrow_mut()
                         .extend(docked_ids(&self.windows, ui.dock));
@@ -7276,6 +7299,24 @@ impl Component for WindowManager {
                 self.drag_layout = None;
 
                 if let Some(drag) = drag {
+                    // **A titlebar carries the box and everything taking turns
+                    // in it**, which is what `DragFrom` has said all along and
+                    // what the drop did not do: every placement below named the
+                    // one window the bar happened to be showing, so a box
+                    // dragged by its bar arrived somewhere holding one tab and
+                    // left the rest of itself behind in the dock. A *tab* is the
+                    // gesture that takes a box apart, and it is the only one.
+                    //
+                    // In the order the tabs are drawn, and read before anything
+                    // is moved: what is being carried is the box as it stood
+                    // when it was let go of.
+                    let carried = match drag.from {
+                        DragFrom::Titlebar => {
+                            self.group_members(Group::of(drag.id, &self.ui(drag.id)))
+                        }
+                        DragFrom::Tab => vec![drag.id],
+                    };
+
                     let placed = match dock_target.filter(|_| allow_dock) {
                         // Let go over the very place it is standing. Nothing to
                         // apply and nothing to record: a gesture that decided
@@ -7286,7 +7327,7 @@ impl Component for WindowManager {
                         // that were there and this one.
                         Some(DockTarget::Stack { side, index }) => {
                             let stacks = self.docked_stacks(side, Some(drag.id));
-                            dock_window_at(&mut self.windows, side, stacks, drag.id, index);
+                            dock_window_at(&mut self.windows, side, stacks, &carried, index);
                             self.dirty
                                 .borrow_mut()
                                 .extend(docked_ids(&self.windows, side));
@@ -7297,7 +7338,20 @@ impl Component for WindowManager {
                         // one box now, and a box is one box for exactly as long
                         // as its windows agree about where it is.
                         Some(DockTarget::Tab { group, index }) => {
-                            self.join_group(drag.id, group, index);
+                            let mut group = group;
+
+                            for (offset, member) in carried.iter().copied().enumerate() {
+                                self.join_group(member, group, index + offset);
+
+                                // The box a member has just joined is the box the
+                                // next one joins. Asking the original group again
+                                // would mint a second region for a box that was
+                                // one window before the first arrival, and the
+                                // rest of the carried box would land beside the
+                                // one that went in rather than in it.
+                                group = Group::of(member, &self.ui(member));
+                            }
+
                             true
                         }
                         // Carried out of its dock and let go over nothing, which
@@ -7322,7 +7376,7 @@ impl Component for WindowManager {
                                 || (drag.from == DragFrom::Tab
                                     && self.ui(drag.id).region.is_some())) =>
                         {
-                            self.float_at(drag);
+                            self.float_at(drag, &carried);
                             true
                         }
                         // A floating box carried about the screen was already
@@ -8906,7 +8960,7 @@ mod tests {
             &mut windows,
             DockSide::Right,
             vec![vec![first], vec![last]],
-            inserted,
+            &[inserted],
             1,
         );
 
@@ -8926,7 +8980,7 @@ mod tests {
         let rta = api::WindowId::new(1);
         let mut windows = HashMap::from([placed(1, WindowKind::Rta, window())]);
 
-        dock_window_at(&mut windows, DockSide::Left, Vec::new(), rta, 0);
+        dock_window_at(&mut windows, DockSide::Left, Vec::new(), &[rta], 0);
 
         assert_eq!(windows[&rta].ui.dock, DockSide::Left);
         assert!(!windows[&rta].ui.floating);
