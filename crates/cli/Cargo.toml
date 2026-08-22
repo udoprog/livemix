@@ -1,0 +1,32 @@
+[package]
+name = "cli"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "livemixctl"
+path = "src/main.rs"
+
+[dependencies]
+api = { path = "../api" }
+dsp = { path = "../dsp" }
+# For `Db::server_config` alone, which is what says where a livemix that was
+# started with the default `--bind localhost:0` is actually listening. Reading
+# the row here rather than repeating the query is the point: there is one answer
+# to where livemix listens, and it is the one the server itself reads.
+livemix = { path = "../livemix" }
+
+# `tungstenite029` is the client half of the same protocol `crates/web` speaks,
+# so this talks to livemix through the API livemix already has rather than
+# through one written for it.
+musli-web = { version = "0.4.6", default-features = false, features = ["tungstenite029", "format-descriptive"] }
+
+anyhow = "1.0.98"
+clap = { version = "4.5", features = ["derive"] }
+directories-next = "2.0.0"
+tokio = { version = "1.45", features = ["macros", "rt-multi-thread", "time", "net", "sync"] }
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.19", features = ["fmt", "env-filter"] }
+
+[dev-dependencies]
+tokio = { version = "1.45", features = ["macros", "rt-multi-thread", "time", "net", "sync"] }
