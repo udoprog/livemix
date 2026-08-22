@@ -812,3 +812,58 @@ pub async fn a_knob_is_drawn_to_the_box_it_is_given(
 fn px(value: &str) -> f64 {
     value.trim_end_matches("px").parse().unwrap_or_default()
 }
+
+/// **A surface outlives the window it is drawn in.**
+///
+/// Closing that window used to unmake the surface with it: a grid built control
+/// by control was one press from gone, and nothing anywhere listed what had been
+/// built, so there was no way back and no way to know what had been lost. A
+/// mixer is still the other way round — it is made from the status bar and holds
+/// nothing but a set of hidden strips — and the difference is what the thing
+/// *is*, not how its window behaves.
+///
+/// The settings window's Surfaces page is the way back, and the one place a
+/// surface is unmade on purpose.
+#[tracing::instrument(skip_all)]
+pub async fn a_closed_surface_is_kept_and_reopened_from_its_page(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SETTINGS: &str = "status-settings";
+    const SURFACES_TAB: &str = "[data-test='settings-tab-surfaces']";
+    const OPEN: &str = "[data-test='surfaces-open']";
+    const FORGET: &str = "[data-test='surfaces-forget']";
+    const FORGET_CONFIRM: &str = "[data-test='surfaces-forget-confirm']";
+    const CLOSE: &str = "//*[@data-window[starts-with(., 'surface:')]]//*[@data-test='window-close']";
+
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+    mute_onto_a_new_surface(driver).await?;
+
+    // Closed, and the surface with the mute on it is still a surface.
+    driver.press_nth(By::XPath(CLOSE), 0).await?;
+    driver.wait_count(SURFACE_WINDOW, 0).await?;
+
+    driver.open_window(SETTINGS).await?;
+    driver.press_nth(SURFACES_TAB, 0).await?;
+    driver.wait_count(OPEN, 1).await?;
+
+    // Pressing its name is how it comes back, with what was put on it.
+    driver.press_nth(OPEN, 0).await?;
+    driver.wait_count(SURFACE_WINDOW, 1).await?;
+    raise(driver, SURFACE_TAB).await?;
+    driver.wait_count(CELL, 1).await?;
+
+    // And unmaking it is a decision of its own, asked about like every other
+    // removal. The window goes with it: a panel drawing a surface that is not
+    // there is what the removal has to take away.
+    raise(driver, SURFACE_TAB).await?;
+    driver.press_nth(SURFACES_TAB, 0).await?;
+    driver.press_nth(FORGET, 0).await?;
+    driver.press_nth(FORGET_CONFIRM, 0).await?;
+
+    driver.wait_count(OPEN, 0).await?;
+    driver.wait_count(SURFACE_WINDOW, 0).await?;
+
+    Ok(())
+}

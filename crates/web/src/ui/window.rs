@@ -4062,17 +4062,14 @@ impl WindowManager {
                     self.forget(window);
                 }
             }
-            // A surface is the same case, word for word: a new one is a
-            // new identifier, so this box can never be asked for again,
-            // and its cells are nobody else's to inherit.
-            WindowKind::Surface(surface) => {
-                self.open_windows.close(id);
-                self.surfaces.remove_surface(surface);
-
-                if let Some(window) = self.find(id) {
-                    self.forget(window);
-                }
-            }
+            // **A surface is not the same case**, which it was until it had
+            // somewhere else to be reached from. A mixer is made from the
+            // status bar and holds a set of hidden strips; a surface is
+            // *built*, control by control, and closing the window it is
+            // drawn in is not a decision to throw that away. It is kept,
+            // like the arrangement of any other window, and the settings
+            // window's Surfaces page is where one is opened again or
+            // unmade for good.
             // Closed, not toggled: a close button is only ever reachable
             // on a window that is up, and asking to toggle it is asking
             // for it back if that ever stops being true.
@@ -4758,6 +4755,13 @@ impl WindowManager {
                 WindowKind::Routing(filter) => {
                     filter.bus.is_some_and(|bus| buses.get(&bus).is_none())
                 }
+                // A surface unmade from the Surfaces page is one this box can
+                // never show again: the identifier is gone and a new surface is
+                // a new one. The window's row goes with it here rather than
+                // beside the removal, because the page has no window manager to
+                // ask and this pass is already the one place a window outliving
+                // its subject is noticed.
+                WindowKind::Surface(surface) => !self.surfaces.exists(surface),
                 _ => false,
             })
             .map(|(&id, _)| id)

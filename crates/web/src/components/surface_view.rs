@@ -630,6 +630,15 @@ impl SurfaceView {
 
     /// A new, empty surface, answering the identifier it was given so the caller
     /// can open the window showing it.
+    /// Whether there is a surface by this name at all.
+    ///
+    /// Asked of the *stored* set rather than of what is on screen: a surface
+    /// that is not open is still a surface, which is the whole of what closing
+    /// one now means.
+    pub(crate) fn exists(&self, id: SurfaceId) -> bool {
+        self.configs.ids().contains(&id)
+    }
+
     pub(crate) fn add_surface(&self) -> SurfaceId {
         let id = self.configs.new_id();
         self.set_configs

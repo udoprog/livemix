@@ -183,6 +183,7 @@ e2e::harness! {
         a_control_can_be_added_to_a_surface_that_already_exists,
         a_control_inside_the_strips_menu_can_still_be_taken,
         a_right_click_inside_a_menu_leaves_it_standing,
+        a_closed_surface_is_kept_and_reopened_from_its_page,
         a_knob_is_drawn_to_the_box_it_is_given,
         a_surface_comes_back_with_what_was_put_on_it,
         a_surface_is_arranged_only_while_it_is_unlocked,

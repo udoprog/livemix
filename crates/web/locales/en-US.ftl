@@ -167,6 +167,25 @@ surface-remove = Take this control off the surface
 surface-columns = How many columns the surface reads in
 surface-rows = How many rows the surface reads in, which is how tall one square is
 
+# The settings page listing every control surface this session has. A surface
+# outlives the window it is drawn in, so this is where a closed one is opened
+# again and where one is unmade for good.
+surfaces-title = Surfaces
+surfaces-hint = Every control surface in this session. Closing the window one is drawn in leaves the surface itself alone, so this is where it is found again.
+surfaces-none = No surfaces yet. Make one here, or right-click any control and put it on a new one.
+surfaces-controls = { $count ->
+    [0] Nothing on it yet
+    [one] One control
+   *[other] { $count } controls
+}
+surfaces-open-hint = Show this surface
+surfaces-forget-hint = Unmake this surface (requires confirmation)
+surfaces-forget-prompt = Remove?
+surfaces-forget-cascade = Unmaking a surface takes its grid and every control on it. The controls themselves are untouched: a cell is a reference to a fader, not a copy of one.
+surfaces-add = Surface
+surfaces-add-hint = Make an empty surface and show it, ready for controls to be right-clicked onto
+surfaces-add-action = Add
+
 # The menu a right-click on any control opens. Pressing right-click a second time
 # gives the browser's own menu instead.
 control-menu = Control
