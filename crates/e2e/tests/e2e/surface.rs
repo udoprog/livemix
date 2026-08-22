@@ -32,10 +32,14 @@ const CELL: &str = "[data-test='surface-cell']";
 const CONTROL: &str = "[data-test='control']";
 
 /// Every square no cell covers, drawn only while the surface is unlocked, and
-/// the row count that decides how many of them there are. `ROW_CHOICES` leads
-/// with the shortest surface, so pressing the first is asking for two rows.
+/// the button that says how many rows there are. It is a `NumberSelect`: the
+/// offered heights are behind it and a field for one that is not on the list is
+/// under those. `ROW_CHOICES` leads with the shortest surface, so the first row
+/// of the menu is asking for two.
 const EMPTY: &str = "[data-test='surface-empty']";
 const ROWS: &str = "[data-test='surface-rows']";
+const ROWS_CUSTOM: &str = "[data-test='surface-rows-custom']";
+const OPTION: &str = "[data-test='select-option']";
 
 /// The switch a cell draws for a control that switches. The cell around it is
 /// what a right-click is aimed at (every cell carries its address, whatever it
@@ -445,6 +449,25 @@ pub async fn a_surface_reads_in_the_rows_it_is_given(
     driver.wait_count(EMPTY, 8 * 4 - 1).await?;
 
     driver.press_nth(ROWS, 0).await?;
+    driver.snapshot("surface-grid-menu").await?;
+    driver.press_nth(OPTION, 0).await?;
+    driver.wait_count(EMPTY, 8 * 2 - 1).await?;
+
+    // And a height none of them offers is typed into the field beside them,
+    // which is the whole reason the list is a menu rather than a run of
+    // buttons: five heights is what anybody reaches for and not what anybody
+    // may have.
+    driver.press_nth(ROWS, 0).await?;
+    let field = driver.find_one_by(ROWS_CUSTOM).await?;
+    field.clear().await?;
+    field.send_keys("5\u{e007}").await?;
+    driver.wait_count(EMPTY, 8 * 5 - 1).await?;
+
+    // Committing what was typed puts the menu away, exactly as picking does.
+    driver.wait_count(OPTION, 0).await?;
+
+    driver.press_nth(ROWS, 0).await?;
+    driver.press_nth(OPTION, 0).await?;
     driver.wait_count(EMPTY, 8 * 2 - 1).await?;
 
     // And it is the surface's rather than this browser's: it comes back.

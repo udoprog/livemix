@@ -14,7 +14,9 @@ mod slider;
 pub(crate) use self::slider::{Scale, Slider};
 
 mod surface_view;
-pub(crate) use self::surface_view::{Cell, SurfaceConfig, SurfaceConfigs, SurfaceId, SurfaceView};
+pub(crate) use self::surface_view::{
+    Cell, MAX_SPAN, SurfaceConfig, SurfaceConfigs, SurfaceId, SurfaceView,
+};
 
 mod surface;
 pub(crate) use self::surface::Surface;
@@ -115,6 +117,9 @@ pub(crate) use self::switch::Switch;
 
 mod select;
 pub(crate) use self::select::{Choice, Face, Select, choices};
+
+mod number_select;
+pub(crate) use self::number_select::NumberSelect;
 
 mod tap_select;
 pub(crate) use self::tap_select::TapSelect;

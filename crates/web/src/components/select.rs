@@ -103,6 +103,18 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     /// strip's rail where a row is one control wide.
     #[prop_or_default]
     pub(crate) button: Option<Callback<Face, Html>>,
+    /// More of the menu, under the answers, for a set that is *nearly* closed: a
+    /// field for a value none of them names. See
+    /// [`crate::components::NumberSelect`], which is this filled in for a
+    /// number.
+    ///
+    /// Handed the same close choosing a row is wrapped in, so committing what
+    /// was typed puts the menu away exactly as picking does — one gesture, one
+    /// answer, one menu going down. Drawn by the caller for the reason
+    /// [`Props::button`] is: what a typed answer *is* differs every time, where
+    /// the list around it does not.
+    #[prop_or_default]
+    pub(crate) extra: Option<Callback<Callback<()>, Html>>,
 }
 
 /// What a caller drawing its own button is handed: everything the ordinary one
@@ -195,6 +207,11 @@ where
                     {on_close}
                 >
                     {rows}
+
+                    {props.extra.as_ref().map(|draw| draw.emit({
+                        let open = open.clone();
+                        Callback::from(move |()| open.set(false))
+                    }))}
                 </ContextMenu>
             }
         </>

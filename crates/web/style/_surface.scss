@@ -38,6 +38,15 @@ $surface-handle: 20px;
     flex: 1 1 auto;
     min-width: 0;
   }
+
+  // The two numbers are numbers: the name is what grows to fill the bar, where a
+  // `Select` fills its row by default because a form row is one control wide.
+  // Held to a width so that four and sixteen are the same button and the bar
+  // does not shuffle as the grid is changed.
+  > .btn.value-select {
+    flex: 0 0 auto;
+    min-width: 6rem;
+  }
 }
 
 // The sign between the two runs of numbers, which is the whole of what says

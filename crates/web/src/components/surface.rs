@@ -41,7 +41,9 @@
 use web_sys::{HtmlElement, HtmlInputElement};
 use yew::prelude::*;
 
-use crate::components::{Cell, Control, SurfaceConfig, SurfaceId, SurfaceView};
+use crate::components::{
+    Cell, Control, MAX_SPAN, NumberSelect, SurfaceConfig, SurfaceId, SurfaceView,
+};
 use crate::l10n::L10n;
 
 /// How far the pointer moves before a press becomes a drag. The same threshold
@@ -105,7 +107,7 @@ pub(crate) enum Msg {
     SetRows(usize),
 }
 
-/// The widths a surface can be. A short list rather than a free number: the
+/// The widths a surface is offered. A short list rather than a free number: the
 /// columns decide how a surface *reads*, and stepping through a handful is how
 /// somebody finds the one that suits what is on it.
 const COLUMN_CHOICES: [usize; 5] = [4, 6, 8, 12, 16];
@@ -116,6 +118,14 @@ const COLUMN_CHOICES: [usize; 5] = [4, 6, 8, 12, 16];
 /// of them where a knob wants one, so this is the number somebody reaches for
 /// when a fader on the surface is a stub.
 const ROW_CHOICES: [usize; 5] = [2, 3, 4, 6, 8];
+
+/// What a number typed rather than picked is held to.
+///
+/// The model's own bound, not a second one: [`SurfaceConfig::with_rows`] clamps
+/// to [`MAX_SPAN`], so a field that accepted more would take a number, store
+/// another, and show the second — which reads as a control that ignores what is
+/// typed into it. The floor is one for the same reason it is one there: a grid
+/// of no squares is not a smaller grid.
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -471,41 +481,6 @@ impl Component for Surface {
                 Msg::SetName(input.value())
             });
 
-            let widths = COLUMN_CHOICES.map(|columns| {
-                let active = config.columns == columns;
-                let onclick = link.callback(move |_: MouseEvent| Msg::SetColumns(columns));
-
-                html! {
-                    <button
-                        class={classes!("form-toggle", active.then_some("active"))}
-                        aria-pressed={active.to_string()}
-                        data-test="surface-columns"
-                        {onclick}
-                    >
-                        {columns}
-                    </button>
-                }
-            });
-
-            // Lit against the number that was *asked for*, not against the rows
-            // being drawn: a surface held taller by something hanging below the
-            // last row would otherwise show no answer at all, or worse, an
-            // answer nobody chose.
-            let heights = ROW_CHOICES.map(|rows| {
-                let active = config.rows == rows;
-                let onclick = link.callback(move |_: MouseEvent| Msg::SetRows(rows));
-
-                html! {
-                    <button
-                        class={classes!("form-toggle", active.then_some("active"))}
-                        aria-pressed={active.to_string()}
-                        data-test="surface-rows"
-                        {onclick}
-                    >
-                        {rows}
-                    </button>
-                }
-            });
 
             html! {
                 <div class="surface-bar">
@@ -519,18 +494,35 @@ impl Component for Surface {
 
                     // Columns × rows, in that order and with that sign between
                     // them, because it is how a grid has been written down for
-                    // as long as there have been grids. Two runs of bare numbers
-                    // with nothing between them would be two settings a reader
-                    // has to guess at; the labels are on each run's own title.
-                    <span class="segmented" title={self.l10n.text("surface-columns")}>
-                        {for widths}
-                    </span>
+                    // as long as there have been grids. Two bare numbers with
+                    // nothing between them would be two settings a reader has to
+                    // guess at; what each one is is on its own button.
+                    //
+                    // **Read against the number that was *asked for***, not
+                    // against the rows being drawn: a surface held taller by
+                    // something hanging below the last row would otherwise show
+                    // no answer at all, or worse, an answer nobody chose.
+                    <NumberSelect
+                        current={config.columns}
+                        options={COLUMN_CHOICES.to_vec()}
+                        min={1}
+                        max={MAX_SPAN}
+                        prompt={self.l10n.text("surface-columns")}
+                        onchange={link.callback(Msg::SetColumns)}
+                        test="surface-columns"
+                    />
 
                     <span class="surface-by">{"×"}</span>
 
-                    <span class="segmented" title={self.l10n.text("surface-rows")}>
-                        {for heights}
-                    </span>
+                    <NumberSelect
+                        current={config.rows}
+                        options={ROW_CHOICES.to_vec()}
+                        min={1}
+                        max={MAX_SPAN}
+                        prompt={self.l10n.text("surface-rows")}
+                        onchange={link.callback(Msg::SetRows)}
+                        test="surface-rows"
+                    />
                 </div>
             }
         });

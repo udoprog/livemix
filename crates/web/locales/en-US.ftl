@@ -549,6 +549,9 @@ config-trim-reset = Click to reset to 0 dB
 colour-none = No colour to clear
 colour-clear = Clear this colour
 cancel = Cancel
+# The field beside the offered numbers in a `NumberSelect`, for the one that is
+# not on the list.
+number-custom = Or type one
 
 ## Plugin chains and the equalizer (plugins.rs, eq.rs)
 
