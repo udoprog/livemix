@@ -212,15 +212,23 @@ strip-name-drag = { " " }(drag to reorder)
 # what stands in the column itself is what a hand goes to while a mix is
 # running.
 strip-menu = Everything else about this strip
-# Its headed sections, in the order they are read: what this strip opens, what
-# arrives, where things are read from, and whether this mixer draws it at all.
-# The one press that removes the strip everywhere stands after them, unheaded,
-# which is where a menu puts what cannot be pressed again to undo it. The first
-# section is unheaded too: it stands directly under the strip's own name, and
-# four rows that each say what they open need nothing above them saying that
-# they open something.
-strip-head = Head of the strip
-strip-surface = On this mixer
+# Its headed sections, in the order they are read: what this strip opens, what is
+# done to what arrives, and where things are read from. The eye and the bin stand
+# after them as one unheaded run — whether the strip is here at all, asked of this
+# mixer and of every mixer — which is where a menu puts what cannot be pressed
+# again to undo it. The first section is unheaded too: it stands directly under
+# the strip's own name, and four rows that each say what they open need nothing
+# above them saying that they open something.
+#
+# The two below were one section called "Head of the strip", which named where
+# they sit in the signal rather than what either does — and was only half true,
+# since a bus has a balance and no head at all. They are split by the kind of
+# answer each gives: a polarity is a switch, and a trim and a balance are levels.
+strip-polarity-title = Polarity
+# Holds whichever of the two the strip has: an input port is trimmed, a stereo
+# one is balanced, a stereo bus is balanced and not trimmed. So not "Trim and
+# balance" — and not a restatement of the labels on the knobs themselves.
+strip-levels-title = Levels
 strip-shown-name = Shown
 strip-config = Configure metering & routing
 strip-config-name = Settings

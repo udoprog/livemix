@@ -155,16 +155,25 @@ row:has(> block.fill) {
     justify-content: start;
 }
 
-// **Except in a field, where the controls are centred under their label.**
+// **And a knob in a menu is sized by itself, like everything else in one.**
 //
-// A `.menu-field` is a heading and the controls it names — the head of a strip
-// is its polarity and its trim — and a knob is not sized by `row-fitted`: it
-// takes its share of the line and centres itself in it (`row > .rotary`). So a
-// row of blocks left where the reading starts and a knob centred in the same
-// column are two controls in one section standing on different axes, which is
-// what the head of the strip looked like.
-.context-menu .menu-field row {
-    justify-content: center;
+// `row-fitted` says that for blocks and stops there, so a `.rotary` kept the
+// base row's `flex: 1 1 0`: it took a share of the line and centred its dial in
+// it. One knob in a field then stood in the middle of a menu whose every other
+// line starts at the left margin — and the fix for *that* was to centre the
+// blocks beside it as well (`.menu-field row { justify-content: center }`), which
+// put two controls on an axis of their own and left the headings above them on
+// the menu's. Two answers to one question.
+//
+// Sized by itself, the knob starts where the reading starts, `.context-menu row`
+// above needs no exception, and a section's heading and its control line up —
+// which is what the centring was reaching for.
+//
+// Here rather than in `row-fitted`, because a knob sharing a line *is* right
+// where the line is a strip's or a lane head's: those are sized by the box, and
+// a menu is sized by what it holds.
+.context-menu row > .rotary {
+    flex: 0 0 auto;
 }
 
 // **A block standing alone in a menu keeps its height.**

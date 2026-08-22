@@ -2923,12 +2923,37 @@ impl Component for Strip {
                         {row([raw])}
                     </div>
 
-                    // The head of the strip: the two corrections applied to what
-                    // arrives, ahead of the meter and of every route.
-                    if look.polarity.is_some() || knobs.is_some() {
+                    // **Two sections, because they are two kinds of control.**
+                    //
+                    // Both sat under one heading — *Head of the strip* — which
+                    // named where they are in the signal rather than what either
+                    // of them does, and so said nothing to a reader who was not
+                    // already thinking in signal order. It was also only half
+                    // true: a bus has a balance and no head at all.
+                    //
+                    // What actually divides them is the answer each gives. A
+                    // polarity is a switch, one per channel, and it is either
+                    // flipped or it is not; a trim and a balance are continuous,
+                    // and each of them is a level. So each says what it is.
+                    if look.polarity.is_some() {
                         <div class="menu-field">
-                            <span class="form-hint">{self.l10n.text("strip-head")}</span>
+                            <span class="form-hint">
+                                {self.l10n.text("strip-polarity-title")}
+                            </span>
                             {row(polarity)}
+                        </div>
+                    }
+
+                    // Whichever of the two this strip has: an input port is
+                    // trimmed, a stereo one is balanced, a stereo bus is balanced
+                    // and not trimmed. The heading holds for any of the three,
+                    // which is why it is not *Trim and balance* — and why it does
+                    // not restate the labels on the knobs themselves.
+                    if knobs.is_some() {
+                        <div class="menu-field">
+                            <span class="form-hint">
+                                {self.l10n.text("strip-levels-title")}
+                            </span>
                             {knobs}
                         </div>
                     }
@@ -2963,23 +2988,31 @@ impl Component for Strip {
                         </div>
                     }
 
-                    // **Whether this mixer draws the strip at all**, which is a
-                    // question about the view and about nothing else: every
-                    // other mixer of the same session goes on showing it.
-                    if visibility.is_some() {
-                        <div class="menu-field">
-                            <span class="form-hint">{self.l10n.text("strip-surface")}</span>
-                            <div class="menu-list">{row(visibility)}</div>
+                    // **Whether the strip is here at all**, asked at both scales
+                    // and answered by one run of two: the eye takes it off *this*
+                    // mixer, and the bin takes it off every mixer at once.
+                    //
+                    // They were two sections — a headed one for the eye and an
+                    // unheaded row for the bin — which put the widest gap in the
+                    // menu between the two questions most alike, and drew each as
+                    // a button the width of the panel. One run says what they
+                    // have in common and what separates them at the same time:
+                    // they are read together, and the second is the one wearing
+                    // the danger colour.
+                    //
+                    // **Still last, and still nothing but a prompt guards it.**
+                    // The bin is the one press here that cannot be pressed again
+                    // to undo it; what makes that safe is [`Confirm`] and where
+                    // the menu is, not the distance to the button above it.
+                    //
+                    // The heading went with the merge rather than being reworded:
+                    // *On this mixer* was true of the eye and false of the bin,
+                    // and it was already the first sentence of the eye's own
+                    // hint.
+                    if visibility.is_some() || remove.is_some() {
+                        <div class="menu-list">
+                            {row(visibility.into_iter().chain(remove))}
                         </div>
-                    }
-
-                    // And the strip's own end, in a section of its own at the
-                    // bottom: this is the one press in the menu that takes
-                    // something away from every mixer at once, and menus put
-                    // that last for the same reason every other application
-                    // does.
-                    if remove.is_some() {
-                        <div class="menu-list">{row(remove)}</div>
                     }
                 </ContextMenu>
             }

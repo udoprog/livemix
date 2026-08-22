@@ -2043,18 +2043,49 @@ pub async fn a_strips_settings_are_behind_its_menu(
 
     every_block_is_a_button(driver).await?;
 
-    // **The head of the strip stands on one axis.** Its polarity buttons and its
-    // trim knob are one section under one heading, and a knob takes its share of
-    // the line and centres itself in it — so a row of blocks left where the
-    // reading starts put the two controls of one section on different axes.
+    // The camera for the menu's own shape — which sections it is in, and what a
+    // knob centred under its heading looks like beside a run of blocks. Left in:
+    // this test is about the layout, so the next person with a question about it
+    // should be able to answer it by setting a variable. See `snapshot`.
+    driver.snapshot("strip-menu").await?;
+
+    // **Every line of the menu starts in the same place**, the controls of a
+    // headed section included. A knob is the one thing here that does not size
+    // itself by default — it takes a share of its row and centres its dial in it
+    // — so a polarity button left where the reading starts and a trim knob in the
+    // section below it were two controls on two axes, with the headings above
+    // them on a third.
+    //
+    // Asserted as the left edges themselves rather than as a `justify-content`,
+    // because lining up is the claim and the property is only one way of getting
+    // there.
     let polarity = driver
-        .find_one_by(".context-menu .menu-field row:has([data-test='polarity'])")
+        .find_one_by(".context-menu .menu-field [data-test='polarity']")
+        .await?
+        .rect()
+        .await?;
+
+    let trim = driver
+        .find_one_by(".context-menu .menu-field .rotary")
+        .await?
+        .rect()
         .await?;
 
     ensure!(
-        polarity.css("justify-content").await? == "center",
-        "the polarity row is not centred in its field"
+        (polarity.x - trim.x).abs() < 1.0,
+        "the polarity button starts at {} and the trim knob at {}",
+        polarity.x,
+        trim.x
     );
+
+    // And the two are what they say they are, in the order the menu reads: what
+    // is done to the signal, then where it is read from.
+    driver
+        .wait_texts(
+            ".context-menu .form-hint",
+            ["Polarity", "Levels", "Metered from"],
+        )
+        .await?;
 
     Ok(())
 }
