@@ -263,26 +263,31 @@ impl Component for ContextMenu {
         // `stop_propagation` all the same: the press must not reach whatever this
         // menu was opened from, which would answer it by opening itself again.
         //
-        // **Except over a control, which owns its own right-click wherever it is
-        // drawn.** `components::ControlMenu` listens on the document, above the
-        // root every Yew handler is delegated from, so stopping the event here
-        // stops it reaching that listener too — and a control moved into a menu
-        // would quietly stop being something a surface can borrow. The strip's
-        // trim, balance, polarity and tap point are all in one now, so this is
-        // the difference between a menu that declutters a strip and one that
-        // disarms it. The menu still closes: the control's own menu opens at the
-        // pointer, and two stacked popovers over one press is one too many.
+        // **But only on the backdrop. A press inside the menu leaves it
+        // standing**, and reaches the document untouched. Everything a menu
+        // holds is still what it is — the strip's trim, balance, polarity and
+        // tap point live in one now, and every one of them is a control a
+        // surface can borrow by being right-clicked where it lives
+        // (`components::ControlMenu`, a listener on the document above the root
+        // Yew delegates from, so stopping the event here would stop it reaching
+        // that listener too). Closing on the way past made that gesture a menu
+        // that takes itself down under the hand: what was being aimed at is gone
+        // by the time the control's own menu is answered, and going back for the
+        // next control is the whole walk again. Two stacked popovers is the
+        // price, and it is the smaller one — the second closes onto the first,
+        // which is where the hand already was.
         let dismiss_right = Callback::from(move |e: MouseEvent| {
-            let over_control = e
+            let inside = e
                 .target()
                 .and_then(|target| target.dyn_into::<Element>().ok())
-                .and_then(|element| element.closest("[data-control]").ok().flatten())
+                .and_then(|element| element.closest(".context-menu").ok().flatten())
                 .is_some();
 
-            if !over_control {
-                e.stop_propagation();
+            if inside {
+                return;
             }
 
+            e.stop_propagation();
             on_close.emit(());
         });
 

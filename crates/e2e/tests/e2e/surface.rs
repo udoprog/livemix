@@ -651,9 +651,15 @@ pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
     driver.find_one_by(TRIM).await?.context_click().await?;
     driver.wait_count(MENU, 1).await?;
 
+    // And the menu the control lives in is still up under it. It used to go
+    // down on the way past, so what was being aimed at was gone by the time the
+    // offer arrived, and the next control was the whole walk again.
+    driver.wait_count(TRIM, 1).await?;
+
     driver.find_one_by(ADD_TO_NEW).await?.click().await?;
     driver.wait_count(SURFACE_WINDOW, 1).await?;
     driver.wait_count(CELL, 1).await?;
+    driver.wait_count(TRIM, 1).await?;
 
     // What landed is the trim and not something else that happened to be
     // under the pointer.
@@ -667,6 +673,39 @@ pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
         taken == address,
         "the surface took {taken:?}, not {address:?}"
     );
+
+    Ok(())
+}
+
+/// A right-click inside a menu that is *not* over a control leaves everything
+/// alone: the menu stands and nothing of ours opens in front of it.
+///
+/// The backdrop is what closes a menu, and it is the whole viewport minus the
+/// menu itself. Reading the press as a dismissal wherever it landed is what made
+/// a menu take itself down under the hand — which is only visible from inside
+/// the menu, since everywhere else the backdrop *is* what was pressed.
+#[tracing::instrument(skip_all)]
+pub async fn a_right_click_inside_a_menu_leaves_it_standing(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const TRIM: &str = ".rotary[data-control]";
+    const HEADER: &str = ".context-menu .context-menu-header";
+
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    driver.press_nth(STRIP_MENU, 0).await?;
+    driver.wait_count(TRIM, 1).await?;
+
+    driver.find_one_by(HEADER).await?.context_click().await?;
+    driver.wait_count(TRIM, 1).await?;
+    driver.wait_count(MENU, 0).await?;
+
+    // The backdrop still answers for what it covers, which is everything else.
+    driver.find_one_by(".context-catcher").await?.context_click().await?;
+    driver.wait_count(TRIM, 0).await?;
 
     Ok(())
 }
