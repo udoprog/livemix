@@ -1,5 +1,6 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
@@ -140,6 +141,15 @@ fn ensure_submodule(root: &Path, probe: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// **The one generator on a hot path.** It is Trunk's pre-build hook, so it runs
+/// before every frontend build the browser suite makes and every one a
+/// `trunk serve` makes while a stylesheet is being worked on — where the rest of
+/// these are run by hand, once, when an input changes.
+///
+/// So it asks first. `write_file` already declines to *write* an unchanged file
+/// (which is what keeps Trunk's own watcher from looping), but the three
+/// directories are read and the three lists built either way, and none of that
+/// is work anybody asked for.
 fn generate_scss(root: &Path) -> Result<()> {
     let flags_dir = ensure_submodule(root, FLAG_ICONS_DIR)?;
     let icons_dir = ensure_submodule(root, HEROICONS_DIR)?;
@@ -149,6 +159,18 @@ fn generate_scss(root: &Path) -> Result<()> {
 
     if !taps_dir.is_dir() {
         bail!("Tap glyph directory is missing: {}", taps_dir.display());
+    }
+
+    let inputs = [flags_dir.as_path(), icons_dir.as_path(), taps_dir.as_path()];
+
+    let outputs = [
+        root.join(FLAGS_SCSS),
+        root.join(ICONS_SCSS),
+        root.join(TAPS_SCSS),
+    ];
+
+    if !stale(&inputs, &outputs)? {
+        return Ok(());
     }
 
     write_file(
@@ -388,6 +410,77 @@ fn read_input(root: &Path, relative: &str) -> Result<String> {
     fs::read_to_string(&path).with_context(|| anyhow!("Reading {}", path.display()))
 }
 
+/// Whether anything under `inputs` has moved since `outputs` were written.
+///
+/// mtimes rather than content, which is the one thing that would be *certain*:
+/// hashing a few hundred SVGs to decide whether to read a few hundred SVGs is
+/// the work this is here to skip. A missing output, or a clock that cannot be
+/// read, answers yes — the safe way round to be wrong is the one that
+/// regenerates.
+///
+/// **Directories are stamped as well as the files in them**, which is what makes
+/// a *removed* icon count: deleting one leaves every surviving file older than
+/// the generated list, and only the directory says otherwise.
+fn stale(inputs: &[&Path], outputs: &[PathBuf]) -> Result<bool> {
+    let mut written = None::<SystemTime>;
+
+    for output in outputs {
+        let Ok(at) = fs::metadata(output).and_then(|meta| meta.modified()) else {
+            return Ok(true);
+        };
+
+        written = Some(match written {
+            // The *oldest* of them: one list left behind by an interrupted run
+            // is one list that has to be built again.
+            Some(oldest) => oldest.min(at),
+            None => at,
+        });
+    }
+
+    let Some(written) = written else {
+        return Ok(true);
+    };
+
+    for input in inputs {
+        if newer_than(input, written)? {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
+}
+
+/// Whether `path`, or anything under it, was touched after `written`.
+///
+/// Answers as soon as it finds one, so the ordinary case — something changed —
+/// is not a walk of every icon in the tree, and the skipping case is the only
+/// one that pays for the whole walk.
+fn newer_than(path: &Path, written: SystemTime) -> Result<bool> {
+    let Ok(meta) = fs::metadata(path) else {
+        // An input that is not there is not a reason to regenerate: the
+        // generators say so themselves, with a better error than this could.
+        return Ok(false);
+    };
+
+    if meta.modified().is_ok_and(|at| at > written) {
+        return Ok(true);
+    }
+
+    if !meta.is_dir() {
+        return Ok(false);
+    }
+
+    for entry in fs::read_dir(path)
+        .with_context(|| anyhow!("Reading {}", path.display()))?
+    {
+        if newer_than(&entry?.path(), written)? {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
+}
+
 fn write_file(output: &Path, body: &str) -> Result<()> {
     write_bytes(output, body.as_bytes())
 }
@@ -406,4 +499,60 @@ fn write_bytes(output: &Path, body: &[u8]) -> Result<()> {
     fs::write(output, body).with_context(|| anyhow!("Writing {}", output.display()))?;
     println!("Wrote {}", output.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, File};
+    use std::time::{Duration, SystemTime};
+
+    use super::stale;
+
+    /// Written times set by hand rather than taken from the clock: a test that
+    /// waits for the filesystem's own granularity is a test that is sometimes
+    /// slower than the thing it is checking and sometimes wrong about it.
+    fn stamp(path: &std::path::Path, at: SystemTime) {
+        File::options()
+            .write(true)
+            .open(path)
+            .expect("the file")
+            .set_modified(at)
+            .expect("a settable time");
+    }
+
+    #[test]
+    fn nothing_is_regenerated_until_something_moves() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let input = dir.path().join("icons");
+        let output = dir.path().join("icons.scss");
+
+        fs::create_dir(&input).expect("the input directory");
+        fs::write(input.join("one.svg"), "<svg/>").expect("an icon");
+        fs::write(&output, "// generated").expect("the generated list");
+
+        let then = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        stamp(&input.join("one.svg"), then);
+        stamp(&output, then + Duration::from_secs(1));
+
+        // The directory itself is stamped as well as what is in it, since that
+        // is what says an icon has been *removed*.
+        File::open(&input)
+            .expect("the directory")
+            .set_modified(then)
+            .expect("a settable time");
+
+        let inputs = [input.as_path()];
+        let outputs = [output.clone()];
+
+        assert!(!stale(&inputs, &outputs).expect("an answer"));
+
+        // An icon that has been edited.
+        stamp(&input.join("one.svg"), then + Duration::from_secs(2));
+        assert!(stale(&inputs, &outputs).expect("an answer"));
+
+        // And a list that is simply not there, which is a fresh checkout.
+        stamp(&input.join("one.svg"), then);
+        fs::remove_file(&output).expect("the generated list");
+        assert!(stale(&inputs, &outputs).expect("an answer"));
+    }
 }
