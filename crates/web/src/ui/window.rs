@@ -55,10 +55,10 @@ use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::{
-    Attack, Config, ConfigTarget, Confirm, Dsp, DspView, FIRST_VIEW, Feeding, Flow, GraphLinks,
-    Inspector, MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing,
-    Rta, RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface,
-    SurfaceId, SurfaceView, Tracks,
+    AnalyzerConfig, AnalyzerRange, Attack, Config, ConfigTarget, Confirm, Dsp, DspView, FIRST_VIEW,
+    Feeding, Flow, GraphLinks, Inspector, MeterConfig, Mix, MixView, MixViewId, Plugins,
+    PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section, SessionConfig, Settings,
+    SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -1610,6 +1610,13 @@ struct WinUi {
     /// How the analyzer's bars rise and fall.
     rta_attack: Attack,
     rta_release: Release,
+    /// How far down this analyzer reads, when this window has said otherwise.
+    ///
+    /// **Unset is the setting**, and stays it: a window holding one of these is
+    /// one somebody went looking further down in, which is a fact about the
+    /// window and not about the surface. Pressing the chip the setting is
+    /// already at puts it back to unset, which is the way back.
+    rta_range: Option<AnalyzerRange>,
     /// The analyzer sources the panel is not drawing.
     ///
     /// **Filtered, not turned off.** What a strip's analyzer toggle answers is
@@ -1656,6 +1663,7 @@ impl Default for WinUi {
             dsp_view: DspView::default(),
             rta_attack: Attack::default(),
             rta_release: Release::default(),
+            rta_range: None,
             rta_hidden: BTreeSet::new(),
             rta_view: RtaView::default(),
             rta_split: None,
@@ -2046,6 +2054,11 @@ struct StoredWindow {
     rta_attack: Attack,
     #[musli(default, skip_encoding_if = is_default)]
     rta_release: Release,
+    /// Absent is the analyzer setting's own range, which is what a row written
+    /// before this existed meant and what a window nobody has asked otherwise
+    /// of means now.
+    #[musli(default, skip_encoding_if = is_default)]
+    rta_range: Option<AnalyzerRange>,
     /// Stored as the `api` type itself, where its neighbours above get a
     /// `Stored*` shape of their own. Those are crate-local types named by
     /// numbers that mean nothing without the word beside them; a
@@ -2198,6 +2211,7 @@ impl StoredWindow {
             dsp_view: ui.dsp_view,
             rta_attack: ui.rta_attack,
             rta_release: ui.rta_release,
+            rta_range: ui.rta_range,
             rta_hidden: ui.rta_hidden,
             rta_view: ui.rta_view,
             rta_split: ui.rta_split,
@@ -2327,6 +2341,7 @@ impl StoredWindow {
                     dsp_view: self.dsp_view,
                     rta_attack: self.rta_attack,
                     rta_release: self.rta_release,
+                    rta_range: self.rta_range,
                     rta_hidden: self.rta_hidden,
                     rta_view: self.rta_view,
                     rta_split: self.rta_split,
@@ -3259,6 +3274,9 @@ pub(crate) enum Msg {
     SetRtaAttack(Attack),
     /// Persist the main analyzer's falling-bar speed.
     SetRtaRelease(Release),
+    /// Persist how far down this analyzer reads, or `None` to follow the
+    /// setting again.
+    SetRtaRange(Option<AnalyzerRange>),
     /// Take one analyzer source out of the drawing, or put it back.
     FilterRtaSource(SampleTarget),
     /// Persist which readings of the analyzer's data are showing.
@@ -3334,6 +3352,10 @@ pub(crate) struct Props {
     /// than read here, because the app is where stored settings are decoded and
     /// this is only the frame the window sits in.
     pub(crate) meters: MeterConfig,
+    /// How every analyzer is read, as stored. Passed through for the settings
+    /// window like the meters above; what the *plots* read is the context, not
+    /// this.
+    pub(crate) analyzer: AnalyzerConfig,
     pub(crate) graph: api::GraphConfig,
     pub(crate) solo: api::SoloConfig,
     /// Where livemix is asked to listen, as stored. Passed through like the
@@ -3453,6 +3475,7 @@ pub(crate) struct WindowManager {
     window_keys: RefCell<HashMap<WindowKind, AttrValue>>,
     on_rta_attack: Callback<Attack>,
     on_rta_release: Callback<Release>,
+    on_rta_range: Callback<Option<AnalyzerRange>>,
     on_rta_filter: Callback<SampleTarget>,
     on_rta_view: Callback<RtaView>,
     on_rta_split: Callback<Option<f64>>,
@@ -5176,6 +5199,8 @@ impl WindowManager {
                     release={Some(ui.rta_release)}
                     onattack={self.on_rta_attack.clone()}
                     onrelease={self.on_rta_release.clone()}
+                    range={ui.rta_range}
+                    onrange={self.on_rta_range.clone()}
                     hidden={ui.rta_hidden.clone()}
                     onfilter={self.on_rta_filter.clone()}
                     mode={Some(ui.rta_view)}
@@ -5188,6 +5213,7 @@ impl WindowManager {
                 <Settings
                     tab={ui.settings_tab}
                     meters={ctx.props().meters}
+                    analyzer={ctx.props().analyzer}
                     graph={ctx.props().graph}
                     solo={ctx.props().solo}
                     server={ctx.props().server.clone()}
@@ -6489,6 +6515,7 @@ impl Component for WindowManager {
             window_keys: RefCell::new(HashMap::new()),
             on_rta_attack: link.callback(Msg::SetRtaAttack),
             on_rta_release: link.callback(Msg::SetRtaRelease),
+            on_rta_range: link.callback(Msg::SetRtaRange),
             on_rta_filter: link.callback(Msg::FilterRtaSource),
             on_rta_view: link.callback(Msg::SetRtaView),
             on_rta_split: link.callback(Msg::SetRtaSplit),
@@ -7141,6 +7168,20 @@ impl Component for WindowManager {
                 }
 
                 ui.rta_release = release;
+                self.persist_dirty();
+                true
+            }
+            Msg::SetRtaRange(range) => {
+                let id = self.find_or_create(WindowKind::Rta);
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
+
+                if ui.rta_range == range {
+                    return false;
+                }
+
+                ui.rta_range = range;
                 self.persist_dirty();
                 true
             }
@@ -8133,12 +8174,12 @@ mod tests {
     };
 
     use super::{
-        Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
-        GraphFilter, Release, ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab,
-        SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, centered, contained,
-        decode_dock, decode_layout, decode_window, dock_insertion_index, dock_window_at,
-        encode_dock, encode_layout, encode_window, order_in_stack, resized, resized_dock,
-        resized_stack, sort_for_render, stack_shares,
+        AnalyzerRange, Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide,
+        DspView, FIRST_VIEW, GraphFilter, Release, ResizeEdges, RoutingFilter, RulesFilter,
+        Section, SettingsTab, SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front,
+        centered, contained, decode_dock, decode_layout, decode_window, dock_insertion_index,
+        dock_window_at, encode_dock, encode_layout, encode_window, order_in_stack, resized,
+        resized_dock, resized_stack, sort_for_render, stack_shares,
     };
 
     /// A stored payload, as the column holds it. Written out as JSON in these
@@ -8345,6 +8386,7 @@ mod tests {
                 },
                 rta_attack: Attack::Slow,
                 rta_release: Release::Fast,
+                rta_range: Some(AnalyzerRange::Db120),
                 selected: Some(PluginId::new(21)),
                 section: Some(Section::Band(2)),
                 ..window()
@@ -8367,6 +8409,9 @@ mod tests {
         );
         assert_eq!(stored.ui.rta_attack, Attack::Slow);
         assert_eq!(stored.ui.rta_release, Release::Fast);
+        // Unset is *the setting*, so a window that has asked for a range of its
+        // own has to come back holding it rather than as one that never asked.
+        assert_eq!(stored.ui.rta_range, Some(AnalyzerRange::Db120));
         assert_eq!(stored.ui.selected, Some(PluginId::new(21)));
         assert_eq!(stored.ui.section, Some(Section::Band(2)));
     }

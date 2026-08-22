@@ -34,9 +34,9 @@ use crate::ui::{
 };
 
 use self::components::{
-    Band, ClearSolo, ClockStatus, ConfigTarget, ControlMenu, Drag, FIRST_VIEW, Feeding, Flow, Help,
-    Load, MeterConfig, MixConfigs, MixView, MixViewId, StripKey, SurfaceConfigs, SurfaceId,
-    SurfaceView, TransportBar,
+    AnalyzerConfig, Band, ClearSolo, ClockStatus, ConfigTarget, ControlMenu, Drag, FIRST_VIEW,
+    Feeding, Flow, Help, Load, MeterConfig, MixConfigs, MixView, MixViewId, StripKey,
+    SurfaceConfigs, SurfaceId, SurfaceView, TransportBar,
 };
 
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
@@ -350,6 +350,10 @@ struct App {
     /// How every meter behaves, decoded once here rather than in each of the
     /// dozens of meters on screen, and handed down through context.
     meters: MeterConfig,
+    /// How far an analyzer reads and what its levels are coloured on, decoded
+    /// and handed down for the same reason: every plot on the surface follows
+    /// it, and the page that edits it is not where it is kept.
+    analyzer: AnalyzerConfig,
     /// What livemix asks of the graph clock. Decoded here for the same reason as
     /// the meters: the settings page that edits it and the status bar that picks
     /// a size off it are not the place it is kept.
@@ -445,13 +449,17 @@ impl App {
     /// somebody else's therefore have to arrive by the same door, or the surface
     /// that made one of them is the only place it never reaches.
     fn reload_configs(&mut self) -> bool {
-        let (meters, graph, solo, server, tracks, tutorial) = {
+        let (meters, analyzer, graph, solo, server, tracks, tutorial) = {
             let configs = self.global.configs().borrow();
 
             (
                 configs
                     .get(&MeterConfig::KEY)
                     .and_then(MeterConfig::decode)
+                    .unwrap_or_default(),
+                configs
+                    .get(&AnalyzerConfig::KEY)
+                    .and_then(AnalyzerConfig::decode)
                     .unwrap_or_default(),
                 configs
                     .get(&api::GraphConfig::KEY)
@@ -512,6 +520,7 @@ impl App {
             ));
 
         let changed = self.meters != meters
+            || self.analyzer != analyzer
             || self.graph != graph
             || self.solo != solo
             || self.server != server
@@ -522,6 +531,7 @@ impl App {
             || *self.surfaces != surfaces;
 
         self.meters = meters;
+        self.analyzer = analyzer;
         self.graph = graph;
         self.solo = solo;
         self.server = server;
@@ -706,6 +716,7 @@ impl Component for App {
             retarget: None,
             shown: None,
             meters: MeterConfig::default(),
+            analyzer: AnalyzerConfig::default(),
             graph: api::GraphConfig::default(),
             solo: api::SoloConfig::default(),
             server: api::ServerConfig::default(),
@@ -2250,6 +2261,10 @@ impl Component for App {
             <ContextProvider<Global> context={self.global.clone()}>
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
                     <ContextProvider<MeterConfig> context={self.meters}>
+                    // Beside the meters, and read by the analyzer alone: what
+                    // it answers is how a *plot* is read, where the meters
+                    // answer how a ladder is.
+                    <ContextProvider<AnalyzerConfig> context={self.analyzer}>
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
                     <ContextProvider<PortalHost> context={self.portal.clone()}>
                     // `MixView` is outside `OpenWindows`, and that nesting is
@@ -2306,6 +2321,7 @@ impl Component for App {
                             if ready || self.ever_ready {
                                 <WindowManager
                                     meters={self.meters}
+                                    analyzer={self.analyzer}
                                     graph={self.graph}
                                     solo={self.solo}
                                     server={self.server.clone()}
@@ -2348,6 +2364,7 @@ impl Component for App {
                     </ContextProvider<MixView>>
                     </ContextProvider<PortalHost>>
                     </ContextProvider<ErrorSink>>
+                    </ContextProvider<AnalyzerConfig>>
                     </ContextProvider<MeterConfig>>
                 </ContextProvider<GlobalSamples>>
             </ContextProvider<Global>>

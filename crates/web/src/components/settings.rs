@@ -33,7 +33,8 @@ use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    Choice, ColorInput, Confirm, Select, SurfaceId, SurfaceView, Swatch, Switch, TapSelect,
+    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Choice, ColorInput, Confirm, Select, SurfaceId,
+    SurfaceView, Swatch, Switch, TapSelect,
 };
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
@@ -53,6 +54,8 @@ pub(crate) enum SettingsTab {
     /// How every meter on the surface moves.
     #[default]
     Meters,
+    /// How far every analyzer reads, and what its levels are coloured on.
+    Analyzer,
     /// What livemix asks of the PipeWire graph clock.
     Graph,
     /// How soloing listens, and which outputs it is heard on.
@@ -82,8 +85,11 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Meters,
+        // Beside the meters: both are about how a level is *read*, and the one
+        // answer they share — the headroom — is on the page above.
+        Self::Analyzer,
         Self::Solo,
         Self::Graph,
         // Beside the graph: both are about what livemix does with the machine
@@ -105,6 +111,7 @@ impl SettingsTab {
     fn label(self) -> &'static str {
         match self {
             Self::Meters => "meters-title",
+            Self::Analyzer => "analyzer-title",
             Self::Solo => "solo-title",
             Self::Graph => "clock-title",
             Self::Startup => "startup-title",
@@ -123,6 +130,7 @@ impl SettingsTab {
     fn test_name(self) -> &'static str {
         match self {
             Self::Meters => "meters",
+            Self::Analyzer => "analyzer",
             Self::Solo => "solo",
             Self::Graph => "graph",
             Self::Startup => "startup",
@@ -138,6 +146,9 @@ impl SettingsTab {
     fn icon(self) -> &'static str {
         match self {
             Self::Meters => "adjustments-vertical",
+            // The analyzer window's own picture, so a tab is recognizable from
+            // the plot it is about.
+            Self::Analyzer => "chart-bar",
             Self::Solo => "speaker-wave",
             Self::Graph => "clock",
             Self::Startup => "power",
@@ -209,6 +220,10 @@ pub(crate) enum Msg {
     SetHeadroom(Headroom),
     /// Where a meter's scale bottoms out.
     SetSilence(Silence),
+    /// How far down every analyzer reads by default.
+    SetAnalyzerRange(AnalyzerRange),
+    /// What an analyzer's levels are coloured on.
+    SetAnalyzerScheme(AnalyzerScheme),
     /// Open or close the buffer size menu.
     ToggleSizes(bool),
     /// Want this quantum, or `None` to leave the graph to negotiate its own.
@@ -255,6 +270,8 @@ pub(crate) struct Props {
     pub(crate) tab: SettingsTab,
     /// The meter settings as they currently stand.
     pub(crate) meters: MeterConfig,
+    /// How every analyzer is read, as stored.
+    pub(crate) analyzer: AnalyzerConfig,
     /// What livemix wants of the clock, as stored.
     pub(crate) graph: GraphConfig,
     /// How soloing listens, as stored.
@@ -556,6 +573,20 @@ impl Component for Settings {
                     ..props.meters
                 },
             ),
+            Msg::SetAnalyzerRange(range) => self.store_analyzer(
+                ctx,
+                AnalyzerConfig {
+                    range,
+                    ..props.analyzer
+                },
+            ),
+            Msg::SetAnalyzerScheme(scheme) => self.store_analyzer(
+                ctx,
+                AnalyzerConfig {
+                    scheme,
+                    ..props.analyzer
+                },
+            ),
             Msg::ToggleSizes(open) => {
                 if self.sizes_open == open {
                     return false;
@@ -714,6 +745,7 @@ impl Component for Settings {
 
         let page = match current {
             SettingsTab::Meters => self.meters_page(ctx),
+            SettingsTab::Analyzer => self.analyzer_page(ctx),
             SettingsTab::Graph => self.graph_page(ctx),
             SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
@@ -780,6 +812,55 @@ impl Settings {
                     config.silence,
                     link.callback(Msg::SetSilence),
                     link.callback(move |()| Msg::SetSilence(fresh.silence)))}
+            </div>
+        }
+    }
+
+    /// How every analyzer on the surface is read.
+    ///
+    /// A page of its own beside the meters rather than two more rows on that
+    /// one: a meter is a ladder read by height and an analyzer is a field read
+    /// by colour, so how far each reaches and what its colours mean are two
+    /// questions about two pictures. The one they share stays where every meter
+    /// reads it from — the headroom is on the page above, and both of the ramps
+    /// here turn on it.
+    fn analyzer_page(&self, ctx: &Context<Self>) -> Html {
+        let config = ctx.props().analyzer;
+        let link = ctx.link();
+        let fresh = AnalyzerConfig::default();
+
+        // **The two answers on this page carry a name as well as a label.**
+        // Both are also a run of chips beside a plot, which a browser test
+        // presses by the same name — so the page and the panel are reached the
+        // same way, and the scheme's own label is a word in whatever language
+        // the page is being read in.
+        let ranges = AnalyzerRange::ALL
+            .into_iter()
+            .map(|value| Choice::new(value, value.label()).key(value.test_name()))
+            .collect();
+
+        let schemes = AnalyzerScheme::ALL
+            .into_iter()
+            .map(|value| Choice::new(value, self.l10n.text(value.label())).key(value.test_name()))
+            .collect();
+
+        html! {
+            <div class="form">
+                <span class="form-hint">{self.l10n.text("analyzer-global-hint")}</span>
+
+                // A value, like the headroom's, so its row reads the number
+                // rather than a word to translate; see `AnalyzerRange::label`.
+                {self.chooser("analyzer-range", "analyzer-range-hint",
+                    ranges,
+                    config.range,
+                    link.callback(Msg::SetAnalyzerRange),
+                    link.callback(move |()| Msg::SetAnalyzerRange(fresh.range)))}
+
+                {self.chooser("analyzer-scheme", "analyzer-scheme-hint",
+                    schemes,
+                    config.scheme,
+                    link.callback(Msg::SetAnalyzerScheme),
+                    link.callback(move |()| Msg::SetAnalyzerScheme(fresh.scheme)))}
             </div>
         }
     }
@@ -1980,6 +2061,22 @@ impl Settings {
 
         self.global
             .set_config(MeterConfig::KEY, payload, MeterConfig::SCOPE);
+
+        false
+    }
+
+    /// Store how every analyzer is read. See [`Settings::store_meters`].
+    fn store_analyzer(&mut self, ctx: &Context<Self>, next: AnalyzerConfig) -> bool {
+        if next == ctx.props().analyzer {
+            return false;
+        }
+
+        let Some(payload) = next.encode() else {
+            return false;
+        };
+
+        self.global
+            .set_config(AnalyzerConfig::KEY, payload, AnalyzerConfig::SCOPE);
 
         false
     }

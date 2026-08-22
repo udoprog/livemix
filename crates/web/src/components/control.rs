@@ -1078,7 +1078,9 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
 /// is how the rest of the application counts channels to a reader.
 pub(crate) fn channel_name(channels: usize, channel: usize, l10n: &L10n) -> AttrValue {
     if channels > 2 {
-        return AttrValue::from(l10n.msg("strip-polarity-channel-n", &args([("index", channel + 1)])));
+        return AttrValue::from(
+            l10n.msg("strip-polarity-channel-n", &args([("index", channel + 1)])),
+        );
     }
 
     l10n.text(match (channels, channel) {

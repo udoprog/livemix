@@ -398,6 +398,18 @@ meters-silence = Floor
 meters-silence-hint = The quietest level a meter draws. Below it nothing moves a meter, so cutting it off gives the length back to the range being mixed in. The fader's own travel still reaches silence.
 meters-global-hint = These settings apply to every meter in the mixer, so meters can be read against each other.
 
+## Analyzer settings (rta.rs, settings.rs)
+
+analyzer-title = Analyzer
+analyzer-global-hint = These settings apply to every analyzer in the mixer, so one plot can be read against another. A single analyzer window can be expanded on its own from the range beside its plot.
+analyzer-range = Range
+analyzer-range-hint = How far below full scale a plot reads. Expanding it brings up the quiet end of the picture, at the cost of spending less of the height on the levels a mix is worked at.
+analyzer-scheme = Colours
+analyzer-scheme-hint = What the levels on a plot are coloured on. Every scheme turns where the headroom is set, so a colour still says when a signal is getting loud.
+analyzer-scheme-level = Level
+analyzer-scheme-heat = Heat
+analyzer-scheme-mono = Mono
+
 ## Graph clock (clock.rs, settings.rs)
 
 clock-title = Graph clock
@@ -554,6 +566,7 @@ rta-view = Reading
 rta-view-bars = Bars
 rta-view-spectrogram = Spectrogram
 rta-view-only = The plot has to show one of the two
+rta-range = Range
 rta-split = Drag to divide the plot; double-click to even it up
 rta-now = now
 

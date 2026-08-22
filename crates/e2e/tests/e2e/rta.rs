@@ -346,3 +346,113 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
 
     Ok(())
 }
+
+/// The run of ranges beside the plot: how far down this analyzer reads.
+///
+/// Named by the variant rather than by the label, exactly as the readings above
+/// are — a label is read off the page in whatever language the surface is in,
+/// and these happen to be numbers only because a decibel is a number in every
+/// language.
+const RANGE_36: &str = "[data-window='rta'] [data-test='rta-range-36']";
+const RANGE_54: &str = "[data-window='rta'] [data-test='rta-range-54']";
+const RANGE_72: &str = "[data-window='rta'] [data-test='rta-range-72']";
+const RANGE_120: &str = "[data-window='rta'] [data-test='rta-range-120']";
+
+/// The settings window, its analyzer page, and the two tabs this test takes
+/// turns between: both windows dock right, so only one of them is drawn at a
+/// time and every selector above finds nothing while the other is in front.
+const SETTINGS_ENTRY: &str = "status-settings";
+const ANALYZER_TAB: &str = "[data-test='settings-tab-analyzer']";
+const RTA_TITLE: &str = "RTA";
+const SETTINGS_TITLE: &str = "Settings";
+
+/// **How far a plot reads is a setting, and one window may say otherwise.**
+///
+/// The two halves are the point, and neither is much use alone: a range that
+/// were only a setting would mean going to a page and back to look at the quiet
+/// end of one signal, and one that were only a window's would be a decision
+/// re-made on every analyzer opened. So the run beside the plot is lit by the
+/// range *in force* — the setting's own answer until this window asks for
+/// another — and pressing the one the setting is already at is how a window
+/// goes back to following it, which is the only way back and is what makes the
+/// run five chips rather than six.
+#[tracing::instrument(skip_all)]
+pub async fn one_analyzer_reads_further_down_than_the_setting(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.find_one_by(PORT_ANALYZE).await?.click().await?;
+    driver.wait_count(RTA_WINDOW, 1).await?;
+
+    // What livemix comes up with, which is what the plot has always been drawn
+    // over: a setting that moved the picture before anybody touched it would be
+    // a redesign wearing a setting's clothes.
+    assert!(driver.find_one_by(RANGE_54).await?.pressed().await?);
+    assert!(!driver.find_one_by(RANGE_120).await?.pressed().await?);
+
+    driver.find_one_by(RANGE_120).await?.click().await?;
+
+    driver
+        .wait_until("the plot to be read down to -120 dB", async || {
+            Ok(driver.find_one_by(RANGE_120).await?.pressed().await?
+                && !driver.find_one_by(RANGE_54).await?.pressed().await?)
+        })
+        .await?;
+
+    // It is the window's, so it is stored with the window; everything on screen
+    // before a reload is the browser's own copy.
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    driver
+        .wait_until("the range to have survived the reload", async || {
+            Ok(driver.find_one_by(RANGE_120).await?.pressed().await?)
+        })
+        .await?;
+
+    // And now the setting, which this window has stopped following. Moving it
+    // must leave this plot where it was put: a window holding a range of its
+    // own is one somebody went looking further down in.
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(ANALYZER_TAB).await?.click().await?;
+    driver.choose("analyzer-range", "36").await?;
+
+    driver.raise_tab(RTA_TITLE).await?;
+
+    driver
+        .wait_until("the window to have kept its own range", async || {
+            Ok(driver.find_one_by(RANGE_120).await?.pressed().await?
+                && !driver.find_one_by(RANGE_36).await?.pressed().await?)
+        })
+        .await?;
+
+    // Pressing the answer the setting is already at is not pinning it there: it
+    // is this window following the setting again, which is the way back.
+    driver.find_one_by(RANGE_36).await?.click().await?;
+
+    driver
+        .wait_until("the window to be reading at the setting", async || {
+            Ok(driver.find_one_by(RANGE_36).await?.pressed().await?)
+        })
+        .await?;
+
+    driver.raise_tab(SETTINGS_TITLE).await?;
+    driver.choose("analyzer-range", "72").await?;
+    driver.raise_tab(RTA_TITLE).await?;
+
+    driver
+        .wait_until("the window to follow the setting again", async || {
+            Ok(driver.find_one_by(RANGE_72).await?.pressed().await?
+                && !driver.find_one_by(RANGE_36).await?.pressed().await?)
+        })
+        .await?;
+
+    Ok(())
+}

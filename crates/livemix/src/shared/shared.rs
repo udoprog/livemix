@@ -7462,7 +7462,9 @@ mod tests {
                 while !stop.load(Ordering::Relaxed) {
                     shared
                         .shared()
-                        .update_client_samples(std::iter::empty::<(&api::SampleTarget, MeterLevels)>());
+                        .update_client_samples(
+                            std::iter::empty::<(&api::SampleTarget, MeterLevels)>(),
+                        );
                     shared.shared().session_presence();
                 }
             }

@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use api::{BusId, ChainHost, Insertion, PortId, SampleTarget};
+use api::{BusId, ChainHost, Insertion, PortId, SampleTarget, ValueExt};
 use musli::{Decode, Encode};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{Clamped, JsCast, UnwrapThrowExt};
@@ -30,6 +30,7 @@ use crate::components::seam::{Seam, Seamed};
 use crate::components::{Headroom, MeterConfig};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
+use crate::stored::is_default;
 use crate::{Global, GlobalSamples};
 
 /// Plot viewBox. The plot fills the whole box (`preserveAspectRatio="none"`), so
@@ -46,11 +47,350 @@ const VB_H: f64 = 300.0;
 /// shape whichever answer the headroom is set to.
 const BAND1_OF_BAND2: f32 = 2.0;
 
-/// Dynamic range of a *spectrum*, in dB below full scale: `0 dB` at the top of
-/// the plot, `-FLOOR_DB` at the bottom, whatever the labelled scale beside it
-/// says. Also the default of that scale, which is the analyzer's own use of this
-/// plot, where the two coincide. See [`Props::floor_db`].
-const FLOOR_DB: f64 = 54.0;
+/// Stored under the database's `analyzer` config key. Bumped only if the shape
+/// changes incompatibly; an unrecognized version falls back to the defaults
+/// rather than to a half-read setting.
+const ANALYZER_VERSION: u32 = 1;
+
+/// JSON envelope for [`AnalyzerConfig`].
+///
+/// Kebab-case like every other key livemix stores, and every field optional
+/// against its own default, so a row written by a build that knew of one of
+/// them still reads.
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+struct StoredAnalyzer {
+    version: u32,
+    #[musli(default, skip_encoding_if = is_default)]
+    range: AnalyzerRange,
+    #[musli(default, skip_encoding_if = is_default)]
+    scheme: AnalyzerScheme,
+}
+
+/// How every analyzer on the surface is read: how far down its plot reaches,
+/// and the ramp the levels on it are coloured against.
+///
+/// **Beside the meters rather than inside them.** A meter is a ladder read by
+/// height and an analyzer is a field read by colour, so how far each reaches
+/// and what its colours mean are two questions — see
+/// [`api::ConfigField::Analyzer`]. The one answer they do share stays shared:
+/// where a level stops being comfortable is [`MeterConfig::headroom`], and it
+/// is what both ramps here turn on, so the desk agrees with itself about when
+/// something is getting loud.
+///
+/// Global for the reason the meters are: an analyzer is read by comparison, and
+/// two plots ruled differently could not be compared at a glance. **Which is
+/// what makes it a *default* rather than the answer** — one analyzer window is
+/// often opened to look further down than the rest, and that is the window's
+/// own business; see [`Props::range`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AnalyzerConfig {
+    pub(crate) range: AnalyzerRange,
+    pub(crate) scheme: AnalyzerScheme,
+}
+
+impl AnalyzerConfig {
+    /// The configuration key these settings are stored under.
+    pub(crate) const KEY: api::ConfigKey = api::ConfigField::Analyzer.key();
+
+    /// Global, like the meter settings beside it.
+    pub(crate) const SCOPE: api::ConfigScope = api::ConfigScope::Global;
+
+    /// Read the settings back, or `None` if the payload is not a version this
+    /// build understands.
+    pub(crate) fn decode(value: &api::Value) -> Option<Self> {
+        let stored: StoredAnalyzer = value.decode()?;
+
+        if stored.version != ANALYZER_VERSION {
+            return None;
+        }
+
+        Some(Self {
+            range: stored.range,
+            scheme: stored.scheme,
+        })
+    }
+
+    pub(crate) fn encode(&self) -> Option<api::Value> {
+        api::value_of(&StoredAnalyzer {
+            version: ANALYZER_VERSION,
+            range: self.range,
+            scheme: self.scheme,
+        })
+    }
+}
+
+/// How far below full scale an analyzer's plot reaches: `0 dB` at the top,
+/// `-range` at the bottom, whatever the labelled scale beside it says. Also the
+/// default of that scale, which is the analyzer's own use of this plot, where
+/// the two coincide. See [`Props::floor_db`].
+///
+/// A run of named answers rather than a number to type, exactly as the meters'
+/// headroom and floor are: these are the ranges a spectrum is worth reading
+/// over, and a floor of -63 dB is nobody's. Fifty-four decibels is what livemix
+/// has always drawn and so is still what it comes up with — a setting that
+/// changed the picture before anybody touched it would be a redesign wearing a
+/// setting's clothes.
+///
+/// **Expanding it is not zooming out.** Everything on the plot is placed against
+/// this number: the bars stand taller for the same signal, the waterfall's ramp
+/// spreads over more of the range, and the ballistics move at the same
+/// *fraction of the display* per second, so a Slow release still takes its named
+/// time to cross the plot.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) enum AnalyzerRange {
+    Db36,
+    #[default]
+    Db54,
+    Db72,
+    Db96,
+    Db120,
+}
+
+impl AnalyzerRange {
+    pub(crate) const ALL: [Self; 5] = [Self::Db36, Self::Db54, Self::Db72, Self::Db96, Self::Db120];
+
+    /// How far down it reaches, as a positive number of decibels: the plot runs
+    /// from `0` to `-db()`.
+    pub(crate) fn db(self) -> f64 {
+        match self {
+            Self::Db36 => 36.0,
+            Self::Db54 => 54.0,
+            Self::Db72 => 72.0,
+            Self::Db96 => 96.0,
+            Self::Db120 => 120.0,
+        }
+    }
+
+    /// What the chip and the settings row read. The value itself, not a key: it
+    /// is a number with a unit on it, which is the same in every language
+    /// livemix is read in — exactly as [`Headroom::label`] is.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Db36 => "-36 dB",
+            Self::Db54 => "-54 dB",
+            Self::Db72 => "-72 dB",
+            Self::Db96 => "-96 dB",
+            Self::Db120 => "-120 dB",
+        }
+    }
+
+    /// What a browser test presses this chip by. The variant rather than the
+    /// label, for the reason a settings tab's is: a label is read off the page.
+    pub(crate) fn test_name(self) -> &'static str {
+        match self {
+            Self::Db36 => "36",
+            Self::Db54 => "54",
+            Self::Db72 => "72",
+            Self::Db96 => "96",
+            Self::Db120 => "120",
+        }
+    }
+}
+
+/// A colour ramp, as the levels it turns at paired with the colour it reaches
+/// there.
+///
+/// **In decibels rather than in fractions of the plot.** A ramp then says where
+/// it turns in the units the thing it colours is measured in — the very number
+/// the headroom is set to — and does not quietly move the moment the range
+/// under the plot is expanded. Where each stop lands on a picture is worked out
+/// where the picture is drawn, which is the one place that knows how far down
+/// it reaches.
+type Ramp = Vec<(f32, [u8; 3])>;
+
+/// What the levels on an analyzer are coloured by.
+///
+/// **Two ramps and not one, deliberately.** A bar says its level by how *tall*
+/// it is, so colour there is a qualifier and may start at a bright blue; the
+/// waterfall has nothing but colour, so its ramp has to run up out of the
+/// plot's own dark or silence is drawn as a solid sheet with the loud parts
+/// merely different. A scheme states both, and the schemes that read the two
+/// pictures off one ramp take the ground stop off the bars' copy of it — a bar
+/// drawn in the plot's own ground is a bar you cannot see.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) enum AnalyzerScheme {
+    /// livemix's own, and the one an X32 reads like: bars from blue through
+    /// orange into red, over a waterfall that runs from the dark through violet
+    /// and fire to white. The two agree about *where* they turn and say it in
+    /// two vocabularies, which is what each picture needs of a colour.
+    #[default]
+    Level,
+    /// One vocabulary for both: the bars take the waterfall's own heat, so a
+    /// colour means the same thing wherever it is on the plot. What it costs is
+    /// the bars' bright blue bottom — quiet bands go dark as well as short.
+    Heat,
+    /// No hue at all. Level is said by brightness alone, which is what to reach
+    /// for when the colours are being read as something else — a curve laid over
+    /// the plot, or a screen that is not showing them faithfully.
+    Mono,
+}
+
+impl AnalyzerScheme {
+    pub(crate) const ALL: [Self; 3] = [Self::Level, Self::Heat, Self::Mono];
+
+    /// The message this scheme is named by. A key rather than the name: these
+    /// are *words*, so they are read in whatever language the surface is in —
+    /// where [`AnalyzerRange::label`] beside it is a number and is not.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Level => "analyzer-scheme-level",
+            Self::Heat => "analyzer-scheme-heat",
+            Self::Mono => "analyzer-scheme-mono",
+        }
+    }
+
+    /// The ramp a **bar** is filled from.
+    fn bars(self, headroom: Headroom, floor: f64) -> Ramp {
+        match self {
+            // X32-style, and the one ramp here that is not measured against the
+            // floor at all: a bar's colour is a qualifier on a height, so where
+            // it turns is a fact about the *signal* — the headroom, and twice
+            // it — and expanding the range under the plot must not move it.
+            Self::Level => {
+                let band2 = headroom.db();
+                let band1 = band2 * BAND1_OF_BAND2;
+
+                vec![
+                    (band1, [45, 137, 255]),
+                    (band2, [255, 152, 0]),
+                    (0.0, [244, 52, 52]),
+                ]
+            }
+            // The waterfall's own ramp with its ground taken off; see the type's
+            // own note.
+            Self::Heat | Self::Mono => {
+                let mut stops = self.field(headroom, floor);
+
+                if stops.len() > 1 {
+                    stops.remove(0);
+                }
+
+                stops
+            }
+        }
+    }
+
+    /// The ramp the **waterfall** is painted from, and the key under it.
+    ///
+    /// The turn into the hot half is placed at the configured headroom, which is
+    /// what every meter and every peak readout on the desk calls "close to
+    /// clipping"; see [`AnalyzerScheme::bars`], which puts its own turn in the
+    /// same place. So the two readings of one signal agree about when it is
+    /// getting loud, and a headroom of −12 moves both.
+    fn field(self, headroom: Headroom, floor: f64) -> Ramp {
+        let floor = floor as f32;
+
+        // Held inside the plot whatever either setting says, so the stops stay
+        // in order and the ramp keeps both of its halves. Nothing livemix
+        // offers reaches this — the deepest headroom is -24 dB and the
+        // shallowest range 36 — but the two are set apart and one of them
+        // growing a new answer must not silently invert a ramp.
+        let hot = headroom.db().clamp(-floor * 0.95, -floor * 0.05);
+
+        // Where the two stops under the turn fall, and the one over it: the
+        // dark half is spent getting to the turn and the bright half is spent
+        // past it, so the ramp keeps its shape whichever range it is drawn over.
+        let under = |amount: f32| -floor + (hot + floor) * amount;
+
+        let colors: [[u8; 3]; 6] = match self {
+            Self::Level | Self::Heat => [
+                // The plot's own ground: nothing here.
+                [0, 0, 0],
+                [24, 15, 82],
+                [104, 26, 122],
+                // Where the headroom lands, and where the ramp turns hot.
+                [204, 62, 78],
+                [246, 148, 30],
+                [252, 252, 191],
+            ],
+            Self::Mono => [
+                [0, 0, 0],
+                [40, 42, 46],
+                [86, 89, 95],
+                [140, 144, 151],
+                [198, 201, 208],
+                [255, 255, 255],
+            ],
+        };
+
+        let levels = [-floor, under(0.35), under(0.7), hot, hot * 0.5, 0.0];
+
+        levels.into_iter().zip(colors).collect()
+    }
+
+    /// What a browser test presses this answer by; see
+    /// [`AnalyzerRange::test_name`].
+    pub(crate) fn test_name(self) -> &'static str {
+        match self {
+            Self::Level => "level",
+            Self::Heat => "heat",
+            Self::Mono => "mono",
+        }
+    }
+}
+
+/// One level's colour on a ramp.
+///
+/// Below the first stop and above the last it is that stop's own colour: a ramp
+/// says what it says between its ends and does not extrapolate past them.
+fn ramp_color(stops: &[(f32, [u8; 3])], db: f32) -> [u8; 3] {
+    let Some(&(_, first)) = stops.first() else {
+        return [0; 3];
+    };
+
+    let mut upper = 1;
+
+    while upper < stops.len() - 1 && db > stops[upper].0 {
+        upper += 1;
+    }
+
+    let Some((&(lower_at, from), &(upper_at, to))) = stops.get(upper - 1).zip(stops.get(upper))
+    else {
+        return first;
+    };
+
+    let span = upper_at - lower_at;
+    let amount = if span > 0.0 {
+        ((db - lower_at) / span).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    let mix = |channel: usize| {
+        (f32::from(from[channel]) + (f32::from(to[channel]) - f32::from(from[channel])) * amount)
+            .round() as u8
+    };
+
+    [mix(0), mix(1), mix(2)]
+}
+
+/// The same ramp as a CSS gradient, for the key drawn under the plot.
+///
+/// Off the same stops rather than a list written out beside them: a legend that
+/// disagreed with the picture it explains is worse than no legend, and it would
+/// disagree silently the first time the headroom or the range moved. This is
+/// where a ramp's decibels become positions, which is the plot's own business
+/// and so needs the floor it is drawn over.
+fn ramp_gradient(stops: &[(f32, [u8; 3])], floor: f64) -> String {
+    let mut gradient = String::from("background: linear-gradient(to right");
+
+    for &(db, [r, g, b]) in stops {
+        let at = ((f64::from(db) + floor) / floor).clamp(0.0, 1.0);
+        gradient.push_str(&format!(", rgb({r}, {g}, {b}) {:.1}%", at * 100.0));
+    }
+
+    gradient.push(')');
+    gradient
+}
+
+/// One bar's fill, as the stylesheet wants it.
+fn magnitude_color(stops: &[(f32, [u8; 3])], db: f32) -> String {
+    let [r, g, b] = ramp_color(stops, db);
+    format!("rgb({r}, {g}, {b})")
+}
 
 static NEXT_VIEW_ID: AtomicU32 = AtomicU32::new(1);
 
@@ -75,12 +415,18 @@ const PALETTE: [&str; 8] = [
 /// something on its own, whether the plot is measuring a level against full
 /// scale or a curve against flat.
 ///
-/// The step is picked to land on both ends of either scale this plot is used
-/// at (ten for the analyzer's sixty decibels of range, twelve for an
-/// equalizer's twenty-four either side of unity), so the ends are labelled
-/// rather than falling between marks.
+/// The step is picked so that the plot is ruled about as often whichever scale
+/// it is drawn at — twelve for an equalizer's twenty-four either side of unity
+/// and for the analyzer's shallowest range, ten for the middle of them, twenty
+/// once a plot is reading a hundred decibels or more. A range expanded to
+/// [`AnalyzerRange::Db120`] would otherwise be thirteen lines and thirteen
+/// labels down a picture two hundred pixels tall.
 fn db_lines(ceiling: f64, floor: f64) -> Vec<f64> {
-    let step = if ceiling + floor > 48.0 { 10.0 } else { 12.0 };
+    let step = match ceiling + floor {
+        span if span > 100.0 => 20.0,
+        span if span > 48.0 => 10.0,
+        _ => 12.0,
+    };
     let mut lines = Vec::new();
 
     let above = (ceiling / step).floor() as i32;
@@ -111,7 +457,10 @@ const LABEL_EDGE_FRACTION: f64 = 0.94;
 /// Every analyzer trace's displayed levels, moved under the shared ballistics.
 ///
 /// The analyzer's span is its whole dB range, so "Slow" here covers the same
-/// visual distance in the same time as it does on a channel meter.
+/// visual distance in the same time as it does on a channel meter — which is
+/// why the span is passed in rather than read off a constant: a plot expanded
+/// to a hundred and twenty decibels is still crossed in the named time, so the
+/// rates go on meaning what they are called ([`AnalyzerRange`]).
 #[derive(Default)]
 struct BallisticsDisplay {
     clock: FrameClock,
@@ -132,6 +481,7 @@ impl BallisticsDisplay {
         incoming: Vec<f32>,
         elapsed: f32,
         ballistics: Ballistics,
+        span: f32,
     ) -> Vec<f32> {
         let held = self.levels.entry(key).or_insert_with(|| incoming.clone());
 
@@ -141,7 +491,7 @@ impl BallisticsDisplay {
         }
 
         for (displayed, next) in held.iter_mut().zip(incoming) {
-            *displayed = ballistics.advance(*displayed, next, elapsed, FLOOR_DB as f32);
+            *displayed = ballistics.advance(*displayed, next, elapsed, span);
         }
 
         held.clone()
@@ -333,96 +683,6 @@ impl Spectrogram {
     }
 }
 
-/// The waterfall's colour ramp, as positions on the axis paired with the colour
-/// the ramp reaches there.
-///
-/// **Not `magnitude_color`, and for a reason that is about what each drawing
-/// has to spend.** A bar says its level by how *tall* it is, so colour there is
-/// a qualifier and can start at a bright blue; a spectrogram has nothing but
-/// colour, so its ramp must run up out of the plot's own dark — silence drawn
-/// as a bright anything is a solid sheet with the loud parts merely different.
-///
-/// The turn into the hot half is placed at the configured headroom, which is
-/// what every meter and every peak readout on the desk calls "close to
-/// clipping"; see [`magnitude_color`], which puts its own turn in the same
-/// place. So the two readings of one signal agree about when it is getting
-/// loud, and a headroom of −12 moves both.
-fn temperature_stops(headroom: Headroom) -> [(f32, [u8; 3]); 6] {
-    const COLORS: [[u8; 3]; 6] = [
-        // The plot's own ground: nothing here.
-        [0, 0, 0],
-        [24, 15, 82],
-        [104, 26, 122],
-        // Where the headroom lands, and where the ramp turns hot.
-        [204, 62, 78],
-        [246, 148, 30],
-        [252, 252, 191],
-    ];
-
-    let floor = FLOOR_DB as f32;
-    let hot = ((floor + headroom.db()) / floor).clamp(0.05, 0.95);
-    let positions = [
-        0.0,
-        hot * 0.35,
-        hot * 0.7,
-        hot,
-        hot + (1.0 - hot) * 0.5,
-        1.0,
-    ];
-
-    let mut stops = [(0.0, [0; 3]); 6];
-
-    for (stop, (at, color)) in stops.iter_mut().zip(positions.into_iter().zip(COLORS)) {
-        *stop = (at, color);
-    }
-
-    stops
-}
-
-/// One level's colour on that ramp.
-fn temperature_color(db: f32, headroom: Headroom) -> [u8; 3] {
-    let stops = temperature_stops(headroom);
-    let at = ((db + FLOOR_DB as f32) / FLOOR_DB as f32).clamp(0.0, 1.0);
-
-    let mut upper = 1;
-
-    while upper < stops.len() - 1 && at > stops[upper].0 {
-        upper += 1;
-    }
-
-    let (lower_at, from) = stops[upper - 1];
-    let (upper_at, to) = stops[upper];
-    let span = upper_at - lower_at;
-    let amount = if span > 0.0 {
-        ((at - lower_at) / span).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-
-    let mix = |channel: usize| {
-        (f32::from(from[channel]) + (f32::from(to[channel]) - f32::from(from[channel])) * amount)
-            .round() as u8
-    };
-
-    [mix(0), mix(1), mix(2)]
-}
-
-/// The same ramp as a CSS gradient, for the key drawn under the plot.
-///
-/// Off the same stops rather than a list written out beside them: a legend that
-/// disagreed with the picture it explains is worse than no legend, and it would
-/// disagree silently the first time the headroom moved.
-fn temperature_gradient(headroom: Headroom) -> String {
-    let mut gradient = String::from("background: linear-gradient(to right");
-
-    for (at, [r, g, b]) in temperature_stops(headroom) {
-        gradient.push_str(&format!(", rgb({r}, {g}, {b}) {:.1}%", at * 100.0));
-    }
-
-    gradient.push(')');
-    gradient
-}
-
 /// Where the waterfall is ruled across, in seconds back from now.
 const TIME_LINES: [f32; 5] = [0.0, 2.0, 4.0, 6.0, 8.0];
 
@@ -467,12 +727,23 @@ pub(crate) enum Msg {
     Reconnected,
     SetL10n(L10n),
     SetSamples(GlobalSamples),
-    /// The meter settings moved, which is where the colour ramp's turns come
-    /// from; see [`magnitude_color`].
+    /// The meter settings moved, which is where the colour ramps' turns come
+    /// from; see [`AnalyzerScheme`].
     SetMeters(MeterConfig),
     Hover(Option<f64>),
+    /// The analyzer settings moved: how far a plot reaches by default, and the
+    /// ramp its levels are coloured on.
+    SetAnalyzer(AnalyzerConfig),
     SetAttack(Attack),
     SetRelease(Release),
+    /// Read this plot down to here.
+    ///
+    /// The range pressed, never the override: **picking the answer the setting
+    /// is already at is following the setting again**, which is the way back
+    /// from a window pinned to a range, and the only one — a chip run saying
+    /// "the setting" beside five decibel figures would be one answer standing
+    /// for whichever of the other five is stored.
+    SetRange(AnalyzerRange),
     Resize(f64),
     /// Drop one source from the analyzer, by turning its own toggle off.
     RemoveSource(SampleTarget),
@@ -516,20 +787,20 @@ pub(crate) struct Props {
     pub(crate) ceiling_db: f64,
     /// How far below unity the labelled scale reaches.
     ///
-    /// The analyzer's own [`FLOOR_DB`] by default, which is the dynamic range a
-    /// spectrum is read over. An equalizer editor asks for its band range
+    /// Unset is the analyzer's own [`AnalyzerRange`], which is the dynamic range
+    /// a spectrum is read over. An equalizer editor asks for its band range
     /// instead: the scale there is describing a *curve*, and sixty decibels of
     /// it spent on cuts nothing can be dialled to leaves the whole of what the
     /// equalizer does crammed into the top third of the plot.
     ///
     /// This is the scale the grid, its labels and the response curve are drawn
-    /// against. The spectrum is not: it keeps its own [`FLOOR_DB`] whatever the
-    /// scale says, because the two are different quantities that happen to share
-    /// an axis (one is a level against full scale, the other a gain against
-    /// flat), and squeezing the spectrum into an equalizer's range would flatten
+    /// against. The spectrum is not: it keeps its own range whatever the scale
+    /// says, because the two are different quantities that happen to share an
+    /// axis (one is a level against full scale, the other a gain against flat),
+    /// and squeezing the spectrum into an equalizer's range would flatten
     /// everything quieter than a cut it could make into the floor.
-    #[prop_or(FLOOR_DB)]
-    pub(crate) floor_db: f64,
+    #[prop_or_default]
+    pub(crate) floor_db: Option<f64>,
     /// Anything the owner wants laid over the plot, given the viewport the plot
     /// was drawn in.
     ///
@@ -557,6 +828,20 @@ pub(crate) struct Props {
     /// Reports a release selection to the layout-owning window manager.
     #[prop_or_default]
     pub(crate) onrelease: Callback<Release>,
+    /// How far down this plot reaches, when this window has said otherwise.
+    ///
+    /// **Unset is the setting, and stays the setting.** Not a value copied out
+    /// of it at first sight: a window holding one of these is a window somebody
+    /// went looking further down in, and every other analyzer on the surface
+    /// goes on following [`AnalyzerConfig::range`] — including this one, if it
+    /// is put back. Which is what pressing the chip the setting is already at
+    /// does; see [`Msg::SetRange`].
+    #[prop_or_default]
+    pub(crate) range: Option<AnalyzerRange>,
+    /// Reports the range this window is asking for, or `None` to follow the
+    /// setting again.
+    #[prop_or_default]
+    pub(crate) onrange: Callback<Option<AnalyzerRange>>,
     /// The sources this panel is *not* drawing.
     ///
     /// Wholly the owner's, with no local fallback — unlike the two ballistics
@@ -607,11 +892,19 @@ pub(crate) struct Rta {
     /// where a trace's colour turns.
     meters: MeterConfig,
     _meters_handle: ContextHandle<MeterConfig>,
+    /// How far this plot reaches by default, and what its levels are coloured
+    /// on. The range is a *default*: see [`Props::range`], which is one
+    /// window's answer over it.
+    analyzer: AnalyzerConfig,
+    _analyzer_handle: ContextHandle<AnalyzerConfig>,
     hover: Option<f64>,
     svg_ref: NodeRef,
     canvas_ref: NodeRef,
     attack: Attack,
     release: Release,
+    /// This window's own range, if it has asked for one. Held here as well as
+    /// stored, exactly as `mode` is.
+    range: Option<AnalyzerRange>,
     mode: RtaView,
     /// Where the seam between the two readings stands.
     ///
@@ -670,6 +963,10 @@ impl Component for Rta {
             .link()
             .context(ctx.link().callback(Msg::SetMeters))
             .expect_throw("missing meter config");
+        let (analyzer, _analyzer_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetAnalyzer))
+            .expect_throw("missing analyzer config");
         Self {
             global,
             _global_handle,
@@ -683,11 +980,14 @@ impl Component for Rta {
             _samples_handle,
             meters,
             _meters_handle,
+            analyzer,
+            _analyzer_handle,
             hover: None,
             svg_ref: NodeRef::default(),
             canvas_ref: NodeRef::default(),
             attack: ctx.props().attack.unwrap_or_default(),
             release: ctx.props().release.unwrap_or_default(),
+            range: ctx.props().range,
             mode: ctx.props().mode.unwrap_or_default(),
             split: ctx.props().split,
             displayed: RefCell::new(BallisticsDisplay::default()),
@@ -716,7 +1016,19 @@ impl Component for Rta {
             }
             Msg::SetL10n(l10n) => self.l10n = l10n,
             Msg::SetSamples(samples) => self.samples = samples,
-            Msg::SetMeters(meters) => self.meters = meters,
+            // Both of these move the ramp the waterfall is painted from, and
+            // the bitmap is repainted only when the *history* has moved — so a
+            // setting changed while nothing is arriving would otherwise land on
+            // the bars and the key and leave the picture between them on the
+            // old ramp until the next row.
+            Msg::SetMeters(meters) => {
+                self.meters = meters;
+                self.painted = None;
+            }
+            Msg::SetAnalyzer(analyzer) => {
+                self.analyzer = analyzer;
+                self.painted = None;
+            }
             Msg::Hover(hover) => self.hover = hover,
             Msg::SetAttack(attack) => {
                 if self.attack == attack {
@@ -733,6 +1045,22 @@ impl Component for Rta {
 
                 self.release = release;
                 ctx.props().onrelease.emit(release);
+            }
+            Msg::SetRange(range) => {
+                // The setting's own answer is not an override, it is following
+                // the setting — which is the way back from a window pinned to a
+                // range.
+                let next = (range != self.analyzer.range).then_some(range);
+
+                if self.range == next {
+                    return false;
+                }
+
+                self.range = next;
+                // The waterfall's ramp is measured from the floor; see
+                // `Msg::SetAnalyzer`.
+                self.painted = None;
+                ctx.props().onrange.emit(next);
             }
             Msg::Resize(width) => {
                 let bands = bands_for_width(width);
@@ -850,6 +1178,14 @@ impl Component for Rta {
             self.split = ctx.props().split;
         }
 
+        // The same rule, and for the same reason: unset is *following the
+        // setting* rather than the absence of an answer, so a window put back
+        // to it elsewhere has to arrive here as unset.
+        if ctx.props().range != old.range {
+            self.range = ctx.props().range;
+            self.painted = None;
+        }
+
         if ctx.props().target != old.target {
             self.registered = false;
             let width = self
@@ -911,6 +1247,15 @@ impl Component for Rta {
 
         // Hover position is a fraction across the plot width (0..1), or None.
         let hover = self.hover;
+
+        // How far down this plot reads, which everything measured against full
+        // scale on it is placed by: this window's own answer if it has asked
+        // for one, and the setting otherwise. The *labelled* scale is a
+        // different question and is `Props::floor_db`, which only an equalizer
+        // editor answers.
+        let range = self.range.unwrap_or(self.analyzer.range);
+        let floor = range.db();
+        let labelled = ctx.props().floor_db.unwrap_or(floor);
 
         // Collect the analyzed targets, in a stable order, with a display name
         // and the point each is read at.
@@ -1055,7 +1400,7 @@ impl Component for Rta {
                 f_min: 0.0,
                 f_max,
                 zero_fraction: 1.0 / ranges.len().max(1) as f64,
-                floor_db: ctx.props().floor_db,
+                floor_db: labelled,
                 ceiling_db: ctx.props().ceiling_db,
             };
 
@@ -1068,7 +1413,7 @@ impl Component for Rta {
             // height whatever scale the grid is labelled in; see `Props::floor_db`.
             // On the analyzer the two are the same mapping, which is why this was one
             // of them until an equalizer wanted a scale of its own.
-            let spectrum_y = |db: f64| ((-db) / FLOOR_DB).clamp(0.0, 1.0) * VB_H;
+            let spectrum_y = |db: f64| ((-db) / floor).clamp(0.0, 1.0) * VB_H;
 
             // Build a trace (per-band dB) for each analyzed channel that has data.
             let mut displayed = self.displayed.borrow_mut();
@@ -1102,7 +1447,13 @@ impl Component for Rta {
                         .take(bands.len())
                         .map(|&mag| dsp::to_db(mag))
                         .collect();
-                    let db = displayed.apply((*target, *channel), incoming, elapsed, ballistics);
+                    let db = displayed.apply(
+                        (*target, *channel),
+                        incoming,
+                        elapsed,
+                        ballistics,
+                        floor as f32,
+                    );
 
                     Some(Series {
                         name: name.clone(),
@@ -1113,8 +1464,12 @@ impl Component for Rta {
                 .collect();
 
             // Where the ramp turns, which is what every meter in the application
-            // calls "close to clipping"; see `magnitude_color`.
+            // calls "close to clipping"; see `AnalyzerScheme::field`. Both ramps
+            // are built once here rather than per band: a bar asks for a colour
+            // for every band on every frame, and the stops are the same list
+            // each time.
             let headroom = self.meters.headroom;
+            let bar_stops = self.analyzer.scheme.bars(headroom, floor);
 
             // **One fold, read two ways.** Every source that is being drawn
             // contributes its loudest value to each band; that is what a bar is,
@@ -1127,7 +1482,7 @@ impl Component for Rta {
                         .iter()
                         .filter_map(|series| series.db.get(band))
                         .copied()
-                        .fold(-FLOOR_DB as f32, f32::max)
+                        .fold(-floor as f32, f32::max)
                 })
                 .collect::<Vec<_>>();
 
@@ -1145,7 +1500,7 @@ impl Component for Rta {
             let waterfall = self.mode.shows(RtaReading::Spectrogram);
             let span = self.mode.span(self.split);
 
-            let db_lines = db_lines(ctx.props().ceiling_db, ctx.props().floor_db);
+            let db_lines = db_lines(ctx.props().ceiling_db, labelled);
 
             // The SVG contains only geometry. Labels are HTML overlays so their text
             // remains the same physical size when a floating window is resized.
@@ -1169,7 +1524,7 @@ impl Component for Rta {
                         let y = y_of(db) * span;
                         let edge = if db >= ctx.props().ceiling_db {
                             "rta-axis-label-top"
-                        } else if db <= -ctx.props().floor_db {
+                        } else if db <= -labelled {
                             "rta-axis-label-bottom"
                         } else {
                             "rta-axis-label-middle"
@@ -1284,7 +1639,7 @@ impl Component for Rta {
                     .iter()
                     .enumerate()
                     .map(|(band_index, band)| {
-                        let db = folded.get(band_index).copied().unwrap_or(-FLOOR_DB as f32);
+                        let db = folded.get(band_index).copied().unwrap_or(-floor as f32);
                         let slot_x = band.t_lo * VB_W;
                         let slot_width = (band.t_hi - band.t_lo) * VB_W;
                         let bar_width = (slot_width - gap).max(1.0);
@@ -1298,7 +1653,7 @@ impl Component for Rta {
                                 y={y.to_string()}
                                 width={bar_width.to_string()}
                                 height={(floor_y - y).max(0.0).to_string()}
-                                style={format!("fill: {}", magnitude_color(db, headroom))}
+                                style={format!("fill: {}", magnitude_color(&bar_stops, db))}
                             />
                         }
                     })
@@ -1372,8 +1727,11 @@ impl Component for Rta {
             let key = waterfall.then(|| {
                 html! {
                     <div class="rta-key">
-                        <span class="rta-key-label">{fmt_level(-FLOOR_DB as f32)}</span>
-                        <span class="rta-key-ramp" style={temperature_gradient(headroom)} />
+                        <span class="rta-key-label">{fmt_level(-floor as f32)}</span>
+                        <span
+                            class="rta-key-ramp"
+                            style={ramp_gradient(&self.analyzer.scheme.field(headroom, floor), floor)}
+                        />
                         <span class="rta-key-label">{"0 dB"}</span>
                     </div>
                 }
@@ -1517,6 +1875,50 @@ impl Component for Rta {
                 </>
             }
         };
+
+        // How far down this plot reads. **A run of the ranges themselves, with
+        // no chip standing for the setting**: what is lit is the range in
+        // force, which is the setting's own answer until somebody presses
+        // another, and pressing the lit one back is how a window goes back to
+        // following it (see `Msg::SetRange`). A sixth chip would be a second
+        // way of saying whichever of the five that is.
+        //
+        // The window's alone, like the run of readings beside it: an embedded
+        // analyzer is one strip's picture inside somebody else's editor, and
+        // the range it is read over is the surface's answer rather than that
+        // editor's.
+        let range_controls = ctx.props().target.is_none().then(|| {
+            let chips = AnalyzerRange::ALL
+                .into_iter()
+                .map(|next| {
+                    let selected = range == next;
+                    let onclick = ctx
+                        .link()
+                        .callback(move |_: MouseEvent| Msg::SetRange(next));
+
+                    html! {
+                        <button
+                            type="button"
+                            class={classes!("chip", selected.then_some("selected"))}
+                            data-test={format!("rta-range-{}", next.test_name())}
+                            aria-pressed={selected.to_string()}
+                            {onclick}
+                        >
+                            {next.label()}
+                        </button>
+                    }
+                })
+                .collect::<Html>();
+
+            html! {
+                <div class="rta-ballistics">
+                    <span class="rta-ballistics-label">{self.l10n.text("rta-range")}</span>
+                    <div class="chips" role="group" aria-label="RTA range">
+                        { chips }
+                    </div>
+                </div>
+            }
+        });
 
         let attack_controls = Attack::ALL.into_iter().map(|next| {
             let selected = self.attack == next;
@@ -1709,6 +2111,7 @@ impl Component for Rta {
                             { for release_controls }
                         </div>
                     </div>
+                    { range_controls }
                 </div>
                 {plot}
                 {sources}
@@ -1772,11 +2175,15 @@ impl Rta {
         // opened shows the plot's own ground below what it has seen rather than
         // eight seconds of black claiming to be silence.
         let mut rgba = vec![0u8; width * height * 4];
-        let headroom = self.meters.headroom;
+        // The ramp this window is painted from — the same one the key under the
+        // plot is drawn off, and built once for the whole bitmap rather than
+        // once per pixel.
+        let floor = self.range.unwrap_or(self.analyzer.range).db();
+        let stops = self.analyzer.scheme.field(self.meters.headroom, floor);
 
         for (y, row) in history.rows.iter().enumerate().take(height) {
             for (x, &db) in row.iter().take(width).enumerate() {
-                let [r, g, b] = temperature_color(db, headroom);
+                let [r, g, b] = ramp_color(&stops, db);
                 let at = (y * width + x) * 4;
                 rgba[at] = r;
                 rgba[at + 1] = g;
@@ -1876,50 +2283,30 @@ fn fmt_freq(f: f64) -> String {
     }
 }
 
-/// X32-style magnitude colour: quiet content is blue, approaching clipping
-/// moves smoothly through orange and then red.
-fn magnitude_color(db: f32, headroom: Headroom) -> String {
-    const BLUE: [u8; 3] = [45, 137, 255];
-    const ORANGE: [u8; 3] = [255, 152, 0];
-    const RED: [u8; 3] = [244, 52, 52];
-
-    let band2 = headroom.db();
-    let band1 = band2 * BAND1_OF_BAND2;
-
-    let (from, to, amount) = if db <= band1 {
-        (BLUE, BLUE, 0.0)
-    } else if db < band2 {
-        (BLUE, ORANGE, (db - band1) / (band2 - band1))
-    } else {
-        (ORANGE, RED, ((db - band2) / (0.0 - band2)).clamp(0.0, 1.0))
-    };
-
-    let mix = |channel: usize| {
-        (f32::from(from[channel]) + (f32::from(to[channel]) - f32::from(from[channel])) * amount)
-            .round() as u8
-    };
-
-    format!("rgb({}, {}, {})", mix(0), mix(1), mix(2))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        Attack, BAND1_OF_BAND2, Ballistics, BallisticsDisplay, FLOOR_DB, Headroom, ROW_SECONDS,
-        Release, RtaReading, RtaView, SPECTROGRAM_ROWS, Spectrogram, Viewport, analyzer_bands,
-        bands_for_width, magnitude_color, temperature_color, temperature_gradient,
-        temperature_stops,
+        AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Attack, BAND1_OF_BAND2, Ballistics,
+        BallisticsDisplay, Headroom, ROW_SECONDS, Release, RtaReading, RtaView, SPECTROGRAM_ROWS,
+        Spectrogram, Viewport, analyzer_bands, bands_for_width, magnitude_color, ramp_color,
+        ramp_gradient,
     };
     use api::{PortId, SampleTarget};
+
+    /// The range every assertion below that is not about the setting is written
+    /// at: the one livemix comes up with, and the one the plot has always been
+    /// drawn over.
+    const FLOOR_DB: f64 = 54.0;
 
     /// How far a tenth of a second moves a value at the rates below.
     ///
     /// Worked out from the display rather than written down as decibels. A rate
     /// is a *time to cross the whole display* (see `ballistics`), so what a
-    /// tenth of a second is worth depends on [`FLOOR_DB`], and that is a visual
-    /// decision, which has moved before and took these expectations with it.
-    /// Both rates named here happen to be 0.6 s, but they are two different
-    /// settings on two different enums, so they are stated twice.
+    /// tenth of a second is worth depends on the range the plot is read over,
+    /// and that is a visual decision, which has moved before and took these
+    /// expectations with it. Both rates named here happen to be 0.6 s, but they
+    /// are two different settings on two different enums, so they are stated
+    /// twice.
     const RELEASE_MEDIUM: f32 = (FLOOR_DB / 0.6 * 0.1) as f32;
     const ATTACK_SLOW: f32 = (FLOOR_DB / 0.6 * 0.1) as f32;
 
@@ -1930,20 +2317,20 @@ mod tests {
         let ballistics = Ballistics::new(Attack::Fast, Release::Medium);
 
         assert_eq!(
-            display.apply((target, 0), vec![-30.0], 0.0, ballistics),
+            display.apply((target, 0), vec![-30.0], 0.0, ballistics, FLOOR_DB as f32),
             vec![-30.0]
         );
 
         // A fast attack has no rate at all: it is wherever the level is.
         assert_eq!(
-            display.apply((target, 0), vec![-20.0], 0.1, ballistics),
+            display.apply((target, 0), vec![-20.0], 0.1, ballistics, FLOOR_DB as f32),
             vec![-20.0]
         );
 
         // Falling is rated, so a tenth of a second gets one step of the way
         // towards the level rather than to it.
         assert_eq!(
-            display.apply((target, 0), vec![-40.0], 0.1, ballistics),
+            display.apply((target, 0), vec![-40.0], 0.1, ballistics, FLOOR_DB as f32),
             vec![-20.0 - RELEASE_MEDIUM]
         );
     }
@@ -1955,14 +2342,14 @@ mod tests {
         let ballistics = Ballistics::new(Attack::Slow, Release::Medium);
 
         assert_eq!(
-            display.apply((target, 0), vec![-50.0], 0.0, ballistics),
+            display.apply((target, 0), vec![-50.0], 0.0, ballistics, FLOOR_DB as f32),
             vec![-50.0]
         );
 
         // Well short of the level it is climbing towards: a slow attack takes
         // the whole display in 0.6 s, and this is a tenth of a second of it.
         assert_eq!(
-            display.apply((target, 0), vec![-10.0], 0.1, ballistics),
+            display.apply((target, 0), vec![-10.0], 0.1, ballistics, FLOOR_DB as f32),
             vec![-50.0 + ATTACK_SLOW]
         );
     }
@@ -1975,17 +2362,17 @@ mod tests {
         let mut display = BallisticsDisplay::default();
         let ballistics = Ballistics::new(Attack::Fast, Release::Medium);
 
-        display.apply((target, 0), vec![-10.0], 0.0, ballistics);
-        display.apply((target, 1), vec![-50.0], 0.0, ballistics);
+        display.apply((target, 0), vec![-10.0], 0.0, ballistics, FLOOR_DB as f32);
+        display.apply((target, 1), vec![-50.0], 0.0, ballistics, FLOOR_DB as f32);
 
         // Each falls one step from where *it* was, rather than from where the
         // other one was, which is the whole of what a key is for here.
         assert_eq!(
-            display.apply((target, 0), vec![-60.0], 0.1, ballistics),
+            display.apply((target, 0), vec![-60.0], 0.1, ballistics, FLOOR_DB as f32),
             vec![-10.0 - RELEASE_MEDIUM]
         );
         assert_eq!(
-            display.apply((target, 1), vec![-60.0], 0.1, ballistics),
+            display.apply((target, 1), vec![-60.0], 0.1, ballistics, FLOOR_DB as f32),
             vec![-50.0 - RELEASE_MEDIUM]
         );
     }
@@ -1998,25 +2385,105 @@ mod tests {
     #[test]
     fn magnitude_colour_uses_thresholds_and_smooth_transitions() {
         for headroom in Headroom::ALL {
-            let band2 = headroom.db();
-            let band1 = band2 * BAND1_OF_BAND2;
+            for range in AnalyzerRange::ALL {
+                let stops = AnalyzerScheme::Level.bars(headroom, range.db());
+                let band2 = headroom.db();
+                let band1 = band2 * BAND1_OF_BAND2;
 
-            // The three stops the ramp is built from.
-            assert_eq!(magnitude_color(band1, headroom), "rgb(45, 137, 255)");
-            assert_eq!(magnitude_color(band2, headroom), "rgb(255, 152, 0)");
-            assert_eq!(magnitude_color(0.0, headroom), "rgb(244, 52, 52)");
+                // The three stops the ramp is built from.
+                assert_eq!(magnitude_color(&stops, band1), "rgb(45, 137, 255)");
+                assert_eq!(magnitude_color(&stops, band2), "rgb(255, 152, 0)");
+                assert_eq!(magnitude_color(&stops, 0.0), "rgb(244, 52, 52)");
 
-            // Nothing below the first stop is bluer than blue.
-            assert_eq!(magnitude_color(band1 - 10.0, headroom), "rgb(45, 137, 255)");
+                // Nothing below the first stop is bluer than blue.
+                assert_eq!(magnitude_color(&stops, band1 - 10.0), "rgb(45, 137, 255)");
 
-            // And halfway between two stops is the two of them mixed, which is
-            // what "smooth" is being asserted about.
-            assert_eq!(
-                magnitude_color((band1 + band2) / 2.0, headroom),
-                "rgb(150, 145, 128)"
-            );
-            assert_eq!(magnitude_color(band2 / 2.0, headroom), "rgb(250, 102, 26)");
+                // And halfway between two stops is the two of them mixed, which
+                // is what "smooth" is being asserted about.
+                assert_eq!(
+                    magnitude_color(&stops, (band1 + band2) / 2.0),
+                    "rgb(150, 145, 128)"
+                );
+                assert_eq!(magnitude_color(&stops, band2 / 2.0), "rgb(250, 102, 26)");
+            }
         }
+    }
+
+    /// **A bar's colour is a fact about the signal, not about the picture.**
+    /// It is a qualifier on a height, so where it turns is the headroom and
+    /// twice it — and expanding the range under the plot changes how tall the
+    /// bar is drawn without changing what its colour is saying. The waterfall's
+    /// ramp is the opposite and is asserted so below: it has nothing but colour,
+    /// so it has to spend all of it on whatever range is being read.
+    #[test]
+    fn expanding_the_range_leaves_the_bars_colour_where_it_was() {
+        for headroom in Headroom::ALL {
+            let narrow = AnalyzerScheme::Level.bars(headroom, AnalyzerRange::Db36.db());
+            let wide = AnalyzerScheme::Level.bars(headroom, AnalyzerRange::Db120.db());
+
+            assert_eq!(narrow, wide);
+        }
+    }
+
+    /// **Every scheme reaches from the floor to full scale**, whichever range
+    /// the plot is read over: a ramp that stopped short would paint the quietest
+    /// part of an expanded plot in a colour that no longer meant the bottom of
+    /// it, and one that ran past would spend colours nothing on the picture can
+    /// reach.
+    #[test]
+    fn every_scheme_spans_the_range_it_is_drawn_over() {
+        for scheme in AnalyzerScheme::ALL {
+            for headroom in Headroom::ALL {
+                for range in AnalyzerRange::ALL {
+                    let floor = range.db();
+                    let stops = scheme.field(headroom, floor);
+
+                    assert_eq!(
+                        stops.first().map(|&(db, _)| db),
+                        Some(-floor as f32),
+                        "{scheme:?} does not start at the floor of {range:?}"
+                    );
+                    assert_eq!(
+                        stops.last().map(|&(db, _)| db),
+                        Some(0.0),
+                        "{scheme:?} does not reach full scale"
+                    );
+
+                    // And it only ever climbs, so two levels never land on the
+                    // one colour by the ramp doubling back.
+                    assert!(
+                        stops.windows(2).all(|pair| pair[0].0 < pair[1].0),
+                        "{scheme:?} doubles back over {range:?} at {headroom:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// **The default is what livemix has always drawn.** A setting that moved
+    /// the picture before anybody touched it would be a redesign wearing a
+    /// setting's clothes, and the ballistics above are written against this
+    /// number as well.
+    #[test]
+    fn the_shipped_range_is_the_one_the_plot_was_drawn_at() {
+        assert_eq!(AnalyzerConfig::default().range.db(), FLOOR_DB);
+        assert_eq!(AnalyzerRange::default(), AnalyzerRange::Db54);
+    }
+
+    /// A stored payload comes back as what was stored. Worth its own test
+    /// because what it guards is a *row*: an envelope this build cannot read
+    /// falls back to the defaults, which looks exactly like a setting nobody
+    /// has touched.
+    #[test]
+    fn analyzer_settings_survive_being_stored() {
+        let config = AnalyzerConfig {
+            range: AnalyzerRange::Db120,
+            scheme: AnalyzerScheme::Mono,
+        };
+
+        let payload = config.encode().expect("the settings to encode");
+
+        assert_eq!(AnalyzerConfig::decode(&payload), Some(config));
     }
 
     #[test]
@@ -2109,67 +2576,92 @@ mod tests {
     /// The waterfall's ramp runs from the plot's own dark and turns hot exactly
     /// where the bars beside it do — the configured headroom, which is what
     /// every meter on the desk calls "close to clipping".
+    ///
+    /// Asked of every scheme and every range, not of the default of either: this
+    /// is what a colour on the waterfall *means*, and it has to go on meaning it
+    /// wherever the two settings are left.
     #[test]
     fn the_temperature_ramp_turns_where_the_headroom_is() {
-        for headroom in Headroom::ALL {
-            // Silence is the ground. A spectrogram has nothing but colour to
-            // say a level with, so anything else here is a solid sheet with the
-            // loud parts merely different.
-            assert_eq!(temperature_color(-FLOOR_DB as f32, headroom), [0, 0, 0]);
+        for scheme in AnalyzerScheme::ALL {
+            for headroom in Headroom::ALL {
+                for range in AnalyzerRange::ALL {
+                    let floor = range.db();
+                    let stops = scheme.field(headroom, floor);
 
-            // Full scale is the top of the ramp.
-            assert_eq!(temperature_color(0.0, headroom), [252, 252, 191]);
+                    // Silence is the ground. A spectrogram has nothing but
+                    // colour to say a level with, so anything else here is a
+                    // solid sheet with the loud parts merely different.
+                    assert_eq!(ramp_color(&stops, -floor as f32), [0, 0, 0]);
 
-            // And the turn lands on the stop it was placed at, whichever
-            // headroom is set — which is the half of this that a fixed ramp
-            // would get wrong the moment somebody moved it. Read off the stops
-            // rather than written out, since which colour that is is the ramp's
-            // business and this is about *where* it falls.
-            assert_eq!(
-                temperature_color(headroom.db(), headroom),
-                temperature_stops(headroom)[3].1,
-                "the turn is not at the headroom for {headroom:?}"
-            );
+                    // Full scale is the top of the ramp.
+                    assert_eq!(
+                        ramp_color(&stops, 0.0),
+                        stops.last().expect("a ramp to have an end").1
+                    );
 
-            // **The ramp only ever gets brighter.** A spectrogram says level
-            // with brightness before it says it with hue — hue is what tells
-            // two loud things apart, brightness is what says they are loud —
-            // so a ramp that dipped anywhere would draw a quiet band as though
-            // it were louder than the one beside it.
-            let luminance = |[r, g, b]: [u8; 3]| {
-                0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)
-            };
+                    // And the turn lands on the stop it was placed at, whichever
+                    // headroom is set — which is the half of this that a fixed
+                    // ramp would get wrong the moment somebody moved it. Read
+                    // off the stops rather than written out, since which colour
+                    // that is is the ramp's business and this is about *where*
+                    // it falls.
+                    assert_eq!(
+                        ramp_color(&stops, headroom.db()),
+                        stops[3].1,
+                        "the turn is not at the headroom for {headroom:?}"
+                    );
 
-            let mut previous = -1.0;
+                    // **The ramp only ever gets brighter.** A spectrogram says
+                    // level with brightness before it says it with hue — hue is
+                    // what tells two loud things apart, brightness is what says
+                    // they are loud — so a ramp that dipped anywhere would draw
+                    // a quiet band as though it were louder than the one beside
+                    // it.
+                    let luminance = |[r, g, b]: [u8; 3]| {
+                        0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)
+                    };
 
-            for step in 0..=FLOOR_DB as i32 {
-                let db = -(FLOOR_DB as f32) + step as f32;
-                let next = luminance(temperature_color(db, headroom));
+                    let mut previous = -1.0;
 
-                assert!(
-                    next >= previous,
-                    "the ramp dips at {db} dB for {headroom:?}: {previous} then {next}"
-                );
+                    for step in 0..=floor as i32 {
+                        let db = -(floor as f32) + step as f32;
+                        let next = luminance(ramp_color(&stops, db));
 
-                previous = next;
+                        assert!(
+                            next >= previous,
+                            "{scheme:?} dips at {db} dB for {headroom:?}: {previous} then {next}"
+                        );
+
+                        previous = next;
+                    }
+                }
             }
         }
     }
 
     /// The key under the plot is built from the very stops the picture is
-    /// painted from, so the two cannot come to disagree.
+    /// painted from, so the two cannot come to disagree — and where each of
+    /// them lands on that key is worked out from the range the plot is being
+    /// read over, which is the one thing a ramp in decibels does not carry.
     #[test]
     fn the_key_is_the_same_ramp_the_picture_is_painted_from() {
-        for headroom in Headroom::ALL {
-            let gradient = temperature_gradient(headroom);
+        for scheme in AnalyzerScheme::ALL {
+            for headroom in Headroom::ALL {
+                for range in AnalyzerRange::ALL {
+                    let floor = range.db();
+                    let stops = scheme.field(headroom, floor);
+                    let gradient = ramp_gradient(&stops, floor);
 
-            for (at, [r, g, b]) in temperature_stops(headroom) {
-                let stop = format!("rgb({r}, {g}, {b}) {:.1}%", at * 100.0);
+                    for &(db, [r, g, b]) in &stops {
+                        let at = ((f64::from(db) + floor) / floor).clamp(0.0, 1.0);
+                        let stop = format!("rgb({r}, {g}, {b}) {:.1}%", at * 100.0);
 
-                assert!(
-                    gradient.contains(&stop),
-                    "the key is missing {stop}: {gradient}"
-                );
+                        assert!(
+                            gradient.contains(&stop),
+                            "the key is missing {stop}: {gradient}"
+                        );
+                    }
+                }
             }
         }
     }

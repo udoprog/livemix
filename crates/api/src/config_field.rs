@@ -244,6 +244,15 @@ fields! {
     // one word is one field, exactly as `freq` is the equalizer's and the
     // generator's. What a name means is decided by what it is a key *into*.
     Meters = "meters",
+    // How the analyzer is *read*: how far down its plot reaches, and the ramp
+    // its levels are coloured on. A key of its own beside the meters rather
+    // than a field inside them, because what it answers is a different
+    // question about a different picture — a meter is a ladder read by height
+    // and the analyzer is a field read by colour — and the one thing they do
+    // share, the headroom, stays where every meter on the desk reads it from.
+    // `analyzer` and not `analyze`: that word is already a port's own, and
+    // means whether the mixer is measuring it at all.
+    Analyzer = "analyzer",
     Graph = "graph",
     Solo = "solo",
     Layout = "layout",

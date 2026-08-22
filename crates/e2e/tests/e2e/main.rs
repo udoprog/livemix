@@ -139,6 +139,7 @@ e2e::harness! {
         the_analyzer_lists_its_sources_while_the_plot_waits,
         a_source_is_filtered_out_of_the_plot_without_being_turned_off,
         the_analyzer_remembers_which_reading_is_showing,
+        one_analyzer_reads_further_down_than_the_setting,
     },
     sessions::{
         joining_a_session_puts_the_surface_back,

@@ -435,7 +435,7 @@ impl Component for EqPlot {
                     // it. The spectrum behind keeps its own range; see the
                     // analyzer's `floor_db`.
                     ceiling_db={f64::from(eq::MAX_GAIN_DB)}
-                    floor_db={f64::from(-eq::MIN_GAIN_DB)}
+                    floor_db={Some(f64::from(-eq::MIN_GAIN_DB))}
                     overlay={Some(overlay)}
                     onplotdoubleclick={ctx.link().callback(
                         |point: crate::components::rta::PlotPoint| Msg::Add(point.freq, point.db)
