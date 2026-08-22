@@ -758,11 +758,7 @@ impl<'a> SharedState<'a> {
     pub(crate) fn session_presence(&self) -> Vec<(SessionId, u32)> {
         let mut counts = BTreeMap::new();
 
-        for (_, client) in self.inner.clients.lock().iter() {
-            let Some(inner) = client.upgrade() else {
-                continue;
-            };
-
+        for inner in self.inner.live_clients() {
             let Some(session_id) = inner.session() else {
                 continue;
             };
@@ -813,20 +809,16 @@ impl<'a> SharedState<'a> {
         &self,
         samples: impl IntoIterator<Item = (&'s SampleTarget, MeterLevels)> + Clone,
     ) {
-        self.inner.clients.lock().iter().for_each(|(_, client)| {
-            if let Some(client) = client.upgrade() {
-                client.update_samples(samples.clone());
-            }
-        });
+        for client in self.inner.live_clients() {
+            client.update_samples(samples.clone());
+        }
     }
 
     #[inline]
     pub(crate) fn update_client_spectra(&self, source: &SpectraFrame) {
-        self.inner.clients.lock().iter().for_each(|(_, client)| {
-            if let Some(client) = client.upgrade() {
-                client.publish_spectra(source);
-            }
-        });
+        for client in self.inner.live_clients() {
+            client.publish_spectra(source);
+        }
     }
 
     #[inline]
@@ -5074,6 +5066,36 @@ pub(super) struct Inner {
 }
 
 impl Inner {
+    /// Every client that is still alive, upgraded, **with the lock released**.
+    ///
+    /// **An upgraded handle must never be dropped while `clients` is held.** The
+    /// slab holds `Weak`s, so a walk that upgraded in place and let the handle go
+    /// at the end of the iteration was one drop away from re-entering this very
+    /// lock: [`client::Inner::drop`] calls [`Self::remove_client`], which takes
+    /// `clients`, and `parking_lot::Mutex` is not reentrant. The thread wedged
+    /// holding the lock, and then every other thread that touched shared state
+    /// wedged behind it — the whole control plane, the websockets with it, while
+    /// the audio thread read its lock-free mirrors and played on.
+    ///
+    /// It needs a race to happen at all: `upgrade` only succeeds while somebody
+    /// else holds a strong reference, so the walker becomes the last owner only
+    /// if that somebody lets go in the window between the upgrade and the drop.
+    /// A browser holds its client for as long as the tab is open and never
+    /// offered the window; `livemixctl` connects, reads the burst and closes, so
+    /// a few invocations in a row against a mixer whose samplers are walking this
+    /// list sixty times a second is exactly the shape that finds it.
+    ///
+    /// Collected rather than deferred one at a time, because the drop that is
+    /// dangerous cannot be told apart from the ones that are not: reading a
+    /// strong count says what was true a moment ago, and this is a race about
+    /// exactly that moment. One `Vec` per pass, on the control plane, where the
+    /// callers are already locking maps and pushing into buffers.
+    #[inline]
+    fn live_clients(&self) -> Vec<Arc<client::Inner>> {
+        let clients = self.clients.lock();
+        clients.iter().filter_map(|(_, c)| c.upgrade()).collect()
+    }
+
     /// Remove a client by id.
     #[inline]
     pub(super) fn remove_client(&self, index: usize) {
@@ -5133,11 +5155,7 @@ impl Inner {
     }
 
     pub(super) fn notify(&self, origin: ChannelId, event: ClientEvent) {
-        for (_, client) in self.clients.lock().iter() {
-            let Some(inner) = client.upgrade() else {
-                continue;
-            };
-
+        for inner in self.live_clients() {
             inner.send(origin, event.clone());
         }
     }
@@ -5155,11 +5173,7 @@ impl Inner {
     /// arrives back at the surface that made it lands on top of wherever the
     /// hand has moved the control since.
     pub(super) fn mark_observers_state_dirty(&self, origin: ChannelId) {
-        for (_, client) in self.clients.lock().iter() {
-            let Some(inner) = client.upgrade() else {
-                continue;
-            };
-
+        for inner in self.live_clients() {
             if inner.is_audio_backend() {
                 continue;
             }
@@ -7400,6 +7414,72 @@ mod tests {
 
     use super::{AtomicMeter, AtomicState, Plugin, State};
     use crate::plugins::ConfigKey;
+
+    /// **A client walk must not be holding the slab when a handle it upgraded
+    /// goes.**
+    ///
+    /// The slab holds `Weak`s, so every walk upgraded one, used it and let it go
+    /// inside the lock. `client::Inner::drop` calls `remove_client`, which takes
+    /// that same lock, and `parking_lot::Mutex` is not reentrant — so a walker
+    /// that happened to be the last owner wedged holding it, and every other
+    /// thread that touched shared state wedged behind it. The audio thread reads
+    /// lock-free mirrors, so the desk went on playing while the whole control
+    /// plane, websockets included, stopped answering.
+    ///
+    /// The window is narrow: `upgrade` succeeds only while somebody else holds a
+    /// strong reference, so the walker becomes the last owner only if that
+    /// somebody lets go between the upgrade and the drop. A browser holds its
+    /// client for as long as the tab is open; `livemixctl` connects, reads the
+    /// burst and closes, which is why a few invocations in a row against a
+    /// running mixer found it and nothing else did.
+    ///
+    /// So this makes and drops clients as fast as it can while another thread
+    /// walks them, and asserts only that both threads finish. There is nothing
+    /// to assert about the *values*: what was wrong was a lock nobody gave back.
+    #[test]
+    fn a_client_may_be_dropped_by_whoever_is_walking_it() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        let config = crate::config::Config::new();
+        let shared = Arc::new(super::Shared::from_config(&config).unwrap());
+
+        // One client that outlives the run, so the walk always has something to
+        // upgrade even between rounds.
+        let _resident = shared.notify_client();
+
+        let stop = Arc::new(AtomicBool::new(false));
+
+        // The walker, standing in for the meter sampler: it is the one that runs
+        // sixty times a second and so the one that was holding the lock.
+        let walker = thread::spawn({
+            let shared = shared.clone();
+            let stop = stop.clone();
+
+            move || {
+                while !stop.load(Ordering::Relaxed) {
+                    shared
+                        .shared()
+                        .update_client_samples(std::iter::empty::<(&api::SampleTarget, MeterLevels)>());
+                    shared.shared().session_presence();
+                }
+            }
+        });
+
+        // And the churn: a client made and let go, which is what one `livemixctl`
+        // is. Bounded by a deadline rather than by a count, because what is being
+        // hunted is a race and the useful number is how long to hunt for.
+        let deadline = Instant::now() + Duration::from_secs(2);
+
+        while Instant::now() < deadline {
+            drop(shared.notify_client());
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        walker.join().expect("the walker deadlocked on the slab");
+    }
 
     /// **The button on a strip works the lanes recording it.**
     ///
