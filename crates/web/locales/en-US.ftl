@@ -997,7 +997,11 @@ tracks-playhead-to-start = Put the playhead where this take begins
 tracks-playhead-to-start-label = Start
 tracks-playhead-to-end = Put the playhead where this take ends
 tracks-playhead-to-end-label = End
-transport-clock-hint = Where the playhead is. Click to type a time and go there.
+transport-clock-hint = Where the playhead is. Click to type a time and go there, or right-click for what a take lands on.
+# The same position said in bars and beats, beside the clock and only while the
+# grid is musical. Counted from one, because that is how music is counted: the
+# downbeat of the first bar is *one one*.
+transport-bars-hint = Where the playhead is, in bars and beats. Right-click for the tempo and what a take lands on.
 tracks-source-prompt = Which channel this track records
 tracks-source-inputs = Inputs
 tracks-source-outputs = Outputs

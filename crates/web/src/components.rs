@@ -114,6 +114,9 @@ pub(crate) use self::channel_select::ChannelSelect;
 mod color_input;
 pub(crate) use self::color_input::ColorInput;
 
+mod grid_menu;
+pub(crate) use self::grid_menu::GridMenu;
+
 mod swatch;
 pub(crate) use self::swatch::{Swatch, auto_color};
 

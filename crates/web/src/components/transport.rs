@@ -26,7 +26,7 @@ use yew::prelude::*;
 use api::TransportCommand;
 
 use crate::Global;
-use crate::components::{Block, row};
+use crate::components::{Block, GridMenu, row};
 use crate::l10n::L10n;
 use crate::state::{GlobalSamples, Listener};
 use crate::ui::is_typing;
@@ -115,6 +115,10 @@ pub(crate) enum Msg {
     ToggleReturn,
     /// Start typing into the readout with this text, or stop.
     Edit(Option<String>),
+    /// Put the grid menu up where the pointer is, or take it down. A
+    /// right-click on the reading, which is where a hand already is when the
+    /// question of what a take lands on comes up.
+    GridMenu(Option<(f64, f64)>),
     /// What is in the field now.
     Typing(String),
     /// A time was typed. `None` is a value that is not one, which leaves the
@@ -172,6 +176,14 @@ pub(crate) struct TransportBar {
     /// The field, so it can be focused the moment it appears. A field you have
     /// to click twice is not one worth having.
     field: NodeRef,
+    /// Where the grid menu was asked for, while it is up.
+    grid_at: Option<(f64, f64)>,
+    /// Its close, made once. **A callback made in `view` is a new closure every
+    /// render**, and this bar renders sixty times a second to move the
+    /// playhead — so a menu handed a fresh one would have props that differ on
+    /// every frame and would be rebuilt, nested `Select` and all, sixty times a
+    /// second while somebody is reading it.
+    on_grid_close: Callback<()>,
     /// Held only so it outlives the registration: dropping it detaches the
     /// callback the browser is holding.
     _keydown: Option<Closure<dyn FnMut(KeyboardEvent)>>,
@@ -234,6 +246,8 @@ impl Component for TransportBar {
             _config,
             editing: None,
             field: NodeRef::default(),
+            grid_at: None,
+            on_grid_close: ctx.link().callback(|()| Msg::GridMenu(None)),
             _keydown,
         }
     }
@@ -266,6 +280,14 @@ impl Component for TransportBar {
                 }
 
                 self.editing = draft;
+                true
+            }
+            Msg::GridMenu(at) => {
+                if self.grid_at == at {
+                    return false;
+                }
+
+                self.grid_at = at;
                 true
             }
             Msg::Typing(draft) => {
@@ -493,16 +515,73 @@ impl Component for TransportBar {
         let rate = self.samples.samples().borrow().sample_rate();
         let rate = if rate == 0 { 48_000.0 } else { f64::from(rate) };
 
+        let seconds = t.position as f64 / rate;
+
         html! {
             <span class={classes!("transport", ctx.props().class.clone())}>
                 {row([rewind, play, stop, record, returns])}
-                {self.clock(ctx, t.position as f64 / rate)}
+                {self.clock(ctx, seconds)}
+                {self.bars(ctx, seconds)}
+
+                // **The grid, from the reading it is about.** Where a take
+                // lands is a question that comes up while looking at the clock,
+                // and the tracks window's own button for it is somewhere else
+                // entirely — in another window, which on the toolbar's copy of
+                // this bar may not even be open. Opened where the pointer is
+                // (`ContextMenu`'s `at`), because it was asked for by pointing.
+                if let Some(at) = self.grid_at {
+                    <GridMenu {at} onclose={self.on_grid_close.clone()} />
+                }
             </span>
         }
     }
 }
 
 impl TransportBar {
+    /// **Where the playhead is, said in bars and beats**, beside the clock and
+    /// only while there is a tempo to say it in.
+    ///
+    /// A grid of even seconds says where things are; a grid of beats says where
+    /// they *belong*, and somebody working to one is counting bars rather than
+    /// seconds — so the clock alone was the one reading on the bar in the wrong
+    /// unit for the work being done. Beside the time and not instead of it: a
+    /// take is still at a moment on a disk, and the two readings answer
+    /// different questions.
+    ///
+    /// Absent rather than dashed when the grid is not musical, for the reason
+    /// the format chip in the toolbar is absent when it is the usual one: a
+    /// reading with nothing to say is furniture.
+    fn bars(&self, ctx: &Context<Self>, seconds: f64) -> Html {
+        let Some(tempo) = self.global.tracks_config().tempo else {
+            return Html::default();
+        };
+
+        html! {
+            <readout
+                class="transport-bars clickable"
+                data-test="transport-bars"
+                title={self.l10n.text("transport-bars-hint")}
+                oncontextmenu={Self::grid_menu(ctx.link())}
+            >
+                {tempo.label(seconds)}
+            </readout>
+        }
+    }
+
+    /// A right-click asking for the grid menu, wherever the reading is drawn.
+    ///
+    /// One function because the clock and the bars beside it are two halves of
+    /// one reading, and a gesture that worked on one of them and not the other
+    /// is a gesture nobody would find twice. The browser's own menu is refused,
+    /// which is what every other right-click in the application does with the
+    /// press it answers.
+    fn grid_menu(link: &html::Scope<Self>) -> Callback<MouseEvent> {
+        link.callback(|e: MouseEvent| {
+            e.prevent_default();
+            Msg::GridMenu(Some((f64::from(e.client_x()), f64::from(e.client_y()))))
+        })
+    }
+
     /// Where the last take on any lane ends, in frames.
     ///
     /// **The end of the material, not the end of the view.** What End means is
@@ -555,6 +634,7 @@ impl TransportBar {
                     data-test="transport-clock"
                     title={self.l10n.text("transport-clock-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::Edit(Some(start.clone())))}
+                    oncontextmenu={Self::grid_menu(link)}
                 >
                     {timecode(seconds)}
                 </readout>

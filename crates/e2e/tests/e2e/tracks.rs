@@ -640,3 +640,65 @@ pub async fn a_lane_and_a_take_are_silenced_on_their_own(
 
     Ok(())
 }
+
+/// **The reading says bars when the grid is musical, and it is where the grid is
+/// set from.**
+///
+/// A grid of even seconds says where things are; a grid of beats says where they
+/// *belong*, and somebody working to one is counting bars rather than seconds —
+/// so the clock alone was the one reading on the bar in the wrong unit for the
+/// work being done. Beside the time and not instead of it: a take is still at a
+/// moment on a disk, and the two answer different questions.
+///
+/// The second half is the way in. What a take lands on was reachable only from
+/// the tracks window's own head, which on the toolbar's copy of the transport is
+/// in another window that may not even be open — and the reading is exactly
+/// where a hand is when the question comes up. Both readings answer the
+/// right-click, because they are two halves of one thing.
+#[tracing::instrument(skip_all)]
+pub async fn the_readout_says_bars_and_opens_the_grid(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const CLOCK: &str = "toolbar .transport [data-test='transport-clock']";
+    const BARS: &str = "toolbar .transport [data-test='transport-bars']";
+    const TEMPO: &str = "[data-test='grid-tempo']";
+
+    driver.wait_page("page-mix").await?;
+
+    // Nothing to say in bars until there is a tempo, so nothing is said: a
+    // reading with nothing in it is furniture.
+    driver.wait_count(BARS, 0).await?;
+
+    // The grid, asked for from the clock — with the tracks window closed, which
+    // is the case that had no way in at all.
+    driver.wait_count("[data-window='tracks']", 0).await?;
+    driver.find_one_by(CLOCK).await?.context_click().await?;
+    driver.wait_count(TEMPO, 1).await?;
+
+    driver.press_nth(TEMPO, 0).await?;
+    driver.close_menu().await?;
+
+    // Four four at a hundred and twenty is what a metronome does when nobody has
+    // said otherwise, and the playhead is at the top, so the reading is the
+    // downbeat of the first bar — counted from one, because that is how music is
+    // counted.
+    driver.wait_texts(BARS, ["1.1"]).await?;
+
+    // The camera for it. Left in: a second reading in a bar that is otherwise
+    // fixed is a layout question, and a string comparison cannot say whether it
+    // reads as a reading beside the clock or as something stuck to it.
+    driver.snapshot("toolbar-bars").await?;
+
+    // And the bars reading answers the same right-click, since it is the other
+    // half of the same reading.
+    driver.find_one_by(BARS).await?.context_click().await?;
+    driver.wait_count(TEMPO, 1).await?;
+
+    // Turned off again, the reading goes with it rather than standing empty.
+    driver.press_nth(TEMPO, 0).await?;
+    driver.close_menu().await?;
+    driver.wait_count(BARS, 0).await?;
+
+    Ok(())
+}

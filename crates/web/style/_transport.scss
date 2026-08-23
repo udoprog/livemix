@@ -32,6 +32,22 @@
     min-width: 11ch;
 }
 
+// The same position in bars and beats, beside the clock and only while the grid
+// is musical.
+//
+// Narrower than the clock and by its own number: `bar.beat` is two small figures
+// where a timecode is eleven characters, and a reading given the clock's width
+// would be a number with a hand's breadth of nothing after it. Tabular for the
+// reason the clock is — the digits must not shift under each other as it runs —
+// and a minimum rather than a fixed width, since a bar count grows without
+// bound where an hour count does not.
+.transport-bars {
+    @include reading;
+    @include control-height;
+
+    min-width: 5ch;
+}
+
 // The same box when it is being typed into, so pressing it does not move
 // anything: a field that resized on the way in would make the button beside it
 // jump out from under the pointer that had just been aimed at the reading.

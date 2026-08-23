@@ -39,8 +39,8 @@ use yew::virtual_dom::Key;
 
 use crate::Global;
 use crate::components::{
-    Block, Choice, Readout, Rotary, Select, TransportBar, Waveform, insertion_toggle, row,
-    tap_glyph, timecode,
+    Block, GridMenu, Readout, Rotary, TransportBar, Waveform, insertion_toggle, row, tap_glyph,
+    timecode,
 };
 use crate::gain;
 use crate::l10n::{L10n, args};
@@ -652,10 +652,6 @@ pub(crate) enum Msg {
     /// What a drag lands on.
     /// Turn landing on and off.
     ToggleSnap,
-    /// How far apart the grid lines are, in seconds. Zero is no grid.
-    SetGrid(f64),
-    /// A grid of beats instead of seconds, or `None` to go back to seconds.
-    SetTempo(Option<api::Tempo>),
     /// An edge of a take was taken hold of, with the pointer here.
     PressEdge {
         snippet: SnippetId,
@@ -1829,28 +1825,6 @@ impl Component for Tracks {
             Msg::ToggleSnap => {
                 let mut next = self.global.tracks_config();
                 next.snap = !next.snap;
-                self.store_tracks(next);
-                true
-            }
-            Msg::SetGrid(grid) => {
-                let mut next = self.global.tracks_config();
-
-                // **A spacing gives the tempo up.** A grid is one set of lines,
-                // and two answers to how far apart they are is a grid that has
-                // to be asked twice; see `api::TracksConfig::tempo`.
-                next.grid = Some(grid);
-                next.tempo = None;
-                self.store_tracks(next);
-                true
-            }
-            Msg::SetTempo(tempo) => {
-                let mut next = self.global.tracks_config();
-
-                if next.tempo == tempo {
-                    return false;
-                }
-
-                next.tempo = tempo;
                 self.store_tracks(next);
                 true
             }
@@ -4855,220 +4829,20 @@ impl Tracks {
     /// and a question you answer by opening a menu is one you answer by not
     /// bothering. What is *in* here is a setting about the ruler, and that is
     /// the one thing this used to be mixed up with.
+    /// What a take is placed against, put up by the grid button in the head.
+    ///
+    /// The menu itself is `components::GridMenu`, because the *readout* opens it
+    /// too — a right-click on the clock, which stands in the toolbar as well as
+    /// here. What is left in this window is the button and whether it is up.
     fn snap_menu(&self, ctx: &Context<Self>) -> Html {
         if !self.snap_open {
             return Html::default();
         }
 
-        let link = ctx.link();
-        let config = self.global.tracks_config();
-
-        let current = config.grid();
-
-        // **Three sections, because there are three answers.** No grid, a grid
-        // of clock time, and a grid of beats — and they are not variations of
-        // one setting, they are different things to place against. Run together
-        // as one list, a row of spacings and a row of number fields read as one
-        // form with no idea which half is in force.
-        //
-        // The same shape the strip picker uses for inputs, outputs and buses:
-        // a heading, then what is under it; see `Tracks::picker`.
-        let none = html! {
-            <>
-                <span class="form-hint">{self.l10n.text("tracks-grid-none-hint")}</span>
-                <div class="menu-list">
-                    // A choice rather than an absence: a timeline with no lines
-                    // is an ordinary way to work, since you land on the playhead
-                    // and on other takes instead.
-                    <button
-                        type="button"
-                        class={classes!("menu-option", (!config.has_grid()).then_some("active"))}
-                        data-test="grid-off"
-                        onclick={link.callback(|_: MouseEvent| Msg::SetGrid(0.0))}
-                    >
-                        {self.l10n.text("tracks-grid-off")}
-                    </button>
-                </div>
-            </>
-        };
-
-        // **The spacings are behind one button showing the answer**, which is
-        // what every other closed choice in the application is
-        // (`components::Select`). They were a run of six, and a run of buttons
-        // is a column of which all but one are always wrong — here inside a menu
-        // that is already several sections tall, so the one question anybody
-        // opens it for was the longest thing in it.
-        //
-        // A `Select<f64>` rather than `NumberSelect`, which is this filled in
-        // for a *count*: a spacing is read in seconds or milliseconds depending
-        // on which side of a second it falls, and what it is held to is the
-        // ruler's business rather than a plain integer range.
-        let stops = api::TracksConfig::GRIDS
-            .into_iter()
-            .map(|grid| Choice::new(grid, grid_label(grid)).key(grid_label(grid)))
-            .collect::<Vec<_>>();
-
-        // What the button reads. Whichever stop is in force, or the typed number
-        // when it is none of them — and nothing at all while the grid is off or
-        // musical, since the answer then is in another section and a button
-        // naming a spacing that is not being used is a second answer on screen.
-        let spacing = (config.has_grid() && config.bar().is_none()).then_some(current);
-
-        // The field for a spacing none of the stops names, in the menu under
-        // them. Three quarters of a second is an ordinary thing to place against
-        // and was simply unreachable, which makes a run of stops a setting that
-        // only works for the material somebody happened to think of.
-        //
-        // `Select`'s own `extra`, so committing what was typed puts the menu
-        // away exactly as picking a stop does. It was a form row *outside* the
-        // list, where nothing marked it as the answer and what was in force had
-        // to be read off which stop was lit.
-        let custom = {
-            let link = link.clone();
-            let title = self.l10n.text("tracks-grid-custom");
-
-            Callback::from(move |close: Callback<()>| {
-                let link = link.clone();
-
-                // `onchange` rather than `oninput`, as `NumberSelect`'s is: a
-                // number is only a number once it is finished, and every
-                // keystroke of `0.75` is a grid on the way past.
-                let commit = Callback::from(move |e: Event| {
-                    let input: web_sys::HtmlInputElement = e.target_unchecked_into();
-
-                    let Ok(grid) = input.value().trim().parse::<f64>() else {
-                        return;
-                    };
-
-                    if !(api::TracksConfig::MIN_GRID..=api::TracksConfig::MAX_GRID).contains(&grid)
-                    {
-                        return;
-                    }
-
-                    close.emit(());
-                    link.send_message(Msg::SetGrid(grid));
-                });
-
-                html! {
-                    <input
-                        type="number"
-                        class="input-text"
-                        data-test="grid-spacing-custom"
-                        min={api::TracksConfig::MIN_GRID.to_string()}
-                        max={api::TracksConfig::MAX_GRID.to_string()}
-                        step="0.05"
-                        value={format!("{current}")}
-                        title={title.clone()}
-                        onchange={commit}
-                    />
-                }
-            })
-        };
-
-        // **A grid of beats, which is a different question about the same
-        // lines.** Even seconds say where things are; beats say where they
-        // *belong*, and a take placed against a bar line is placed musically
-        // rather than to the clock.
-        //
-        // It overrides the spacings above rather than sitting beside them: a
-        // grid is one set of lines, and two answers to how far apart they are is
-        // a grid that has to be asked twice. Pressing a spacing gives the tempo
-        // up, and pressing this takes it back.
-        let tempo = config.tempo.unwrap_or_default();
-        let musical = config.tempo.is_some();
-
-        let set = |change: fn(&mut api::Tempo, f64)| {
-            link.batch_callback(move |e: InputEvent| {
-                let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
-                let value = input.value().parse::<f64>().ok()?;
-
-                let mut next = tempo;
-                change(&mut next, value);
-                Some(Msg::SetTempo(Some(next)))
-            })
-        };
-
         html! {
-            <ContextMenu
-                icon="view-columns"
-                prompt={self.l10n.text("tracks-grid")}
+            <GridMenu
                 anchor={self.snap_anchor.clone()}
-                on_close={link.callback(|()| Msg::SnapMenu(false))}
-            >
-                {none}
-
-                <span class="form-hint">{self.l10n.text("tracks-grid-seconds")}</span>
-                <div class="menu-form">
-                    <Select<f64>
-                        current={spacing.unwrap_or(0.0)}
-                        options={stops}
-                        prompt={self.l10n.text("tracks-grid-spacing")}
-                        help={self.l10n.text("tracks-grid-spacing-hint")}
-                        onchange={link.callback(Msg::SetGrid)}
-                        test="grid-spacing"
-                        extra={custom} />
-                </div>
-
-                <span class="form-hint">{self.l10n.text("tracks-grid-beats")}</span>
-                <div class="menu-list">
-                    // Turning it on is a press like every other answer here, so
-                    // it reads as one of them rather than as a switch beside
-                    // them. What it *is* — how fast, and how many of what — is
-                    // the row beneath, which is a form and is drawn as one.
-                    <button
-                        type="button"
-                        class={classes!("menu-option", musical.then_some("active"))}
-                        data-test="grid-tempo"
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::SetTempo((!musical).then_some(tempo))
-                        })}
-                    >
-                        {self.l10n.text("tracks-tempo-use")}
-                    </button>
-                </div>
-
-                <div class="menu-form">
-                    <label class="menu-field">
-                        <span class="form-hint">{self.l10n.text("tracks-tempo-bpm")}</span>
-                        <input
-                            type="number"
-                            class="input-text input-short"
-                            data-test="grid-bpm"
-                            min={api::Tempo::MIN_BPM.to_string()}
-                            max={api::Tempo::MAX_BPM.to_string()}
-                            value={format!("{:.0}", tempo.bpm)}
-                            oninput={set(|t, v| t.bpm = v)}
-                        />
-                    </label>
-
-                    // The signature, read as it is written: how many of what.
-                    <label class="menu-field">
-                        <span class="form-hint">{self.l10n.text("tracks-tempo-meter")}</span>
-
-                        <span class="tracks-tempo-meter">
-                            <input
-                                type="number"
-                                class="input-text input-narrow"
-                                data-test="grid-beats"
-                                min="1"
-                                max={api::Tempo::MAX_BEATS.to_string()}
-                                value={tempo.beats.to_string()}
-                                oninput={set(|t, v| t.beats = v.max(1.0) as u32)}
-                            />
-                            <span class="tracks-tempo-over">{"/"}</span>
-                            <input
-                                type="number"
-                                class="input-text input-narrow"
-                                data-test="grid-unit"
-                                min="1"
-                                max="32"
-                                value={tempo.unit.to_string()}
-                                oninput={set(|t, v| t.unit = v.max(1.0) as u32)}
-                            />
-                        </span>
-                    </label>
-                </div>
-            </ContextMenu>
+                onclose={ctx.link().callback(|()| Msg::SnapMenu(false))} />
         }
     }
 
@@ -6303,23 +6077,6 @@ fn span_label(span: f64) -> String {
         format!("{:.1}m", span / 60.0)
     } else {
         format!("{:.0}m", span / 60.0)
-    }
-}
-
-/// How far apart the grid's lines are, said in whichever unit reads.
-///
-/// Whole seconds as seconds and anything under one as a fraction of a second,
-/// which is how the numbers are actually said out loud — a quarter-second grid
-/// is "two fifty", not "nought point two five".
-///
-/// One function because the same string is the label on the answer *and* the
-/// name a browser test presses it by (`Choice::key`), and two spellings of a
-/// grid spacing would be a stop the test cannot find the day either moves.
-fn grid_label(grid: f64) -> String {
-    if grid >= 1.0 {
-        format!("{grid:.0}s")
-    } else {
-        format!("{:.0}ms", grid * 1000.0)
     }
 }
 
