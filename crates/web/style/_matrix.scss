@@ -481,14 +481,22 @@
     align-items: center;
     gap: $text-gap-sm;
 
-    // **A node's name is capped, and what is past the cap is cut.**
+    // **A node's name is capped across and flows down.**
     //
     // A node is named by whatever published it, and what the graph publishes is
     // a device description — so this column was as wide as the longest name on
     // the machine, and the ticks the matrix is *for* were pushed off the side of
-    // the panel. The whole name is a hover away on this button's own `title`,
-    // which is the rule a tab and a strip's band already keep: the row gives up
-    // its names before it gives up what it is a row of.
+    // the panel. The cap is what holds the column to a width the ticks can be
+    // read beside.
+    //
+    // What is past it **wraps** rather than being cut. A name was ellipsed here
+    // for one release, and a row of devices whose names differ at the end —
+    // which is every machine with two of anything — was a column of identical
+    // stubs: the cap took away exactly the part that tells one row from the
+    // next. A group head is beside a *run* of ports and has that run's height to
+    // grow into, so the lines cost nothing until the name is taller than its own
+    // node's ports. The `title` still carries the whole of it, for the name too
+    // long even for this.
     max-width: $node-name-width;
 
     // The chevron says whether the node is open and is the same size whatever
@@ -499,8 +507,18 @@
 
     > span {
         min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
+
+        // Against `.matrix-group-side`'s `nowrap`, which is right for a name
+        // that is one line by nature — every other head in every matrix — and
+        // is the one thing stopping this one from being several.
+        white-space: normal;
+
+        // A device description is words and wraps between them; a `node.name`
+        // is one unbroken token (`alsa_output.pci-0000_0d_00.4.analog-stereo`)
+        // and is what a node with no description is drawn by, so it has to be
+        // breakable or it would set the column's width by itself and undo the
+        // cap.
+        overflow-wrap: anywhere;
     }
 
     &:hover,

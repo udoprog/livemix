@@ -227,7 +227,7 @@ e2e::harness! {
         the_manual_is_a_rail_of_pages_that_link_to_each_other(tutorial),
         a_search_crosses_the_manual_and_marks_what_it_found(tutorial),
         a_demo_in_the_manual_is_the_real_control(tutorial),
-        a_nodes_name_is_capped_and_centred(tutorial),
+        a_nodes_name_wraps_inside_the_cap_on_its_column(tutorial),
         a_rule_can_be_written_in_the_manual(tutorial),
         a_demo_has_something_going_through_it(tutorial),
     },

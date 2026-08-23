@@ -576,20 +576,26 @@ pub async fn a_demo_has_something_going_through_it(
     Ok(())
 }
 
-/// **A node's name is capped, and stands in the middle of its column.**
+/// **A node's name is capped, stands in the middle of its column, and what is
+/// past the cap wraps rather than being cut.**
 ///
 /// A node is named by whatever published it, and what the graph publishes is a
 /// device description — *Built-in Audio Analog Stereo* — so the patchbay's name
 /// column was as wide as the longest name on the machine and the ticks the
 /// matrix is *for* were pushed off the side of the panel.
 ///
+/// The cap alone was not the answer: ellipsed, a machine with two of anything
+/// showed a column of identical stubs, since what tells one device from another
+/// is usually the end of its name. A group head stands beside a whole run of
+/// ports, so it has room to grow down that a single-line head does not.
+///
 /// Read on the manual's own patchbay, because that is the only place in this
 /// suite where there is a graph to draw: `e2e::run` starts livemix
 /// `without_audio`, so the real window has no nodes in it. The demo's are the
 /// same component drawing the same markup against a made-up machine, and one of
-/// them is deliberately long enough to be cut.
+/// them is deliberately long enough to need a second line.
 #[tracing::instrument(skip_all)]
-pub async fn a_nodes_name_is_capped_and_centred(
+pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -664,24 +670,39 @@ pub async fn a_nodes_name_is_capped_and_centred(
         );
     }
 
-    // **And one of them is actually being cut**, or none of this proves the cap
-    // does anything: three short names sit inside any cap there is, and a test
-    // that only asked whether they fitted would pass with the cap taken off. The
-    // demo's interface is named the way a real one is, at a line's length.
-    let mut clipped = 0;
+    // **And one of them is actually on more than one line**, or none of this
+    // proves the cap does anything: three short names sit inside any cap there
+    // is, and a test that only asked whether they fitted would pass with the cap
+    // taken off. The demo's interface is named the way a real one is, at a
+    // line's length.
+    //
+    // Asked as *taller than the shortest name here* rather than against a line
+    // height, which is a number in the stylesheet and would have to be spelled
+    // again here to be read.
+    let mut heights = Vec::new();
 
     for name in driver.find_all(By::Css(LABEL)).await? {
+        // Nothing is cut, which is the half a cap on its own would fail: a name
+        // that overflowed its box would be one the wrap never reached.
         let drawn = name.prop("clientWidth").await?.parse::<f64>()?;
         let whole = name.prop("scrollWidth").await?.parse::<f64>()?;
 
-        if whole > drawn {
-            clipped += 1;
-        }
+        ensure!(
+            whole <= drawn + 1.0,
+            "a node's name is {whole}px of writing in a {drawn}px box, so the \
+             end of it is being cut rather than wrapped"
+        );
+
+        heights.push(name.rect().await?.height);
     }
 
+    let short = heights.iter().copied().fold(f64::INFINITY, f64::min);
+    let tall = heights.iter().copied().fold(0.0f64, f64::max);
+
     ensure!(
-        clipped > 0,
-        "no name on the patchbay is being cut, so the cap is not doing anything"
+        tall > short + 1.0,
+        "every name on the patchbay is {short}px tall, so none of them is \
+         wrapping and the cap is not doing anything"
     );
 
     Ok(())

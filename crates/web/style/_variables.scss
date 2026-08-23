@@ -410,9 +410,11 @@ $field-width-xs: 3em;
 // A node is named by whatever published it, and what the graph publishes is a
 // device description — *Family 17h/19h HD Audio Controller Analog Stereo* — so
 // the column was as wide as the longest thing on the machine and the ticks the
-// matrix is *for* were pushed off the side of the panel. A dozen characters is a
-// name you can tell from the one under it; the rest is a hover away on the
-// button's own `title`, which is the rule a tab and a strip already keep.
+// matrix is *for* were pushed off the side of the panel. What is past it wraps
+// onto the next line rather than being cut: a head stands beside a whole run of
+// ports and has that run's height to grow into, where a cut takes away the end
+// of the name — which on a machine with two of anything is the part that tells
+// one row from the next.
 $node-name-width: 12em;
 $levels-size: 100px;
 // The peak marker ruled across a meter. Named because the line's thickness and
