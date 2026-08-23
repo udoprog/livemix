@@ -702,3 +702,84 @@ pub async fn the_readout_says_bars_and_opens_the_grid(
 
     Ok(())
 }
+
+/// **A lane names its channel in the channel's own colour, both ways through.**
+///
+/// A lane is about one channel, and what tells one channel from the next on a
+/// mixer is its band — so a menu naming three of them in words alone asked the
+/// reader to match names against a surface that does not go by names. The
+/// swatch is the same one the windows menu and the control menu draw.
+///
+/// *Plays* is the half that had two things wrong with it. It said **Back where
+/// it is recorded**, which is the answer to a question the reader did not ask —
+/// what they are asking is which channel, and the lane knows. It says the
+/// channel now, with a glyph to say it is following the tap rather than pointed
+/// somewhere itself.
+///
+/// And the two stand together: the format used to be wedged between them, which
+/// split one pair of rows into two halves with a fact in the middle.
+#[tracing::instrument(skip_all)]
+pub async fn a_lane_names_its_channel_in_the_channels_colour(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SOURCE: &str = "[data-test='lane-menu-source']";
+    const FEED: &str = "[data-test='lane-menu-feed']";
+    const SWATCH: &str = "[data-test='swatch']";
+    const HINTS: &str = ".context-menu .form-hint";
+
+    driver.wait_page("page-mix").await?;
+
+    // The shipped desk, whose four channels each have a colour of their own —
+    // which is the case a swatch exists for.
+    driver.press_nth(STRIP_RECORD, 0).await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(SOURCE, 1).await?;
+
+    // The camera for it. Left in: a colour beside a name is the whole of the
+    // change, and a count of swatches cannot say whether the dot reads as this
+    // channel's band or as decoration.
+    driver.snapshot("lane-menu-coloured").await?;
+
+    // Both halves name the same channel, because nobody has said otherwise —
+    // and *Plays* names it rather than saying it is following.
+    let records = driver.find_one_by(SOURCE).await?.text().await?;
+    let plays = driver.find_one_by(FEED).await?.text().await?;
+
+    ensure!(
+        records == plays && records.contains("Ch 1"),
+        "the lane records {records:?} and plays {plays:?}, which is not one \
+         channel said twice"
+    );
+
+    // And each says it in the channel's own colour.
+    for (what, selector) in [("records", SOURCE), ("plays", FEED)] {
+        let swatch = driver
+            .find_all(By::Css(&format!("{selector} {SWATCH}")))
+            .await?;
+
+        ensure!(
+            swatch.len() == 1,
+            "the {what} row has {} swatches, so it is not naming its channel in \
+             the channel's colour",
+            swatch.len()
+        );
+    }
+
+    // The two stand together, with the format after them rather than between:
+    // the headings run Records, Plays, and then what a lane is *about* rather
+    // than what it points at.
+    let headings = driver.find_all_texts(HINTS).await?;
+    let records_at = headings.iter().position(|h| h == "Records");
+    let plays_at = headings.iter().position(|h| h == "Plays");
+
+    ensure!(
+        matches!((records_at, plays_at), (Some(r), Some(p)) if p == r + 1),
+        "Records and Plays are not one run: {headings:?}"
+    );
+
+    Ok(())
+}

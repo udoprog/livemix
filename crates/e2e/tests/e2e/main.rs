@@ -206,6 +206,7 @@ e2e::harness! {
     tracks::{
         a_grid_can_be_any_interval_in_seconds,
         the_readout_says_bars_and_opens_the_grid,
+        a_lane_names_its_channel_in_the_channels_colour(desk),
         a_named_button_takes_the_room_the_glyph_beside_it_does_not,
         a_wav_can_be_brought_onto_a_lane,
         a_take_names_the_file_it_plays_and_who_else_plays_it,

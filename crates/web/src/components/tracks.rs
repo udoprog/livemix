@@ -39,8 +39,8 @@ use yew::virtual_dom::Key;
 
 use crate::Global;
 use crate::components::{
-    Block, GridMenu, Readout, Rotary, TransportBar, Waveform, insertion_toggle, row, tap_glyph,
-    timecode,
+    Block, GridMenu, Readout, Rotary, Swatch, TransportBar, Waveform, insertion_toggle, row,
+    tap_glyph, timecode,
 };
 use crate::gain;
 use crate::l10n::{L10n, args};
@@ -3843,6 +3843,13 @@ impl Tracks {
                     });
 
                     html! {
+                        // **Every row carries the channel's colour**, for the
+                        // reason the button that opens this menu does: a mixer
+                        // tells one channel from the next by its band, and a list
+                        // of names alone is a list somebody has to read all of.
+                        // The same swatch the surfaces menu and the control menu
+                        // draw, so a colour means one thing everywhere it is a
+                        // dot beside a name.
                         <button
                             key={name.clone()}
                             type="button"
@@ -3853,7 +3860,8 @@ impl Tracks {
                             data-test="track-pick"
                             {onclick}
                         >
-                            {name}
+                            {self.strip_swatch(Some(target))}
+                            <span class="fill">{name}</span>
                         </button>
                     }
                 })
@@ -5057,7 +5065,15 @@ impl Tracks {
                         .fill()
                         .body(html! {
                             <>
-                                {icon("arrow-right-circle")}
+                                // **The channel's own colour, where the channel
+                                // is named.** A lane is about one channel, and
+                                // what tells one from the next on a mixer is its
+                                // band — so a menu naming it in words alone asked
+                                // the reader to match a name against a surface
+                                // that does not go by names. The arrow that stood
+                                // here said only that this was a source, which
+                                // the heading above it already says.
+                                {self.strip_swatch(track.target)}
                                 <span class="lane-item-label">{self.source_name(track)}</span>
                             </>
                         })
@@ -5066,13 +5082,6 @@ impl Tracks {
                         })),
                     self.point_button(ctx, track_id, Point::Tap, track.insertion),
                 ])}
-
-                // **And what that comes out as.** Under the same heading rather
-                // than one of its own, because it is the rest of the same
-                // sentence: this channel, at this point, recorded like this. A
-                // second heading would be reading it as a separate question when
-                // every part of it follows from the answer above.
-                {self.records(track)}
 
                 // **Where the lane is *heard*, which is a different question
                 // from where it records.** They are the same place until
@@ -5091,7 +5100,18 @@ impl Tracks {
                         .fill()
                         .body(html! {
                             <>
-                                {icon("arrow-right-circle")}
+                                // **The channel it is actually heard through**,
+                                // even when nobody has said which. A lane with no
+                                // feed of its own is heard where it is recorded,
+                                // and *Back where it is recorded* is the answer
+                                // to a question the reader did not ask — the
+                                // question is which channel, and the lane knows.
+                                // The glyph is what says it is following the tap
+                                // rather than pointed somewhere itself.
+                                if track.feed.is_none() {
+                                    {icon("arrow-uturn-left")}
+                                }
+                                {self.strip_swatch(track.feeds().map(|(target, _)| target))}
                                 <span class="lane-item-label">{self.feed_name(track)}</span>
                             </>
                         })
@@ -5109,6 +5129,15 @@ impl Tracks {
                         track.feed.map(|f| f.insertion).unwrap_or(track.insertion),
                     ),
                 ])}
+
+                // **And what all that comes out as**, after both directions
+                // rather than between them. It is a reading and not a choice —
+                // what a take *is* on the disk, decided by the channel above and
+                // nothing here — so standing it between the two questions split
+                // one pair of rows into two halves with a fact wedged in the
+                // middle, and the eye read the feed as belonging to it rather
+                // than to the tap it is the other direction of.
+                {self.records(track)}
 
                 // **What is done to the lane itself**, as one group. The two
                 // arrows carry no words: what they do is the picture, and *up*
@@ -5892,19 +5921,75 @@ impl Tracks {
         ))
     }
 
-    /// What the lane is heard through, as a word.
+    /// Which channel the lane is heard through, as a word.
     ///
-    /// A lane with no feed of its own says so rather than repeating the tap's
-    /// name: they are the same strip either way, and the button has to be able
-    /// to say which of the two facts you are looking at.
+    /// **Always a channel**, never *Back where it is recorded*: which of the two
+    /// facts you are looking at is said by the glyph beside the name, and by the
+    /// picker, where it is a choice among the channels rather than a reading.
     fn feed_name(&self, track: &Track) -> String {
-        match track.feed {
-            Some(feed) => self.strip_name(feed.target),
-            None => self.l10n.text("tracks-feed-tap").to_string(),
+        // **The channel, even when nobody has said which.** A lane with no feed
+        // of its own is heard where it is recorded, and this said exactly that —
+        // *Back where it is recorded*, which is the answer to a question the
+        // reader did not ask. What they are asking is which channel, and
+        // `Track::feeds` already knows: it is the one place either side of the
+        // wire resolves the tap into the feed.
+        //
+        // The glyph beside it is what says it is following rather than pointed,
+        // and the picker still offers *Back where it is recorded* as the choice,
+        // since there it is a choice among the channels rather than a reading.
+        match track.feeds() {
+            Some((target, _)) => self.strip_name(target),
+            None => self.l10n.text("tracks-source-none").to_string(),
         }
     }
 
     /// What one strip is called.
+    /// What colour a strip is drawn in, wherever a lane names it.
+    ///
+    /// A lane is *about* one channel, and what tells one channel from the next
+    /// on a mixer is its colour — so a menu naming three of them in words alone
+    /// was asking the reader to match names against a surface that tells them
+    /// apart by band. The strip's own `Style`, so a lane's swatch and the band
+    /// on the strip it records cannot come to disagree.
+    fn strip_style(&self, target: TrackTarget) -> api::Style {
+        match target {
+            TrackTarget::Port { id } => self
+                .global
+                .ports()
+                .borrow()
+                .get(&id)
+                .map(|p| p.style)
+                .unwrap_or_default(),
+            TrackTarget::Bus { id } => self
+                .global
+                .buses()
+                .borrow()
+                .get(&id)
+                .map(|b| b.style)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// That colour as a dot, or nothing at all.
+    ///
+    /// Nothing for a strip nobody has coloured, and nothing for a lane pointed
+    /// nowhere: a swatch drawn in the never-chosen colour is a transparent hole
+    /// where a reader is looking for a colour, which says *this one has none* in
+    /// the same shape as *this one is missing*.
+    fn strip_swatch(&self, target: Option<TrackTarget>) -> Html {
+        let Some(target) = target else {
+            return Html::default();
+        };
+
+        let style = self.strip_style(target);
+
+        if style.color == api::Color::EMPTY {
+            return Html::default();
+        }
+
+        html! { <Swatch color={style.color} label={self.strip_name(target)} /> }
+    }
+
     fn strip_name(&self, target: TrackTarget) -> String {
         match target {
             TrackTarget::Port { id } => self
