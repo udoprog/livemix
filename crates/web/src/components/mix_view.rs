@@ -5,12 +5,20 @@
 //! persisted like a setting, so the surface comes back the way it was left, and
 //! because the mixer is not the only thing that has ever needed to read it.
 //!
-//! There is more than one mixer. Each is a *view* (a name, which groups of
-//! strips it shows, and which individual strips it hides), so a session can
-//! carry a tab for tracking and a tab for the broadcast feed, each holding
-//! exactly the strips that job needs. Each is stored under `mix[<id>]`, keyed by
-//! an identifier of its own, so hiding a strip in one mixer writes that mixer
-//! and closing one takes its row with it.
+//! There is more than one mixer. Each is a *view* (a name, a colour, which
+//! groups of strips it shows, and which individual strips it hides), so a
+//! session can carry a tab for tracking and a tab for the broadcast feed, each
+//! holding exactly the strips that job needs. Each is stored under `mix[<id>]`,
+//! keyed by an identifier of its own, so hiding a strip in one mixer writes
+//! that mixer and nothing else.
+//!
+//! **A mixer outlives the window it is drawn in**, exactly as a surface does:
+//! it is arranged rather than configured, and closing the box it was drawn in
+//! is not a decision to throw the arrangement away. The windows menu is where a
+//! closed one is opened again and where one is unmade for good. The single
+//! exception is a view given over to a strip's routes ([`Feeding`]), which is a
+//! panel a press put up rather than a mixer somebody made and still goes with
+//! its window; see [`MixView::listed`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -20,7 +28,7 @@ use musli::{Decode, Encode};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::Flow;
+use crate::components::{Flow, auto_color};
 use crate::ui::{GraphFilter, WindowKind};
 
 use crate::l10n::L10n;
@@ -397,6 +405,13 @@ struct StoredView {
     version: u32,
     #[musli(default, skip_encoding_if = is_default)]
     name: String,
+    /// Added without a version bump, for the reason `pages` above was: a payload
+    /// written before it existed has none, reads as [`api::Color::EMPTY`], and
+    /// that is exactly the mixer [`auto_color`] answers for. There is nothing an
+    /// older build could read wrongly either — it did not read this field and
+    /// drew no colour at all, which is the state it is already in.
+    #[musli(default, skip_encoding_if = is_default)]
+    color: api::Color,
     #[musli(default = shown, skip_encoding_if = is_shown)]
     show_inputs: bool,
     #[musli(default = shown, skip_encoding_if = is_shown)]
@@ -431,6 +446,16 @@ pub(crate) struct MixConfig {
     /// What the tab is called. Empty means it has never been named, and the
     /// surface falls back to numbering it.
     pub(crate) name: String,
+    /// What this mixer is drawn in wherever it is *named* — the rows of the
+    /// windows menu and the glyph on its own tab.
+    ///
+    /// [`api::Color::EMPTY`] is the never-chosen sentinel every other colour in
+    /// livemix uses, and here it does more than mean "unstyled": it means the
+    /// colour is [`auto_color`]'s, worked out from the identifier. So a mixer
+    /// has a colour from the moment it exists, which is what makes a run of
+    /// unnamed ones tellable apart at all — the same complaint a surface's
+    /// colour answers, and now the same menu it is answered in.
+    pub(crate) color: api::Color,
     pub(crate) show_inputs: bool,
     pub(crate) show_outputs: bool,
     pub(crate) show_buses: bool,
@@ -469,6 +494,7 @@ impl Default for MixConfig {
     fn default() -> Self {
         Self {
             name: String::new(),
+            color: api::Color::EMPTY,
             // The ports on either side and the strip of every bus: the whole
             // signal path at a glance, without the routes inside each bus.
             show_inputs: true,
@@ -567,6 +593,15 @@ impl MixConfig {
         }
     }
 
+    /// The same mixer in another colour, or back to the one its identifier
+    /// gives it ([`api::Color::EMPTY`]).
+    pub(crate) fn with_color(&self, color: api::Color) -> Self {
+        Self {
+            color,
+            ..self.clone()
+        }
+    }
+
     /// The same view showing `page_size` strips at a time, back at the top of
     /// every run.
     ///
@@ -625,6 +660,7 @@ impl MixConfig {
         StoredView {
             version: MIX_VERSION,
             name: self.name.clone(),
+            color: self.color,
             show_inputs: self.show_inputs,
             show_outputs: self.show_outputs,
             show_buses: self.show_buses,
@@ -643,6 +679,7 @@ impl MixConfig {
     fn from_stored(stored: StoredView) -> Self {
         Self {
             name: stored.name,
+            color: stored.color,
             show_inputs: stored.show_inputs,
             show_outputs: stored.show_outputs,
             show_buses: stored.show_buses,
@@ -670,8 +707,8 @@ impl MixConfig {
 /// say, and this only holds what each of them is showing; an unstored one
 /// reads its defaults through [`Self::get`]. It used to invent the first view
 /// so that a counter had somewhere to count from, and that is gone with the
-/// counter; inventing one now would be a row written for a mixer that was
-/// closed, which is precisely what closing one is supposed to take away.
+/// counter; inventing one now would be a row written for a mixer nobody made,
+/// which the windows menu would then offer and ask before removing.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct MixConfigs {
     views: BTreeMap<MixViewId, MixConfig>,
@@ -753,8 +790,8 @@ impl MixConfigs {
         next
     }
 
-    /// The same set without one view. Any of them, including the first: the
-    /// arrangement goes with the window that held it.
+    /// The same set without one view. Any of them, including the first: no
+    /// mixer is special, and the one that ships is unmade like any other.
     pub(crate) fn without(&self, id: MixViewId) -> Self {
         let mut next = self.clone();
         next.views.remove(&id);
@@ -868,6 +905,85 @@ impl MixView {
         }
 
         l10n.text("mix-untitled")
+    }
+
+    /// **What tells two unnamed mixers apart**, which is the whole reason a
+    /// mixer has a colour: [`Self::name_of`] answers *Mixer* for every one of
+    /// them, so a menu offering three of them offered the same row three times.
+    ///
+    /// The stored colour, or the one the identifier gives it. Resolved here and
+    /// nowhere else, so a swatch in the windows menu and the glyph on the
+    /// mixer's own tab cannot come to disagree.
+    pub(crate) fn color_of(&self, id: MixViewId) -> api::Color {
+        let stored = self.configs.get(id).color;
+
+        if stored != api::Color::EMPTY {
+            return stored;
+        }
+
+        auto_color(id.get())
+    }
+
+    /// The colour as it is *stored*, which is what a picker is opened on: the
+    /// difference between "this colour" and "the one it would have anyway" is
+    /// exactly what the picker's clear button is for, and a resolved colour
+    /// handed to it would leave nothing to clear.
+    pub(crate) fn chosen_color(&self, id: MixViewId) -> api::Color {
+        self.configs.get(id).color
+    }
+
+    pub(crate) fn set_color(&self, id: MixViewId, color: api::Color) {
+        self.set_config(id, self.configs.get(id).with_color(color));
+    }
+
+    /// **Write this mixer's row if it has none**, so that every mixer on screen
+    /// is one the windows menu can offer and one `WindowManager::prune` can tell
+    /// from a mixer that was unmade.
+    ///
+    /// There is exactly one mixer this is ever true of: [`FIRST_VIEW`], the one
+    /// the shipped arrangement puts up, which is drawn from `DecodedLayout`'s
+    /// default rather than made by a press and so has never been written down.
+    /// [`MixView::set_config`] cannot close that gap — it compares against
+    /// [`MixConfigs::get`], which answers the defaults for a row that is not
+    /// there, so writing the defaults is exactly the write it drops.
+    ///
+    /// Called from `Mix::create`, which is where a mixer is first *drawn*: a
+    /// mixer on screen exists, and that is the whole of the claim. Idempotent,
+    /// so two browsers on one session write the same row once each and agree.
+    pub(crate) fn ensure(&self, id: MixViewId) {
+        if self.exists(id) {
+            return;
+        }
+
+        self.set_configs
+            .emit(self.configs.with(id, self.configs.get(id)));
+    }
+
+    /// Whether there is a mixer by this name at all.
+    ///
+    /// Asked of the *stored* set rather than of what is on screen: a mixer that
+    /// is not open is still a mixer, which is the whole of what closing one now
+    /// means. See [`crate::components::SurfaceView::exists`], which this is a
+    /// copy of because the two are the same kind of thing.
+    pub(crate) fn exists(&self, id: MixViewId) -> bool {
+        self.configs.ids().contains(&id)
+    }
+
+    /// Every mixer the windows menu offers, which is every mixer *somebody
+    /// made*.
+    ///
+    /// A view given over to a strip's routes is left out: it is a panel put up
+    /// by pressing a strip's Feeds button rather than a mixer, there is one of
+    /// it however many strips have been looked at, and it is named after
+    /// whatever it is aimed at right now. Listing it would offer a row that
+    /// renames itself, beside a bin that unmakes a panel the same press would
+    /// put back. See [`MixConfigs::sends`], which is the one that finds it.
+    pub(crate) fn listed(&self) -> Vec<MixViewId> {
+        self.configs
+            .ids()
+            .into_iter()
+            .filter(|&id| self.configs.get(id).feeding.is_none())
+            .collect()
     }
 
     /// Whether one view may be rearranged: strips added, removed, hidden and
@@ -1073,7 +1189,7 @@ mod tests {
 
     use api::{Direction, MixId, PortId, ValueExt};
 
-    use super::{FIRST_VIEW, Flow, Group, MixConfig, MixConfigs, PAGE_ALL, StripKey};
+    use super::{FIRST_VIEW, Flow, Group, MixConfig, MixConfigs, PAGE_ALL, StripKey, auto_color};
 
     /// A stored payload, as the column holds it. Written out as JSON in these
     /// tests because that is what livemix left behind and what this has to go on
@@ -1367,10 +1483,10 @@ mod tests {
     }
 
     /// Nothing is invented to fill a set out: not the first view, not a view
-    /// whose row has not arrived. A closed mixer's row is gone, and a set built
-    /// without it must not put it back on the next join.
+    /// whose row has not arrived. A mixer that was unmade is gone, and a set
+    /// built without it must not put it back on the next join.
     ///
-    /// What stops the *next* mixer inheriting a closed one's arrangement is no
+    /// What stops the *next* mixer inheriting an unmade one's arrangement is no
     /// longer anything here: [`MixConfigs::new_id`] draws, so there is no
     /// counter to be tested for reuse.
     #[test]
@@ -1381,5 +1497,80 @@ mod tests {
         // Unstored still reads as a mixer showing everything, which is what a
         // window opened before its row is written draws.
         assert_eq!(MixConfigs::default().get(FIRST_VIEW), MixConfig::default());
+    }
+
+    /// **A colour nobody chose is not written down**, and is not
+    /// [`api::Color::EMPTY`] on screen either: that is the never-chosen
+    /// sentinel, and what it means for a mixer is the colour its identifier
+    /// gives it. Same rule, same wording, as a surface's — the two runs stand in
+    /// one menu, so they share [`auto_color`] and must not drift apart.
+    #[test]
+    fn a_colour_nobody_chose_is_not_written_down() {
+        let configs = MixConfigs::default().with(FIRST_VIEW, MixConfig::default());
+        let payload = json(&configs, FIRST_VIEW);
+
+        assert!(
+            !payload.contains("color"),
+            "a colour nobody chose was written down: {payload}"
+        );
+
+        // Distinct from `EMPTY`, which is what the row holds: an identifier with
+        // no colour against it still draws as something.
+        assert_ne!(auto_color(FIRST_VIEW.get()), api::Color::EMPTY);
+
+        // And it is the identifier's, not the position's: two mixers made one
+        // after the other are the case the whole colour exists for.
+        assert_ne!(
+            auto_color(FIRST_VIEW.get()),
+            auto_color(MixId::new(0x20).get())
+        );
+    }
+
+    /// A colour somebody *did* choose survives the round trip.
+    #[test]
+    fn a_chosen_colour_is_stored_and_read_back() {
+        let chosen = api::Color::new(0x12, 0x34, 0x56, 0xff);
+        let configs =
+            MixConfigs::default().with(FIRST_VIEW, MixConfig::default().with_color(chosen));
+
+        let payload = configs.encode(FIRST_VIEW).expect("a stored view");
+        let read = MixConfigs::decode(&payload).expect("decodes");
+
+        assert_eq!(read.color, chosen);
+    }
+
+    /// **A mixer given over to a strip's routes is not one the menu offers.**
+    ///
+    /// There is one of it however many strips have been looked at, it is named
+    /// after whatever it is aimed at right now, and it goes with its window —
+    /// so a row for it would rename itself, beside a bin that unmakes a panel
+    /// the next Feeds press would put straight back.
+    ///
+    /// Asserted on the set rather than on [`MixView::listed`], which needs the
+    /// context a browser provides; the filter is the same one.
+    #[test]
+    fn a_routes_panel_is_not_offered_as_a_mixer() {
+        let routes = MixId::new(0x20);
+
+        let configs = MixConfigs::default()
+            .with(FIRST_VIEW, MixConfig::default())
+            .with(
+                routes,
+                MixConfig::sends(super::Feeding::Routes(
+                    StripKey::Bus(api::BusId::new(1)),
+                    Flow::Receives,
+                )),
+            );
+
+        assert_eq!(configs.ids(), vec![FIRST_VIEW, routes]);
+        assert_eq!(configs.sends(), Some(routes));
+
+        let listed = configs
+            .ids()
+            .into_iter()
+            .filter(|&id| configs.get(id).feeding.is_none())
+            .collect::<Vec<_>>();
+
+        assert_eq!(listed, vec![FIRST_VIEW]);
     }
 }

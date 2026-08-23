@@ -13,7 +13,8 @@ status-dsp-open = DSP cycle times and health. Click for details.
 status-dsp-tight = The slowest recent cycle used { $percent }% of the { $budget } a cycle has. There is almost no headroom left, so the next scheduling hiccup will drop audio. Click for details.
 status-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has: the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
 status-dsp-glitches = { $count } cycles dropped in the last minute. Click for details.
-status-add-mix = Open another mixer, showing everything, to narrow into a tab of its own
+status-mixers = Every mixer there is, open or not: show one, recolour it, unmake it, or make another
+status-add-mix = Make a mixer showing everything, to narrow into a tab of its own
 status-settings = Settings: everything about livemix that is set rather than mixed
 status-routing = Routing: how the ports and buses are wired to each other through buses
 # The two sides of the patchbay, which is one question asked both ways round, so
@@ -29,9 +30,19 @@ windows-hint = Everything livemix shows is a window. A strip opens its own effec
 windows-working = Worked on
 windows-routing = Routing
 windows-about = About livemix
-# Both make a new one every time, so neither is ever marked as already open.
-windows-add-mix = New mixer
-windows-add-surface = New control surface
+# **Neither of these opens a window.** A mixer and a surface are things somebody
+# made and that outlive the windows they are drawn in, so each row leads into the
+# run of them — show one, recolour it, unmake it, or make another — where every
+# other row here is one window and puts it up. Named for the thing rather than
+# for the act: a row saying "New mixer" is a row with no way back to the mixer
+# built yesterday.
+windows-mix = Mixer
+windows-surface = Surface
+# Out of one of those runs, back to the windows. Worded as the direction rather
+# than as what is behind it, because what is behind it is where the reader just
+# was.
+windows-back = Back
+status-windows-back = Back to the windows
 # The one row in this menu that is not a window: the introduction is drawn over
 # the workspace, so there is nothing to toggle and nothing to mark as open.
 windows-help = Help
@@ -147,6 +158,26 @@ mix-add-dca-hint = Add a DCA: a fader that carries no signal, only the strips as
 # rather than counted, so there is no order to number by that would not rename a
 # tab because a different one was opened.
 mix-untitled = Mixer
+# **What tells two unnamed mixers apart.** Every mixer has a colour from the
+# moment it is made, worked out from its own identifier — so the run of them in
+# the windows menu is legible before anybody has named anything, which is the
+# case that was broken. Clearing it puts it back to that one rather than to no
+# colour at all. Same argument, same wording, as `surface-color`.
+mix-color = What colour this mixer is drawn in wherever it is named
+
+# The windows menu's run of mixers. A mixer outlives the window it is drawn in,
+# so this is where a closed one is opened again and where one is unmade for good.
+mixers-title = Mixers
+mixers-hint = Every mixer in this session. Closing the window one is drawn in leaves the mixer itself alone, so this is where it is found again.
+mixers-none = No mixers yet. Make one here: it starts showing every strip there is, and is narrowed down from its own edit bar.
+mixers-open-hint = Show this mixer
+mixers-forget-hint = Unmake this mixer (requires confirmation)
+mixers-forget-prompt = Remove?
+# What it costs, which is what makes the question worth asking. Nothing on the
+# desk moves: a mixer is a *view* of the one mix everybody is sharing, so what
+# goes is the arrangement and not a strip, a route or a level.
+mixers-forget-cascade = Unmaking a mixer takes its name, its colour and the arrangement it holds — which strips it shows, which it hides, and how many at a time. The strips themselves are untouched: every other mixer still shows them, and nothing about the mix changes.
+mixers-add-action = Add a mixer
 # A mixer opened onto one strip's routes, or one DCA's assignments, which is a
 # panel beside the surface rather than another view of it. Titled with the word
 # on the button that opened it; see `mix-group-sends`.
@@ -160,7 +191,8 @@ window-mix-rides = Rides · { $name }
 # copy: a fader here and the fader on its strip are the same fader.
 window-surface = Surface
 surface-untitled = Surface
-status-add-surface = Open a control surface: a grid you build by right-clicking controls
+status-surfaces = Every control surface there is, open or not: show one, recolour it, unmake it, or make another
+status-add-surface = Make a control surface: a grid you build by right-clicking controls
 surface-edit-hint = Unlock the surface: move, resize and remove controls
 surface-editing-hint = Lock the surface again, so its controls can be worked
 surface-empty = Right-click any control, anywhere, to put it here
@@ -175,17 +207,15 @@ surface-color = What colour this surface is drawn in wherever it is named
 surface-columns = How many columns the surface reads in
 surface-rows = How many rows the surface reads in, which is how tall one square is
 
-# The settings page listing every control surface this session has. A surface
-# outlives the window it is drawn in, so this is where a closed one is opened
-# again and where one is unmade for good.
+# The windows menu's run of control surfaces, beside its run of mixers and
+# worded the same way. A surface outlives the window it is drawn in, so this is
+# where a closed one is opened again and where one is unmade for good. It was a
+# page of the settings window; a mixer needed the same list, and two lists of
+# made things belong beside each other in the menu both are opened from rather
+# than one in a menu and one behind a settings tab.
 surfaces-title = Surfaces
 surfaces-hint = Every control surface in this session. Closing the window one is drawn in leaves the surface itself alone, so this is where it is found again.
 surfaces-none = No surfaces yet. Make one here, or right-click any control and put it on a new one.
-surfaces-controls = { $count ->
-    [0] Nothing on it yet
-    [one] One control
-   *[other] { $count } controls
-}
 surfaces-open-hint = Show this surface
 surfaces-forget-hint = Unmake this surface (requires confirmation)
 surfaces-forget-prompt = Remove?

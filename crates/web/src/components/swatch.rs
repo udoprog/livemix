@@ -1,4 +1,5 @@
-//! A colour, drawn as a colour and nothing else.
+//! A colour, drawn as a colour and nothing else — and the colour a thing
+//! nobody has coloured is drawn in.
 
 use api::Color;
 use yew::prelude::*;
@@ -37,4 +38,58 @@ pub(crate) fn Swatch(props: &Props) -> Html {
             aria-hidden={props.label.is_none().then_some("true")}
         />
     }
+}
+
+/// **The colour a thing nobody has coloured is drawn in**, worked out from its
+/// own identifier.
+///
+/// A mixer's and a surface's identifiers are already random `u64`s, so there is
+/// nothing to draw and nothing to store: the randomness a colour wants is
+/// randomness the thing already has. A colour *derived* from the identity is
+/// also stable in the one way a stored one would not be — it survives a payload
+/// this build cannot read, and two browsers looking at one session agree about
+/// it without either having written anything down.
+///
+/// The mixing step is a 64-bit Fibonacci hash. Identifiers are random, so the
+/// low bits alone would do; multiplying by the golden ratio and taking the top
+/// bits is what makes the *sequence* spread — two things made a moment apart
+/// still land far away from each other on the wheel, which is the whole point.
+///
+/// Fully saturated and mid-light, so one colour reads on either desk: the
+/// swatches are small, and a pale one is a grey dot on a light panel while a
+/// deep one is a hole on a dark one.
+///
+/// Here rather than beside either caller: a mixer and a surface stand in the
+/// same menu, and two spellings of this would be two things told apart by
+/// colours from two different wheels.
+pub(crate) fn auto_color(id: u64) -> Color {
+    const GOLDEN: u64 = 0x9e37_79b9_7f4a_7c15;
+
+    let hue = (id.wrapping_mul(GOLDEN) >> 40) % 360;
+    hsl(hue as f64, 0.62, 0.55)
+}
+
+/// HSL to the colour everything else here is said in.
+///
+/// Written out because it is four lines and one dependency fewer, and because
+/// what is wanted is one point on the wheel rather than a colour space: every
+/// call has the same saturation and lightness and differs only in the hue.
+fn hsl(hue: f64, saturation: f64, lightness: f64) -> Color {
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let sector = hue / 60.0;
+    let second = chroma * (1.0 - (sector % 2.0 - 1.0).abs());
+    let base = lightness - chroma / 2.0;
+
+    let (r, g, b) = match sector as u32 {
+        0 => (chroma, second, 0.0),
+        1 => (second, chroma, 0.0),
+        2 => (0.0, chroma, second),
+        3 => (0.0, second, chroma),
+        4 => (second, 0.0, chroma),
+        _ => (chroma, 0.0, second),
+    };
+
+    let byte = |v: f64| ((v + base) * 255.0).round().clamp(0.0, 255.0) as u8;
+
+    Color::new(byte(r), byte(g), byte(b), 0xff)
 }

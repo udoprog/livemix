@@ -4068,19 +4068,16 @@ impl WindowManager {
                 self.rta_open = false;
                 self.close_rta();
             }
-            // A mixer's arrangement goes with it, and so does its window
-            // row. It is the window's own: leaving it behind would mean
-            // the next mixer opened inherited a set of hidden strips
-            // nobody chose, and there would be no way to reach it to
-            // clear them.
-            //
-            // The row goes for the reason `prune` takes any other away
-            // (a closed window nothing can open again), and here rather
-            // than there because a mixer is the one window kind of which
-            // that is true the moment it is closed: a new mixer is a new
-            // identifier, so this box will never be asked for again, and
-            // left behind it is one dead row per mixer ever closed.
-            WindowKind::Mix(view) => {
+            // **A mixer given over to a strip's routes is not a mixer.** It
+            // is a panel a Feeds press put up, there is one of it however
+            // many strips have been looked at, and it is named after
+            // whatever it is aimed at right now — so closing it is the end
+            // of it, arrangement and window row alike. The row goes for the
+            // reason `prune` takes any other away (a closed window nothing
+            // can open again), and here rather than there because this is
+            // the one window kind of which that is true the moment it is
+            // closed: the next press draws a new identifier.
+            WindowKind::Mix(view) if self.view.feeding(view).is_some() => {
                 self.open_windows.close(id);
                 self.view.remove_view(view);
 
@@ -4088,14 +4085,18 @@ impl WindowManager {
                     self.forget(window);
                 }
             }
-            // **A surface is not the same case**, which it was until it had
-            // somewhere else to be reached from. A mixer is made from the
-            // status bar and holds a set of hidden strips; a surface is
-            // *built*, control by control, and closing the window it is
-            // drawn in is not a decision to throw that away. It is kept,
-            // like the arrangement of any other window, and the settings
-            // window's Surfaces page is where one is opened again or
-            // unmade for good.
+            // **Every other mixer is kept, as a surface is**, and for the
+            // same reason: it is *arranged* — named, coloured, narrowed to
+            // the strips one job needs — and closing the box it was drawn in
+            // is not a decision to throw that away. It used to go with its
+            // window, on the argument that a mixer holds nothing but a set
+            // of hidden strips and a new one is a new identifier; what that
+            // missed is that a set of hidden strips somebody chose is
+            // exactly the thing there was nowhere to get back to. The
+            // windows menu is where a closed one is opened again or unmade
+            // for good, and `prune` is what takes the window row away once
+            // the mixer itself has gone.
+            //
             // Closed, not toggled: a close button is only ever reachable
             // on a window that is up, and asking to toggle it is asking
             // for it back if that ever stops being true.
@@ -4781,13 +4782,20 @@ impl WindowManager {
                 WindowKind::Routing(filter) => {
                     filter.bus.is_some_and(|bus| buses.get(&bus).is_none())
                 }
-                // A surface unmade from the Surfaces page is one this box can
+                // A surface unmade from the windows menu is one this box can
                 // never show again: the identifier is gone and a new surface is
                 // a new one. The window's row goes with it here rather than
-                // beside the removal, because the page has no window manager to
+                // beside the removal, because the menu has no window manager to
                 // ask and this pass is already the one place a window outliving
                 // its subject is noticed.
                 WindowKind::Surface(surface) => !self.surfaces.exists(surface),
+                // The same, for the same reason, now that a mixer outlives its
+                // window too. Every mixer on screen has a stored row — a view
+                // given over to routes writes one when the press makes it, and
+                // `Mix::create` writes one for the mixer that ships — so a Mix
+                // window naming nothing is a mixer somebody unmade, and this is
+                // the one place that can take its row away.
+                WindowKind::Mix(view) => !self.view.exists(view),
                 _ => false,
             })
             .map(|(&id, _)| id)
@@ -5600,13 +5608,17 @@ impl WindowManager {
     /// rather than being reached for from inside the id.
     /// The glyph naming one window, in whatever colour that window has.
     ///
-    /// **A surface is the one window with a colour of its own**, and it has one
-    /// for the reason it has a name: to be told apart from the other surfaces.
-    /// Two of them open as tabs both read *Surface* and both wear the same grid
-    /// glyph, so the tab strip had exactly the problem the control menu had.
-    /// Tinting the glyph says it in the room a tab has, which is a square — where
-    /// a swatch beside the name would be one more thing on a row that already
-    /// gives its names up first when it runs out of width.
+    /// **A mixer and a surface are the two windows with a colour of their own**,
+    /// and each has one for the reason it has a name: to be told apart from the
+    /// others of its kind. Two of them open as tabs read *Mixer*, *Mixer* and
+    /// wear the same glyph, so the tab strip had exactly the problem the control
+    /// menu had. Tinting the glyph says it in the room a tab has, which is a
+    /// square — where a swatch beside the name would be one more thing on a row
+    /// that already gives its names up first when it runs out of width.
+    ///
+    /// A mixer given over to a strip's routes is left plain: it is titled after
+    /// whatever it is aimed at, which already tells it from everything else, and
+    /// a colour on it would be a colour nobody can change.
     ///
     /// One helper rather than the four call sites each writing the span, because
     /// a tab, a ghost, a titlebar and the row in the windows menu are the same
@@ -5615,6 +5627,11 @@ impl WindowManager {
         let style = match kind {
             WindowKind::Surface(id) => {
                 api::Style::new(api::Color::EMPTY, self.surfaces.color_of(id))
+                    .icon_style()
+                    .to_string()
+            }
+            WindowKind::Mix(view) if self.view.feeding(view).is_none() => {
+                api::Style::new(api::Color::EMPTY, self.view.color_of(view))
                     .icon_style()
                     .to_string()
             }

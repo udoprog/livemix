@@ -115,7 +115,7 @@ mod color_input;
 pub(crate) use self::color_input::ColorInput;
 
 mod swatch;
-pub(crate) use self::swatch::Swatch;
+pub(crate) use self::swatch::{Swatch, auto_color};
 
 mod switch;
 pub(crate) use self::switch::Switch;

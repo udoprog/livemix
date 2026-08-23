@@ -72,11 +72,9 @@ const MIX_TITLE: &str = "[data-window^='mix:'] .window-title-text";
 const INSPECTOR_ENTRY: &str = "status-inspector";
 const INSPECTOR_WINDOW: &str = "[data-window='inspector']";
 
-/// A second mixer, and the tabs the centre grows once there is more than one
-/// window taking turns in it. A mixer asked for here is numbered at random, so
-/// it is the one thing on a surface that the arrangement livemix ships cannot
-/// name.
-const ADD_MIX: &str = "status-add-mix";
+/// The tabs the centre grows once there is more than one window taking turns in
+/// it. A mixer asked for from the windows menu is numbered at random, so it is
+/// the one thing on a surface that the arrangement livemix ships cannot name.
 const MIX_CLOSE: &str = "[data-window^='mix:'] .window-btn[title='Close']";
 
 #[tracing::instrument(skip_all)]
@@ -475,7 +473,7 @@ pub async fn a_join_does_not_close_what_the_shipped_arrangement_cannot_name(
     // shows now has nothing in common with what a join puts up on its way past.
     driver.find_one_by(MIX_CLOSE).await?.click().await?;
     driver.wait_count(MIX_WINDOW, 0).await?;
-    driver.open_window(ADD_MIX).await?;
+    driver.add_mixer().await?;
     driver.wait_count(MIX_WINDOW, 1).await?;
 
     driver.open_window(INSPECTOR_ENTRY).await?;

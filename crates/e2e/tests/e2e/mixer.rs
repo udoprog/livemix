@@ -10,6 +10,9 @@ use e2e::prelude::*;
 /// The mixer's Edit toggle, in its titlebar.
 const EDIT: &str = "[data-test='mix-edit']";
 
+/// The row that backs out of either of the windows menu's two runs.
+const WINDOWS_BACK: &str = "[data-test='status-windows-back']";
+
 /// The row that says what this view shows. Only up while unlocked.
 const EDIT_BAR: &str = "mix-edit-bar";
 
@@ -1463,7 +1466,7 @@ pub async fn the_status_bar_opens_another_mixer(
         .wait_count("[data-window^='mix:'] .window-title-text", 1)
         .await?;
 
-    driver.open_window("status-add-mix").await?;
+    driver.add_mixer().await?;
 
     // Two now, taking turns in the centre.
     driver.wait_count(".window-tabs .tab", 2).await?;
@@ -1544,6 +1547,11 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
     // routing four are the path a signal takes: in, through, out, and the
     // wiring around a detector.
     //
+    // *Mixer* and *Surface* are named for the thing rather than for the act:
+    // neither opens a window, both lead into the run of what has been made, and
+    // a row saying "New mixer" is a row with no way back to the mixer built
+    // yesterday.
+    //
     // Help is last and is the one row here that is not a window: there is no
     // panel to open, so nothing marks it and pressing it puts the manual over
     // the workspace. See `help.rs`.
@@ -1551,8 +1559,8 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
         .wait_texts(
             ".context-menu .menu-option",
             [
-                "New mixer",
-                "New control surface",
+                "Mixer",
+                "Surface",
                 "Tracks",
                 "Inputs",
                 "Routing",
@@ -1648,7 +1656,7 @@ pub async fn the_last_mixer_can_be_closed(driver: &mut TestDriver, _: &mut Sessi
     driver.wait_count("workspace", 0).await?;
 
     // And the status bar brings one back, which is the only way left.
-    driver.open_window("status-add-mix").await?;
+    driver.add_mixer().await?;
 
     driver.wait_count("workspace", 1).await?;
     Ok(())
@@ -1681,7 +1689,7 @@ pub async fn a_maximized_window_covers_the_workspace(
 
     ensure!(width > 0.0 && height > 0.0, "the workspace has no size");
 
-    driver.open_window("status-add-mix").await?;
+    driver.add_mixer().await?;
 
     driver.wait_count(".window-tabs .tab", 2).await?;
 
@@ -1738,7 +1746,7 @@ pub async fn a_tab_dragged_along_its_row_is_replaced_by_its_ghost(
     driver.wait_page("page-mix").await?;
 
     // Two mixers, taking turns in the centre.
-    driver.open_window("status-add-mix").await?;
+    driver.add_mixer().await?;
 
     driver.wait_count(TABS, 2).await?;
 
@@ -2678,7 +2686,7 @@ pub async fn a_tab_closes_from_the_tab(driver: &mut TestDriver, _: &mut Session)
 
     // Two windows taking turns in the centre, which is what a second mixer
     // opened from the status bar does.
-    driver.open_window("status-add-mix").await?;
+    driver.add_mixer().await?;
     driver.wait_count(TABS, 2).await?;
 
     let names = driver.find_all_texts(TAB_TEXT).await?;
@@ -2749,7 +2757,7 @@ pub async fn a_right_click_opens_the_windows_own_menu(
 
     // And now a tab, which is the case the bar cannot answer: the menu belongs
     // to the window that tab names, not to whatever is in front of it.
-    driver.open_window("status-add-mix").await?;
+    driver.add_mixer().await?;
     driver.wait_count(TABS, 2).await?;
 
     let names = driver.find_all_texts(TAB_TEXT).await?;
@@ -2859,7 +2867,7 @@ pub async fn a_box_dragged_by_its_titlebar_carries_every_tab_in_it(
     driver.wait_page("page-mix").await?;
 
     // Two windows taking turns in one box, which is what a second mixer does.
-    driver.open_window("status-add-mix").await?;
+    driver.add_mixer().await?;
     driver.wait_count(TABS, 2).await?;
     driver.wait_count(".window", 1).await?;
 
@@ -2888,6 +2896,143 @@ pub async fn a_box_dragged_by_its_titlebar_carries_every_tab_in_it(
 
     driver.wait_count(".window", 2).await?;
     driver.wait_count(TABS, 0).await?;
+
+    Ok(())
+}
+
+/// **A mixer outlives the window it is drawn in.**
+///
+/// Closing that window used to unmake the mixer with it, on the argument that a
+/// mixer holds nothing but a set of hidden strips and a new one is a new
+/// identifier. What that missed is that a set of hidden strips *somebody chose*
+/// — beside a name, a colour, which groups are on show and how many at a time —
+/// is exactly the thing there was nowhere to get back to: a mixer narrowed to
+/// the four channels a job needs was one press from gone.
+///
+/// The windows menu's run of mixers is the way back, and the one place a mixer
+/// is unmade on purpose. The same test as
+/// `surface::a_closed_surface_is_kept_and_reopened_from_the_windows_menu`,
+/// deliberately: the two are the same kind of thing and are now managed side by
+/// side in the one menu, so the day they stop behaving alike is a bug.
+#[tracing::instrument(skip_all)]
+pub async fn a_closed_mixer_is_kept_and_reopened_from_the_windows_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const RUN: &str = "status-mixers";
+    const OPEN: &str = "[data-test='mixers-open']";
+    const FORGET: &str = "[data-test='mixers-forget']";
+    const FORGET_CONFIRM: &str = "[data-test='mixers-forget-confirm']";
+    const MIX_WINDOW: &str = "[data-window^='mix:']";
+    const CLOSE: &str = "//*[@data-window[starts-with(., 'mix:')]]//*[@data-test='window-close']";
+
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(MIX_WINDOW, 1).await?;
+
+    // The mixer the shipped arrangement puts up is the one with no row of its
+    // own until it is drawn — `Mix::create` writes one — so it is the case worth
+    // testing rather than one made from the menu.
+    driver.open_windows_run(RUN).await?;
+    driver.wait_count(OPEN, 1).await?;
+
+    // Back out of the run, which is the one row of a pane that is not about the
+    // things in it: the windows are there again behind it.
+    driver.press_nth(WINDOWS_BACK, 0).await?;
+    driver.wait_count("[data-test='status-tracks']", 1).await?;
+    driver.close_menu().await?;
+
+    // Closed, and it is still a mixer.
+    driver.press_nth(By::XPath(CLOSE), 0).await?;
+    driver.wait_count(MIX_WINDOW, 0).await?;
+
+    driver.open_windows_run(RUN).await?;
+    driver.wait_count(OPEN, 1).await?;
+
+    // The camera for the run: a list of made things inside a popover, which is a
+    // layout question — a name longer than the menu has to be cut rather than
+    // widen it, since a popover has nowhere to wrap to.
+    driver.snapshot("mixers-menu").await?;
+
+    // Pressing its name is how it comes back.
+    driver.press_nth(OPEN, 0).await?;
+    driver.wait_count(MIX_WINDOW, 1).await?;
+
+    // And unmaking it is a decision of its own, asked about like every other
+    // removal. The window goes with it: a panel drawing a mixer that is not
+    // there is what the removal has to take away.
+    driver.open_windows_run(RUN).await?;
+    driver.press_nth(FORGET, 0).await?;
+    driver.press_nth(FORGET_CONFIRM, 0).await?;
+
+    driver.wait_count(MIX_WINDOW, 0).await?;
+
+    // The menu stays up behind the question, so the run is still on screen with
+    // the mixer gone from it — which is the point of asking there rather than
+    // putting the menu away first, since unmaking one of several is usually
+    // unmaking two.
+    driver.wait_count(OPEN, 0).await?;
+
+    Ok(())
+}
+
+/// **What tells two mixers apart in a menu that lists both.**
+///
+/// Every unnamed mixer is called *Mixer*, so a run of three offered the same row
+/// three times and picking the right one meant trying one — which is word for
+/// word the complaint a surface's colour already answers. A mixer has a colour
+/// from the moment it exists, worked out from its own identifier
+/// (`components::auto_color`, shared with the surface so the two runs standing
+/// in one menu cannot be told apart by two different wheels), and a name typed
+/// on its edit bar is what the row says.
+///
+/// What is asserted about the colour is the *difference*, not either value:
+/// which hue a mixer lands on is the identifier's business and the identifier is
+/// random.
+#[tracing::instrument(skip_all)]
+pub async fn a_mixer_is_named_and_coloured_and_the_menu_says_so(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const RUN: &str = "status-mixers";
+    const OPEN: &str = "[data-test='mixers-open']";
+    const SWATCH: &str = "[data-test='mixers-open'] [data-test='swatch']";
+    const NAME: &str = "[data-test='mix-name']";
+
+    driver.wait_page("page-mix").await?;
+
+    // Two, neither named: the premise.
+    driver.add_mixer().await?;
+    driver.open_windows_run(RUN).await?;
+    driver.wait_texts(OPEN, ["Mixer", "Mixer"]).await?;
+
+    // Told apart all the same, before anybody has typed anything — which is the
+    // whole point, since not naming them is exactly the case that was broken.
+    let swatches = driver.find_all(By::Css(SWATCH)).await?;
+
+    ensure!(swatches.len() == 2, "a row is missing its colour");
+
+    let first = swatches[0].css("background-color").await?;
+    let second = swatches[1].css("background-color").await?;
+
+    ensure!(
+        first != second,
+        "both unnamed mixers are drawn in {first}, so the menu offers the same \
+         row twice"
+    );
+
+    driver.close_menu().await?;
+
+    // Named from its own edit bar, which is where a mixer has always been named,
+    // and read back in the menu — the row is the model rather than a copy of it.
+    driver.press_nth(EDIT, 0).await?;
+    driver.wait_count(EDIT_BAR, 1).await?;
+
+    let field = driver.find_one_by(NAME).await?;
+    field.clear().await?;
+    field.send_keys("Broadcast\u{e007}").await?;
+
+    driver.open_windows_run(RUN).await?;
+    driver.wait_texts(OPEN, ["Mixer", "Broadcast"]).await?;
 
     Ok(())
 }

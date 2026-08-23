@@ -979,6 +979,52 @@ impl TestDriver {
             .await
     }
 
+    /// Press one row of one of the windows menu's two runs — the mixers, or the
+    /// control surfaces — opening the menu and turning to that run first.
+    ///
+    /// Three presses rather than two, because a mixer and a surface are things
+    /// somebody *made* and outlive the windows they are drawn in: the row naming
+    /// each leads into the run of them rather than making another. `pane` is the
+    /// row that leads in (`status-mixers` / `status-surfaces`) and `test` is the
+    /// row inside it.
+    ///
+    /// A helper for the reason [`Self::open_window`] is: where that line is
+    /// drawn has moved once already, and a dozen call sites should not each have
+    /// to be told.
+    pub async fn windows_run(&self, pane: &str, test: &str) -> Result<()> {
+        tracing::trace!(pane, test, "Pressing a row of a windows menu run");
+
+        self.open_windows_run(pane).await?;
+        self.press_nth(By::Css(format!("[data-test='{test}']")), 0)
+            .await
+    }
+
+    /// Open the windows menu and turn it to one of its two runs, without
+    /// pressing anything in it.
+    ///
+    /// For a test that reads the run rather than acting on it — how many mixers
+    /// are listed, what colours their swatches are — and for one that presses a
+    /// row it has to find first.
+    pub async fn open_windows_run(&self, pane: &str) -> Result<()> {
+        tracing::trace!(pane, "Turning the windows menu to a run");
+
+        self.press_nth("[data-test='status-windows']", 0).await?;
+        self.press_nth(By::Css(format!("[data-test='{pane}']")), 0)
+            .await
+    }
+
+    /// Make a mixer from the windows menu, which is where every one of them
+    /// after the first comes from.
+    pub async fn add_mixer(&self) -> Result<()> {
+        self.windows_run("status-mixers", "status-add-mix").await
+    }
+
+    /// Make a control surface from the windows menu.
+    pub async fn add_surface(&self) -> Result<()> {
+        self.windows_run("status-surfaces", "status-add-surface")
+            .await
+    }
+
     /// Press one row of a strip's own menu, opening the menu first.
     ///
     /// A strip is a column the width of a fader, so everything about it that is

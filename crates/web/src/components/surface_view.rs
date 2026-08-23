@@ -18,7 +18,7 @@ use api::ValueExt;
 use musli::{Decode, Encode};
 use yew::prelude::*;
 
-use crate::components::{ControlAddress, Widget};
+use crate::components::{ControlAddress, Widget, auto_color};
 use crate::l10n::L10n;
 use crate::stored::is_default;
 
@@ -106,62 +106,13 @@ impl Cell {
     }
 }
 
-/// **The colour a surface nobody has coloured is drawn in**, worked out from its
-/// own identifier.
-///
-/// A [`SurfaceId`] is already a random `u64` ([`SurfaceConfigs::new_id`]), so
-/// there is nothing to draw and nothing to store: the randomness a colour wants
-/// is randomness the surface already has. A colour *derived* from the identity
-/// is also stable in the one way a stored one would not be — it survives a
-/// payload this build cannot read, and two browsers looking at one session agree
-/// about it without either having written anything down.
-///
-/// The mixing step is a 64-bit Fibonacci hash. Identifiers are random, so the
-/// low bits alone would do; multiplying by the golden ratio and taking the top
-/// bits is what makes the *sequence* spread — two surfaces made a moment apart
-/// still land far away from each other on the wheel, which is the whole point.
-///
-/// Fully saturated and mid-light, so one colour reads on either desk: the
-/// swatches are small, and a pale one is a grey dot on a light panel while a deep
-/// one is a hole on a dark one.
-fn auto_color(id: SurfaceId) -> api::Color {
-    const GOLDEN: u64 = 0x9e37_79b9_7f4a_7c15;
-
-    let hue = (id.get().wrapping_mul(GOLDEN) >> 40) % 360;
-    hsl(hue as f64, 0.62, 0.55)
-}
-
-/// HSL to the colour everything else here is said in.
-///
-/// Written out because it is four lines and one dependency fewer, and because
-/// what is wanted is one point on the wheel rather than a colour space: every
-/// call has the same saturation and lightness and differs only in the hue.
-fn hsl(hue: f64, saturation: f64, lightness: f64) -> api::Color {
-    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
-    let sector = hue / 60.0;
-    let second = chroma * (1.0 - (sector % 2.0 - 1.0).abs());
-    let base = lightness - chroma / 2.0;
-
-    let (r, g, b) = match sector as u32 {
-        0 => (chroma, second, 0.0),
-        1 => (second, chroma, 0.0),
-        2 => (0.0, chroma, second),
-        3 => (0.0, second, chroma),
-        4 => (second, 0.0, chroma),
-        _ => (chroma, 0.0, second),
-    };
-
-    let byte = |v: f64| ((v + base) * 255.0).round().clamp(0.0, 255.0) as u8;
-
-    api::Color::new(byte(r), byte(g), byte(b), 0xff)
-}
-
 /// One control surface: what it is called, how wide it is, and what is on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceConfig {
     pub(crate) name: String,
     /// What this surface is drawn in wherever it is *named* — the rows of the
-    /// control menu, the Surfaces page, the glyph on its own tab.
+    /// control menu, the windows menu's run of surfaces, the glyph on its own
+    /// tab.
     ///
     /// [`api::Color::EMPTY`] is the never-chosen sentinel every other colour in
     /// livemix uses, and here it does more than mean "unstyled": it means the
@@ -689,8 +640,9 @@ impl SurfaceView {
     /// them, so a menu offering three of them offered the same row three times.
     ///
     /// The stored colour, or the one the identifier gives it. Resolved here and
-    /// nowhere else, so a swatch in the control menu, a row on the Surfaces page
-    /// and the glyph on the surface's own tab cannot come to disagree.
+    /// nowhere else, so a swatch in the control menu, a row of the windows
+    /// menu's run of surfaces and the glyph on the surface's own tab cannot come
+    /// to disagree.
     pub(crate) fn color_of(&self, id: SurfaceId) -> api::Color {
         let stored = self.configs.get(id).color;
 
@@ -698,7 +650,7 @@ impl SurfaceView {
             return stored;
         }
 
-        auto_color(id)
+        auto_color(id.get())
     }
 
     /// The colour as it is *stored*, which is what a picker is opened on: the
@@ -799,10 +751,8 @@ mod tests {
 
     use api::ValueExt;
 
-    use super::{
-        Cell, DEFAULT_COLUMNS, DEFAULT_ROWS, SurfaceConfig, SurfaceConfigs, SurfaceId, auto_color,
-    };
-    use crate::components::{ControlAddress, StripControl, StripTarget, Widget};
+    use super::{Cell, DEFAULT_COLUMNS, DEFAULT_ROWS, SurfaceConfig, SurfaceConfigs, SurfaceId};
+    use crate::components::{ControlAddress, StripControl, StripTarget, Widget, auto_color};
 
     /// A stored payload, as the column holds it. Written out as JSON in these
     /// tests because that is what livemix left behind and what this has to go on
@@ -857,11 +807,14 @@ mod tests {
 
         // Distinct from `EMPTY`, which is what the row holds: an identifier with
         // no colour against it still draws as something.
-        assert_ne!(auto_color(id()), api::Color::EMPTY);
+        assert_ne!(auto_color(id().get()), api::Color::EMPTY);
 
         // And it is the identifier's, not the position's: two surfaces made one
         // after the other are the case the whole colour exists for.
-        assert_ne!(auto_color(id()), auto_color(SurfaceId::new(0x20)));
+        assert_ne!(
+            auto_color(id().get()),
+            auto_color(SurfaceId::new(0x20).get())
+        );
     }
 
     /// A colour somebody *did* choose survives the round trip, and beats the

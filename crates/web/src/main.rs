@@ -34,9 +34,9 @@ use crate::ui::{
 };
 
 use self::components::{
-    AnalyzerConfig, Band, ClearSolo, ClockStatus, ConfigTarget, ControlMenu, Drag, FIRST_VIEW,
-    Feeding, Flow, Help, Load, MeterConfig, MixConfigs, MixView, MixViewId, StripKey,
-    SurfaceConfigs, SurfaceId, SurfaceView, TransportBar,
+    AnalyzerConfig, Band, ClearSolo, ClockStatus, ColorInput, ConfigTarget, Confirm, ControlMenu,
+    Drag, FIRST_VIEW, Feeding, Flow, Help, Load, MeterConfig, MixConfigs, MixView, MixViewId,
+    StripKey, SurfaceConfigs, SurfaceId, SurfaceView, Swatch, TransportBar,
 };
 
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
@@ -2400,6 +2400,61 @@ struct StatusBarProps {
     onshowtutorial: Callback<()>,
 }
 
+/// Which face of the windows menu is showing.
+///
+/// Not part of anything's identity and stored nowhere: it is where a hand is in
+/// a menu that is open, and a menu that came back on the page it was left on
+/// would open somewhere different depending on what was done last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pane {
+    /// Every window livemix can put up, which is what the menu opens on.
+    Root,
+    /// Every mixer there is, open or not: one to show, one to unmake, or another
+    /// to make.
+    Mixers,
+    /// The same, for control surfaces.
+    Surfaces,
+}
+
+/// What a removal armed in the windows menu is about.
+///
+/// The two runs are the same gesture over two kinds of thing, so what differs
+/// between them is a name, a message key and which mutator the confirmation
+/// lands on — which is exactly what this carries, rather than each pane growing
+/// a confirmation of its own that could come to word the question differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Forget {
+    Mix(MixViewId),
+    Surface(SurfaceId),
+}
+
+impl Forget {
+    /// What is about to happen, as a heading.
+    fn prompt(self) -> &'static str {
+        match self {
+            Self::Mix(_) => "mixers-forget-prompt",
+            Self::Surface(_) => "surfaces-forget-prompt",
+        }
+    }
+
+    /// What it costs, which is the whole reason the question is worth asking;
+    /// see [`components::Confirm`].
+    fn cascade(self) -> &'static str {
+        match self {
+            Self::Mix(_) => "mixers-forget-cascade",
+            Self::Surface(_) => "surfaces-forget-cascade",
+        }
+    }
+
+    /// What a browser test presses the confirming button by.
+    fn test(self) -> &'static str {
+        match self {
+            Self::Mix(_) => "mixers-forget-confirm",
+            Self::Surface(_) => "surfaces-forget-confirm",
+        }
+    }
+}
+
 #[function_component]
 fn StatusBar(props: &StatusBarProps) -> Html {
     let l10n = use_context::<L10n>().expect("Expected l10n in context");
@@ -2452,15 +2507,47 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     let windows_open = use_state(|| false);
     let windows_anchor = use_node_ref();
 
+    // **Which of the menu's two faces is showing.** A mixer and a surface are
+    // things somebody *made*, so the row naming each is a way in to the run of
+    // them rather than a press that makes another; everything else in the menu
+    // is one window and opens straight away.
+    //
+    // The body swaps in place rather than opening a second popover beside the
+    // first. One menu is one backdrop, one Escape and one arrow walk — all three
+    // of which `ui::ContextMenu` already keeps — where two stacked popovers are
+    // two of each, and nothing else in the application nests one menu in
+    // another. Reset whenever the menu is put away: a menu that came back on the
+    // page it was left on is one that opens somewhere different depending on
+    // what was done last.
+    let pane = use_state(|| Pane::Root);
+
     let on_windows = {
         let windows_open = windows_open.clone();
-        Callback::from(move |_: MouseEvent| windows_open.set(!*windows_open))
+        let pane = pane.clone();
+
+        Callback::from(move |_: MouseEvent| {
+            pane.set(Pane::Root);
+            windows_open.set(!*windows_open);
+        })
     };
 
     let on_windows_close = {
         let windows_open = windows_open.clone();
-        Callback::from(move |()| windows_open.set(false))
+        let pane = pane.clone();
+
+        Callback::from(move |()| {
+            pane.set(Pane::Root);
+            windows_open.set(false);
+        })
     };
+
+    // Which removal is armed, and the button it is armed on. **The prompt is
+    // drawn outside the menu** and anchored back into it: `Confirm` is itself a
+    // popover, and one written among the menu's own children would be laid out
+    // by the menu it is asking about. Same shape the tracks window uses for the
+    // bin inside a lane's menu.
+    let forget = use_state(|| Option::<Forget>::None);
+    let forget_anchor = use_node_ref();
 
     // A press that opens something takes the menu down with it, exactly as
     // every other row in this menu does.
@@ -2474,13 +2561,12 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         })
     };
 
-    // Another mixer, showing everything, for a tab to be narrowed down into.
-    //
-    // Here rather than in a mixer's own titlebar because no mixer is special
-    // and every one of them can be closed: a button that lived on a mixer would
-    // be unreachable from the one state that most needs it, which is a
-    // workspace with no mixer left in it.
+    // Both runs are managed here rather than in a mixer's or a surface's own
+    // titlebar, because no mixer and no surface is special and every one of them
+    // can be closed: a button that lived on one would be unreachable from the
+    // one state that most needs it, which is a workspace with none left.
     let mix_view = use_context::<MixView>().expect("Expected mix view in context");
+    let surface_view = use_context::<SurfaceView>().expect("Expected surface view in context");
 
     let on_add_mix = {
         let windows = windows.clone();
@@ -2493,11 +2579,6 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         })
     };
 
-    // A control surface is made here for the reason a mixer is: there is no
-    // first surface and every one of them can be closed, so a button living on
-    // one would be unreachable from a workspace with none left.
-    let surface_view = use_context::<SurfaceView>().expect("Expected surface view in context");
-
     let on_add_surface = {
         let windows = windows.clone();
         let surface_view = surface_view.clone();
@@ -2507,6 +2588,42 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             windows_open.set(false);
             windows.show(WindowKind::Surface(surface_view.add_surface()));
         })
+    };
+
+    // Do it, and stay on the list: unmaking one of several is usually unmaking
+    // two of several, and a menu that put itself away after each would be the
+    // whole walk again for the second.
+    let on_forget = {
+        let windows = windows.clone();
+        let mix_view = mix_view.clone();
+        let surface_view = surface_view.clone();
+        let forget = forget.clone();
+
+        Callback::from(move |()| {
+            // Closed first, then unmade, which is the order
+            // `WindowManager::prune` needs: it forgets a *closed* window whose
+            // subject has gone, and says nothing about one still on screen — so
+            // a panel drawing a mixer that no longer exists is what the removal
+            // has to take away first.
+            match forget.as_ref() {
+                Some(&Forget::Mix(id)) => {
+                    windows.close(WindowKind::Mix(id));
+                    mix_view.remove_view(id);
+                }
+                Some(&Forget::Surface(id)) => {
+                    windows.close(WindowKind::Surface(id));
+                    surface_view.remove_surface(id);
+                }
+                None => {}
+            }
+
+            forget.set(None);
+        })
+    };
+
+    let on_forget_cancel = {
+        let forget = forget.clone();
+        Callback::from(move |()| forget.set(None))
     };
 
     // One row of the menu: what is opened, said in a word, with the window's own
@@ -2559,6 +2676,368 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         };
 
         window_row(id.icon(), label, hint, open, onclick)
+    };
+
+    // One thing somebody made, on a row of its own: its colour, its name, the
+    // colour picker and the bin.
+    //
+    // A `.menu-identity` rather than a `.menu-option`, for the reason the take
+    // menu's is one — what a list of made things is *for* is getting back to one
+    // of them, so the name is the press, and what can be done *to* the name
+    // stands beside it. A `.menu-option` is a `<button>`, and the picker and the
+    // bin cannot go inside one.
+    //
+    // The colour is here as well as on the thing's own edit bar because this is
+    // the one place a *closed* mixer or surface can be reached at all, and
+    // telling one from the next is exactly what the run of them is read for.
+    let made_row = |icon: &'static str,
+                    color: api::Color,
+                    chosen: api::Color,
+                    name: AttrValue,
+                    color_title: &'static str,
+                    open_hint: &'static str,
+                    open_test: &'static str,
+                    forget_hint: &'static str,
+                    forget_test: &'static str,
+                    armed: bool,
+                    onopen: Callback<MouseEvent>,
+                    oncolor: Callback<api::Color>,
+                    onforget: Callback<MouseEvent>| {
+        html! {
+            <div class={classes!("menu-identity", armed.then_some("armed"))}>
+                <button
+                    type="button"
+                    class="menu-option fill"
+                    data-test={open_test}
+                    title={l10n.text(open_hint)}
+                    onclick={onopen}
+                >
+                    <span class={classes!("icon", icon)} />
+                    <Swatch color={color} label={name.clone()} />
+                    <span class="fill">{name}</span>
+                </button>
+
+                // Opened on the colour it already has, so the picker starts from
+                // what is on screen; clearing goes back to the one its
+                // identifier gives it rather than to no colour at all.
+                <ColorInput
+                    value={chosen}
+                    auto={color}
+                    title={l10n.text(color_title)}
+                    onchange={oncolor} />
+
+                <button
+                    ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
+                    type="button"
+                    class="btn btn-danger"
+                    data-test={forget_test}
+                    title={l10n.text(forget_hint)}
+                    onclick={onforget}
+                >
+                    <span class="icon trash" />
+                </button>
+            </div>
+        }
+    };
+
+    // Back out of a run to the windows the menu opened on. First row rather than
+    // last: it is where a hand that came in one press ago is, and it is the one
+    // row of a pane that is not about the things in it.
+    let back_row = {
+        let pane = pane.clone();
+        let forget = forget.clone();
+
+        window_row(
+            "arrow-left",
+            "windows-back",
+            "status-windows-back",
+            false,
+            Callback::from(move |_: MouseEvent| {
+                forget.set(None);
+                pane.set(Pane::Root);
+            }),
+        )
+    };
+
+    // Every mixer there is, open or not, and the one press that makes another.
+    let mixers_pane = || {
+        let rows = mix_view.listed().into_iter().map(|id| {
+            let onopen = {
+                let windows = windows.clone();
+                let windows_open = windows_open.clone();
+
+                Callback::from(move |_: MouseEvent| {
+                    windows_open.set(false);
+                    windows.show(WindowKind::Mix(id));
+                })
+            };
+
+            let oncolor = {
+                let mix_view = mix_view.clone();
+                Callback::from(move |color| mix_view.set_color(id, color))
+            };
+
+            let onforget = {
+                let forget = forget.clone();
+                Callback::from(move |_: MouseEvent| forget.set(Some(Forget::Mix(id))))
+            };
+
+            made_row(
+                WindowKind::Mix(id).icon(),
+                mix_view.color_of(id),
+                mix_view.chosen_color(id),
+                mix_view.name_of(id, &l10n),
+                "mix-color",
+                "mixers-open-hint",
+                "mixers-open",
+                "mixers-forget-hint",
+                "mixers-forget",
+                *forget == Some(Forget::Mix(id)),
+                onopen,
+                oncolor,
+                onforget,
+            )
+        });
+
+        // A workspace with no mixer left in it is exactly the state this run has
+        // to be usable from, so it says so rather than showing an empty box.
+        let list = if mix_view.listed().is_empty() {
+            html! { <span class="form-hint">{l10n.text("mixers-none")}</span> }
+        } else {
+            html! { <div class="menu-list">{for rows}</div> }
+        };
+
+        html! {
+            <>
+                <div class="menu-list">{back_row.clone()}</div>
+                {list}
+                <div class="menu-list">
+                    {window_row(
+                        "plus",
+                        "mixers-add-action",
+                        "status-add-mix",
+                        false,
+                        on_add_mix.clone(),
+                    )}
+                </div>
+            </>
+        }
+    };
+
+    // The same run for surfaces. Two spellings of one list, and deliberately so:
+    // they are the same *kind* of thing said about two different things, and a
+    // helper generic over both would take a colour, a name, four message keys
+    // and three callbacks to say which — which is the row builder above, and is
+    // where the sharing already is.
+    let surfaces_pane = || {
+        let rows = surface_view.ids().into_iter().map(|id| {
+            let onopen = {
+                let windows = windows.clone();
+                let windows_open = windows_open.clone();
+
+                Callback::from(move |_: MouseEvent| {
+                    windows_open.set(false);
+                    windows.show(WindowKind::Surface(id));
+                })
+            };
+
+            let oncolor = {
+                let surface_view = surface_view.clone();
+                Callback::from(move |color| surface_view.set_color(id, color))
+            };
+
+            let onforget = {
+                let forget = forget.clone();
+                Callback::from(move |_: MouseEvent| forget.set(Some(Forget::Surface(id))))
+            };
+
+            made_row(
+                WindowKind::Surface(id).icon(),
+                surface_view.color_of(id),
+                surface_view.chosen_color(id),
+                surface_view.name_of(id, &l10n),
+                "surface-color",
+                "surfaces-open-hint",
+                "surfaces-open",
+                "surfaces-forget-hint",
+                "surfaces-forget",
+                *forget == Some(Forget::Surface(id)),
+                onopen,
+                oncolor,
+                onforget,
+            )
+        });
+
+        let list = if surface_view.ids().is_empty() {
+            html! { <span class="form-hint">{l10n.text("surfaces-none")}</span> }
+        } else {
+            html! { <div class="menu-list">{for rows}</div> }
+        };
+
+        html! {
+            <>
+                <div class="menu-list">{back_row.clone()}</div>
+                {list}
+                <div class="menu-list">
+                    {window_row(
+                        "plus",
+                        "surfaces-add-action",
+                        "status-add-surface",
+                        false,
+                        on_add_surface.clone(),
+                    )}
+                </div>
+            </>
+        }
+    };
+
+    // A row that leads into a run rather than opening a window. It wears the
+    // window's own picture like every other row, and says so with a caret: what
+    // separates it from the rows around it is that something else happens in the
+    // same box rather than on the desk behind it.
+    let run_row = |icon: &'static str, label: &'static str, hint: &'static str, to: Pane| {
+        let onclick = {
+            let pane = pane.clone();
+            Callback::from(move |_: MouseEvent| pane.set(to))
+        };
+
+        html! {
+            <button
+                type="button"
+                class="menu-option"
+                title={l10n.text(hint)}
+                data-test={hint}
+                aria-haspopup="menu"
+                {onclick}
+            >
+                <span class={classes!("icon", icon)} />
+                <span class="fill">{l10n.text(label)}</span>
+                <span class="icon chevron-right" />
+            </button>
+        }
+    };
+
+    // What the menu is headed with and what is in it, which is the whole of what
+    // a pane is.
+    let (menu_icon, menu_prompt, menu_help, menu_body) = match *pane {
+        Pane::Mixers => (
+            WindowKind::Mix(FIRST_VIEW).icon(),
+            "mixers-title",
+            "mixers-hint",
+            mixers_pane(),
+        ),
+        Pane::Surfaces => (
+            WindowKind::Surface(SurfaceId::EMPTY).icon(),
+            "surfaces-title",
+            "surfaces-hint",
+            surfaces_pane(),
+        ),
+        Pane::Root => (
+            "rectangle-stack",
+            "windows-prompt",
+            "windows-hint",
+            html! {
+                <>
+                    // **What is worked on**, in the order a desk is built: the
+                    // mix, a surface of the controls worth reaching for, and the
+                    // tape. Each is a thing to be in front of rather than a
+                    // panel consulted beside one, which is also why all three
+                    // dock in the centre.
+                    //
+                    // The first two lead into a run rather than making one more:
+                    // a mixer and a surface are *made*, they outlive the windows
+                    // they are drawn in, and a row that only ever added another
+                    // was a menu with no way back to what had already been
+                    // built. The tape is one window and opens straight away.
+                    <span class="form-hint">{l10n.text("windows-working")}</span>
+                    <div class="menu-list">
+                        {run_row(
+                            WindowKind::Mix(FIRST_VIEW).icon(),
+                            "windows-mix",
+                            "status-mixers",
+                            Pane::Mixers,
+                        )}
+                        {run_row(
+                            WindowKind::Surface(SurfaceId::EMPTY).icon(),
+                            "windows-surface",
+                            "status-surfaces",
+                            Pane::Surfaces,
+                        )}
+                        {window_entry(WindowKind::Tracks, "window-tracks", "status-tracks")}
+                    </div>
+
+                    // **Routing is its own section**, and it is the one section
+                    // here with an order that means something: what the graph
+                    // sends in, what livemix does with it, where it goes out.
+                    // Read down, it is the path a signal takes through the
+                    // machine, which is the same reading the two sides of the
+                    // patchbay are docked left and right to give. A sidechain is
+                    // wiring too — it is where a detector listens and where an
+                    // effect's second output is delivered — so it belongs to
+                    // this question rather than beside the settings.
+                    <span class="form-hint">{l10n.text("windows-routing")}</span>
+                    <div class="menu-list">
+                        {window_entry(
+                            WindowKind::Graph(GraphFilter::side(Direction::Input)),
+                            "window-graph-inputs",
+                            "status-graph-inputs",
+                        )}
+                        {window_entry(
+                            WindowKind::Routing(RoutingFilter::default()),
+                            "window-routing",
+                            "status-routing",
+                        )}
+                        {window_entry(
+                            WindowKind::Graph(GraphFilter::side(Direction::Output)),
+                            "window-graph-outputs",
+                            "status-graph-outputs",
+                        )}
+                    </div>
+
+                    // What livemix says about itself, and what it is set to.
+                    // Neither is mixed with, which is the whole of why they are
+                    // last.
+                    <span class="form-hint">{l10n.text("windows-about")}</span>
+                    <div class="menu-list">
+                        {window_entry(
+                            WindowKind::Inspector,
+                            "window-inspector",
+                            "status-inspector",
+                        )}
+                        {window_entry(WindowKind::Settings, "window-settings", "status-settings")}
+
+                        // The same settings said the way they are stored, which
+                        // opens on the machine's own rows and is aimed at
+                        // anything else from the thing itself: a strip's menu, an
+                        // effect's titlebar. Beside the settings because that is
+                        // where it lived as a page, and under the inspector
+                        // because the pair is the same offer — what livemix
+                        // knows, rather than what it is doing with it.
+                        {window_entry(
+                            WindowKind::Raw(api::RawTarget::Global),
+                            "window-raw",
+                            "status-raw",
+                        )}
+
+                        // **The one row here that is not a window.** Help is
+                        // drawn over the workspace rather than docked in it, so
+                        // there is nothing to toggle and nothing to mark as
+                        // open; what the press does is ask for it, and the panel
+                        // is what says it is done.
+                        //
+                        // In this section because it is what livemix says about
+                        // itself, which is what this section is.
+                        {window_row(
+                            "book-open",
+                            "windows-help",
+                            "status-help",
+                            false,
+                            on_show_tutorial,
+                        )}
+                    </div>
+                </>
+            },
+        ),
     };
 
     let (icon, icon_color, title) = if props.connected {
@@ -2732,106 +3211,32 @@ fn StatusBar(props: &StatusBarProps) -> Html {
 
             if *windows_open {
                 <ContextMenu
-                    icon="rectangle-stack"
-                    prompt={l10n.text("windows-prompt")}
-                    help={l10n.text("windows-hint")}
+                    icon={menu_icon}
+                    prompt={l10n.text(menu_prompt)}
+                    help={l10n.text(menu_help)}
                     anchor={windows_anchor.clone()}
                     on_close={on_windows_close}
                 >
-                    // **What is worked on**, in the order a desk is built: the
-                    // mix, a surface of the controls worth reaching for, and the
-                    // tape. Each is a thing to be in front of rather than a
-                    // panel consulted beside one, which is also why all three
-                    // dock in the centre.
-                    <span class="form-hint">{l10n.text("windows-working")}</span>
-                    <div class="menu-list">
-                        {window_row(
-                            WindowKind::Mix(FIRST_VIEW).icon(),
-                            "windows-add-mix",
-                            "status-add-mix",
-                            false,
-                            on_add_mix,
-                        )}
-                        {window_row(
-                            WindowKind::Surface(SurfaceId::EMPTY).icon(),
-                            "windows-add-surface",
-                            "status-add-surface",
-                            false,
-                            on_add_surface,
-                        )}
-                        {window_entry(WindowKind::Tracks, "window-tracks", "status-tracks")}
-                    </div>
-
-                    // **Routing is its own section**, and it is the one section
-                    // here with an order that means something: what the graph
-                    // sends in, what livemix does with it, where it goes out.
-                    // Read down, it is the path a signal takes through the
-                    // machine, which is the same reading the two sides of the
-                    // patchbay are docked left and right to give. A sidechain is
-                    // wiring too — it is where a detector listens and where an
-                    // effect's second output is delivered — so it belongs to
-                    // this question rather than beside the settings.
-                    <span class="form-hint">{l10n.text("windows-routing")}</span>
-                    <div class="menu-list">
-                        {window_entry(
-                            WindowKind::Graph(GraphFilter::side(Direction::Input)),
-                            "window-graph-inputs",
-                            "status-graph-inputs",
-                        )}
-                        {window_entry(
-                            WindowKind::Routing(RoutingFilter::default()),
-                            "window-routing",
-                            "status-routing",
-                        )}
-                        {window_entry(
-                            WindowKind::Graph(GraphFilter::side(Direction::Output)),
-                            "window-graph-outputs",
-                            "status-graph-outputs",
-                        )}
-                    </div>
-
-                    // What livemix says about itself, and what it is set to.
-                    // Neither is mixed with, which is the whole of why they are
-                    // last.
-                    <span class="form-hint">{l10n.text("windows-about")}</span>
-                    <div class="menu-list">
-                        {window_entry(
-                            WindowKind::Inspector,
-                            "window-inspector",
-                            "status-inspector",
-                        )}
-                        {window_entry(WindowKind::Settings, "window-settings", "status-settings")}
-
-                        // The same settings said the way they are stored, which
-                        // opens on the machine's own rows and is aimed at
-                        // anything else from the thing itself: a strip's menu, an
-                        // effect's titlebar. Beside the settings because that is
-                        // where it lived as a page, and under the inspector
-                        // because the pair is the same offer — what livemix
-                        // knows, rather than what it is doing with it.
-                        {window_entry(
-                            WindowKind::Raw(api::RawTarget::Global),
-                            "window-raw",
-                            "status-raw",
-                        )}
-
-                        // **The one row here that is not a window.** Help is
-                        // drawn over the workspace rather than docked in it, so
-                        // there is nothing to toggle and nothing to mark as
-                        // open; what the press does is ask for it, and the panel
-                        // is what says it is done.
-                        //
-                        // In this section because it is what livemix says about
-                        // itself, which is what this section is.
-                        {window_row(
-                            "book-open",
-                            "windows-help",
-                            "status-help",
-                            false,
-                            on_show_tutorial,
-                        )}
-                    </div>
+                    {menu_body}
                 </ContextMenu>
+            }
+
+            // **Outside the menu, anchored back into it.** The prompt is a
+            // popover of its own; written among the menu's children it would be
+            // placed by the box it is asking about. The menu stays up behind it,
+            // which is the point — what is being unmade is still on screen
+            // beside the question, and unmaking one of several is usually
+            // unmaking two.
+            if let Some(what) = *forget {
+                <Confirm
+                    prompt={l10n.text(what.prompt())}
+                    cost={l10n.text(what.cascade())}
+                    action={l10n.text("config-remove")}
+                    anchor={forget_anchor.clone()}
+                    onconfirm={on_forget}
+                    oncancel={on_forget_cancel}
+                    test={what.test()}
+                />
             }
 
             // Pushed to the far end of the bar: which session this browser is

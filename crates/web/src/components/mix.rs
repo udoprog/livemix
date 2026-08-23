@@ -8,7 +8,8 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    Feeding, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey, StripTarget,
+    ColorInput, Feeding, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey,
+    StripTarget,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
@@ -36,6 +37,11 @@ pub(crate) enum Msg {
     /// Change this view's own arrangement: which groups it shows, how many at a
     /// time, and what it is called.
     SetConfig(MixConfig),
+    /// Set this mixer's colour, or [`api::Color::EMPTY`] to put it back to the
+    /// one its identifier gives it. Its own message rather than a `SetConfig`
+    /// carrying a colour, so the picker's clear button means the same thing here
+    /// as it does in the windows menu — both land on `MixView::set_color`.
+    SetColor(api::Color),
     /// Add a port to one side of the surface, with a default configuration.
     AddPort(Direction),
     /// Add a bus, with a default configuration.
@@ -111,6 +117,14 @@ impl Component for Mix {
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
+        // **A mixer on screen is a mixer.** Every other one is written down by
+        // the press that made it; the mixer the shipped arrangement puts up is
+        // drawn from `DecodedLayout`'s default and has never been written down
+        // at all, so without this it is the one mixer the windows menu could not
+        // offer and the one `WindowManager::prune` would read as unmade. Does
+        // nothing for a mixer that already has a row, which is every other one.
+        view.ensure(ctx.props().view);
+
         Self {
             global,
             _global_handle,
@@ -154,6 +168,10 @@ impl Component for Mix {
             }
             Msg::SetConfig(config) => {
                 self.view.set_config(ctx.props().view, config);
+                false
+            }
+            Msg::SetColor(color) => {
+                self.view.set_color(ctx.props().view, color);
                 false
             }
             // Written to the view like every other thing this surface shows, and
@@ -867,6 +885,23 @@ impl Mix {
 
         html! {
             <mix-edit-bar>
+                // **Beside the name, because it is the other half of the same
+                // question.** What a mixer is called and what colour it is are
+                // both how it is picked out of a run of them — in the windows
+                // menu and on the row of tabs — and the colour is the half that
+                // works before anybody has typed anything, which is the case
+                // that wanted fixing. The surface's own bar says this the same
+                // way, one square along.
+                //
+                // Opened on the colour the mixer already has (`auto`), so the
+                // picker starts from what is on screen rather than from black;
+                // clearing puts it back to the one its identifier gives it.
+                <ColorInput
+                    value={self.view.chosen_color(view)}
+                    auto={self.view.color_of(view)}
+                    title={self.l10n.text("mix-color")}
+                    onchange={link.callback(Msg::SetColor)} />
+
                 <input
                     class="input-text"
                     data-test="mix-name"

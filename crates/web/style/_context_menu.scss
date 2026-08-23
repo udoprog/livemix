@@ -145,6 +145,27 @@
     align-items: center;
     gap: $text-gap;
     min-width: 0;
+
+    // A name longer than the menu is cut with an ellipsis rather than widening
+    // it. A flex item's floor is its content, so without this one long mixer
+    // name is a menu as wide as that name — and a popover has nowhere to wrap
+    // to. The same rule `.card` states for the list this run replaced.
+    .menu-option > .fill {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    // Armed for removal, exactly as a `.card` in a list of made things is: the
+    // row says so rather than only the button in it, because the confirmation
+    // opens *over* the row it is about and what is being asked about has to be
+    // legible underneath.
+    &.armed {
+        border-radius: $border-radius;
+
+        @include ring($danger-color);
+    }
 }
 
 // A value that means something to a machine as well as to a reader: the file a

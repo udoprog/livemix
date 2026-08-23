@@ -33,14 +33,13 @@ use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Choice, ColorInput, Confirm, Select, SurfaceId,
-    SurfaceView, Swatch, Switch, TapSelect,
+    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Choice, Select, Switch, TapSelect,
 };
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
 use crate::theme::{Theme, ThemeConfig};
-use crate::ui::{Help, OpenWindows, SizeWatch, WindowKind};
+use crate::ui::{Help, SizeWatch};
 
 /// Which page of the settings window is showing.
 ///
@@ -71,13 +70,6 @@ pub(crate) enum SettingsTab {
     /// why it is here and not in the tracks window: what a lane holds is looked
     /// at there, and where the files land is the machine's business.
     Tracks,
-    /// Every control surface this session has, open or not.
-    ///
-    /// A surface is *built* rather than configured, so there is nothing on this
-    /// page to set: it is a list, because a thing that is built has to be
-    /// findable again, and closing the window one is drawn in is not a decision
-    /// to unmake it.
-    Surfaces,
     /// How the surface itself is arranged. Nothing to set, only the one thing
     /// to undo: an arrangement is made by moving windows, not by filling in a
     /// form, so the page for it is where you go to give that up.
@@ -85,7 +77,7 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 8] = [
         Self::Meters,
         // Beside the meters: both are about how a level is *read*, and the one
         // answer they share — the headroom — is on the page above.
@@ -100,9 +92,6 @@ impl SettingsTab {
         // and both are settings livemix does not own alone.
         Self::Server,
         Self::Startup,
-        // Beside the layout: both are about the workspace rather than about the
-        // mix, and both are lists of things a hand made and can unmake.
-        Self::Surfaces,
         Self::Layout,
     ];
 
@@ -117,7 +106,6 @@ impl SettingsTab {
             Self::Startup => "startup-title",
             Self::Server => "server-title",
             Self::Tracks => "tracks-title",
-            Self::Surfaces => "surfaces-title",
             Self::Layout => "layout-title",
         }
     }
@@ -136,7 +124,6 @@ impl SettingsTab {
             Self::Startup => "startup",
             Self::Server => "server",
             Self::Tracks => "tracks",
-            Self::Surfaces => "surfaces",
             Self::Layout => "layout",
         }
     }
@@ -156,9 +143,6 @@ impl SettingsTab {
             // The same picture the tracks window wears, so a tab is
             // recognizable from whatever led here.
             Self::Tracks => "film",
-            // The surface's own picture, and the one the status bar's row that
-            // makes one wears.
-            Self::Surfaces => "squares-2x2",
             Self::Layout => "rectangle-group",
         }
     }
@@ -175,23 +159,8 @@ pub(crate) enum Msg {
     Changed,
     SetL10n(L10n),
     SetMixView(MixView),
-    SetSurfaceView(SurfaceView),
     /// Read the desk in the dark, or in daylight.
     SetTheme(Theme),
-    SetOpenWindows(OpenWindows),
-    /// Show a surface, making its window if it has none. This is how a surface
-    /// that was closed is reached again.
-    ShowSurface(SurfaceId),
-    /// Make one, and open it. A surface with nothing on it is what a
-    /// right-click has to have somewhere to land.
-    AddSurface,
-    /// Set one surface's colour, or `Color::EMPTY` to put it back to the one its
-    /// identifier gives it.
-    SetSurfaceColor(SurfaceId, api::Color),
-    /// Arm or disarm the confirmation over one surface's remove button.
-    ArmForgetSurface(Option<SurfaceId>),
-    /// Unmake one for good, cells and all.
-    ForgetSurface(SurfaceId),
     /// The window became too narrow to read a page beside the rail, or wide
     /// enough again.
     SetNarrow(bool),
@@ -311,19 +280,6 @@ pub(crate) struct Settings {
     /// the two are looking at one thing from either side.
     view: MixView,
     _view_handle: ContextHandle<MixView>,
-    /// Every control surface this session has, which the Surfaces page lists.
-    /// Read from context for the reason [`Self::view`] is: they are owned above
-    /// both this window and the surfaces themselves.
-    surfaces: SurfaceView,
-    _surfaces_handle: ContextHandle<SurfaceView>,
-    /// Where a surface is asked for, which is the only thing this window does
-    /// that is about a window rather than about a setting.
-    open_windows: OpenWindows,
-    _open_windows_handle: ContextHandle<OpenWindows>,
-    /// Which surface's remove button is asking, and the button it hangs off.
-    /// One anchor, because one question is armed at a time.
-    forget: Option<SurfaceId>,
-    forget_anchor: NodeRef,
     /// One handle per thing that can be in flight, so that two settings changed
     /// in one gesture are never each other's cancelled request. Applying a
     /// quantum and storing one is the case that made this necessary, and the
@@ -384,16 +340,6 @@ impl Component for Settings {
             .context(ctx.link().callback(Msg::SetMixView))
             .expect_throw("missing mix view");
 
-        let (surfaces, _surfaces_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetSurfaceView))
-            .expect_throw("missing surface view");
-
-        let (open_windows, _open_windows_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetOpenWindows))
-            .expect_throw("missing open windows");
-
         Self {
             global,
             _global_handle,
@@ -405,12 +351,6 @@ impl Component for Settings {
             _l10n_handle,
             view,
             _view_handle,
-            surfaces,
-            _surfaces_handle,
-            open_windows,
-            _open_windows_handle,
-            forget: None,
-            forget_anchor: NodeRef::default(),
             sizes_open: false,
             sizes_anchor: NodeRef::default(),
             root: NodeRef::default(),
@@ -446,50 +386,7 @@ impl Component for Settings {
                 self.view = view;
                 true
             }
-            Msg::SetSurfaceView(surfaces) => {
-                self.surfaces = surfaces;
-                true
-            }
             Msg::SetTheme(theme) => self.store_theme(ctx, ThemeConfig { theme }),
-            Msg::SetOpenWindows(open_windows) => {
-                self.open_windows = open_windows;
-                false
-            }
-            Msg::ShowSurface(id) => {
-                self.open_windows.show(WindowKind::Surface(id));
-                false
-            }
-            Msg::AddSurface => {
-                // Made and then shown, in that order, which is what the
-                // provider nesting in `main.rs` is arranged around: the window
-                // manager places a window exactly once, and it cannot place one
-                // showing a surface it has not been told about. Same as
-                // `components::control_menu`'s own add.
-                let id = self.surfaces.add_surface();
-                self.open_windows.show(WindowKind::Surface(id));
-                false
-            }
-            Msg::SetSurfaceColor(id, color) => {
-                self.surfaces.set_color(id, color);
-                false
-            }
-            Msg::ArmForgetSurface(id) => {
-                self.forget = id;
-                true
-            }
-            Msg::ForgetSurface(id) => {
-                self.forget = None;
-
-                // Closed first, then unmade. `WindowManager::prune` forgets a
-                // *closed* window whose subject has gone, which is where the row
-                // goes and is the only place that can reach one — but it says
-                // nothing about a window still on screen, and a panel drawing a
-                // surface that no longer exists is what the removal has to take
-                // away first.
-                self.open_windows.close(WindowKind::Surface(id));
-                self.surfaces.remove_surface(id);
-                true
-            }
             Msg::SetNarrow(narrow) => {
                 if self.narrow == narrow {
                     return false;
@@ -751,7 +648,6 @@ impl Component for Settings {
             SettingsTab::Startup => self.startup_page(ctx),
             SettingsTab::Server => self.server_page(ctx),
             SettingsTab::Tracks => self.tracks_page(ctx),
-            SettingsTab::Surfaces => self.surfaces_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
         };
 
@@ -1639,140 +1535,6 @@ impl Settings {
                         Msg::SetReturnOnStop(api::TracksConfig::default().return_on_stop)
                     })),
                 )}
-            </div>
-        }
-    }
-
-    /// Every control surface this session has, open or not.
-    ///
-    /// **A surface outlives the window it is drawn in**, which is why this page
-    /// exists at all: closing that window used to unmake the surface with it, so
-    /// a grid built control by control was one press from gone and there was
-    /// nothing anywhere that listed what had been built. A mixer is still the
-    /// other way round — it is made from the status bar and holds nothing but a
-    /// set of hidden strips — and the difference is what a thing *is*, not how
-    /// its window behaves.
-    fn surfaces_page(&self, ctx: &Context<Self>) -> Html {
-        let link = ctx.link();
-
-        let rows = self.surfaces.ids().into_iter().map(|id| {
-            let config = self.surfaces.config(id);
-            let armed = self.forget == Some(id);
-
-            let count = self
-                .l10n
-                .msg("surfaces-controls", &args([("count", config.cells.len())]));
-
-            html! {
-                // **A card per surface, and the run inside it wraps.** It was a
-                // `.form-toggle` in a `.segmented-table` — a two-column subgrid
-                // whose second column held the count and the bin in a `.columns`
-                // that would not shrink — so in a side dock the row ran off the
-                // right edge and the page scrolled sideways. A settings page has
-                // no business scrolling sideways: what a narrow panel should do
-                // is put the controls on the next line, which is what a wrapping
-                // flex row does and what a subgrid cannot.
-                // **The name takes a line and the rest share the one under it.**
-                // Everything on one line shrank the name until it was clipped —
-                // a flex item gives up its width before its container gives up
-                // and wraps — and what a list of made things is read by is
-                // exactly the name. So the press that opens it is the whole of
-                // the first line, and what is *about* it stands under that.
-                <div class={classes!("card", armed.then_some("armed"))} key={id}>
-                    // What a list of things somebody built is *for* is getting
-                    // back to one of them, so the name is the press. The swatch
-                    // on it is what the eye looks for: it is the same colour and
-                    // the same shape as the one on this surface's row of the
-                    // control menu, which is where telling them apart matters.
-                    <button
-                        type="button"
-                        class="btn fill"
-                        data-test="surfaces-open"
-                        title={self.l10n.text("surfaces-open-hint")}
-                        onclick={link.callback(move |_: MouseEvent| Msg::ShowSurface(id))}
-                    >
-                        <Swatch color={self.surfaces.color_of(id)} />
-                        <span class="fill">{self.surfaces.name_of(id, &self.l10n)}</span>
-                    </button>
-
-                    <div class="columns wrap">
-                        <span class="form-hint fill">{count}</span>
-
-                        // The colour, set where the surface is picked out of a
-                        // run of them — which is where being able to tell one
-                        // from the next is worth the most. Opened on the colour
-                        // it already has, so the picker starts from what is on
-                        // screen; clearing goes back to the one its identifier
-                        // gives it rather than to no colour at all.
-                        <ColorInput
-                            value={self.surfaces.chosen_color(id)}
-                            auto={self.surfaces.color_of(id)}
-                            title={self.l10n.text("surface-color")}
-                            onchange={link.callback(move |color| Msg::SetSurfaceColor(id, color))} />
-
-                        <button
-                            ref={armed.then(|| self.forget_anchor.clone()).unwrap_or_default()}
-                            type="button"
-                            class="btn btn-danger"
-                            data-test="surfaces-forget"
-                            title={self.l10n.text("surfaces-forget-hint")}
-                            onclick={link.callback(move |_: MouseEvent| {
-                                Msg::ArmForgetSurface(Some(id))
-                            })}
-                        >
-                            <span class="icon trash" />
-                        </button>
-                    </div>
-                </div>
-            }
-        });
-
-        let confirm = self.forget.map(|id| {
-            html! {
-                <Confirm
-                    prompt={self.l10n.text("surfaces-forget-prompt")}
-                    cost={self.l10n.text("surfaces-forget-cascade")}
-                    action={self.l10n.text("config-remove")}
-                    anchor={self.forget_anchor.clone()}
-                    onconfirm={link.callback(move |()| Msg::ForgetSurface(id))}
-                    oncancel={link.callback(|()| Msg::ArmForgetSurface(None))}
-                    test="surfaces-forget-confirm"
-                />
-            }
-        });
-
-        let list = if self.surfaces.ids().is_empty() {
-            html! { <span class="form-hint">{self.l10n.text("surfaces-none")}</span> }
-        } else {
-            html! { <div class="rows form-wide">{for rows}</div> }
-        };
-
-        html! {
-            <div class="form">
-                <span class="form-hint">{self.l10n.text("surfaces-hint")}</span>
-
-                {list}
-
-                // **Not a `field`.** Every other row on a settings page is a
-                // label and the control that answers it, which is what `field`
-                // draws — and the label column is a fixed share, so in a side
-                // dock it took most of the line and pushed the button off the
-                // end. Making a surface answers no question: it is an act, like
-                // the bin on each row above, and it stands under the list it adds
-                // to rather than beside a name for itself.
-                <div class="columns form-wide">
-                    <button
-                        type="button"
-                        class="btn btn-primary"
-                        data-test="surfaces-add"
-                        onclick={link.callback(|_: MouseEvent| Msg::AddSurface)}
-                    >
-                        <span class="icon plus" />
-                        <span>{self.l10n.text("surfaces-add-action")}</span>
-                    </button>
-                </div>
-
-                {confirm}
             </div>
         }
     }

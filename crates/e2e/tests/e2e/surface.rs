@@ -22,8 +22,9 @@ const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIP: &str = "strip[data-target-type='port']";
 const PORT_MUTE: &str = "strip[data-target-type='port'] [data-test='mute']";
 
-/// The windows-menu row that makes a surface, and the window one appears in.
-const ADD_SURFACE: &str = "status-add-surface";
+/// The window a surface appears in. What makes one is `TestDriver::add_surface`,
+/// which is three presses now: the windows menu, its run of surfaces, and the
+/// row that makes another.
 const SURFACE_WINDOW: &str = "[data-window^='surface:']";
 const SURFACE: &str = "[data-test='surface']";
 
@@ -398,7 +399,7 @@ pub async fn a_control_can_be_added_to_a_surface_that_already_exists(
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    driver.open_window(ADD_SURFACE).await?;
+    driver.add_surface().await?;
     driver.wait_count(SURFACE_WINDOW, 1).await?;
     driver.wait_count(CELL, 0).await?;
 
@@ -955,20 +956,20 @@ fn px(value: &str) -> f64 {
 ///
 /// Closing that window used to unmake the surface with it: a grid built control
 /// by control was one press from gone, and nothing anywhere listed what had been
-/// built, so there was no way back and no way to know what had been lost. A
-/// mixer is still the other way round — it is made from the status bar and holds
-/// nothing but a set of hidden strips — and the difference is what the thing
-/// *is*, not how its window behaves.
+/// built, so there was no way back and no way to know what had been lost.
 ///
-/// The settings window's Surfaces page is the way back, and the one place a
-/// surface is unmade on purpose.
+/// The windows menu's run of surfaces is the way back, and the one place a
+/// surface is unmade on purpose. It was a page of the settings window until a
+/// mixer needed the same list; two lists of made things belong beside each other
+/// in the menu both are opened from. See
+/// `mixer::a_closed_mixer_is_kept_and_reopened_from_the_windows_menu`, which is
+/// this test asked of the other one.
 #[tracing::instrument(skip_all)]
-pub async fn a_closed_surface_is_kept_and_reopened_from_its_page(
+pub async fn a_closed_surface_is_kept_and_reopened_from_the_windows_menu(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const SETTINGS: &str = "status-settings";
-    const SURFACES_TAB: &str = "[data-test='settings-tab-surfaces']";
+    const RUN: &str = "status-surfaces";
     const OPEN: &str = "[data-test='surfaces-open']";
     const FORGET: &str = "[data-test='surfaces-forget']";
     const FORGET_CONFIRM: &str = "[data-test='surfaces-forget-confirm']";
@@ -983,15 +984,13 @@ pub async fn a_closed_surface_is_kept_and_reopened_from_its_page(
     driver.press_nth(By::XPath(CLOSE), 0).await?;
     driver.wait_count(SURFACE_WINDOW, 0).await?;
 
-    driver.open_window(SETTINGS).await?;
-    driver.press_nth(SURFACES_TAB, 0).await?;
+    driver.open_windows_run(RUN).await?;
     driver.wait_count(OPEN, 1).await?;
 
-    // The camera for the page. Left in: it is a list of made things in a panel
-    // that may be a narrow dock, which is a layout question and was a layout
-    // bug — the row used to run off the right edge and take the page's scrollbar
-    // with it.
-    driver.snapshot("surfaces-page").await?;
+    // The camera for the run. Left in: it is a list of made things inside a
+    // popover, which is a layout question — a name longer than the menu has to
+    // be cut rather than widen it, since a popover has nowhere to wrap to.
+    driver.snapshot("surfaces-menu").await?;
 
     // Pressing its name is how it comes back, with what was put on it.
     driver.press_nth(OPEN, 0).await?;
@@ -1002,13 +1001,16 @@ pub async fn a_closed_surface_is_kept_and_reopened_from_its_page(
     // And unmaking it is a decision of its own, asked about like every other
     // removal. The window goes with it: a panel drawing a surface that is not
     // there is what the removal has to take away.
-    raise(driver, SURFACE_TAB).await?;
-    driver.press_nth(SURFACES_TAB, 0).await?;
+    driver.open_windows_run(RUN).await?;
     driver.press_nth(FORGET, 0).await?;
     driver.press_nth(FORGET_CONFIRM, 0).await?;
 
-    driver.wait_count(OPEN, 0).await?;
     driver.wait_count(SURFACE_WINDOW, 0).await?;
+
+    // The menu stays up behind the question, so the run is still on screen with
+    // the surface gone from it — which is the point of asking there rather than
+    // putting the menu away first.
+    driver.wait_count(OPEN, 0).await?;
 
     Ok(())
 }
@@ -1032,21 +1034,16 @@ pub async fn two_untitled_surfaces_are_told_apart_by_colour(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const SETTINGS: &str = "status-settings";
-    const SURFACES_TAB: &str = "[data-test='settings-tab-surfaces']";
-    const ADD: &str = "[data-test='surfaces-add']";
     const SWATCH: &str = "[data-test='swatch']";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    // Two, made from the page rather than from the menu, so neither has been
-    // named and neither has anything on it: the plainest version of the case.
-    driver.open_window(SETTINGS).await?;
-    driver.press_nth(SURFACES_TAB, 0).await?;
-    driver.press_nth(ADD, 0).await?;
-    driver.press_nth(SURFACES_TAB, 0).await?;
-    driver.press_nth(ADD, 0).await?;
+    // Two, made from the windows menu rather than from a control, so neither has
+    // been named and neither has anything on it: the plainest version of the
+    // case.
+    driver.add_surface().await?;
+    driver.add_surface().await?;
 
     raise(driver, MIX_TAB).await?;
     driver.find_one_by(PORT_MUTE).await?.context_click().await?;
