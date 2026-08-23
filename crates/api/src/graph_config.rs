@@ -13,7 +13,7 @@
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, Value, ValueExt, is_default};
+use crate::{AudioBackendKind, ConfigField, ConfigKey, ConfigScope, Value, ValueExt, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults rather than to a half-read setting, which for this
@@ -45,6 +45,13 @@ struct Stored {
     /// rest, exactly as a row from before it existed does.
     #[musli(default, skip_encoding_if = is_default)]
     realtime: Option<bool>,
+    /// Absent is livemix having no opinion, deferring to `--audio-backend` and
+    /// through that to the best one this build can run. Present is somebody
+    /// having named one since — and it is kept even when that one will not
+    /// start, because a daemon that is down is not an answer being wrong. See
+    /// [`AudioBackendKind`].
+    #[musli(default, skip_encoding_if = is_default)]
+    backend: Option<AudioBackendKind>,
 }
 
 /// The quantum livemix wants the graph to run at, whether it insists, and
@@ -73,6 +80,16 @@ pub struct GraphConfig {
     /// from directly, so that no client has to know the launch default in order
     /// to show the switch.
     pub realtime: Option<bool>,
+    /// Which audio stack livemix runs on, or `None` for no opinion, which
+    /// defers to how the process was launched and through that to the best one
+    /// this build can run.
+    ///
+    /// **A value here is kept even when it names something that will not
+    /// start.** Whether a backend is available is a fact about the machine this
+    /// minute — a daemon that is down comes back — and replacing the answer with
+    /// one that happens to work would throw away what was actually asked for.
+    /// What livemix does instead is report it; see `AudioBackendStatus`.
+    pub backend: Option<AudioBackendKind>,
 }
 
 impl GraphConfig {
@@ -114,6 +131,7 @@ impl GraphConfig {
             quantum: stored.quantum.map(clamp),
             enforce: stored.enforce,
             realtime: stored.realtime,
+            backend: stored.backend,
         })
     }
 
@@ -123,6 +141,7 @@ impl GraphConfig {
             quantum: self.quantum.map(clamp),
             enforce: self.enforce,
             realtime: self.realtime,
+            backend: self.backend,
         })
     }
 }
@@ -150,6 +169,7 @@ mod tests {
             quantum: Some(256),
             enforce: true,
             realtime: Some(false),
+            backend: Some(crate::AudioBackendKind::Wasapi),
         };
 
         let payload = config.encode().unwrap();
@@ -169,6 +189,50 @@ mod tests {
                 quantum: Some(128),
                 enforce: true,
                 realtime: None,
+                backend: None,
+            })
+        );
+    }
+
+    /// The same for the backend, and for the same reason: a row from before
+    /// anybody could choose one must not read as a choice having been made.
+    ///
+    /// **Adding the field was deliberately not a version bump**, so this is the
+    /// test that says an older row still reads at all rather than falling back to
+    /// the defaults wholesale and losing the quantum with it.
+    #[test]
+    fn a_row_written_before_the_backend_could_be_chosen_has_no_opinion() {
+        let payload = format!(r#"{{"version":{VERSION},"quantum":64,"realtime":true}}"#);
+
+        assert_eq!(
+            GraphConfig::decode(&stored(&payload)),
+            Some(GraphConfig {
+                quantum: Some(64),
+                enforce: false,
+                realtime: Some(true),
+                backend: None,
+            })
+        );
+    }
+
+    /// A backend that this build cannot run is still read back as what it says.
+    ///
+    /// **This is the whole of the stored-setting decision in one assertion.**
+    /// Whether a backend is available is a fact about the machine this minute;
+    /// decoding is not the place that gets to have an opinion about it, and a row
+    /// naming PipeWire has to survive being read on Windows so that it is still
+    /// there when it is read on Linux.
+    #[test]
+    fn a_backend_this_build_cannot_run_still_reads_back() {
+        let payload = format!(r#"{{"version":{VERSION},"backend":"pipewire"}}"#);
+
+        assert_eq!(
+            GraphConfig::decode(&stored(&payload)),
+            Some(GraphConfig {
+                quantum: None,
+                enforce: false,
+                realtime: None,
+                backend: Some(crate::AudioBackendKind::PipeWire),
             })
         );
     }
@@ -194,6 +258,7 @@ mod tests {
                 quantum: Some(GraphConfig::MAX_QUANTUM),
                 enforce: true,
                 realtime: None,
+                backend: None,
             })
         );
 
@@ -205,6 +270,7 @@ mod tests {
                 quantum: Some(GraphConfig::MIN_QUANTUM),
                 enforce: false,
                 realtime: None,
+                backend: None,
             })
         );
     }

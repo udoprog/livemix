@@ -59,6 +59,11 @@ pub use self::rule::{
     InvalidPattern, ParseRuleError, Pattern, Properties, Rule, RuleErrorKind, Span, Union,
 };
 
+mod audio_backend_kind;
+pub use self::audio_backend_kind::{
+    AudioBackendKind, AudioBackendStatus, Availability, UnknownAudioBackend,
+};
+
 pub mod graph;
 pub use self::graph::{GlobalId, GraphNode, GraphPort, Props};
 
@@ -6107,7 +6112,7 @@ pub struct GraphClockEvent {
     /// resolving it is the server's job rather than something every client has to
     /// be told the launch arguments in order to do.
     pub realtime_wanted: bool,
-    /// How the audio thread's priority was actually come by, which is not the
+    /// How the audio thread`s priority was actually come by, which is not the
     /// same question as what was asked for. A mixer on a machine with no realtime
     /// to give reports [`Realtime::Denied`] while still wanting it.
     pub realtime: Realtime,
