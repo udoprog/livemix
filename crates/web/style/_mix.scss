@@ -858,6 +858,16 @@ mix-edit-bar {
     // Named rather than laid out as a form field: a toolbar's field is as wide
     // as the name it holds, where `.input-text` alone would take a form's
     // minimum and a whole line of the row with it.
+    //
+    // The width is the *group's*, since the field is joined to the button that
+    // gives the name up: inside a `.segmented` the field's own width is only a
+    // flex basis of zero, so a group sized by what is in it would collapse to
+    // the button. Stated as the field plus that button, so the bar is the width
+    // it always was and the name has the room it always had.
+    .segmented:has(> .input-text) {
+        width: calc(11em + #{$input-height});
+    }
+
     .input-text {
         display: inline-block;
         min-width: 0;

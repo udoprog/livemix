@@ -33,7 +33,7 @@ use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Choice, Select, Switch, TapSelect,
+    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Choice, Select, Switch, TapSelect, TextInput,
 };
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
@@ -1459,10 +1459,8 @@ impl Settings {
         // the same reason: a path is committed once it has been typed, and
         // storing every keystroke would write a row every other browser is
         // watching for each letter of it.
-        let onchange = link.callback(|e: Event| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            Msg::SetTracksDirectory(input.value())
-        });
+        let onchange = link.callback(Msg::SetTracksDirectory);
+        let onreset = link.callback(|()| Msg::SetTracksDirectory(String::new()));
 
         let in_use = self.global.transport().borrow().directory.clone();
 
@@ -1474,17 +1472,16 @@ impl Settings {
                     "tracks-directory",
                     "tracks-directory-detail",
                     html! {
-                        <input
-                            type="text"
-                            // `.input-text`, which is what every other field on
-                            // this page is. It said `.form-control`, which is a
-                            // class no stylesheet here defines — so the field
-                            // was drawn as whatever a bare `<input>` is, beside
-                            // half a dozen that were not.
-                            class="input-text"
-                            data-test="tracks-directory"
+                        // Joined to the button that gives the path up, which is
+                        // what says there *is* a default: a double-click on the
+                        // row puts every other setting on these pages back, and
+                        // in a text field that gesture selects a word instead.
+                        <TextInput
+                            test="tracks-directory"
                             placeholder={self.l10n.text("tracks-directory-default")}
+                            reset_title={self.l10n.text("tracks-directory-reset")}
                             {value}
+                            {onreset}
                             {onchange}
                         />
                     },

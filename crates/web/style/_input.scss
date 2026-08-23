@@ -231,6 +231,16 @@ input[type='range']::-moz-range-thumb {
     min-width: 0;
 }
 
+// **A field joined to a button gives from the field**, in a form as anywhere
+// else — but here it is the *group* that is the grid cell, so the minimum
+// `.input-text` carries is one the cell knows nothing about. That minimum is
+// deliberate in a run with room to spare (see `.segmented > .input-text`); in a
+// control column as narrow as a docked panel's it is the button pushed off the
+// end of the row and a form that scrolls sideways.
+.form-field > .segmented > .input-text {
+    min-width: 0;
+}
+
 // **A button in a form is as wide as what it says**, not as wide as the column
 // it stands in — which is as wide as the widest field on the page, so *Reset*
 // stretched across ten ems of nothing and read as a bar rather than as a button.

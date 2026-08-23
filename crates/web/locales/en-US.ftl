@@ -55,6 +55,7 @@ toolbar-clock-at = Buffer size, currently { $frames }; click to pick another, wh
 session-prompt = Session
 session-select-hint = Which saved surface this browser is looking through. Everyone shares one mixer; a session only remembers how it is being looked at.
 session-unnamed = Unnamed
+session-name-reset = Give the name up, so this session is listed as unnamed again
 session-people = { $count ->
         [one] { $count } person here
        *[other] { $count } people here
@@ -149,6 +150,7 @@ mix-group-sends = What { $name } feeds
 mix-group-receives = What feeds { $name }
 mix-group-rides = What { $dca } rides
 mix-name-hint = What this mixer is called, which is what tells one tab from another
+mix-name-reset = Give the name up, so the tab is called after nothing but its colour again
 mix-group-dcas = DCAs
 mix-add = Add
 mix-add-port-hint = Add an { $direction } port: name, layout and colour are set from its own strip
@@ -204,6 +206,7 @@ surface-remove = Take this control off the surface
 # case that was broken. Clearing it puts it back to that one rather than to no
 # colour at all.
 surface-color = What colour this surface is drawn in wherever it is named
+surface-name-reset = Give the name up, so the surface is told apart by its colour again
 surface-columns = How many columns the surface reads in
 surface-rows = How many rows the surface reads in, which is how tall one square is
 
@@ -654,6 +657,10 @@ config-remove-cascade = Removing a { $noun } takes its routes and its plugin cha
 config-trim-reset = Click to reset to 0 dB
 colour-none = No colour to clear
 colour-clear = Clear this colour
+# The button joined to a text field that has a default (`components::TextInput`),
+# said for the fields whose default needs no explaining of its own.
+input-reset-none = Nothing to give up: this is already at its default
+input-reset = Give this up and go back to the default
 cancel = Cancel
 # The field beside the offered numbers in a `NumberSelect`, for the one that is
 # not on the list.
@@ -798,8 +805,9 @@ tracks-fold-up-label = Spread across
 tracks-title = Tracks
 tracks-directory-hint = Where recordings are written. Takes are raw 32-bit float WAV at whatever rate the graph is running, one file each, named after the moment they started.
 tracks-directory = Directory
-tracks-directory-detail = Leave empty to let livemix pick. Double-click to give a chosen directory up.
+tracks-directory-detail = Leave empty to let livemix pick. The button beside the field gives a chosen directory up.
 tracks-directory-default = Chosen by livemix
+tracks-directory-reset = Give the directory up, so livemix picks one for this machine again
 tracks-directory-in-use = In use
 tracks-directory-in-use-hint = Where the server actually resolved it to. Only the server can say: an unset directory depends on the machine it is running on.
 tracks-directory-none = Unavailable — this machine has no data directory

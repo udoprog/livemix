@@ -36,9 +36,10 @@ const SESSION_WINDOW: &str = "[data-window='session']";
 /// and what is being asserted is that a mixer is up, not which one.
 const MIX_WINDOW: &str = "[data-window^='mix:']";
 
-/// The name field in the session window, and the picker's own reading of the
-/// session being looked through.
+/// The name field in the session window, the button joined to it that gives the
+/// name up, and the picker's own reading of the session being looked through.
 const SESSION_NAME: &str = "[data-test='session-name']";
+const SESSION_NAME_RESET: &str = "[data-test='session-name-reset']";
 const SESSION_SELECT_NAME: &str = "[data-test='session-select'] .session-name";
 
 /// Removing a session: the press that arms it and the one that means it, and
@@ -147,6 +148,63 @@ pub async fn a_new_session_can_be_named_by_whoever_made_it(
     driver
         .wait_texts(SESSION_SELECT_NAME, ["Broadcast"])
         .await?;
+
+    Ok(())
+}
+
+/// **A name is given up by the button joined to the field**, not by selecting
+/// what is in it and deleting it.
+///
+/// Every field with a default to fall back to carries one
+/// (`components::TextInput`), and a session is where it is cheapest to ask:
+/// what an unnamed one is called shows in the picker, so the way back is
+/// legible from outside the window it was pressed in. The reset writes a draft
+/// as well as a request, which is the half a test on the model alone would
+/// miss: without it the field goes on showing the name that has just been
+/// given up.
+#[tracing::instrument(skip_all)]
+pub async fn a_name_is_given_up_by_the_button_beside_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.wait_count(SESSION_OPTIONS, 1).await?;
+    driver.find_one_by(SESSION_ADD).await?.click().await?;
+    driver.wait_count(SESSION_WINDOW, 1).await?;
+
+    let name = driver.find_one_by(SESSION_NAME).await?;
+    name.clear().await?;
+    name.send_keys("Broadcast\u{e007}").await?;
+
+    driver
+        .wait_texts(SESSION_SELECT_NAME, ["Broadcast"])
+        .await?;
+
+    // The camera for it: what is being asked is that the button is *joined* to
+    // the field, which no count of elements can say.
+    driver.snapshot("session-name-reset").await?;
+
+    driver
+        .find_one_by(SESSION_NAME_RESET)
+        .await?
+        .click()
+        .await?;
+
+    // The picker is drawn from the model, so this is the request having landed
+    // rather than the field having been blanked.
+    driver.wait_texts(SESSION_SELECT_NAME, ["Unnamed"]).await?;
+
+    ensure!(
+        driver
+            .find_one_by(SESSION_NAME)
+            .await?
+            .value()
+            .await?
+            .is_empty(),
+        "the field is still holding the name that was given up"
+    );
 
     Ok(())
 }

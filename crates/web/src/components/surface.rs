@@ -38,11 +38,12 @@
 //! write per gesture** rather than one per pointer event — and a config write is
 //! a row sent to the server.
 
-use web_sys::{HtmlElement, HtmlInputElement};
+use web_sys::HtmlElement;
 use yew::prelude::*;
 
 use crate::components::{
     Cell, ColorInput, Control, MAX_SPAN, NumberSelect, SurfaceConfig, SurfaceId, SurfaceView,
+    TextInput,
 };
 use crate::l10n::L10n;
 
@@ -481,10 +482,8 @@ impl Component for Surface {
         // keeps, for the same reason: none of it changes a signal, and all of it
         // is a mistake waiting to happen on a surface that is otherwise worked.
         let bar = editing.then(|| {
-            let oninput = link.callback(|e: InputEvent| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-                Msg::SetName(input.value())
-            });
+            let oninput = link.callback(Msg::SetName);
+            let onreset = link.callback(|()| Msg::SetName(String::new()));
 
             html! {
                 <div class="surface-bar">
@@ -504,12 +503,16 @@ impl Component for Surface {
                         title={self.l10n.text("surface-color")}
                         onchange={link.callback(Msg::SetColor)} />
 
-                    <input
-                        class="input-text"
-                        type="text"
-                        data-test="surface-name"
+                    // The way back to no name of its own is joined to the field,
+                    // as it is on every other field that has a default to fall
+                    // back to: the surface is then told apart by its colour
+                    // again, which is what the placeholder is already showing.
+                    <TextInput
+                        test="surface-name"
                         placeholder={self.l10n.text("surface-untitled")}
                         value={config.name.clone()}
+                        reset_title={self.l10n.text("surface-name-reset")}
+                        {onreset}
                         {oninput} />
 
                     // Columns × rows, in that order and with that sign between

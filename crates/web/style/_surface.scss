@@ -34,7 +34,12 @@ $surface-handle: 20px;
   align-items: center;
   gap: $padding;
 
-  .input-text {
+  // The name is what grows to fill the bar — and it is joined to the button
+  // that gives it up, so that is the *group* rather than the field: inside it
+  // the field takes the room the button does not, which `.segmented >
+  // .input-text` already states. Said on the field instead, the two rules tie
+  // on specificity and whichever module is emitted last wins.
+  .segmented:has(> .input-text) {
     flex: 1 1 auto;
     min-width: 0;
   }

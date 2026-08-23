@@ -39,8 +39,8 @@ use yew::virtual_dom::Key;
 
 use crate::Global;
 use crate::components::{
-    Block, GridMenu, Readout, Rotary, Swatch, TransportBar, Waveform, insertion_toggle, row,
-    tap_glyph, timecode,
+    Block, GridMenu, Readout, Rotary, Swatch, TextInput, TransportBar, Waveform, insertion_toggle,
+    row, tap_glyph, timecode,
 };
 use crate::gain;
 use crate::l10n::{L10n, args};
@@ -5290,7 +5290,7 @@ impl Tracks {
         // Typed into a draft, committed when the field is left or Enter is
         // pressed. See `Tracks::drafts` for why the value cannot come straight
         // from the model.
-        let onblur = link.callback(move |_: FocusEvent| Msg::Rename(track_id));
+        let onblur = link.callback(move |()| Msg::Rename(track_id));
 
         let onrename = link.batch_callback(move |e: KeyboardEvent| {
             match e.key().to_ascii_lowercase().as_str() {
@@ -5313,44 +5313,26 @@ impl Tracks {
                 // too short to hold a field this is the only place it can be:
                 // see `Room::stacked`, where the head shows the name as a line
                 // of text rather than as a control it has no room for.
-                <div class="segmented">
-                    <input
-                        type="text"
-                        class="input-text"
-                        data-test="lane-menu-name"
-                        title={self.l10n.text("tracks-name")}
-                        value={
-                            self.drafts
-                                .get(&track_id)
-                                .cloned()
-                                .unwrap_or_else(|| track.name.clone())
-                        }
-                        placeholder={self.source_name(track)}
-                        {onblur}
-                        onkeydown={onrename}
-                        oninput={link.batch_callback(move |e: InputEvent| {
-                            let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
-                            Some(Msg::Editing(track_id, input.value()))
-                        })}
-                    />
-                    // **The way back to no name**, joined to the field like every
-                    // other cleared value here (`components::color_input`).
-                    // Offered only when there is one to clear: a lane with no
-                    // name of its own is *already* showing what it records, which
-                    // is what the placeholder says, and a button that would put
-                    // it back to what it is showing is a button that does nothing.
-                    if !track.name.is_empty() {
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="lane-menu-name-reset"
-                            title={self.l10n.text("tracks-name-reset")}
-                            onclick={link.callback(move |_: MouseEvent| Msg::ResetName(track_id))}
-                        >
-                            <span class="icon backspace" />
-                        </button>
+                // **The way back to no name** is joined to the field, which is
+                // what every field with a default to fall back to does here
+                // (`components::TextInput`): a lane with no name of its own is
+                // called after what it records, which is what the placeholder
+                // is already showing.
+                <TextInput
+                    test="lane-menu-name"
+                    title={self.l10n.text("tracks-name")}
+                    value={
+                        self.drafts
+                            .get(&track_id)
+                            .cloned()
+                            .unwrap_or_else(|| track.name.clone())
                     }
-                </div>
+                    placeholder={self.source_name(track)}
+                    reset_title={self.l10n.text("tracks-name-reset")}
+                    onreset={link.callback(move |()| Msg::ResetName(track_id))}
+                    oninput={link.callback(move |name: String| Msg::Editing(track_id, name))}
+                    onkeydown={onrename}
+                    {onblur} />
                 // **The same three, collapsed into the row the head draws them
                 // in** — mute, solo, arm, in the mixer's own order. As a column
                 // of captioned items they were three lines saying what three

@@ -150,6 +150,7 @@ e2e::harness! {
     sessions::{
         joining_a_session_puts_the_surface_back,
         a_new_session_can_be_named_by_whoever_made_it,
+        a_name_is_given_up_by_the_button_beside_it,
         rejoining_the_session_already_joined_leaves_the_surface_alone,
         a_session_comes_back_to_the_arrangement_it_was_left_in,
         a_removed_session_leaves_the_picker_that_removed_it,

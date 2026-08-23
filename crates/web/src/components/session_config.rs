@@ -11,10 +11,9 @@
 
 use api::{Color, ConfigField, SessionId};
 use wasm_bindgen::UnwrapThrowExt;
-use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ColorInput, Confirm};
+use crate::components::{ColorInput, Confirm, TextInput};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::state::Listener;
@@ -29,6 +28,9 @@ pub(crate) enum Msg {
     EditName(String),
     /// Commit whatever the name field holds, on blur or on enter.
     CommitName,
+    /// Give the name up, so the session is called whatever an unnamed one is
+    /// called.
+    ResetName,
     SetColor(Color),
     SetTextColor(Color),
     /// Arm or disarm the removal confirmation.
@@ -139,6 +141,13 @@ impl Component for SessionConfig {
 
                 false
             }
+            Msg::ResetName => {
+                // Redrawn, where a keystroke is not: nothing is typing into the
+                // field, and it has to show the name going out of it.
+                self.name = Some(String::new());
+                self.set_config(ctx, ConfigField::Name, String::new());
+                true
+            }
             Msg::SetColor(color) => {
                 self.set_config(ctx, ConfigField::Color, color.to_string());
                 false
@@ -178,12 +187,9 @@ impl Component for SessionConfig {
 
         let name = self.name.clone().unwrap_or_else(|| session.name.clone());
 
-        let oninput = ctx.link().callback(|e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            Msg::EditName(input.value())
-        });
-
-        let onblur = ctx.link().callback(|_: FocusEvent| Msg::CommitName);
+        let oninput = ctx.link().callback(Msg::EditName);
+        let onblur = ctx.link().callback(|()| Msg::CommitName);
+        let onreset = ctx.link().callback(|()| Msg::ResetName);
 
         let onkeydown = ctx.link().batch_callback(|e: KeyboardEvent| {
             e.key()
@@ -211,11 +217,15 @@ impl Component for SessionConfig {
 
                 <div class="form-field">
                     <label class="form-label">{self.l10n.text("config-name")}</label>
-                    <input
-                        class="input-text"
-                        type="text"
+                    // A session nobody has named is called *Unnamed* wherever it
+                    // is picked from, so the field says so as a placeholder and
+                    // the button beside it is the way back to it.
+                    <TextInput
+                        test="session-name"
+                        placeholder={self.l10n.text("session-unnamed")}
                         value={name}
-                        data-test="session-name"
+                        reset_title={self.l10n.text("session-name-reset")}
+                        {onreset}
                         {oninput}
                         {onblur}
                         {onkeydown} />

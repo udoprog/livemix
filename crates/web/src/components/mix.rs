@@ -1,7 +1,6 @@
 use api::{Direction, Kind, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
-use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
@@ -9,7 +8,7 @@ use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
     ColorInput, Feeding, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey,
-    StripTarget,
+    StripTarget, TextInput,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
@@ -873,11 +872,20 @@ impl Mix {
         let oninput = {
             let config = config.clone();
 
-            link.callback(move |e: InputEvent| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-
+            link.callback(move |name: String| {
                 Msg::SetConfig(MixConfig {
-                    name: input.value(),
+                    name,
+                    ..config.clone()
+                })
+            })
+        };
+
+        let onreset = {
+            let config = config.clone();
+
+            link.callback(move |()| {
+                Msg::SetConfig(MixConfig {
+                    name: String::new(),
                     ..config.clone()
                 })
             })
@@ -902,13 +910,17 @@ impl Mix {
                     title={self.l10n.text("mix-color")}
                     onchange={link.callback(Msg::SetColor)} />
 
-                <input
-                    class="input-text"
-                    data-test="mix-name"
-                    type="text"
+                // The way back to no name of its own is joined to the field, as
+                // it is on every other field that has a default to fall back to:
+                // the mixer is then called after nothing but its colour again,
+                // which is what the placeholder is already showing.
+                <TextInput
+                    test="mix-name"
                     placeholder={self.view.name_of(view, &self.l10n)}
                     value={config.name.clone()}
                     title={self.l10n.text("mix-name-hint")}
+                    reset_title={self.l10n.text("mix-name-reset")}
+                    {onreset}
                     {oninput} />
 
                 <span class="segmented">
