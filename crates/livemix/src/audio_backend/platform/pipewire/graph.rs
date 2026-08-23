@@ -17,6 +17,7 @@ use client::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, Stream};
 use protocol::Properties;
 
 use crate::SharedClient;
+use crate::audio_backend::control;
 
 use super::Bridge;
 
@@ -238,26 +239,18 @@ impl Bridge {
         rule: &api::Rule,
         direction: api::Direction,
     ) -> Vec<(GlobalId, GlobalId)> {
-        let mut matches = Vec::new();
-        let wanted = direction.opposite();
-
-        for port in self.graph.ports_seen.values() {
-            if port.direction != wanted {
-                continue;
-            }
-
-            let Some(node) = self.graph.nodes_seen.get(&port.node) else {
-                continue;
-            };
-
-            if !rule.is_match(&port.matched(node)) {
-                continue;
-            }
-
-            matches.push((GlobalId::new(node.id.get()), GlobalId::new(port.id.get())));
-        }
-
-        matches
+        // Converted back on the way out: the shared matcher answers in the
+        // graph model`s identifiers, and this backend speaks the client
+        // library`s. They are the same numbers under two names.
+        control::matching_ports(
+            &self.graph.nodes_seen,
+            &self.graph.ports_seen,
+            rule,
+            direction,
+        )
+        .into_iter()
+        .map(|(node, port)| (GlobalId::new(node.get()), GlobalId::new(port.get())))
+        .collect()
     }
 
     /// Every strip channel that has a port out in the graph, by the global id of

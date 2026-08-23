@@ -23,9 +23,10 @@
 
 use api::PortId as ApiPortId;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use api::{BusId as ApiBusId, Direction};
+use api::{BusId as ApiBusId, Direction, GlobalId};
 
 use crate::mixer::{
     Analysis, Balance, BusData, BusId, Dynamics, PortChannel, PortIndex, Processor, Scratch, entry,
@@ -283,4 +284,42 @@ pub(crate) fn attach_direct_out(
     data.insertion = output.insertion.direct_out();
 
     input.rebuild_direct();
+}
+
+/// Every external port a rule currently names, as (node, port) pairs.
+///
+/// **A rule is matched against properties, and properties are all this needs to
+/// know.** That is what makes wiring the same question on both platforms: one
+/// backend's ports come from a PipeWire registry and the other's from endpoints
+/// it published itself, but both arrive as [`api::GraphNode`] and
+/// [`api::GraphPort`], and a rule cannot tell the difference.
+///
+/// `direction` is livemix's own end, so what is matched is the opposite: an
+/// input of the desk is fed by an *output* out there.
+pub(crate) fn matching_ports(
+    nodes: &BTreeMap<GlobalId, api::GraphNode>,
+    ports: &BTreeMap<GlobalId, api::GraphPort>,
+    rule: &api::Rule,
+    direction: Direction,
+) -> Vec<(GlobalId, GlobalId)> {
+    let mut matches = Vec::new();
+    let wanted = direction.opposite();
+
+    for port in ports.values() {
+        if port.direction != wanted {
+            continue;
+        }
+
+        let Some(node) = nodes.get(&port.node) else {
+            continue;
+        };
+
+        if !rule.is_match(&port.matched(node)) {
+            continue;
+        }
+
+        matches.push((node.id, port.id));
+    }
+
+    matches
 }
