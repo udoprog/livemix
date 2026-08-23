@@ -375,6 +375,12 @@ $variants: (
 // It is an inset shadow because every edge in this application is (see `ring`),
 // and because a block's lit state is a fill: a line inside the fill goes on
 // saying where the control ends when its ground has become the accent itself.
+//
+// **The colour is published as `--block-edge`** as well as drawn, because a
+// block in a joined `row` has to draw the same hairline on fewer sides; see
+// `row` in `_controls.scss`. A property rather than a second spelling of the
+// colour there, which would be a hairline that could come to disagree with
+// itself depending on how many neighbours a block happened to have.
 @mixin block-variant($color, $hover: false) {
     @include colorize($color);
 
@@ -386,7 +392,9 @@ $variants: (
 
     background-color: theme.sink($color, 70%);
 
-    @include ring(theme.alpha($color, 32%));
+    --block-edge: #{theme.alpha($color, 32%)};
+
+    @include ring(var(--block-edge));
 
     border-width: 0;
 }
@@ -408,7 +416,9 @@ $variants: (
     color: $text-color;
     background-color: $raised-color;
 
-    @include ring($border-color);
+    --block-edge: #{$border-color};
+
+    @include ring(var(--block-edge));
 
     // Lit is a **swap of ends with the desk**, which is what these have always
     // done: a plain block has no colour of its own to turn up. How far it swaps

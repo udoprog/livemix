@@ -103,6 +103,45 @@ row {
         border-top-left-radius: 0;
         border-bottom-left-radius: 0;
     }
+
+    // **A run is one control, so the hairline goes round the run** — not round
+    // each block in it. The corners above already say that; the edge did not.
+    //
+    // Every block draws `block-variant`'s or `block-plain`'s hairline on all
+    // four sides, which between two blocks that abut is a double line saying
+    // nothing. Where the run is all one tint that is invisible and harmless.
+    // Where it is *not* — the transport, which is four plain buttons and the
+    // record button — the tinted one is the only block in the run wearing a
+    // line anybody can see, so it reads as a box drawn round one button and,
+    // beside neighbours that have no edge at all, as a bigger button. It is not
+    // bigger: all five are the same rect to the pixel, which is what made this
+    // worth chasing rather than adjusting.
+    //
+    // Restated per position rather than subtracted, because a `box-shadow` is
+    // one list and there is no way to drop a side from it. `--block-edge` is
+    // what makes that safe: the colour is still stated once, by the variant.
+    //
+    // A `row` holding one block is `:first-child` *and* `:last-child`, so it
+    // keeps all four sides — which is most rows on a strip.
+    > block:not(:first-child):not(:last-child) {
+        box-shadow:
+            inset 0 $ring-width 0 0 var(--block-edge),
+            inset 0 (-$ring-width) 0 0 var(--block-edge);
+    }
+
+    > block:first-child:not(:last-child) {
+        box-shadow:
+            inset 0 $ring-width 0 0 var(--block-edge),
+            inset 0 (-$ring-width) 0 0 var(--block-edge),
+            inset $ring-width 0 0 0 var(--block-edge);
+    }
+
+    > block:last-child:not(:first-child) {
+        box-shadow:
+            inset 0 $ring-width 0 0 var(--block-edge),
+            inset 0 (-$ring-width) 0 0 var(--block-edge),
+            inset (-$ring-width) 0 0 0 var(--block-edge);
+    }
 }
 
 // **A row sized by what its blocks hold**, rather than by dividing the line

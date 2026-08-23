@@ -3036,3 +3036,94 @@ pub async fn a_mixer_is_named_and_coloured_and_the_menu_says_so(
 
     Ok(())
 }
+
+/// **A run of blocks is one control, so the hairline goes round the run.**
+///
+/// Every block draws `block-variant`'s or `block-plain`'s edge on all four
+/// sides. Between two blocks that abut — which is every `row`, since a `row` has
+/// no gap — that is a double line saying nothing, and where the run is all one
+/// tint it is invisible and harmless.
+///
+/// The transport is where it was neither. Four plain buttons and the record
+/// button, so the tinted one was the only block in the run wearing a line
+/// anybody could see: a red box drawn round one button, among neighbours with no
+/// visible edge at all, which reads as a *bigger* button. It is not bigger — all
+/// five are the same rect to the pixel, which this asserts first, because it is
+/// the half of the report that turned out to be about the drawing rather than
+/// the layout.
+///
+/// What is asserted about the edge is where it is drawn, not what colour it is:
+/// the colour is the variant's business and differs per button by design.
+#[tracing::instrument(skip_all)]
+pub async fn a_run_of_buttons_carries_one_edge_around_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    /// The horizontal offset of each shadow in a computed `box-shadow`, which is
+    /// the first length in each — so a hairline down a *side* is one whose
+    /// offset is not zero, and one along the top or bottom is one whose is.
+    ///
+    /// Read off the computed value rather than off the stylesheet, so what is
+    /// checked is what the browser drew.
+    fn sides_drawn(shadow: &str) -> usize {
+        // Every length in the whole value, in order, four to a shadow: x, y,
+        // blur, spread. Collected out of the string rather than by splitting it
+        // into shadows first, because a computed colour has commas *and* spaces
+        // in it (`rgb(55, 56, 60)`, `color(srgb 0.87 0.34 0.30 / 0.32)`) and no
+        // lengths, so it cannot be told from a separator by either.
+        let lengths = shadow
+            .split_whitespace()
+            .filter(|word| word.ends_with("px"))
+            .collect::<Vec<_>>();
+
+        lengths
+            .chunks(4)
+            .filter(|shadow| match shadow {
+                // **A spread is what makes a ring**, and a ring paints all four
+                // sides — which is the whole of what this is looking for, and
+                // what a check on the offset alone would walk straight past: a
+                // uniform `inset 0 0 0 1px` has no offset at all.
+                [x, _, _, spread] => *spread != "0px" || *x != "0px",
+                _ => false,
+            })
+            .count()
+    }
+
+    const BUTTONS: [&str; 5] = ["rewind", "play", "stop", "record", "return-on-stop"];
+
+    driver.wait_page("page-mix").await?;
+
+    let mut boxes = Vec::new();
+    let mut shadows = Vec::new();
+
+    for test in BUTTONS {
+        let el = driver
+            .find_one_by(&format!(".status-transport [data-test='{test}']"))
+            .await?;
+
+        let rect = el.rect().await?;
+        boxes.push((rect.width.round(), rect.height.round()));
+        shadows.push(el.css("box-shadow").await?);
+    }
+
+    // The report was that the record button is bigger. It is not, and never was:
+    // what differed was the drawing.
+    ensure!(
+        boxes.windows(2).all(|w| w[0] == w[1]),
+        "the transport's buttons are not one size: {boxes:?}"
+    );
+
+    // The two ends of the run carry a side edge, one each; nothing in the middle
+    // carries any.
+    for (test, shadow) in BUTTONS.iter().zip(&shadows) {
+        let sides = sides_drawn(shadow);
+        let expected = usize::from(*test == "rewind" || *test == "return-on-stop");
+
+        ensure!(
+            sides == expected,
+            "{test} paints {sides} side edges where the run wants {expected}: {shadow}"
+        );
+    }
+
+    Ok(())
+}
