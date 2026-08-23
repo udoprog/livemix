@@ -158,6 +158,8 @@ e2e::harness! {
         the_surface_a_join_puts_up_can_still_be_worked,
         a_session_is_left_and_come_back_to_in_both_directions,
         a_join_does_not_close_what_the_shipped_arrangement_cannot_name,
+        a_mixer_is_copied_into_another_session,
+        a_mixer_is_moved_out_of_the_session_it_was_made_in,
     },
     settings::{
         a_binary_setting_is_one_button_that_says_its_state,

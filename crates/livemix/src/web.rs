@@ -2267,6 +2267,19 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
+            // The one write that names a session other than this socket's, and
+            // the reason it may: what crosses is one arrangement under an
+            // identifier the server settles, not any key a client can spell.
+            api::Request::SendToSession => {
+                let Some(request) = incoming.read::<api::SendToSessionRequest>() else {
+                    return Ok(());
+                };
+
+                let landed =
+                    shared.send_to_session(request.session_id, request.item, request.value);
+
+                outgoing.write(api::SendToSessionResponse { landed });
+            }
             api::Request::RemoveSession => {
                 let Some(request) = incoming.read::<api::RemoveSessionRequest>() else {
                     return Ok(());

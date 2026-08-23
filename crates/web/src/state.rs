@@ -4898,6 +4898,67 @@ impl Global {
         });
     }
 
+    /// Put one made thing — a mixer, a control surface — into another session,
+    /// and hand back whether it got there.
+    ///
+    /// **The one write this client makes that is not about the session it is
+    /// looking through**, and the only one it cannot apply to its own model:
+    /// what a session holds reaches only the clients in it, so there is nothing
+    /// here to change and nothing coming back to say it did. Which is why the
+    /// answer is waited for at all — see [`api::SendToSessionRequest`]: a
+    /// *move* is this and then the ordinary unmaking, in that order, so a
+    /// session that went away between the press and the write does not take the
+    /// arrangement with it.
+    pub(crate) fn send_to_session(
+        &self,
+        session_id: SessionId,
+        item: api::SessionItem,
+        value: api::Value,
+        on_landed: Callback<bool>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::SendToSessionRequest {
+                    session_id,
+                    item,
+                    value,
+                })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        let landed = result
+                            .and_then(|packet| packet.decode::<api::SendToSessionResponse>())
+                            .map(|response| response.landed.is_some());
+
+                        match landed {
+                            Ok(landed) => on_landed.emit(landed),
+                            Err(error) => state
+                                .errors
+                                .emit(Error::new(Message::UpdatingSession, error)),
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Ask to start with the desktop session, or to stop.
     ///
     /// What is true afterwards is what the platform reports back on the poll,

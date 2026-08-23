@@ -700,6 +700,14 @@ impl SurfaceView {
         self.configs.ids().contains(&id)
     }
 
+    /// One surface's arrangement as it is stored, which is what is handed to
+    /// another session; see [`crate::components::MixView::encode`], which this
+    /// is the twin of.
+    #[inline]
+    pub(crate) fn encode(&self, id: SurfaceId) -> Option<api::Value> {
+        self.configs.encode(id)
+    }
+
     pub(crate) fn add_surface(&self) -> SurfaceId {
         let id = self.configs.new_id();
         self.set_configs

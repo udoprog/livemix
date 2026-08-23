@@ -78,6 +78,19 @@ const INSPECTOR_WINDOW: &str = "[data-window='inspector']";
 /// the one thing on a surface that the arrangement livemix ships cannot name.
 const MIX_CLOSE: &str = "[data-window^='mix:'] .window-btn[title='Close']";
 
+/// The windows menu's run of mixers: the row leading into it, one row of it, the
+/// press that hands one to another session, and what a session with no mixers
+/// left says instead of a list.
+const MIXERS_RUN: &str = "toolbar-mixers";
+const MIXERS_OPEN: &str = "[data-test='mixers-open']";
+const MIXERS_SEND: &str = "[data-test='mixers-send']";
+
+/// The two verbs on one session's row of that run. Both are offered on every
+/// session but the one being looked through, which is why a suite with two
+/// sessions finds exactly one of each.
+const COPY_HERE: &str = "[data-test='session-copy-here']";
+const MOVE_HERE: &str = "[data-test='session-move-here']";
+
 #[tracing::instrument(skip_all)]
 pub async fn joining_a_session_puts_the_surface_back(
     driver: &mut TestDriver,
@@ -556,6 +569,157 @@ pub async fn a_join_does_not_close_what_the_shipped_arrangement_cannot_name(
     driver.wait_count(MIX_WINDOW, 1).await?;
     driver.wait_count(INSPECTOR_WINDOW, 1).await?;
     driver.wait_count(SESSION_WINDOW, 0).await?;
+
+    Ok(())
+}
+
+/// Name the mixer the shipped arrangement puts up, and leave a second session
+/// beside this one to send it to.
+///
+/// The name is what the assertions read: every session comes up with a mixer and
+/// every unnamed mixer is called *Mixer*, so a copy that landed would be
+/// indistinguishable from the one that was already there.
+async fn a_named_mixer_and_somewhere_to_send_it(driver: &mut TestDriver) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(EDIT_BAR, 1).await?;
+    driver
+        .find_one_by(MIX_NAME)
+        .await?
+        .send_keys("Alpha")
+        .await?;
+    driver.wait_texts(MIX_TITLE, ["Alpha"]).await?;
+
+    // Asking for a session joins it, so this leaves the named mixer behind in
+    // the session it was named in.
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.find_one_by(SESSION_ADD).await?.click().await?;
+    driver.wait_count(SESSION_WINDOW, 1).await?;
+    driver.wait_texts(MIX_TITLE, ["Mixer"]).await?;
+
+    // **And it is not here**, which is the premise both of these tests rest on:
+    // a mixer is a row of the session it was made in and reaches only the
+    // clients looking through that one, so this session sees its own and
+    // nothing else. Without this, a copy that had quietly done nothing would
+    // still find the name it was looking for at the other end.
+    driver.open_windows_run(MIXERS_RUN).await?;
+    driver.wait_texts(MIXERS_OPEN, ["Mixer"]).await?;
+    driver.close_menu().await?;
+
+    // And back to it, which is where the sending is done from.
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.wait_count(SESSION_OPTIONS, 2).await?;
+    driver
+        .find_one_by(SESSION_JOIN_OTHER)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(MIX_TITLE, ["Alpha"]).await?;
+    Ok(())
+}
+
+/// Join the session this browser is *not* in, of the two there are.
+async fn join_the_other_session(driver: &mut TestDriver) -> Result<()> {
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.wait_count(SESSION_OPTIONS, 2).await?;
+    driver
+        .find_one_by(SESSION_JOIN_OTHER)
+        .await?
+        .click()
+        .await?;
+
+    Ok(())
+}
+
+/// **A mixer copied into another session is in both**, and the one it was
+/// copied from is untouched.
+///
+/// A mixer belongs to the session it was made in — its arrangement is a
+/// `mix[0x…]` row of `session_config`, which reaches only the clients looking
+/// through that session — so this is the one way one gets anywhere else.
+///
+/// What it also asks is the identifier: every session that has drawn its shipped
+/// mixer has written `mix[0x1]`, so the commonest copy of all is one whose name
+/// is taken at the other end. Landing under that name would write over the
+/// mixer already there, which is why the *server* settles it
+/// (`SharedState::send_to_session`) — and why the session receiving one ends up
+/// with two rows rather than one changed one.
+#[tracing::instrument(skip_all)]
+pub async fn a_mixer_is_copied_into_another_session(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    a_named_mixer_and_somewhere_to_send_it(driver).await?;
+
+    driver.open_windows_run(MIXERS_RUN).await?;
+    driver.wait_texts(MIXERS_OPEN, ["Alpha"]).await?;
+
+    // Into the run of sessions, which offers every session but this one.
+    driver.find_one_by(MIXERS_SEND).await?.click().await?;
+    driver.wait_count(COPY_HERE, 1).await?;
+
+    // The camera for it: a row offering two verbs is a layout, and what is being
+    // asked of it — that the session is named once and the two presses are
+    // beside it — is not something a count of elements can say.
+    driver.snapshot("send-to-session").await?;
+
+    driver.find_one_by(COPY_HERE).await?.click().await?;
+
+    // **A copy leaves nothing on this session to look at** — what it wrote is in
+    // a session this browser is not looking through — so the row it was pressed
+    // on is the only thing that can say it happened.
+    driver
+        .wait_count("[data-test='session-copy-here'].btn-primary", 1)
+        .await?;
+
+    driver.close_menu().await?;
+
+    // Still here, which is the whole difference between a copy and a move.
+    driver.open_windows_run(MIXERS_RUN).await?;
+    driver.wait_texts(MIXERS_OPEN, ["Alpha"]).await?;
+    driver.close_menu().await?;
+
+    // And there, beside the mixer that session came up with rather than instead
+    // of it.
+    join_the_other_session(driver).await?;
+    driver.open_windows_run(MIXERS_RUN).await?;
+    driver.wait_texts(MIXERS_OPEN, ["Mixer", "Alpha"]).await?;
+
+    Ok(())
+}
+
+/// **A mixer moved into another session is no longer in this one**, and the
+/// window drawing it goes with it.
+///
+/// A move is the copy and then the ordinary unmaking, in that order and only if
+/// the copy landed: a session removed between the press and the write would
+/// otherwise take the arrangement with it. What the unmaking is is the same
+/// `unmake` the bin uses, which is why the window closes here as it does there.
+#[tracing::instrument(skip_all)]
+pub async fn a_mixer_is_moved_out_of_the_session_it_was_made_in(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    a_named_mixer_and_somewhere_to_send_it(driver).await?;
+
+    driver.open_windows_run(MIXERS_RUN).await?;
+    driver.wait_texts(MIXERS_OPEN, ["Alpha"]).await?;
+
+    driver.find_one_by(MIXERS_SEND).await?.click().await?;
+    driver.wait_count(MOVE_HERE, 1).await?;
+    driver.find_one_by(MOVE_HERE).await?.click().await?;
+
+    // Back on the run it was sent from, with nothing in it: the one mixer this
+    // session had is somewhere else now.
+    driver.wait_count(MIXERS_OPEN, 0).await?;
+    driver.close_menu().await?;
+    driver.wait_count(MIX_WINDOW, 0).await?;
+
+    join_the_other_session(driver).await?;
+    driver.open_windows_run(MIXERS_RUN).await?;
+    driver.wait_texts(MIXERS_OPEN, ["Mixer", "Alpha"]).await?;
 
     Ok(())
 }

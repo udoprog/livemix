@@ -750,6 +750,63 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::SessionSettingChanged(session_id, key));
     }
 
+    /// Put one made thing — a mixer, a control surface — into a session, under
+    /// an identifier that is free there.
+    ///
+    /// **The identifier the sender asks for is a preference.** Every session
+    /// that has ever drawn its shipped mixer has written `mix[0x1]`, so the
+    /// commonest send of all is one whose name is already taken at the other
+    /// end; keeping it would write over somebody's arrangement rather than
+    /// arriving beside it. Kept where it is free, because a mixer that lands
+    /// under the name it left with is one the two sessions can be talked about
+    /// in the same words.
+    ///
+    /// Answers where it landed, or `None` when there is no such session any
+    /// more. That answer is what a *move* waits for: the sender unmakes its own
+    /// copy only once this one exists, or a session removed between the press
+    /// and this would take the arrangement with it.
+    pub(crate) fn send_to_session(
+        &self,
+        session_id: SessionId,
+        item: api::SessionItem,
+        value: Value,
+    ) -> Option<api::SessionItem> {
+        // Refused rather than redrawn: an empty identifier names nothing
+        // everywhere else here, and one that arrives is a sender with a bug
+        // rather than a clash to settle.
+        if item.is_empty() {
+            return None;
+        }
+
+        let landed = {
+            // Asked before a name is drawn, so that a session removed a moment
+            // ago is answered rather than written into. `set_session_setting`
+            // asks again, which is the check that actually holds — this one is
+            // what makes the answer honest.
+            if !self.inner.sessions.lock().contains_key(&session_id) {
+                return None;
+            }
+
+            let config = self.inner.session_config.lock();
+            let taken = config.get(&session_id);
+
+            let mut landed = item;
+
+            // Drawn again for as long as it clashes, which is the same loop
+            // `MixConfigs::new_id` runs in the browser and for the same reason:
+            // an identifier is drawn rather than counted, so the only way to
+            // know one is free is to look.
+            while taken.is_some_and(|settings| settings.contains_key(&landed.key())) {
+                landed = landed.redrawn();
+            }
+
+            landed
+        };
+
+        self.set_session_setting(session_id, landed.key(), value);
+        Some(landed)
+    }
+
     /// How many clients are in each session, counting only those that have
     /// joined one: the audio backend and persistence never do.
     ///

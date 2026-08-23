@@ -413,6 +413,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SendToSession;
+    impl Endpoint for SendToSession {
+        impl Request for SendToSessionRequest;
+        type Response<'de> = SendToSessionResponse;
+    }
+
     pub type RemoveSession;
     impl Endpoint for RemoveSession {
         impl Request for RemoveSessionRequest;
@@ -1082,6 +1088,84 @@ impl RawTarget {
             Self::Global => Some(ConfigScope::Global),
             Self::Session => Some(ConfigScope::Session),
             _ => None,
+        }
+    }
+}
+
+/// One thing somebody *made* inside a session: a mixer, a control surface.
+///
+/// **The two rows of `session_config` that are worth handing to another
+/// session**, and the reason it is these two and nothing else: each is one
+/// keyed row holding one arrangement, and each *outlives the window it is drawn
+/// in* — so it is a thing rather than a state of the room. Everything else a
+/// session holds is either about the room (`layout`, `window[0x…]`, `dock.left`)
+/// or about the session itself (its name, its colours), and neither means
+/// anything anywhere but where it is.
+///
+/// Carries the identifier because that is how the row is keyed, and the key is
+/// the only thing that has to survive the trip; see [`SendToSessionRequest`],
+/// where it is a preference rather than a promise.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, tag = "type")]
+pub enum SessionItem {
+    #[musli(Text, name = "mix")]
+    Mix { id: MixId },
+    #[musli(Text, name = "surface")]
+    Surface { id: SurfaceId },
+}
+
+impl SessionItem {
+    /// The key this item's row is stored under, which is the one place either
+    /// kind is spelled; see [`mix_key`] and [`surface_key`].
+    #[inline]
+    pub fn key(self) -> ConfigKey {
+        match self {
+            Self::Mix { id } => mix_key(id),
+            Self::Surface { id } => surface_key(id),
+        }
+    }
+
+    /// Which item a key names, if it names one at all.
+    ///
+    /// The inverse of [`SessionItem::key`], and what tells the two rows worth
+    /// sending from every other session-scoped key: they arrive by one door and
+    /// are sorted by answering here, exactly as [`window_of`] sorts a window's.
+    #[inline]
+    pub fn of(key: &ConfigKey) -> Option<Self> {
+        if let Some(id) = mix_of(key) {
+            return Some(Self::Mix { id });
+        }
+
+        Some(Self::Surface {
+            id: surface_of(key)?,
+        })
+    }
+
+    /// The same kind of thing under a fresh identifier: what a copy lands as
+    /// where the one it asked for is already taken.
+    ///
+    /// Drawn at random rather than counted past the highest, which is the rule
+    /// both identifiers are made under in the first place — see [`MixId`].
+    #[cfg(feature = "rand")]
+    #[inline]
+    pub fn redrawn(self) -> Self {
+        match self {
+            Self::Mix { .. } => Self::Mix {
+                id: MixId::random(),
+            },
+            Self::Surface { .. } => Self::Surface {
+                id: SurfaceId::random(),
+            },
+        }
+    }
+
+    /// Whether it names anything at all. An empty identifier means nothing
+    /// everywhere else here, and a row keyed by one is a row nothing can name.
+    #[inline]
+    pub fn is_empty(self) -> bool {
+        match self {
+            Self::Mix { id } => id.is_empty(),
+            Self::Surface { id } => id.is_empty(),
         }
     }
 }
@@ -5782,6 +5866,50 @@ pub struct SetSessionConfigRequest {
     pub value: Value,
 }
 
+/// Put one made thing — a mixer, a control surface — into another session.
+///
+/// **The one write that names a session other than the one the client is
+/// looking through**, and it is deliberately not [`SetConfigRequest`] with a
+/// session on it: what a client may put in somebody else's session is one
+/// arrangement under an identifier the *server* settles, not any key it can
+/// spell. See [`SessionItem`] for why those two things and nothing else.
+///
+/// A **copy** is this alone; a **move** is this and then the ordinary unmaking
+/// of the one here, in that order and only if this one landed — otherwise a
+/// session removed between the press and the write would take the arrangement
+/// with it. Which is why there is an answer at all.
+#[derive(Debug, Encode, Decode)]
+#[musli(global)]
+pub struct SendToSessionRequest {
+    /// Where it is going. A session that is no longer there is answered rather
+    /// than refused; see [`SendToSessionResponse`].
+    pub session_id: SessionId,
+    /// What is being sent, under the identifier it has here. That identifier is
+    /// a *preference*: the session it is going to may already have one by that
+    /// name — every session's shipped mixer is `mix[0x1]` — and the server
+    /// draws another rather than writing over what is there.
+    pub item: SessionItem,
+    /// Its arrangement, exactly as the sender has it stored.
+    ///
+    /// Sent rather than read out of the sender's own session, so that this says
+    /// the whole of what it does: nothing here looks at where the item came
+    /// from, and a client sending one it has just built is doing the same thing
+    /// as one sending a mixer it has had for a week.
+    pub value: Value,
+}
+
+/// Where the item landed, or that it did not.
+#[derive(Debug, Encode, Decode)]
+pub struct SendToSessionResponse {
+    /// The same kind of thing under the identifier it was actually stored as,
+    /// which is the one it asked for unless that was taken.
+    ///
+    /// `None` when there is no such session any more, which is the answer a
+    /// move has to wait for: unmaking the one here first would be an
+    /// arrangement that is now nowhere.
+    pub landed: Option<SessionItem>,
+}
+
 /// Remove a session, and everything it was showing with it.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveSessionRequest {
@@ -6778,11 +6906,62 @@ mod tests {
     use core::str::FromStr;
 
     use super::{
-        AddGraphLinkRequest, BusId, Channel, ChannelMap, Color, DEFAULT_SPECTRUM_BANDS, DcaId,
-        Direction, GraphLinkId, GraphLinkUpdatedEvent, HealthEvent, Insertion, MAX_CHANNELS,
-        PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, Rule, SessionId,
-        StateEvent, ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
+        AddGraphLinkRequest, BusId, Channel, ChannelMap, Color, ConfigField,
+        DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId, GraphLinkUpdatedEvent, HealthEvent,
+        Insertion, MAX_CHANNELS, MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId,
+        PortId, RawId, Rule, SessionId, SessionItem, StateEvent, SurfaceId, ValueExt, WindowId,
+        peak_bucket, peak_level, spectrum_band, value_from_json,
     };
+
+    /// **A sendable thing is its row, and the row is read back the one way.**
+    ///
+    /// What may be handed to another session is decided by asking this of a key
+    /// (`SessionItem::of`), so a spelling that did not survive the round trip
+    /// would be a mixer the server stored under a key nothing reads back — or,
+    /// worse, a `layout` accepted as one because the question was asked of the
+    /// text instead.
+    #[test]
+    fn a_sendable_item_round_trips_through_its_key() {
+        let mix = SessionItem::Mix {
+            id: MixId::new(0x1f),
+        };
+        let surface = SessionItem::Surface {
+            id: SurfaceId::new(0x2f),
+        };
+
+        assert_eq!(mix.key().to_string(), "mix[0x1f]");
+        assert_eq!(surface.key().to_string(), "surface[0x2f]");
+        assert_eq!(SessionItem::of(&mix.key()), Some(mix));
+        assert_eq!(SessionItem::of(&surface.key()), Some(surface));
+
+        // And nothing else a session stores answers here: the room's own rows
+        // arrive by the same door and mean nothing anywhere but where they are.
+        for key in [
+            ConfigField::Layout.key(),
+            ConfigField::Window.key(),
+            "window[0x1f]".parse().unwrap(),
+            "dock.left".parse().unwrap(),
+            "mix[0x1f].gain".parse().unwrap(),
+        ] {
+            assert_eq!(SessionItem::of(&key), None, "{key}");
+        }
+    }
+
+    /// A redrawn item is the same kind of thing under a name of its own, which
+    /// is what a copy lands as where the identifier it asked for is taken.
+    #[cfg(feature = "rand")]
+    #[test]
+    fn a_redrawn_item_keeps_its_kind_and_changes_its_name() {
+        let mix = SessionItem::Mix {
+            id: MixId::new(0x1f),
+        };
+
+        let next = mix.redrawn();
+
+        assert!(matches!(next, SessionItem::Mix { .. }));
+        assert_ne!(next, mix);
+        assert!(!next.is_empty());
+    }
 
     /// A source that has not started yet is reported, but it is not a fault.
     ///

@@ -150,11 +150,26 @@
     // it. A flex item's floor is its content, so without this one long mixer
     // name is a menu as wide as that name — and a popover has nowhere to wrap
     // to. The same rule `.card` states for the list this run replaced.
-    .menu-option > .fill {
+    //
+    // Whatever holds the name, pressed or not: a made thing puts it in the
+    // button that shows it, and the run of sessions a made thing can be sent to
+    // puts it in a label, because what is pressed on that row is which of the
+    // two things happens to it rather than the session it happens to.
+    .fill {
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+
+    // A label standing where a `.menu-option` stands, so the name and the swatch
+    // beside it are laid out as they are in a row that *is* a press.
+    > .fill {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: $text-gap;
+        padding: 0 $padding;
     }
 
     // Armed for removal, exactly as a `.card` in a list of made things is: the

@@ -986,6 +986,18 @@ impl MixView {
             .collect()
     }
 
+    /// One view's arrangement as it is stored, which is what is handed to
+    /// another session.
+    ///
+    /// The stored form and not the model: a session this client is not in is
+    /// one it cannot write a model into, so what crosses is the payload the row
+    /// already holds — see `Global::send_to_session`. `None` for a mixer with no
+    /// row, which is a mixer nothing lists.
+    #[inline]
+    pub(crate) fn encode(&self, id: MixViewId) -> Option<api::Value> {
+        self.configs.encode(id)
+    }
+
     /// Whether one view may be rearranged: strips added, removed, hidden and
     /// dragged into place.
     ///

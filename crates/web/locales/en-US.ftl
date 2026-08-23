@@ -43,6 +43,19 @@ windows-surface = Surface
 # was.
 windows-back = Back
 toolbar-windows-back = Back to the windows
+toolbar-mixers-back = Back to the mixers
+toolbar-surfaces-back = Back to the surfaces
+
+# Handing a mixer or a surface to another session. What is copied is the
+# arrangement and nothing else: a mixer says which strips it shows, a surface
+# says which controls are on it, and the strips and the controls are the one
+# desk everybody is already sharing.
+send-hint = Which session it goes to. A copy leaves this one where it is; a move takes it off this session.
+send-help = A mixer and a surface belong to the session they were made in, so this is how one gets to another session. Only the arrangement travels: the strips it shows and the controls on it are the same desk, whichever session is looking at it.
+send-copy = Copy it into { $session }, and keep it here
+send-copied = Copied into { $session }
+send-move = Move it into { $session }, so it is no longer here
+send-none = This is the only session there is. Another is made from the picker at the far end of the toolbar.
 # The one row in this menu that is not a window: the introduction is drawn over
 # the workspace, so there is nothing to toggle and nothing to mark as open.
 windows-help = Help
@@ -173,6 +186,8 @@ mixers-title = Mixers
 mixers-hint = Every mixer in this session. Closing the window one is drawn in leaves the mixer itself alone, so this is where it is found again.
 mixers-none = No mixers yet. Make one here: it starts showing every strip there is, and is narrowed down from its own edit bar.
 mixers-open-hint = Show this mixer
+mixers-send-hint = Put this mixer in another session
+mixers-send-title = Send · { $name }
 mixers-forget-hint = Unmake this mixer (requires confirmation)
 mixers-forget-prompt = Remove?
 # What it costs, which is what makes the question worth asking. Nothing on the
@@ -220,6 +235,8 @@ surfaces-title = Surfaces
 surfaces-hint = Every control surface in this session. Closing the window one is drawn in leaves the surface itself alone, so this is where it is found again.
 surfaces-none = No surfaces yet. Make one here, or right-click any control and put it on a new one.
 surfaces-open-hint = Show this surface
+surfaces-send-hint = Put this surface in another session
+surfaces-send-title = Send · { $name }
 surfaces-forget-hint = Unmake this surface (requires confirmation)
 surfaces-forget-prompt = Remove?
 surfaces-forget-cascade = Unmaking a surface takes its grid and every control on it. The controls themselves are untouched: a cell is a reference to a fader, not a copy of one.

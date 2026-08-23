@@ -2414,45 +2414,118 @@ enum Pane {
     Mixers,
     /// The same, for control surfaces.
     Surfaces,
+    /// Every *other* session, as somewhere to put one of them.
+    ///
+    /// A third face rather than a menu opened over the second, for the reason
+    /// the second is a face: one menu is one backdrop, one Escape and one arrow
+    /// walk. It carries what is being sent, since that is the whole of what
+    /// tells this pane from the run it was reached through.
+    SendTo(Made),
 }
 
-/// What a removal armed in the windows menu is about.
+/// One thing somebody *made*: a mixer, a control surface.
 ///
-/// The two runs are the same gesture over two kinds of thing, so what differs
-/// between them is a name, a message key and which mutator the confirmation
-/// lands on — which is exactly what this carries, rather than each pane growing
-/// a confirmation of its own that could come to word the question differently.
+/// What the menu's two runs are runs of, and what a row in either of them is
+/// about. The two are the same four gestures over two kinds of thing — show it,
+/// recolour it, hand it to another session, unmake it — so what differs between
+/// them is a picture and a handful of message keys, which is what [`Words`]
+/// below carries. Each pane keeping its own set was how the two could come to
+/// word one question differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Forget {
+enum Made {
     Mix(MixViewId),
     Surface(SurfaceId),
 }
 
-impl Forget {
-    /// What is about to happen, as a heading.
-    fn prompt(self) -> &'static str {
+impl Made {
+    /// The row this stands for, as the server names it: what crosses when it is
+    /// sent to another session.
+    fn item(self) -> api::SessionItem {
         match self {
-            Self::Mix(_) => "mixers-forget-prompt",
-            Self::Surface(_) => "surfaces-forget-prompt",
+            Self::Mix(id) => api::SessionItem::Mix { id },
+            Self::Surface(id) => api::SessionItem::Surface { id },
         }
     }
 
-    /// What it costs, which is the whole reason the question is worth asking;
-    /// see [`components::Confirm`].
-    fn cascade(self) -> &'static str {
+    /// The run it is listed in, which is where a pane about one goes back to.
+    fn pane(self) -> Pane {
         match self {
-            Self::Mix(_) => "mixers-forget-cascade",
-            Self::Surface(_) => "surfaces-forget-cascade",
+            Self::Mix(_) => Pane::Mixers,
+            Self::Surface(_) => Pane::Surfaces,
         }
     }
 
-    /// What a browser test presses the confirming button by.
-    fn test(self) -> &'static str {
+    /// The window it is drawn in, which is where its picture comes from: what
+    /// you press and what appears wear the same one.
+    fn icon(self) -> &'static str {
         match self {
-            Self::Mix(_) => "mixers-forget-confirm",
-            Self::Surface(_) => "surfaces-forget-confirm",
+            Self::Mix(id) => WindowKind::Mix(id).icon(),
+            Self::Surface(id) => WindowKind::Surface(id).icon(),
         }
     }
+
+    /// Everything the two runs say differently, in one place.
+    fn words(self) -> Words {
+        match self {
+            Self::Mix(_) => Words {
+                open_hint: "mixers-open-hint",
+                open_test: "mixers-open",
+                color_title: "mix-color",
+                send_hint: "mixers-send-hint",
+                send_test: "mixers-send",
+                send_title: "mixers-send-title",
+                back_hint: "toolbar-mixers-back",
+                forget_hint: "mixers-forget-hint",
+                forget_test: "mixers-forget",
+                forget_prompt: "mixers-forget-prompt",
+                forget_cascade: "mixers-forget-cascade",
+                forget_confirm: "mixers-forget-confirm",
+            },
+            Self::Surface(_) => Words {
+                open_hint: "surfaces-open-hint",
+                open_test: "surfaces-open",
+                color_title: "surface-color",
+                send_hint: "surfaces-send-hint",
+                send_test: "surfaces-send",
+                send_title: "surfaces-send-title",
+                back_hint: "toolbar-surfaces-back",
+                forget_hint: "surfaces-forget-hint",
+                forget_test: "surfaces-forget",
+                forget_prompt: "surfaces-forget-prompt",
+                forget_cascade: "surfaces-forget-cascade",
+                forget_confirm: "surfaces-forget-confirm",
+            },
+        }
+    }
+}
+
+/// The message keys one kind of made thing answers to.
+///
+/// A table rather than a method apiece: what matters about these is that the two
+/// vocabularies are the *same* vocabulary said about two things, and a struct
+/// literal per kind is the one place that can be read across. A key missing from
+/// one of them is a field the compiler asks for.
+struct Words {
+    /// The row that shows it, and what a browser test presses it by.
+    open_hint: &'static str,
+    open_test: &'static str,
+    /// The swatch beside the name.
+    color_title: &'static str,
+    /// The press that leads into the run of sessions, and the heading that run
+    /// is drawn under.
+    send_hint: &'static str,
+    send_test: &'static str,
+    send_title: &'static str,
+    /// The way back out of that run, which is the run this was reached
+    /// through rather than the menu's first face.
+    back_hint: &'static str,
+    /// The bin, and the question it asks before anything happens; see
+    /// [`components::Confirm`].
+    forget_hint: &'static str,
+    forget_test: &'static str,
+    forget_prompt: &'static str,
+    forget_cascade: &'static str,
+    forget_confirm: &'static str,
 }
 
 #[function_component]
@@ -2521,12 +2594,25 @@ fn Toolbar(props: &ToolbarProps) -> Html {
     // what was done last.
     let pane = use_state(|| Pane::Root);
 
+    // **What a copy leaves behind to look at**, which is nothing at all: it
+    // writes a row into a session this browser is not looking through, so the
+    // only thing that can say it happened is the row that was pressed.
+    //
+    // Held as the pair rather than as the session alone, so that walking into
+    // another thing's run of sessions is a tick that no longer matches anything
+    // rather than a tick left standing beside the wrong name. Put down with the
+    // menu for the reason the pane is, being a fact about a press rather than
+    // about the desk.
+    let sent = use_state(|| Option::<(Made, SessionId)>::None);
+
     let on_windows = {
         let windows_open = windows_open.clone();
         let pane = pane.clone();
+        let sent = sent.clone();
 
         Callback::from(move |_: MouseEvent| {
             pane.set(Pane::Root);
+            sent.set(None);
             windows_open.set(!*windows_open);
         })
     };
@@ -2534,9 +2620,11 @@ fn Toolbar(props: &ToolbarProps) -> Html {
     let on_windows_close = {
         let windows_open = windows_open.clone();
         let pane = pane.clone();
+        let sent = sent.clone();
 
         Callback::from(move |()| {
             pane.set(Pane::Root);
+            sent.set(None);
             windows_open.set(false);
         })
     };
@@ -2546,7 +2634,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
     // popover, and one written among the menu's own children would be laid out
     // by the menu it is asking about. Same shape the tracks window uses for the
     // bin inside a lane's menu.
-    let forget = use_state(|| Option::<Forget>::None);
+    let forget = use_state(|| Option::<Made>::None);
     let forget_anchor = use_node_ref();
 
     // A press that opens something takes the menu down with it, exactly as
@@ -2590,31 +2678,44 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
-    // Do it, and stay on the list: unmaking one of several is usually unmaking
-    // two of several, and a menu that put itself away after each would be the
-    // whole walk again for the second.
-    let on_forget = {
+    // **Taking one off this session**, which is the last step of a move as much
+    // as it is the whole of an unmaking: a mixer that has gone somewhere else
+    // and one that has gone for good leave by the same door, and the only
+    // difference between them is whether anything was written down first.
+    let unmake = {
         let windows = windows.clone();
         let mix_view = mix_view.clone();
         let surface_view = surface_view.clone();
-        let forget = forget.clone();
 
-        Callback::from(move |()| {
+        Callback::from(move |made: Made| {
             // Closed first, then unmade, which is the order
             // `WindowManager::prune` needs: it forgets a *closed* window whose
             // subject has gone, and says nothing about one still on screen — so
             // a panel drawing a mixer that no longer exists is what the removal
             // has to take away first.
-            match forget.as_ref() {
-                Some(&Forget::Mix(id)) => {
+            match made {
+                Made::Mix(id) => {
                     windows.close(WindowKind::Mix(id));
                     mix_view.remove_view(id);
                 }
-                Some(&Forget::Surface(id)) => {
+                Made::Surface(id) => {
                     windows.close(WindowKind::Surface(id));
                     surface_view.remove_surface(id);
                 }
-                None => {}
+            }
+        })
+    };
+
+    // Do it, and stay on the list: unmaking one of several is usually unmaking
+    // two of several, and a menu that put itself away after each would be the
+    // whole walk again for the second.
+    let on_forget = {
+        let unmake = unmake.clone();
+        let forget = forget.clone();
+
+        Callback::from(move |()| {
+            if let Some(&made) = forget.as_ref() {
+                unmake.emit(made);
             }
 
             forget.set(None);
@@ -2690,29 +2791,27 @@ fn Toolbar(props: &ToolbarProps) -> Html {
     // The colour is here as well as on the thing's own edit bar because this is
     // the one place a *closed* mixer or surface can be reached at all, and
     // telling one from the next is exactly what the run of them is read for.
-    let made_row = |icon: &'static str,
+    let made_row = |made: Made,
                     color: api::Color,
                     chosen: api::Color,
                     name: AttrValue,
-                    color_title: &'static str,
-                    open_hint: &'static str,
-                    open_test: &'static str,
-                    forget_hint: &'static str,
-                    forget_test: &'static str,
                     armed: bool,
                     onopen: Callback<MouseEvent>,
                     oncolor: Callback<api::Color>,
+                    onsend: Callback<MouseEvent>,
                     onforget: Callback<MouseEvent>| {
+        let words = made.words();
+
         html! {
             <div class={classes!("menu-identity", armed.then_some("armed"))}>
                 <button
                     type="button"
                     class="menu-option fill"
-                    data-test={open_test}
-                    title={l10n.text(open_hint)}
+                    data-test={words.open_test}
+                    title={l10n.text(words.open_hint)}
                     onclick={onopen}
                 >
-                    <span class={classes!("icon", icon)} />
+                    <span class={classes!("icon", made.icon())} />
                     <Swatch color={color} label={name.clone()} />
                     <span class="fill">{name}</span>
                 </button>
@@ -2723,15 +2822,30 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 <ColorInput
                     value={chosen}
                     auto={color}
-                    title={l10n.text(color_title)}
+                    title={l10n.text(words.color_title)}
                     onchange={oncolor} />
+
+                // **Somewhere else to be**, which is the one thing about a made
+                // thing that is not about this session: it leads into the run of
+                // the others rather than doing anything, because what it needs
+                // next is which one.
+                <button
+                    type="button"
+                    class="btn"
+                    data-test={words.send_test}
+                    title={l10n.text(words.send_hint)}
+                    aria-haspopup="menu"
+                    onclick={onsend}
+                >
+                    <span class="icon arrow-right-on-rectangle" />
+                </button>
 
                 <button
                     ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
                     type="button"
                     class="btn btn-danger"
-                    data-test={forget_test}
-                    title={l10n.text(forget_hint)}
+                    data-test={words.forget_test}
+                    title={l10n.text(words.forget_hint)}
                     onclick={onforget}
                 >
                     <span class="icon trash" />
@@ -2740,21 +2854,25 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         }
     };
 
-    // Back out of a run to the windows the menu opened on. First row rather than
-    // last: it is where a hand that came in one press ago is, and it is the one
-    // row of a pane that is not about the things in it.
-    let back_row = {
+    // Back out of a pane to the one it was reached through. First row rather
+    // than last: it is where a hand that came in one press ago is, and it is the
+    // one row of a pane that is not about the things in it.
+    //
+    // Told where to go rather than always the menu's first face, because the run
+    // of sessions is reached from a run rather than from the root: a Back that
+    // skipped the list a hand had just been walking would be the walk again.
+    let back_row = |to: Pane, hint: &'static str| {
         let pane = pane.clone();
         let forget = forget.clone();
 
         window_row(
             "arrow-left",
             "windows-back",
-            "toolbar-windows-back",
+            hint,
             false,
             Callback::from(move |_: MouseEvent| {
                 forget.set(None);
-                pane.set(Pane::Root);
+                pane.set(to);
             }),
         )
     };
@@ -2762,6 +2880,8 @@ fn Toolbar(props: &ToolbarProps) -> Html {
     // Every mixer there is, open or not, and the one press that makes another.
     let mixers_pane = || {
         let rows = mix_view.listed().into_iter().map(|id| {
+            let made = Made::Mix(id);
+
             let onopen = {
                 let windows = windows.clone();
                 let windows_open = windows_open.clone();
@@ -2777,24 +2897,30 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 Callback::from(move |color| mix_view.set_color(id, color))
             };
 
+            let onsend = {
+                let pane = pane.clone();
+                let forget = forget.clone();
+
+                Callback::from(move |_: MouseEvent| {
+                    forget.set(None);
+                    pane.set(Pane::SendTo(made));
+                })
+            };
+
             let onforget = {
                 let forget = forget.clone();
-                Callback::from(move |_: MouseEvent| forget.set(Some(Forget::Mix(id))))
+                Callback::from(move |_: MouseEvent| forget.set(Some(made)))
             };
 
             made_row(
-                WindowKind::Mix(id).icon(),
+                made,
                 mix_view.color_of(id),
                 mix_view.chosen_color(id),
                 mix_view.name_of(id, &l10n),
-                "mix-color",
-                "mixers-open-hint",
-                "mixers-open",
-                "mixers-forget-hint",
-                "mixers-forget",
-                *forget == Some(Forget::Mix(id)),
+                *forget == Some(made),
                 onopen,
                 oncolor,
+                onsend,
                 onforget,
             )
         });
@@ -2809,7 +2935,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
 
         html! {
             <>
-                <div class="menu-list">{back_row.clone()}</div>
+                <div class="menu-list">{back_row(Pane::Root, "toolbar-windows-back")}</div>
                 {list}
                 <div class="menu-list">
                     {window_row(
@@ -2831,6 +2957,8 @@ fn Toolbar(props: &ToolbarProps) -> Html {
     // where the sharing already is.
     let surfaces_pane = || {
         let rows = surface_view.ids().into_iter().map(|id| {
+            let made = Made::Surface(id);
+
             let onopen = {
                 let windows = windows.clone();
                 let windows_open = windows_open.clone();
@@ -2846,24 +2974,30 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 Callback::from(move |color| surface_view.set_color(id, color))
             };
 
+            let onsend = {
+                let pane = pane.clone();
+                let forget = forget.clone();
+
+                Callback::from(move |_: MouseEvent| {
+                    forget.set(None);
+                    pane.set(Pane::SendTo(made));
+                })
+            };
+
             let onforget = {
                 let forget = forget.clone();
-                Callback::from(move |_: MouseEvent| forget.set(Some(Forget::Surface(id))))
+                Callback::from(move |_: MouseEvent| forget.set(Some(made)))
             };
 
             made_row(
-                WindowKind::Surface(id).icon(),
+                made,
                 surface_view.color_of(id),
                 surface_view.chosen_color(id),
                 surface_view.name_of(id, &l10n),
-                "surface-color",
-                "surfaces-open-hint",
-                "surfaces-open",
-                "surfaces-forget-hint",
-                "surfaces-forget",
-                *forget == Some(Forget::Surface(id)),
+                *forget == Some(made),
                 onopen,
                 oncolor,
+                onsend,
                 onforget,
             )
         });
@@ -2876,7 +3010,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
 
         html! {
             <>
-                <div class="menu-list">{back_row.clone()}</div>
+                <div class="menu-list">{back_row(Pane::Root, "toolbar-windows-back")}</div>
                 {list}
                 <div class="menu-list">
                     {window_row(
@@ -2887,6 +3021,153 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                         on_add_surface.clone(),
                     )}
                 </div>
+            </>
+        }
+    };
+
+    // **Every other session, as somewhere to put this one thing.**
+    //
+    // Two verbs on each row rather than a mode chosen first: *copy* and *move*
+    // are one press apart and differ in exactly one thing — whether it is still
+    // here afterwards — so a pane that had to be told which it was would be a
+    // question asked before the one that matters, which is where.
+    //
+    // The session this browser is looking through is left out. Sending a thing
+    // to where it already is means nothing for a move, and for a copy it is a
+    // duplicate — a different offer, and one the run of made things has no row
+    // for.
+    let send_pane = |made: Made| {
+        let words = made.words();
+
+        let value = match made {
+            Made::Mix(id) => mix_view.encode(id),
+            Made::Surface(id) => surface_view.encode(id),
+        };
+
+        let rows = global
+            .sessions_ordered()
+            .into_iter()
+            .filter(|session| session.id != props.session)
+            .map(|session| {
+                let session_id = session.id;
+
+                let name = if session.name.is_empty() {
+                    l10n.text("session-unnamed")
+                } else {
+                    AttrValue::from(session.name.clone())
+                };
+
+                // **Nothing is sent that is not stored.** A row this browser
+                // cannot encode is a row it has not got, and every mixer the run
+                // lists has one (`MixView::ensure`); the buttons go dead rather
+                // than sending an empty arrangement over the top of somebody's.
+                let sending = value.clone();
+
+                let onsend = |keep: bool| {
+                    let Some(value) = sending.clone() else {
+                        return Callback::noop();
+                    };
+
+                    let global = global.clone();
+                    let unmake = unmake.clone();
+                    let pane = pane.clone();
+                    let sent = sent.clone();
+
+                    Callback::from(move |_: MouseEvent| {
+                        let unmake = unmake.clone();
+                        let pane = pane.clone();
+                        let sent = sent.clone();
+
+                        // **The answer is waited for, and this is the whole
+                        // reason there is one**: the unmaking of a move happens
+                        // only once the copy exists, so a session removed
+                        // between the press and the write cannot take the
+                        // arrangement with it.
+                        let on_landed = Callback::from(move |landed: bool| {
+                            if !landed {
+                                return;
+                            }
+
+                            if keep {
+                                // A copy leaves nothing to see — what it wrote
+                                // is in a session this browser is not looking
+                                // through — so the row says so, and the pane
+                                // stays up because sending one thing to two
+                                // sessions is one press more from here.
+                                sent.set(Some((made, session_id)));
+                                return;
+                            }
+
+                            unmake.emit(made);
+                            pane.set(made.pane());
+                        });
+
+                        global.send_to_session(session_id, made.item(), value.clone(), on_landed);
+                    })
+                };
+
+                let landed = *sent == Some((made, session_id));
+
+                // Nothing to send is drawn as nothing to press, rather than as
+                // two live buttons that do nothing when they are pressed.
+                let dead = value.is_none().then_some("disabled");
+
+                html! {
+                    <div class="menu-identity" key={session_id}>
+                        // A label and not a press: what is pressed on this row
+                        // is which of the two things happens, and a name that
+                        // did one of them would be a third answer to the
+                        // question the row is asking.
+                        <span class="fill" style={session.style.port_style()}>
+                            <Swatch color={session.style.color} label={name.clone()} />
+                            <span class="fill">{name.clone()}</span>
+                        </span>
+
+                        <button
+                            type="button"
+                            class={classes!("btn", dead, landed.then_some("btn-primary"))}
+                            data-test="session-copy-here"
+                            title={l10n.msg(
+                                if landed { "send-copied" } else { "send-copy" },
+                                &args([("session", name.to_string())]),
+                            )}
+                            onclick={onsend(true)}
+                        >
+                            <span class={classes!(
+                                "icon",
+                                if landed { "check" } else { "document-duplicate" },
+                            )} />
+                        </button>
+
+                        <button
+                            type="button"
+                            class={classes!("btn", dead)}
+                            data-test="session-move-here"
+                            title={l10n.msg("send-move", &args([("session", name.to_string())]))}
+                            onclick={onsend(false)}
+                        >
+                            <span class="icon arrow-right-on-rectangle" />
+                        </button>
+                    </div>
+                }
+            })
+            .collect::<Vec<_>>();
+
+        // One session is the ordinary state of a livemix nobody has arranged, so
+        // the pane says where another comes from rather than showing an empty
+        // box: the picker at the other end of the bar is not somewhere a hand
+        // that came in this way would think to look.
+        let list = if rows.is_empty() {
+            html! { <span class="form-hint">{l10n.text("send-none")}</span> }
+        } else {
+            html! { <div class="menu-list">{for rows}</div> }
+        };
+
+        html! {
+            <>
+                <div class="menu-list">{back_row(made.pane(), words.back_hint)}</div>
+                <span class="form-hint">{l10n.text("send-hint")}</span>
+                {list}
             </>
         }
     };
@@ -2922,20 +3203,38 @@ fn Toolbar(props: &ToolbarProps) -> Html {
     let (menu_icon, menu_prompt, menu_help, menu_body) = match *pane {
         Pane::Mixers => (
             WindowKind::Mix(FIRST_VIEW).icon(),
-            "mixers-title",
-            "mixers-hint",
+            l10n.text("mixers-title"),
+            l10n.text("mixers-hint"),
             mixers_pane(),
         ),
         Pane::Surfaces => (
             WindowKind::Surface(SurfaceId::EMPTY).icon(),
-            "surfaces-title",
-            "surfaces-hint",
+            l10n.text("surfaces-title"),
+            l10n.text("surfaces-hint"),
             surfaces_pane(),
+        ),
+        // Headed with what is being sent rather than with the word *Sessions*:
+        // the run is the same run the picker shows, and what tells this reading
+        // of it from that one is the thing in hand.
+        Pane::SendTo(made) => (
+            made.icon(),
+            AttrValue::from(l10n.msg(
+                made.words().send_title,
+                &args([(
+                    "name",
+                    match made {
+                        Made::Mix(id) => mix_view.name_of(id, &l10n).to_string(),
+                        Made::Surface(id) => surface_view.name_of(id, &l10n).to_string(),
+                    },
+                )]),
+            )),
+            l10n.text("send-help"),
+            send_pane(made),
         ),
         Pane::Root => (
             "rectangle-stack",
-            "windows-prompt",
-            "windows-hint",
+            l10n.text("windows-prompt"),
+            l10n.text("windows-hint"),
             html! {
                 <>
                     // **What is worked on**, in the order a desk is built: the
@@ -3206,8 +3505,8 @@ fn Toolbar(props: &ToolbarProps) -> Html {
             if *windows_open {
                 <ContextMenu
                     icon={menu_icon}
-                    prompt={l10n.text(menu_prompt)}
-                    help={l10n.text(menu_help)}
+                    prompt={menu_prompt}
+                    help={menu_help}
                     anchor={windows_anchor.clone()}
                     on_close={on_windows_close}
                 >
@@ -3223,13 +3522,13 @@ fn Toolbar(props: &ToolbarProps) -> Html {
             // unmaking two.
             if let Some(what) = *forget {
                 <Confirm
-                    prompt={l10n.text(what.prompt())}
-                    cost={l10n.text(what.cascade())}
+                    prompt={l10n.text(what.words().forget_prompt)}
+                    cost={l10n.text(what.words().forget_cascade)}
                     action={l10n.text("config-remove")}
                     anchor={forget_anchor.clone()}
                     onconfirm={on_forget}
                     oncancel={on_forget_cancel}
-                    test={what.test()}
+                    test={what.words().forget_confirm}
                 />
             }
 
