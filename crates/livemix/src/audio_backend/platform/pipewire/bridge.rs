@@ -19,7 +19,7 @@ use protocol::prop;
 
 use crate::SharedClient;
 use crate::audio_backend::control;
-use crate::mixer::{BusInputMix, BusOutputMix, DirectOutMix, PortIndex, Processor, entry};
+use crate::mixer::{BusInputMix, BusOutputMix, DirectOutMix, PortIndex, Processor};
 use crate::plugins::ConfigKey;
 use crate::shared::{AtomicState, AtomicTrack, ClientEvent};
 
@@ -889,45 +889,11 @@ impl Bridge {
                         continue;
                     };
 
-                    let Some(bus_local_id) = mixer.to_bus.get(&bus_id) else {
-                        continue;
-                    };
-
                     let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) else {
                         continue;
                     };
 
-                    let Some(bus_data) = mixer.buses.get_mut(bus_local_id.index()) else {
-                        continue;
-                    };
-
-                    let data = entry(&mut bus_data.inputs, slot);
-
-                    data.port = port;
-                    data.enabled = bi.enabled;
-                    data.insertion = bi.insertion;
-                    data.channels = bi.channels;
-
-                    // Attach the lock-free control handle; gain/mute/solo are
-                    // polled from it each process cycle. Snap on first attach,
-                    // ramp on subsequent updates.
-                    // A send carries no DCA: it is a route into a bus rather
-                    // than a strip, which is exactly what `DcaTarget` leaves no
-                    // room to say.
-                    let is_new = data.dynamics.control.is_none();
-
-                    data.dynamics.attach(&bi.control, bi.state, is_new);
-
-                    data.balance.attach(&bi.balance_control, bi.balance, is_new);
-
-                    // Each route carries its own analyzer toggle, so one source
-                    // through a bus can be examined on its own.
-                    data.analysis
-                        .attach(&bi.meter, &bi.spectra, bi.meter_insertion, bi.analyze);
-
-                    // The enabled slots are what the mix walks, so they are
-                    // recomputed here rather than derived every cycle.
-                    bus_data.rebuild_routes();
+                    control::attach_bus_input(mixer, bus_id, port, slot, bi);
                 }
                 ClientEvent::BusOutputUpdated(bus_id, port) => {
                     let shared = client.shared();
@@ -942,31 +908,11 @@ impl Bridge {
                         continue;
                     };
 
-                    let Some(bus_local_id) = mixer.to_bus.get(&bus_id) else {
-                        continue;
-                    };
-
                     let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) else {
                         continue;
                     };
 
-                    let channels = bo.channels;
-
-                    let Some(bus_data) = mixer.buses.get_mut(bus_local_id.index()) else {
-                        continue;
-                    };
-
-                    let data = entry(&mut bus_data.outputs, slot);
-                    data.port = port;
-                    // A destination is "routed" as soon as it has a row.
-                    // Whether that row delivers anything is its map against the
-                    // widths in play, which the mix resolves per cycle,
-                    // precomputing it here would go stale the moment either
-                    // width changed.
-                    data.routed = true;
-                    data.channels = channels;
-
-                    bus_data.rebuild_routes();
+                    control::attach_bus_output(mixer, bus_id, port, slot, bo.channels);
                 }
                 ClientEvent::PortOutputUpdated(from_port, to_port) => {
                     // Keyed on the slot of each port, which is the local port of
@@ -1000,24 +946,7 @@ impl Bridge {
 
                     drop(ports);
 
-                    let Some(input) = mixer.inputs.get_mut(from_slot) else {
-                        continue;
-                    };
-
-                    let data = entry(&mut input.outputs, to_slot);
-                    data.port = to_port;
-                    // Routed as soon as there is a row. Whether it delivers
-                    // anything is its map against the two widths in play, which
-                    // the cycle resolves; precomputing it here would go stale
-                    // the moment either width changed.
-                    data.routed = true;
-                    data.channels = output.channels;
-                    // Resolved here rather than in the cycle, so the never-written
-                    // sentinel is a fact about the row and not a branch the audio
-                    // thread takes for every direct out on every block.
-                    data.insertion = output.insertion.direct_out();
-
-                    input.rebuild_direct();
+                    control::attach_direct_out(mixer, to_port, from_slot, to_slot, &output);
                 }
                 ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
                     attach.push(host)

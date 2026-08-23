@@ -31,7 +31,7 @@ use crate::mixer::{
     Analysis, Balance, BusData, BusId, Dynamics, PortChannel, PortIndex, Processor, Scratch, entry,
 };
 use crate::plugins::Inserts;
-use crate::shared::{AtomicState, Bus, Port, SharedState};
+use crate::shared::{AtomicState, Bus, BusInput, Port, PortOutput, SharedState};
 
 /// Attach one port's controls, layout and channel indices to the mixer.
 ///
@@ -181,4 +181,106 @@ pub(crate) fn attach_bus(
     // analyzer toggle is the bus's alone, and each route into the bus carries its
     // own.
     d.kind = bus.kind;
+}
+
+/// Attach one route *into* a bus, at the slot the backend resolved for its port.
+///
+/// The slot is the seam again, in its other form: a route is keyed on the slot of
+/// its port — the first channel's, which stays put across layout changes — and
+/// which slot that is is the backend's to know.
+pub(crate) fn attach_bus_input(
+    mixer: &mut Processor,
+    bus_id: ApiBusId,
+    port: ApiPortId,
+    slot: usize,
+    bi: &BusInput,
+) {
+    let Some(bus_local_id) = mixer.to_bus.get(&bus_id) else {
+        return;
+    };
+
+    let Some(bus_data) = mixer.buses.get_mut(bus_local_id.index()) else {
+        return;
+    };
+
+    let data = entry(&mut bus_data.inputs, slot);
+
+    data.port = port;
+    data.enabled = bi.enabled;
+    data.insertion = bi.insertion;
+    data.channels = bi.channels;
+
+    // Attach the lock-free control handle; gain/mute/solo are polled from it each
+    // process cycle. Snap on first attach, ramp on subsequent updates.
+    //
+    // A send carries no DCA: it is a route into a bus rather than a strip, which
+    // is exactly what `DcaTarget` leaves no room to say.
+    let is_new = data.dynamics.control.is_none();
+
+    data.dynamics.attach(&bi.control, bi.state, is_new);
+    data.balance.attach(&bi.balance_control, bi.balance, is_new);
+
+    // Each route carries its own analyzer toggle, so one source through a bus can
+    // be examined on its own.
+    data.analysis
+        .attach(&bi.meter, &bi.spectra, bi.meter_insertion, bi.analyze);
+
+    // The enabled slots are what the mix walks, so they are recomputed here
+    // rather than derived every cycle.
+    bus_data.rebuild_routes();
+}
+
+/// Attach one delivery *out of* a bus, at the slot the backend resolved.
+pub(crate) fn attach_bus_output(
+    mixer: &mut Processor,
+    bus_id: ApiBusId,
+    port: ApiPortId,
+    slot: usize,
+    channels: api::ChannelMap,
+) {
+    let Some(bus_local_id) = mixer.to_bus.get(&bus_id) else {
+        return;
+    };
+
+    let Some(bus_data) = mixer.buses.get_mut(bus_local_id.index()) else {
+        return;
+    };
+
+    let data = entry(&mut bus_data.outputs, slot);
+    data.port = port;
+    // A destination is "routed" as soon as it has a row. Whether that row
+    // delivers anything is its map against the widths in play, which the mix
+    // resolves per cycle; precomputing it here would go stale the moment either
+    // width changed.
+    data.routed = true;
+    data.channels = channels;
+
+    bus_data.rebuild_routes();
+}
+
+/// Attach one direct out: an input port delivered straight to an output port,
+/// with no bus in between.
+pub(crate) fn attach_direct_out(
+    mixer: &mut Processor,
+    to_port: ApiPortId,
+    from_slot: usize,
+    to_slot: usize,
+    output: &PortOutput,
+) {
+    let Some(input) = mixer.inputs.get_mut(from_slot) else {
+        return;
+    };
+
+    let data = entry(&mut input.outputs, to_slot);
+    data.port = to_port;
+    // Routed as soon as there is a row; see `attach_bus_output` for why the map
+    // is not resolved here.
+    data.routed = true;
+    data.channels = output.channels;
+    // Resolved here rather than in the cycle, so the never-written sentinel is a
+    // fact about the row and not a branch the audio thread takes for every direct
+    // out on every block.
+    data.insertion = output.insertion.direct_out();
+
+    input.rebuild_direct();
 }
