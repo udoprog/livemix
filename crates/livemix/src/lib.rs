@@ -1,3 +1,16 @@
+// **On a target with no backend that can mix, the mixer is unreachable.** The
+// engine — `mixer`, `plugins`, and most of what `shared` hands them — is driven
+// from exactly one place, the audio backend's cycle, and a target whose backend
+// does not have one yet reports every last function in it as dead. That is two
+// hundred and forty warnings saying one thing, and the one thing is already
+// written down in `audio_backend::platform`.
+//
+// Named against Linux rather than against a feature because that is precisely
+// what it is: the PipeWire backend is the one that drives a cycle today. **This
+// line goes when the WASAPI backend drives one** — at which point anything still
+// dead is genuinely dead, and worth being told about.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 #[cfg(feature = "bundle")]
 mod bundle;
 
@@ -5,6 +18,11 @@ mod serve_dir;
 
 mod audio_backend;
 pub(crate) use audio_backend::AudioBackend;
+
+mod interfaces;
+
+mod wake;
+pub(crate) use wake::Wake;
 
 mod audio_math;
 

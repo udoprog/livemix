@@ -1369,7 +1369,7 @@ async fn handler(
     /// is tethered. It is one `getifaddrs` against a page somebody may have open,
     /// which is the same trade the autostart poll beside it makes.
     fn server_event(bound: &Bound) -> api::ServerEvent {
-        let mut addresses = system::interfaces()
+        let mut addresses = crate::interfaces::interfaces()
             .into_iter()
             .map(|interface| api::ServerAddress {
                 loopback: interface.address.is_loopback(),

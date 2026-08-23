@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
-use ::client::GraphSettings;
 use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget, DcaId, DcaTarget,
@@ -68,9 +67,9 @@ fn keyable(host: ChainHost, sidechain: Sidechain) -> Sidechain {
 fn tappable(host: ChainHost, tap: PluginTap) -> bool {
     !matches!(host, ChainHost::Port { id } if id == tap.port)
 }
-use system::EventFd;
 use tokio::sync::Notify;
 
+use crate::Wake;
 use crate::config::{self, Config};
 
 use super::spectra::SpectraFrame;
@@ -303,8 +302,8 @@ impl Shared {
 
     /// Set up a new client.
     #[inline]
-    pub(crate) fn event_fd_client(&self, event_fd: Arc<EventFd>) -> SharedClient {
-        self.client_inner(ClientNotify::EventFd(event_fd))
+    pub(crate) fn wake_client(&self, wake: Arc<Wake>) -> SharedClient {
+        self.client_inner(ClientNotify::Wake(wake))
     }
 
     /// Set up a new client.
@@ -7325,6 +7324,52 @@ pub(crate) struct GraphLink {
     pub(crate) enabled: bool,
 }
 
+/// What the driver says about its clock, as the backend last reported it.
+///
+/// **livemix's own, rather than the audio stack's.** These began as PipeWire's
+/// `clock.*` properties and are still named after them, because that is what the
+/// settings page shows and what a person comparing livemix against `pw-metadata`
+/// needs to see. But shared state is not a backend's to write its vocabulary
+/// into: a backend fills in whichever of these its stack has an answer for and
+/// leaves the rest absent, which is what an absent value already meant.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct ClockSettings {
+    /// The rate the graph runs at unless a rate is forced.
+    pub(crate) rate: Option<u32>,
+    /// The rate every driver is forced to.
+    pub(crate) force_rate: Option<u32>,
+    /// The quantum drivers settle on when nothing else constrains them.
+    pub(crate) quantum: Option<u32>,
+    /// The quantum every driver is forced to.
+    pub(crate) force_quantum: Option<u32>,
+    /// The floor a negotiated quantum is clamped to.
+    pub(crate) min_quantum: Option<u32>,
+    /// The ceiling a negotiated quantum is clamped to.
+    pub(crate) max_quantum: Option<u32>,
+    /// The largest quantum the driver will run at all, forced or not. Buffers
+    /// everywhere are sized against this.
+    pub(crate) quantum_limit: Option<u32>,
+}
+
+impl ClockSettings {
+    /// The quantum the graph is being forced to, if it is being forced at all.
+    ///
+    /// PipeWire spells "not forced" as a zero rather than as an absent key, so
+    /// the two collapse here: a caller asking what the graph is pinned to wants
+    /// one answer for "nothing", not two.
+    #[inline]
+    pub(crate) fn forced_quantum(&self) -> Option<u32> {
+        self.force_quantum.filter(|&q| q != 0)
+    }
+
+    /// The rate the graph is being forced to, if any. See
+    /// [`ClockSettings::forced_quantum`].
+    #[inline]
+    pub(crate) fn forced_rate(&self) -> Option<u32> {
+        self.force_rate.filter(|&r| r != 0)
+    }
+}
+
 /// What is known about the graph clock, beyond what the last cycle saw.
 ///
 /// The live quantum and rate are not here: they are read from every cycle and so
@@ -7333,7 +7378,7 @@ pub(crate) struct GraphLink {
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct GraphClock {
     /// The daemon's own clock settings, as last reported.
-    pub(crate) settings: GraphSettings,
+    pub(crate) settings: ClockSettings,
     /// Whether those settings can be written: that is, whether a quantum can be
     /// enforced at all. False until the daemon's `settings` object is bound.
     pub(crate) writable: bool,

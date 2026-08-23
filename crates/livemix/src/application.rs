@@ -7,13 +7,12 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use async_fuse::Fuse;
-use system::EventFd;
 use tokio::net::TcpListener;
 use tokio::signal::ctrl_c;
 use tokio::sync::oneshot;
 use tokio::time;
 
-use crate::{AudioBackend, Db, GainSampler, Shared, SharedClient, SpectrumSampler};
+use crate::{AudioBackend, Db, GainSampler, Shared, SharedClient, SpectrumSampler, Wake};
 
 /// How often the tray is told what the DSP is doing. The same rate a connected
 /// websocket is told at, since the two are read side by side and a tray which
@@ -516,12 +515,10 @@ where
             self.listener
         ));
 
-        let audio_notify = Arc::new(EventFd::new(0)?);
-        audio_notify.set_nonblocking()?;
+        let audio_notify = Arc::new(Wake::new()?);
 
-        let audio_shutdown = Arc::new(EventFd::new(0)?);
-        audio_shutdown.set_nonblocking()?;
-        let audio_client = shared.event_fd_client(audio_notify.clone());
+        let audio_shutdown = Arc::new(Wake::new()?);
+        let audio_client = shared.wake_client(audio_notify.clone());
 
         let mut audio = pin!(Fuse::empty());
 
@@ -863,7 +860,7 @@ where
 
         if !audio.is_empty() {
             tracing::info!("Waiting for audio backend to finish");
-            audio_shutdown.write(1)?;
+            audio_shutdown.signal()?;
 
             match time::timeout(AUDIO_SHUTDOWN_TIMEOUT, audio.as_mut()).await {
                 Ok(result) => result.context("waiting for audio backend to finish")?,

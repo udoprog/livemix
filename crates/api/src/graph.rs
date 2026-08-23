@@ -39,6 +39,26 @@ const OBJECT_PATH: &str = "object.path";
 /// The `audio.channel` property, which only audio ports carry.
 const AUDIO_CHANNEL: &str = "audio.channel";
 
+/// The `livemix.subsystem` property: which audio stack a node came out of.
+///
+/// **The one key here that no audio server sets.** Everything else in this file
+/// is a property some graph announced about itself; this one is livemix's own,
+/// stamped on every node it publishes, and it exists because the graph a rule is
+/// written against is no longer necessarily *the* graph. `pipewire` and `wasapi`
+/// are the two so far.
+///
+/// Namespaced under `livemix.` so it can never collide with a real key, and
+/// stamped on **both** backends rather than left absent on one: a rule that has
+/// to be written as "the subsystem is wasapi, or there is no subsystem at all"
+/// is a rule that silently widens the day a third backend arrives.
+pub const SUBSYSTEM: &str = "livemix.subsystem";
+
+/// The value [`SUBSYSTEM`] carries on nodes observed in a PipeWire graph.
+pub const SUBSYSTEM_PIPEWIRE: &str = "pipewire";
+
+/// The value [`SUBSYSTEM`] carries on nodes published from WASAPI endpoints.
+pub const SUBSYSTEM_WASAPI: &str = "wasapi";
+
 /// The id PipeWire gave an object in its graph.
 ///
 /// Scoped to one run of the daemon and never stored: an interface that is
@@ -226,6 +246,16 @@ impl GraphNode {
     #[inline]
     pub fn object_path(&self) -> Option<&str> {
         self.props.get(OBJECT_PATH)
+    }
+
+    /// Which audio stack this node came out of. See [`SUBSYSTEM`].
+    ///
+    /// `None` only for a node published by a livemix old enough to predate the
+    /// key, which is worth tolerating rather than asserting against: an
+    /// observation that arrives without it is still a node that can be patched.
+    #[inline]
+    pub fn subsystem(&self) -> Option<&str> {
+        self.props.get(SUBSYSTEM)
     }
 
     /// What to put on screen for this node: its description where it has one,

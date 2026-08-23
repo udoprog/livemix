@@ -1,0 +1,449 @@
+//! WASAPI endpoints, published as nodes and ports in the graph model.
+//!
+//! **The point is that nothing above this has to know.** livemix already has a
+//! patchbay, a persistent link store, and a rule language that matches a node or
+//! a port by what it says about itself — all of it written against a PipeWire
+//! graph, none of it actually specific to one. So the Windows backend does not
+//! invent a device picker: it says what it has in the same vocabulary, and the
+//! linking logic that already works goes on working.
+//!
+//! # The vocabulary, and why these keys
+//!
+//! An endpoint becomes one node with one port per channel, keyed the way PipeWire
+//! keys the same thing:
+//!
+//! - `node.name` is the endpoint's Windows identifier, not its friendly name.
+//!   That is what a link is written against, so it has to be the thing that
+//!   survives the user renaming the device in the sound control panel.
+//! - `node.description` is the friendly name, which is what a person reads.
+//! - `media.class` is `Audio/Sink` or `Audio/Source`, so anything already
+//!   filtering on it keeps working.
+//! - `port.name` follows the `playback_FL` / `capture_FL` convention, and
+//!   `audio.channel` carries the position on its own for anything matching that
+//!   instead.
+//! - [`api::graph::SUBSYSTEM`] is the one key livemix owns rather than observes.
+//!
+//! # Direction is inverted here, and it is not a mistake
+//!
+//! A *render* endpoint is one audio is played into, so it is a **sink**, and a
+//! sink's ports are **inputs** — things you send to. A *capture* endpoint is a
+//! **source**, and its ports are **outputs**. This is the same inversion the rest
+//! of the backend makes (see [`Stream::open`](super::stream::Stream::open)), and
+//! it is what makes a link drawn in the patchbay mean the same thing on both
+//! platforms.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::Result;
+use windows_sys::Win32::Media::KernelStreaming::{
+    SPEAKER_BACK_CENTER, SPEAKER_BACK_LEFT, SPEAKER_BACK_RIGHT, SPEAKER_FRONT_CENTER,
+    SPEAKER_FRONT_LEFT, SPEAKER_FRONT_LEFT_OF_CENTER, SPEAKER_FRONT_RIGHT,
+    SPEAKER_FRONT_RIGHT_OF_CENTER, SPEAKER_LOW_FREQUENCY, SPEAKER_SIDE_LEFT, SPEAKER_SIDE_RIGHT,
+};
+
+use crate::SharedClient;
+
+use super::device::{Devices, Endpoint, Flow};
+use super::stream::Stream;
+
+/// Every speaker position WASAPI can name, in the order a channel mask assigns
+/// them, paired with what PipeWire calls the same position.
+///
+/// Order is the whole contract: a mask says *which* positions are present, and
+/// the channels of the stream fill them from the lowest bit up. Walking this
+/// table in order and taking the set bits is what turns "channel 3 of 6" into
+/// `FC`.
+const POSITIONS: &[(u32, &str)] = &[
+    (SPEAKER_FRONT_LEFT, "FL"),
+    (SPEAKER_FRONT_RIGHT, "FR"),
+    (SPEAKER_FRONT_CENTER, "FC"),
+    (SPEAKER_LOW_FREQUENCY, "LFE"),
+    (SPEAKER_BACK_LEFT, "RL"),
+    (SPEAKER_BACK_RIGHT, "RR"),
+    (SPEAKER_FRONT_LEFT_OF_CENTER, "FLC"),
+    (SPEAKER_FRONT_RIGHT_OF_CENTER, "FRC"),
+    (SPEAKER_BACK_CENTER, "RC"),
+    (SPEAKER_SIDE_LEFT, "SL"),
+    (SPEAKER_SIDE_RIGHT, "SR"),
+];
+
+/// What to call each channel of a stream with `channels` channels and this mask.
+///
+/// The mask is authoritative where it is present and agrees with the count.
+/// Where it is absent, or names a different number of positions than there are
+/// channels, the count decides instead: one channel is `MONO`, two are `FL`/`FR`,
+/// and anything else falls back to `AUX0`, `AUX1`, … rather than guessing at a
+/// layout. A wrong position is worse than an unnamed one — it is what silently
+/// swaps somebody's surround channels.
+pub(super) fn channels(channels: u16, mask: u32) -> Vec<String> {
+    let channels = usize::from(channels);
+
+    let named = POSITIONS
+        .iter()
+        .filter(|&&(bit, _)| mask & bit != 0)
+        .map(|&(_, name)| name.to_owned())
+        .collect::<Vec<_>>();
+
+    if named.len() == channels {
+        return named;
+    }
+
+    match channels {
+        1 => vec!["MONO".to_owned()],
+        2 => vec!["FL".to_owned(), "FR".to_owned()],
+        n => (0..n).map(|at| format!("AUX{at}")).collect(),
+    }
+}
+
+/// Publish one endpoint as a node and its ports, and answer what was published.
+///
+/// The identifiers are livemix's own rather than anything Windows hands out:
+/// WASAPI has no graph and so no global ids to borrow, and what a link is
+/// actually written against is `node.name`, which is the endpoint's stable
+/// Windows identifier. See [`Ids`].
+fn describe(
+    endpoint: &Endpoint,
+    layout: Layout,
+    ids: &mut Ids,
+) -> (api::GraphNode, Vec<api::GraphPort>) {
+    let (class, direction, prefix) = match endpoint.flow {
+        // A render endpoint is a sink, and a sink is something you send to.
+        Flow::Render => ("Audio/Sink", api::Direction::Input, "playback"),
+        Flow::Capture => ("Audio/Source", api::Direction::Output, "capture"),
+    };
+
+    let node_id = ids.get(endpoint.id.clone());
+
+    let mut props = api::Props::default();
+    props.insert("node.name", endpoint.id.as_str());
+    props.insert("node.description", endpoint.name.as_str());
+    props.insert("node.nick", endpoint.name.as_str());
+    props.insert("media.class", class);
+    props.insert("object.path", format!("wasapi:{}", endpoint.id));
+    props.insert("audio.rate", layout.rate.to_string());
+    props.insert("audio.channels", layout.channels.to_string());
+    props.insert(api::graph::SUBSYSTEM, api::graph::SUBSYSTEM_WASAPI);
+
+    let node = api::GraphNode { id: node_id, props };
+
+    let ports = channels(layout.channels, layout.mask)
+        .into_iter()
+        .map(|channel| {
+            // Keyed on the endpoint *and* the channel: two endpoints both
+            // carrying an `FL` are two different ports.
+            let id = ids.get(format!("{}/{channel}", endpoint.id));
+
+            let mut props = api::Props::default();
+            props.insert("port.name", format!("{prefix}_{channel}"));
+            props.insert("audio.channel", channel);
+            props.insert("format.dsp", "32 bit float mono audio");
+            props.insert(
+                "port.direction",
+                match direction {
+                    api::Direction::Input => "in",
+                    api::Direction::Output => "out",
+                },
+            );
+
+            api::GraphPort {
+                id,
+                node: node_id,
+                direction,
+                props,
+            }
+        })
+        .collect();
+
+    (node, ports)
+}
+
+/// What a stream reported about an endpoint, which is all the publisher needs of
+/// it.
+#[derive(Clone, Copy)]
+pub(super) struct Layout {
+    pub(super) rate: u32,
+    pub(super) channels: u16,
+    pub(super) mask: u32,
+}
+
+/// A source of graph identifiers, and a memory of which object got which.
+///
+/// **These are livemix's, not Windows'.** PipeWire hands every object in its
+/// graph a number and the patchbay borrows it; WASAPI has no such thing, so one
+/// is made up here.
+///
+/// **They have to be stable across a republish, which is the whole reason this
+/// is a map and not a counter.** Endpoints are published again whenever the set
+/// of them changes, and a counter would hand the same speakers a different
+/// number each time — so every node in the patchbay would be removed and
+/// re-added on every device event, taking whatever was selected or scrolled to
+/// with it. Keyed on the endpoint's own Windows identifier instead, a device that
+/// did not change keeps the id it had.
+#[derive(Default)]
+pub(super) struct Ids {
+    next: u32,
+    assigned: BTreeMap<String, api::GlobalId>,
+}
+
+impl Ids {
+    /// The id for `key`, assigning one if this is the first time it has been
+    /// seen.
+    fn get(&mut self, key: String) -> api::GlobalId {
+        if let Some(&id) = self.assigned.get(&key) {
+            return id;
+        }
+
+        // From one rather than zero, so a zero id anywhere downstream reads as
+        // "unset" rather than as the first endpoint enumerated.
+        self.next = self.next.saturating_add(1);
+        let id = api::GlobalId::new(self.next);
+        self.assigned.insert(key, id);
+        id
+    }
+}
+
+/// What has been put into shared state, so the next pass can take back what is
+/// no longer there.
+///
+/// Held across passes rather than rebuilt: withdrawing is a diff against what was
+/// published last time, and there is nothing else that knows which nodes in the
+/// patchbay came from WASAPI rather than from anywhere else.
+#[derive(Default)]
+pub(super) struct Publisher {
+    ids: Ids,
+    nodes: BTreeSet<api::GlobalId>,
+    ports: BTreeSet<api::GlobalId>,
+}
+
+/// Publish every active endpoint into shared state, so the patchbay can see them.
+///
+/// Endpoints that will not answer are skipped with a warning rather than failing
+/// the pass: one device in a bad state should cost its own row in the patchbay
+/// and nothing else.
+impl Publisher {
+    /// Publish every active endpoint, and withdraw whatever is no longer there.
+    ///
+    /// Idempotent, and meant to be called again on every device event: an
+    /// endpoint that did not change is upserted to the same id with the same
+    /// properties, which shared state compares before notifying, so a republish
+    /// that changed nothing is silent.
+    ///
+    /// Endpoints that will not answer are skipped with a warning rather than
+    /// failing the pass: one device in a bad state should cost its own row in the
+    /// patchbay and nothing else.
+    pub(super) fn publish(&mut self, client: &SharedClient, devices: &Devices) -> Result<()> {
+        let shared = client.shared();
+
+        let mut nodes = BTreeSet::new();
+        let mut ports = BTreeSet::new();
+
+        for flow in [Flow::Render, Flow::Capture] {
+            for endpoint in devices.endpoints(flow)? {
+                let layout = match Stream::layout_of(&endpoint) {
+                    Ok(layout) => Layout {
+                        rate: layout.rate,
+                        channels: layout.channels,
+                        mask: layout.mask,
+                    },
+                    Err(error) => {
+                        tracing::warn!(
+                            endpoint = %endpoint.name,
+                            "Endpoint would not say what it is mixing at: {error:#}"
+                        );
+                        continue;
+                    }
+                };
+
+                let (node, described) = describe(&endpoint, layout, &mut self.ids);
+
+                nodes.insert(node.id);
+
+                // Nodes before the ports that belong to them, the same order the
+                // PipeWire registry announces them in, so nothing downstream ever
+                // holds a port whose node it has not been told about.
+                shared.upsert_graph_node(node);
+
+                for port in described {
+                    ports.insert(port.id);
+                    shared.upsert_graph_port(port);
+                }
+            }
+        }
+
+        // **Ports before the nodes that own them, which is the way in reversed.**
+        // A node withdrawn first would leave its ports behind for as long as this
+        // loop takes, and a port whose node has gone is exactly what everything
+        // downstream is written to assume cannot happen.
+        for id in self.ports.difference(&ports) {
+            shared.remove_graph_port(*id);
+        }
+
+        for id in self.nodes.difference(&nodes) {
+            shared.remove_graph_node(*id);
+        }
+
+        self.nodes = nodes;
+        self.ports = ports;
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::channels;
+    use windows_sys::Win32::Media::KernelStreaming::{
+        SPEAKER_BACK_LEFT, SPEAKER_BACK_RIGHT, SPEAKER_FRONT_CENTER, SPEAKER_FRONT_LEFT,
+        SPEAKER_FRONT_RIGHT, SPEAKER_LOW_FREQUENCY,
+    };
+
+    /// A stereo mask names its two channels in the order the stream carries them.
+    #[test]
+    fn a_stereo_mask_is_front_left_then_right() {
+        let mask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+        assert_eq!(channels(2, mask), ["FL", "FR"]);
+    }
+
+    /// **The order is the mask's bit order, not the order the positions are
+    /// spoken in.** A 5.1 stream carries centre and LFE third and fourth, which
+    /// is exactly what gets this wrong when it is written from memory.
+    #[test]
+    fn a_surround_mask_is_named_in_bit_order() {
+        let mask = SPEAKER_FRONT_LEFT
+            | SPEAKER_FRONT_RIGHT
+            | SPEAKER_FRONT_CENTER
+            | SPEAKER_LOW_FREQUENCY
+            | SPEAKER_BACK_LEFT
+            | SPEAKER_BACK_RIGHT;
+
+        assert_eq!(channels(6, mask), ["FL", "FR", "FC", "LFE", "RL", "RR"]);
+    }
+
+    /// A header too plain to carry a mask still names its channels, from the
+    /// count alone.
+    #[test]
+    fn no_mask_falls_back_to_the_count() {
+        assert_eq!(channels(1, 0), ["MONO"]);
+        assert_eq!(channels(2, 0), ["FL", "FR"]);
+    }
+
+    /// **A mask that disagrees with the count is not trusted.** Naming six
+    /// channels from a mask that lists two would put somebody's surround audio on
+    /// the wrong speaker, so the count wins and the positions go unnamed.
+    #[test]
+    fn a_mask_that_disagrees_with_the_count_is_refused() {
+        let stereo = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+
+        assert_eq!(channels(4, stereo), ["AUX0", "AUX1", "AUX2", "AUX3"]);
+
+        // And the other way round: more positions than there are channels.
+        let surround = stereo | SPEAKER_FRONT_CENTER | SPEAKER_LOW_FREQUENCY;
+        assert_eq!(channels(2, surround), ["FL", "FR"]);
+    }
+
+    /// **The same object asked for twice gets the same id, and two objects never
+    /// share one.**
+    ///
+    /// This is the whole reason [`Ids`] is a map rather than a counter. Endpoints
+    /// are published again on every device event; if a republish renumbered them,
+    /// every node in the patchbay would be withdrawn and re-added each time a
+    /// headset was plugged in, taking whatever the user had selected with it.
+    #[test]
+    fn an_object_keeps_its_id_across_a_republish() {
+        use super::Ids;
+
+        let mut ids = Ids::default();
+
+        let speakers = ids.get("{0.0.0}.{aaa}".to_owned());
+        let left = ids.get("{0.0.0}.{aaa}/FL".to_owned());
+        let microphone = ids.get("{0.0.1}.{bbb}".to_owned());
+
+        // Three distinct objects, three distinct ids.
+        assert_ne!(speakers, left);
+        assert_ne!(speakers, microphone);
+        assert_ne!(left, microphone);
+
+        // And a second pass in a different order still answers the same.
+        assert_eq!(ids.get("{0.0.1}.{bbb}".to_owned()), microphone);
+        assert_eq!(ids.get("{0.0.0}.{aaa}".to_owned()), speakers);
+        assert_eq!(ids.get("{0.0.0}.{aaa}/FL".to_owned()), left);
+
+        // A channel of one endpoint is not a channel of another, even where both
+        // carry the same position.
+        assert_ne!(ids.get("{0.0.1}.{bbb}/FL".to_owned()), left);
+    }
+
+    /// **Every endpoint on this machine, described the way the patchbay will read
+    /// it.**
+    ///
+    /// What this is really guarding is the inversion: a render endpoint has to
+    /// come out as a sink with *input* ports, because that is what "somewhere to
+    /// send audio" means in the graph model, and getting it backwards would draw
+    /// every speaker in the patchbay as something to record from.
+    ///
+    /// Skipped rather than failed on a machine with no endpoints at all.
+    #[test]
+    fn every_endpoint_is_described_the_way_a_link_expects() {
+        use super::super::com::Apartment;
+        use super::super::device::Devices;
+        use super::{Flow, Ids, Layout, Stream, describe};
+
+        let _apartment = Apartment::enter().expect("a multithreaded apartment");
+        let devices = Devices::new().expect("a device enumerator");
+        let mut ids = Ids::default();
+
+        for flow in [Flow::Render, Flow::Capture] {
+            for endpoint in devices.endpoints(flow).expect("endpoints of one flow") {
+                let Ok(layout) = Stream::layout_of(&endpoint) else {
+                    continue;
+                };
+
+                let layout = Layout {
+                    rate: layout.rate,
+                    channels: layout.channels,
+                    mask: layout.mask,
+                };
+
+                let (node, ports) = describe(&endpoint, layout, &mut ids);
+
+                // A link is written against `node.name`, so it must be the stable
+                // identifier and never the renameable friendly name.
+                assert_eq!(node.name(), Some(endpoint.id.as_str()));
+                assert_eq!(node.description(), Some(endpoint.name.as_str()));
+                assert_eq!(node.subsystem(), Some(api::graph::SUBSYSTEM_WASAPI));
+
+                let (class, direction) = match flow {
+                    Flow::Render => ("Audio/Sink", api::Direction::Input),
+                    Flow::Capture => ("Audio/Source", api::Direction::Output),
+                };
+
+                assert_eq!(node.props.get("media.class"), Some(class));
+
+                assert_eq!(
+                    ports.len(),
+                    usize::from(layout.channels),
+                    "{} published {} ports for {} channels",
+                    endpoint.name,
+                    ports.len(),
+                    layout.channels
+                );
+
+                for port in &ports {
+                    assert_eq!(port.node, node.id, "a port escaped its node");
+                    assert_eq!(port.direction, direction);
+                    assert!(port.name().is_some_and(|name| !name.is_empty()));
+                    assert!(port.audio_channel().is_some());
+                }
+
+                // Two ports of one node sharing a name would make a rule that
+                // names one of them ambiguous.
+                let mut names = ports.iter().filter_map(|p| p.name()).collect::<Vec<_>>();
+                names.sort_unstable();
+                let total = names.len();
+                names.dedup();
+
+                assert_eq!(names.len(), total, "{} has two ports alike", endpoint.name);
+            }
+        }
+    }
+}

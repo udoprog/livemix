@@ -12,11 +12,6 @@ bundle = []
 bench = []
 
 [dependencies]
-pod = { path = "../pod" }
-protocol = { path = "../protocol" }
-client = { path = "../client" }
-system = { path = "../system" }
-
 musli-web = { version = "0.4.6", default-features = false, features = ["axum08", "format-descriptive", "format-json"] }
 api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
 dsp = { path = "../dsp" }
@@ -61,3 +56,32 @@ divan = "0.1.21"
 name = "cycle"
 harness = false
 required-features = ["bench"]
+
+# The PipeWire stack. Only the PipeWire audio backend speaks any of it, and it is
+# the one backend that cannot be built for a target with no PipeWire to speak to:
+# `system` is epoll, eventfd and unix sockets all the way down. Same shape, and
+# the same reason, as `realtime` and `instance`.
+[target.'cfg(target_os = "linux")'.dependencies]
+pod = { path = "../pod" }
+protocol = { path = "../protocol" }
+client = { path = "../client" }
+system = { path = "../system" }
+
+# The Win32 surface the WASAPI backend and the doorbell beside it are written
+# against. `windows-sys` rather than `windows`: everything reached for here is a
+# plain C function or a COM vtable call, and the generated bindings are the whole
+# of what is wanted.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+] }

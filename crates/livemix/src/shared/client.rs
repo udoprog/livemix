@@ -9,8 +9,9 @@ use api::{
 };
 use musli_web::api::{AtomicChannelId, ChannelId};
 use parking_lot::Mutex;
-use system::EventFd;
 use tokio::sync::Notify;
+
+use crate::Wake;
 
 use super::spectra::{SpectraExchange, SpectraFrame};
 use super::{SharedState, shared};
@@ -18,8 +19,8 @@ use super::{SharedState, shared};
 pub(super) enum ClientNotify {
     /// Asynchronous notification.
     Notify(Notify),
-    /// Write to event fd.
-    EventFd(Arc<EventFd>),
+    /// Ring the audio thread's doorbell.
+    Wake(Arc<Wake>),
 }
 
 impl ClientNotify {
@@ -27,8 +28,8 @@ impl ClientNotify {
     pub(super) fn notify(&self) {
         match self {
             ClientNotify::Notify(notify) => notify.notify_one(),
-            ClientNotify::EventFd(event_fd) => {
-                if let Err(error) = event_fd.write(1) {
+            ClientNotify::Wake(wake) => {
+                if let Err(error) = wake.signal() {
                     tracing::error!("Failed to notify client: {error}");
                 }
             }
@@ -378,11 +379,11 @@ impl Inner {
 
     /// Whether this client is the audio backend.
     ///
-    /// The audio backend is the sole [`ClientNotify::EventFd`] client; observer
+    /// The audio backend is the sole [`ClientNotify::Wake`] client; observer
     /// clients (web, persistence) use [`ClientNotify::Notify`].
     #[inline]
     pub(super) fn is_audio_backend(&self) -> bool {
-        matches!(self.notify, ClientNotify::EventFd(..))
+        matches!(self.notify, ClientNotify::Wake(..))
     }
 
     /// Update samples.
@@ -748,7 +749,7 @@ impl SharedClient {
     pub(crate) async fn notified(&self) {
         match &self.inner.notify {
             ClientNotify::Notify(notify) => notify.notified().await,
-            ClientNotify::EventFd(..) => future::pending().await,
+            ClientNotify::Wake(..) => future::pending().await,
         }
     }
 }

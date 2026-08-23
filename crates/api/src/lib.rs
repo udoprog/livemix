@@ -59,7 +59,7 @@ pub use self::rule::{
     InvalidPattern, ParseRuleError, Pattern, Properties, Rule, RuleErrorKind, Span, Union,
 };
 
-mod graph;
+pub mod graph;
 pub use self::graph::{GlobalId, GraphNode, GraphPort, Props};
 
 pub mod fader;
