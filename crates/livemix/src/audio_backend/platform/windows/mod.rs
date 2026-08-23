@@ -67,6 +67,7 @@ use anyhow::{Context, Result};
 use windows_sys::Win32::Foundation::WAIT_FAILED;
 use windows_sys::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
 
+use crate::audio_backend::control as shared_control;
 use crate::mixer::{PROCESS_ARENA_BYTES, PortIndex, Processor};
 use crate::{SharedClient, Wake};
 
@@ -190,7 +191,7 @@ impl<'a> AudioBackend<'a> {
         'patching: loop {
             let (mut endpoints, indices, bindings) = self.bind(&control)?;
 
-            control.rebind(&mut self.inner, &indices, &bindings);
+            control.rebind(&mut self.inner, endpoints.rate(), &indices, &bindings);
 
             // **Built before anything is started.** A running stream is one the
             // device is already signalling, and events raised before there is a
@@ -279,6 +280,11 @@ impl<'a> AudioBackend<'a> {
                 self.client
                     .shared()
                     .set_graph_quantum(self.inner.duration as u32);
+
+                // What the DSP panel and the tray read. Published from here for
+                // the same reason the rate is: it is a window the cycle filled,
+                // and this is the first moment after it that is allowed to lock.
+                shared_control::publish_timings(&mut self.inner, self.client);
 
                 let drift = endpoints.drift();
 

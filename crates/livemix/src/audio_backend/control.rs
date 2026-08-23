@@ -718,3 +718,44 @@ pub(crate) fn set_plugin_setting(
         }
     }
 }
+
+/// Publish the window of cycle times the mixer has been collecting.
+///
+/// **Summed here rather than shipped.** The window is a few hundred numbers and
+/// what is wanted of it is four: a mean, a deviation, and the two ends. Working
+/// them out on this side means the audio thread hands over a fixed-size answer
+/// instead of a growing array, and it is the same arithmetic whatever stack the
+/// cycles came from.
+pub(crate) fn publish_timings(mixer: &mut Processor, client: &SharedClient) {
+    if !mixer.publish_timings || mixer.timings.is_empty() {
+        return;
+    }
+
+    mixer.publish_timings = false;
+
+    let timings = &mixer.timings;
+
+    let mut update = crate::shared::Timings {
+        sum: 0,
+        sum_squares: 0,
+        count: timings.len() as u64,
+        min: u64::MAX,
+        max: u64::MIN,
+        health: mixer.health,
+    };
+
+    for &s in timings {
+        update.sum = update.sum.saturating_add(s);
+        // Squared in the same pass, which is what lets a deviation be worked out
+        // without keeping the window around to walk a second time. A cycle is
+        // bounded by the graph's own period, so the square of one is far inside
+        // `u64` and a window of them is too; the saturation is there for the same
+        // reason `sum`'s is, which is that a pathological reading must not panic
+        // the audio thread.
+        update.sum_squares = update.sum_squares.saturating_add(s.saturating_mul(s));
+        update.min = update.min.min(s);
+        update.max = update.max.max(s);
+    }
+
+    client.shared().update_timings(update);
+}

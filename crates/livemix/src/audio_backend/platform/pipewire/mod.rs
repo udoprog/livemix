@@ -29,6 +29,7 @@ use protocol::Connection;
 use protocol::{Properties, id, object, prop};
 use system::{Interest, Poll, PollEvent, RecvBuf, Token};
 
+use crate::audio_backend::control;
 use crate::mixer::{PROCESS_ARENA_BYTES, Processor};
 use crate::shared::{Health, Timings};
 use crate::{SharedClient, Wake};
@@ -258,33 +259,7 @@ impl<'a> AudioBackend<'a> {
             .shared()
             .set_graph_quantum(self.inner.duration as u32);
 
-        if self.inner.publish_timings && !self.inner.timings.is_empty() {
-            self.inner.publish_timings = false;
-            let timings = &self.inner.timings;
-            let mut update = Timings {
-                sum: 0,
-                sum_squares: 0,
-                count: timings.len() as u64,
-                min: u64::MAX,
-                max: u64::MIN,
-                health: self.inner.health,
-            };
-
-            for &s in timings {
-                update.sum = update.sum.saturating_add(s);
-                // Squared in the same pass, which is what lets a deviation be
-                // worked out without keeping the window around to walk a second
-                // time. A cycle is bounded by the graph's own period, so the
-                // square of one is far inside `u64` and a window of them is too;
-                // the saturation is there for the same reason `sum`'s is, which
-                // is that a pathological reading must not panic the audio thread.
-                update.sum_squares = update.sum_squares.saturating_add(s.saturating_mul(s));
-                update.min = update.min.min(s);
-                update.max = update.max.max(s);
-            }
-
-            self.client.shared().update_timings(update);
-        }
+        control::publish_timings(&mut self.inner, self.client);
 
         // Meter levels are computed inline in `process` and published to
         // per-target atomics; nothing is shipped from here.

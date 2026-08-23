@@ -325,6 +325,11 @@ impl Endpoints {
         self.duration
     }
 
+    /// The rate every endpoint here was opened at.
+    pub(super) fn rate(&self) -> u32 {
+        self.rate
+    }
+
     /// Take on a capture endpoint, answering the port indices its channels got.
     pub(super) fn add_input(&mut self, stream: Stream) -> Range<usize> {
         let channels = usize::from(stream.layout().channels).max(1);

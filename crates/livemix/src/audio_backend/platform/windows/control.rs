@@ -28,7 +28,7 @@ use api::{Direction, GlobalId, GraphLinkId, PortId as ApiPortId, Rule};
 
 use crate::SharedClient;
 use crate::audio_backend::control;
-use crate::mixer::{PortIndex, Processor};
+use crate::mixer::{Format, PortIndex, Processor};
 use crate::shared::{AtomicState, ClientEvent};
 
 /// A dense run of slots, per direction.
@@ -452,6 +452,7 @@ impl Control {
     pub(super) fn rebind(
         &mut self,
         mixer: &mut Processor,
+        rate: u32,
         indices: &HashMap<(String, usize, Direction), PortIndex>,
         bindings: &[Binding],
     ) {
@@ -463,6 +464,12 @@ impl Control {
                 let Some(index) = channel.take() else {
                     continue;
                 };
+
+                // **Cleared before the index is dropped, not after.** The format
+                // is reached *through* the index — it resolves the strip and the
+                // channel — so clearing it second would find nothing and leave a
+                // stale format behind on a channel nothing feeds.
+                mixer.set_format(mapping.direction, index, None);
 
                 match mapping.direction {
                     Direction::Input => mixer.input_channels.remove(index),
@@ -507,6 +514,17 @@ impl Control {
                     Direction::Input => mixer.input_channels.insert(index, mapping.slot, channel),
                     Direction::Output => mixer.output_channels.insert(index, mapping.slot, channel),
                 }
+
+                // **Set, or the channel is skipped entirely.** A channel with no
+                // format does not match the graph rate — see
+                // `mixer::format_matches` — and a strip of unmatched channels is
+                // one that is patched, drawn, metered at zero, and silent. Every
+                // endpoint reaching here was opened at the graph rate, so this is
+                // that rate said once per channel.
+                //
+                // After the insert, since the format is reached through the index
+                // the insert just made.
+                mixer.set_format(mapping.direction, index, Some(Format { rate }));
             }
         }
 
@@ -718,6 +736,14 @@ mod binding_tests {
         );
 
         let mut mixer = Processor::new();
+
+        // The strip has to exist in the mixer for a format to be set on it,
+        // which `attach_port` would have done on a real pass.
+        {
+            let data = crate::mixer::entry(&mut mixer.inputs, 0);
+            data.channels.push(crate::mixer::PortChannel::default());
+        }
+
         let mut indices = HashMap::new();
 
         indices.insert(("mic".to_owned(), 0, Direction::Input), PortIndex::new(3));
@@ -730,7 +756,7 @@ mod binding_tests {
             direction: Direction::Input,
         }];
 
-        control.rebind(&mut mixer, &indices, &bound);
+        control.rebind(&mut mixer, 48_000, &indices, &bound);
 
         assert_eq!(
             mixer.input_channels.get(PortIndex::new(3)),
@@ -738,8 +764,17 @@ mod binding_tests {
             "the bound channel should resolve to slot zero, channel zero"
         );
 
+        // **A channel with no format is skipped by the mixer entirely.** Binding
+        // it and leaving the format unset is a strip that is patched, drawn, and
+        // silent — which is what this asserts against.
+        assert_eq!(
+            mixer.inputs[0].channels[0].format.map(|f| f.rate),
+            Some(48_000),
+            "a bound channel was left without a format, which the mixer skips"
+        );
+
         // And with nothing named, the index is empty again.
-        control.rebind(&mut mixer, &indices, &[]);
+        control.rebind(&mut mixer, 48_000, &indices, &[]);
 
         assert_eq!(
             mixer.input_channels.get(PortIndex::new(3)),
