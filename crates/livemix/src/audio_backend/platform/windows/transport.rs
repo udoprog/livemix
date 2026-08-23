@@ -18,11 +18,18 @@
 //! same 48k. Over minutes one side delivers more frames than the other consumes,
 //! and the FIFO between them either grows without end or runs dry.
 //!
-//! Closing that loop properly means driving a resampler from the measured ratio
-//! between the two, and it is not written yet. What is here instead is a bound,
-//! [`Fifo::LIMIT`], and the honesty to count what it costs — see
-//! [`Endpoints::drift`]. A desk that glitches once an hour and says so is worth
-//! more than one that grows a buffer until it dies.
+//! That loop is closed here, and without a shared clock to close it against. The
+//! FIFO between the two sides *is* the measurement: it grows when the input side
+//! is faster and shrinks when it is slower, so holding it near a target fill is
+//! the same thing as matching the rates. [`Drift`] turns that fill into a read
+//! ratio and [`Fifo::take_resampled`] reads at it, interpolating — a correction
+//! of parts per million, applied continuously, instead of a whole frame dropped
+//! when the error finally accumulates into one.
+//!
+//! [`Fifo::LIMIT`] is still there behind it, and still counted through
+//! [`Endpoints::drift`]. It is no longer the mechanism, though: it is the guard
+//! for whatever the loop cannot absorb — a device that stopped, a wake that never
+//! came — and reaching it now means something other than drift is wrong.
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -42,6 +49,9 @@ use super::stream::Stream;
 struct Fifo {
     samples: VecDeque<f32>,
     channels: usize,
+    /// Where the next output frame is read from, in input frames, carried
+    /// between cycles so a fractional position is not lost at a block boundary.
+    position: f64,
     /// Frames thrown away because the far clock was slower than this one.
     dropped: u64,
     /// Frames invented because the far clock was faster.
@@ -59,6 +69,7 @@ impl Fifo {
         Self {
             samples: VecDeque::with_capacity(channels * duration * (Self::LIMIT + 1)),
             channels,
+            position: 0.0,
             dropped: 0,
             starved: 0,
         }
@@ -89,28 +100,77 @@ impl Fifo {
         self.trim(limit);
     }
 
-    /// Deinterleave `frames` frames into one block per channel, padding with
-    /// silence if that is more than there is.
-    fn take_into(&mut self, frames: usize, blocks: &mut [Vec<f32>]) {
-        let have = self.frames().min(frames);
+    /// One channel of one frame, with the ends held rather than read past.
+    ///
+    /// Holding the last sample is what an interpolator wants at a boundary:
+    /// reading zero there is a step to silence and back, which is a click, where
+    /// holding is at worst a moment of flatness.
+    fn at(&self, frame: usize, channel: usize) -> f32 {
+        let last = self.frames().saturating_sub(1);
+        let frame = frame.min(last);
 
-        if have < frames {
-            self.starved += (frames - have) as u64;
-        }
+        self.samples
+            .get(frame * self.channels + channel)
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// Read `frames` output frames, consuming `ratio` input frames for each.
+    ///
+    /// **A ratio of exactly 1.0 is not a special case here, and does not need to
+    /// be.** The interpolator below is Catmull-Rom, which returns the sample
+    /// itself when the fractional position is zero, so a stream that is not
+    /// drifting passes through bit-exact and only pays a few multiplies for the
+    /// privilege. See [`Drift`] for where the ratio comes from.
+    fn take_resampled(&mut self, frames: usize, ratio: f64, blocks: &mut [Vec<f32>]) {
+        let have = self.frames();
+
+        // **Every channel starts from the same place**, which is why the start
+        // and the end are two variables rather than one. Advancing a single
+        // position across the channel loop would leave the second channel
+        // beginning where the first one finished — a stereo pair whose right
+        // side is a block ahead of its left, which is not stereo at all.
+        let start = self.position;
+        let mut end = start;
 
         for (channel, block) in blocks.iter_mut().enumerate() {
             block.clear();
             block.resize(frames, 0.0);
 
-            for frame in 0..have {
-                if let Some(&sample) = self.samples.get(frame * self.channels + channel) {
-                    block[frame] = sample;
-                }
+            let mut at = start;
+
+            for slot in block.iter_mut() {
+                let base = at.floor().max(0.0) as usize;
+                let t = (at - at.floor()) as f32;
+
+                *slot = hermite(
+                    self.at(base.saturating_sub(1), channel),
+                    self.at(base, channel),
+                    self.at(base + 1, channel),
+                    self.at(base + 2, channel),
+                    t,
+                );
+
+                at += ratio;
             }
+
+            // They all walk the same path, so they all end in the same place.
+            end = at;
         }
 
-        let taken = have * self.channels;
-        self.samples.drain(..taken);
+        // Everything the read went past is what was consumed, less one frame kept
+        // as the interpolator's left-hand tap.
+        let reached = end.floor().max(0.0) as usize;
+        let consumed = reached.saturating_sub(1).min(have);
+
+        if reached > have {
+            // Read past the end and held the last sample to get there, which is
+            // the same shortfall a 1:1 read would have counted.
+            self.starved += (reached - have) as u64;
+        }
+
+        self.samples.drain(..consumed * self.channels);
+        self.position = end - consumed as f64;
     }
 
     /// Interleave one block per channel onto the tail.
@@ -142,12 +202,82 @@ impl Fifo {
     }
 }
 
+/// Catmull-Rom between `b` and `c`, with `a` and `d` as the shoulders.
+///
+/// **Chosen because `t == 0` returns `b` exactly**, which is what makes an
+/// undrifting stream pass through untouched. Linear interpolation would do the
+/// same but is a fractional delay whose response varies with `t`, so a slowly
+/// walking position turns into a slowly moving low-pass — a wandering dullness on
+/// exactly the material that shows it, which is worse than the drift it fixes.
+#[inline]
+fn hermite(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    let c0 = b;
+    let c1 = 0.5 * (c - a);
+    let c2 = a - 2.5 * b + 2.0 * c - 0.5 * d;
+    let c3 = 0.5 * (d - a) + 1.5 * (b - c);
+
+    ((c3 * t + c2) * t + c1) * t + c0
+}
+
+/// What holds a FIFO near a target fill by nudging how fast it is read.
+///
+/// **The measurement is the fill itself, not a clock comparison.** Two endpoints
+/// cannot be timed against each other directly — there is no shared clock to time
+/// them with — but the FIFO between them integrates the difference for free: it
+/// grows when the input side is faster and shrinks when it is slower, so holding
+/// it steady *is* matching the rates.
+///
+/// Proportional and deliberately slow. The error being corrected is parts per
+/// million, so the loop has all the time in the world, and a fast one would turn
+/// ordinary jitter into audible pitch movement.
+struct Drift {
+    ratio: f64,
+    target: f64,
+}
+
+impl Drift {
+    /// How far the ratio may be pushed from 1.0, as a fraction.
+    ///
+    /// Half a percent is far more than any crystal is out by — real drift is a
+    /// few parts per million — so this is a guard against a runaway loop rather
+    /// than a working range. Reaching it means something other than drift is
+    /// wrong, and the FIFO bound is what catches that.
+    const RANGE: f64 = 0.005;
+
+    /// How hard to correct. Small: the loop is fed once per cycle, so even this
+    /// converges in a second or two, and anything brisker is pitch modulation.
+    const GAIN: f64 = 0.02;
+
+    fn new(target: usize) -> Self {
+        Self {
+            ratio: 1.0,
+            target: target as f64,
+        }
+    }
+
+    /// Note the fill this cycle began with and answer the ratio to read at.
+    fn ratio(&mut self, fill: usize) -> f64 {
+        if self.target <= 0.0 {
+            return 1.0;
+        }
+
+        // Positive when the FIFO is fuller than wanted, which means the input
+        // side is running fast and should be read faster to match.
+        let error = (fill as f64 - self.target) / self.target;
+
+        self.ratio = (1.0 + error * Self::GAIN).clamp(1.0 - Self::RANGE, 1.0 + Self::RANGE);
+        self.ratio
+    }
+}
+
 /// One capture endpoint, and the block each of its channels holds for the cycle
 /// being run.
 struct Input {
     stream: Stream,
     channels: usize,
     fifo: Fifo,
+    /// The loop holding this endpoint`s FIFO against the render clock.
+    drift: Drift,
     blocks: Vec<Vec<f32>>,
     /// The transport port index this endpoint's first channel sits at.
     base: usize,
@@ -204,6 +334,9 @@ impl Endpoints {
             stream,
             channels,
             fifo: Fifo::new(channels, self.duration),
+            // Half the bound: room to absorb a late wake in either direction,
+            // which is what the FIFO is for once the rates are matched.
+            drift: Drift::new(self.duration * Fifo::LIMIT / 2),
             blocks: vec![vec![0.0; self.duration]; channels],
             base,
         });
@@ -421,7 +554,11 @@ impl Transport for Endpoints {
         // Deinterleaved for every endpoint first, because `visit` borrows the
         // blocks and nothing may still be writing them by then.
         for input in &mut self.inputs {
-            input.fifo.take_into(duration, &mut input.blocks);
+            // Measured before the read, since reading is what changes it.
+            let ratio = input.drift.ratio(input.fifo.frames());
+            input
+                .fifo
+                .take_resampled(duration, ratio, &mut input.blocks);
         }
 
         for input in &self.inputs {
@@ -502,7 +639,7 @@ impl Transport for Endpoints {
 mod tests {
     use std::iter::empty;
 
-    use super::{Endpoints, Fifo, Stream, Transport, ready_for};
+    use super::{Drift, Endpoints, Fifo, Stream, Transport, hermite, ready_for};
 
     /// **Interleaving is where a stereo desk silently becomes a mono one.** Round
     /// tripping a known pattern is what says the two halves agree with each
@@ -517,11 +654,19 @@ mod tests {
         fifo.push(&frames, 16);
 
         let mut blocks = vec![vec![0.0; 4], vec![0.0; 4]];
-        fifo.take_into(4, &mut blocks);
+        fifo.take_resampled(4, 1.0, &mut blocks);
 
+        // **Exactly, not nearly.** A stream that is not drifting reads at a ratio
+        // of one, every position lands on a whole sample, and Catmull-Rom at a
+        // fractional position of zero is the sample itself — so the common case
+        // costs a few multiplies and changes nothing.
         assert_eq!(blocks[0], [1.0, 2.0, 3.0, 4.0]);
         assert_eq!(blocks[1], [-1.0, -2.0, -3.0, -4.0]);
-        assert_eq!(fifo.frames(), 0);
+
+        // One frame is held back as the interpolator's left-hand tap, which is
+        // what lets the next block start where this one left off rather than
+        // guessing at what came before it.
+        assert_eq!(fifo.frames(), 1);
 
         let mut back = Fifo::new(2, 4);
         back.put_from(4, &blocks, 16);
@@ -531,20 +676,94 @@ mod tests {
         assert_eq!(out, frames);
     }
 
-    /// A cycle that asks for more than is held gets silence for the rest rather
-    /// than a short block, and the shortfall is counted. The mixer is entitled to
-    /// exactly `duration` frames every cycle; what it must not be given is a
-    /// buffer that quietly ends early.
+    /// A cycle that asks for more than is held still gets a whole block, and the
+    /// shortfall is counted.
+    ///
+    /// **The tail holds the last sample rather than dropping to silence.** The
+    /// mixer is entitled to exactly `duration` frames every cycle and must never
+    /// be handed a buffer that quietly ends early; between the two ways of
+    /// filling the rest, a step to zero and back is a click, and a moment of
+    /// flatness is not.
     #[test]
-    fn a_short_fifo_pads_rather_than_shortens() {
+    fn a_short_fifo_holds_rather_than_shortens() {
         let mut fifo = Fifo::new(1, 4);
         fifo.push(&[1.0, 2.0], 16);
 
         let mut blocks = vec![vec![0.0; 4]];
-        fifo.take_into(4, &mut blocks);
+        fifo.take_resampled(4, 1.0, &mut blocks);
 
-        assert_eq!(blocks[0], [1.0, 2.0, 0.0, 0.0]);
-        assert_eq!(fifo.starved, 2);
+        assert_eq!(blocks[0], [1.0, 2.0, 2.0, 2.0]);
+        assert!(fifo.starved > 0, "a short read went uncounted");
+    }
+
+    /// **Reading faster consumes faster, which is the whole mechanism.** A ratio
+    /// above one is how a FIFO that is filling up is brought back down, and the
+    /// proof is that the same block of output leaves less behind.
+    #[test]
+    fn a_higher_ratio_consumes_more_than_it_produces() {
+        let input = (0..64).map(|n| n as f32).collect::<Vec<_>>();
+
+        let mut slow = Fifo::new(1, 8);
+        slow.push(&input, 256);
+        let mut blocks = vec![vec![0.0; 8]];
+        slow.take_resampled(8, 1.0, &mut blocks);
+
+        let mut fast = Fifo::new(1, 8);
+        fast.push(&input, 256);
+        let mut blocks = vec![vec![0.0; 8]];
+        fast.take_resampled(8, 1.5, &mut blocks);
+
+        assert!(
+            fast.frames() < slow.frames(),
+            "reading at 1.5 left {} frames, reading at 1.0 left {}",
+            fast.frames(),
+            slow.frames()
+        );
+    }
+
+    /// The interpolator is transparent on a whole sample and stays between its
+    /// neighbours in between — which is what says it is interpolating rather than
+    /// ringing.
+    #[test]
+    fn the_interpolator_passes_whole_samples_through() {
+        assert_eq!(hermite(0.0, 1.0, 2.0, 3.0, 0.0), 1.0);
+        assert_eq!(hermite(-1.0, 5.0, 7.0, 9.0, 0.0), 5.0);
+
+        let middle = hermite(0.0, 1.0, 2.0, 3.0, 0.5);
+        assert!(
+            (1.0..=2.0).contains(&middle),
+            "halfway between 1 and 2 came out at {middle}"
+        );
+    }
+
+    /// **The loop pushes the ratio the way that closes the gap**, and never
+    /// further than its guard allows.
+    #[test]
+    fn the_drift_loop_corrects_towards_the_target() {
+        let mut drift = Drift::new(1000);
+
+        // At the target, nothing to do.
+        assert_eq!(drift.ratio(1000), 1.0);
+
+        // Too full means the input side is fast, so read faster to catch up.
+        assert!(drift.ratio(1500) > 1.0);
+
+        // Too empty means the opposite.
+        assert!(drift.ratio(500) < 1.0);
+
+        // And an absurd reading cannot turn into an audible pitch shift: the
+        // guard holds, and the FIFO bound is what deals with whatever caused it.
+        let extreme = drift.ratio(1_000_000);
+        assert!(
+            extreme <= 1.0 + Drift::RANGE,
+            "the ratio ran to {extreme}, past its guard"
+        );
+
+        let empty = drift.ratio(0);
+        assert!(
+            empty >= 1.0 - Drift::RANGE,
+            "the ratio ran to {empty}, past its guard"
+        );
     }
 
     /// Past the bound the *oldest* frames go, and the newest survive. A FIFO that
