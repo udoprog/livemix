@@ -7,9 +7,9 @@
 
 use e2e::prelude::*;
 
-/// The tracks row of the status bar's windows menu, and the grid button in the
+/// The tracks row of the toolbar's windows menu, and the grid button in the
 /// window it opens.
-const TRACKS_ENTRY: &str = "status-tracks";
+const TRACKS_ENTRY: &str = "toolbar-tracks";
 const GRID_BUTTON: &str = "[data-test='grid']";
 
 /// The menu that button opens: one row per stop offered, and the field beside
@@ -351,7 +351,7 @@ const END: &str = "\u{e010}";
 
 /// Wait until **every** transport reading says `expected`.
 ///
-/// There is more than one on screen — the status bar's and the tracks window's
+/// There is more than one on screen — the toolbar's and the tracks window's
 /// head are the same component in two places — and they are drawn from one
 /// model, so a test that accepted either would be one that could not see them
 /// disagree. Which is exactly the failure this is here for.

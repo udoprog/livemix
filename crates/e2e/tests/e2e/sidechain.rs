@@ -365,7 +365,7 @@ pub async fn the_matrix_makes_and_breaks_a_link(
     open_plugin(driver, COMPRESSOR).await?;
     driver.wait_count(SIDECHAIN, 1).await?;
 
-    driver.open_window("status-routing").await?;
+    driver.open_window("toolbar-routing").await?;
 
     // One section for the one effect, and a row per input port — except the
     // strip it runs on, whose row carries no cell at all: a detector reading the
@@ -422,7 +422,7 @@ pub async fn the_matrix_taps_a_plugin_output_into_ports(
     open_plugin(driver, REVERB).await?;
     driver.wait_count(EDITOR, 1).await?;
 
-    driver.open_window("status-routing").await?;
+    driver.open_window("toolbar-routing").await?;
 
     // Three outputs against two destinations, and nothing routed yet.
     driver.wait_count(TAP_OFF, 6).await?;
@@ -548,7 +548,7 @@ pub async fn the_routing_window_follows_an_effects_own_switch(
 
     // The editor stands in a side dock and the routing window in the centre,
     // so both switches are on screen at once.
-    driver.open_window("status-routing").await?;
+    driver.open_window("toolbar-routing").await?;
 
     driver
         .wait_until("the matrix to show the effect in its chain", async || {
@@ -602,7 +602,7 @@ pub async fn an_effects_window_reads_its_outputs_and_links(
 
     // Tap the main output into the one destination, from the window links are
     // made in. Three outputs against one port is three cells, main first.
-    driver.open_window("status-routing").await?;
+    driver.open_window("toolbar-routing").await?;
     driver.wait_count(TAP_OFF, 3).await?;
     driver.press_nth(TAP_OFF, 0).await?;
     driver.wait_count(TAP_ON, 1).await?;

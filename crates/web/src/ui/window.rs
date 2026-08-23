@@ -1,7 +1,7 @@
 //! A small window manager for the app's workspace, modelled on the X32's
 //! on-screen display area.
 //!
-//! This is the whole of the surface below the status bar. There is no router
+//! This is the whole of the surface below the toolbar. There is no router
 //! and no page beneath it: everything livemix shows is a window here, which is
 //! why what an address used to name a window's own identity names instead:
 //! [`WindowKind::Routing`] carries its filter, so two of them can be open on
@@ -396,7 +396,7 @@ pub(crate) struct GraphFilter {
 }
 
 impl GraphFilter {
-    /// The whole of one side, which is what the status bar opens.
+    /// The whole of one side, which is what the toolbar opens.
     pub(crate) fn side(direction: Direction) -> Self {
         Self {
             direction,
@@ -884,7 +884,7 @@ impl OpenWindows {
     /// is only what is in them. See [`WindowKind::same_window`].
     ///
     /// Which also makes the widening presses work without knowing they are
-    /// widening: the status bar asks for the whole of a side, and a window
+    /// widening: the toolbar asks for the whole of a side, and a window
     /// narrowed to one port answers it by going back to the whole.
     #[inline]
     pub(crate) fn show(&self, id: WindowKind) {
@@ -906,7 +906,7 @@ impl OpenWindows {
     ///
     /// What a button standing for a window is lit by, and not the same question
     /// as [`Self::contains`]: a links window narrowed to one port is still the
-    /// links window, and a status bar that said otherwise would be offering to
+    /// links window, and a toolbar that said otherwise would be offering to
     /// open what is already on screen.
     #[inline]
     pub(crate) fn showing(&self, id: WindowKind) -> bool {
@@ -1233,7 +1233,7 @@ impl WindowKind {
     }
 
     /// The icon this window wears wherever it is named: in its own titlebar, on
-    /// its tab, and on the status bar button that opens it.
+    /// its tab, and on the toolbar button that opens it.
     ///
     /// One answer rather than three, so the button you press and the thing that
     /// appears cannot come to wear different pictures.
@@ -1246,7 +1246,7 @@ impl WindowKind {
             // which is exactly what the window is.
             WindowKind::Tracks => "film",
             WindowKind::Config => "adjustments-vertical",
-            // The same chip the status bar's indicator wears, which is the
+            // The same chip the toolbar's indicator wears, which is the
             // button that opens this.
             WindowKind::Dsp => "cpu-chip",
             // A session is a name and a pair of colours before it is anything
@@ -1281,7 +1281,7 @@ impl WindowKind {
     /// everything else is arranged around. That stopped being a reason once
     /// there was more than one of them: it made the *first* mixer a tab you
     /// could not get rid of, whether or not it was the one you wanted, and
-    /// opening another is a press on the status bar rather than something you
+    /// opening another is a press on the toolbar rather than something you
     /// need an existing mixer to reach.
     fn closable(self) -> bool {
         true
@@ -2371,7 +2371,7 @@ struct DecodedLayout {
 impl Default for DecodedLayout {
     fn default() -> Self {
         // One mixer, which is what a surface nobody has arranged yet should be.
-        // It is a window like any other and can be closed; the status bar is
+        // It is a window like any other and can be closed; the toolbar is
         // where another comes from.
         let mix = Window::opened(WindowKind::Mix(FIRST_VIEW));
 
@@ -3796,7 +3796,7 @@ impl WindowManager {
         // Nothing is here unconditionally. The mixer used to be, and while it
         // was, closing the last one did nothing whatsoever: the close button
         // took it out of the open set and this put it straight back. A mixer is
-        // opened by a press like everything else (from the status bar), and the
+        // opened by a press like everything else (from the toolbar), and the
         // analyzer is derived from whether anything is being analyzed.
         let mut present = self
             .windows

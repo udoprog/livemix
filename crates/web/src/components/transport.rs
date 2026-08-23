@@ -2,7 +2,7 @@
 //!
 //! One component in two places, and that is the whole reason it is a component.
 //! It heads the tracks window, where a take is looked at — and it sits in the
-//! status bar, where a take is *started*. Arming a channel is a press on the
+//! toolbar, where a take is *started*. Arming a channel is a press on the
 //! mixer, so making the user go and find a window before the tape would roll put
 //! a navigation between the two halves of one gesture.
 //!
@@ -124,7 +124,7 @@ pub(crate) enum Msg {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// Whether the reading is worth drawing. A status bar draws this before the
+    /// Whether the reading is worth drawing. A toolbar draws this before the
     /// socket is up, and a playhead at `0:00.000` that is not being reported is
     /// a reading that looks live and is not.
     #[prop_or(true)]
@@ -136,9 +136,9 @@ pub(crate) struct Props {
     ///
     /// Space is an *application* shortcut rather than something belonging to a
     /// bar, but a document listener has to be owned by something, and there are
-    /// two of these on screen: the status bar's and the tracks window's. Both
+    /// two of these on screen: the toolbar's and the tracks window's. Both
     /// listening would toggle the transport twice per press, which is a press
-    /// that does nothing. The status bar's is the one that says yes, because it
+    /// that does nothing. The toolbar's is the one that says yes, because it
     /// is the copy that is always mounted.
     #[prop_or_default]
     pub(crate) shortcuts: bool,
@@ -379,7 +379,7 @@ impl Component for TransportBar {
                     //
                     // Here rather than on the tracks window, for the reason undo
                     // is: they are about where the tape is, and where the tape is
-                    // is what the always-mounted bar in the status bar shows. A
+                    // is what the always-mounted bar in the toolbar shows. A
                     // shortcut you have to click the right panel to use is one
                     // that is not there when it is wanted.
                     "Home" => TransportCommand::Seek { position: 0 },

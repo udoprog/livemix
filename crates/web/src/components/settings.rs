@@ -1,7 +1,7 @@
 //! The settings window: everything about livemix that is a setting rather than
 //! a mix.
 //!
-//! These were three dialogs, one per indicator in the status bar, which meant a
+//! These were three dialogs, one per indicator in the toolbar, which meant a
 //! setting could only be changed with the surface it acts on hidden behind it:
 //! the wrong way round for meter ballistics, whose whole effect is on meters
 //! that the dialog was covering. As a window they sit beside the mixer instead,

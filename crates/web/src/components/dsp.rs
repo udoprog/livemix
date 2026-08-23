@@ -283,7 +283,7 @@ impl Drag {
     }
 }
 
-/// Where a cycle time falls against the time a cycle has. The status bar colours
+/// Where a cycle time falls against the time a cycle has. The toolbar colours
 /// its indicator by this and the window colours its bar by it, so the two always
 /// agree about how bad things are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,7 +485,7 @@ struct Counter {
     /// be a warning that has to be ignored to be used, which is the thing this
     /// panel already refuses to be — and it is left out of
     /// [`api::HealthEvent::total`] for the same reason, so the tray and the
-    /// status badge agree with what is shown here.
+    /// toolbar badge agree with what is shown here.
     fault: bool,
 }
 
@@ -729,7 +729,7 @@ impl Component for Dsp {
         // The glitches counted over the last minute, which is the server's
         // reading and so also the tray's. Deliberately *not* the region's: this
         // is the one figure in the window that has to agree with what the tray
-        // and the status bar are showing, and none of the three would be worth
+        // and the toolbar are showing, and none of the three would be worth
         // consulting if each said something different.
         //
         // It is a rolling minute rather than a total to be dismissed, which is
@@ -879,7 +879,7 @@ impl Component for Dsp {
                 // Beside the budget rather than down among the region's own
                 // counters, because like the headroom above it this is a reading
                 // of *now*: what the machine is doing this minute, which is the
-                // question the status bar's badge and the tray icon are both
+                // question the toolbar's badge and the tray icon are both
                 // answering with this very number.
                 {row(Counter { name: "dsp-recent", value: recent, fault: true })}
 

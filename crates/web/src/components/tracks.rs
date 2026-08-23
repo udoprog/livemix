@@ -2998,7 +2998,7 @@ impl Tracks {
     /// The transport bar: what the playhead is doing, and the zoom.
     ///
     /// The four transport buttons and the reading are [`TransportBar`], which is
-    /// also what the status bar draws — one component rather than two copies,
+    /// also what the toolbar draws — one component rather than two copies,
     /// because a record circle, which of `playing`/`recording` lights which
     /// button, and the reading's format are each one fact. What is left here is
     /// what belongs to *this window*: what to do with the selected take, how to

@@ -8,9 +8,9 @@
 
 use e2e::prelude::*;
 
-/// The settings row of the status bar's windows menu, and the tabs that open
+/// The settings row of the toolbar's windows menu, and the tabs that open
 /// two of the pages.
-const SETTINGS_ENTRY: &str = "status-settings";
+const SETTINGS_ENTRY: &str = "toolbar-settings";
 const SOLO_TAB: &str = "[data-test='settings-tab-solo']";
 const LAYOUT_TAB: &str = "[data-test='settings-tab-layout']";
 const TRACKS_TAB: &str = "[data-test='settings-tab-tracks']";
@@ -433,7 +433,7 @@ pub async fn the_desk_can_be_read_in_daylight(
     const DARK: &str = "[data-choice='dark']";
 
     driver.wait_page("page-mix").await?;
-    driver.open_window("status-settings").await?;
+    driver.open_window("toolbar-settings").await?;
     driver.press_nth(LAYOUT_TAB, 0).await?;
 
     // The desk livemix ships as is the *absence* of the mark, so that a page
@@ -446,7 +446,7 @@ pub async fn the_desk_can_be_read_in_daylight(
     );
 
     let dark = driver
-        .find_one_by("status")
+        .find_one_by("toolbar")
         .await?
         .css("background-color")
         .await?;
@@ -462,7 +462,7 @@ pub async fn the_desk_can_be_read_in_daylight(
         .await?;
 
     let light = driver
-        .find_one_by("status")
+        .find_one_by("toolbar")
         .await?
         .css("background-color")
         .await?;
@@ -490,7 +490,7 @@ pub async fn the_desk_can_be_read_in_daylight(
         .await?;
 
     // And put back, which is the same row written the other way.
-    driver.open_window("status-settings").await?;
+    driver.open_window("toolbar-settings").await?;
     driver.press_nth(LAYOUT_TAB, 0).await?;
     driver.press_nth(THEME, 0).await?;
     driver.press_nth(DARK, 0).await?;
@@ -587,7 +587,7 @@ pub async fn neither_desk_is_one_flat_sheet(
     driver.wait_page("page-mix").await?;
     legible(driver, "dark").await?;
 
-    driver.open_window("status-settings").await?;
+    driver.open_window("toolbar-settings").await?;
     driver.press_nth(LAYOUT_TAB, 0).await?;
     driver.choose("theme", "light").await?;
 

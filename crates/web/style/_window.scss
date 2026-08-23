@@ -5,7 +5,7 @@
 
 // What stands in the workspace's place until the server has finished stating
 // both the machine and the session. It takes the same grid area the row does, so
-// the status bar above it does not move when the surface arrives; a shell that
+// the toolbar above it does not move when the surface arrives; a shell that
 // grew a workspace under it would put the whole surface up with a jump.
 .workspace-loading {
     grid-area: workspace;
@@ -186,7 +186,7 @@
 
     // Over the whole workspace, above every other window but below the menus
     // opened from one. Positioned against the workspace row rather than the
-    // viewport, so it covers the surface and not the status bar above it.
+    // viewport, so it covers the surface and not the toolbar above it.
     //
     // **And it paints the ground it covers.** A box is a tab strip and a panel,
     // and only the panel has a background — so a maximized box holding tabs was
@@ -203,7 +203,7 @@
         // **Nothing is cut to a corner that has nothing to be a corner of.**
         // An absolutely positioned box is laid against its ancestor's *padding*
         // box, so a maximized window covers the workspace's own margin and ends
-        // flush with the viewport on three sides and the status bar on the
+        // flush with the viewport on three sides and the toolbar on the
         // fourth. A radius there is a rounded corner against a square screen,
         // with the page showing through the notch — which is what a window that
         // is standing over everything is precisely not.

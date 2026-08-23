@@ -4,7 +4,7 @@
 // The buffer size beside the toolbar's clock icon. A reading, unlike the glitch
 // count sitting next to it, so it carries the weight of the icon it belongs to
 // rather than standing out from it.
-.status-quantum {
+.toolbar-quantum {
     font-variant-numeric: tabular-nums;
     opacity: 0.8;
 }
@@ -16,7 +16,7 @@
 // the same two columns.
 
 // The buffer size, shown as what is wanted rather than as ten sizes across the
-// status bar: a row of ten numbers has to shrink to fit, and a number too small
+// toolbar: a row of ten numbers has to shrink to fit, and a number too small
 // to aim at is not a choice. The rest are in the menu this opens.
 //
 // It wears `.btn.value-select` (`style/_input.scss`), which is that shape said

@@ -234,7 +234,7 @@
 
 // The glitch count beside the toolbar's DSP icon. Present only when something
 // has actually been dropped, so it reads as an alarm rather than as a reading.
-.status-count {
+.toolbar-count {
     font-variant-numeric: tabular-nums;
     font-weight: 600;
 }

@@ -72,7 +72,7 @@ pub(crate) type MixViewId = MixId;
 /// number each would be two mixers where the arrangement says one.
 ///
 /// It is not special in any other way. Every mixer can be closed, including this
-/// one: the status bar is where another is opened from, so there is always a
+/// one: the toolbar is where another is opened from, so there is always a
 /// way back even from an empty workspace, and a first mixer that could not be
 /// closed was a tab you had to keep whether or not it was the one you wanted.
 pub(crate) const FIRST_VIEW: MixViewId = MixViewId::new(1);
@@ -1450,7 +1450,7 @@ mod tests {
     }
 
     /// No mixer is special. The first can be closed like any other, and a
-    /// session left with none comes back with none; the status bar is where
+    /// session left with none comes back with none; the toolbar is where
     /// another is opened from.
     #[test]
     fn every_view_can_be_removed_including_the_first() {

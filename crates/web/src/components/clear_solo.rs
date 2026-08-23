@@ -7,7 +7,7 @@
 //! this mixer. Every desk that has ever shipped answers this the same way, with
 //! a lamp that will not be ignored.
 //!
-//! So it lives in the status bar, which is the one thing on screen whatever
+//! So it lives in the toolbar, which is the one thing on screen whatever
 //! window is up, and it **blinks**: a steady light is furniture within a minute,
 //! and the point of this one is to be noticed by somebody who has forgotten they
 //! pressed anything.
@@ -52,7 +52,7 @@ pub(crate) struct ClearSolo {
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
     /// What was last drawn, so a fader moving anywhere does not redraw the
-    /// status bar sixty times a drag for an answer that has not changed.
+    /// toolbar sixty times a drag for an answer that has not changed.
     soloed: bool,
 }
 
@@ -126,13 +126,13 @@ impl Component for ClearSolo {
         html! {
             <button
                 type="button"
-                class="status-solo"
+                class="toolbar-solo"
                 data-test="clear-solo"
                 disabled={!ctx.props().ready}
-                title={self.l10n.text("status-clear-solo-hint")}
+                title={self.l10n.text("toolbar-clear-solo-hint")}
                 onclick={ctx.link().callback(|_: MouseEvent| Msg::Clear)}
             >
-                {self.l10n.text("status-clear-solo")}
+                {self.l10n.text("toolbar-clear-solo")}
             </button>
         }
     }

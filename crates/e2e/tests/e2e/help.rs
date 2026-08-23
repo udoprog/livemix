@@ -22,8 +22,8 @@ const DONE: &str = "[data-test='help-done']";
 const EDIT: &str = "[data-test='mix-edit']";
 
 /// The windows menu, and the row in it that asks for the introduction back.
-const WINDOWS: &str = "[data-test='status-windows']";
-const SHOW_HELP: &str = "[data-test='status-help']";
+const WINDOWS: &str = "[data-test='toolbar-windows']";
+const SHOW_HELP: &str = "[data-test='toolbar-help']";
 
 /// **A livemix nobody has answered introduces itself**, and the introduction is
 /// prose with a picture in it rather than a paragraph of chrome.

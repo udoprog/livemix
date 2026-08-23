@@ -1,29 +1,29 @@
 # English (en-US): the source language and the fallback for any key a
 # translation is missing. Keys are grouped by the component that uses them.
 
-## Status bar (main.rs)
+## Toolbar (main.rs)
 
-status-connected = Connected
-status-disconnected = Disconnected
-status-format = This browser asked the server for the { $format } format, which it is speaking instead of the usual one. Set in the address (?format=json) and gone the moment it is taken back out.
+toolbar-connected = Connected
+toolbar-disconnected = Disconnected
+toolbar-format = This browser asked the server for the { $format } format, which it is speaking instead of the usual one. Set in the address (?format=json) and gone the moment it is taken back out.
 # Shown in place of the workspace until the server has stated both the machine
 # and the session this browser is looking through.
 loading = Loading…
-status-dsp-open = DSP cycle times and health. Click for details.
-status-dsp-tight = The slowest recent cycle used { $percent }% of the { $budget } a cycle has. There is almost no headroom left, so the next scheduling hiccup will drop audio. Click for details.
-status-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has: the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
-status-dsp-glitches = { $count } cycles dropped in the last minute. Click for details.
-status-mixers = Every mixer there is, open or not: show one, recolour it, unmake it, or make another
-status-add-mix = Make a mixer showing everything, to narrow into a tab of its own
-status-settings = Settings: everything about livemix that is set rather than mixed
-status-routing = Routing: how the ports and buses are wired to each other through buses
+toolbar-dsp-open = DSP cycle times and health. Click for details.
+toolbar-dsp-tight = The slowest recent cycle used { $percent }% of the { $budget } a cycle has. There is almost no headroom left, so the next scheduling hiccup will drop audio. Click for details.
+toolbar-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has: the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
+toolbar-dsp-glitches = { $count } cycles dropped in the last minute. Click for details.
+toolbar-mixers = Every mixer there is, open or not: show one, recolour it, unmake it, or make another
+toolbar-add-mix = Make a mixer showing everything, to narrow into a tab of its own
+toolbar-settings = Settings: everything about livemix that is set rather than mixed
+toolbar-routing = Routing: how the ports and buses are wired to each other through buses
 # The two sides of the patchbay, which is one question asked both ways round, so
 # it is worded both ways round: same verb, ends swapped.
-status-graph-inputs = Inputs: what the rest of the graph feeds into livemix
-status-graph-outputs = Outputs: what livemix feeds back out into the graph
+toolbar-graph-inputs = Inputs: what the rest of the graph feeds into livemix
+toolbar-graph-outputs = Outputs: what livemix feeds back out into the graph
 
 # The one menu the windows above are opened from. The names here are what is
-# opened; the hints beside them (the `status-*` lines) are what it is for.
+# opened; the hints beside them (the `toolbar-*` lines) are what it is for.
 windows-open = Open a window
 windows-prompt = Windows
 windows-hint = Everything livemix shows is a window. A strip opens its own effects and its own routes, and the analyzer follows what is being analyzed; these are the ones with nowhere else to be asked for.
@@ -42,13 +42,13 @@ windows-surface = Surface
 # than as what is behind it, because what is behind it is where the reader just
 # was.
 windows-back = Back
-status-windows-back = Back to the windows
+toolbar-windows-back = Back to the windows
 # The one row in this menu that is not a window: the introduction is drawn over
 # the workspace, so there is nothing to toggle and nothing to mark as open.
 windows-help = Help
-status-help = livemix's introduction and the manual behind it
-status-clock = Buffer size: click to pick one, which is applied to the graph straight away
-status-clock-at = Buffer size, currently { $frames }; click to pick another, which is applied to the graph straight away
+toolbar-help = livemix's introduction and the manual behind it
+toolbar-clock = Buffer size: click to pick one, which is applied to the graph straight away
+toolbar-clock-at = Buffer size, currently { $frames }; click to pick another, which is applied to the graph straight away
 
 ## Sessions (session_selector.rs, session_config.rs)
 
@@ -191,8 +191,8 @@ window-mix-rides = Rides · { $name }
 # copy: a fader here and the fader on its strip are the same fader.
 window-surface = Surface
 surface-untitled = Surface
-status-surfaces = Every control surface there is, open or not: show one, recolour it, unmake it, or make another
-status-add-surface = Make a control surface: a grid you build by right-clicking controls
+toolbar-surfaces = Every control surface there is, open or not: show one, recolour it, unmake it, or make another
+toolbar-add-surface = Make a control surface: a grid you build by right-clicking controls
 surface-edit-hint = Unlock the surface: move, resize and remove controls
 surface-editing-hint = Lock the surface again, so its controls can be worked
 surface-empty = Right-click any control, anywhere, to put it here
@@ -700,10 +700,10 @@ window-mix = Mix
 window-rta = RTA
 window-routing = Routing
 window-tracks = Tracks
-status-tracks = Show the recording tracks
+toolbar-tracks = Show the recording tracks
 tracks-source-none = No tap
-status-clear-solo = Clear solo
-status-clear-solo-hint = Something is soloed, so this is not the whole mix. Press to take everything out of solo.
+toolbar-clear-solo = Clear solo
+toolbar-clear-solo-hint = Something is soloed, so this is not the whole mix. Press to take everything out of solo.
 
 # The tracks window: the transport across the top, then a lane per track.
 tracks-empty = Nothing is being recorded. Arm a channel on the mixer and a track appears here.
@@ -810,8 +810,8 @@ tracks-zoom-focus-pointer = The pointer
 tracks-return-toggle = On stop, go back to where the pass began
 tracks-return = Return on stop
 tracks-return-hint = Where the playhead goes when you stop. Back to where the pass began is what you want when rehearsing the same passage; leaving it where it stopped is what you want when you are stopping in order to find a moment.
-status-inspector = Show what the graph publishes: every node, its ports, and their properties
-status-raw = Show what livemix has actually stored, key by key
+toolbar-inspector = Show what the graph publishes: every node, its ports, and their properties
+toolbar-raw = Show what livemix has actually stored, key by key
 # One question asked both ways round, so it is worded both ways round: the same
 # verb every route in livemix is described with, ends swapped.
 window-routing-port = Routing · { $direction } · { $name }

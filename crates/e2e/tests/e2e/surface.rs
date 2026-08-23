@@ -177,7 +177,7 @@ pub async fn a_right_click_over_nothing_offers_nothing(
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    driver.find_one_by("status").await?.context_click().await?;
+    driver.find_one_by("toolbar").await?.context_click().await?;
     driver.wait_count(MENU, 0).await?;
     Ok(())
 }
@@ -385,10 +385,10 @@ pub async fn a_surface_is_arranged_only_while_it_is_unlocked(
     Ok(())
 }
 
-/// A surface can be made empty from the status bar, and a control put on *that*
+/// A surface can be made empty from the toolbar, and a control put on *that*
 /// one rather than on a new one.
 ///
-/// The status bar is where it is made for the reason a mixer is made there:
+/// The toolbar is where it is made for the reason a mixer is made there:
 /// there is no first surface and every one of them can be closed, so a button
 /// living on one would be unreachable from a workspace with none left.
 #[tracing::instrument(skip_all)]
@@ -969,7 +969,7 @@ pub async fn a_closed_surface_is_kept_and_reopened_from_the_windows_menu(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const RUN: &str = "status-surfaces";
+    const RUN: &str = "toolbar-surfaces";
     const OPEN: &str = "[data-test='surfaces-open']";
     const FORGET: &str = "[data-test='surfaces-forget']";
     const FORGET_CONFIRM: &str = "[data-test='surfaces-forget-confirm']";

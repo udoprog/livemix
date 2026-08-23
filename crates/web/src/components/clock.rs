@@ -1,4 +1,4 @@
-//! The graph clock: the buffer size in the status bar, and the vocabulary the
+//! The graph clock: the buffer size in the toolbar, and the vocabulary the
 //! settings page describing it is written in.
 //!
 //! The quantum is the one setting livemix keeps that is not its own to keep. It
@@ -7,7 +7,7 @@
 //! are always reported apart: a wanted quantum that has not been applied must
 //! never look like the one in force.
 //!
-//! The status bar carries the size itself rather than a way in to the settings.
+//! The toolbar carries the size itself rather than a way in to the settings.
 //! It is the one clock setting worth reaching for without going looking, and
 //! the number belongs on screen beside the DSP indicator, because a glitch and
 //! a buffer size are read together or not at all. Picking a size there both
@@ -105,7 +105,7 @@ pub(crate) struct SizesProps {
 /// is shown by whatever opens this, and the rest are a click away, where there
 /// is room to say what each of them costs in latency.
 ///
-/// Shared by the status bar and the settings page so that the sizes, and what
+/// Shared by the toolbar and the settings page so that the sizes, and what
 /// each is worth, are described in exactly one place.
 #[function_component(BufferSizes)]
 pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
@@ -173,7 +173,7 @@ pub(crate) struct Props {
     pub(crate) config: GraphConfig,
 }
 
-/// The buffer size, in the status bar.
+/// The buffer size, in the toolbar.
 pub(crate) struct ClockStatus {
     global: Global,
     _global_handle: ContextHandle<Global>,
@@ -280,27 +280,27 @@ impl Component for ClockStatus {
         });
 
         // The size the graph is actually running, not the one wanted: the
-        // status bar reports, and a wanted size that has not reached the graph
+        // toolbar reports, and a wanted size that has not reached the graph
         // is not a reading. Absent until the graph has said, because a blank is
         // honest about not knowing and a zero is not.
         let running = clock.quantum;
 
         let title = match (running, clock.rate) {
             (Some(quantum), rate) => AttrValue::from(self.l10n.msg(
-                "status-clock-at",
+                "toolbar-clock-at",
                 &args([(
                     "frames",
                     frames(&self.l10n, Some(quantum), rate).to_string(),
                 )]),
             )),
-            (None, _) => self.l10n.text("status-clock"),
+            (None, _) => self.l10n.text("toolbar-clock"),
         };
 
         html! {
             <>
                 <span
                     ref={self.anchor.clone()}
-                    class="status-item clickable"
+                    class="toolbar-item clickable"
                     {title}
                     aria-haspopup="menu"
                     aria-expanded={open.to_string()}
@@ -308,7 +308,7 @@ impl Component for ClockStatus {
                 >
                     <span class="icon clock" />
                     if let Some(quantum) = running {
-                        <span class="status-quantum">{quantum.to_string()}</span>
+                        <span class="toolbar-quantum">{quantum.to_string()}</span>
                     }
                 </span>
 

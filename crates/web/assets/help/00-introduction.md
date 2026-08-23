@@ -16,7 +16,7 @@ leaves for; `main out` is what the rest of the machine can hear.
 ## Wiring it up
 
 Nothing is connected to the outside world yet. Open the **Graph** window from
-the status bar at the top: inputs are listed on the left and outputs on the
+the toolbar at the top: inputs are listed on the left and outputs on the
 right, and a link is one press in the grid between them. Anything already
 playing on this machine can be patched into a channel there.
 
@@ -33,7 +33,7 @@ what feeds it, and where its meter is taken from.
 
 ## Where to go next
 
-- The **status bar** opens every window livemix has, each with its own icon.
+- The **toolbar** opens every window livemix has, each with its own icon.
 - **Settings** holds the meters, the solo mode, the graph clock and where
   livemix listens.
 - **Tracks** records what arrives at any point on any strip, and plays it back

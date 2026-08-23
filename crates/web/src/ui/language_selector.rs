@@ -1,4 +1,4 @@
-//! The language picker in the status bar: a flag button that opens a
+//! The language picker in the toolbar: a flag button that opens a
 //! [`ContextMenu`] listing every shipped [`Locale`] by its own name. The labels
 //! are endonyms ("English"), so they read the same whatever language the rest of
 //! the UI is in and are deliberately not localized.

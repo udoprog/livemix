@@ -3,7 +3,7 @@
 //! at, and the manual behind both.
 //!
 //! **This is the one thing in livemix that is not a window.** Every panel is
-//! docked, opened from the status bar and remembered in the layout, and that is
+//! docked, opened from the toolbar and remembered in the layout, and that is
 //! right for everything somebody arranges for themselves — but what is being
 //! arranged is exactly what a first-run introduction is *about*, so help that
 //! had to be found among the windows would be help nobody found. It is put up by

@@ -1,6 +1,6 @@
 // The transport: four buttons and a reading, drawn the same wherever it stands.
 //
-// It heads the tracks window and it sits in the status bar, and it is one
+// It heads the tracks window and it sits in the toolbar, and it is one
 // component rather than two because a control that looked different in the two
 // places would be saying they were two controls; see `components/transport.rs`.
 
@@ -20,7 +20,7 @@
 // the controls beside it do not slide as the minutes tick over.
 //
 // **The same reading wherever it stands**, which is the whole of `reading`: it
-// heads the tracks window and it sits in the status bar, and a bar that made
+// heads the tracks window and it sits in the toolbar, and a bar that made
 // everything in it bold was enough to make one clock look like a different
 // control from the other. What it says about itself now is only how wide it is.
 .transport-clock {
@@ -46,11 +46,11 @@ input.transport-clock {
     }
 }
 
-// In the status bar the buttons are the height of the bar's own controls rather
+// In the toolbar the buttons are the height of the bar's own controls rather
 // than a strip's, since what they stand among is indicators rather than faders.
 // A row shares its width between its blocks, so the run is given a width to
 // share rather than each button being sized.
-.status-transport {
+.toolbar-transport {
     gap: $padding-sm;
 
     // A width for the run to share between its blocks, rather than a width per

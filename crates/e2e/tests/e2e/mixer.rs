@@ -11,7 +11,7 @@ use e2e::prelude::*;
 const EDIT: &str = "[data-test='mix-edit']";
 
 /// The row that backs out of either of the windows menu's two runs.
-const WINDOWS_BACK: &str = "[data-test='status-windows-back']";
+const WINDOWS_BACK: &str = "[data-test='toolbar-windows-back']";
 
 /// The row that says what this view shows. Only up while unlocked.
 const EDIT_BAR: &str = "mix-edit-bar";
@@ -1448,7 +1448,7 @@ pub async fn a_send_strip_keeps_the_controls_an_input_strip_has(
     Ok(())
 }
 
-/// No mixer is special: another is opened from the status bar, which is the
+/// No mixer is special: another is opened from the toolbar, which is the
 /// only thing that can work once the workspace is empty, and two of them share
 /// the centre as tabs.
 #[tracing::instrument(skip_all)]
@@ -1510,7 +1510,7 @@ pub async fn the_status_bar_opens_another_mixer(
     Ok(())
 }
 
-/// Every window the status bar can open is a **named row of one menu**, grouped
+/// Every window the toolbar can open is a **named row of one menu**, grouped
 /// by what it is about, and a row says in words what its picture opens.
 ///
 /// This is the whole of what the change bought, so it is what is asserted: the
@@ -1530,10 +1530,12 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
     driver.wait_page("page-mix").await?;
 
     // One button, and nothing else in the bar standing for a window.
-    driver.wait_count("[data-test='status-windows']", 1).await?;
+    driver
+        .wait_count("[data-test='toolbar-windows']", 1)
+        .await?;
     driver.wait_count(".context-menu", 0).await?;
 
-    driver.press_nth("[data-test='status-windows']", 0).await?;
+    driver.press_nth("[data-test='toolbar-windows']", 0).await?;
 
     // Three sections, and routing is one of them by itself.
     driver
@@ -1579,7 +1581,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
         .wait_count(".context-menu .menu-option.active", 0)
         .await?;
 
-    driver.press_nth("[data-test='status-routing']", 0).await?;
+    driver.press_nth("[data-test='toolbar-routing']", 0).await?;
 
     // The press opens the window and takes the menu with it.
     driver.wait_count("[data-window^='routing:']", 1).await?;
@@ -1587,7 +1589,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
 
     // And the row for it is marked the next time the menu is opened, which
     // is the model being read back rather than the press being remembered.
-    driver.press_nth("[data-test='status-windows']", 0).await?;
+    driver.press_nth("[data-test='toolbar-windows']", 0).await?;
     driver
         .wait_texts(".context-menu .menu-option.active", ["Routing"])
         .await?;
@@ -1655,7 +1657,7 @@ pub async fn the_last_mixer_can_be_closed(driver: &mut TestDriver, _: &mut Sessi
     // Gone, and the workspace with it.
     driver.wait_count("workspace", 0).await?;
 
-    // And the status bar brings one back, which is the only way left.
+    // And the toolbar brings one back, which is the only way left.
     driver.add_mixer().await?;
 
     driver.wait_count("workspace", 1).await?;
@@ -1679,7 +1681,7 @@ pub async fn a_maximized_window_covers_the_workspace(
     driver.wait_page("page-mix").await?;
 
     // A second window, so there is something behind the first to cover.
-    driver.open_window("status-settings").await?;
+    driver.open_window("toolbar-settings").await?;
 
     driver.wait_count("[data-window='settings']", 1).await?;
 
@@ -1817,7 +1819,7 @@ pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
     // A second box, in a dock of its own: the mixer takes the centre and the
     // settings the right, so there is a whole window to aim at that is not the
     // one being carried.
-    driver.open_window("status-settings").await?;
+    driver.open_window("toolbar-settings").await?;
     driver.wait_count(SETTINGS, 1).await?;
 
     let bar = driver
@@ -1894,10 +1896,10 @@ pub async fn a_window_opened_over_a_maximized_one_joins_it(
         .await?;
     driver.wait_count(".window-maximized", 1).await?;
 
-    // Anything opened from the status bar. The settings dock to the side,
+    // Anything opened from the toolbar. The settings dock to the side,
     // which is the case worth testing: without this it would open where the
     // maximized mixer is covering.
-    driver.open_window("status-settings").await?;
+    driver.open_window("toolbar-settings").await?;
 
     driver.wait_count("[data-window='settings']", 1).await?;
 
@@ -1916,7 +1918,7 @@ pub async fn a_window_opened_over_a_maximized_one_joins_it(
 /// **The playhead reads the same wherever it is drawn.**
 ///
 /// It is one component in two places — the head of the tracks window and the
-/// status bar — which is exactly the claim that was false on sight: the bar made
+/// toolbar — which is exactly the claim that was false on sight: the bar made
 /// everything in it bold, so the same reading came out as two different controls
 /// depending on which one you were looking at.
 ///
@@ -1930,7 +1932,7 @@ pub async fn the_playhead_reads_the_same_in_both_places(
     driver.wait_page("page-mix").await?;
 
     // The tracks window, so there are two of them on screen.
-    driver.open_window("status-tracks").await?;
+    driver.open_window("toolbar-tracks").await?;
 
     driver
         .wait_count("[data-test='transport-clock']", 2)
@@ -2446,7 +2448,7 @@ pub async fn a_drop_below_a_docked_window_divides_the_dock(
 
     // The settings dock to the side, so there is a column with something in it
     // to be divided.
-    driver.open_window("status-settings").await?;
+    driver.open_window("toolbar-settings").await?;
     driver
         .wait_count(&format!("{RIGHT_DOCK} > .window"), 1)
         .await?;
@@ -2523,7 +2525,7 @@ pub async fn the_middle_button_closes_a_window_from_its_titlebar(
 
     // A box of its own, in a dock of its own, with no tab row: the case the
     // gesture could not reach.
-    driver.open_window("status-settings").await?;
+    driver.open_window("toolbar-settings").await?;
     driver.wait_count(SETTINGS, 1).await?;
     driver.wait_count(TABS, 0).await?;
 
@@ -2536,7 +2538,7 @@ pub async fn the_middle_button_closes_a_window_from_its_titlebar(
 
     // And the buttons standing in that bar are still their own: a middle press
     // aimed at one of them is not a press on the bar behind it.
-    driver.open_window("status-settings").await?;
+    driver.open_window("toolbar-settings").await?;
     driver.wait_count(SETTINGS, 1).await?;
 
     let maximize = driver
@@ -2637,7 +2639,7 @@ pub async fn a_divider_evens_up_on_a_second_press(
     driver.wait_page("page-mix").await?;
 
     // Something in a side dock, so the side has a seam to drag.
-    driver.open_window("status-settings").await?;
+    driver.open_window("toolbar-settings").await?;
     driver
         .wait_count(&format!("{RIGHT_DOCK} > .window"), 1)
         .await?;
@@ -2685,7 +2687,7 @@ pub async fn a_tab_closes_from_the_tab(driver: &mut TestDriver, _: &mut Session)
     driver.wait_page("page-mix").await?;
 
     // Two windows taking turns in the centre, which is what a second mixer
-    // opened from the status bar does.
+    // opened from the toolbar does.
     driver.add_mixer().await?;
     driver.wait_count(TABS, 2).await?;
 
@@ -2919,7 +2921,7 @@ pub async fn a_closed_mixer_is_kept_and_reopened_from_the_windows_menu(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const RUN: &str = "status-mixers";
+    const RUN: &str = "toolbar-mixers";
     const OPEN: &str = "[data-test='mixers-open']";
     const FORGET: &str = "[data-test='mixers-forget']";
     const FORGET_CONFIRM: &str = "[data-test='mixers-forget-confirm']";
@@ -2938,7 +2940,7 @@ pub async fn a_closed_mixer_is_kept_and_reopened_from_the_windows_menu(
     // Back out of the run, which is the one row of a pane that is not about the
     // things in it: the windows are there again behind it.
     driver.press_nth(WINDOWS_BACK, 0).await?;
-    driver.wait_count("[data-test='status-tracks']", 1).await?;
+    driver.wait_count("[data-test='toolbar-tracks']", 1).await?;
     driver.close_menu().await?;
 
     // Closed, and it is still a mixer.
@@ -2993,7 +2995,7 @@ pub async fn a_mixer_is_named_and_coloured_and_the_menu_says_so(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const RUN: &str = "status-mixers";
+    const RUN: &str = "toolbar-mixers";
     const OPEN: &str = "[data-test='mixers-open']";
     const SWATCH: &str = "[data-test='mixers-open'] [data-test='swatch']";
     const NAME: &str = "[data-test='mix-name']";
@@ -3098,7 +3100,7 @@ pub async fn a_run_of_buttons_carries_one_edge_around_it(
 
     for test in BUTTONS {
         let el = driver
-            .find_one_by(&format!(".status-transport [data-test='{test}']"))
+            .find_one_by(&format!(".toolbar-transport [data-test='{test}']"))
             .await?;
 
         let rect = el.rect().await?;
@@ -3139,7 +3141,7 @@ pub async fn a_run_of_buttons_carries_one_edge_around_it(
 /// goes to by position, moving out from under the pointer at the exact moment
 /// somebody reached for it.
 ///
-/// It is in `.status-end` now, which is flush right and grows leftward, so the
+/// It is in `.toolbar-end` now, which is flush right and grows leftward, so the
 /// lamp arrives at the end of the eye's sweep of the bar and pushes nothing.
 /// What is asserted is both halves: where it lands, and what did not move.
 #[tracing::instrument(skip_all)]
@@ -3149,7 +3151,7 @@ pub async fn the_solo_lamp_stands_at_the_end_of_the_bar(
 ) -> Result<()> {
     const BUS_SOLO: &str = "strip[data-target-type='bus'] [data-test='solo']";
     const LAMP: &str = "[data-test='clear-solo']";
-    const WINDOWS: &str = "[data-test='status-windows']";
+    const WINDOWS: &str = "[data-test='toolbar-windows']";
     const SESSION: &str = "[data-test='session-select']";
 
     driver.wait_page("page-mix").await?;

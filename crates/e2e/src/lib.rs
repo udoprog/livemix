@@ -956,12 +956,12 @@ impl TestDriver {
 
     // There is no `navigate_to`, because there is nothing to navigate. Every
     // page this used to reach is a window in the workspace now, opened from the
-    // status bar or from the strip that owns it, so a test presses the same
+    // toolbar or from the strip that owns it, so a test presses the same
     // thing a hand would.
 
-    /// Open one of the windows the status bar offers, named by its `data-test`.
+    /// Open one of the windows the toolbar offers, named by its `data-test`.
     ///
-    /// Two presses rather than one: the status bar carries a single button now,
+    /// Two presses rather than one: the toolbar carries a single button now,
     /// and the windows it can open are rows of the menu behind it. A helper
     /// rather than the pair written out at each of the dozen call sites,
     /// because the shape of that gesture is exactly the sort of thing that
@@ -972,9 +972,9 @@ impl TestDriver {
     /// render, so the row can appear a frame later than the press that asked
     /// for it.
     pub async fn open_window(&self, test: &str) -> Result<()> {
-        tracing::trace!(test, "Opening a window from the status bar");
+        tracing::trace!(test, "Opening a window from the toolbar");
 
-        self.press_nth("[data-test='status-windows']", 0).await?;
+        self.press_nth("[data-test='toolbar-windows']", 0).await?;
         self.press_nth(By::Css(format!("[data-test='{test}']")), 0)
             .await
     }
@@ -985,7 +985,7 @@ impl TestDriver {
     /// Three presses rather than two, because a mixer and a surface are things
     /// somebody *made* and outlive the windows they are drawn in: the row naming
     /// each leads into the run of them rather than making another. `pane` is the
-    /// row that leads in (`status-mixers` / `status-surfaces`) and `test` is the
+    /// row that leads in (`toolbar-mixers` / `toolbar-surfaces`) and `test` is the
     /// row inside it.
     ///
     /// A helper for the reason [`Self::open_window`] is: where that line is
@@ -1008,7 +1008,7 @@ impl TestDriver {
     pub async fn open_windows_run(&self, pane: &str) -> Result<()> {
         tracing::trace!(pane, "Turning the windows menu to a run");
 
-        self.press_nth("[data-test='status-windows']", 0).await?;
+        self.press_nth("[data-test='toolbar-windows']", 0).await?;
         self.press_nth(By::Css(format!("[data-test='{pane}']")), 0)
             .await
     }
@@ -1016,12 +1016,12 @@ impl TestDriver {
     /// Make a mixer from the windows menu, which is where every one of them
     /// after the first comes from.
     pub async fn add_mixer(&self) -> Result<()> {
-        self.windows_run("status-mixers", "status-add-mix").await
+        self.windows_run("toolbar-mixers", "toolbar-add-mix").await
     }
 
     /// Make a control surface from the windows menu.
     pub async fn add_surface(&self) -> Result<()> {
-        self.windows_run("status-surfaces", "status-add-surface")
+        self.windows_run("toolbar-surfaces", "toolbar-add-surface")
             .await
     }
 

@@ -317,8 +317,8 @@ struct App {
     onshowtutorial: Callback<()>,
     onclosetutorial: Callback<()>,
     /// Which of the windows that are opened by a press are open. View state, so
-    /// it lives here rather than in the shared model: the mixer and the status
-    /// bar open them and the window manager renders them, and this is what all
+    /// it lives here rather than in the shared model: the mixer and the toolbar
+    /// open them and the window manager renders them, and this is what all
     /// of them see.
     open_windows: Rc<BTreeSet<WindowKind>>,
     /// Advances only for user-visible open/close actions. Layout restoration
@@ -355,7 +355,7 @@ struct App {
     /// it, and the page that edits it is not where it is kept.
     analyzer: AnalyzerConfig,
     /// What livemix asks of the graph clock. Decoded here for the same reason as
-    /// the meters: the settings page that edits it and the status bar that picks
+    /// the meters: the settings page that edits it and the toolbar that picks
     /// a size off it are not the place it is kept.
     graph: api::GraphConfig,
     /// How soloing listens. Decoded here for the same reason the graph clock is;
@@ -1451,7 +1451,7 @@ impl Component for App {
                         }
 
                         // The session is a prop of the window manager and of the
-                        // status bar, and moving it is the whole of what puts
+                        // toolbar, and moving it is the whole of what puts
                         // the surface back: without a render here the manager is
                         // never told it has changed session, so a session that
                         // has never been arranged goes on showing the last one's
@@ -2290,9 +2290,9 @@ impl Component for App {
                     <ContextProvider<L10n> context={self.l10n.clone()}>
                         // No router and no page: everything livemix shows is
                         // a window, and the window manager is the whole of the
-                        // surface below the status bar.
+                        // surface below the toolbar.
                         <section class="container">
-                            <StatusBar
+                            <Toolbar
                                 connected={self.open}
                                 format={self.service.handle().format()}
                                 {ready}
@@ -2373,7 +2373,7 @@ impl Component for App {
 }
 
 #[derive(Properties, PartialEq)]
-struct StatusBarProps {
+struct ToolbarProps {
     connected: bool,
     /// Which format the websocket settled on, which is only ever said out loud
     /// when it is not the one livemix speaks by default; see `crate::query`.
@@ -2456,11 +2456,11 @@ impl Forget {
 }
 
 #[function_component]
-fn StatusBar(props: &StatusBarProps) -> Html {
+fn Toolbar(props: &ToolbarProps) -> Html {
     let l10n = use_context::<L10n>().expect("Expected l10n in context");
     let global = use_context::<Global>().expect("Expected global in context");
 
-    // The status bar reads the DSP load and the clock it is judged against.
+    // The toolbar reads the DSP load and the clock it is judged against.
     // Autostart is no longer shown here, and the session picker beside it
     // watches the sessions itself.
     use_changes(|on| global.on_timings(on));
@@ -2750,7 +2750,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         window_row(
             "arrow-left",
             "windows-back",
-            "status-windows-back",
+            "toolbar-windows-back",
             false,
             Callback::from(move |_: MouseEvent| {
                 forget.set(None);
@@ -2815,7 +2815,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                     {window_row(
                         "plus",
                         "mixers-add-action",
-                        "status-add-mix",
+                        "toolbar-add-mix",
                         false,
                         on_add_mix.clone(),
                     )}
@@ -2882,7 +2882,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                     {window_row(
                         "plus",
                         "surfaces-add-action",
-                        "status-add-surface",
+                        "toolbar-add-surface",
                         false,
                         on_add_surface.clone(),
                     )}
@@ -2954,16 +2954,16 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                         {run_row(
                             WindowKind::Mix(FIRST_VIEW).icon(),
                             "windows-mix",
-                            "status-mixers",
+                            "toolbar-mixers",
                             Pane::Mixers,
                         )}
                         {run_row(
                             WindowKind::Surface(SurfaceId::EMPTY).icon(),
                             "windows-surface",
-                            "status-surfaces",
+                            "toolbar-surfaces",
                             Pane::Surfaces,
                         )}
-                        {window_entry(WindowKind::Tracks, "window-tracks", "status-tracks")}
+                        {window_entry(WindowKind::Tracks, "window-tracks", "toolbar-tracks")}
                     </div>
 
                     // **Routing is its own section**, and it is the one section
@@ -2980,17 +2980,17 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                         {window_entry(
                             WindowKind::Graph(GraphFilter::side(Direction::Input)),
                             "window-graph-inputs",
-                            "status-graph-inputs",
+                            "toolbar-graph-inputs",
                         )}
                         {window_entry(
                             WindowKind::Routing(RoutingFilter::default()),
                             "window-routing",
-                            "status-routing",
+                            "toolbar-routing",
                         )}
                         {window_entry(
                             WindowKind::Graph(GraphFilter::side(Direction::Output)),
                             "window-graph-outputs",
-                            "status-graph-outputs",
+                            "toolbar-graph-outputs",
                         )}
                     </div>
 
@@ -3002,9 +3002,9 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                         {window_entry(
                             WindowKind::Inspector,
                             "window-inspector",
-                            "status-inspector",
+                            "toolbar-inspector",
                         )}
-                        {window_entry(WindowKind::Settings, "window-settings", "status-settings")}
+                        {window_entry(WindowKind::Settings, "window-settings", "toolbar-settings")}
 
                         // The same settings said the way they are stored, which
                         // opens on the machine's own rows and is aimed at
@@ -3016,7 +3016,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                         {window_entry(
                             WindowKind::Raw(api::RawTarget::Global),
                             "window-raw",
-                            "status-raw",
+                            "toolbar-raw",
                         )}
 
                         // **The one row here that is not a window.** Help is
@@ -3030,7 +3030,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                         {window_row(
                             "book-open",
                             "windows-help",
-                            "status-help",
+                            "toolbar-help",
                             false,
                             on_show_tutorial,
                         )}
@@ -3041,9 +3041,9 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     };
 
     let (icon, icon_color, title) = if props.connected {
-        ("signal", "success", l10n.text("status-connected"))
+        ("signal", "success", l10n.text("toolbar-connected"))
     } else {
-        ("signal-slash", "danger", l10n.text("status-disconnected"))
+        ("signal-slash", "danger", l10n.text("toolbar-disconnected"))
     };
 
     // Cycle times and glitch counters are worth a glance, not a permanent row
@@ -3075,16 +3075,17 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                 (
                     Band::Over.text(),
                     AttrValue::from(l10n.msg(
-                        "status-dsp-over",
+                        "toolbar-dsp-over",
                         &args([("percent", load.percent()), ("budget", load.budget())]),
                     )),
                 )
             }
             (_, 1..) => (
                 "text-danger",
-                AttrValue::from(
-                    l10n.msg("status-dsp-glitches", &args([("count", total.to_string())])),
-                ),
+                AttrValue::from(l10n.msg(
+                    "toolbar-dsp-glitches",
+                    &args([("count", total.to_string())]),
+                )),
             ),
             (Some(Band::Tight), _) => {
                 let load = load.expect("a band implies a load");
@@ -3092,12 +3093,12 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                 (
                     Band::Tight.text(),
                     AttrValue::from(l10n.msg(
-                        "status-dsp-tight",
+                        "toolbar-dsp-tight",
                         &args([("percent", load.percent()), ("budget", load.budget())]),
                     )),
                 )
             }
-            _ => ("text-success", l10n.text("status-dsp-open")),
+            _ => ("text-success", l10n.text("toolbar-dsp-open")),
         };
 
         // Toggled, not shown: this indicator *stands for* the window rather than
@@ -3113,21 +3114,21 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         // noticeable from across the room, a clean run needs no number at all.
         html! {
             <span
-                class={classes!("status-item", "clickable", color)}
+                class={classes!("toolbar-item", "clickable", color)}
                 {title}
                 aria-pressed={windows.contains(WindowKind::Dsp).to_string()}
                 onclick={ondsp}
             >
                 <span class={classes!("icon", WindowKind::Dsp.icon())} />
                 if total > 0 {
-                    <span class="status-count">{total.to_string()}</span>
+                    <span class="toolbar-count">{total.to_string()}</span>
                 }
             </span>
         }
     });
 
     html! {
-        <status>
+        <toolbar>
             <span class={classes!("icon", icon, icon_color)} {title} />
 
             // **Said only when it is not the usual one.** The format is a fact
@@ -3142,8 +3143,8 @@ fn StatusBar(props: &StatusBarProps) -> Html {
 
                 <span
                     class="chip"
-                    data-test="status-format"
-                    title={l10n.msg("status-format", &args([("format", props.format.name())]))}
+                    data-test="toolbar-format"
+                    title={l10n.msg("toolbar-format", &args([("format", props.format.name())]))}
                 >
                     {props.format.name()}
                 </span>
@@ -3185,7 +3186,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             // `shortcuts` here and nowhere else: this is the copy that is always
             // mounted, so it is the one that answers the space bar. See
             // `transport::Props`.
-            <TransportBar ready={props.ready} class="status-transport" shortcuts={true} />
+            <TransportBar ready={props.ready} class="toolbar-transport" shortcuts={true} />
 
             // The windows livemix can show that nothing else opens. A strip
             // opens its own effects and its own routes, and the analyzer follows
@@ -3196,7 +3197,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                 ref={windows_anchor.clone()}
                 class="icon clickable rectangle-stack"
                 title={l10n.text("windows-open")}
-                data-test="status-windows"
+                data-test="toolbar-windows"
                 aria-haspopup="menu"
                 aria-expanded={(*windows_open).to_string()}
                 onclick={on_windows}
@@ -3236,7 +3237,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             // looking through and which language it is reading are choices about
             // this browser, not readings from the running system, so they are
             // kept away from the indicators that are.
-            <span class="status-end">
+            <span class="toolbar-end">
                 // **Only while something is soloed**, and blinking while it is;
                 // see `ClearSolo`. It stands with the readings rather than in
                 // the windows menu because that is what it is — a report that
@@ -3262,7 +3263,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
 
                 <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
             </span>
-        </status>
+        </toolbar>
     }
 }
 

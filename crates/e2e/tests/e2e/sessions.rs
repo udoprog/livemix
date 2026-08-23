@@ -15,10 +15,10 @@
 
 use e2e::prelude::*;
 
-/// The settings row of the status bar's windows menu, and the window it opens.
+/// The settings row of the toolbar's windows menu, and the window it opens.
 /// Settings is not part of the layout livemix ships, which is what makes it
 /// worth opening: a session that has never been arranged cannot have it.
-const SETTINGS_ENTRY: &str = "status-settings";
+const SETTINGS_ENTRY: &str = "toolbar-settings";
 const SETTINGS_WINDOW: &str = "[data-window='settings']";
 
 /// The session picker, and the button in it that makes one.
@@ -67,9 +67,9 @@ const ADD_INPUT: &str = "[data-test='add-input']";
 const MIX_NAME: &str = "[data-test='mix-name']";
 const MIX_TITLE: &str = "[data-window^='mix:'] .window-title-text";
 
-/// One more panel the status bar can put on a surface, so that a session can be
+/// One more panel the toolbar can put on a surface, so that a session can be
 /// arranged into something no other session would arrive at by itself.
-const INSPECTOR_ENTRY: &str = "status-inspector";
+const INSPECTOR_ENTRY: &str = "toolbar-inspector";
 const INSPECTOR_WINDOW: &str = "[data-window='inspector']";
 
 /// The tabs the centre grows once there is more than one window taking turns in
@@ -454,7 +454,7 @@ pub async fn a_session_is_left_and_come_back_to_in_both_directions(
 /// written out behind them.
 ///
 /// Every part of the fixture is load-bearing, and the bug hides if any of it is
-/// left out. The mixer is asked for from the status bar, so it is numbered at
+/// left out. The mixer is asked for from the toolbar, so it is numbered at
 /// random and the shipped arrangement cannot name it; the one livemix ships
 /// with is closed, so the two sets have nothing in common at all — sharing one
 /// window is enough to make the second publication differ from the stale value
@@ -469,7 +469,7 @@ pub async fn a_join_does_not_close_what_the_shipped_arrangement_cannot_name(
     driver.wait_count(MIX_WINDOW, 1).await?;
 
     // The one livemix ships with goes, and one asked for takes its place: a
-    // mixer from the status bar is numbered at random, so what this session
+    // mixer from the toolbar is numbered at random, so what this session
     // shows now has nothing in common with what a join puts up on its way past.
     driver.find_one_by(MIX_CLOSE).await?.click().await?;
     driver.wait_count(MIX_WINDOW, 0).await?;

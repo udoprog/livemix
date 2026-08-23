@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn placeables_are_interpolated() {
         let l10n = L10n::new(Locale::EN_US);
-        let text = l10n.msg("status-dsp-glitches", &args([("count", 3)]));
+        let text = l10n.msg("toolbar-dsp-glitches", &args([("count", 3)]));
         assert!(text.contains('3'), "{text}");
     }
 

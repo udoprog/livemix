@@ -61,7 +61,7 @@ pub async fn a_direct_out_is_one_tick_between_two_ports(
     driver.wait_page("page-mix").await?;
     add_ports(driver, 1, 1).await?;
 
-    driver.open_window("status-routing").await?;
+    driver.open_window("toolbar-routing").await?;
     driver.wait_count(DIRECT, 1).await?;
 
     // One source channel against one destination channel, and nothing
@@ -116,7 +116,7 @@ pub async fn a_direct_out_is_routed_a_channel_at_a_time(
         driver.choose("kind", "stereo").await?;
     }
 
-    driver.open_window("status-routing").await?;
+    driver.open_window("toolbar-routing").await?;
 
     // Two by two.
     driver.wait_count(DIRECT_CELL, 4).await?;
@@ -152,7 +152,7 @@ pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
     driver.wait_page("page-mix").await?;
     add_ports(driver, 1, 1).await?;
 
-    driver.open_window("status-routing").await?;
+    driver.open_window("toolbar-routing").await?;
 
     // Everything, which is what a window that has never been told otherwise
     // shows: the direct matrix, and the one bus a fresh livemix has.
@@ -238,7 +238,7 @@ pub async fn an_effect_is_routed_in_the_matrix(
         )
         .await?;
 
-    driver.open_window("status-routing").await?;
+    driver.open_window("toolbar-routing").await?;
     driver.wait_count(EFFECT, 1).await?;
 
     // Two inputs down the side, and the row for the strip the effect runs on is
@@ -337,7 +337,7 @@ pub async fn a_routing_window_narrows_to_one_effect(
             .await?;
     }
 
-    driver.open_window("status-routing").await?;
+    driver.open_window("toolbar-routing").await?;
 
     // Everything: the direct matrix, the bus, and both effects.
     driver.wait_count(DIRECT, 1).await?;
@@ -411,7 +411,7 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
         )
         .await?;
 
-    driver.open_window("status-routing").await?;
+    driver.open_window("toolbar-routing").await?;
     driver.wait_count(EFFECT, 1).await?;
 
     // Unkeyed, so there is no point on a source strip to take a key from: the

@@ -1,6 +1,6 @@
 @use 'variables' as *;
 
-// The flag button in the status bar.
+// The flag button in the toolbar.
 //
 // It lays its own contents out, because a button does not: the row that used to
 // be borrowed from `.item-inline` is three declarations, and they belong to the

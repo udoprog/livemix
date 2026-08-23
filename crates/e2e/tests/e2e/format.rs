@@ -25,12 +25,12 @@ const STRIP_NAMES: &str = "strip[data-target-type='port'] channel > span:not(.ic
 /// The edit window, and the field in it that names a strip.
 const CONFIG_NAME: &str = "[data-test='config-name']";
 
-/// What the status bar says the connection settled on, which is drawn only when
+/// What the toolbar says the connection settled on, which is drawn only when
 /// it is not the format livemix speaks by default. It reports what the *server*
 /// agreed to rather than what was asked for, which is what makes it worth
 /// asserting: a query that was refused, misspelled or quietly ignored leaves
 /// this absent.
-const FORMAT_CHIP: &str = "[data-test='status-format']";
+const FORMAT_CHIP: &str = "[data-test='toolbar-format']";
 
 /// **Everything crosses the wire in JSON, and it all still works.**
 ///

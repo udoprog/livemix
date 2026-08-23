@@ -1,7 +1,7 @@
 //! The analyzer, and the one press that puts it on screen.
 //!
-//! **The analyzer is the one window nothing opens.** It has no row in the status
-//! bar's menu: it is on screen exactly while something is being analyzed, which
+//! **The analyzer is the one window nothing opens.** It has no row in the
+//! toolbar's menu: it is on screen exactly while something is being analyzed, which
 //! is decided by the button on a strip. That makes the button and the window one
 //! gesture, and a gesture with two halves is a gesture that can come apart —
 //! which is what this is here to catch.
@@ -35,7 +35,7 @@ const RTA_CLOSE: &str = "//*[@data-window='rta']//*[@data-test='window-close']";
 /// **Pressing the analyzer on a strip opens the analyzer.**
 ///
 /// Not two things that happen to agree: the window has no other way in — no row
-/// in the status bar's menu, no press of its own — so a button that turned the
+/// in the toolbar's menu, no press of its own — so a button that turned the
 /// analysis on without bringing the panel up is a button that reads as doing
 /// nothing at all. That is exactly what it did: presence is derived from
 /// `rta_open`, and `present_windows` can only show a window there is a *record*
@@ -361,7 +361,7 @@ const RANGE_120: &str = "[data-window='rta'] [data-test='rta-range-120']";
 /// The settings window, its analyzer page, and the two tabs this test takes
 /// turns between: both windows dock right, so only one of them is drawn at a
 /// time and every selector above finds nothing while the other is in front.
-const SETTINGS_ENTRY: &str = "status-settings";
+const SETTINGS_ENTRY: &str = "toolbar-settings";
 const ANALYZER_TAB: &str = "[data-test='settings-tab-analyzer']";
 const RTA_TITLE: &str = "RTA";
 const SETTINGS_TITLE: &str = "Settings";

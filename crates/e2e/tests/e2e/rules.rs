@@ -29,7 +29,7 @@ const RULE_INPUT: &str = "[data-test='rule-input']";
 const RULE_REAPPLY: &str = "[data-test='rule-reapply']";
 const RULE_REMOVE: &str = "[data-test='rule-remove']";
 
-/// Where a request that was refused would be reported: the status bar grows a
+/// Where a request that was refused would be reported: the toolbar grows a
 /// warning beside the connection reading. Nothing else on the page says a press
 /// went nowhere, which is exactly what makes it worth asserting on.
 const ERRORS: &str = "status .icon.exclamation-triangle.danger";

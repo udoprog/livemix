@@ -127,15 +127,15 @@ h6 {
 }
 
 .container {
-    // Viewport-filling app shell. The status bar spans the top, and everything
+    // Viewport-filling app shell. The toolbar spans the top, and everything
     // below it is the workspace the window manager arranges. There is no nav:
-    // everything livemix shows is a window, opened from the status bar or by the
+    // everything livemix shows is a window, opened from the toolbar or by the
     // surface that owns it.
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: min-content minmax(0, 1fr);
     grid-template-areas:
-        "status"
+        "toolbar"
         "workspace";
     width: 100%;
     height: 100%;
@@ -154,7 +154,7 @@ h6 {
 .workspace-row {
     grid-area: workspace;
     // The frame a maximized window is placed against, so that filling the
-    // workspace means exactly that and not covering the status bar too. It is
+    // workspace means exactly that and not covering the toolbar too. It is
     // the padding box that frames it, so a maximized window keeps the same
     // margin from the edges as a docked one.
     position: relative;
@@ -418,8 +418,16 @@ h6 {
     @include color-variants();
 }
 
-status {
-    grid-area: status;
+// **The application's own bar**, across the top: livemix's readings, the
+// transport, and the one button every window is opened from.
+//
+// `toolbar`, the element, is this one and only this one. `@include toolbar` is a
+// different thing at a different scale — a row of controls about whatever panel
+// is *under* it (a mixer's edit bar, a matrix's filters, the analyzer's) — and
+// the two do not meet: one is an element, the other a mixin, and neither is a
+// class either could pick up by accident.
+toolbar {
+    grid-area: toolbar;
     display: flex;
     align-items: center;
     flex-direction: row;
@@ -433,8 +441,9 @@ status {
     // opinion about how tall that line is. This is what `.item-inline` was for,
     // and why wrapping a lone icon in a span to size it is gone.
     //
-    // There was already a rule saying exactly this, written `#status`. There is
-    // no `id` attribute anywhere in this application, so it had never applied.
+    // There was already a rule saying exactly this, written as an id selector.
+    // There is no `id` attribute anywhere in this application, so it had never
+    // applied.
     .icon,
     .tap {
         height: 1.1em;
@@ -446,7 +455,7 @@ status {
 // gap, which is the whole of why it is an element at all: at the bar's spacing a
 // count would sit as far from its icon as from the next indicator along, and
 // read as a third thing rather than as this one's number.
-.status-item {
+.toolbar-item {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
@@ -461,7 +470,7 @@ status {
 //
 // The solo colour, so the lamp and the switches that lit it are recognisably
 // about the same thing; see `components/clear_solo.rs`.
-.status-solo {
+.toolbar-solo {
     display: flex;
     align-items: center;
     flex: 0 0 auto;
@@ -478,7 +487,7 @@ status {
 
     @include control-height;
 
-    animation: status-solo-blink 1s steps(1, end) infinite;
+    animation: toolbar-solo-blink 1s steps(1, end) infinite;
 
     &:disabled {
         opacity: 0.5;
@@ -502,7 +511,7 @@ status {
     }
 }
 
-@keyframes status-solo-blink {
+@keyframes toolbar-solo-blink {
     50% {
         background-color: transparent;
         color: $solo-color;
@@ -514,7 +523,7 @@ status {
     }
 }
 
-// There is no rule for the windows the status bar can open, and that is the
+// There is no rule for the windows the toolbar can open, and that is the
 // point: they were a run of nine glyphs kept together by one, and they are one
 // button opening one `.context-menu` now. What lays the menu out is
 // `.menu-list` and `.menu-option`, which every other menu in the application is
@@ -524,14 +533,14 @@ status {
 // what is in here is a choice about this browser rather than a reading from the
 // running system, and the gap says so.
 //
-// **`.status-solo` is the one thing in here that is neither**, and it is in here
+// **`.toolbar-solo` is the one thing in here that is neither**, and it is in here
 // because of what `margin-left: auto` does: the group is flush right and grows
 // *leftward*, so a lamp that comes and goes at the head of it moves nothing.
 // Anywhere in the run of readings, it shoved every control after it sideways as
 // it appeared — the windows button most of all, which is the one thing in the
 // bar a hand goes to by position. The far end is also where the eye ends its
 // sweep, which is where a lamp that must be noticed belongs.
-.status-end {
+.toolbar-end {
     display: flex;
     align-items: center;
     flex-direction: row;
