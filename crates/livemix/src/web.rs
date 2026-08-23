@@ -1336,6 +1336,9 @@ async fn handler(
             realtime_supported: realtime::SUPPORTED,
             realtime_wanted: clock.realtime_wanted,
             realtime: clock.realtime,
+            backends: crate::audio_backend_statuses(),
+            backend_wanted: clock.backend_wanted,
+            backend: clock.backend,
         }
     }
 

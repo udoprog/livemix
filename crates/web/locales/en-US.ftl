@@ -498,6 +498,16 @@ clock-realtime-rtkit = Realtime priority, granted by rtkit
 clock-realtime-denied = Ordinary priority: realtime was refused
 clock-realtime-denied-hint = Nothing on this system would grant realtime scheduling, so cycles may be late while the machine is busy. Usually this means the account has no realtime priority limit and rtkit is not running: installing PipeWire's own limits configuration, or joining a group that has one, is what grants it.
 
+clock-backend = Audio backend
+clock-backend-hint = Which audio system livemix runs on. Every backend livemix knows is listed, including any this copy was not built with, so a choice made on one machine still says what it meant on another. Changing this restarts the audio thread; the desk, its routing and anything recording are all kept across the gap.
+clock-backend-state = Running
+clock-backend-none = Nothing is running
+clock-backend-absent = This copy of livemix was not built with the { $backend } backend, so it cannot be started here. The setting is kept as it is: run a build that has it, or choose one of the others.
+clock-backend-unavailable = The { $backend } backend is not running. The setting is kept as it is, so if whatever it needs comes back — a daemon being started, a device being plugged in — livemix will use it again.
+clock-backend-null = None
+clock-backend-pipewire = PipeWire
+clock-backend-wasapi = WASAPI
+
 ## Startup (settings.rs)
 
 startup-title = Startup

@@ -6116,6 +6116,26 @@ pub struct GraphClockEvent {
     /// same question as what was asked for. A mixer on a machine with no realtime
     /// to give reports [`Realtime::Denied`] while still wanting it.
     pub realtime: Realtime,
+    /// Every audio backend livemix knows, and what this machine can do with each.
+    ///
+    /// **All of them, including the ones this build has no code for.** A list
+    /// that hid those would mean something different on every machine, and a
+    /// settings page could not tell "not in this build" from "not offered".
+    pub backends: Vec<AudioBackendStatus>,
+    /// Which backend livemix means to run: the stored setting resolved against
+    /// how the server was launched.
+    ///
+    /// What a chooser draws from, for the same reason [`GraphClockEvent::realtime_wanted`]
+    /// is: the stored value has a third state meaning "whatever the process was
+    /// started as", and resolving it is the server`s job.
+    pub backend_wanted: Option<AudioBackendKind>,
+    /// Which backend is actually running, or `None` when none is.
+    ///
+    /// **Wanted and running disagreeing is the error state worth drawing.** It
+    /// means the setting names something that will not start — a daemon that is
+    /// down, or a backend this build does not have — and the setting is kept
+    /// rather than corrected, so the page has to say so.
+    pub backend: Option<AudioBackendKind>,
 }
 
 /// A plugin has been added, moved, or otherwise changed structurally.

@@ -206,6 +206,14 @@ pub(crate) enum Msg {
     /// machine is set up, so "as livemix was started" is a better default than
     /// anything a browser could have stored.
     SetRealtime(Option<bool>),
+    /// Run on this audio backend, or `None` to go back to whatever livemix was
+    /// launched with.
+    ///
+    /// **A backend that cannot run here is still a legal choice.** Whether one is
+    /// available is a fact about the machine this minute — a daemon comes back, a
+    /// build changes — so the page reports the mismatch rather than refusing the
+    /// write, and the answer is still there when it becomes true.
+    SetBackend(Option<api::AudioBackendKind>),
     /// Write the graph's forced quantum now, or release it with `None`.
     Force(Option<u32>),
     SetAutostart(bool),
@@ -517,6 +525,13 @@ impl Component for Settings {
                 ctx,
                 GraphConfig {
                     realtime,
+                    ..props.graph
+                },
+            ),
+            Msg::SetBackend(backend) => self.store_graph(
+                ctx,
+                GraphConfig {
+                    backend,
                     ..props.graph
                 },
             ),
@@ -881,6 +896,76 @@ impl Settings {
             }
         });
 
+        // **Every backend livemix knows, including the ones this build has no
+        // code for.** Hiding those would make the list mean something different
+        // on every machine, and would turn "not built with it" into a row that is
+        // simply missing — which reads as livemix having forgotten, not as an
+        // answer. What they cannot do is *run*, and that is said underneath.
+        let backend = (!clock.backends.is_empty()).then(|| {
+            let wanted = clock.backend_wanted;
+
+            let choices = clock
+                .backends
+                .iter()
+                .map(|status| {
+                    let kind = status.kind;
+
+                    self.choice(
+                        self.l10n.text(&format!("clock-backend-{}", kind.name())),
+                        wanted == Some(kind),
+                        link.callback(move |()| Msg::SetBackend(Some(kind))),
+                    )
+                })
+                .collect::<Html>();
+
+            // Said only when it is the answer. Wanted and running agreeing is
+            // the ordinary case and needs no explanation; the two disagreeing is
+            // the whole reason the stored value is never rewritten, so it is
+            // what the page has to account for.
+            let mismatch = wanted
+                .filter(|&kind| clock.backend != Some(kind))
+                .map(|kind| {
+                    let availability = clock
+                        .backends
+                        .iter()
+                        .find(|status| status.kind == kind)
+                        .map(|status| &status.availability);
+
+                    // Absent and merely-not-running read differently on purpose:
+                    // one is worth waiting for and the other is not.
+                    let key = match availability {
+                        Some(api::Availability::Absent) => "clock-backend-absent",
+                        _ => "clock-backend-unavailable",
+                    };
+
+                    let args = crate::l10n::args([("backend", kind.title())]);
+
+                    html! {
+                        <span class="form-hint">{self.l10n.msg(key, &args)}</span>
+                    }
+                });
+
+            html! {
+                <>
+                    <div class="form-rule" />
+
+                    {self.setting(
+                        "clock-backend",
+                        "clock-backend-hint",
+                        html! { <div class="segmented-table">{choices}</div> },
+                        Some(link.callback(|()| Msg::SetBackend(GraphConfig::default().backend))),
+                    )}
+
+                    {self.reading("clock-backend-state", match clock.backend {
+                        Some(kind) => self.l10n.text(&format!("clock-backend-{}", kind.name())),
+                        None => self.l10n.text("clock-backend-none"),
+                    })}
+
+                    {mismatch}
+                </>
+            }
+        });
+
         html! {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("clock-global-hint")}</span>
@@ -945,6 +1030,7 @@ impl Settings {
                     {unavailable}
                 </div>
 
+                {backend}
                 {realtime}
             </div>
         }
