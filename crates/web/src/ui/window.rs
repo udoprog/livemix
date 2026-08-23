@@ -5347,10 +5347,12 @@ impl WindowManager {
         // lighting the whole panel offered a drop over the body of a window that
         // the body would not have taken.
         //
-        // Not said by growing the box a tab strip to put a ghost tab in either:
-        // a strip that appears under the pointer is the panel below it changing
-        // height while a drop is being aimed at it, which moves the very thing
-        // being aimed at.
+        // It is the fallback now rather than the answer: a box being offered a
+        // drop grows its strip and says it with the ghost, which is the same
+        // picture reordering a tab gives (see `render_tabs`). `tabs.is_none()`
+        // is what leaves this for the case that has no strip to draw one in —
+        // a box whose only window is the one being carried, which has nothing
+        // left to put a real tab beside.
         let joining = matches!(
             self.dock_target,
             Some(DockTarget::Tab { group, .. }) if group == Group::of(id, &ui)
@@ -6094,13 +6096,27 @@ impl WindowManager {
         dropping: Option<usize>,
     ) -> Option<Html> {
         // A box holding one window has no strip, and a drag does not give it
-        // one. Growing a strip on every box the moment a drag begins moves every
-        // panel in the workspace down by the height of a row of tabs, under a
-        // gesture being aimed at those very panels. A box with nothing to take
-        // turns with says it can be joined by lighting up instead; see
-        // `joining` in `render_window`, and `tab_target_at`, which measures the
-        // titlebar wherever there is no strip to measure.
-        if stack.len() < 2 {
+        // one. Growing a strip on *every* box the moment a drag begins is a row
+        // of tabs appearing on every panel in the workspace, under a gesture
+        // being aimed at those very panels.
+        //
+        // **Except on the one box the drop is actually offered to**, which is
+        // where the answer has to be. A ring round the titlebar was the whole of
+        // what said "this becomes a tab", and it says *something is offered*
+        // without saying what: the picture for joining a box was one thing when
+        // the box already had tabs (the ghost, drawn in the row at the place it
+        // would take) and another when it had one window. So a lone box grows
+        // its strip while it is the target — the window it holds, and the ghost
+        // beside it — which is the same indicator dragging a tab along its own
+        // row gives, and the answer to "there is no indication that dropping on
+        // a title makes a tab".
+        //
+        // It costs no height: a strip lives *in* the titlebar and stands where
+        // the title would have (`title` is `tabs.is_none()` in `render_window`),
+        // which is what `mixer::a_tab_row_is_part_of_the_titlebar` asserts. So
+        // nothing under the pointer moves — which was the objection, and it was
+        // an objection to growing the row on boxes nobody is aiming at.
+        if stack.len() < 2 && dropping.is_none() {
             return None;
         }
 

@@ -1798,14 +1798,22 @@ pub async fn a_tab_dragged_along_its_row_is_replaced_by_its_ghost(
     Ok(())
 }
 
-/// **A window's titlebar is the drop region, not the window.**
+/// **A window's titlebar is the drop region, not the window — and what it offers
+/// is the tab it would make.**
 ///
 /// A drop is measured against a titlebar or a tab strip and nothing else
 /// (`tab_target_at`), but the offer was drawn by ringing the whole panel — so a
 /// window aimed at anywhere in its body lit up and then refused, which is a
-/// surface saying one thing and doing another. The ring is on the bar now, and
-/// this is that difference: the same carry, aimed at the body and then at the
-/// bar above it, answering nothing and then answering.
+/// surface saying one thing and doing another. This is that difference: the same
+/// carry, aimed at the body and then at the bar above it, answering nothing and
+/// then answering.
+///
+/// What it answers *with* is the second half. A ring said "something is offered"
+/// without saying what, so joining a box was drawn one way when the box already
+/// had tabs (the ghost, standing in the row at the place it would take) and
+/// another way when it held one window. A box being offered a drop grows its
+/// strip now, so the picture is the ghost either way — the same one dragging a
+/// tab along its own row gives.
 #[tracing::instrument(skip_all)]
 pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
     driver: &mut TestDriver,
@@ -1847,7 +1855,10 @@ pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
 
     carried.drag_by(into.0 - from.0, into.1 - from.1).await?;
 
+    // Nothing is offered over the body: no ring, and no strip grown to put a
+    // ghost in.
     driver.wait_count(JOINING, 0).await?;
+    driver.wait_count(TAB_GHOST, 0).await?;
 
     // And now up onto the bar, without letting go: the same window, the same
     // gesture, and this time an offer.
@@ -1855,9 +1866,18 @@ pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
 
     driver.move_held(onto.0 - into.0, onto.1 - into.1).await?;
 
+    // **The offer is the tab it would make.** The box held one window and had no
+    // strip; being aimed at, it grows one — the window it holds, and the ghost
+    // of the one being carried beside it — which is exactly what the row shows
+    // when a tab is dragged along it.
     driver
-        .wait_count(&format!("{SETTINGS} .window-title{JOINING}"), 1)
+        .wait_count(&format!("{SETTINGS} {TAB_GHOST}"), 1)
         .await?;
+
+    // The camera for the offer. Left in: what this change is *about* is what the
+    // offer looks like, and a count of ghosts cannot say whether the strip it
+    // grew reads as a row of tabs.
+    driver.snapshot("tab-drop-offer").await?;
 
     // Said on the bar and nowhere else. A ring on the panel is the offer the
     // body does not answer for.
@@ -1870,6 +1890,7 @@ pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
     // asked for by the row rather than by the name it was aimed at.
     driver.drop_held().await?;
     driver.wait_count(JOINING, 0).await?;
+    driver.wait_count(TAB_GHOST, 0).await?;
     driver.wait_count(TABS, 2).await?;
 
     Ok(())
