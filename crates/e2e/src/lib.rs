@@ -1213,9 +1213,19 @@ impl TestDriver {
     /// that needs telling apart is two windows of the same kind: both mixers are
     /// `mix:` windows and only their names differ.
     ///
-    /// Silent when no tab reads that, which includes there being no tab strip at
-    /// all: one window in a box has nothing to take turns with, and a test that
-    /// raises before opening anything is asking for something already true.
+    /// **Read off the tab's `title` rather than out of the row.** A row too
+    /// narrow for its names shrinks them away until each tab is its own icon
+    /// (`.window-tabs > .tab`, `flex: 0 1 auto`), which is what the `title` is
+    /// there for: it is what a tab is called whatever is left of it. Read as
+    /// rendered text, a tab in a crowded dock answers nothing, this walk finds
+    /// no match, the raise silently does nothing — and what fails is the next
+    /// selector naming something inside the window that was never brought up,
+    /// several lines further on. Two windows in a side dock is enough to do it.
+    ///
+    /// Silent when no tab is called that, which includes there being no tab
+    /// strip at all: one window in a box has nothing to take turns with, and a
+    /// test that raises before opening anything is asking for something already
+    /// true.
     pub async fn raise_tab(&self, name: &str) -> Result<()> {
         const TABS: &str = ".window-tabs .tab";
 
@@ -1225,7 +1235,7 @@ impl TestDriver {
         let mut at = None;
 
         for (index, tab) in self.find_all(By::Css(TABS)).await?.iter().enumerate() {
-            if tab.text().await? == name {
+            if tab.attr("title").await? == name {
                 at = Some(index);
                 break;
             }
