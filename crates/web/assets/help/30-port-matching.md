@@ -53,8 +53,8 @@ This is the same made-up machine, wired to livemix's inputs — the side the
 examples above are written in, since a rule naming Firefox is a rule about
 something feeding livemix.
 
-Open a node to see its ports, and the ticks beside them are the links themselves:
-what a rule does by itself is what your hand does here.
+Every port a node publishes is a row, and the ticks along it are the links
+themselves: what a rule does by itself is what your hand does here.
 
 ```livemix
 patchbay

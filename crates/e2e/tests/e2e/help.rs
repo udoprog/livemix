@@ -576,8 +576,8 @@ pub async fn a_demo_has_something_going_through_it(
     Ok(())
 }
 
-/// **A node's name is capped, stands in the middle of its column, and what is
-/// past the cap wraps rather than being cut.**
+/// **A node's name is capped, is set against the right of its column, and what
+/// is past the cap wraps rather than being cut.**
 ///
 /// A node is named by whatever published it, and what the graph publishes is a
 /// device description — *Built-in Audio Analog Stereo* — so the patchbay's name
@@ -644,6 +644,11 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
         heads.len()
     );
 
+    // What is left on the right of each name, which is what says they are set
+    // against that edge: a centred name leaves a gap that is half of whatever it
+    // did not use, so three names of three widths leave three different gaps.
+    let mut gaps = Vec::new();
+
     for (name, head) in names.iter().zip(&heads) {
         let name = name.rect().await?;
         let head = head.rect().await?;
@@ -659,16 +664,32 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
             head.width
         );
 
-        // And centred: the same gap either side of it.
+        // And set against the right of its column: this is the one head in the
+        // application that runs to several lines, and what makes a column of
+        // names readable is one edge to scan down.
         let before = name.x - head.x;
         let after = (head.x + head.width) - (name.x + name.width);
 
         ensure!(
-            (before - after).abs() <= 1.0,
-            "a node's name stands {before}px from one side of its column and \
-             {after}px from the other"
+            after <= before + 1.0,
+            "a node's name stands {before}px from the left of its column and \
+             {after}px from the right, so it is not set against the right"
         );
+
+        gaps.push(after);
     }
+
+    // Every one of them at the same distance from it, which is the claim a
+    // single name cannot make: one that happened to fill its column is against
+    // both edges however it was aligned.
+    let nearest = gaps.iter().copied().fold(f64::INFINITY, f64::min);
+    let furthest = gaps.iter().copied().fold(0.0f64, f64::max);
+
+    ensure!(
+        furthest - nearest <= 1.0,
+        "the names on the patchbay stand between {nearest}px and {furthest}px \
+         from the right of their column, so they are not set against one edge"
+    );
 
     // **And one of them is actually on more than one line**, or none of this
     // proves the cap does anything: three short names sit inside any cap there

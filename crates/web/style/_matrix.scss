@@ -375,6 +375,8 @@
     // since a capped name sits at one edge of a box wider than itself and reads
     // as hanging off it. Centred, the column reads as a column whatever is in
     // it, which is also why `.matrix-end` no longer has anything to say here.
+    // The patchbay's node name is the one head that overrules this; see
+    // `.graph-node`.
     align-items: center;
     font-weight: bold;
     user-select: none;
@@ -464,6 +466,16 @@
 .graph-node {
     display: inline-flex;
     align-items: center;
+
+    // **Read from the right, both sides of the matrix.** This is the one head
+    // in the application that runs to several lines, and a wrapped name centred
+    // is a ragged block on both edges with no edge to read down — where a run of
+    // devices is read by scanning one column of names. `align-self` places the
+    // box in the cell (against `.matrix-group-side`'s `center`, since the cell
+    // is a column and that is its horizontal axis); `text-align` sets the lines
+    // inside a box that is narrower than the cap whenever the last line is.
+    align-self: flex-end;
+    text-align: right;
 
     // **A node's name is capped across and flows down.**
     //
