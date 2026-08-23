@@ -126,14 +126,21 @@ pub async fn a_fader_is_drawn_to_the_room_it_is_given(
     driver.set_window_size(SHORT.0, SHORT.1).await?;
 
     // The group is laid out by the browser and re-laid by an observer the fader
-    // holds, so what is waited for is the second of those having happened —
-    // which is exactly what is then asserted.
+    // holds, so what is waited for is the second of those having happened.
+    //
+    // **The thumb is among them, because the thumb is what is asserted.** The
+    // height is the browser's own and lands at once; the thumb is the observer's
+    // and lands a frame later (`ui::SizeWatch` reports on a frame so that a
+    // component writing what it measured cannot send the observer round again).
+    // Waiting on the first and asserting on the second is the race the suite
+    // warns about, and it was one before that frame existed — it simply took a
+    // deferred report to make it show.
     driver
         .wait_until(
             "the fader to give up its height and redraw its scale",
             async || {
                 let drawn = measure(driver).await?;
-                Ok(drawn.height < tall.height && drawn.marks > 0)
+                Ok(drawn.height < tall.height && drawn.marks > 0 && drawn.thumb < tall.thumb)
             },
         )
         .await?;

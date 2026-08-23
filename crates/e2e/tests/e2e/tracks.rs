@@ -931,3 +931,73 @@ pub async fn the_zoom_reading_offers_the_usual_spans(
 
     Ok(())
 }
+
+/// **A window closed takes its browser registrations with it.**
+///
+/// A `Closure` handed to `addEventListener` or to a `ResizeObserver` is a
+/// function the browser goes on holding. Dropping it detaches *nothing* — what
+/// it does is make the next call a panic, *closure invoked recursively or after
+/// being dropped*, out of a resize or a keystroke, with nothing on screen to say
+/// which component had gone.
+///
+/// The tracks window is what showed it: it owns a `SizeWatch` and never
+/// disconnected it, and it is opened and closed as often as anything in the
+/// application. `SizeWatch` takes itself off on `Drop` now, so no owner has to
+/// remember.
+///
+/// Asserted by **listening**, because a panic in a callback is not a rendering
+/// difference: nothing on the page changes, and the only evidence is what the
+/// page threw. See `TestDriver::watch_for_errors` for why that has to be
+/// injected rather than added from here.
+#[tracing::instrument(skip_all)]
+pub async fn a_closed_window_leaves_no_callback_behind(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const TRACKS: &str = "[data-window='tracks']";
+    const CLOSE: &str = "//*[@data-window='tracks']//*[@data-test='window-close']";
+
+    driver.set_window_size(1280, 900).await?;
+    // The watch is already on: `wait_page` installs it for every test. See
+    // `TestDriver::watch_for_errors`, and `drive_one`, which asks at the end of
+    // every test whether anything was thrown — so what is left here is the
+    // *scenario*, and the assertion below is the same question asked where a
+    // failure would name it.
+    driver.wait_page("page-mix").await?;
+
+    // Opened and closed, which is what drops the watch its panels took out.
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(TRACKS, 1).await?;
+
+    driver.press_nth(By::XPath(CLOSE), 0).await?;
+    driver.wait_count(TRACKS, 0).await?;
+
+    // And now the thing that would call what was left behind. A resize reaches
+    // every `ResizeObserver` on the page, including one whose closure has gone.
+    for (width, height) in [(1000, 700), (1280, 900), (900, 640)] {
+        driver.set_window_size(width, height).await?;
+    }
+
+    // A keystroke for the listeners, which is the other kind of registration a
+    // component owns: the transport's shortcut is on the document.
+    driver.press_key(Key::Space).await?;
+    driver.press_key(Key::Space).await?;
+
+    // Given a chance to arrive before it is asked for: a resize notification is
+    // delivered at the end of a frame, so reading straight after the resize is
+    // reading before the callback that would have thrown.
+    driver
+        .wait_until("the page to have had a chance to throw", async || {
+            Ok(driver.error_seen().await?.is_some())
+        })
+        .await
+        .ok();
+
+    ensure!(
+        driver.error_seen().await?.is_none(),
+        "the page threw after a window was closed: {:?}",
+        driver.error_seen().await?
+    );
+
+    Ok(())
+}

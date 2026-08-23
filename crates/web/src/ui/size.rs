@@ -17,6 +17,9 @@
 //!
 //! So the measurement is taken explicitly and handed back.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use js_sys::Array;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
@@ -35,6 +38,27 @@ pub(crate) struct SizeWatch {
     /// Held only so it outlives the registration, which the observer above is
     /// what ends.
     _callback: Option<Closure<dyn FnMut(Array)>>,
+    /// The frame a measurement is waiting for, and what it will report.
+    ///
+    /// **A size is reported on the next frame, never from inside the
+    /// observer.** A component measured from its own callback and wrote the
+    /// answer onto the very element that was measured — which is what a knob
+    /// filling its cell does — so the browser saw the callback change what it
+    /// had just handed over, went round again, and gave up:
+    /// *ResizeObserver loop completed with undelivered notifications*, an
+    /// uncaught error in the page, intermittently, depending on how many passes
+    /// a layout happened to take to settle.
+    ///
+    /// A microtask is not far enough: Yew's own scheduler is one, and they drain
+    /// before the browser decides whether the loop went round. A frame is past
+    /// the end of the pass that would have counted it.
+    ///
+    /// Shared with the two closures rather than held here alone, because they
+    /// are what runs: the observer writes the size and asks for a frame, and the
+    /// frame takes the size and reports it.
+    pending: Rc<Cell<Option<(f64, f64)>>>,
+    frame: Rc<Cell<Option<i32>>>,
+    _frame_callback: Option<Closure<dyn FnMut()>>,
 }
 
 /// **The watch ends with the thing that owns it, without anybody remembering.**
@@ -62,11 +86,14 @@ impl Drop for SizeWatch {
 }
 
 impl SizeWatch {
-    pub(crate) const fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             observer: None,
             observed: None,
             _callback: None,
+            pending: Rc::new(Cell::new(None)),
+            frame: Rc::new(Cell::new(None)),
+            _frame_callback: None,
         }
     }
 
@@ -109,6 +136,23 @@ impl SizeWatch {
     /// measured; the entry is that measurement.
     pub(crate) fn watch(&mut self, node: &NodeRef, on_size: Callback<(f64, f64)>) {
         if self.observer.is_none() {
+            // The frame that reports what was measured. Made first, because the
+            // observer's own callback is what asks for it.
+            let waiting = self.pending.clone();
+            let asked = self.frame.clone();
+
+            let frame_callback = Closure::<dyn FnMut()>::new(move || {
+                asked.set(None);
+
+                if let Some((width, height)) = waiting.take() {
+                    on_size.emit((width, height));
+                }
+            });
+
+            let waiting = self.pending.clone();
+            let asked = self.frame.clone();
+            let deferred = frame_callback.as_ref().clone();
+
             let callback = Closure::<dyn FnMut(Array)>::new(move |entries: Array| {
                 let Some(entry) = entries.iter().next_back() else {
                     return;
@@ -127,13 +171,29 @@ impl SizeWatch {
                     return;
                 }
 
-                on_size.emit((width, height));
+                // The latest measurement stands: several reports inside one
+                // frame are one answer arrived at in steps, and reporting each
+                // of them is what the frame is here to stop.
+                waiting.set(Some((width, height)));
+
+                if asked.get().is_some() {
+                    return;
+                }
+
+                let Some(window) = web_sys::window() else {
+                    return;
+                };
+
+                if let Ok(id) = window.request_animation_frame(deferred.unchecked_ref()) {
+                    asked.set(Some(id));
+                }
             });
 
             self.observer = Some(
                 ResizeObserver::new(callback.as_ref().unchecked_ref()).expect_throw("size watch"),
             );
             self._callback = Some(callback);
+            self._frame_callback = Some(frame_callback);
         }
 
         let Some(element) = node.cast::<Element>() else {
@@ -160,6 +220,15 @@ impl SizeWatch {
 
         if let Some(observer) = self.observer.take() {
             observer.disconnect();
+        }
+
+        // The frame goes too, and before the closure it would call does: a
+        // measurement waiting on a frame is a call into a closure this is about
+        // to drop, which is the very thing this module is careful about.
+        self.pending.set(None);
+
+        if let (Some(id), Some(window)) = (self.frame.take(), web_sys::window()) {
+            window.cancel_animation_frame(id).ok();
         }
     }
 }

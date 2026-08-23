@@ -214,6 +214,18 @@ async fn drive_one(
     };
 
     match outcome {
+        // **Asked after the test rather than during it.** What the page throws
+        // arrives whenever the browser gets round to the callback, so a check
+        // written into a test would be a check of whatever had landed by then;
+        // asked once at the end, everything the run provoked has been delivered.
+        //
+        // Only when the test itself passed: a test that failed has an answer
+        // already, and a panic in the page is very often what a failing test
+        // was about to report in its own words.
+        Ok(Ok(Ok(()))) => match driver.error_seen().await? {
+            Some(threw) => bail!("the page threw: {threw}"),
+            None => Ok(()),
+        },
         Ok(Ok(result)) => result,
         Ok(Err(panicked)) => panic::resume_unwind(panicked),
         Err(error) => bail!(error),
@@ -720,6 +732,59 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Start watching for anything the page throws.
+    ///
+    /// **Injected as a `<script>`, and answered through the DOM**, because a
+    /// WebDriver script does not run in the page. Firefox gives a driver's
+    /// script its own realm with an Xray view of `window`: a listener added
+    /// there never sees the page's `error` events, and a property written there
+    /// is an expando the page cannot see — so a watcher written the obvious way
+    /// collects nothing and passes whatever it is asked, which is worse than no
+    /// watcher at all.
+    ///
+    /// A `<script>` element appended to the document runs in the page's own
+    /// realm. What it writes back is an *attribute*, for the same reason
+    /// `data-page` is one: the DOM is the one thing both realms see the same
+    /// way.
+    ///
+    /// Only what escaped: an exception a handler catches is livemix answering
+    /// for itself, and is no business of a test that is asking whether anything
+    /// went unanswered.
+    pub async fn watch_for_errors(&self) -> Result<()> {
+        tracing::trace!("Listening for uncaught errors in the page");
+
+        // **Installed once per page, however often this is called.** Every test
+        // calls `wait_page`, and some call it again after a reload; a second
+        // injection into the same document is a second `const` of the same name
+        // in the page's own realm, which throws a `SyntaxError` — and the
+        // watcher would then report *itself*, which is the one thing it must
+        // never do. The mark it leaves is what says it is already there, and a
+        // reload takes both the mark and the listeners with it.
+        let script = "if (!document.body.hasAttribute('data-watching')) { \
+                 document.body.setAttribute('data-watching', ''); \
+                 const inject = document.createElement('script'); \
+                 inject.textContent = `\
+                     const say = what => document.body.setAttribute( \
+                         'data-threw', String(what).slice(0, 300)); \
+                     window.addEventListener('error', e => say(e.message)); \
+                     window.addEventListener('unhandledrejection', e => say(e.reason)); \
+                 `; \
+                 document.documentElement.appendChild(inject); \
+                 inject.remove(); \
+             }";
+
+        self.inner.execute(script, Vec::new()).await?;
+        Ok(())
+    }
+
+    /// What the page threw since [`Self::watch_for_errors`], if anything did.
+    pub async fn error_seen(&self) -> Result<Option<String>> {
+        let body = self.find_one_by("body").await?;
+        let seen = body.attr("data-threw").await?;
+
+        Ok((!seen.is_empty()).then_some(seen))
+    }
+
     /// Carry one element onto another and let go.
     ///
     /// **Dispatched, not performed**, for the reason [`Self::wheel`] is: HTML5
@@ -1002,7 +1067,17 @@ impl TestDriver {
                 .await?
                 .is_empty())
         })
-        .await
+        .await?;
+
+        // **Every test watches, because every test can be the one that provokes
+        // it.** A callback that panics is not a rendering difference — nothing
+        // on the page changes, and a suite that only looked at what it was
+        // asserting would go on passing while the console filled up. Here rather
+        // than in each test because this is the one call they all make, and a
+        // watcher somebody has to remember is one that is not watching wherever
+        // it was forgotten. See `Self::watch_for_errors`, and `drive_one`, which
+        // is what asks afterwards.
+        self.watch_for_errors().await
     }
 
     // There is no `navigate_to`, because there is nothing to navigate. Every
