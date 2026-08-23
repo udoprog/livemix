@@ -523,6 +523,14 @@ status {
 // Pushed to the far end of the bar, however few or many indicators precede it:
 // what is in here is a choice about this browser rather than a reading from the
 // running system, and the gap says so.
+//
+// **`.status-solo` is the one thing in here that is neither**, and it is in here
+// because of what `margin-left: auto` does: the group is flush right and grows
+// *leftward*, so a lamp that comes and goes at the head of it moves nothing.
+// Anywhere in the run of readings, it shoved every control after it sideways as
+// it appeared — the windows button most of all, which is the one thing in the
+// bar a hand goes to by position. The far end is also where the eye ends its
+// sweep, which is where a lamp that must be noticed belongs.
 .status-end {
     display: flex;
     align-items: center;

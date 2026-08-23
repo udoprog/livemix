@@ -3127,3 +3127,68 @@ pub async fn a_run_of_buttons_carries_one_edge_around_it(
 
     Ok(())
 }
+
+/// **The lamp that says something is soloed stands at the far end of the bar,
+/// and its appearing moves nothing.**
+///
+/// Solo is the one control that changes what is heard from a window that may not
+/// even be open, so the bar carries a lamp for it — drawn only while it is true,
+/// which means it is a control that comes and goes in a row that is otherwise
+/// fixed. Standing among the readings, every appearance shoved the run after it
+/// sideways, the windows button most of all: the one thing in the bar a hand
+/// goes to by position, moving out from under the pointer at the exact moment
+/// somebody reached for it.
+///
+/// It is in `.status-end` now, which is flush right and grows leftward, so the
+/// lamp arrives at the end of the eye's sweep of the bar and pushes nothing.
+/// What is asserted is both halves: where it lands, and what did not move.
+#[tracing::instrument(skip_all)]
+pub async fn the_solo_lamp_stands_at_the_end_of_the_bar(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const BUS_SOLO: &str = "strip[data-target-type='bus'] [data-test='solo']";
+    const LAMP: &str = "[data-test='clear-solo']";
+    const WINDOWS: &str = "[data-test='status-windows']";
+    const SESSION: &str = "[data-test='session-select']";
+
+    driver.wait_page("page-mix").await?;
+
+    // Nothing is soloed, so there is no lamp — it is not furniture.
+    driver.wait_count(LAMP, 0).await?;
+
+    let before = driver.find_one_by(WINDOWS).await?.rect().await?;
+
+    driver.find_one_by(BUS_SOLO).await?.click().await?;
+    driver.wait_count(LAMP, 1).await?;
+
+    // The button a hand goes to by position is exactly where it was.
+    let after = driver.find_one_by(WINDOWS).await?.rect().await?;
+
+    ensure!(
+        before.x.round() == after.x.round(),
+        "the windows button moved from {} to {} when the solo lamp appeared",
+        before.x,
+        after.x
+    );
+
+    // And the lamp is *in* the right-hand group rather than merely somewhere to
+    // the right of the readings: it stands immediately before the session
+    // picker, one gap away. Asserted as adjacency rather than as "left of the
+    // picker", which is also true of every position in the bar — including the
+    // one this moved out of.
+    let lamp = driver.find_one_by(LAMP).await?.rect().await?;
+    let session = driver.find_one_by(SESSION).await?.rect().await?;
+
+    let gap = session.x - (lamp.x + lamp.width);
+
+    ensure!(
+        (0.0..=16.0).contains(&gap),
+        "the solo lamp ends at {} and the session picker begins at {}, which is \
+         {gap} apart: it is not standing in the bar's right-hand group",
+        lamp.x + lamp.width,
+        session.x
+    );
+
+    Ok(())
+}

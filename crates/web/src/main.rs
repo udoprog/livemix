@@ -3187,13 +3187,6 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             // `transport::Props`.
             <TransportBar ready={props.ready} class="status-transport" shortcuts={true} />
 
-            // **Only while something is soloed**, and blinking while it is; see
-            // `ClearSolo`. It stands with the readings rather than in the
-            // windows menu because that is what it is — a report that the mix
-            // is not what it looks like — and it is the one reading here that
-            // can be answered by pressing it.
-            <ClearSolo ready={props.ready} />
-
             // The windows livemix can show that nothing else opens. A strip
             // opens its own effects and its own routes, and the analyzer follows
             // what is being analyzed; these have nowhere else to be asked for.
@@ -3244,6 +3237,24 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             // this browser, not readings from the running system, so they are
             // kept away from the indicators that are.
             <span class="status-end">
+                // **Only while something is soloed**, and blinking while it is;
+                // see `ClearSolo`. It stands with the readings rather than in
+                // the windows menu because that is what it is — a report that
+                // the mix is not what it looks like — and it is the one reading
+                // here that can be answered by pressing it.
+                //
+                // **At the far end, and in this group rather than before it**,
+                // which is the one exception to what the group is for. Two
+                // reasons, and the second is why it is *inside*: a lamp that
+                // must be noticed from across the room belongs where the eye
+                // ends its sweep of the bar, not buried among the readings; and
+                // this group is flush right (`margin-left: auto`), so it grows
+                // *leftward* into the empty middle. Standing anywhere in the
+                // left-hand run, the lamp appearing shoved every control after
+                // it sideways — the windows button most of all, which is the one
+                // thing in the bar a hand goes to by position.
+                <ClearSolo ready={props.ready} />
+
                 <SessionSelector
                     current={props.session}
                     ready={props.ready}
