@@ -100,6 +100,7 @@ e2e::harness! {
         the_last_mixer_can_be_closed,
         a_run_of_buttons_carries_one_edge_around_it,
         the_solo_lamp_stands_at_the_end_of_the_bar(desk),
+        the_readout_closes_when_it_is_left_alone,
         the_playhead_reads_the_same_in_both_places,
         a_maximized_window_covers_the_workspace,
         a_window_opened_over_a_maximized_one_joins_it,

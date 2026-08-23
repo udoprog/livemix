@@ -575,6 +575,15 @@ impl TransportBar {
             Msg::Typing(input.value())
         });
 
+        // **The way out of a field nobody typed in.** `change` was the whole of
+        // how the readout closed, and it fires on losing focus *only if the
+        // value moved* — so pressing the reading and then clicking anywhere else
+        // left a text field standing in the toolbar with no way back to a
+        // reading short of typing a time and pressing Enter. `blur` always
+        // fires. It arrives after `change`, so a time that was typed is still
+        // committed by the arm above and this only puts the field away.
+        let onblur = link.callback(|_: FocusEvent| Msg::Edit(None));
+
         let onkeydown = link.batch_callback(|e: KeyboardEvent| {
             // Stopped either way, or the document listener above reads the
             // space in a time as a press of the transport.
@@ -595,6 +604,7 @@ impl TransportBar {
                 value={draft}
                 {oninput}
                 {onchange}
+                {onblur}
                 {onkeydown}
             />
         }

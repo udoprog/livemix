@@ -3194,3 +3194,47 @@ pub async fn the_solo_lamp_stands_at_the_end_of_the_bar(
 
     Ok(())
 }
+
+/// **The way out of the readout, for somebody who typed nothing.**
+///
+/// Pressing the toolbar's clock turns it into a field, and the field closed on
+/// `change` — which fires on Enter and on losing focus, but on losing focus
+/// *only if the value moved*. So pressing the reading and then clicking anywhere
+/// else left a text field standing in the toolbar, with no way back to a reading
+/// short of typing a time and pressing Enter. It is `blur` that always fires,
+/// and that is what closes it now.
+///
+/// Escape is asserted beside it, because it is the other way out that changes
+/// nothing and the two have to keep agreeing.
+#[tracing::instrument(skip_all)]
+pub async fn the_readout_closes_when_it_is_left_alone(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const READOUT: &str = "[data-test='transport-clock']";
+    const FIELD: &str = "[data-test='transport-clock-field']";
+
+    driver.wait_page("page-mix").await?;
+
+    // Pressed, and typed into by nobody.
+    driver.press_nth(READOUT, 0).await?;
+    driver.wait_count(FIELD, 1).await?;
+
+    // Clicking away is the ordinary way to be finished with a field. It is what
+    // reported this: nothing changed, so `change` never came, and the field
+    // stayed.
+    driver.find_one_by("workspace").await?.click().await?;
+
+    driver.wait_count(FIELD, 0).await?;
+    driver.wait_count(READOUT, 1).await?;
+
+    // And Escape, which means the same thing here as it does over any menu.
+    driver.press_nth(READOUT, 0).await?;
+    driver.wait_count(FIELD, 1).await?;
+    driver.press_key(Key::Escape).await?;
+
+    driver.wait_count(FIELD, 0).await?;
+    driver.wait_count(READOUT, 1).await?;
+
+    Ok(())
+}
