@@ -24,7 +24,11 @@
 #[path = "platform/xdg.rs"]
 mod imp;
 
-#[cfg(not(all(unix, not(target_os = "macos"))))]
+#[cfg(target_os = "windows")]
+#[path = "platform/windows.rs"]
+mod imp;
+
+#[cfg(not(any(all(unix, not(target_os = "macos")), target_os = "windows")))]
 #[path = "platform/unsupported.rs"]
 mod imp;
 
