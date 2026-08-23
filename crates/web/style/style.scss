@@ -615,6 +615,24 @@ toolbar {
         border-radius: $border-radius;
         box-shadow: none;
 
+        // **A tab holding a close button gives up half its end padding to it**,
+        // so that the button is inset the same amount on every side. Two
+        // different numbers decided that before, and neither knew about the
+        // other: the padding here set the distance from the end of the tab, and
+        // the button's own height set the distance from the top and bottom of
+        // it. They came out at eight pixels and two and a half — a square that
+        // very nearly touches the row above and below while standing a clear
+        // gap from the end, which is what "the margin is not the same
+        // vertically as horizontally" was.
+        //
+        // Asked of what the tab *holds* rather than of which row it is in,
+        // because that is the actual reason: the ghost of a drop is a tab with
+        // no button in it and keeps the whole padding, and so would a tab
+        // anywhere else that never grew one.
+        &:has(> .tab-close) {
+            padding-right: $padding-sm;
+        }
+
         // **Unselected tabs melt into the titlebar.** What a row of tabs has to
         // say is which one is showing; every other one is a way to get
         // somewhere, and a box of six equally-lit buttons says neither.
@@ -760,23 +778,28 @@ toolbar {
     // margin around a picture: the box is stated here and the cross is centred
     // in it, the same way `.window-btn` holds its own glyph.
     //
-    // Sized in `em` rather than at `control-height`, because this stands
-    // *inside* a control rather than beside one — a second full-height button
-    // in a tab is a tab that is all button — and so that it grows with the row
-    // it is in when the type does.
+    // **Inset by the same amount on every side**, which is `$padding-sm` and is
+    // said in one direction only: the tab gives up half its end padding above,
+    // and the square takes whatever height is left after the same gap top and
+    // bottom. It was `1.5em` square, which is a size that knows nothing about
+    // the row it stands in — at the titlebar's type it came out two and a half
+    // pixels from the top and bottom of a tab standing eight from the end.
+    //
+    // Stretched and margined rather than given a height, because the number that
+    // is actually known is the *gap*: a tab is `control-height` and that changes
+    // with the screen, so a square stated in `em` is one that agrees with it at
+    // one type size. `aspect-ratio` is what keeps it square without a second
+    // length to keep in step, the same way `.icon` does it.
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.5em;
-    height: 1.5em;
+    align-self: stretch;
+    margin: $padding-sm 0;
+    aspect-ratio: 1;
     border-radius: $border-radius;
     color: $hint-color;
     opacity: 0;
     pointer-events: none;
-
-    // No margin pulling it into the tab's own edge: at a glyph's width that
-    // bought a couple of pixels back, and at a square's it sits the ground on
-    // top of the corner the tab is cut to.
 
     .icon {
         height: 0.85em;

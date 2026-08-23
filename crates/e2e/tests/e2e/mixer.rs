@@ -3259,3 +3259,67 @@ pub async fn the_readout_closes_when_it_is_left_alone(
 
     Ok(())
 }
+
+/// **The cross that closes a tab is inset the same on every side.**
+///
+/// Two different numbers decided that, and neither knew about the other: the
+/// tab's own padding set the distance from the end of the tab, and the button's
+/// `1.5em` height set the distance from the top and bottom of it. At the
+/// titlebar's type they came out eight pixels and two and a half — a square very
+/// nearly touching the row above and below while standing a clear gap from the
+/// end, which is what "the margin is not the same vertically as horizontally"
+/// was.
+///
+/// Measured rather than eyeballed, and asserted as *equality* rather than
+/// against a number: which gap it settles on is a taste, and that the four agree
+/// is the claim.
+#[tracing::instrument(skip_all)]
+pub async fn a_tabs_close_button_is_inset_alike_on_every_side(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // Two mixers, so the centre has a row of tabs to read across at all.
+    driver.add_mixer().await?;
+    driver.wait_count(TABS, 2).await?;
+
+    let tab = driver.find_one_by(".window-tabs .tab.active").await?;
+    let close = driver
+        .find_one_by(".window-tabs .tab.active [data-test='tab-close']")
+        .await?;
+
+    let t = tab.rect().await?;
+    let c = close.rect().await?;
+
+    // The camera for it. Left in: what this is about is how a row of tabs reads,
+    // and four numbers agreeing cannot say whether the cross sits comfortably in
+    // the tab it closes.
+    driver.snapshot("tab-close").await?;
+
+    let right = (t.x + t.width) - (c.x + c.width);
+    let top = c.y - t.y;
+    let bottom = (t.y + t.height) - (c.y + c.height);
+
+    // The left is deliberately not among them: what is on that side is the tab's
+    // name, and how far a cross stands from the word beside it is a different
+    // question from how far it stands from the edge of the thing it is in.
+    ensure!(
+        [right, top, bottom]
+            .iter()
+            .all(|gap| (gap - right).abs() < 0.5),
+        "the close button is inset {right} from the end of the tab but {top} and \
+         {bottom} from its top and bottom"
+    );
+
+    // And it is a square, which is what makes those three one number rather than
+    // two that happen to agree.
+    ensure!(
+        (c.width - c.height).abs() < 0.5,
+        "the close button is {} by {}, which is not a square",
+        c.width,
+        c.height
+    );
+
+    Ok(())
+}
