@@ -172,8 +172,6 @@ pub(crate) enum Msg {
         /// The graph port the row stands for, by the id the daemon gave it.
         endpoint: GlobalId,
     },
-    /// Toggle the detailed live-link view for an external node group.
-    ToggleNode(GlobalId),
     /// Narrow this window to one of livemix's own ports.
     Filter(PortId),
 }
@@ -192,23 +190,6 @@ pub(crate) struct Props {
     /// routing matrix to one bus, and is what the strip's own button asks for.
     #[prop_or(PortId::EMPTY)]
     pub(crate) filter_port: PortId,
-    /// The node group to open onto, and which the window remembers.
-    ///
-    /// A starting point rather than a controlled value: which group is
-    /// expanded is this matrix's own business while it is up, but every change
-    /// is reported back through `onexpand`, so what the window holds is what the
-    /// matrix decided. It is the *window's* because there is a links window per
-    /// part of the graph, and the layout holding it is the session's: a group
-    /// opened on one screen is opened on the screen beside it.
-    ///
-    /// A graph id belongs to one run of the daemon, so what a restart puts back
-    /// may name whatever object inherited the number, and one naming nothing at
-    /// all expands nothing, which is how this comes up anyway.
-    #[prop_or_default]
-    pub(crate) expanded: Option<GlobalId>,
-    /// Reports the group now expanded, so the window can remember it.
-    #[prop_or_default]
-    pub(crate) onexpand: Callback<Option<GlobalId>>,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
@@ -223,9 +204,6 @@ pub(crate) struct GraphLinks {
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
-    /// The node group whose live links are expanded, by graph id: two nodes can
-    /// share a name and are two groups.
-    selected: Option<GlobalId>,
     /// The press each cell of the matrix carries, made once per cell.
     ///
     /// The patchbay is the widest grid in the application, and every tick in it
@@ -269,25 +247,15 @@ impl Component for GraphLinks {
             _l10n_handle,
             open_windows,
             _open_windows_handle,
-            selected: ctx.props().expanded,
             presses: RefCell::new(HashMap::new()),
         }
     }
 
     #[inline]
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        // The layout is the session's, so this moves when another screen looking
-        // through it opens a group, and when this window is rebuilt from a
-        // stored arrangement. Adopted rather than reported back: it is already
-        // what is recorded.
-        if ctx.props().expanded != old.expanded {
-            self.selected = ctx.props().expanded;
-        }
-
         ctx.props().ready != old.ready
             || ctx.props().direction != old.direction
             || ctx.props().filter_port != old.filter_port
-            || ctx.props().expanded != old.expanded
     }
 
     #[inline]
@@ -302,14 +270,6 @@ impl Component for GraphLinks {
                 false
             }
             Msg::Changed => true,
-            // Reported so the window holds it: reopening this matrix with
-            // nothing expanded loses the choice the press that got here just
-            // made, and the screen beside this one never hears about it.
-            Msg::ToggleNode(node) => {
-                self.selected = (self.selected != Some(node)).then_some(node);
-                ctx.props().onexpand.emit(self.selected);
-                true
-            }
             Msg::Cell {
                 port,
                 channel,
@@ -446,21 +406,7 @@ impl Component for GraphLinks {
         // left.
         let row_header_right = direction == Direction::Output;
 
-        // The live-link detail for the expanded node group, rendered inline in
-        // the grid band rather than below it.
-        let detail = self
-            .selected
-            .map(|selected| self.node_detail(selected, direction, &graph_links, &ports));
-
-        self.matrix(
-            ctx,
-            &rows,
-            &cols,
-            &graph_links,
-            row_header_right,
-            self.selected,
-            detail.as_ref(),
-        )
+        self.matrix(ctx, &rows, &cols, &graph_links, row_header_right)
     }
 }
 
@@ -487,68 +433,6 @@ impl GraphLinks {
             .clone()
     }
 
-    /// Build the live-link detail for one external node group: every runtime
-    /// link that landed on `selected`, in signal-flow order.
-    ///
-    /// Matched on the node's id rather than on anything a link says, because a
-    /// link says a rule now: which node it reached is a fact about the
-    /// connection that was made, and the connection is what reports it.
-    fn node_detail(
-        &self,
-        selected: GlobalId,
-        direction: Direction,
-        graph_links: &BTreeMap<GraphLinkId, GraphLink>,
-        ports: &crate::state::ById<PortId, crate::state::Port>,
-    ) -> Html {
-        let runtime = self.global.runtime_links().borrow();
-
-        let entries = runtime
-            .iter()
-            .filter_map(|rl| {
-                if rl.node != selected {
-                    return None;
-                }
-
-                let gl = graph_links.get(&rl.graph_link)?;
-
-                // Name the channel too, since each side of a stereo port is
-                // linked separately.
-                let livemix = ports
-                    .get(&gl.port)
-                    .map(|p| p.channel_label(gl.channel as usize))
-                    .unwrap_or_else(|| "?".to_owned());
-
-                let node = rl.node_label.clone().unwrap_or_else(|| rl.node.to_string());
-
-                let port_name = rl.port_name.clone().unwrap_or_else(|| rl.port.to_string());
-                let external = format!("{node} [{}] : {port_name}", rl.node);
-                let status = if rl.active { "active" } else { "pending" };
-                let status_class = if rl.active { "btn btn-primary" } else { "btn" };
-
-                // Order the endpoints in signal-flow direction.
-                let (from, to) = match direction {
-                    Direction::Input => (external, livemix),
-                    Direction::Output => (livemix, external),
-                };
-
-                Some(html! {
-                    <li class="columns">
-                        <span>{from}</span>
-                        <span class="icon arrow-right" />
-                        <span>{to}</span>
-                        <span class={status_class}>{status}</span>
-                    </li>
-                })
-            })
-            .collect::<Vec<_>>();
-
-        if entries.is_empty() {
-            html! { <span class="btn btn-warning">{self.l10n.text("graph-no-links")}</span> }
-        } else {
-            html! { <ul class="rows">{for entries}</ul> }
-        }
-    }
-
     /// Render one connection matrix: livemix ports are the columns across the
     /// top, external ports the rows, and a tick at each intersection makes or
     /// takes away a link. Every port of one node is a run, headed by the node's
@@ -563,10 +447,6 @@ impl GraphLinks {
     /// one thing those cells are read for; the run of names is what the colour
     /// is telling apart. See [`node_color`], which is the property every name
     /// cell in every matrix is shaded from.
-    // Every argument is one axis of the grid or one thing drawn against it.
-    // A struct would be the same list named twice, on a function with one
-    // caller.
-    #[allow(clippy::too_many_arguments)]
     fn matrix(
         &self,
         ctx: &Context<Self>,
@@ -574,8 +454,6 @@ impl GraphLinks {
         cols: &[Column],
         graph_links: &BTreeMap<GraphLinkId, GraphLink>,
         row_header_right: bool,
-        selected: Option<GlobalId>,
-        detail: Option<&Html>,
     ) -> Html {
         if rows.is_empty() || cols.is_empty() {
             return html! {
@@ -706,27 +584,23 @@ impl GraphLinks {
             }
 
             let group = &rows[first..i];
-            let expanded = selected == Some(node.id);
-            let id = node.id;
 
             // What the run of rows naming this node's ports is shaded in. Its
             // name rather than its id, so the same device comes back the same
             // colour; see `node_color`.
             let color = node_color(node.name().unwrap_or_default());
 
+            // A label rather than a control: what a node is wired to is the run
+            // of ticks beside it, so there is nothing here to press.
             let name = html! {
-                <button
-                    type="button"
-                    class={classes!("graph-node", expanded.then_some("selected"))}
-                    title={node.name().unwrap_or_default().to_owned()}
-                    aria-expanded={expanded.to_string()}
-                    onclick={ctx.link().callback(move |_| Msg::ToggleNode(id))}>
-                    <span class={if expanded { "icon chevron-down" } else { "icon chevron-right" }} />
+                <span
+                    class="graph-node"
+                    title={node.name().unwrap_or_default().to_owned()}>
                     <span>{node.label()}</span>
-                </button>
+                </span>
             };
 
-            let mut group_rows = Vec::with_capacity(group.len() + 1);
+            let mut group_rows = Vec::with_capacity(group.len());
 
             for (row, endpoint) in group.iter().enumerate() {
                 // The head belongs to every row of the group, so it is written
@@ -813,16 +687,6 @@ impl GraphLinks {
 
                 group_rows.push(html! {
                     <section class="matrix-row">{for cells}</section>
-                });
-            }
-
-            if let (true, Some(detail)) = (expanded, detail) {
-                group_rows.push(html! {
-                    <section class="matrix-row">
-                        <section class="matrix-cell matrix-group-detail graph-detail">
-                            {detail.clone()}
-                        </section>
-                    </section>
                 });
             }
 

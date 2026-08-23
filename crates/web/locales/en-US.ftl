@@ -917,7 +917,6 @@ routing-in-chain-hint = Whether the strip carries on with what this effect produ
 routing-direct = Direct
 routing-direct-hint = Straight from an input to an output, at that input's own fader. No bus, so nothing to name and no master to ride.
 graph-filter-port = Show only this port
-graph-no-links = No live links
 graph-no-ports = No ports available
 
 ## Link rules (rules.rs)

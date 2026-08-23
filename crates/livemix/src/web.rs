@@ -865,25 +865,6 @@ async fn handler(
                         api::GraphObjectRemovedEvent { id },
                     ))?;
                 }
-                ClientEvent::RuntimeLinksChanged => {
-                    let links = shared
-                        .runtime_links()
-                        .lock()
-                        .iter()
-                        .map(|rl| api::RuntimeLink {
-                            graph_link: rl.graph_link,
-                            node: rl.node,
-                            node_label: rl.node_label.clone(),
-                            port: rl.port,
-                            port_name: rl.port_name.clone(),
-                            active: rl.active,
-                        })
-                        .collect();
-
-                    server.broadcast(api::StateEvent::RuntimeLinksUpdated(
-                        api::RuntimeLinksEvent { links },
-                    ))?;
-                }
                 ClientEvent::PluginsChanged(host) => {
                     let plugins = shared.plugins().lock();
 

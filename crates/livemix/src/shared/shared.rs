@@ -243,7 +243,6 @@ impl Shared {
                 graph_links: Mutex::new(graph_links),
                 graph_nodes: Mutex::new(BTreeMap::new()),
                 graph_ports: Mutex::new(BTreeMap::new()),
-                runtime_links: Mutex::new(Vec::new()),
                 plugins: Mutex::new(plugins),
                 analyzer_views: Mutex::new(HashMap::new()),
                 plugin_out_views: Mutex::new(HashMap::new()),
@@ -496,12 +495,6 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn graph_ports(&self) -> &Mutex<BTreeMap<GlobalId, api::GraphPort>> {
         &self.inner.graph_ports
-    }
-
-    /// Get the live set of links the backend maintains.
-    #[inline]
-    pub(crate) fn runtime_links(&self) -> &Mutex<Vec<RuntimeLink>> {
-        &self.inner.runtime_links
     }
 
     /// Get the plugin chains, keyed by what they are attached to.
@@ -830,21 +823,6 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn notify_session_presence(&self) {
         self.notify(ClientEvent::SessionPresenceChanged);
-    }
-
-    /// Replace the live link set, notifying observers if it changed.
-    pub(crate) fn set_runtime_links(&self, links: Vec<RuntimeLink>) {
-        {
-            let mut runtime_links = self.inner.runtime_links.lock();
-
-            if *runtime_links == links {
-                return;
-            }
-
-            *runtime_links = links;
-        }
-
-        self.notify(ClientEvent::RuntimeLinksChanged);
     }
 
     /// Lock and return information on input ports.
@@ -4999,11 +4977,6 @@ impl<'a> SharedState<'a> {
         for id in nodes.into_keys() {
             self.notify(ClientEvent::GraphNodeRemoved(id));
         }
-
-        // The links livemix had made are gone with the connection that made
-        // them. They are republished whole rather than diffed, so an empty list
-        // is the whole of saying so.
-        self.set_runtime_links(Vec::new());
     }
 }
 
@@ -5057,8 +5030,6 @@ pub(super) struct Inner {
     // sequence of events.
     graph_nodes: Mutex<BTreeMap<GlobalId, api::GraphNode>>,
     graph_ports: Mutex<BTreeMap<GlobalId, api::GraphPort>>,
-    // Live, non-persisted set of links the backend currently maintains.
-    runtime_links: Mutex<Vec<RuntimeLink>>,
     // Plugin chains, keyed by what they are attached to. Each host's chain is
     // kept in processing order.
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
@@ -7321,22 +7292,6 @@ pub(crate) struct GraphLink {
     pub(crate) rule: Rule,
     /// Whether the link is active.
     pub(crate) enabled: bool,
-}
-
-/// A live PipeWire link the backend maintains for a graph link.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RuntimeLink {
-    /// The persistent graph link this connection fulfills.
-    pub(crate) graph_link: GraphLinkId,
-    /// The external node connected to.
-    pub(crate) node: GlobalId,
-    /// A friendlier display name for that node, if available.
-    pub(crate) node_label: Option<String>,
-    /// The external port connected to, and what it is called.
-    pub(crate) port: GlobalId,
-    pub(crate) port_name: Option<String>,
-    /// Whether the link is bound and active (vs. pending).
-    pub(crate) active: bool,
 }
 
 /// What is known about the graph clock, beyond what the last cycle saw.

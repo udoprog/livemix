@@ -71,8 +71,13 @@
 
 // What the rows under it are about: the channel they are a matrix *of*, and
 // whatever is said about that channel beside it. A row of the grid spanning
-// every column, so a title never decides how wide a column of ticks is drawn —
-// the same trick `.matrix-group-detail` uses, for the same reason. The band is
+// every column, so a title never decides how wide a column of ticks is drawn.
+//
+// **It takes the width the matrix has rather than setting it.** An item
+// spanning every column contributes its own width to all of them, so a long
+// title would push each of the tick columns apart, and the ticks are what the
+// matrix is read by. A definite width contributes nothing, and the minimum then
+// fills the row it was given. The band is
 // capped ($channel-max) because this is the one band in the application
 // standing on its own: everywhere else a run of them, or the column they are
 // in, decides how wide they are, and with nothing deciding it here the band
@@ -387,7 +392,7 @@
 // flat here would be the one word in the header reading the other way.
 //
 // **It takes the width its columns have rather than setting it**, exactly as
-// `.matrix-group-detail` does and for the same reason: an item spanning columns
+// `.matrix-title` does and for the same reason: an item spanning columns
 // contributes its own width to every one of them, so a long name would push
 // each of the tick columns under it apart, and the ticks are what the matrix is
 // read by. A definite width contributes nothing, and the minimum then fills the
@@ -395,23 +400,6 @@
 .matrix-group-head {
     width: 0;
     min-width: 100%;
-}
-
-// A row saying more about the group it is in, across the whole width of the
-// matrix.
-//
-// **It takes the width the matrix has rather than setting it.** An item spanning
-// every column contributes its own width to all of them, and what is in here is
-// prose; one long line of it would widen a matrix of ticks to fit a sentence.
-// A definite width contributes nothing, and the minimum then fills the row it
-// was given; anything longer than that scrolls inside the row it is in.
-.matrix-group-detail {
-    grid-column: 1 / -1;
-    width: 0;
-    min-width: 100%;
-    overflow-x: auto;
-    text-align: left;
-    padding: $padding-xl;
 }
 
 // The row heads at the end of a row rather than at the start, because the signal
@@ -468,18 +456,14 @@
 }
 
 // The patchbay is a `.matrix` like every other, so what is left here is only
-// what belongs to this one: a node's name is a press, and what it opens.
+// what belongs to this one: how a node's name is set beside its run of ports.
 
 // The head of a node's group. An `inline-flex` rather than a `flex` so that it
 // is as wide as the name in it: what puts it against the ticks is the cell's
 // cross alignment, and a box filling the column has nothing to align.
 .graph-node {
-    @include bare-button;
-    @include focus-ring;
-
     display: inline-flex;
     align-items: center;
-    gap: $text-gap-sm;
 
     // **A node's name is capped across and flows down.**
     //
@@ -499,12 +483,6 @@
     // long even for this.
     max-width: $node-name-width;
 
-    // The chevron says whether the node is open and is the same size whatever
-    // the name does; it is the name that gives way.
-    > .icon {
-        flex: 0 0 auto;
-    }
-
     > span {
         min-width: 0;
 
@@ -520,16 +498,4 @@
         // cap.
         overflow-wrap: anywhere;
     }
-
-    &:hover,
-    &.selected {
-        text-decoration: underline;
-    }
-}
-
-// A glyph beside writing rather than inside a control: an `.icon` is a share of
-// whatever holds it, and what holds these is a line of text.
-.graph-node .icon,
-.graph-detail .icon {
-    height: 1em;
 }

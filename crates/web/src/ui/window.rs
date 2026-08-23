@@ -1573,8 +1573,7 @@ struct WinUi {
     /// about the same window, one level finer: the slot, and then the part of
     /// the slot being worked on.
     section: Option<Section>,
-    /// Which nodes and ports an inspector window has been toggled open or shut,
-    /// and which node group a links window has expanded.
+    /// Which nodes and ports an inspector window has been toggled open or shut.
     ///
     /// These name PipeWire globals rather than anything livemix owns, and a
     /// global id belongs to one *run* of the daemon: after a restart the same
@@ -1583,10 +1582,9 @@ struct WinUi {
     /// because the layout is the session's and the session is one arrangement
     /// looked at from however many screens are on it: what is worth having is
     /// the other screen following, and what a restart costs is one row open
-    /// that nobody opened. An id that names nothing at all simply expands
+    /// that nobody opened. An id that names nothing at all simply opens
     /// nothing, which is how these windows come up anyway.
     toggled: BTreeSet<GlobalId>,
-    expanded: Option<GlobalId>,
     /// Which settings page is showing, for the window that has pages.
     ///
     /// These next few used to be fields of the *layout*, on the grounds that
@@ -1655,7 +1653,6 @@ impl Default for WinUi {
             selected: None,
             section: None,
             toggled: BTreeSet::new(),
-            expanded: None,
             settings_tab: SettingsTab::default(),
             config_target: None,
             session_target: None,
@@ -2032,8 +2029,6 @@ struct StoredWindow {
     /// spelled like the ids livemix hands out itself.
     #[musli(default, skip_encoding_if = is_default)]
     toggled: Vec<u32>,
-    #[musli(default, skip_encoding_if = is_default)]
-    expanded: Option<u32>,
     /// What the window is aimed at. Each of these belonged to the layout while
     /// "there is one of that window" was a fact about identity; see
     /// [`WinUi::settings_tab`].
@@ -2203,7 +2198,6 @@ impl StoredWindow {
             selected: ui.selected.map(|plugin| plugin.to_string()),
             section: ui.section.map(StoredSection::from_section),
             toggled: ui.toggled.iter().map(|id| id.get()).collect(),
-            expanded: ui.expanded.map(|id| id.get()),
             settings_tab: ui.settings_tab,
             config_target: ui.config_target.map(StoredConfigTarget::from_target),
             session_target: ui.session_target.map(|id| id.to_string()),
@@ -2333,7 +2327,6 @@ impl StoredWindow {
                     selected: self.selected.and_then(|plugin| plugin.parse().ok()),
                     section: self.section.map(StoredSection::into_section),
                     toggled: self.toggled.into_iter().map(GlobalId::new).collect(),
-                    expanded: self.expanded.map(GlobalId::new),
                     settings_tab: self.settings_tab,
                     config_target: self.config_target.and_then(StoredConfigTarget::into_target),
                     session_target: self.session_target.and_then(|id| id.parse().ok()),
@@ -3238,9 +3231,8 @@ pub(crate) enum Msg {
     /// each of its effects are separate windows, and each remembers its own.
     SelectSection(WindowKind, Option<Section>),
     /// Remember what an inspecting window has open: which rows are toggled out
-    /// of their default, and which node group has its links expanded.
+    /// of their default.
     SetToggled(api::WindowId, Rc<BTreeSet<GlobalId>>),
-    SetExpanded(api::WindowId, Option<GlobalId>),
     /// Draw more or less of the graph in one routing window.
     SetRoutingKinds(api::WindowId, RoutingKinds),
     /// Replace one window with another, in its place. See [`Press::Retarget`].
@@ -3465,7 +3457,6 @@ pub(crate) struct WindowManager {
     /// rather than by host: there is one inspector, but a links window per part
     /// of the graph, and each has its own answer.
     window_toggled: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<GlobalId>>>>>,
-    window_expanded: RefCell<HashMap<api::WindowId, Callback<Option<GlobalId>>>>,
     /// The name each window is drawn under, made once per window.
     ///
     /// [`WindowKind::key`] spells out what a window is showing, filter and all,
@@ -3765,21 +3756,6 @@ impl WindowManager {
             .or_insert_with(|| {
                 ctx.link()
                     .callback(move |toggled| Msg::SetToggled(id, toggled))
-            })
-            .clone()
-    }
-
-    fn window_expanded(
-        &self,
-        ctx: &Context<Self>,
-        id: api::WindowId,
-    ) -> Callback<Option<GlobalId>> {
-        self.window_expanded
-            .borrow_mut()
-            .entry(id)
-            .or_insert_with(|| {
-                ctx.link()
-                    .callback(move |expanded| Msg::SetExpanded(id, expanded))
             })
             .clone()
     }
@@ -5191,8 +5167,6 @@ impl WindowManager {
                     ready={ctx.props().ready}
                     direction={graph.direction}
                     filter_port={graph.port}
-                    expanded={ui.expanded}
-                    onexpand={self.window_expanded(ctx, id)}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
@@ -6544,7 +6518,6 @@ impl Component for WindowManager {
             plugin_selects: RefCell::new(HashMap::new()),
             plugin_sections: RefCell::new(HashMap::new()),
             window_toggled: RefCell::new(HashMap::new()),
-            window_expanded: RefCell::new(HashMap::new()),
             window_keys: RefCell::new(HashMap::new()),
             on_rta_attack: link.callback(Msg::SetRtaAttack),
             on_rta_release: link.callback(Msg::SetRtaRelease),
@@ -7041,19 +7014,6 @@ impl Component for WindowManager {
                 }
 
                 ui.toggled = (*toggled).clone();
-                self.persist_dirty();
-                true
-            }
-            Msg::SetExpanded(id, expanded) => {
-                let Some(ui) = self.ui_mut(id) else {
-                    return false;
-                };
-
-                if ui.expanded == expanded {
-                    return false;
-                }
-
-                ui.expanded = expanded;
                 self.persist_dirty();
                 true
             }
@@ -8456,7 +8416,6 @@ mod tests {
     fn a_window_row_keeps_what_an_inspecting_window_has_open() {
         let ui = WinUi {
             toggled: BTreeSet::from([GlobalId::new(42), GlobalId::new(7)]),
-            expanded: Some(GlobalId::new(91)),
             ..window()
         };
 
@@ -8476,7 +8435,6 @@ mod tests {
 
         let stored = decode_window(&payload).unwrap();
         assert_eq!(stored.ui.toggled, ui.toggled);
-        assert_eq!(stored.ui.expanded, ui.expanded);
     }
 
     /// A closed window keeps its row, which is what lets reopening one put it

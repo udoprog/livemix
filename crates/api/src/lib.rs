@@ -6349,35 +6349,6 @@ pub struct GraphLinkRemovedEvent {
     pub id: GraphLinkId,
 }
 
-/// A live PipeWire link the backend has created for a graph link. Because
-/// `node.name` is not unique, one graph link may produce several of these.
-#[derive(Debug, Encode, Decode, Clone)]
-pub struct RuntimeLink {
-    /// The persistent graph link this connection fulfills.
-    pub graph_link: GraphLinkId,
-    /// The external node this connects to.
-    pub node: GlobalId,
-    /// A friendlier display name for that node, if available.
-    pub node_label: Option<String>,
-    /// The external port this connects to.
-    ///
-    /// Reported now that a link is a rule: one rule reaches every port it
-    /// matches, so which of them a connection actually landed on is no longer
-    /// something the rule can be read off to find out.
-    pub port: GlobalId,
-    /// The `port.name` of that port, if it has one.
-    pub port_name: Option<String>,
-    /// Whether the link is bound and active (vs. pending).
-    pub active: bool,
-}
-
-/// The full set of live links the backend currently maintains.
-#[derive(Debug, Encode, Decode)]
-pub struct RuntimeLinksEvent {
-    /// Every live link, across all graph links.
-    pub links: Vec<RuntimeLink>,
-}
-
 /// An object has left the PipeWire graph.
 ///
 /// One shape for nodes and for ports, since the variant that carries it says
@@ -6474,8 +6445,6 @@ pub enum StateEvent {
     /// A port left the PipeWire graph.
     #[musli(Text, name = "graph-port-removed")]
     GraphPortRemoved(GraphObjectRemovedEvent),
-    /// The set of live links the backend maintains has changed.
-    RuntimeLinksUpdated(RuntimeLinksEvent),
     /// A plugin has been added or changed.
     PluginUpdated(PluginUpdatedEvent),
     /// A plugin has been removed.
@@ -6585,7 +6554,6 @@ impl StateEvent {
             StateEvent::GraphNodeRemoved(_) => "graph-node-removed",
             StateEvent::GraphPortUpdated(_) => "graph-port-updated",
             StateEvent::GraphPortRemoved(_) => "graph-port-removed",
-            StateEvent::RuntimeLinksUpdated(_) => "runtime-links-updated",
             StateEvent::PluginUpdated(_) => "plugin-updated",
             StateEvent::PluginRemoved(_) => "plugin-removed",
             StateEvent::ConfigUpdated(_) => "config-updated",

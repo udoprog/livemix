@@ -1150,20 +1150,6 @@ pub(crate) struct GraphLink {
     pub(crate) enabled: bool,
 }
 
-/// A live PipeWire link the backend maintains for a graph link.
-#[derive(Debug, Clone)]
-pub(crate) struct RuntimeLink {
-    pub(crate) graph_link: GraphLinkId,
-    /// The node and the port this connection actually landed on. Both, because
-    /// one rule reaches every port it matches and "which ones" is the question
-    /// a rule cannot be read to answer.
-    pub(crate) node: GlobalId,
-    pub(crate) node_label: Option<String>,
-    pub(crate) port: GlobalId,
-    pub(crate) port_name: Option<String>,
-    pub(crate) active: bool,
-}
-
 /// One target's latest magnitudes, holding every analyzed channel end to end.
 #[derive(Debug)]
 struct TargetSpectrum {
@@ -1871,7 +1857,6 @@ struct GlobalState {
     // daemon built the graph in.
     graph_nodes: RefCell<BTreeMap<GlobalId, api::GraphNode>>,
     graph_ports: RefCell<BTreeMap<GlobalId, api::GraphPort>>,
-    runtime_links: RefCell<Vec<RuntimeLink>>,
     plugins: RefCell<Plugins>,
     /// The next identifier this model will draw for itself, on one that names
     /// its own.
@@ -2042,7 +2027,6 @@ impl GlobalState {
             graph_links: RefCell::new(BTreeMap::new()),
             graph_nodes: RefCell::new(BTreeMap::new()),
             graph_ports: RefCell::new(BTreeMap::new()),
-            runtime_links: RefCell::new(Vec::new()),
             plugins: RefCell::new(Plugins::default()),
             naming: Cell::new(None),
         }
@@ -5238,11 +5222,6 @@ impl Global {
     #[inline]
     pub(crate) fn graph_ports(&self) -> &RefCell<BTreeMap<GlobalId, api::GraphPort>> {
         &self.state.graph_ports
-    }
-
-    #[inline]
-    pub(crate) fn runtime_links(&self) -> &RefCell<Vec<RuntimeLink>> {
-        &self.state.runtime_links
     }
 
     #[inline]

@@ -145,8 +145,6 @@ pub enum ClientEvent {
     GraphPortUpdated(api::GraphPort),
     /// A port left the graph.
     GraphPortRemoved(GlobalId),
-    /// The set of live links the backend maintains has changed.
-    RuntimeLinksChanged,
     /// A host's plugin chain changed structurally: a plugin added, moved,
     /// bypassed, or shifted between the pre-fader and post-fader chains.
     ///
@@ -579,10 +577,6 @@ impl SharedClient {
 
         for port in shared.graph_ports().lock().values() {
             push(ClientEvent::GraphPortUpdated(port.clone()));
-        }
-
-        if !shared.runtime_links().lock().is_empty() {
-            push(ClientEvent::RuntimeLinksChanged);
         }
 
         // Existing chains need the same structural event as a newly changed

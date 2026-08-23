@@ -41,7 +41,7 @@ use crate::plugins::{ConfigKey, Inserts};
 use std::sync::atomic::AtomicU64;
 
 use crate::shared::{
-    AtomicState, AtomicTrack, ClientEvent, Health, RuntimeLink, SharedState, State, Timings,
+    AtomicState, AtomicTrack, ClientEvent, Health, SharedState, State, Timings,
 };
 
 const WANTED_BUFFER_SAMPLES: u32 = 128;
@@ -2151,8 +2151,6 @@ pub(crate) struct GraphLinkReconciler {
     /// pass diffs against so an unmoved graph produces no events at all.
     nodes_seen: BTreeMap<api::GlobalId, api::GraphNode>,
     ports_seen: BTreeMap<api::GlobalId, api::GraphPort>,
-    /// Last live-link snapshot pushed to shared state (for the UI detail view).
-    runtime_seen: Vec<RuntimeLink>,
     /// Set when the desired set or the graph model changed; drives a coalesced
     /// reconcile pass.
     dirty: bool,
@@ -3254,8 +3252,7 @@ impl Bridge {
                 ClientEvent::GraphNodeUpdated(_)
                 | ClientEvent::GraphNodeRemoved(_)
                 | ClientEvent::GraphPortUpdated(_)
-                | ClientEvent::GraphPortRemoved(_)
-                | ClientEvent::RuntimeLinksChanged => {
+                | ClientEvent::GraphPortRemoved(_) => {
                     // Produced by this backend from the graph model; ignore the
                     // echo.
                 }
@@ -3519,7 +3516,6 @@ impl Bridge {
         // links do: a link is asked for by global id, and this pass is what runs
         // again each time the registry answers with one.
         self.reconcile_device_links(node_id, stream)?;
-        self.publish_runtime_links(client, stream);
         Ok(())
     }
 
@@ -3559,41 +3555,6 @@ impl Bridge {
         }
 
         matches
-    }
-
-    /// Publish the current set of live links into shared state so the UI can
-    /// show, per node group, exactly what has been connected.
-    fn publish_runtime_links(&mut self, client: &SharedClient, stream: &Stream) {
-        let mut links = Vec::new();
-
-        for (&graph_link, per_port) in &self.graph.created {
-            for (&ext_port_global, live) in per_port {
-                // Resolve the port and the node behind it, for a friendly label
-                // and for the two ids; skip if it has already vanished.
-                let Some(port) = stream.graph_port(ext_port_global) else {
-                    continue;
-                };
-
-                let node = stream.graph_node(port.node);
-
-                links.push(RuntimeLink {
-                    graph_link,
-                    node: api::GlobalId::new(port.node.get()),
-                    node_label: node.and_then(|n| n.description().map(str::to_owned)),
-                    port: api::GlobalId::new(port.id.get()),
-                    port_name: port.name().map(str::to_owned),
-                    active: live.global.is_some(),
-                });
-            }
-        }
-
-        // Stable order so change detection and the UI stay steady.
-        links.sort_by_key(|l| (l.graph_link.get(), l.node.get(), l.port.get()));
-
-        if links != self.graph.runtime_seen {
-            self.graph.runtime_seen = links.clone();
-            client.shared().set_runtime_links(links);
-        }
     }
 
     /// Create/destroy PipeWire links so the graph matches the desired set.
