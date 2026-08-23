@@ -177,6 +177,22 @@ impl<V: Vtbl> Ptr<V> {
     }
 }
 
+impl<V: Vtbl> Clone for Ptr<V> {
+    /// **Counted, not copied.** A COM pointer is a reference, so a second one has
+    /// to say so: without the `AddRef` the two values would both give a reference
+    /// back on drop and the second would be releasing one that was never taken.
+    /// Which is also why this is written out rather than derived — a derived
+    /// `Clone` would copy the pointer and nothing else.
+    fn clone(&self) -> Self {
+        // SAFETY: A live object, since this value holds a reference to it.
+        unsafe {
+            (self.vtbl().unknown().AddRef)(self.as_raw());
+        }
+
+        Self { raw: self.raw }
+    }
+}
+
 impl<V: Vtbl> Drop for Ptr<V> {
     fn drop(&mut self) {
         // SAFETY: One reference was counted for this value, and this is where it

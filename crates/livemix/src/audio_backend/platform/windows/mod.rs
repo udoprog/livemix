@@ -54,6 +54,7 @@
 
 mod com;
 mod device;
+mod notify;
 mod publish;
 mod stream;
 mod transport;
@@ -144,6 +145,23 @@ impl<'a> AudioBackend<'a> {
 
     /// Run the audio backend, returning when it is asked to shut down.
     pub(crate) fn run(&mut self) -> Result<()> {
+        // **On this thread, and only this thread can ask.** MMCSS is what buys a
+        // guaranteed share of each scheduling period rather than merely a high
+        // priority, and it is registered against whoever calls it — so it cannot
+        // come through `realtime::promote`, which the control plane calls about
+        // a thread it is not. Held for the whole run and given back on the way
+        // out; see `realtime::ProAudio`.
+        let _pro_audio = realtime::ProAudio::join();
+
+        // Registered before the endpoints are opened, so a device that arrives
+        // during startup is not one nobody was listening for. Unregistered when
+        // this returns, by its own drop.
+        let notifications =
+            notify::Notifications::register(self.devices.enumerator(), self.notify.handle())
+                .context("listening for device changes")?;
+
+        let changed = notifications.changed().clone();
+
         let mut endpoints = self.open()?;
 
         // **Built before anything is started.** A running stream is one the
@@ -188,6 +206,19 @@ impl<'a> AudioBackend<'a> {
                 // standing so the doorbell does not spin the loop; what it is
                 // ringing about is queued in shared state and will still be
                 // there when there is something here to read it.
+            }
+
+            // **Read on this thread, whatever thread set it.** A notification
+            // callback does nothing but mark and ring; re-enumerating and
+            // republishing allocate and take locks, so they happen here.
+            if changed.take() {
+                tracing::debug!("Audio devices changed");
+
+                if let Err(error) = self.publisher.publish(self.client, &self.devices) {
+                    // Reported, not fatal: the patchbay being briefly out of date
+                    // is worth less than the cycle that is still running.
+                    tracing::warn!("Could not republish the endpoints: {error:#}");
+                }
             }
 
             endpoints.pump_in().context("reading the endpoints")?;

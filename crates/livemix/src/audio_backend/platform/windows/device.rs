@@ -80,6 +80,12 @@ pub(super) struct Devices {
 }
 
 impl Devices {
+    /// The enumerator itself, for the one thing that needs it beyond enumerating:
+    /// registering to be told when what it enumerates changes.
+    pub(super) fn enumerator(&self) -> &Ptr<IMMDeviceEnumerator> {
+        &self.enumerator
+    }
+
     pub(super) fn new() -> Result<Self> {
         let enumerator = com::create::<IMMDeviceEnumerator>(&MMDeviceEnumerator, CLSCTX_ALL)
             .context("opening the multimedia device enumerator")?;
