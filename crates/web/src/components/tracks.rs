@@ -39,7 +39,8 @@ use yew::virtual_dom::Key;
 
 use crate::Global;
 use crate::components::{
-    Block, Readout, Rotary, TransportBar, Waveform, insertion_toggle, row, tap_glyph, timecode,
+    Block, Choice, Readout, Rotary, Select, TransportBar, Waveform, insertion_toggle, row,
+    tap_glyph, timecode,
 };
 use crate::gain;
 use crate::l10n::{L10n, args};
@@ -4891,34 +4892,78 @@ impl Tracks {
             </>
         };
 
+        // **The spacings are behind one button showing the answer**, which is
+        // what every other closed choice in the application is
+        // (`components::Select`). They were a run of six, and a run of buttons
+        // is a column of which all but one are always wrong — here inside a menu
+        // that is already several sections tall, so the one question anybody
+        // opens it for was the longest thing in it.
+        //
+        // A `Select<f64>` rather than `NumberSelect`, which is this filled in
+        // for a *count*: a spacing is read in seconds or milliseconds depending
+        // on which side of a second it falls, and what it is held to is the
+        // ruler's business rather than a plain integer range.
         let stops = api::TracksConfig::GRIDS
             .into_iter()
-            .map(|grid| {
-                let onclick = link.callback(move |_: MouseEvent| Msg::SetGrid(grid));
+            .map(|grid| Choice::new(grid, grid_label(grid)).key(grid_label(grid)))
+            .collect::<Vec<_>>();
 
-                // Whole seconds as seconds and anything under one as a fraction
-                // of a second, which is how the numbers are actually said.
-                let label = if grid >= 1.0 {
-                    format!("{grid:.0}s")
-                } else {
-                    format!("{:.0}ms", grid * 1000.0)
-                };
+        // What the button reads. Whichever stop is in force, or the typed number
+        // when it is none of them — and nothing at all while the grid is off or
+        // musical, since the answer then is in another section and a button
+        // naming a spacing that is not being used is a second answer on screen.
+        let spacing = (config.has_grid() && config.bar().is_none()).then_some(current);
 
-                let on = config.has_grid() && config.bar().is_none() && grid == current;
+        // The field for a spacing none of the stops names, in the menu under
+        // them. Three quarters of a second is an ordinary thing to place against
+        // and was simply unreachable, which makes a run of stops a setting that
+        // only works for the material somebody happened to think of.
+        //
+        // `Select`'s own `extra`, so committing what was typed puts the menu
+        // away exactly as picking a stop does. It was a form row *outside* the
+        // list, where nothing marked it as the answer and what was in force had
+        // to be read off which stop was lit.
+        let custom = {
+            let link = link.clone();
+            let title = self.l10n.text("tracks-grid-custom");
+
+            Callback::from(move |close: Callback<()>| {
+                let link = link.clone();
+
+                // `onchange` rather than `oninput`, as `NumberSelect`'s is: a
+                // number is only a number once it is finished, and every
+                // keystroke of `0.75` is a grid on the way past.
+                let commit = Callback::from(move |e: Event| {
+                    let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+
+                    let Ok(grid) = input.value().trim().parse::<f64>() else {
+                        return;
+                    };
+
+                    if !(api::TracksConfig::MIN_GRID..=api::TracksConfig::MAX_GRID).contains(&grid)
+                    {
+                        return;
+                    }
+
+                    close.emit(());
+                    link.send_message(Msg::SetGrid(grid));
+                });
 
                 html! {
-                    <button
-                        key={label.clone()}
-                        type="button"
-                        class={classes!("menu-option", on.then_some("active"))}
-                        data-test="grid-stop"
-                        {onclick}
-                    >
-                        {label}
-                    </button>
+                    <input
+                        type="number"
+                        class="input-text"
+                        data-test="grid-spacing-custom"
+                        min={api::TracksConfig::MIN_GRID.to_string()}
+                        max={api::TracksConfig::MAX_GRID.to_string()}
+                        step="0.05"
+                        value={format!("{current}")}
+                        title={title.clone()}
+                        onchange={commit}
+                    />
                 }
             })
-            .collect::<Html>();
+        };
 
         // **A grid of beats, which is a different question about the same
         // lines.** Even seconds say where things are; beats say where they
@@ -4953,45 +4998,15 @@ impl Tracks {
                 {none}
 
                 <span class="form-hint">{self.l10n.text("tracks-grid-seconds")}</span>
-                <div class="menu-list">{stops}</div>
-
-                // **And any other interval, typed.** The stops are the ones
-                // worth reaching for rather than the whole of what a grid may
-                // be: three quarters of a second is an ordinary thing to place
-                // against and was simply unreachable, which makes a run of stops
-                // a setting that only works for the material somebody happened
-                // to think of.
-                //
-                // Beneath the stops rather than one more of them, because it is
-                // a different gesture — a number said, not a choice made — and
-                // it is drawn as the tempo below it is for exactly that reason.
-                // Nothing marks it as the answer: what is in force is whichever
-                // stop is lit, and none being lit is this field's number being
-                // the one in use.
                 <div class="menu-form">
-                    <label class="menu-field">
-                        <span class="form-hint">{self.l10n.text("tracks-grid-custom")}</span>
-                        <input
-                            type="number"
-                            class="input-text input-short"
-                            data-test="grid-custom"
-                            min={api::TracksConfig::MIN_GRID.to_string()}
-                            max={api::TracksConfig::MAX_GRID.to_string()}
-                            step="0.05"
-                            value={format!("{current}")}
-                            oninput={link.batch_callback(|e: InputEvent| {
-                                let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
-                                let grid = input.value().parse::<f64>().ok()?;
-
-                                // Half-typed is not a grid of nothing: an empty
-                                // field parses as no number at all and a lone
-                                // minus sign is on the way to one, so both leave
-                                // the ruler where it is rather than turning it
-                                // off under the hand.
-                                (grid > 0.0).then_some(Msg::SetGrid(grid))
-                            })}
-                        />
-                    </label>
+                    <Select<f64>
+                        current={spacing.unwrap_or(0.0)}
+                        options={stops}
+                        prompt={self.l10n.text("tracks-grid-spacing")}
+                        help={self.l10n.text("tracks-grid-spacing-hint")}
+                        onchange={link.callback(Msg::SetGrid)}
+                        test="grid-spacing"
+                        extra={custom} />
                 </div>
 
                 <span class="form-hint">{self.l10n.text("tracks-grid-beats")}</span>
@@ -6288,6 +6303,23 @@ fn span_label(span: f64) -> String {
         format!("{:.1}m", span / 60.0)
     } else {
         format!("{:.0}m", span / 60.0)
+    }
+}
+
+/// How far apart the grid's lines are, said in whichever unit reads.
+///
+/// Whole seconds as seconds and anything under one as a fraction of a second,
+/// which is how the numbers are actually said out loud — a quarter-second grid
+/// is "two fifty", not "nought point two five".
+///
+/// One function because the same string is the label on the answer *and* the
+/// name a browser test presses it by (`Choice::key`), and two spellings of a
+/// grid spacing would be a stop the test cannot find the day either moves.
+fn grid_label(grid: f64) -> String {
+    if grid >= 1.0 {
+        format!("{grid:.0}s")
+    } else {
+        format!("{:.0}ms", grid * 1000.0)
     }
 }
 

@@ -978,7 +978,16 @@ tracks-grid = Grid
 tracks-grid-none-hint = Nothing to land on but the playhead and other takes
 tracks-grid-off = No grid
 tracks-grid-seconds = Clock time
-tracks-grid-custom = Every (seconds)
+# The one button the spacings are behind, and what it is called when nothing has
+# been chosen. It reads the spacing in force — `250ms`, `1s` — and a spacing is a
+# number with a unit on it, which is the same in every language, so what is
+# translated is only the question.
+tracks-grid-spacing = Every
+tracks-grid-spacing-hint = How far apart the lines are. The stops are the ones worth reaching for; anything else is typed into the field under them, and three quarters of a second is an ordinary thing to place against.
+# The field under the stops, which is a tooltip now rather than a label: it
+# stands in the menu the stops are in, under a heading that already asks the
+# question, so what is left to say is the unit.
+tracks-grid-custom = Any other interval, in seconds
 tracks-grid-beats = Beats
 tracks-tempo-use = Use a tempo
 tracks-tempo-bpm = Tempo

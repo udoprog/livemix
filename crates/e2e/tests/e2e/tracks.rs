@@ -12,11 +12,13 @@ use e2e::prelude::*;
 const TRACKS_ENTRY: &str = "toolbar-tracks";
 const GRID_BUTTON: &str = "[data-test='grid']";
 
-/// The menu that button opens: one row per stop offered, and the field beside
-/// them for anything else.
-const GRID_STOP: &str = "[data-test='grid-stop']";
-const GRID_STOP_ON: &str = "[data-test='grid-stop'].active";
-const GRID_CUSTOM: &str = "[data-test='grid-custom']";
+/// The menu that button opens, and the one button in it the spacings are behind:
+/// it reads the spacing in force, and its own menu holds a row per stop plus the
+/// field for anything else.
+const GRID_SPACING: &str = "[data-test='grid-spacing']";
+const GRID_STOP: &str = "[data-test='select-option']";
+const GRID_STOP_ON: &str = "[data-test='select-option'].active";
+const GRID_CUSTOM: &str = "[data-test='grid-spacing-custom']";
 
 /// Making the first lane, which is a press on the *mixer*: a channel that is
 /// armed records, so arming one is what makes a lane for it. The tracks window
@@ -41,16 +43,20 @@ fn retype(text: &str) -> String {
     format!("\u{e010}{}{text}", "\u{e003}".repeat(12))
 }
 
-/// A grid is any interval in seconds, not only one of the stops the menu offers.
+/// A grid is any interval in seconds, not only one of the stops the menu offers
+/// — and the stops are behind one button showing the answer.
 ///
 /// The stops are the ones worth reaching for; a run of them with no way past it
 /// is a setting that only works for the material somebody happened to think of.
+/// They were a run of six standing open in a menu that is already three sections
+/// tall, which is the shape `components::Select` exists to replace: all but one
+/// of them is always wrong, and the one question anybody opens the menu for was
+/// the longest thing in it.
 ///
 /// What is asserted is the *stops*, not the field: a number typed into a field
 /// that never reaches the setting looks exactly like a field that works, and the
 /// stops are lit from the stored grid. So an interval typed here lighting the
-/// stop that means the same thing is the round trip through the model, and it is
-/// read without the menu having to be closed to ask.
+/// stop that means the same thing is the round trip through the model.
 #[tracing::instrument(skip_all)]
 pub async fn a_grid_can_be_any_interval_in_seconds(
     driver: &mut TestDriver,
@@ -59,31 +65,50 @@ pub async fn a_grid_can_be_any_interval_in_seconds(
     driver.wait_page("page-mix").await?;
     driver.open_window(TRACKS_ENTRY).await?;
 
+    // The grid menu, and the one button in it the spacings are behind. Nothing
+    // is on screen until it is pressed, which is the point of the change: the
+    // stops are a menu deeper than the question.
     driver.find_one_by(GRID_BUTTON).await?.click().await?;
+    driver.wait_count(GRID_STOP, 0).await?;
+
+    driver.press_nth(GRID_SPACING, 0).await?;
     driver.wait_count(GRID_CUSTOM, 1).await?;
 
+    // The camera for it. Left in: what this change is about is how short the
+    // grid menu reads with the stops behind a button, and a count of rows cannot
+    // say that.
+    driver.snapshot("grid-menu").await?;
+
+    // The stops are all there behind it: none of this removed the quick way to
+    // the usual answers.
+    driver.wait_count(GRID_STOP, 7).await?;
+
     // An interval that *is* one of the stops, typed rather than pressed.
-    // The stop lighting up is the model having taken it.
+    // Committing what was typed puts the menu away exactly as picking a stop
+    // does, which is what `Select`'s `extra` is handed the close for.
     driver
         .find_one_by(GRID_CUSTOM)
         .await?
-        .send_keys(&retype("2"))
+        .send_keys(&retype("2\u{e007}"))
         .await?;
 
+    driver.wait_count(GRID_CUSTOM, 0).await?;
+
+    // Opened again, the stop that means the same thing is lit — which is the
+    // model having taken it rather than the field having held it.
+    driver.press_nth(GRID_SPACING, 0).await?;
     driver.wait_texts(GRID_STOP_ON, ["2s"]).await?;
 
-    // And one that is not. No stop can be lit, because none of them is what
-    // is in force — which is exactly the case the field exists for.
+    // And one that is not. No stop can be lit, because none of them is what is
+    // in force — which is exactly the case the field exists for.
     driver
         .find_one_by(GRID_CUSTOM)
         .await?
-        .send_keys(&retype("0.75"))
+        .send_keys(&retype("0.75\u{e007}"))
         .await?;
 
+    driver.press_nth(GRID_SPACING, 0).await?;
     driver.wait_count(GRID_STOP_ON, 0).await?;
-
-    // The stops are still all there: none of this removed the quick way to
-    // the usual answers.
     driver.wait_count(GRID_STOP, 7).await?;
 
     Ok(())
