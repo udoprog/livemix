@@ -9,7 +9,6 @@
 // what it is: the PipeWire backend is the one that drives a cycle today. **This
 // line goes when the WASAPI backend drives one** — at which point anything still
 // dead is genuinely dead, and worth being told about.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 #[cfg(feature = "bundle")]
 mod bundle;

@@ -4,7 +4,6 @@
 // As `mixer`: some of this is named only by a backend's cycle, and a target with
 // no backend that has one re-exports it to nobody. Goes with the `dead_code`
 // allow at the crate root.
-#![cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 
 mod shared;
 pub(crate) use self::shared::{

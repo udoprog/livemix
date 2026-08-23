@@ -19,7 +19,6 @@
 // The mixer's surface, most of which only a backend's cycle ever names — so on a
 // target with no backend that has one, some of it is re-exported to nobody. Same
 // fact as the `dead_code` allow at the crate root, and it goes with it.
-#![cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 
 mod buffers;
 mod bus;

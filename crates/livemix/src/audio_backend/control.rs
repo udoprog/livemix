@@ -23,16 +23,36 @@
 
 use api::PortId as ApiPortId;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use api::{BusId as ApiBusId, Direction, GlobalId};
+use api::{BusId as ApiBusId, Direction, GlobalId, TrackId};
 
+use crate::SharedClient;
 use crate::mixer::{
     Analysis, Balance, BusData, BusId, Dynamics, PortChannel, PortIndex, Processor, Scratch, entry,
 };
 use crate::plugins::Inserts;
-use crate::shared::{AtomicState, Bus, BusInput, Port, PortOutput, SharedState};
+use crate::shared::{AtomicState, AtomicTrack, Bus, BusInput, Port, PortOutput, SharedState};
+
+/// What one track contributes to a pass, read out from under the tracks lock.
+///
+/// A named tuple rather than seven positional fields, because it is read back
+/// apart in [`refresh_tracks`] and a `.4` there says nothing about which handle
+/// it is.
+///
+/// The tap is an `Option` and the feed is not, which is the two halves of a lane
+/// said exactly: a lane may have nothing to record from, and one with nothing to
+/// play into is not a track here at all. See `shared::Track::feeds`.
+pub(crate) type TrackHandles = (
+    TrackId,
+    Option<api::TrackTarget>,
+    api::Insertion,
+    api::ChannelMap,
+    (api::TrackTarget, api::Insertion),
+    Arc<AtomicTrack>,
+    Arc<std::sync::atomic::AtomicU64>,
+);
 
 /// Attach one port's controls, layout and channel indices to the mixer.
 ///
@@ -343,5 +363,358 @@ pub(crate) fn remove_bus(mixer: &mut Processor, bus_id: ApiBusId) {
     // Map the moved bus to the correct id.
     if let Some(bus) = mixer.buses.get_mut(bus_id.index()) {
         mixer.to_bus.insert(bus.id, bus_id);
+    }
+}
+
+/// Put one chain of plugins into whatever hosts it.
+///
+/// `strip` answers where a port sits, which is the one thing a backend knows and
+/// this does not — everything else about a chain is the mixer's.
+pub(crate) fn attach_plugins(
+    mixer: &mut Processor,
+    host: api::ChainHost,
+    chain: &[crate::shared::Plugin],
+    strip: impl Fn(ApiPortId) -> Option<(usize, Direction)>,
+) {
+    match host {
+        api::ChainHost::Port { id } => {
+            let Some((slot, direction)) = strip(id) else {
+                return;
+            };
+
+            let inserts = match direction {
+                Direction::Input => mixer.inputs.get_mut(slot).map(|d| &mut d.inserts),
+                Direction::Output => mixer.outputs.get_mut(slot).map(|d| &mut d.inserts),
+            };
+
+            if let Some(inserts) = inserts {
+                inserts.attach(chain);
+            }
+        }
+        api::ChainHost::Bus { id } => {
+            let Some(bus_id) = mixer.to_bus.get(&id) else {
+                return;
+            };
+
+            let Some(bus) = mixer.buses.get_mut(bus_id.index()) else {
+                return;
+            };
+
+            bus.inserts.attach(chain);
+        }
+    }
+
+    mixer.refresh_sidechains();
+    mixer.refresh_taps();
+}
+
+/// Apply what solo means on this desk.
+///
+/// **Resolved here and not in the cycle**: whether anything is a monitor is a
+/// question about the desk's own list, and a process callback that had to walk it
+/// before it knew what a fader meant would be asking at the worst possible
+/// moment.
+pub(crate) fn apply_solo(mixer: &mut Processor, config: &api::SoloConfig) {
+    mixer.solo.insertion = config.insertion;
+    mixer.solo.ignores_mute = config.ignores_mute;
+    // Decibels are the setting; the audio path only ever wants the linear gain,
+    // so the conversion happens here rather than per cycle. `from_db` is exactly
+    // zero at the bottom of the range, which is what makes the default a memset
+    // rather than a multiply by something very small.
+    mixer.solo.dim = dsp::from_db(config.dim_db);
+    mixer.solo.level = dsp::from_db(config.level_db);
+    mixer.solo.routing = config.mode.resolve(mixer.outputs.iter().any(|d| d.monitor));
+}
+
+/// Everything that has to be true again once a pass has finished changing things.
+///
+/// Called at the end of a control-plane pass rather than after each change: every
+/// one of these is a whole-desk answer, and asking for it per event would be the
+/// same answer computed a dozen times.
+pub(crate) fn settle(mixer: &mut Processor) {
+    // After the chains, since a plugin tap is one of the three things that can
+    // reach an output port.
+    mixer.refresh_feeds();
+
+    // This also covers ports, buses, or links attached after the analyzer view
+    // that requested them.
+    mixer.sync_analyzer_requests();
+
+    // Analyzer settings arrive on this pass. Rebuild the shared coefficient bank
+    // here whenever the graph rate is already known, leaving only an actual
+    // rate transition to the process callback.
+    if mixer.graph_rate != 0 {
+        drop(mixer.spectrum.config(mixer.graph_rate));
+    }
+}
+
+/// Scratch the track pass reuses, so a desk full of takes does not allocate
+/// four vectors every time anything moves.
+///
+/// Held by the caller rather than made here for exactly that reason: this runs
+/// on every control-plane pass, and most passes change no tracks at all.
+#[derive(Default)]
+pub(crate) struct TrackScratch {
+    /// What was read out from under the tracks lock, so that the handles below
+    /// can be asked for without holding it. See [`refresh_tracks`].
+    pub(crate) read: Vec<TrackHandles>,
+    pub(crate) captures: Vec<crate::mixer::WantedCapture>,
+    pub(crate) playbacks: Vec<crate::mixer::WantedPlayback>,
+    /// Which tracks still exist, so the exchange can forget the rest.
+    pub(crate) live: HashSet<TrackId>,
+}
+
+pub(crate) fn refresh_tracks(
+    scratch: &mut TrackScratch,
+    mixer: &mut Processor,
+    client: &SharedClient,
+    strip: impl Fn(ApiPortId) -> Option<(usize, Direction)>,
+) {
+    let shared = client.shared();
+
+    // Whatever the graph is running. A track cannot be provisioned before
+    // the first cycle has established it, which is why this is asked every
+    // pass rather than once.
+    let rate = mixer.graph_rate;
+
+    if rate == 0 {
+        return;
+    }
+
+    let exchange = shared.exchange().clone();
+
+    // Read out whole and the lock let go before anything else is asked for.
+    // The strip handles below are behind the *ports* and *buses* mutexes,
+    // and taking one of those while holding this would be the only place in
+    // the mixer where two of them are held at once — which is how a lock
+    // order comes to exist and then to be inverted somewhere else.
+    let TrackScratch {
+        read,
+        captures,
+        playbacks,
+        live,
+    } = scratch;
+
+    read.clear();
+    captures.clear();
+    playbacks.clear();
+    live.clear();
+
+    // Read out whole and the lock let go before anything else is asked for.
+    // The strip handles below are behind the *ports* and *buses* mutexes,
+    // and taking one of those while holding this would be the only place in
+    // the mixer where two of them are held at once — which is how a lock
+    // order comes to exist and then to be inverted somewhere else.
+    {
+        let tracks = shared.tracks().lock();
+
+        // **A lane with no tap is not a track here at all.** It has nowhere
+        // to read from and nowhere to play into, so the mixer is never told
+        // about it — which also means the audio thread never learns that
+        // being detached is a state, and every walk goes on comparing a
+        // strip against a target that is definitely there.
+        // **A lane with no tap *and* no feed is not a track here at all.** It
+        // has nowhere to read from and nowhere to play into, so the mixer is
+        // never told about it — which also means the audio thread never
+        // learns that being detached is a state, and every walk goes on
+        // comparing a strip against a target that is definitely there.
+        //
+        // A lane with a feed and no tap is still a track: it records nothing
+        // and plays into the strip it was pointed at, which is a perfectly
+        // ordinary thing to want of a lane holding takes recorded elsewhere.
+        read.extend(tracks.values().filter_map(|t| {
+            let feeds = t.feeds()?;
+
+            Some((
+                t.id,
+                t.target,
+                t.insertion,
+                t.channels,
+                feeds,
+                t.control.clone(),
+                t.arrangement.clone(),
+            ))
+        }));
+    }
+
+    for &(id, target, insertion, channels_map, feeds, ref control, ref arrangement) in read.iter() {
+        // **A track that exists keeps its rings, whatever the graph is doing
+        // this pass.** Said before the width is asked for, and that ordering
+        // is the whole point: `live` is what `Exchange::retain` keeps, and
+        // it has to mean "this track is still a track" rather than "this
+        // track has a width right now".
+        //
+        // It meant the second thing, and the cost was a take that was
+        // created and never written to. A strip is momentarily absent from
+        // the graph on any reconfigure — a port being remapped, a bus not
+        // yet reached — so a single such pass dropped that track's ends;
+        // the pass after it provisioned a *fresh* pair and handed the audio
+        // thread the new producer, while the disk side went on holding the
+        // consumer of the old one, because it only claims when its own end
+        // is missing. Two ends of two different rings, no audio between
+        // them, and nothing anywhere to say so.
+        live.insert(id);
+
+        // How wide the strip is, which is how wide the take is.
+        //
+        // A strip that is not in this cycle's graph is restated at **the
+        // width it was last provisioned at** rather than dropped, for the
+        // same reason `live` is set above: `Captures::want` rebuilds its
+        // whole list from what it is handed, so a track missing from one
+        // pass loses its `Capture` — and the producer inside it — and the
+        // pass after that cannot get another, because a ring end is handed
+        // out once. Keeping it restated costs a comparison and a clone; it
+        // captures nothing while its strip is away, because nothing walks a
+        // strip the graph does not have.
+        //
+        // A track that has never been provisioned has no width to fall back
+        // to, and is genuinely nothing yet.
+        let (feed_target, feed_insertion) = feeds;
+        let held = exchange.formats(id);
+
+        // **Two widths, because the two ends of a lane need not be the same
+        // strip**: it captures at its tap and plays into its feed, and a feed
+        // pointed elsewhere has a layout of its own. A lane with no tap has
+        // no capture width and takes the feed's, which costs a ring nothing
+        // ever writes to and keeps the pair one shape.
+        let capture = match target.and_then(|t| track_width(&strip, mixer, t)) {
+            Some(channels) => channels,
+            None => match held {
+                Some(formats) => formats.capture.channels,
+                None => 0,
+            },
+        };
+
+        let playback = match track_width(&strip, mixer, feed_target) {
+            Some(channels) => channels,
+            None => match held {
+                Some(formats) => formats.playback.channels,
+                None => continue,
+            },
+        };
+
+        let formats = crate::tracks::Formats {
+            capture: crate::tracks::Format {
+                rate,
+                channels: if capture == 0 { playback } else { capture },
+            },
+            playback: crate::tracks::Format {
+                rate,
+                channels: playback,
+            },
+        };
+
+        if held != Some(formats) {
+            exchange.provision(id, formats);
+        }
+
+        let (capture_ring, playback_ring) = exchange.claim_audio(id);
+
+        // A lane with no tap captures nothing, and is simply not offered to
+        // the capture side; a ring with no writer is what it already was.
+        if let Some(target) = target {
+            captures.push(crate::mixer::WantedCapture {
+                id,
+                target,
+                insertion,
+                channels: channels_map,
+                control: control.clone(),
+                ring: capture_ring,
+            });
+        }
+
+        playbacks.push(crate::mixer::WantedPlayback {
+            id,
+            target: feed_target,
+            insertion: feed_insertion,
+            channels: channels_map,
+            control: control.clone(),
+            arrangement: arrangement.clone(),
+            width: usize::from(formats.playback.channels),
+            ring: playback_ring,
+        });
+    }
+
+    // Anything not restated above has gone, or has no strip to tap. Only the
+    // *unclaimed* ends go with it: an end already handed to the audio thread
+    // is owned by it and stays alive until `want` drops it below, which is
+    // what stops a track removed mid-cycle from pulling a buffer out from
+    // under a block being written.
+    exchange.retain(live);
+
+    // Drained rather than moved, so both vectors keep their storage for the
+    // next pass.
+    mixer.captures.want(captures.drain(..));
+    mixer.playbacks.want(playbacks.drain(..));
+}
+
+/// How wide a track's rings have to be, which is how wide the strip it taps is.
+///
+/// `None` for a strip that is not there or is carrying nothing: a ring of zero
+/// width would be a take with no frames in it.
+pub(crate) fn track_width(
+    strip: impl Fn(ApiPortId) -> Option<(usize, Direction)>,
+    mixer: &Processor,
+    target: api::TrackTarget,
+) -> Option<u8> {
+    let count = match target {
+        api::TrackTarget::Port { id } => {
+            let (slot, direction) = strip(id)?;
+
+            match direction {
+                Direction::Input => mixer.inputs.get(slot)?.channels.len(),
+                Direction::Output => mixer.outputs.get(slot)?.channels.len(),
+            }
+        }
+        api::TrackTarget::Bus { id } => {
+            let bus_id = mixer.to_bus.get(&id)?;
+            mixer.buses.get(bus_id.index())?.kind.channels()
+        }
+    };
+
+    u8::try_from(count.clamp(0, api::MAX_CHANNELS))
+        .ok()
+        .filter(|&c| c > 0)
+}
+
+/// Change one setting of one plugin, wherever its chain is hosted.
+///
+/// Separate from [`attach_plugins`] because it is the hot path of the two: a
+/// knob being turned sends one of these per movement, where a chain is attached
+/// only when its shape changes.
+pub(crate) fn set_plugin_setting(
+    mixer: &mut Processor,
+    host: api::ChainHost,
+    plugin_id: api::PluginId,
+    key: &crate::plugins::ConfigKey,
+    value: &api::Value,
+    strip: impl Fn(ApiPortId) -> Option<(usize, Direction)>,
+) {
+    match host {
+        api::ChainHost::Port { id } => {
+            let Some((slot, direction)) = strip(id) else {
+                return;
+            };
+
+            let inserts = match direction {
+                Direction::Input => mixer.inputs.get_mut(slot).map(|data| &mut data.inserts),
+                Direction::Output => mixer.outputs.get_mut(slot).map(|data| &mut data.inserts),
+            };
+
+            if let Some(inserts) = inserts {
+                inserts.set_setting(plugin_id, key, value);
+            }
+        }
+        api::ChainHost::Bus { id } => {
+            let Some(bus_id) = mixer.to_bus.get(&id) else {
+                return;
+            };
+
+            let Some(bus) = mixer.buses.get_mut(bus_id.index()) else {
+                return;
+            };
+
+            bus.inserts.set_setting(plugin_id, key, value);
+        }
     }
 }

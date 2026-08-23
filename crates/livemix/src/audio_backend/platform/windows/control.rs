@@ -95,6 +95,8 @@ pub(super) struct Control {
     /// Reused across ports rather than allocated per event; see
     /// `SharedState::dcas_riding`.
     dcas: Vec<std::sync::Arc<AtomicState>>,
+    /// The buffers one restatement of the recording tracks reuses.
+    tracks: control::TrackScratch,
     /// Every persistent link, as the client last said it.
     wanted: HashMap<GraphLinkId, Wanted>,
     /// Set when anything that decides a binding moved, so the pass that reopens
@@ -114,6 +116,10 @@ impl Control {
     /// the caller to reopen endpoints and rebuild its wait.
     pub(super) fn update(&mut self, client: &SharedClient, mixer: &mut Processor) -> Result<bool> {
         let mut moved = false;
+
+        // Chains to (re)attach once the pass is done, coalesced: a strip touched
+        // a dozen times in one burst is one attach.
+        let mut attach: Vec<api::ChainHost> = Vec::new();
 
         while let Some((_, event)) = client.next() {
             match event {
@@ -157,6 +163,11 @@ impl Control {
 
                     self.to_port.insert(id, mapping);
 
+                    // A port that has only just appeared has a chain waiting for
+                    // it in shared state with no event of its own, so every port
+                    // update re-adopts one.
+                    attach.push(api::ChainHost::Port { id });
+
                     // A port that changed width has different channels to bind:
                     // one that widened has a channel a rule was already written
                     // for, and one that narrowed has a channel whose binding has
@@ -189,6 +200,7 @@ impl Control {
                     };
 
                     control::attach_bus(mixer, &shared, &mut self.dcas, bus_id, bus);
+                    attach.push(api::ChainHost::Bus { id: bus_id });
                 }
                 ClientEvent::BusRemoved(bus_id) => control::remove_bus(mixer, bus_id),
                 ClientEvent::BusInputUpdated(bus_id, port) => {
@@ -266,11 +278,104 @@ impl Control {
                     self.dirty = true;
                     moved = true;
                 }
+                ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
+                    attach.push(host)
+                }
+                ClientEvent::PluginRemoved(..) => {
+                    // Which chain moved is not carried, so every one is asked
+                    // again — a chain is small and this is the control plane.
+                    for &id in self.to_port.keys() {
+                        attach.push(api::ChainHost::Port { id });
+                    }
+
+                    for bus in &mixer.buses {
+                        attach.push(api::ChainHost::Bus { id: bus.id });
+                    }
+                }
+                ClientEvent::PluginSettingChanged {
+                    host,
+                    plugin_id,
+                    key,
+                    value,
+                } => {
+                    let strips = self
+                        .to_port
+                        .iter()
+                        .map(|(&id, m)| (id, (m.slot, m.direction)))
+                        .collect::<HashMap<_, _>>();
+
+                    control::set_plugin_setting(mixer, host, plugin_id, &key, &value, |id| {
+                        strips.get(&id).copied()
+                    });
+                }
+                ClientEvent::AnalyzerSettingChanged {
+                    client_id,
+                    view_id,
+                    target,
+                    insertion,
+                    key,
+                    value,
+                } => mixer
+                    .spectrum
+                    .set_setting(client_id, view_id, target, insertion, key, value),
+                ClientEvent::AnalyzerViewRemoved { client_id, view_id } => {
+                    mixer.spectrum.remove_view(client_id, view_id);
+                }
+                ClientEvent::PluginOutViewChanged {
+                    client_id,
+                    view_id,
+                    host,
+                    plugin_id,
+                } => {
+                    mixer.set_plugin_out_view(client_id, view_id, host, plugin_id);
+                }
+                ClientEvent::PluginOutViewRemoved { client_id, view_id } => {
+                    mixer.remove_plugin_out_view(client_id, view_id);
+                }
+                ClientEvent::ConfigChanged(key) if key == api::SoloConfig::KEY => {
+                    let config = client.shared().solo_config();
+                    control::apply_solo(mixer, &config);
+                }
                 // Everything else is either something this backend has no answer
                 // for yet, or something that does not change what it runs.
                 _ => {}
             }
         }
+
+        if !attach.is_empty() {
+            attach.sort_unstable();
+            attach.dedup();
+
+            let shared = client.shared();
+            let plugins = shared.plugins().lock();
+
+            // Copied out of the map before the borrow of `self` below, since the
+            // resolver needs one too.
+            let strips = self
+                .to_port
+                .iter()
+                .map(|(&id, m)| (id, (m.slot, m.direction)))
+                .collect::<HashMap<_, _>>();
+
+            for host in attach {
+                let chain = plugins.get(&host).map(Vec::as_slice).unwrap_or_default();
+                control::attach_plugins(mixer, host, chain, |id| strips.get(&id).copied());
+            }
+        }
+
+        // Restated once per pass rather than tracked by a dirty flag: a desk whose
+        // tracks have not changed is a walk and no allocation.
+        {
+            let Self {
+                tracks, to_port, ..
+            } = self;
+
+            control::refresh_tracks(tracks, mixer, client, |id| {
+                to_port.get(&id).map(|m| (m.slot, m.direction))
+            });
+        }
+
+        control::settle(mixer);
 
         Ok(moved)
     }
