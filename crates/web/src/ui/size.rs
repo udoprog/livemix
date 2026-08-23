@@ -25,15 +25,40 @@ use yew::prelude::*;
 
 /// A [`ResizeObserver`] on one element, reporting what it measures.
 ///
-/// Held for as long as the component is on screen; dropping it detaches the
-/// callback the browser is holding.
+/// Held for as long as the component is on screen, and **it takes itself off**;
+/// see the `Drop` below.
 pub(crate) struct SizeWatch {
     observer: Option<ResizeObserver>,
     /// What is already being watched, so a re-render does not take the
     /// observation out and put it back; see [`SizeWatch::watch`].
     observed: Option<Element>,
-    /// Held only so it outlives the registration.
+    /// Held only so it outlives the registration, which the observer above is
+    /// what ends.
     _callback: Option<Closure<dyn FnMut(Array)>>,
+}
+
+/// **The watch ends with the thing that owns it, without anybody remembering.**
+///
+/// It used to be up to each component to call [`SizeWatch::disconnect`] from its
+/// own `destroy`, and four of the five did. The fifth is the tracks window,
+/// which is closed and opened as often as anything in the application — and
+/// what happens to a `ResizeObserver` whose `Closure` is dropped with a
+/// notification still to be delivered is not a missed callback but a panic:
+/// *closure invoked recursively or after being dropped*, out of a resize, with
+/// nothing on screen to say which component had gone.
+///
+/// A component owns the watch and the watch disappears with it. That is the
+/// rule the rest of the application keeps for anything registered with the
+/// browser, and the four explicit calls stay because they are the same act a
+/// moment earlier — at `destroy`, which is when a component stops being on
+/// screen rather than when its memory is given back — and `disconnect` is
+/// idempotent.
+impl Drop for SizeWatch {
+    fn drop(&mut self) {
+        // Before the fields go, so the observer is detached while the closure it
+        // would call is still alive to be called.
+        self.disconnect();
+    }
 }
 
 impl SizeWatch {

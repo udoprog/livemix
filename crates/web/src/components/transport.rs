@@ -184,9 +184,15 @@ pub(crate) struct TransportBar {
     /// every frame and would be rebuilt, nested `Select` and all, sixty times a
     /// second while somebody is reading it.
     on_grid_close: Callback<()>,
-    /// Held only so it outlives the registration: dropping it detaches the
-    /// callback the browser is holding.
-    _keydown: Option<Closure<dyn FnMut(KeyboardEvent)>>,
+    /// The document listener, held so that it outlives its registration **and so
+    /// that the registration can be taken off again**; see `destroy`.
+    ///
+    /// The comment here used to say that dropping it detaches the callback the
+    /// browser is holding. It does not: the browser goes on holding the function
+    /// it was handed, and what dropping a `Closure` does is make calling it a
+    /// panic — *closure invoked recursively or after being dropped*, from a
+    /// keystroke, with nothing on screen to say which component had gone.
+    keydown: Option<Closure<dyn FnMut(KeyboardEvent)>>,
 }
 
 impl Component for TransportBar {
@@ -219,7 +225,7 @@ impl Component for TransportBar {
         // On the *document*, because a shortcut you have to aim is not a
         // shortcut: space works from anywhere in the application, which is the
         // whole reason it is worth having.
-        let _keydown = ctx.props().shortcuts.then(|| {
+        let keydown = ctx.props().shortcuts.then(|| {
             let on_key = ctx.link().callback(Msg::Key);
 
             let closure =
@@ -248,8 +254,29 @@ impl Component for TransportBar {
             field: NodeRef::default(),
             grid_at: None,
             on_grid_close: ctx.link().callback(|()| Msg::GridMenu(None)),
-            _keydown,
+            keydown,
         }
+    }
+
+    /// **Take the document listener off with the bar.**
+    ///
+    /// A `Closure` handed to `addEventListener` is a function the browser goes
+    /// on holding: dropping it does not detach anything, it makes the next call
+    /// a panic. This bar is the toolbar's, and the toolbar is mounted for as
+    /// long as the page is — which is why it went unnoticed, and is no reason
+    /// for it to be the one listener in the application that is never taken
+    /// back. The same shape `ui::ContextMenu` and `components::ControlMenu`
+    /// keep.
+    fn destroy(&mut self, _: &Context<Self>) {
+        let (Some(keydown), Some(document)) = (
+            self.keydown.take(),
+            web_sys::window().and_then(|w| w.document()),
+        ) else {
+            return;
+        };
+
+        _ = document
+            .remove_event_listener_with_callback("keydown", keydown.as_ref().unchecked_ref());
     }
 
     fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
