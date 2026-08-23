@@ -17,6 +17,16 @@ use tokio::net::TcpListener;
 /// Ctrl-C still gives a prompt back rather than something to wonder about.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Parse a backend name, listing every one livemix knows when it is not one.
+///
+/// A parser rather than one of clap own value enums: the list lives in `api`,
+/// which knows nothing about clap, and restating it here would be a second place
+/// for a backend to be spelled.
+fn audio_backend(name: &str) -> Result<api::AudioBackendKind, String> {
+    name.parse()
+        .map_err(|error: api::UnknownAudioBackend| error.to_string())
+}
+
 #[derive(Parser)]
 struct Args {
     /// Address to bind to, as `host:port`.
@@ -78,6 +88,18 @@ struct Args {
     /// what is stored there overrules this, in either direction.
     #[clap(long)]
     no_realtime: bool,
+    /// Which audio backend to run on.
+    ///
+    /// Every backend livemix knows is accepted here, whether or not this build
+    /// contains it: a name this build cannot run is reported rather than
+    /// refused, because whether a backend is available is a fact about the
+    /// machine this minute and a daemon that is down comes back.
+    ///
+    /// Only the default: the setting can be changed from the settings window and
+    /// what is stored there overrules this, in either direction. Changing it does
+    /// not need a restart — the audio thread is started again on the new one.
+    #[clap(long, value_parser = audio_backend)]
+    audio_backend: Option<api::AudioBackendKind>,
     /// Install a desktop entry and icon for the current user, then exit.
     ///
     /// The entry launches whatever binary installed it, so running this from a
@@ -338,6 +360,10 @@ async fn run(args: Args) -> Result<Exit> {
 
     if args.no_realtime {
         app = app.without_realtime();
+    }
+
+    if let Some(backend) = args.audio_backend {
+        app = app.with_audio_backend(backend);
     }
 
     if let Some(dir) = &args.serve {

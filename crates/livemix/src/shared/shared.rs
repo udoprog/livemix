@@ -7392,9 +7392,20 @@ pub(crate) struct GraphClock {
     /// can answer that. Written by the control plane, unlike everything above it,
     /// which the audio backend publishes.
     pub(crate) realtime_wanted: bool,
-    /// How the audio thread's priority was actually come by, which is not the
+    /// How the audio thread`s priority was actually come by, which is not the
     /// same question as what was asked for above.
     pub(crate) realtime: api::Realtime,
+    /// Which audio backend livemix means to run: the stored setting resolved
+    /// against how the process was launched.
+    ///
+    /// **Not the same as what is running**, and the difference is the whole
+    /// point of reporting both. A backend named here that is not running below
+    /// is a setting waiting on something outside livemix — a daemon to come up,
+    /// or a build that has it — and it is deliberately left standing rather than
+    /// corrected. Written by the control plane.
+    pub(crate) backend_wanted: Option<api::AudioBackendKind>,
+    /// Which backend is actually running, or `None` when none is.
+    pub(crate) backend: Option<api::AudioBackendKind>,
 }
 
 /// How many published windows are kept.

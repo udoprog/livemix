@@ -17,7 +17,9 @@ mod bundle;
 mod serve_dir;
 
 mod audio_backend;
-pub(crate) use audio_backend::AudioBackend;
+pub(crate) use audio_backend::{
+    AudioBackend, audio_backend_is_compiled, audio_backend_statuses, preferred_audio_backend,
+};
 
 mod interfaces;
 

@@ -18,4 +18,7 @@
 //! [`Transport`]: crate::mixer::Transport
 
 mod platform;
-pub(crate) use self::platform::AudioBackend;
+pub(crate) use self::platform::{
+    AudioBackend, is_compiled as audio_backend_is_compiled, preferred as preferred_audio_backend,
+    statuses as audio_backend_statuses,
+};

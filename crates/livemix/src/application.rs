@@ -12,7 +12,10 @@ use tokio::signal::ctrl_c;
 use tokio::sync::oneshot;
 use tokio::time;
 
-use crate::{AudioBackend, Db, GainSampler, Shared, SharedClient, SpectrumSampler, Wake};
+use crate::{
+    AudioBackend, Db, GainSampler, Shared, SharedClient, SpectrumSampler, Wake,
+    audio_backend_is_compiled, audio_backend_statuses, preferred_audio_backend,
+};
 
 /// How often the tray is told what the DSP is doing. The same rate a connected
 /// websocket is told at, since the two are read side by side and a tray which
@@ -104,6 +107,20 @@ impl AudioRestart {
 
     /// Note that a backend has just been started.
     fn started(&mut self) {
+        self.since = time::Instant::now();
+    }
+
+    /// Start the count over, for a backend that was *asked* to stop.
+    ///
+    /// **Not the same as [`AudioRestart::started`], and deliberately the
+    /// opposite of it.** That one says a backend is now running, so the next
+    /// failure is judged by how long it lasted; this says the stop about to
+    /// happen was not a failure at all. Somebody choosing a different backend
+    /// must not be made to wait out a backoff that exists to stop a dead daemon
+    /// being hammered, and must not inherit a budget the dead one had spent.
+    fn asked_for(&mut self) {
+        self.delay = Self::FIRST;
+        self.left = Self::ATTEMPTS;
         self.since = time::Instant::now();
     }
 
@@ -225,6 +242,10 @@ pub struct Application<F = Pending<Exit>> {
     listener: TcpListener,
     without_audio: bool,
     realtime: bool,
+    /// Which audio backend the process was launched with, or `None` for no
+    /// opinion — which defers to whatever this build prefers. Only the default:
+    /// a stored choice overrules it. See [`Application::with_audio_backend`].
+    audio_backend: Option<api::AudioBackendKind>,
     systray: Option<systray::Handle>,
     autostart: Option<Arc<autostart::Autostart>>,
     launched: Option<api::Bind>,
@@ -252,6 +273,7 @@ impl Application {
             // this is only what livemix does before anybody has said.
             realtime: true,
             without_audio: false,
+            audio_backend: None,
             systray: None,
             autostart: None,
             launched: None,
@@ -370,6 +392,23 @@ impl Application {
         self.realtime = false;
         self
     }
+
+    /// Run on a named audio backend rather than whichever this build prefers.
+    ///
+    /// Only the *default*: a stored choice overrules it, in either direction,
+    /// and the backend can be changed while livemix runs — the audio thread is
+    /// restarted onto the new one, which is a thing livemix already does
+    /// whenever a daemon goes away.
+    ///
+    /// **A backend this build does not have is not corrected here.** It is
+    /// reported and left standing, because whether a backend can run is a fact
+    /// about the machine this minute and the answer somebody gave should still
+    /// be there when it changes.
+    #[inline]
+    pub fn with_audio_backend(mut self, backend: api::AudioBackendKind) -> Self {
+        self.audio_backend = Some(backend);
+        self
+    }
 }
 
 impl<F> Application<F>
@@ -392,6 +431,7 @@ where
             listener: self.listener,
             without_audio: self.without_audio,
             realtime: self.realtime,
+            audio_backend: self.audio_backend,
             systray: self.systray,
             autostart: self.autostart,
             launched: self.launched,
@@ -528,10 +568,23 @@ where
         let mut audio_thread = None;
         let mut realtime_applied = None;
 
+        // Which backend the running thread was started on, so a stored choice
+        // that changes can be noticed as a *change* rather than re-applied every
+        // time anything else in the config row moves.
+        let mut running_backend = None;
+
         // Read out before the loop because `self` is taken apart on the way into
         // it, and because this is only the *default*, which is a different thing
         // from what is wanted: see `sync_realtime`.
         let realtime_default = self.realtime;
+
+        // The same, and for the same reason: `--audio-backend` says what to run
+        // before anybody has stored a choice, and the stored one overrules it.
+        let backend_default = self.audio_backend;
+
+        // Read out for the same reason `realtime_default` is: `self` does not
+        // survive into the loop below.
+        let without_audio = self.without_audio;
 
         // Asked here rather than where a device is made, which is on the audio
         // thread: the answer is a `stat`, and a device names an icon only when
@@ -556,7 +609,7 @@ where
             let audio_client = audio_client.clone();
             let icon = icon.clone();
 
-            move || -> Result<(
+            move |kind: api::AudioBackendKind| -> Result<(
                 oneshot::Receiver<realtime::Thread>,
                 oneshot::Receiver<Result<()>>,
             )> {
@@ -595,6 +648,7 @@ where
 
                             let result = (|| -> Result<()> {
                                 let mut audio_backend = AudioBackend::new(
+                                    Some(kind),
                                     &audio_shutdown,
                                     &audio_notify,
                                     &audio_client,
@@ -616,8 +670,22 @@ where
             }
         };
 
-        if !self.without_audio {
-            let (has_started, has_finished) = start_audio()?;
+        if !without_audio {
+            // Said once, at the level a fault is looked for at. "livemix will not
+            // make a sound" is most often "this build has no backend for that",
+            // and this is the line that answers it without anybody having to
+            // guess from a compile-time list they cannot see.
+            for status in audio_backend_statuses() {
+                tracing::debug!(
+                    backend = %status.kind,
+                    available = status.availability.is_available(),
+                    "Audio backend"
+                );
+            }
+
+            let kind = wanted_backend(&audio_client, backend_default);
+            tracing::info!("Audio backend: {kind}");
+            let (has_started, has_finished) = start_audio(kind)?;
 
             audio_thread = Some(
                 has_started
@@ -625,6 +693,8 @@ where
                     .context("audio thread went away before it started")?,
             );
 
+            running_backend = Some(kind);
+            publish_backend(&audio_client, Some(kind), Some(kind));
             audio.set(Fuse::new(audio_finished(has_finished)));
         }
 
@@ -718,6 +788,41 @@ where
                     if let Some(thread) = audio_thread {
                         sync_realtime(thread, &client, realtime_default, &mut realtime_applied).await;
                     }
+
+                    // **A backend chosen while livemix runs is applied by
+                    // starting the audio thread again on it** — the same path a
+                    // daemon going away already takes, which is why there is
+                    // nothing here but a stop and a note that it was asked for.
+                    if !without_audio {
+                        let wanted = wanted_backend(&client, backend_default);
+
+                        match running_backend {
+                            // Running the wrong one. Stopping it is enough: the
+                            // branch that notices resolves the setting again.
+                            Some(current) if current != wanted => {
+                                tracing::info!(
+                                    "Audio backend changed from {current} to {wanted}"
+                                );
+
+                                restarts.asked_for();
+                                audio_shutdown.signal()?;
+                            }
+                            // Nothing running and nothing scheduled, because the
+                            // attempts ran out. A new choice is a new reason to
+                            // try, and it starts with a fresh budget — the last
+                            // one was spent on a different backend.
+                            None if restart.is_empty() => {
+                                tracing::info!("Trying {wanted} after giving up earlier");
+
+                                restarts.asked_for();
+                                restart.set(Fuse::new(time::sleep(AudioRestart::FIRST)));
+                            }
+                            // Either it is already what was asked for, or an
+                            // attempt is already on its way and will resolve the
+                            // setting for itself.
+                            _ => {}
+                        }
+                    }
                 }
                 () = flush.as_mut() => {
                     db.flush(&client).await.context("persisting configuration")?;
@@ -793,9 +898,11 @@ where
                 // here — the faders, the routes, the takes on disk — so what
                 // happens is another backend, after a wait; see [`AudioRestart`].
                 //
-                // A clean return is treated the same way. It only happens when
-                // the backend was *asked* to stop, and the only thing that asks
-                // is the shutdown below the loop, which is not reached from here.
+                // A clean return is treated the same way. It happens when the
+                // backend was *asked* to stop, which is either the shutdown below
+                // the loop (not reached from here) or somebody having chosen a
+                // different backend — and that one wants exactly this path, since
+                // starting another one is the whole point of it.
                 result = audio.as_mut() => {
                     match result {
                         Ok(()) => tracing::warn!("{AUDIO_THREAD} stopped"),
@@ -814,14 +921,47 @@ where
                     // against.
                     audio_thread = None;
                     realtime_applied = None;
+                    running_backend = None;
+
+                    // **Out of attempts is not out of livemix.** This used to end
+                    // the process, which is the wrong answer for the case it
+                    // happens in: a backend that will not start is usually a
+                    // daemon that is not running, and a mixer that exits over that
+                    // cannot be there when the daemon comes back — nor can the
+                    // web UI that was going to say what was wrong. So the desk
+                    // stays up with nothing under it, and choosing a backend from
+                    // the settings page is what asks again; see the config branch
+                    // above.
+                    // **A backend this build does not have is not worth waiting
+                    // for.** The backoff exists for a daemon that is coming back;
+                    // nothing is coming back here, so trying eight times only
+                    // fills the log with the same line. Said once, and then
+                    // livemix sits and waits for somebody to choose differently.
+                    let wanted = wanted_backend(&client, backend_default);
+
+                    // Nothing running, but what is *wanted* has not changed —
+                    // and the two disagreeing is exactly the state a settings
+                    // page draws as an error. Clearing both would draw it as an
+                    // absence instead, which says nothing is wrong.
+                    publish_backend(&client, Some(wanted), None);
+
+                    if !audio_backend_is_compiled(wanted) {
+                        tracing::error!(
+                            "This build has no {wanted} audio backend, so livemix is running \
+                             with no audio. The setting is left as it is; choose a backend \
+                             livemix has, or run a build that has this one."
+                        );
+
+                        continue;
+                    }
 
                     let Some(delay) = restarts.next() else {
                         tracing::error!(
-                            "{AUDIO_THREAD} could not be started again; giving up"
+                            "{AUDIO_THREAD} would not start; livemix is running with no audio. \
+                             Choose a backend to try again."
                         );
 
-                        exit = Exit::Quit;
-                        break;
+                        continue;
                     };
 
                     tracing::info!("Starting {AUDIO_THREAD} again in {delay:?}");
@@ -831,7 +971,11 @@ where
                 // thread is the process being out of them, which is not something
                 // waiting fixes.
                 () = restart.as_mut() => {
-                    let (has_started, has_finished) = start_audio()?;
+                    // Resolved again here rather than remembered, so an attempt
+                    // that was scheduled before somebody changed the setting
+                    // comes up on what is wanted now.
+                    let kind = wanted_backend(&client, backend_default);
+                    let (has_started, has_finished) = start_audio(kind)?;
 
                     audio_thread = Some(
                         has_started
@@ -839,6 +983,8 @@ where
                             .context("audio thread went away before it started")?,
                     );
 
+                    running_backend = Some(kind);
+                    publish_backend(&client, Some(kind), Some(kind));
                     restarts.started();
 
                     audio.set(Fuse::new(audio_finished(has_finished)));
@@ -932,6 +1078,41 @@ where
 /// round trip.
 ///
 /// Nothing here fails. Being refused is the ordinary state of a machine that has
+/// Say which backend livemix means to run, and which one actually is.
+///
+/// **Two values rather than one, because their disagreeing is the whole report.**
+/// Wanted with nothing running is a setting waiting on something outside livemix;
+/// the pair is what lets a client say so instead of drawing an absence.
+fn publish_backend(
+    client: &SharedClient,
+    wanted: Option<api::AudioBackendKind>,
+    running: Option<api::AudioBackendKind>,
+) {
+    client.shared().update_graph_clock(|clock| {
+        clock.backend_wanted = wanted;
+        clock.backend = running;
+    });
+}
+
+/// Which backend livemix should be running.
+///
+/// **Stored overrules launched, and neither is corrected for what this build can
+/// actually do.** A row naming a backend this machine cannot run right now is
+/// still the answer somebody gave, and it becomes runnable again the moment the
+/// daemon is back — so it is reported and left standing rather than replaced.
+/// See `AudioBackend::new`, which is where naming an impossible one is refused.
+fn wanted_backend(
+    client: &SharedClient,
+    default: Option<api::AudioBackendKind>,
+) -> api::AudioBackendKind {
+    client
+        .shared()
+        .graph_config()
+        .backend
+        .or(default)
+        .unwrap_or_else(preferred_audio_backend)
+}
+
 /// not been set up for realtime audio, and a mixer that would not start over it
 /// would be useless on most desks, so it is said once, in a log line, and
 /// reported to every browser through the same [`api::Realtime`] the settings page
