@@ -83,6 +83,23 @@ const MAX_SPAN: f64 = 3600.0;
 /// unreachable.
 const ZOOM_STEP: f64 = 1.25;
 
+/// The spans the zoom menu offers, in seconds.
+///
+/// **Stops on a continuous zoom, not the zoom itself.** The wheel moves the view
+/// by a proportion per notch and always will; these are the handful worth being
+/// able to *ask* for by name — a take, a phrase, a verse, a song, a set — where
+/// spinning to them is a dozen notches and a look at the reading each time.
+///
+/// Held inside [`MIN_SPAN`]/[`MAX_SPAN`] by construction, so a stop nobody can
+/// reach is a compile-time impossibility rather than a clamp nobody notices.
+const ZOOM_STOPS: [f64; 6] = [5.0, 15.0, 60.0, 300.0, 900.0, 3600.0];
+
+/// How much more than the material a fit shows.
+///
+/// A view exactly as long as the tape ends the last take at its own edge, where
+/// it reads as one the window has cut off rather than one that stops there.
+const FIT_MARGIN: f64 = 1.05;
+
 /// The most columns a waveform is worth drawing across the whole view.
 ///
 /// What decides which resolution of a take's summary a lane asks for: the view
@@ -667,6 +684,17 @@ pub(crate) enum Msg {
     CarryOverLane(TrackId),
     CarryOffLane(TrackId),
     CarryDropLane(TrackId),
+    /// Put the zoom menu up where the pointer is, or take it down. A
+    /// right-click on the reading, which is where a hand already is when the
+    /// view is the question.
+    ZoomMenu(Option<(f64, f64)>),
+    /// Show this much of the timeline, whatever the wheel had it at.
+    SetSpan(f64),
+    /// Show all of it, which is the one span that is not a number somebody
+    /// could have picked: it depends on what has been recorded.
+    ZoomToFit,
+    /// What a zoom holds still.
+    SetZoomFocus(api::ZoomFocus),
     /// Open the menu that says what a drag lands on, or close it.
     SnapMenu(bool),
     /// What a drag lands on.
@@ -1012,6 +1040,8 @@ pub(crate) struct Tracks {
     /// opens, carrying everything the head may have given up for height — and
     /// where the press that opened it landed.
     menu_lane: Option<Aimed<TrackId>>,
+    /// Where the zoom menu was asked for, while it is up.
+    zoom_menu: Option<(f64, f64)>,
     /// A lane being carried up or down the column, and where it would land.
     ///
     /// **Both halves, like the mixer's own strip drag** (`components::Drag`): a
@@ -1143,6 +1173,7 @@ impl Component for Tracks {
             drag: None,
             picking: None,
             menu_lane: None,
+            zoom_menu: None,
             lane_drag: None,
             anchor: NodeRef::default(),
             pointing: None,
@@ -1334,6 +1365,56 @@ impl Component for Tracks {
 
                 self.span = next;
                 self.focus_view(focus, held);
+                true
+            }
+            Msg::ZoomMenu(at) => {
+                if self.zoom_menu == at {
+                    return false;
+                }
+
+                self.zoom_menu = at;
+                true
+            }
+            // **Through the same hold the wheel uses.** A span set from a list
+            // is still a zoom, so what stays put is still whatever
+            // `ZoomFocus` says — a stop that snapped the view back to the start
+            // would be the one way of zooming that loses your place.
+            Msg::SetSpan(span) => {
+                self.zoom_menu = None;
+                self.set_span(span);
+                true
+            }
+            Msg::ZoomToFit => {
+                self.zoom_menu = None;
+
+                // A tape with nothing on it fits at whatever livemix comes up
+                // with: there is no material to measure, and a view of no
+                // seconds is a view of nothing at all.
+                let rate = self.samples.samples().borrow().sample_rate();
+                let rate = if rate == 0 { 48_000.0 } else { f64::from(rate) };
+                let end = self.last_take() as f64 / rate;
+
+                if end <= 0.0 {
+                    self.set_span(DEFAULT_SPAN);
+                    return true;
+                }
+
+                // A little more than the material, so the last take ends inside
+                // the view rather than exactly at its edge — where it reads as
+                // one that has been cut off by the window.
+                self.span = (end * FIT_MARGIN).clamp(MIN_SPAN, MAX_SPAN);
+                self.start = 0.0;
+                true
+            }
+            Msg::SetZoomFocus(focus) => {
+                let mut next = self.global.tracks_config();
+
+                if next.zoom_focus == focus {
+                    return false;
+                }
+
+                next.zoom_focus = focus;
+                self.store_tracks(next);
                 true
             }
             Msg::ToggleArm(track_id) => {
@@ -3167,7 +3248,15 @@ impl Tracks {
         // proportion per notch — so there are no stops to draw, and what is
         // worth saying is simply where it has got to.
         let zoom = html! {
-            <readout class="tracks-span" data-test="tracks-span">
+            <readout
+                class="tracks-span clickable"
+                data-test="tracks-span"
+                title={self.l10n.text("tracks-zoom-hint")}
+                oncontextmenu={link.callback(|e: MouseEvent| {
+                    e.prevent_default();
+                    Msg::ZoomMenu(Some((f64::from(e.client_x()), f64::from(e.client_y()))))
+                })}
+            >
                 {span_label(self.span)}
             </readout>
         };
@@ -3180,6 +3269,7 @@ impl Tracks {
                 {row([snap, grid])}
                 {self.snap_menu(ctx)}
                 <section class="tracks-zoom">{zoom}</section>
+                {self.zoom_menu(ctx)}
                 {self.picker(ctx)}
                 {self.point_picker(ctx)}
             </section>
@@ -4981,6 +5071,108 @@ impl Tracks {
     /// and a question you answer by opening a menu is one you answer by not
     /// bothering. What is *in* here is a setting about the ruler, and that is
     /// the one thing this used to be mixed up with.
+    /// Common places to stand, for a zoom that is otherwise a wheel.
+    ///
+    /// **Stops offered, not stops imposed.** The zoom is continuous and stays
+    /// that way — a run of buttons would be a list of places you are allowed to
+    /// stand, which is what it used to be and what the wheel replaced. What a
+    /// menu adds is the ability to *ask* for a span by name: spinning from a
+    /// take to a set is a dozen notches and a look at the reading each time.
+    ///
+    /// Asked for by right-clicking the reading, because that is the thing on
+    /// screen the question is about — the same gesture the toolbar's clock
+    /// answers with the grid.
+    fn zoom_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some(at) = self.zoom_menu else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+        let focus = self.zoom_focus();
+
+        // Marked against what is *drawn*, not against the number: the reading
+        // says `1.0m` for a range of spans, and a stop lit only on an exact
+        // match would be one that goes out while the reading beside it still
+        // says the same thing.
+        let showing = span_label(self.span);
+
+        let stops = ZOOM_STOPS.into_iter().map(|span| {
+            let label = span_label(span);
+            let on = label == showing;
+
+            html! {
+                <button
+                    key={label.clone()}
+                    type="button"
+                    class={classes!("menu-option", on.then_some("active"))}
+                    data-test="zoom-stop"
+                    onclick={link.callback(move |_: MouseEvent| Msg::SetSpan(span))}
+                >
+                    {label}
+                </button>
+            }
+        });
+
+        // The same two message keys the settings page names them by, so the
+        // menu and the page cannot come to call one answer two things.
+        let focuses = api::ZoomFocus::ALL.into_iter().map(|choice| {
+            let on = choice == focus;
+
+            let key = match choice {
+                api::ZoomFocus::Playhead => "tracks-zoom-focus-playhead",
+                api::ZoomFocus::Pointer => "tracks-zoom-focus-pointer",
+            };
+
+            html! {
+                <button
+                    key={key}
+                    type="button"
+                    class={classes!("menu-option", on.then_some("active"))}
+                    data-test="zoom-focus"
+                    data-choice={key}
+                    onclick={link.callback(move |_: MouseEvent| Msg::SetZoomFocus(choice))}
+                >
+                    {self.l10n.text(key)}
+                </button>
+            }
+        });
+
+        html! {
+            <ContextMenu
+                icon="magnifying-glass"
+                prompt={self.l10n.text("tracks-zoom")}
+                {at}
+                on_close={link.callback(|()| Msg::ZoomMenu(None))}
+            >
+                <span class="form-hint">{self.l10n.text("tracks-zoom-span")}</span>
+                <div class="menu-list">
+                    {for stops}
+
+                    // **The one span that is not a number somebody could have
+                    // picked**, since it depends on what has been recorded — so
+                    // it stands with the stops rather than above them, and is
+                    // never marked: what it answers is a moment ago rather than
+                    // a state the view is in.
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="zoom-fit"
+                        onclick={link.callback(|_: MouseEvent| Msg::ZoomToFit)}
+                    >
+                        {self.l10n.text("tracks-zoom-fit")}
+                    </button>
+                </div>
+
+                // **What a zoom holds still**, which is the other half of the
+                // question and is a stored setting the settings page also
+                // writes: the menu for the press, the page for the explanation,
+                // which is the arrangement the buffer size already has.
+                <span class="form-hint">{self.l10n.text("tracks-zoom-focus")}</span>
+                <div class="menu-list">{for focuses}</div>
+            </ContextMenu>
+        }
+    }
+
     /// What a take is placed against, put up by the grid button in the head.
     ///
     /// The menu itself is `components::GridMenu`, because the *readout* opens it
@@ -6088,6 +6280,44 @@ impl Tracks {
     }
 
     /// What one strip is called.
+    /// Show this much of the timeline, keeping whatever `ZoomFocus` says still.
+    ///
+    /// The same hold the wheel takes, said once: a span set from the menu and a
+    /// span reached by spinning are one thing, and a stop that snapped the view
+    /// back to the start would be the one way of zooming that loses your place.
+    fn set_span(&mut self, span: f64) {
+        let next = span.clamp(MIN_SPAN, MAX_SPAN);
+
+        if next == self.span {
+            return;
+        }
+
+        // Worked out before the span changes, for the reason `Msg::Zoom` does
+        // it there: after the change the old span is gone and there is nothing
+        // left to say where the held point was.
+        let playhead = self.playhead();
+        let held = ((playhead - self.start) / self.span).clamp(0.0, 1.0);
+
+        self.span = next;
+        self.focus_view(playhead, held);
+    }
+
+    /// Where the last take on any lane ends, in frames.
+    ///
+    /// **The end of the material, not the end of the view**, which is what a fit
+    /// is fitting to. The same question `TransportBar::last_take` asks of the
+    /// same model, and zero for a session with nothing on it.
+    fn last_take(&self) -> u64 {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .flat_map(|track| track.snippets.values())
+            .map(|snippet| snippet.at.saturating_add(snippet.len))
+            .max()
+            .unwrap_or(0)
+    }
+
     /// How far one lane is from another down the column, as a delta
     /// `reorder_track` takes.
     ///

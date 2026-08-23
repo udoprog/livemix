@@ -803,6 +803,14 @@ tracks-directory-default = Chosen by livemix
 tracks-directory-in-use = In use
 tracks-directory-in-use-hint = Where the server actually resolved it to. Only the server can say: an unset directory depends on the machine it is running on.
 tracks-directory-none = Unavailable — this machine has no data directory
+# The zoom menu, opened by right-clicking the reading that says how much of the
+# timeline is on screen. The zoom itself stays continuous — the wheel moves it by
+# a proportion per notch — and these are the handful worth being able to *ask*
+# for by name, since spinning from a take to a set is a dozen notches.
+tracks-zoom = Zoom
+tracks-zoom-hint = How much of the timeline is on screen. Scroll over a lane to zoom; right-click for the usual spans.
+tracks-zoom-span = Show
+tracks-zoom-fit = Everything recorded
 tracks-zoom-focus = Zoom around
 tracks-zoom-focus-hint = What stays where it is when the timeline is zoomed. Everything else grows or shrinks around it.
 tracks-zoom-focus-playhead = The playhead

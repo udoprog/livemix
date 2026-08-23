@@ -869,3 +869,65 @@ pub async fn a_lane_is_dragged_into_place_by_its_head(
 
     Ok(())
 }
+
+/// **The reading that says how much is on screen is also where the zoom is set
+/// from.**
+///
+/// The zoom is continuous and stays that way: the wheel moves the view by a
+/// proportion per notch, which is what a zoom actually is, and a run of buttons
+/// would be a list of places you are allowed to stand — which is what it used to
+/// be. What a menu adds is the ability to *ask* for a span by name, since
+/// spinning from a take to a set is a dozen notches and a look at the reading
+/// each time.
+///
+/// Asked for by right-clicking the reading, the same gesture the toolbar's clock
+/// answers with the grid: the thing on screen the question is about is the thing
+/// you point at.
+#[tracing::instrument(skip_all)]
+pub async fn the_zoom_reading_offers_the_usual_spans(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SPAN: &str = "[data-test='tracks-span']";
+    const STOP: &str = "[data-test='zoom-stop']";
+    const FIT: &str = "[data-test='zoom-fit']";
+    const FOCUS: &str = "[data-test='zoom-focus']";
+    const FOCUS_ON: &str = "[data-test='zoom-focus'].active";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+
+    // A minute is what livemix comes up with, and the reading says so.
+    driver.wait_texts(SPAN, ["1.0m"]).await?;
+
+    driver.find_one_by(SPAN).await?.context_click().await?;
+    driver.wait_count(STOP, 6).await?;
+
+    // The camera for it. Left in: a menu of six numbers is a layout question —
+    // whether the run reads as places to stand or as a list to work through.
+    driver.snapshot("zoom-menu").await?;
+
+    // The stop that means what is on screen is the one that is lit, and it is
+    // marked against what the reading *says* rather than against the number:
+    // the reading covers a range of spans, and a stop lit only on an exact match
+    // would go out while the words beside it still said the same thing.
+    driver
+        .wait_texts(&format!("{STOP}.active"), ["1.0m"])
+        .await?;
+
+    // Everything to hand: the fit, and what a zoom holds still.
+    driver.wait_count(FIT, 1).await?;
+    driver.wait_count(FOCUS, 2).await?;
+    driver.wait_texts(FOCUS_ON, ["The playhead"]).await?;
+
+    // Asked for by name, and the reading follows.
+    let stops = driver.find_all(By::Css(STOP)).await?;
+    stops[0].click().await?;
+
+    driver.wait_texts(SPAN, ["5.0s"]).await?;
+
+    // The press took the menu with it, as every press that answers a menu does.
+    driver.wait_count(STOP, 0).await?;
+
+    Ok(())
+}
