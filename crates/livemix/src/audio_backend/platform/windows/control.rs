@@ -1,0 +1,645 @@
+//! Turning what the desk says into what the mixer runs, on Windows.
+//!
+//! **Most of this is not here.** Attaching a strip's fader, making a bus, wiring
+//! a send: all of that is [`crate::audio_backend::control`], shared with the
+//! PipeWire backend because none of it is a question about an audio stack. What
+//! is left in this file is the one thing that *is* — which livemix port is
+//! carried by which endpoint channel, and therefore what transport index each
+//! channel of each strip sits at.
+//!
+//! # A link is what binds a strip to a device
+//!
+//! livemix already knows how to say "this strip is wired to that thing out
+//! there": a persistent link, written as a rule over the properties a node and a
+//! port announce. `super::publish` puts every WASAPI endpoint into the graph
+//! model in exactly that vocabulary, so the rules a user draws in the patchbay
+//! match endpoints here the same way they match PipeWire nodes there — and
+//! [`control::matching_ports`](crate::audio_backend::control::matching_ports) is
+//! the same matcher on both.
+//!
+//! What differs is what a match *means*. On PipeWire it means "ask the daemon for
+//! a link". Here there is nobody to ask: a match means livemix opens that
+//! endpoint itself and carries the channel.
+
+use std::collections::{BTreeMap, HashMap};
+
+use anyhow::Result;
+use api::{Direction, GlobalId, GraphLinkId, PortId as ApiPortId, Rule};
+
+use crate::SharedClient;
+use crate::audio_backend::control;
+use crate::mixer::{PortIndex, Processor};
+use crate::shared::{AtomicState, ClientEvent};
+
+/// A dense run of slots, per direction.
+///
+/// Reused as soon as they are given back, so `Processor::inputs` stays as short
+/// as the desk is wide — it is walked once per cycle, and a hole in it is a strip
+/// that costs a branch and carries nothing.
+#[derive(Default)]
+struct Slots {
+    next: usize,
+    free: Vec<usize>,
+}
+
+impl Slots {
+    fn alloc(&mut self) -> usize {
+        match self.free.pop() {
+            Some(slot) => slot,
+            None => {
+                let slot = self.next;
+                self.next += 1;
+                slot
+            }
+        }
+    }
+
+    fn release(&mut self, slot: usize) {
+        self.free.push(slot);
+    }
+}
+
+/// Where one livemix port sits in the mixer, and what carries each of its
+/// channels.
+struct Mapping {
+    direction: Direction,
+    /// The slot every route into and out of this strip is keyed on. Allocated
+    /// once and kept for the strip's life, so a layout change never moves it.
+    slot: usize,
+    /// The transport index carrying each channel, or `None` for a channel
+    /// nothing is bound to.
+    ///
+    /// **A strip with no binding is a strip, not an error.** It has a fader, a
+    /// meter and somewhere to route to; it simply has no sound arriving yet, and
+    /// that is the state every strip is in before it is patched.
+    channels: Vec<Option<PortIndex>>,
+}
+
+/// What a desired link says: which channel of which strip, wired to whatever the
+/// rule names.
+#[derive(Clone)]
+struct Wanted {
+    port: ApiPortId,
+    channel: u32,
+    direction: Direction,
+    rule: Rule,
+    enabled: bool,
+}
+
+/// The desk, as this backend has to run it.
+#[derive(Default)]
+pub(super) struct Control {
+    to_port: HashMap<ApiPortId, Mapping>,
+    inputs: Slots,
+    outputs: Slots,
+    /// Reused across ports rather than allocated per event; see
+    /// `SharedState::dcas_riding`.
+    dcas: Vec<std::sync::Arc<AtomicState>>,
+    /// Every persistent link, as the client last said it.
+    wanted: HashMap<GraphLinkId, Wanted>,
+    /// Set when anything that decides a binding moved, so the pass that reopens
+    /// endpoints runs once rather than once per event.
+    dirty: bool,
+}
+
+impl Control {
+    /// Whether anything has happened that changes which endpoints should be open.
+    pub(super) fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// Drain what the client has said and reconcile the mixer against it.
+    ///
+    /// Returns whether the set of bindings may have moved, which is what tells
+    /// the caller to reopen endpoints and rebuild its wait.
+    pub(super) fn update(&mut self, client: &SharedClient, mixer: &mut Processor) -> Result<bool> {
+        let mut moved = false;
+
+        while let Some((_, event)) = client.next() {
+            match event {
+                ClientEvent::PortUpdated(id) => {
+                    let shared = client.shared();
+                    let ports = shared.shared_ports();
+
+                    let Some(p) = ports.get(id) else {
+                        continue;
+                    };
+
+                    let is_new = !self.to_port.contains_key(&id);
+                    let direction = p.direction;
+                    let wanted = p.kind.channels();
+
+                    let mut mapping = match self.to_port.remove(&id) {
+                        Some(mapping) => mapping,
+                        None => Mapping {
+                            direction,
+                            slot: self.slots(direction).alloc(),
+                            channels: Vec::new(),
+                        },
+                    };
+
+                    // Narrowing drops trailing channels and widening adds
+                    // unbound ones. The first channel is never removed, so the
+                    // slot every route is keyed on survives a layout change.
+                    mapping.channels.resize(wanted, None);
+
+                    control::attach_port(
+                        mixer,
+                        &shared,
+                        &mut self.dcas,
+                        id,
+                        p,
+                        mapping.slot,
+                        direction,
+                        &mapping.channels,
+                        is_new,
+                    );
+
+                    self.to_port.insert(id, mapping);
+
+                    // A port that changed width has different channels to bind:
+                    // one that widened has a channel a rule was already written
+                    // for, and one that narrowed has a channel whose binding has
+                    // to come down.
+                    self.dirty = true;
+                    moved = true;
+                }
+                ClientEvent::PortRemoved(id) => {
+                    let Some(mapping) = self.to_port.remove(&id) else {
+                        continue;
+                    };
+
+                    for index in mapping.channels.iter().flatten() {
+                        match mapping.direction {
+                            Direction::Input => mixer.input_channels.remove(*index),
+                            Direction::Output => mixer.output_channels.remove(*index),
+                        }
+                    }
+
+                    self.slots(mapping.direction).release(mapping.slot);
+                    self.dirty = true;
+                    moved = true;
+                }
+                ClientEvent::BusUpdated(bus_id) => {
+                    let shared = client.shared();
+                    let buses = shared.shared_buses();
+
+                    let Some(bus) = buses.get(&bus_id) else {
+                        continue;
+                    };
+
+                    control::attach_bus(mixer, &shared, &mut self.dcas, bus_id, bus);
+                }
+                ClientEvent::BusRemoved(bus_id) => control::remove_bus(mixer, bus_id),
+                ClientEvent::BusInputUpdated(bus_id, port) => {
+                    let shared = client.shared();
+                    let buses = shared.shared_buses();
+
+                    let Some(slot) = self.slot_of(port, Direction::Input) else {
+                        continue;
+                    };
+
+                    let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) else {
+                        continue;
+                    };
+
+                    control::attach_bus_input(mixer, bus_id, port, slot, bi);
+                }
+                ClientEvent::BusOutputUpdated(bus_id, port) => {
+                    let shared = client.shared();
+                    let buses = shared.shared_buses();
+
+                    let Some(slot) = self.slot_of(port, Direction::Output) else {
+                        continue;
+                    };
+
+                    let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) else {
+                        continue;
+                    };
+
+                    control::attach_bus_output(mixer, bus_id, port, slot, bo.channels);
+                }
+                ClientEvent::PortOutputUpdated(from_port, to_port) => {
+                    let Some(from_slot) = self.slot_of(from_port, Direction::Input) else {
+                        continue;
+                    };
+
+                    let Some(to_slot) = self.slot_of(to_port, Direction::Output) else {
+                        continue;
+                    };
+
+                    let shared = client.shared();
+                    let ports = shared.ports().lock();
+
+                    let Some(&output) = ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
+                    else {
+                        continue;
+                    };
+
+                    drop(ports);
+
+                    control::attach_direct_out(mixer, to_port, from_slot, to_slot, &output);
+                }
+                ClientEvent::GraphLinkUpdated(_, id) => {
+                    let shared = client.shared();
+                    let links = shared.graph_links().lock();
+
+                    if let Some(link) = links.get(&id) {
+                        self.wanted.insert(
+                            id,
+                            Wanted {
+                                port: link.port,
+                                channel: link.channel,
+                                direction: link.direction,
+                                rule: link.rule.clone(),
+                                enabled: link.enabled,
+                            },
+                        );
+                    }
+
+                    drop(links);
+                    self.dirty = true;
+                    moved = true;
+                }
+                ClientEvent::GraphLinkRemoved(_, id) => {
+                    self.wanted.remove(&id);
+                    self.dirty = true;
+                    moved = true;
+                }
+                // Everything else is either something this backend has no answer
+                // for yet, or something that does not change what it runs.
+                _ => {}
+            }
+        }
+
+        Ok(moved)
+    }
+
+    /// The slot allocator for one direction.
+    fn slots(&mut self, direction: Direction) -> &mut Slots {
+        match direction {
+            Direction::Input => &mut self.inputs,
+            Direction::Output => &mut self.outputs,
+        }
+    }
+
+    /// The slot a port sits at, if it is one and faces the way expected.
+    fn slot_of(&self, port: ApiPortId, direction: Direction) -> Option<usize> {
+        self.to_port
+            .get(&port)
+            .filter(|m| m.direction == direction)
+            .map(|m| m.slot)
+    }
+
+    /// Which endpoints every enabled link names, and which channel of each.
+    ///
+    /// The answer is keyed on the endpoint's own identifier — `node.name` on the
+    /// node this backend published — because that is the thing an endpoint can be
+    /// reopened by. Everything else about a match is scoped to one run.
+    pub(super) fn bindings(
+        &self,
+        nodes: &BTreeMap<GlobalId, api::GraphNode>,
+        ports: &BTreeMap<GlobalId, api::GraphPort>,
+    ) -> Vec<Binding> {
+        let mut bindings = Vec::new();
+
+        for want in self.wanted.values() {
+            if !want.enabled {
+                continue;
+            }
+
+            // A rule may name several ports, and every one of them is wired: two
+            // microphones both matching "the ones called input" is two sources
+            // into one strip, which is a decision the rule made.
+            for (node, port) in control::matching_ports(nodes, ports, &want.rule, want.direction) {
+                let Some(node) = nodes.get(&node) else {
+                    continue;
+                };
+
+                let Some(endpoint) = node.name() else {
+                    continue;
+                };
+
+                let Some(channel) = ports.get(&port).and_then(channel_of) else {
+                    continue;
+                };
+
+                bindings.push(Binding {
+                    endpoint: endpoint.to_owned(),
+                    endpoint_channel: channel,
+                    port: want.port,
+                    port_channel: want.channel as usize,
+                    direction: want.direction,
+                });
+            }
+        }
+
+        bindings
+    }
+
+    /// Point each bound channel at the transport index now carrying it, and tell
+    /// the mixer where every strip's channels are.
+    ///
+    /// Called after the endpoints have been reopened, since that is what decides
+    /// the indices. Clearing first is what takes a binding *down*: a channel
+    /// nobody named this pass ends with no index, which is exactly a strip that
+    /// has been unpatched.
+    pub(super) fn rebind(
+        &mut self,
+        mixer: &mut Processor,
+        indices: &HashMap<(String, usize, Direction), PortIndex>,
+        bindings: &[Binding],
+    ) {
+        // **Taken down before they are put up.** The index maps a transport
+        // index to a strip and a channel, so a binding that moved would
+        // otherwise leave an entry behind delivering somebody else`s audio.
+        for mapping in self.to_port.values_mut() {
+            for channel in &mut mapping.channels {
+                let Some(index) = channel.take() else {
+                    continue;
+                };
+
+                match mapping.direction {
+                    Direction::Input => mixer.input_channels.remove(index),
+                    Direction::Output => mixer.output_channels.remove(index),
+                }
+            }
+        }
+
+        for binding in bindings {
+            let key = (
+                binding.endpoint.clone(),
+                binding.endpoint_channel,
+                binding.direction,
+            );
+
+            let Some(&index) = indices.get(&key) else {
+                continue;
+            };
+
+            let Some(mapping) = self.to_port.get_mut(&binding.port) else {
+                continue;
+            };
+
+            if mapping.direction != binding.direction {
+                continue;
+            }
+
+            let Some(slot) = mapping.channels.get_mut(binding.port_channel) else {
+                continue;
+            };
+
+            *slot = Some(index);
+        }
+
+        for mapping in self.to_port.values() {
+            for (channel, index) in mapping.channels.iter().enumerate() {
+                let Some(index) = *index else {
+                    continue;
+                };
+
+                match mapping.direction {
+                    Direction::Input => mixer.input_channels.insert(index, mapping.slot, channel),
+                    Direction::Output => mixer.output_channels.insert(index, mapping.slot, channel),
+                }
+            }
+        }
+
+        self.dirty = false;
+    }
+}
+
+/// One channel of one strip, carried by one channel of one endpoint.
+pub(super) struct Binding {
+    /// The endpoint's own Windows identifier, which is what it can be reopened
+    /// by.
+    pub(super) endpoint: String,
+    pub(super) endpoint_channel: usize,
+    pub(super) port: ApiPortId,
+    pub(super) port_channel: usize,
+    pub(super) direction: Direction,
+}
+
+/// Which channel of its endpoint a published port carries.
+///
+/// Read from the property the publisher wrote rather than worked out from the
+/// name: see [`super::publish::CHANNEL`] for why a position cannot be turned back
+/// into an index.
+fn channel_of(port: &api::GraphPort) -> Option<usize> {
+    port.props.get(super::publish::CHANNEL)?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Slots;
+
+    /// **A slot is what every route into a strip is keyed on**, so one given back
+    /// has to be the next one handed out — otherwise a desk that has had strips
+    /// added and removed all day walks a `Processor::inputs` full of holes, once
+    /// per cycle, forever.
+    #[test]
+    fn a_slot_given_back_is_handed_out_again() {
+        let mut slots = Slots::default();
+
+        assert_eq!(slots.alloc(), 0);
+        assert_eq!(slots.alloc(), 1);
+        assert_eq!(slots.alloc(), 2);
+
+        slots.release(1);
+        assert_eq!(slots.alloc(), 1, "the freed slot should come back first");
+
+        // And once the free list is empty it goes on counting rather than
+        // repeating.
+        assert_eq!(slots.alloc(), 3);
+    }
+}
+
+#[cfg(test)]
+mod binding_tests {
+    use std::collections::BTreeMap;
+
+    use api::{Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId as ApiPortId, Rule};
+
+    use super::{Control, Mapping, Wanted};
+    use crate::audio_backend::platform::windows::publish::CHANNEL;
+
+    /// A capture endpoint as `publish` would put it in the patchbay: a source,
+    /// with an output port per channel.
+    fn published() -> (BTreeMap<GlobalId, GraphNode>, BTreeMap<GlobalId, GraphPort>) {
+        let node_id = GlobalId::new(1);
+
+        let mut props = api::Props::default();
+        props.insert("node.name", "{0.0.1.00000000}.{mic}");
+        props.insert("node.description", "Line In");
+        props.insert("media.class", "Audio/Source");
+        props.insert(api::graph::SUBSYSTEM, api::graph::SUBSYSTEM_WASAPI);
+
+        let mut nodes = BTreeMap::new();
+        nodes.insert(node_id, GraphNode { id: node_id, props });
+
+        let mut ports = BTreeMap::new();
+
+        for (at, channel) in ["FL", "FR"].into_iter().enumerate() {
+            let id = GlobalId::new(10 + at as u32);
+
+            let mut props = api::Props::default();
+            props.insert("port.name", format!("capture_{channel}"));
+            props.insert("audio.channel", channel);
+            props.insert(CHANNEL, at.to_string());
+
+            ports.insert(
+                id,
+                GraphPort {
+                    id,
+                    node: node_id,
+                    // A source's ports are outputs: they are read from.
+                    direction: Direction::Output,
+                    props,
+                },
+            );
+        }
+
+        (nodes, ports)
+    }
+
+    /// **A rule drawn against a WASAPI endpoint has to resolve to a device and a
+    /// channel of it.** That is the whole of what makes the patchbay mean the
+    /// same thing on Windows as on Linux, and none of it is checked anywhere
+    /// else: the matcher is shared, but what a match *means* here is opening a
+    /// device, and it is named by `node.name` rather than by any id.
+    #[test]
+    fn a_rule_binds_a_strip_to_an_endpoint_channel() {
+        let (nodes, ports) = published();
+        let mut control = Control::default();
+
+        let port = ApiPortId::new(7);
+
+        // Channel one of the strip, wired to the right-hand side of the endpoint.
+        control.wanted.insert(
+            GraphLinkId::new(1),
+            Wanted {
+                port,
+                channel: 1,
+                direction: Direction::Input,
+                rule: Rule::parse("audio.channel = \"FR\"").expect("a rule"),
+                enabled: true,
+            },
+        );
+
+        let bindings = control.bindings(&nodes, &ports);
+
+        assert_eq!(
+            bindings.len(),
+            1,
+            "one rule, one matching port, one binding"
+        );
+
+        let binding = &bindings[0];
+        assert_eq!(binding.endpoint, "{0.0.1.00000000}.{mic}");
+        assert_eq!(binding.endpoint_channel, 1, "FR is channel one");
+        assert_eq!(binding.port, port);
+        assert_eq!(binding.port_channel, 1);
+        assert_eq!(binding.direction, Direction::Input);
+    }
+
+    /// A link that is switched off names nothing, which is how a patch is muted
+    /// without being forgotten.
+    #[test]
+    fn a_disabled_link_binds_nothing() {
+        let (nodes, ports) = published();
+        let mut control = Control::default();
+
+        control.wanted.insert(
+            GraphLinkId::new(1),
+            Wanted {
+                port: ApiPortId::new(7),
+                channel: 0,
+                direction: Direction::Input,
+                rule: Rule::parse("audio.channel = \"FL\"").expect("a rule"),
+                enabled: false,
+            },
+        );
+
+        assert!(control.bindings(&nodes, &ports).is_empty());
+    }
+
+    /// **The desk`s own direction decides which side is matched.** An input of
+    /// the desk is fed by an *output* out there, so a rule on an output strip
+    /// must not match the capture ports above — getting this backwards would wire
+    /// every microphone to every speaker strip.
+    #[test]
+    fn an_output_strip_does_not_match_a_source() {
+        let (nodes, ports) = published();
+        let mut control = Control::default();
+
+        control.wanted.insert(
+            GraphLinkId::new(1),
+            Wanted {
+                port: ApiPortId::new(7),
+                channel: 0,
+                direction: Direction::Output,
+                rule: Rule::parse("audio.channel = \"FL\"").expect("a rule"),
+                enabled: true,
+            },
+        );
+
+        assert!(
+            control.bindings(&nodes, &ports).is_empty(),
+            "an output strip matched a capture endpoint"
+        );
+    }
+
+    /// **A channel nothing names ends up unbound, and that is how unpatching
+    /// works.** `rebind` clears before it sets, so a strip whose link was deleted
+    /// stops being fed rather than going on carrying whatever index it had.
+    #[test]
+    fn rebinding_takes_down_what_is_no_longer_named() {
+        use std::collections::HashMap;
+
+        use crate::mixer::{PortIndex, Processor};
+
+        use super::Binding;
+
+        let mut control = Control::default();
+        let port = ApiPortId::new(7);
+
+        control.to_port.insert(
+            port,
+            Mapping {
+                direction: Direction::Input,
+                slot: 0,
+                channels: vec![None, None],
+            },
+        );
+
+        let mut mixer = Processor::new();
+        let mut indices = HashMap::new();
+
+        indices.insert(("mic".to_owned(), 0, Direction::Input), PortIndex::new(3));
+
+        let bound = [Binding {
+            endpoint: "mic".to_owned(),
+            endpoint_channel: 0,
+            port,
+            port_channel: 0,
+            direction: Direction::Input,
+        }];
+
+        control.rebind(&mut mixer, &indices, &bound);
+
+        assert_eq!(
+            mixer.input_channels.get(PortIndex::new(3)),
+            Some((0, 0)),
+            "the bound channel should resolve to slot zero, channel zero"
+        );
+
+        // And with nothing named, the index is empty again.
+        control.rebind(&mut mixer, &indices, &[]);
+
+        assert_eq!(
+            mixer.input_channels.get(PortIndex::new(3)),
+            None,
+            "an unpatched channel went on being fed"
+        );
+    }
+}

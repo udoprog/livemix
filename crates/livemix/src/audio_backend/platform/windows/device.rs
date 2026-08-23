@@ -173,6 +173,37 @@ impl Devices {
 
         endpoint(device, flow)
     }
+
+    /// The endpoint with this identifier, whichever way it faces.
+    ///
+    /// **Looked up rather than searched for.** An identifier is what a stored
+    /// patch is written down as, and asking the enumerator for it directly is
+    /// both cheaper than walking every endpoint and correct for one that is
+    /// present but not `ACTIVE` — which a device being reconfigured briefly is.
+    ///
+    /// The flow is passed in rather than asked of the device: which way an
+    /// endpoint faces follows from which side of the desk is patched to it — an
+    /// output of the desk is played into a render endpoint — and reading it back
+    /// would mean declaring `IMMEndpoint` to be told something already known.
+    pub(super) fn by_id(&self, id: &str, flow: Flow) -> Result<Endpoint> {
+        let wide = id.encode_utf16().chain([0]).collect::<Vec<_>>();
+        let mut raw = ptr::null_mut();
+
+        // SAFETY: A nul-terminated string that outlives the call, and an output
+        // written before success is returned.
+        let device = unsafe {
+            com::ok((self.enumerator.vtbl().get_device)(
+                self.enumerator.as_raw(),
+                wide.as_ptr(),
+                &mut raw,
+            ))
+            .with_context(|| format!("asking for the endpoint {id}"))?;
+
+            Ptr::<IMMDevice>::from_raw(raw)?
+        };
+
+        endpoint(device, flow)
+    }
 }
 
 /// Read the two strings an endpoint can be identified by.

@@ -32,7 +32,7 @@
 //! it is what makes a link drawn in the patchbay mean the same thing on both
 //! platforms.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::Result;
 use windows_sys::Win32::Media::KernelStreaming::{
@@ -53,6 +53,13 @@ use super::stream::Stream;
 /// the channels of the stream fill them from the lowest bit up. Walking this
 /// table in order and taking the set bits is what turns "channel 3 of 6" into
 /// `FC`.
+/// Which channel of its endpoint a port carries, as an index into the stream.
+///
+/// livemix`s own key, like [`api::graph::SUBSYSTEM`]: no audio server publishes
+/// it, and it is here because the position in `audio.channel` is what a rule
+/// matches on while the *index* is what a transport is keyed on.
+pub(super) const CHANNEL: &str = "livemix.channel";
+
 const POSITIONS: &[(u32, &str)] = &[
     (SPEAKER_FRONT_LEFT, "FL"),
     (SPEAKER_FRONT_RIGHT, "FR"),
@@ -128,7 +135,8 @@ fn describe(
 
     let ports = channels(layout.channels, layout.mask)
         .into_iter()
-        .map(|channel| {
+        .enumerate()
+        .map(|(at, channel)| {
             // Keyed on the endpoint *and* the channel: two endpoints both
             // carrying an `FL` are two different ports.
             let id = ids.get(format!("{}/{channel}", endpoint.id));
@@ -137,6 +145,12 @@ fn describe(
             props.insert("port.name", format!("{prefix}_{channel}"));
             props.insert("audio.channel", channel);
             props.insert("format.dsp", "32 bit float mono audio");
+            // **Which channel of the stream this is, said rather than inferred.**
+            // A position cannot be turned back into an index by name: a mask
+            // that names four positions out of eleven fills channels 0..4, so
+            // `RL` is channel two on a quadraphonic endpoint and channel four on
+            // a 7.1 one. Only the endpoint knows, so the endpoint says.
+            props.insert(CHANNEL, at.to_string());
             props.insert(
                 "port.direction",
                 match direction {
@@ -211,8 +225,22 @@ impl Ids {
 #[derive(Default)]
 pub(super) struct Publisher {
     ids: Ids,
-    nodes: BTreeSet<api::GlobalId>,
-    ports: BTreeSet<api::GlobalId>,
+    /// Kept whole rather than as identifiers, because the binding pass matches
+    /// wiring rules against exactly these — see `super::control`.
+    nodes: BTreeMap<api::GlobalId, api::GraphNode>,
+    ports: BTreeMap<api::GlobalId, api::GraphPort>,
+}
+
+impl Publisher {
+    /// What is in the patchbay, for a rule to be matched against.
+    pub(super) fn graph(
+        &self,
+    ) -> (
+        &BTreeMap<api::GlobalId, api::GraphNode>,
+        &BTreeMap<api::GlobalId, api::GraphPort>,
+    ) {
+        (&self.nodes, &self.ports)
+    }
 }
 
 /// Publish every active endpoint into shared state, so the patchbay can see them.
@@ -234,8 +262,8 @@ impl Publisher {
     pub(super) fn publish(&mut self, client: &SharedClient, devices: &Devices) -> Result<()> {
         let shared = client.shared();
 
-        let mut nodes = BTreeSet::new();
-        let mut ports = BTreeSet::new();
+        let mut nodes = BTreeMap::new();
+        let mut ports = BTreeMap::new();
 
         for flow in [Flow::Render, Flow::Capture] {
             for endpoint in devices.endpoints(flow)? {
@@ -256,7 +284,7 @@ impl Publisher {
 
                 let (node, described) = describe(&endpoint, layout, &mut self.ids);
 
-                nodes.insert(node.id);
+                nodes.insert(node.id, node.clone());
 
                 // Nodes before the ports that belong to them, the same order the
                 // PipeWire registry announces them in, so nothing downstream ever
@@ -264,7 +292,7 @@ impl Publisher {
                 shared.upsert_graph_node(node);
 
                 for port in described {
-                    ports.insert(port.id);
+                    ports.insert(port.id, port.clone());
                     shared.upsert_graph_port(port);
                 }
             }
@@ -274,11 +302,11 @@ impl Publisher {
         // A node withdrawn first would leave its ports behind for as long as this
         // loop takes, and a port whose node has gone is exactly what everything
         // downstream is written to assume cannot happen.
-        for id in self.ports.difference(&ports) {
+        for id in self.ports.keys().filter(|id| !ports.contains_key(id)) {
             shared.remove_graph_port(*id);
         }
 
-        for id in self.nodes.difference(&nodes) {
+        for id in self.nodes.keys().filter(|id| !nodes.contains_key(id)) {
             shared.remove_graph_node(*id);
         }
 

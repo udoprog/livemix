@@ -323,3 +323,25 @@ pub(crate) fn matching_ports(
 
     matches
 }
+
+/// Take a bus out of the mixer.
+///
+/// **Swapped out rather than shifted down**, because `buses` is walked once per
+/// cycle and shifting would move every bus after it — so the one that took its
+/// place is re-keyed here instead. Nothing about that is a backend's business.
+pub(crate) fn remove_bus(mixer: &mut Processor, bus_id: ApiBusId) {
+    let Some(bus_id) = mixer.to_bus.remove(&bus_id) else {
+        return;
+    };
+
+    if bus_id.index() >= mixer.buses.len() {
+        return;
+    }
+
+    mixer.buses.swap_remove(bus_id.index());
+
+    // Map the moved bus to the correct id.
+    if let Some(bus) = mixer.buses.get_mut(bus_id.index()) {
+        mixer.to_bus.insert(bus.id, bus_id);
+    }
+}

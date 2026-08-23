@@ -856,23 +856,7 @@ impl Bridge {
 
                     attach.push(ChainHost::Bus { id: bus_id });
                 }
-                ClientEvent::BusRemoved(bus_id) => {
-                    let Some(bus_id) = mixer.to_bus.remove(&bus_id) else {
-                        continue;
-                    };
-
-                    if bus_id.index() >= mixer.buses.len() {
-                        continue;
-                    }
-
-                    // Remove the bus efficiently.
-                    mixer.buses.swap_remove(bus_id.index());
-
-                    // Map the moved bus to the correct id.
-                    if let Some(bus) = mixer.buses.get_mut(bus_id.index()) {
-                        mixer.to_bus.insert(bus.id, bus_id);
-                    }
-                }
+                ClientEvent::BusRemoved(bus_id) => control::remove_bus(mixer, bus_id),
                 ClientEvent::BusInputUpdated(bus_id, port) => {
                     let shared = client.shared();
                     let buses = shared.shared_buses();

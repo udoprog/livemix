@@ -53,20 +53,25 @@
 //! first was being reported and its block sat until the next wake.
 
 mod com;
+mod control;
 mod device;
 mod notify;
 mod publish;
 mod stream;
 mod transport;
 
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
 use anyhow::{Context, Result};
 use windows_sys::Win32::Foundation::WAIT_FAILED;
 use windows_sys::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
 
-use crate::mixer::{PROCESS_ARENA_BYTES, Processor};
+use crate::mixer::{PROCESS_ARENA_BYTES, PortIndex, Processor};
 use crate::{SharedClient, Wake};
 
 use self::com::Apartment;
+use self::control::{Binding, Control};
 use self::device::{Devices, Flow};
 use self::stream::Stream;
 use self::transport::Endpoints;
@@ -77,6 +82,14 @@ use self::transport::Endpoints;
 /// desk will open, and checked rather than assumed because going over it is a
 /// failed wait rather than a truncated one.
 const MAXIMUM_WAIT: usize = 64;
+
+/// What to run at when there is no render endpoint to take a clock from.
+///
+/// Only reached on a machine with no playback device at all, where the desk
+/// still has to run: strips still meter, tracks still record, and a rate has to
+/// be some number for any of that to be true.
+const FALLBACK_RATE: u32 = 48_000;
+const FALLBACK_DURATION: usize = 480;
 
 /// The mixer as a WASAPI client.
 pub(crate) struct AudioBackend<'a> {
@@ -144,172 +157,270 @@ impl<'a> AudioBackend<'a> {
     }
 
     /// Run the audio backend, returning when it is asked to shut down.
+    /// Run the audio backend, returning when it is asked to shut down.
+    ///
+    /// **Two loops, because patching changes what is open.** A binding names an
+    /// endpoint, and an endpoint is a stream with an event the wait is built
+    /// over — so a strip patched somewhere new means different streams and a
+    /// different wait. The outer loop opens what the desk currently asks for; the
+    /// inner one runs cycles until that answer changes.
     pub(crate) fn run(&mut self) -> Result<()> {
         // **On this thread, and only this thread can ask.** MMCSS is what buys a
         // guaranteed share of each scheduling period rather than merely a high
         // priority, and it is registered against whoever calls it — so it cannot
-        // come through `realtime::promote`, which the control plane calls about
-        // a thread it is not. Held for the whole run and given back on the way
-        // out; see `realtime::ProAudio`.
+        // come through `realtime::promote`, which the control plane calls about a
+        // thread it is not. Held for the whole run and given back on the way out.
         let _pro_audio = realtime::ProAudio::join();
 
-        // Registered before the endpoints are opened, so a device that arrives
-        // during startup is not one nobody was listening for. Unregistered when
-        // this returns, by its own drop.
+        // Registered before anything is opened, so a device that arrives during
+        // startup is not one nobody was listening for.
         let notifications =
             notify::Notifications::register(self.devices.enumerator(), self.notify.handle())
                 .context("listening for device changes")?;
 
         let changed = notifications.changed().clone();
 
-        let mut endpoints = self.open()?;
-
-        // **Built before anything is started.** A running stream is one the
-        // device is already signalling, and events raised before there is a wait
-        // to hear them are events nobody is listening for.
-        let mut handles = vec![self.shutdown.handle(), self.notify.handle()];
-        handles.extend(endpoints.events());
-
-        anyhow::ensure!(
-            handles.len() <= MAXIMUM_WAIT,
-            "a wait covers at most {MAXIMUM_WAIT} handles, and this one wants {}",
-            handles.len()
-        );
-
-        endpoints.start().context("starting the endpoints")?;
-
-        // Provisioned up front so the cycle's own scratch never grows the system
-        // heap, exactly as the PipeWire backend does.
+        let mut control = control::Control::default();
         let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
 
-        // Reported once rather than per cycle, and only when it changes.
-        let mut said_drift = (0, 0);
+        // Drained once before the first open, so what gets opened for is the desk
+        // as it actually stands rather than an empty one.
+        control.update(self.client, &mut self.inner)?;
 
-        loop {
-            // SAFETY: Every handle is owned by something that outlives this
-            // loop — the two doorbells by the caller, the stream events by
-            // `endpoints`.
-            let signalled = unsafe {
-                WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, INFINITE)
-            };
+        'patching: loop {
+            let (mut endpoints, indices, bindings) = self.bind(&control)?;
 
-            if signalled == WAIT_FAILED {
-                return Err(std::io::Error::last_os_error()).context("waiting on the audio stack");
-            }
+            control.rebind(&mut self.inner, &indices, &bindings);
 
-            if self.shutdown.take()? {
-                break;
-            }
+            // **Built before anything is started.** A running stream is one the
+            // device is already signalling, and events raised before there is a
+            // wait to hear them are events nobody is listening for.
+            let mut handles = vec![self.shutdown.handle(), self.notify.handle()];
+            handles.extend(endpoints.events());
 
-            if self.notify.take()? {
-                // Where a control-plane pass will go. Taken rather than left
-                // standing so the doorbell does not spin the loop; what it is
-                // ringing about is queued in shared state and will still be
-                // there when there is something here to read it.
-            }
+            anyhow::ensure!(
+                handles.len() <= MAXIMUM_WAIT,
+                "a wait covers at most {MAXIMUM_WAIT} handles, and this one wants {}",
+                handles.len()
+            );
 
-            // **Read on this thread, whatever thread set it.** A notification
-            // callback does nothing but mark and ring; re-enumerating and
-            // republishing allocate and take locks, so they happen here.
-            if changed.take() {
-                tracing::debug!("Audio devices changed");
+            endpoints.start().context("starting the endpoints")?;
 
-                if let Err(error) = self.publisher.publish(self.client, &self.devices) {
-                    // Reported, not fatal: the patchbay being briefly out of date
-                    // is worth less than the cycle that is still running.
-                    tracing::warn!("Could not republish the endpoints: {error:#}");
+            // Reported once rather than per cycle, and only when it changes.
+            let mut said_drift = (0, 0);
+
+            loop {
+                // SAFETY: Every handle is owned by something that outlives this
+                // loop — the two doorbells by the caller, the stream events by
+                // `endpoints`.
+                let signalled = unsafe {
+                    WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, INFINITE)
+                };
+
+                if signalled == WAIT_FAILED {
+                    return Err(std::io::Error::last_os_error())
+                        .context("waiting on the audio stack");
                 }
-            }
 
-            endpoints.pump_in().context("reading the endpoints")?;
+                if self.shutdown.take()? {
+                    break 'patching;
+                }
 
-            // A wake can carry more than one block when the scheduler was late,
-            // and a loop that ran one cycle per wake would never catch up.
-            while endpoints.ready() {
-                alloc.reset();
+                let mut repatch = false;
 
-                self.inner
-                    .process(&alloc, &mut endpoints)
-                    .context("processing a cycle")?;
-            }
+                if self.notify.take()? {
+                    repatch |= control.update(self.client, &mut self.inner)?;
+                }
 
-            endpoints.pump_out().context("writing the endpoints")?;
+                // **Read on this thread, whatever thread set it.** A notification
+                // callback does nothing but mark and ring; re-enumerating and
+                // republishing allocate and take locks, so they happen here.
+                if changed.take() {
+                    tracing::debug!("Audio devices changed");
 
-            // What the web layer labels spectrum frequencies with, and the
-            // latency it reports. Cheap relaxed stores.
-            self.client.shared().set_graph_rate(self.inner.graph_rate);
-            self.client
-                .shared()
-                .set_graph_quantum(self.inner.duration as u32);
+                    if let Err(error) = self.publisher.publish(self.client, &self.devices) {
+                        // Reported, not fatal: the patchbay being briefly out of
+                        // date is worth less than the cycle that is still running.
+                        tracing::warn!("Could not republish the endpoints: {error:#}");
+                    }
 
-            let drift = endpoints.drift();
+                    // A device arriving is a rule that may now match something,
+                    // and one leaving is a binding that has to come down.
+                    repatch = true;
+                }
 
-            if drift != said_drift {
-                let (dropped, starved) = drift;
-                tracing::warn!(dropped, starved, "Endpoint clocks have drifted");
-                said_drift = drift;
+                if repatch && control.is_dirty() {
+                    // Whatever is in the FIFOs goes with the streams that were
+                    // carrying it, which is better than carrying it across: the
+                    // last device's audio through the next one's strip is worse
+                    // than a gap.
+                    tracing::debug!("Patching changed; opening what the desk now asks for");
+                    continue 'patching;
+                }
+
+                endpoints.pump_in().context("reading the endpoints")?;
+
+                // A wake can carry more than one block when the scheduler was
+                // late, and a loop that ran one cycle per wake would never catch
+                // up.
+                while endpoints.ready() {
+                    alloc.reset();
+
+                    self.inner
+                        .process(&alloc, &mut endpoints)
+                        .context("processing a cycle")?;
+                }
+
+                endpoints.pump_out().context("writing the endpoints")?;
+
+                // What the web layer labels spectrum frequencies with, and the
+                // latency it reports. Cheap relaxed stores.
+                self.client.shared().set_graph_rate(self.inner.graph_rate);
+                self.client
+                    .shared()
+                    .set_graph_quantum(self.inner.duration as u32);
+
+                let drift = endpoints.drift();
+
+                if drift != said_drift {
+                    let (dropped, starved) = drift;
+                    tracing::warn!(dropped, starved, "Endpoint clocks have drifted");
+                    said_drift = drift;
+                }
             }
         }
 
         Ok(())
     }
 
-    /// Open the endpoints the mixer will run over.
+    /// Open every endpoint the desk is currently patched to, and say where each
+    /// channel of each one landed.
     ///
-    /// The default pair for now, because binding a strip to a named endpoint is
-    /// the design question this backend is still missing an answer to. Opening is
-    /// what proves the plumbing: a format the engine will not give, an endpoint
-    /// another process holds exclusively, or a mix format that is not float all
-    /// fail here and nowhere later.
-    fn open(&mut self) -> Result<Endpoints> {
-        let render = self.devices.default(Flow::Render)?;
+    /// **Only what is bound.** An endpoint nothing is patched to is one livemix
+    /// has no business holding open: it would take the device from whatever else
+    /// wants it, and carry nothing.
+    fn bind(&mut self, control: &Control) -> Result<(Endpoints, Indices, Vec<Binding>)> {
+        let (nodes, ports) = self.publisher.graph();
+        let bindings = control.bindings(nodes, ports);
 
-        // Opened at whatever the engine is already mixing at. The render endpoint
-        // owns the clock — it has to be one of the two, and making it the side the
-        // listener hears means the cycle is paced by what is being played rather
-        // than by what happens to be plugged in.
-        let render = Stream::open(&render, None)?;
+        // The render endpoint owns the clock, so one has to be picked before
+        // anything can be opened at its rate. Whichever the desk is patched to;
+        // failing that the default, so a desk with nothing patched still runs
+        // cycles at a sensible rate rather than at none.
+        let render = bindings
+            .iter()
+            .find(|b| b.direction == api::Direction::Output)
+            .and_then(|b| self.devices.by_id(&b.endpoint, Flow::Render).ok())
+            .or_else(|| self.devices.default(Flow::Render).ok());
 
-        let rate = render.layout().rate;
-        let duration = render.period().context("asking the render period")? as usize;
+        let (rate, duration, render) = match render {
+            Some(endpoint) => {
+                let stream = Stream::open(&endpoint, None)?;
+                let rate = stream.layout().rate;
+                let duration = stream.period().context("asking the render period")? as usize;
+                (rate, duration, Some((endpoint.id.clone(), stream)))
+            }
+            // No render endpoint at all. The desk still runs, for the same reason
+            // the null backend does; it simply has nowhere to play.
+            None => (FALLBACK_RATE, FALLBACK_DURATION, None),
+        };
 
         let mut endpoints = Endpoints::new(rate, duration);
+        let mut indices = Indices::new();
 
-        // **Asked for the render rate rather than accepted at its own.** A line-in
-        // at 44.1k beside speakers at 48k is what a stock desktop reports, not an
-        // exotic setup, so the two agreeing by luck is not something to wait for.
-        // The engine resamples; see [`Stream::open`].
-        match self.devices.default(Flow::Capture) {
-            Ok(capture) => match Stream::open(&capture, Some(rate)) {
-                Ok(capture) => {
-                    endpoints.add_input(capture);
-                }
-                Err(error) => {
-                    tracing::warn!("Default capture endpoint would not open: {error:#}");
-                }
-            },
-            Err(error) => {
-                tracing::warn!("No default capture endpoint: {error:#}");
-            }
+        if let Some((id, stream)) = render {
+            let channels = endpoints.add_output(stream);
+            record(&mut indices, &id, api::Direction::Output, channels);
         }
 
-        endpoints.add_output(render);
+        // Every other endpoint a binding names, opened once however many strips
+        // are patched to it.
+        let mut opened = HashSet::new();
+
+        // The clock is already open and already recorded.
+        if let Some(first) = indices.keys().next().cloned() {
+            opened.insert((first.0, first.2));
+        }
+
+        for binding in &bindings {
+            if !opened.insert((binding.endpoint.clone(), binding.direction)) {
+                continue;
+            }
+
+            // An output of the desk is played into a render endpoint, and an
+            // input of it is fed by a capture one.
+            let flow = match binding.direction {
+                api::Direction::Input => Flow::Capture,
+                api::Direction::Output => Flow::Render,
+            };
+
+            let Ok(endpoint) = self.devices.by_id(&binding.endpoint, flow) else {
+                tracing::warn!(
+                    endpoint = %binding.endpoint,
+                    "A strip is patched to an endpoint this machine does not have"
+                );
+                continue;
+            };
+
+            // Asked for the render rate, so the engine converts rather than
+            // livemix having to; see `Stream::open`.
+            let stream = match Stream::open(&endpoint, Some(rate)) {
+                Ok(stream) => stream,
+                Err(error) => {
+                    tracing::warn!(
+                        endpoint = %endpoint.name,
+                        "Could not open a patched endpoint: {error:#}"
+                    );
+                    continue;
+                }
+            };
+
+            // An input of the desk is fed by a capture endpoint, and an output of
+            // the desk feeds a render one — the same inversion `publish` draws.
+            let channels = match binding.direction {
+                api::Direction::Input => endpoints.add_input(stream),
+                api::Direction::Output => endpoints.add_output(stream),
+            };
+
+            record(&mut indices, &binding.endpoint, binding.direction, channels);
+        }
 
         tracing::info!(
             rate,
             duration = endpoints.duration(),
-            "Endpoints opened, and the cycle is running over them"
+            bound = bindings.len(),
+            "Endpoints opened for what the desk is patched to"
         );
 
-        // **Said plainly, because the alternative is a desk that looks alive and
-        // is not.** Faders will move, meters will sit at zero, and this is the
-        // one line that explains why.
-        tracing::warn!(
-            "No strip is bound to an endpoint yet, so every cycle is silence. \
-             What a strip means on Windows is still an open question; see the \
-             module documentation."
-        );
+        if bindings.is_empty() {
+            // **Said plainly, because the alternative is a desk that looks alive
+            // and is not.** Faders move, meters sit at zero, and this is the one
+            // line that explains why.
+            tracing::warn!(
+                "No strip is patched to an endpoint, so every cycle is silence. \
+                 Open the Graph window and wire one up."
+            );
+        }
 
-        Ok(endpoints)
+        Ok((endpoints, indices, bindings))
+    }
+}
+
+/// Where each channel of each open endpoint landed in the transport, keyed by
+/// what a binding names it with.
+type Indices = HashMap<(String, usize, api::Direction), PortIndex>;
+
+/// Note where each channel of one endpoint landed.
+fn record(
+    indices: &mut Indices,
+    endpoint: &str,
+    direction: api::Direction,
+    channels: Range<usize>,
+) {
+    for (channel, index) in channels.enumerate() {
+        indices.insert(
+            (endpoint.to_owned(), channel, direction),
+            PortIndex::new(index as u32),
+        );
     }
 }
