@@ -21,3 +21,8 @@ tokio-dbus-runtime = "0.2.0"
 # `build.rs` decides for itself whether the target wants any bindings.
 [build-dependencies]
 tokio-dbus-codegen = "0.2.0"
+
+# A named pipe is both halves of the answer here: whether another livemix is
+# running, and how to hand a launch to it.
+[target.'cfg(target_os = "windows")'.dependencies]
+tokio = { version = "1.45", features = ["net", "io-util"] }

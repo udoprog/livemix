@@ -37,7 +37,11 @@
 #[path = "platform/linux.rs"]
 mod imp;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+#[path = "platform/windows.rs"]
+mod imp;
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 #[path = "platform/unsupported.rs"]
 mod imp;
 
