@@ -24,13 +24,25 @@
 //! ([`crate::PRIORITY`]), and that being refused is not a reason to stop the
 //! mixer.
 //!
+//! ## What a backend does *not* answer for
+//!
+//! Anything that can only be done by the thread itself. `promote` is called from
+//! whichever thread is watching the configuration, about a thread that is
+//! somewhere else, so a mechanism that only ever affects its caller cannot be
+//! reached through it — Windows` MMCSS is exactly that. Those live beside this
+//! contract rather than inside it; see [`crate::ProAudio`].
+//!
 //! [`Granted::Denied`]: crate::Granted::Denied
 
 #[cfg(target_os = "linux")]
 #[path = "platform/linux.rs"]
 mod imp;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+#[path = "platform/windows.rs"]
+mod imp;
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 #[path = "platform/unsupported.rs"]
 mod imp;
 

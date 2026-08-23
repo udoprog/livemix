@@ -140,3 +140,98 @@ pub async fn promote(thread: Thread) -> Granted {
 pub fn demote(thread: Thread) -> anyhow::Result<()> {
     platform::demote(thread.id)
 }
+
+/// The audio thread asking, on its own behalf, to be scheduled as audio.
+///
+/// **Separate from [`promote`] because it is a different kind of request.**
+/// `promote` is something done *to* a thread, from wherever the configuration is
+/// being watched; this is something a thread can only do *for itself*, so it is
+/// the backend's to call and not the control plane's. Held for as long as the
+/// thread is mixing, and given back when it stops.
+///
+/// On Windows this is MMCSS — the `Pro Audio` task — and it buys what priority
+/// alone does not: a guaranteed share of each scheduling period, so a thread that
+/// is ready to run is actually run rather than merely being at the front of a
+/// queue that is not being served. Everywhere else it does nothing, successfully:
+/// a platform whose scheduling is fully expressed by [`promote`] has nothing left
+/// to ask for here, and a backend should not have to know which kind it is on.
+///
+/// Refusal is not an error. A machine with the service disabled runs the mixer at
+/// whatever [`promote`] managed, which is the same trade every other part of this
+/// crate makes.
+#[must_use = "dropping this immediately gives the scheduling straight back"]
+pub struct ProAudio {
+    #[cfg(target_os = "windows")]
+    handle: windows_sys::Win32::Foundation::HANDLE,
+}
+
+impl ProAudio {
+    /// Register the *calling* thread as an audio thread.
+    ///
+    /// Answers `None` where the platform has no such notion, or where it refused
+    /// — the two are the same to a caller, which has nothing to do differently.
+    #[cfg(target_os = "windows")]
+    pub fn join() -> Option<Self> {
+        use windows_sys::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
+
+        // `Pro Audio` rather than `Audio`: the latter is for playback, and it is
+        // the former that a machine's MMCSS configuration gives the largest
+        // guaranteed share to.
+        const TASK: &[u16] = &[
+            b'P' as u16,
+            b'r' as u16,
+            b'o' as u16,
+            b' ' as u16,
+            b'A' as u16,
+            b'u' as u16,
+            b'd' as u16,
+            b'i' as u16,
+            b'o' as u16,
+            0,
+        ];
+
+        let mut index = 0;
+
+        // SAFETY: A static, nul-terminated wide string, and an output written
+        // before a non-null handle is returned.
+        let handle = unsafe { AvSetMmThreadCharacteristicsW(TASK.as_ptr(), &mut index) };
+
+        if handle.is_null() {
+            tracing::debug!(
+                "MMCSS would not take this thread as Pro Audio: {}",
+                std::io::Error::last_os_error()
+            );
+
+            return None;
+        }
+
+        tracing::debug!(index, "Registered with MMCSS as Pro Audio");
+        Some(Self { handle })
+    }
+
+    /// Nothing to join, and that is not a failure; see the type documentation.
+    #[cfg(not(target_os = "windows"))]
+    pub fn join() -> Option<Self> {
+        None
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for ProAudio {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Threading::AvRevertMmThreadCharacteristics;
+
+        // **Reverted on the thread that joined**, which is what makes this a
+        // guard rather than a pair of calls: the handle is only meaningful to
+        // that thread, and a `ProAudio` cannot be sent to another one because it
+        // is not `Send`.
+        //
+        // SAFETY: Ours since `join`, and nothing uses it after this.
+        if unsafe { AvRevertMmThreadCharacteristics(self.handle) } == 0 {
+            tracing::debug!(
+                "MMCSS would not release this thread: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+}
