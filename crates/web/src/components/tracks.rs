@@ -155,6 +155,15 @@ pub(crate) enum Picking {
     Feed(TrackId),
 }
 
+/// A lane being dragged up or down the column of heads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LaneDrag {
+    /// What was picked up.
+    source: TrackId,
+    /// Whose place it would take, if the pointer is over one at all.
+    landing: Option<TrackId>,
+}
+
 /// Which of a lane's two points a menu is asking about.
 ///
 /// A lane has two, and they are the same four choices about two different
@@ -647,6 +656,17 @@ pub(crate) enum Msg {
     Frame,
     /// The socket came back, so nothing that was asked for is still coming.
     Reconnected,
+    /// A lane was picked up by its head, let go, carried over another lane's
+    /// head, carried off one, or dropped on one.
+    ///
+    /// Named for the *carry* rather than the drag, because `DragLane` above is
+    /// already a lane being dragged — by its edge, to a different height. Two
+    /// gestures on one element, and only one of them moves the lane.
+    CarryLane(TrackId),
+    CarryLaneEnd,
+    CarryOverLane(TrackId),
+    CarryOffLane(TrackId),
+    CarryDropLane(TrackId),
     /// Open the menu that says what a drag lands on, or close it.
     SnapMenu(bool),
     /// What a drag lands on.
@@ -992,6 +1012,13 @@ pub(crate) struct Tracks {
     /// opens, carrying everything the head may have given up for height — and
     /// where the press that opened it landed.
     menu_lane: Option<Aimed<TrackId>>,
+    /// A lane being carried up or down the column, and where it would land.
+    ///
+    /// **Both halves, like the mixer's own strip drag** (`components::Drag`): a
+    /// drag moves nothing until it is dropped, so what is on screen has to say
+    /// two things at once — which lane was picked up, and which place it would
+    /// take. One of them alone is a gesture with no answer.
+    lane_drag: Option<LaneDrag>,
     /// **A ref per lane, rather than one for whichever menu is open.**
     ///
     /// One shared ref cannot work, and it fails two ways at once. Handed to
@@ -1116,6 +1143,7 @@ impl Component for Tracks {
             drag: None,
             picking: None,
             menu_lane: None,
+            lane_drag: None,
             anchor: NodeRef::default(),
             pointing: None,
             anchors: RefCell::new(HashMap::new()),
@@ -1433,6 +1461,73 @@ impl Component for Tracks {
             Msg::Reorder(track_id, delta) => {
                 self.global.reorder_track(track_id, delta);
                 false
+            }
+            Msg::CarryLane(source) => {
+                self.lane_drag = Some(LaneDrag {
+                    source,
+                    landing: None,
+                });
+                true
+            }
+            // Fires whether the drag was dropped or abandoned, which is why the
+            // put-down is here rather than only in the drop: a lane released
+            // over nothing still has to go back to being drawn as a lane.
+            Msg::CarryLaneEnd => {
+                if self.lane_drag.is_none() {
+                    return false;
+                }
+
+                self.lane_drag = None;
+                true
+            }
+            Msg::CarryOverLane(landing) => {
+                let Some(drag) = self.lane_drag else {
+                    return false;
+                };
+
+                // A lane cannot be dropped on itself: that is a drop that would
+                // move nothing, and lighting it says the opposite.
+                let landing = (landing != drag.source).then_some(landing);
+
+                if drag.landing == landing {
+                    return false;
+                }
+
+                self.lane_drag = Some(LaneDrag { landing, ..drag });
+                true
+            }
+            // Only if it is still the one being aimed at: the pointer leaves one
+            // head by entering the next, and the two events arrive in that
+            // order.
+            Msg::CarryOffLane(left) => {
+                let Some(drag) = self.lane_drag else {
+                    return false;
+                };
+
+                if drag.landing != Some(left) {
+                    return false;
+                }
+
+                self.lane_drag = Some(LaneDrag {
+                    landing: None,
+                    ..drag
+                });
+                true
+            }
+            Msg::CarryDropLane(landing) => {
+                let Some(drag) = self.lane_drag.take() else {
+                    return false;
+                };
+
+                // **Where it lands is worked out from the run, not carried.**
+                // `reorder_track` moves a lane by a delta, and the run is what
+                // says how far apart two of them are — the same walk
+                // `StripKey::distance_to` makes for a strip.
+                if let Some(delta) = self.lane_distance(drag.source, landing) {
+                    self.global.reorder_track(drag.source, delta);
+                }
+
+                true
             }
             Msg::AddDetached => {
                 self.global.add_track(None, Insertion::Unknown);
@@ -4334,7 +4429,25 @@ impl Tracks {
 
         // The head is a column of controls until there is no room for one row
         // under another, and then it is a single row; see `Room::stacked`.
-        let head_class = classes!("tracks-head", (!room.stacked).then_some("inline"));
+        //
+        // **What a carry looks like is the mixer's own**: the lane being carried
+        // is dimmed so the column it came out of keeps its shape, and the one
+        // whose place it would take is lit whole. The same pair a strip draws
+        // (`.dragging` / `.drop-target` in `style/_mix.scss`), because it is the
+        // same gesture — a run of things being put in order — and a second
+        // picture for it would be two ways of saying one thing.
+        let carry = self.lane_drag;
+
+        let head_class = classes!(
+            "tracks-head",
+            (!room.stacked).then_some("inline"),
+            carry
+                .is_some_and(|drag| drag.source == track_id)
+                .then_some("dragging"),
+            carry
+                .is_some_and(|drag| drag.landing == Some(track_id))
+                .then_some("drop-target"),
+        );
 
         // **Takes stack, and where two overlap the top of the stack is the one
         // that plays.**
@@ -4373,6 +4486,37 @@ impl Tracks {
                     ref={head_anchor}
                     class={head_class}
                     data-test="lane-head"
+                    // **The head is the handle and the target both**, which is
+                    // what the column of them is: a lane's timeline is where
+                    // takes are worked, and a drop there would be a second
+                    // meaning for a gesture that already has one.
+                    //
+                    // The transfer carries a word rather than the lane's name,
+                    // for the reason a strip's does: a drag that carries nothing
+                    // never starts in Firefox, and what is being carried is
+                    // resolved from what this window knows.
+                    draggable="true"
+                    ondragstart={link.callback(move |e: DragEvent| {
+                        if let Some(transfer) = e.data_transfer() {
+                            let _ = transfer.set_data("text/plain", "lane");
+                        }
+
+                        Msg::CarryLane(track_id)
+                    })}
+                    ondragend={link.callback(|_: DragEvent| Msg::CarryLaneEnd)}
+                    ondragover={link.callback(move |e: DragEvent| {
+                        // Refusing the default is what makes a drop land at all:
+                        // the browser's own answer to `dragover` is "no".
+                        e.prevent_default();
+                        Msg::CarryOverLane(track_id)
+                    })}
+                    ondragleave={link.callback(move |_: DragEvent| {
+                        Msg::CarryOffLane(track_id)
+                    })}
+                    ondrop={link.callback(move |e: DragEvent| {
+                        e.prevent_default();
+                        Msg::CarryDropLane(track_id)
+                    })}
                     onclick={aim}
                     // **Everything this lane can be told, at every height.** The
                     // head gives controls up as it is dragged shorter, so the
@@ -5944,6 +6088,24 @@ impl Tracks {
     }
 
     /// What one strip is called.
+    /// How far one lane is from another down the column, as a delta
+    /// `reorder_track` takes.
+    ///
+    /// Read off the run rather than carried with the drag, for the reason the
+    /// mixer reads its own: what is on screen is the order, a drag moves nothing
+    /// until it is dropped, and a distance measured when the drag began is one
+    /// that another browser can invalidate while it is in the air.
+    fn lane_distance(&self, source: TrackId, landing: TrackId) -> Option<i32> {
+        let tracks = self.global.tracks().borrow();
+
+        let at = |id: TrackId| tracks.values().position(|t| t.id == id);
+
+        let from = at(source)?;
+        let to = at(landing)?;
+
+        (from != to).then(|| to as i32 - from as i32)
+    }
+
     /// What colour a strip is drawn in, wherever a lane names it.
     ///
     /// A lane is *about* one channel, and what tells one channel from the next

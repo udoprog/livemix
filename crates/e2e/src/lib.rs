@@ -720,6 +720,57 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Carry one element onto another and let go.
+    ///
+    /// **Dispatched, not performed**, for the reason [`Self::wheel`] is: HTML5
+    /// drag-and-drop has no WebDriver input source, and the native pointer
+    /// events a real drag is made of are not turned into `dragstart` by every
+    /// browser — Firefox least of all. Everything above the browser's own
+    /// delivery is real: the same listeners, the same bubbling, the same
+    /// `DataTransfer` carried from the source to the target.
+    ///
+    /// The four events a drop is made of, in the order a hand makes them. The
+    /// `dragover` is what a target answers to say it will take the drop, and it
+    /// is the one the surface reads to say where the carry would land — so it
+    /// goes out before the drop rather than being folded into it.
+    pub async fn drag_onto(&self, from: &TestElement, to: &TestElement) -> Result<()> {
+        tracing::trace!("Carrying one element onto another");
+
+        let script = "const data = new DataTransfer(); \
+             const fire = (node, kind) => node.dispatchEvent( \
+                 new DragEvent(kind, \
+                     { dataTransfer: data, bubbles: true, cancelable: true })); \
+             fire(arguments[0], 'dragstart'); \
+             fire(arguments[1], 'dragover'); \
+             fire(arguments[1], 'drop'); \
+             fire(arguments[0], 'dragend');";
+
+        self.inner
+            .execute(script, vec![from.inner.to_json()?, to.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
+    /// Carry one element over another without letting go, so that what the
+    /// surface says about the offer can be read.
+    pub async fn drag_over(&self, from: &TestElement, to: &TestElement) -> Result<()> {
+        tracing::trace!("Carrying one element over another");
+
+        let script = "const data = new DataTransfer(); \
+             const fire = (node, kind) => node.dispatchEvent( \
+                 new DragEvent(kind, \
+                     { dataTransfer: data, bubbles: true, cancelable: true })); \
+             fire(arguments[0], 'dragstart'); \
+             fire(arguments[1], 'dragover');";
+
+        self.inner
+            .execute(script, vec![from.inner.to_json()?, to.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
     /// Pin whatever scrolls this element sideways to the far end of its travel.
     ///
     /// **The nearest ancestor that actually scrolls**, found by asking rather

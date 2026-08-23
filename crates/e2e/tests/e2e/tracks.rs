@@ -783,3 +783,89 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
 
     Ok(())
 }
+
+/// **A lane is put in order by dragging its head**, not only by the two arrows
+/// in its menu.
+///
+/// Reordering a column of lanes and reordering a run of strips are the same
+/// gesture, so they are the same gesture: the head is the handle *and* the
+/// target — a lane's timeline is where takes are worked, and a drop there would
+/// be a second meaning for a press that already has one — and what a carry looks
+/// like is the mixer's own pair of marks. The lane being carried is dimmed so
+/// the column keeps its shape, and the lane whose place it would take is lit.
+///
+/// The drag is **dispatched rather than performed** (`TestDriver::drag_onto`),
+/// for the reason a wheel is: HTML5 drag-and-drop has no WebDriver input source.
+/// Everything above the browser's own delivery is real.
+#[tracing::instrument(skip_all)]
+pub async fn a_lane_is_dragged_into_place_by_its_head(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    // What the lane is called, which for a lane nobody has named is the channel
+    // it records. Read off the field's *placeholder*: at the height a lane comes
+    // up at, the head draws its name as something to type into, and a lane
+    // nobody has named holds nothing — the name it is showing is the placeholder.
+    const NAME: &str = "[data-test='lane-name']";
+
+    async fn names(driver: &TestDriver) -> Result<Vec<String>> {
+        let mut names = Vec::new();
+
+        for field in driver.find_all(By::Css(NAME)).await? {
+            names.push(field.attr("placeholder").await?);
+        }
+
+        Ok(names)
+    }
+    const CARRIED: &str = "[data-test='lane-head'].dragging";
+    const LANDING: &str = "[data-test='lane-head'].drop-target";
+
+    driver.wait_page("page-mix").await?;
+
+    // Two lanes, in the order the channels are armed in.
+    driver.press_nth(STRIP_RECORD, 0).await?;
+    driver.press_nth(STRIP_RECORD, 1).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+    ensure!(
+        names(driver).await? == ["Ch 1", "Ch 2"],
+        "the lanes did not come up in the order the channels were armed in"
+    );
+
+    let heads = driver.find_all(By::Css(LANE_HEAD)).await?;
+
+    // Carried over the one below it and held there: the offer is what is on
+    // screen, and nothing has moved yet — a drag moves nothing until it is
+    // dropped.
+    driver.drag_over(&heads[0], &heads[1]).await?;
+
+    driver.wait_count(CARRIED, 1).await?;
+    driver.wait_count(LANDING, 1).await?;
+
+    ensure!(
+        names(driver).await? == ["Ch 1", "Ch 2"],
+        "the carry moved a lane before it was dropped"
+    );
+
+    // The camera for it. Left in: what a carry looks like is the whole of the
+    // change, and two class names cannot say whether the dimmed lane and the lit
+    // one read as one gesture.
+    driver.snapshot("lane-carry").await?;
+
+    // And dropped, which is the edit.
+    let heads = driver.find_all(By::Css(LANE_HEAD)).await?;
+    driver.drag_onto(&heads[0], &heads[1]).await?;
+
+    driver
+        .wait_until("the lanes to have swapped", async || {
+            Ok(names(driver).await? == ["Ch 2", "Ch 1"])
+        })
+        .await?;
+
+    // Nothing is left marked once the carry is over.
+    driver.wait_count(CARRIED, 0).await?;
+    driver.wait_count(LANDING, 0).await?;
+
+    Ok(())
+}

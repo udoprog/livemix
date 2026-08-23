@@ -289,6 +289,28 @@
         cursor: revert;
     }
 
+    // **What a carry looks like, said the way a strip says it.** Reordering a
+    // column of lanes and reordering a run of strips are the same gesture, so
+    // they are the same pair of marks (`strip.dragging` / `strip.drop-target` in
+    // `_mix.scss`): the lane being carried is dimmed so the column it came out
+    // of keeps its shape while the drag is under way, and the lane whose place
+    // it would take is lit whole.
+    //
+    // The whole head rather than one edge of it: a rule along the top of a lane
+    // in a column of lanes is not something you can pick out at a glance, and a
+    // head is a large thing to aim at. The ring is inset rather than offset,
+    // because a head is flush against the one below it and has no gap to grow
+    // into — an outline outside it would be drawn over its neighbour.
+    &.dragging {
+        opacity: 0.4;
+    }
+
+    &.drop-target {
+        background-color: theme.fade($primary-color, 85%);
+        outline: 2px solid $primary-color;
+        outline-offset: -2px;
+    }
+
     // **A control on a head is its own width, and wraps rather than stretching.**
     //
     // A `row` shares its width between its blocks (`flex: 1 1 0`), which is right
