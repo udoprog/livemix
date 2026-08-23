@@ -19,11 +19,8 @@ use protocol::prop;
 
 use crate::SharedClient;
 use crate::audio_backend::control;
-use crate::mixer::{
-    Analysis, Balance, BusData, BusId, BusInputMix, BusOutputMix, DirectOutMix, Dynamics,
-    PortIndex, Processor, Scratch, entry,
-};
-use crate::plugins::{ConfigKey, Inserts};
+use crate::mixer::{BusInputMix, BusOutputMix, DirectOutMix, PortIndex, Processor, entry};
+use crate::plugins::ConfigKey;
 use crate::shared::{AtomicState, AtomicTrack, ClientEvent};
 
 use super::device::Device;
@@ -855,56 +852,7 @@ impl Bridge {
                         continue;
                     };
 
-                    let analyze = bus.analyze;
-
-                    shared.dcas_riding(api::DcaTarget::Bus { id: bus_id }, &mut self.dcas);
-
-                    let index = match mixer.to_bus.get(&bus_id) {
-                        Some(id) => id.index(),
-                        None => {
-                            let at = mixer.buses.len();
-
-                            mixer.buses.push(BusData {
-                                id: bus_id,
-                                inputs: Vec::new(),
-                                input_slots: Vec::new(),
-                                outputs: Vec::new(),
-                                output_slots: Vec::new(),
-                                scratch: Scratch::preallocated(),
-                                inserts: Inserts::default(),
-                                dynamics: Dynamics::default(),
-                                balance: Balance::default(),
-                                analysis: Analysis::default(),
-                                kind: bus.kind,
-                            });
-
-                            mixer.to_bus.insert(bus_id, BusId(at));
-                            at
-                        }
-                    };
-
-                    let Some(d) = mixer.buses.get_mut(index) else {
-                        continue;
-                    };
-
-                    // A bus is a fader like any other: attached to its
-                    // lock-free cell once, then polled and ramped every cycle.
-                    // A freshly seen bus snaps to its gain, an existing one
-                    // ramps. The DCAs riding it go on first, for the same reason
-                    // a port's do.
-                    let is_new = d.dynamics.control.is_none();
-                    d.dynamics.set_dcas(&self.dcas);
-                    d.dynamics.attach(&bus.control, bus.state, is_new);
-
-                    d.balance.attach(&bus.balance_control, bus.balance, is_new);
-
-                    d.analysis
-                        .attach(&bus.meter, &bus.spectra, bus.meter_insertion, analyze);
-
-                    // The channel layout is the one setting that is still
-                    // bus-wide: the bus's analyzer toggle is the bus's alone,
-                    // and each route into the bus carries its own.
-                    d.kind = bus.kind;
+                    control::attach_bus(mixer, &shared, &mut self.dcas, bus_id, bus);
 
                     attach.push(ChainHost::Bus { id: bus_id });
                 }

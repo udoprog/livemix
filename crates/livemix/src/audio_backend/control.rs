@@ -23,10 +23,15 @@
 
 use api::PortId as ApiPortId;
 
-use api::Direction;
+use std::sync::Arc;
 
-use crate::mixer::{PortChannel, PortIndex, Processor, entry};
-use crate::shared::{AtomicState, Port, SharedState};
+use api::{BusId as ApiBusId, Direction};
+
+use crate::mixer::{
+    Analysis, Balance, BusData, BusId, Dynamics, PortChannel, PortIndex, Processor, Scratch, entry,
+};
+use crate::plugins::Inserts;
+use crate::shared::{AtomicState, Bus, Port, SharedState};
 
 /// Attach one port's controls, layout and channel indices to the mixer.
 ///
@@ -40,7 +45,7 @@ use crate::shared::{AtomicState, Port, SharedState};
 pub(crate) fn attach_port(
     mixer: &mut Processor,
     shared: &SharedState<'_>,
-    dcas: &mut Vec<std::sync::Arc<AtomicState>>,
+    dcas: &mut Vec<Arc<AtomicState>>,
     id: ApiPortId,
     p: &Port,
     slot: usize,
@@ -115,4 +120,65 @@ pub(crate) fn attach_port(
             Direction::Output => mixer.output_channels.insert(index, slot, channel),
         }
     }
+}
+
+/// Attach one bus's controls to the mixer, making it if it is new.
+///
+/// **A bus is a fader like any other**, which is most of why this is here: what a
+/// bus needs doing to it is what a port needs doing to it, minus the part a
+/// backend carries. There is no graph in any of it — a bus is not published, not
+/// linked and not opened; it exists only inside the mixer.
+pub(crate) fn attach_bus(
+    mixer: &mut Processor,
+    shared: &SharedState<'_>,
+    dcas: &mut Vec<Arc<AtomicState>>,
+    bus_id: ApiBusId,
+    bus: &Bus,
+) {
+    shared.dcas_riding(api::DcaTarget::Bus { id: bus_id }, dcas);
+
+    let index = match mixer.to_bus.get(&bus_id) {
+        Some(id) => id.index(),
+        None => {
+            let at = mixer.buses.len();
+
+            mixer.buses.push(BusData {
+                id: bus_id,
+                inputs: Vec::new(),
+                input_slots: Vec::new(),
+                outputs: Vec::new(),
+                output_slots: Vec::new(),
+                scratch: Scratch::preallocated(),
+                inserts: Inserts::default(),
+                dynamics: Dynamics::default(),
+                balance: Balance::default(),
+                analysis: Analysis::default(),
+                kind: bus.kind,
+            });
+
+            mixer.to_bus.insert(bus_id, BusId(at));
+            at
+        }
+    };
+
+    let Some(d) = mixer.buses.get_mut(index) else {
+        return;
+    };
+
+    // Attached to its lock-free cell once, then polled and ramped every cycle. A
+    // freshly seen bus snaps to its gain, an existing one ramps. The DCAs riding
+    // it go on first, for the same reason a port's do.
+    let is_new = d.dynamics.control.is_none();
+    d.dynamics.set_dcas(dcas);
+    d.dynamics.attach(&bus.control, bus.state, is_new);
+
+    d.balance.attach(&bus.balance_control, bus.balance, is_new);
+
+    d.analysis
+        .attach(&bus.meter, &bus.spectra, bus.meter_insertion, bus.analyze);
+
+    // The channel layout is the one setting that is still bus-wide: the bus's
+    // analyzer toggle is the bus's alone, and each route into the bus carries its
+    // own.
+    d.kind = bus.kind;
 }
