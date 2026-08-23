@@ -181,12 +181,15 @@ impl Control {
                     };
 
                     for index in mapping.channels.iter().flatten() {
+                        mixer.set_format(mapping.direction, *index, None);
+
                         match mapping.direction {
                             Direction::Input => mixer.input_channels.remove(*index),
                             Direction::Output => mixer.output_channels.remove(*index),
                         }
                     }
 
+                    control::remove_port(mixer, mapping.slot, mapping.direction);
                     self.slots(mapping.direction).release(mapping.slot);
                     self.dirty = true;
                     moved = true;
@@ -270,6 +273,13 @@ impl Control {
                     }
 
                     drop(links);
+                    self.dirty = true;
+                    moved = true;
+                }
+                // A reapply is somebody asking for the rules to be tried again,
+                // which here is a rebind: the rule did not change, but what it
+                // matches may have.
+                ClientEvent::GraphLinkReapplied(_) => {
                     self.dirty = true;
                     moved = true;
                 }

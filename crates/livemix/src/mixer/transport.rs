@@ -97,7 +97,19 @@ impl Acquired {
     }
 }
 
-/// One source's contribution to an input port for this cycle.
+/// One source`s contribution to an input port for this cycle.
+///
+/// **Not every transport can produce all three.** A handover that was missed and
+/// a source that has not started are things a *graph* has: something else was
+/// supposed to hand a buffer over and did not. A backend that opens a device
+/// directly has no such peer — the device either gave frames or the FIFO was
+/// short, and both of those are a block. So the two are constructed on some
+/// targets and not others, which is a fact about the platform rather than dead
+/// code.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only a graph has a peer that can miss a handover")
+)]
 pub(crate) enum Delivery<'a> {
     /// A source handed over this block.
     Block(&'a [f32]),

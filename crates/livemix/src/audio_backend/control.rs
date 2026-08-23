@@ -759,3 +759,57 @@ pub(crate) fn publish_timings(mixer: &mut Processor, client: &SharedClient) {
 
     client.shared().update_timings(update);
 }
+
+/// Forget a strip that has gone, and everything routed to or from it.
+///
+/// **Not just the strip.** A slot is reused as soon as it is given back, so a
+/// strip left half-cleared is one the *next* port to take that slot inherits —
+/// its fader, its plugins, and every route into it. That is a desk where deleting
+/// a channel and adding another gives you the deleted one back.
+pub(crate) fn remove_port(mixer: &mut Processor, slot: usize, direction: Direction) {
+    match direction {
+        Direction::Input => {
+            if let Some(d) = mixer.inputs.get_mut(slot) {
+                d.clear();
+            }
+        }
+        Direction::Output => {
+            if let Some(d) = mixer.outputs.get_mut(slot) {
+                d.clear();
+            }
+        }
+    }
+
+    // An output port that is gone is no longer a destination for anything
+    // delivered to it directly. The other direction needs nothing: a direct out
+    // is held on its *source*, so `InputPort::clear` above has already taken
+    // those.
+    if direction == Direction::Output {
+        for input in &mut mixer.inputs {
+            if let Some(direct) = input.outputs.get_mut(slot) {
+                *direct = crate::mixer::DirectOutMix::default();
+                input.rebuild_direct();
+            }
+        }
+    }
+
+    // A port that is gone routes nothing, on whichever side of the bus it sat.
+    // The slot itself is kept: a later port can reuse it, and its own event is
+    // what enables it again.
+    for bus in &mut mixer.buses {
+        match direction {
+            Direction::Input => {
+                if let Some(link) = bus.inputs.get_mut(slot) {
+                    *link = crate::mixer::BusInputMix::default();
+                }
+            }
+            Direction::Output => {
+                if let Some(dest) = bus.outputs.get_mut(slot) {
+                    *dest = crate::mixer::BusOutputMix::default();
+                }
+            }
+        }
+
+        bus.rebuild_routes();
+    }
+}

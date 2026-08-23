@@ -4,24 +4,20 @@
 //! process callback, where allocating and locking are already the norm. The
 //! realtime half, the four phases of a cycle, lives in [`crate::mixer`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 
 use anyhow::Result;
 // `client::PortId` (a pipewire buffer/port index) and the api port identifier
 // share the bare `PortId` name, so the api one is aliased here.
-use api::{
-    ChainHost, ChannelMap, Insertion, PluginId, PortId as ApiPortId, TrackId, TrackTarget, Value,
-};
+use api::{ChainHost, PortId as ApiPortId};
 use client::{ClientNodeId, Direction, PortId, Stats, Stream};
 use protocol::prop;
 
 use crate::SharedClient;
 use crate::audio_backend::control;
-use crate::mixer::{BusInputMix, BusOutputMix, DirectOutMix, PortIndex, Processor};
-use crate::plugins::ConfigKey;
-use crate::shared::{AtomicState, AtomicTrack, ClientEvent};
+use crate::mixer::{PortIndex, Processor};
+use crate::shared::{AtomicState, ClientEvent};
 
 use super::device::Device;
 use super::format::{WANTED_DEFAULT_RATE, add_port_params, channel_props, enforce_quantum};
@@ -164,55 +160,6 @@ impl Bridge {
         }
     }
 
-    /// Adopt a host's plugin chain as the control plane currently describes it.
-    ///
-    /// A bus gets one copy of the chain per destination it feeds: the only
-    /// signal a bus of crosspoints has is what it delivers to a particular
-    /// destination, so that is what its plugins act on. Parameters are shared
-    /// between the copies; their state, filter memory, envelopes, is not.
-    ///
-    /// Runs on the control plane between cycles, where allocating and locking
-    /// are already the norm.
-    pub(super) fn attach_plugins(
-        &mut self,
-        mixer: &mut Processor,
-        host: ChainHost,
-        chain: &[crate::shared::Plugin],
-    ) {
-        match host {
-            ChainHost::Port { id } => {
-                let Some(mapping) = self.to_port.get(&id) else {
-                    return;
-                };
-
-                let slot = mapping.slot;
-
-                let inserts = match mapping.direction {
-                    Direction::Input => mixer.inputs.get_mut(slot).map(|d| &mut d.inserts),
-                    Direction::Output => mixer.outputs.get_mut(slot).map(|d| &mut d.inserts),
-                };
-
-                if let Some(inserts) = inserts {
-                    inserts.attach(chain);
-                }
-            }
-            ChainHost::Bus { id } => {
-                let Some(bus_id) = mixer.to_bus.get(&id) else {
-                    return;
-                };
-
-                let Some(bus) = mixer.buses.get_mut(bus_id.index()) else {
-                    return;
-                };
-
-                bus.inserts.attach(chain);
-            }
-        }
-
-        mixer.refresh_sidechains();
-        mixer.refresh_taps();
-    }
-
     /// Restate every recording track: where it taps, and which rings it uses.
     ///
     /// Control plane only, and the one place a ring is ever made. The width and
@@ -226,45 +173,6 @@ impl Bridge {
     ///
     /// A port and a bus each own exactly one runtime chain, which keeps its DSP
     /// history and is reconfigured before the next block is processed.
-    pub(super) fn set_plugin_setting(
-        &mut self,
-        mixer: &mut Processor,
-        host: ChainHost,
-        plugin_id: PluginId,
-        key: &ConfigKey,
-        value: &Value,
-    ) {
-        match host {
-            ChainHost::Port { id } => {
-                let Some(mapping) = self.to_port.get(&id) else {
-                    return;
-                };
-
-                let slot = mapping.slot;
-
-                let inserts = match mapping.direction {
-                    Direction::Input => mixer.inputs.get_mut(slot).map(|data| &mut data.inserts),
-                    Direction::Output => mixer.outputs.get_mut(slot).map(|data| &mut data.inserts),
-                };
-
-                if let Some(inserts) = inserts {
-                    inserts.set_setting(plugin_id, key, value);
-                }
-            }
-            ChainHost::Bus { id } => {
-                let Some(bus_id) = mixer.to_bus.get(&id) else {
-                    return;
-                };
-
-                let Some(bus) = mixer.buses.get_mut(bus_id.index()) else {
-                    return;
-                };
-
-                bus.inserts.set_setting(plugin_id, key, value);
-            }
-        }
-    }
-
     pub(super) fn update_from_client(
         &mut self,
         mixer: &mut Processor,
@@ -583,51 +491,14 @@ impl Bridge {
                     let slot = mapping.slot;
                     self.slots(direction).release(slot);
 
-                    match direction {
-                        Direction::Input => {
-                            if let Some(d) = mixer.inputs.get_mut(slot) {
-                                d.clear();
-                            }
-                        }
-                        Direction::Output => {
-                            if let Some(d) = mixer.outputs.get_mut(slot) {
-                                d.clear();
-                            }
-                        }
-                    }
-
-                    // An output port that is gone is no longer a destination for
-                    // anything delivered to it directly. The other direction
-                    // needs nothing: a direct out is held on its *source*, so
-                    // `InputPort::clear` above has already taken those.
-                    if direction == Direction::Output {
-                        for input in &mut mixer.inputs {
-                            if let Some(direct) = input.outputs.get_mut(slot) {
-                                *direct = DirectOutMix::default();
-                                input.rebuild_direct();
-                            }
-                        }
-                    }
-
-                    // A port that is gone routes nothing, on whichever side of
-                    // the bus it sat. The slot itself is kept: a later port can
-                    // reuse it, and its own event is what enables it again.
-                    for bus in &mut mixer.buses {
+                    control::remove_port(
+                        mixer,
+                        slot,
                         match direction {
-                            Direction::Input => {
-                                if let Some(link) = bus.inputs.get_mut(slot) {
-                                    *link = BusInputMix::default();
-                                }
-                            }
-                            Direction::Output => {
-                                if let Some(dest) = bus.outputs.get_mut(slot) {
-                                    *dest = BusOutputMix::default();
-                                }
-                            }
-                        }
-
-                        bus.rebuild_routes();
-                    }
+                            Direction::Input => api::Direction::Input,
+                            Direction::Output => api::Direction::Output,
+                        },
+                    );
                 }
                 ClientEvent::BusUpdated(bus_id) => {
                     let shared = client.shared();
@@ -966,24 +837,7 @@ impl Bridge {
         // have to be set at every point either of them can change, including
         // the port that quietly stopped being a monitor by being removed. It
         // costs one lock on a path that already takes several.
-        {
-            let config = client.shared().solo_config();
-
-            mixer.solo.insertion = config.insertion;
-            mixer.solo.ignores_mute = config.ignores_mute;
-            // Decibels are the setting; the audio path only ever wants the
-            // linear gain, so the conversion happens here rather than per
-            // cycle. `from_db` is exactly zero at the bottom of the range,
-            // which is what makes the default a memset rather than a multiply
-            // by something very small.
-            mixer.solo.dim = dsp::from_db(config.dim_db);
-            mixer.solo.level = dsp::from_db(config.level_db);
-            // Resolved here and not in the cycle: whether anything is a monitor
-            // is a question about the control plane's own list, and a process
-            // callback that had to walk it before it knew what a fader meant
-            // would be asking it at the worst possible moment.
-            mixer.solo.routing = config.mode.resolve(mixer.outputs.iter().any(|d| d.monitor));
-        }
+        control::apply_solo(mixer, &client.shared().solo_config());
 
         if !attach.is_empty() {
             attach.sort_unstable();
@@ -992,27 +846,26 @@ impl Bridge {
             let shared = client.shared();
             let plugins = shared.plugins().lock();
 
+            let strips = self
+                .to_port
+                .iter()
+                .map(|(&id, m)| {
+                    let direction = match m.direction {
+                        Direction::Input => api::Direction::Input,
+                        Direction::Output => api::Direction::Output,
+                    };
+
+                    (id, (m.slot, direction))
+                })
+                .collect::<HashMap<_, _>>();
+
             for host in attach {
                 let chain = plugins.get(&host).map(Vec::as_slice).unwrap_or_default();
-                self.attach_plugins(mixer, host, chain);
+                control::attach_plugins(mixer, host, chain, |id| strips.get(&id).copied());
             }
         }
 
-        // After the chains have been attached above, since a plugin tap is one
-        // of the three things that can reach an output port.
-        mixer.refresh_feeds();
-
-        // This also covers ports, buses, or links attached after the analyzer
-        // view that requested them.
-        mixer.sync_analyzer_requests();
-
-        // Analyzer settings arrive on this control-plane pass. Rebuild their
-        // shared coefficient bank here whenever the graph rate is already
-        // known, leaving only an actual graph-rate transition to be handled by
-        // the process callback.
-        if mixer.graph_rate != 0 {
-            drop(mixer.spectrum.config(mixer.graph_rate));
-        }
+        control::settle(mixer);
 
         if node_changed {
             stream.node_updated(node_id);

@@ -75,6 +75,10 @@ pub enum ClientEvent {
     /// leaves each observer to decide what that means, while this asks the audio
     /// backend, the only client holding a PipeWire connection, to do something
     /// once. Nothing about it is persisted.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only a graph has a quantum to force")
+    )]
     ForceQuantum(Option<u32>),
     /// A port has been added.
     PortUpdated(PortId),
@@ -132,6 +136,13 @@ pub enum ClientEvent {
     /// carry it because persistence has to name the keyed row the link is
     /// stored in without looking the link up, and there is no row to write for
     /// this one.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            dead_code,
+            reason = "which link was reapplied only matters where links are made one at a time"
+        )
+    )]
     GraphLinkReapplied(GraphLinkId),
     /// A node was seen in the graph, or what it says about itself changed.
     ///
