@@ -455,6 +455,14 @@
     &.off:hover .icon {
         opacity: 0.6;
     }
+
+    // Wired, but by nothing livemix knows about. The warning colour rather than
+    // the primary one: a tick in the primary colour is a link livemix will put
+    // back, and this is the one that goes for good the moment the far end does.
+    // Full strength, unlike `.off` — the signal is really travelling.
+    &.unadopted .icon {
+        --icon-color: #{$warning-color};
+    }
 }
 
 // The patchbay is a `.matrix` like every other, so what is left here is only

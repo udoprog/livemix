@@ -929,6 +929,112 @@ impl Bridge {
         }
     }
 
+    /// Every strip channel that has a port out in the graph, by the global id of
+    /// that port.
+    ///
+    /// [`Bridge::strip_endpoint`] read backwards, and built by calling it rather
+    /// than by walking the mappings a second way: a rule's own end and the end a
+    /// foreign link is found to land on are then the same answer by
+    /// construction, device nodes and all. A channel still waiting on the
+    /// registry simply is not in here, which is the same "nothing to say yet"
+    /// its forward answer is.
+    fn strip_endpoints(
+        &self,
+        node_id: ClientNodeId,
+        stream: &Stream,
+    ) -> HashMap<GlobalId, (ApiPortId, u32)> {
+        let mut by_global = HashMap::new();
+
+        for (&port, mapping) in &self.to_port {
+            let channels = match mapping.device.and_then(|index| self.device(index)) {
+                Some(device) => device.channels.len(),
+                None => mapping.channels.len(),
+            };
+
+            for channel in 0..channels {
+                if let Endpoint::At(_, own) = self.strip_endpoint(port, channel, node_id, stream) {
+                    by_global.insert(own, (port, channel as u32));
+                }
+            }
+        }
+
+        by_global
+    }
+
+    /// Tell shared state which links onto livemix's ports are somebody else's.
+    ///
+    /// **A link is foreign when livemix did not ask for it.** Its own — a rule's
+    /// links and a device's internal wiring alike — are known by their globals
+    /// (`Stream::is_own_graph_link`), and reporting one here would draw a cell
+    /// livemix had already ticked as something unadopted standing beside it.
+    ///
+    /// A link with a livemix port at *both* ends is livemix's own wiring by
+    /// definition and is skipped whoever made it: the far end has to be a port
+    /// the patchbay actually draws a row for, which is what `ports_seen`
+    /// answers, so a link to a node this build filtered out of the graph cannot
+    /// produce a tick with nowhere to sit.
+    fn publish_foreign_links(
+        &mut self,
+        client: &SharedClient,
+        node_id: ClientNodeId,
+        stream: &Stream,
+    ) {
+        let endpoints = self.strip_endpoints(node_id, stream);
+        let mut links = Vec::new();
+
+        for connection in stream.graph_connections() {
+            if stream.is_own_graph_link(connection.id) {
+                continue;
+            }
+
+            for (own, peer) in [
+                (connection.output_port, connection.input_port),
+                (connection.input_port, connection.output_port),
+            ] {
+                let Some(&(port, channel)) = endpoints.get(&own) else {
+                    continue;
+                };
+
+                let peer = api::GlobalId::new(peer.get());
+
+                if !self.graph.ports_seen.contains_key(&peer) {
+                    continue;
+                }
+
+                links.push(api::ForeignLink {
+                    id: api::GlobalId::new(connection.id.get()),
+                    port,
+                    channel,
+                    peer,
+                });
+            }
+        }
+
+        // Stable order, so an unmoved graph produces one comparison and no
+        // event.
+        links.sort_by_key(|l| (l.port, l.channel, l.peer, l.id));
+        client.shared().set_foreign_links(links);
+    }
+
+    /// The foreign links joining one strip channel to one graph port, by the
+    /// global id each of them is taken down by.
+    ///
+    /// Answered from the stream rather than from what was last published,
+    /// because the two are asked at different moments: this runs inside the
+    /// reconcile pass, before anything has been published for it.
+    fn foreign_links_joining(
+        &self,
+        stream: &Stream,
+        own: GlobalId,
+        peer: GlobalId,
+    ) -> Vec<GlobalId> {
+        stream
+            .graph_connections()
+            .filter(|c| !stream.is_own_graph_link(c.id) && c.joins(own, peer))
+            .map(|c| c.id)
+            .collect()
+    }
+
     /// Make the link each of a device's auxiliary ports wants to the livemix
     /// port it stands beside, for every one that does not have it yet.
     ///
@@ -2007,7 +2113,13 @@ impl<'a> AudioBackend<'a> {
                 StreamEvent::GraphNodeAdded(_)
                 | StreamEvent::GraphNodeRemoved(_)
                 | StreamEvent::GraphPortAdded(_)
-                | StreamEvent::GraphPortRemoved(_) => {
+                | StreamEvent::GraphPortRemoved(_)
+                // A link appearing or going is what the patchbay's third state
+                // is read off, and what a rule already in force has to be
+                // applied over — so it dirties the pass like any other move of
+                // the graph.
+                | StreamEvent::GraphConnectionAdded(_)
+                | StreamEvent::GraphConnectionRemoved(_) => {
                     // The graph changed; re-run reconciliation once, after the
                     // event drain, rather than doing per-event work.
                     self.bridge.graph.dirty = true;
@@ -3252,7 +3364,8 @@ impl Bridge {
                 ClientEvent::GraphNodeUpdated(_)
                 | ClientEvent::GraphNodeRemoved(_)
                 | ClientEvent::GraphPortUpdated(_)
-                | ClientEvent::GraphPortRemoved(_) => {
+                | ClientEvent::GraphPortRemoved(_)
+                | ClientEvent::ForeignLinksChanged => {
                     // Produced by this backend from the graph model; ignore the
                     // echo.
                 }
@@ -3516,6 +3629,11 @@ impl Bridge {
         // links do: a link is asked for by global id, and this pass is what runs
         // again each time the registry answers with one.
         self.reconcile_device_links(node_id, stream)?;
+
+        // Last, so what is published is the wiring left over once every rule has
+        // taken the pairings it names: a link a rule has just been asked to
+        // replace is not offered for adopting on the way out.
+        self.publish_foreign_links(client, node_id, stream);
         Ok(())
     }
 
@@ -3644,6 +3762,27 @@ impl Bridge {
             // Create a link for each newly matching external port.
             if let Some((our_node_global, own_port_global)) = own {
                 for (ext_node_global, ext_port_global) in matches {
+                    // **A rule takes over the pairing it names.** Whatever
+                    // somebody wired here by hand says the same thing the rule
+                    // says, and two links carrying one signal into one port is
+                    // that signal at twice the level — so the rule's link
+                    // replaces it rather than standing beside it.
+                    //
+                    // Asked on every pass rather than only where a link is about
+                    // to be made: a rule already in force is exactly the case
+                    // where somebody wires the same pair again afterwards, and
+                    // that link has to go the same way as the one that was there
+                    // before the rule.
+                    for id in self.foreign_links_joining(stream, own_port_global, ext_port_global) {
+                        tracing::debug!(
+                            ?glid,
+                            ?id,
+                            "Taking down a foreign link a rule now covers"
+                        );
+
+                        stream.destroy_graph_connection(id)?;
+                    }
+
                     let already = self
                         .graph
                         .created

@@ -891,6 +891,7 @@ impl Pending {
                 // rule, so there is nothing here to write: the row already says
                 // what it says.
                 | ClientEvent::GraphLinkReapplied(_)
+                | ClientEvent::ForeignLinksChanged
                 | ClientEvent::AnalyzerSettingChanged { .. }
                 | ClientEvent::AnalyzerViewRemoved { .. }
                 | ClientEvent::PluginOutViewChanged { .. }

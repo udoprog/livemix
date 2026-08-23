@@ -521,6 +521,78 @@ pub async fn a_rule_can_be_written_in_the_manual(
     Ok(())
 }
 
+/// The patchbay demo, and the two states of a cell this test is about.
+const PATCHBAY_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay']";
+
+/// **A link somebody else made is a third state, and pressing it adopts it.**
+///
+/// The case this is about is the common one: a desktop, a patchbay or `pw-link`
+/// has wired something into a livemix port, so the signal really is travelling
+/// and livemix has no rule saying it should be. Drawn as an empty cell that
+/// would be a lie — the port would read as unwired while audio went through it
+/// — and drawn as a tick it would be a promise livemix does not keep, since
+/// nothing puts that link back once the device goes.
+///
+/// The press writes the exact rule, which is the same press an empty cell
+/// carries; the server's own reconciler is what then takes the hand-made link
+/// down as it makes the rule's. Only the first half of that is visible here: a
+/// demo has no server, and `e2e::run` starts livemix `without_audio`, so the
+/// real window has no graph to wire. What is asserted is the state and the
+/// gesture, which is the whole of what a browser decides.
+#[tracing::instrument(skip_all)]
+pub async fn the_patchbay_offers_to_adopt_a_link_somebody_else_made(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const UNADOPTED: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                             .link-toggle.unadopted";
+    const LINKED: &str =
+        "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle.on";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='port-matching']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["Port matching"]).await?;
+
+    driver
+        .wait_until("the patchbay demo's cells", async || {
+            Ok(!driver.find_all(By::Css(PATCHBAY_DEMO)).await?.is_empty())
+        })
+        .await?;
+
+    // Exactly the one the demo graph is seeded with, and nothing livemix made:
+    // the desk the manual is drawn on has no rules on it.
+    driver.wait_count(UNADOPTED, 1).await?;
+    driver.wait_count(LINKED, 0).await?;
+
+    driver.find_all(By::Css(UNADOPTED)).await?[0]
+        .scroll_into_view()
+        .await?;
+
+    driver.snapshot("patchbay-unadopted").await?;
+    driver.press_nth(UNADOPTED, 0).await?;
+
+    // The rule is written, so the cell is a link livemix keeps — and the
+    // question is gone, which is what says the press answered it rather than
+    // adding a second thing beside it.
+    driver.wait_count(LINKED, 1).await?;
+    driver.wait_count(UNADOPTED, 0).await?;
+
+    Ok(())
+}
+
 /// The bar of the first meter on a demo, which is drawn as what it *covers*.
 const DEMO_METER: &str = "[data-test='help-body'] .help-demo line-meter .cover";
 

@@ -79,6 +79,19 @@ pub enum StreamEvent {
     GraphPortAdded(GlobalId),
     /// A port disappeared from the PipeWire graph.
     GraphPortRemoved(GlobalId),
+    /// A link appeared in the PipeWire graph, whoever asked for it.
+    ///
+    /// Every link, including this client's own — which is what tells this apart
+    /// from [`StreamEvent::GraphLinkCreated`], a handle *this* client is holding
+    /// coming back bound. Read the pair it joins with
+    /// [`Stream::graph_connections`], and ask [`Stream::is_own_graph_link`]
+    /// which of the two kinds it is.
+    ///
+    /// [`Stream::graph_connections`]: crate::Stream::graph_connections
+    /// [`Stream::is_own_graph_link`]: crate::Stream::is_own_graph_link
+    GraphConnectionAdded(GlobalId),
+    /// A link disappeared from the PipeWire graph, whoever took it down.
+    GraphConnectionRemoved(GlobalId),
     /// A link we created has been bound to a global id.
     GraphLinkCreated {
         /// The local handle of the created link.

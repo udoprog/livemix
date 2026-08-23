@@ -55,6 +55,7 @@ impl Endpoint<'_> {
 /// pressed.
 fn cell_at(
     graph_links: &BTreeMap<GraphLinkId, GraphLink>,
+    foreign: &HashMap<(PortId, u32, GlobalId), GlobalId>,
     endpoint: &Endpoint<'_>,
     port: PortId,
     channel: u32,
@@ -78,6 +79,18 @@ fn cell_at(
         }
 
         cell = Cell::ByRule(id);
+    }
+
+    // Only where no rule answered for the cell. A rule and a hand-made link on
+    // one pairing is a state the reconciler is already in the middle of ending
+    // — it takes the hand-made one down as it makes the rule's own — so drawing
+    // the question mark there would be offering to adopt something that is
+    // going anyway.
+    if let (Cell::Open, true) = (
+        cell,
+        foreign.contains_key(&(port, channel, endpoint.port.id)),
+    ) {
+        return Cell::Foreign;
     }
 
     cell
@@ -145,6 +158,16 @@ enum Action {
 enum Cell {
     /// Nothing links this channel to this port. A press writes the exact rule.
     Open,
+    /// Wired, but by somebody else — a patchbay, `pw-link`, a session manager
+    /// putting a device back. Livemix has no rule saying so, which is why it is
+    /// a third state and not a tick: nothing here survives the far end being
+    /// unplugged, and livemix will not put it back.
+    ///
+    /// A press **adopts** it: the exact rule is written, and the reconciler
+    /// takes the hand-made link down as it makes the rule's own. So the way out
+    /// of this state is the same press that makes an empty cell, which is the
+    /// point — what a rule is for is not having to make this link again.
+    Foreign,
     /// Linked by a rule that names this port and nothing else, so a press can
     /// take it away again.
     Exact(GraphLinkId),
@@ -278,6 +301,7 @@ impl Component for GraphLinks {
                 let graph_ports = self.global.graph_ports().borrow();
                 let graph_nodes = self.global.graph_nodes().borrow();
                 let graph_links = self.global.graph_links().borrow();
+                let foreign = self.global.foreign_links().borrow();
 
                 // The row is named by the id the daemon gave the port, so a row
                 // whose port has gone since the grid was drawn is a press with
@@ -295,7 +319,7 @@ impl Component for GraphLinks {
                     node,
                 };
 
-                let acted = match cell_at(&graph_links, &endpoint, port, channel) {
+                let acted = match cell_at(&graph_links, &foreign, &endpoint, port, channel) {
                     Cell::Exact(id) => Some(Action::Remove(id)),
                     // Not undone here: the rule that made this connection names
                     // other ports too, and unticking one of them would be
@@ -303,12 +327,19 @@ impl Component for GraphLinks {
                     // window is where that is done, so that is where this goes,
                     // opened on the rule that answers for this cell.
                     Cell::ByRule(link) => Some(Action::Show(link)),
-                    Cell::Open => endpoint.exact().map(Action::Add),
+                    // **Adopting is the same press as making one**, and that is
+                    // the whole of it here: the rule goes in, and the server
+                    // takes the hand-made link down as it makes the rule's own.
+                    // Nothing asks for the removal from this end — a client that
+                    // did would be undoing somebody's wiring on the strength of
+                    // a rule the server has not accepted yet.
+                    Cell::Open | Cell::Foreign => endpoint.exact().map(Action::Add),
                 };
 
                 drop(graph_ports);
                 drop(graph_nodes);
                 drop(graph_links);
+                drop(foreign);
 
                 match acted {
                     Some(Action::Remove(id)) => self.global.remove_graph_link(id),
@@ -347,6 +378,7 @@ impl Component for GraphLinks {
         let graph_links = self.global.graph_links().borrow();
         let graph_nodes = self.global.graph_nodes().borrow();
         let graph_ports = self.global.graph_ports().borrow();
+        let foreign = self.global.foreign_links().borrow();
 
         // Livemix ports in this view's direction become the columns, one per
         // channel, since each channel of a stereo port is a PipeWire port of
@@ -406,7 +438,7 @@ impl Component for GraphLinks {
         // left.
         let row_header_right = direction == Direction::Output;
 
-        self.matrix(ctx, &rows, &cols, &graph_links, row_header_right)
+        self.matrix(ctx, &rows, &cols, &graph_links, &foreign, row_header_right)
     }
 }
 
@@ -453,6 +485,7 @@ impl GraphLinks {
         rows: &[Endpoint<'_>],
         cols: &[Column],
         graph_links: &BTreeMap<GraphLinkId, GraphLink>,
+        foreign: &HashMap<(PortId, u32, GlobalId), GlobalId>,
         row_header_right: bool,
     ) -> Html {
         if rows.is_empty() || cols.is_empty() {
@@ -655,15 +688,16 @@ impl GraphLinks {
                 for col in cols {
                     let (port_id, channel) = (col.port, col.channel);
 
-                    let cell = cell_at(graph_links, endpoint, port_id, channel);
-                    let checked = !matches!(cell, Cell::Open);
+                    let cell = cell_at(graph_links, foreign, endpoint, port_id, channel);
+                    let checked = matches!(cell, Cell::Exact(_) | Cell::ByRule(_));
                     let by_rule = matches!(cell, Cell::ByRule(_));
+                    let unadopted = matches!(cell, Cell::Foreign);
 
                     let onclick = self.press(ctx, port_id, channel, endpoint.port.id);
 
                     ticks.push(html! {
                         <section class="matrix-cell route">
-                            <Toggle {checked} {by_rule} {onclick} />
+                            <Toggle {checked} {by_rule} {unadopted} {onclick} />
                         </section>
                     });
                 }

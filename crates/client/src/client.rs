@@ -215,6 +215,28 @@ impl Client {
         Ok(())
     }
 
+    /// Ask the daemon to destroy a global object, naming it by its *global* id.
+    ///
+    /// The counterpart of [`Client::core_destroy`], and the only way to reach an
+    /// object this client never created: `Core::Destroy` names a client-side
+    /// proxy, and a link somebody else made has none here. Whether it happens is
+    /// the daemon's answer — a global this client has no permission over is
+    /// simply left standing, and nothing is reported.
+    pub fn registry_destroy(&mut self, registry: LocalId, global_id: GlobalId) -> Result<()> {
+        let mut pod = pod::array();
+
+        pod.as_mut()
+            .write_struct(|st| st.field().write_sized(global_id.into_u32()))?;
+
+        self.connection.request(
+            &mut self.outgoing,
+            registry.into_u32(),
+            op::Registry::DESTROY,
+            pod.as_ref(),
+        )?;
+        Ok(())
+    }
+
     /// Store one value in a metadata object.
     ///
     /// A `None` value removes the key instead of storing something empty, which

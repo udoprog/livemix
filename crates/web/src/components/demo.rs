@@ -188,6 +188,17 @@ fn graph(global: &Global) {
             );
         }
     }
+
+    // **And one pairing wired by something that is not livemix**, so the
+    // patchbay's third state is on the page that explains it. A rule is what the
+    // manual is teaching, and the case a reader most needs to recognise is the
+    // one where the signal really is travelling and nothing here asked for it:
+    // Firefox's left channel into the first strip, as a patchbay or `pw-link`
+    // would leave it.
+    global.foreign_links().borrow_mut().insert(
+        (PortId::new(1), 0, GlobalId::new(37)),
+        GlobalId::new(200),
+    );
 }
 
 /// The desk every demo is played on: a few channels and somewhere for them to

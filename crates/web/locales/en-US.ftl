@@ -958,6 +958,7 @@ inspector-bookkeeping-hint = The properties that say which object this is to Pip
 ## Patchbay toggles (toggle.rs)
 
 toggle-by-rule = Connected by a rule that names other ports too. Open the rules to change it.
+toggle-unadopted = Connected by something other than livemix, so it will not be put back once this device goes. Click to write the rule that makes it livemix's.
 toggle-connected = Connected: click to disconnect
 toggle-disconnected = Not connected: click to connect
 

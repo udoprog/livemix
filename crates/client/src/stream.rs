@@ -44,8 +44,8 @@ use crate::ptr::{atomic, volatile};
 use crate::settings::{self, GraphSettings};
 use crate::utils;
 use crate::{
-    Buffers, Client, ClientNode, ClientNodeId, ClientNodes, GlobalId, GraphLinkObjectId, GraphNode,
-    GraphPort, LocalId, Memory, MixId, PortId, Ports, Region,
+    Buffers, Client, ClientNode, ClientNodeId, ClientNodes, GlobalId, GraphConnection,
+    GraphLinkObjectId, GraphNode, GraphPort, LocalId, Memory, MixId, PortId, Ports, Region,
 };
 
 /// The most buffers, metas and data blocks one `use_buffers` message may
@@ -104,6 +104,9 @@ pub struct Stream {
     graph_nodes: BTreeMap<GlobalId, GraphNode>,
     /// Ports observed in the graph (external and our own), keyed by port global id.
     graph_ports: BTreeMap<GlobalId, GraphPort>,
+    /// Links observed in the graph, keyed by their own global id — every one of
+    /// them, not only the ones this client asked for. See [`GraphConnection`].
+    graph_connections: BTreeMap<GlobalId, GraphConnection>,
     /// Index from `node.name` to node global id for fast endpoint resolution.
     node_by_name: HashMap<String, GlobalId>,
     /// Global port ids of our own client-node ports, keyed by
@@ -180,6 +183,7 @@ impl Stream {
             local_id_to_kind: BTreeMap::new(),
             graph_nodes: BTreeMap::new(),
             graph_ports: BTreeMap::new(),
+            graph_connections: BTreeMap::new(),
             node_by_name: HashMap::new(),
             own_port_globals: HashMap::new(),
             created_links: HashMap::new(),
@@ -510,6 +514,12 @@ impl Stream {
                 Op::GraphPortRemoved { id } => {
                     return Ok(Some(StreamEvent::GraphPortRemoved(id)));
                 }
+                Op::GraphConnectionAdded { id } => {
+                    return Ok(Some(StreamEvent::GraphConnectionAdded(id)));
+                }
+                Op::GraphConnectionRemoved { id } => {
+                    return Ok(Some(StreamEvent::GraphConnectionRemoved(id)));
+                }
                 Op::GraphLinkCreated { object, id } => {
                     return Ok(Some(StreamEvent::GraphLinkCreated { object, id }));
                 }
@@ -826,6 +836,23 @@ impl Stream {
         self.graph_ports.get(&id)
     }
 
+    /// Iterate over every link observed in the graph, whoever made it.
+    pub fn graph_connections(&self) -> impl Iterator<Item = &GraphConnection> {
+        self.graph_connections.values()
+    }
+
+    /// Whether this client is the one that asked for the link with this global
+    /// id.
+    ///
+    /// The question a caller reading [`Stream::graph_connections`] has to ask
+    /// of each of them: its own links are already accounted for by the handles
+    /// it holds, and are the one part of the graph it must not treat as
+    /// somebody else's wiring.
+    #[inline]
+    pub fn is_own_graph_link(&self, id: GlobalId) -> bool {
+        self.link_globals.contains_key(&id)
+    }
+
     /// Resolve an external endpoint by its `node.name` and `port.name` to the
     /// global ids of every matching (owning node, port) pair.
     ///
@@ -1088,6 +1115,25 @@ impl Stream {
         self.local_id_to_kind.remove(&link.local_id);
         self.c.core_destroy(link.local_id)?;
         tracing::debug!(?object, "Destroyed graph link");
+        Ok(())
+    }
+
+    /// Ask the daemon to take down a link this client did not create, naming it
+    /// by the global id the registry announced it with.
+    ///
+    /// **Nothing is forgotten here.** The model is the registry's, so what says
+    /// the link is gone is the registry saying so
+    /// ([`StreamEvent::GraphConnectionRemoved`]) — dropping it on the way out
+    /// would be this client deciding an answer the daemon has not given, and a
+    /// refusal (a link belonging to somebody this client has no permission over)
+    /// arrives as nothing at all.
+    pub fn destroy_graph_connection(&mut self, id: GlobalId) -> Result<()> {
+        let Some(registry) = self.registry else {
+            bail!("No registry to destroy a link through");
+        };
+
+        self.c.registry_destroy(registry, id)?;
+        tracing::debug!(?id, "Asked for a foreign link to be destroyed");
         Ok(())
     }
 
@@ -1520,6 +1566,17 @@ impl Stream {
                     self.ops.push_back(Op::GraphPortAdded { id });
                 }
             }
+            // Every link in the graph, not only the ones this client asked for:
+            // what the graph is *wired* like is a question only these answer,
+            // and a link this client created is the one case it already knew
+            // about. One that does not name both of its ends is skipped, since
+            // there is nothing an owner could do with it.
+            consts::INTERFACE_LINK => {
+                if let Some(link) = GraphConnection::from_props(id, &registry.props) {
+                    self.graph_connections.insert(id, link);
+                    self.ops.push_back(Op::GraphConnectionAdded { id });
+                }
+            }
             _ => {}
         }
 
@@ -1664,6 +1721,10 @@ impl Stream {
             }
 
             self.ops.push_back(Op::GraphPortRemoved { id });
+        }
+
+        if self.graph_connections.remove(&id).is_some() {
+            self.ops.push_back(Op::GraphConnectionRemoved { id });
         }
 
         // If a link we created was removed (e.g. an endpoint disappeared and the
@@ -2363,6 +2424,12 @@ enum Op {
         id: GlobalId,
     },
     GraphPortRemoved {
+        id: GlobalId,
+    },
+    GraphConnectionAdded {
+        id: GlobalId,
+    },
+    GraphConnectionRemoved {
         id: GlobalId,
     },
     GraphLinkCreated {

@@ -243,6 +243,7 @@ impl Shared {
                 graph_links: Mutex::new(graph_links),
                 graph_nodes: Mutex::new(BTreeMap::new()),
                 graph_ports: Mutex::new(BTreeMap::new()),
+                foreign_links: Mutex::new(Vec::new()),
                 plugins: Mutex::new(plugins),
                 analyzer_views: Mutex::new(HashMap::new()),
                 plugin_out_views: Mutex::new(HashMap::new()),
@@ -495,6 +496,12 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn graph_ports(&self) -> &Mutex<BTreeMap<GlobalId, api::GraphPort>> {
         &self.inner.graph_ports
+    }
+
+    /// Get the links somebody else made onto livemix's ports.
+    #[inline]
+    pub(crate) fn foreign_links(&self) -> &Mutex<Vec<api::ForeignLink>> {
+        &self.inner.foreign_links
     }
 
     /// Get the plugin chains, keyed by what they are attached to.
@@ -823,6 +830,21 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn notify_session_presence(&self) {
         self.notify(ClientEvent::SessionPresenceChanged);
+    }
+
+    /// Replace the set of foreign links, notifying observers if it changed.
+    pub(crate) fn set_foreign_links(&self, links: Vec<api::ForeignLink>) {
+        {
+            let mut foreign_links = self.inner.foreign_links.lock();
+
+            if *foreign_links == links {
+                return;
+            }
+
+            *foreign_links = links;
+        }
+
+        self.notify(ClientEvent::ForeignLinksChanged);
     }
 
     /// Lock and return information on input ports.
@@ -4977,6 +4999,11 @@ impl<'a> SharedState<'a> {
         for id in nodes.into_keys() {
             self.notify(ClientEvent::GraphNodeRemoved(id));
         }
+
+        // The wiring livemix could see went with the connection that could see
+        // it. Republished whole rather than diffed, so an empty list is the
+        // whole of saying so.
+        self.set_foreign_links(Vec::new());
     }
 }
 
@@ -5030,6 +5057,10 @@ pub(super) struct Inner {
     // sequence of events.
     graph_nodes: Mutex<BTreeMap<GlobalId, api::GraphNode>>,
     graph_ports: Mutex<BTreeMap<GlobalId, api::GraphPort>>,
+    // Links somebody else made onto livemix's ports. Live and non-persisted:
+    // what is stored is the rule, and this is the wiring a rule was not asked
+    // for.
+    foreign_links: Mutex<Vec<api::ForeignLink>>,
     // Plugin chains, keyed by what they are attached to. Each host's chain is
     // kept in processing order.
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,

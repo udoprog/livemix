@@ -865,6 +865,13 @@ async fn handler(
                         api::GraphObjectRemovedEvent { id },
                     ))?;
                 }
+                ClientEvent::ForeignLinksChanged => {
+                    let links = shared.foreign_links().lock().clone();
+
+                    server.broadcast(api::StateEvent::ForeignLinksUpdated(
+                        api::ForeignLinksEvent { links },
+                    ))?;
+                }
                 ClientEvent::PluginsChanged(host) => {
                     let plugins = shared.plugins().lock();
 

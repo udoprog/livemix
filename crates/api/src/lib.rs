@@ -6349,6 +6349,41 @@ pub struct GraphLinkRemovedEvent {
     pub id: GraphLinkId,
 }
 
+/// A link somebody else made, joining one channel of a livemix port to a port
+/// out in the graph.
+///
+/// **Three words for three things, and they are not the same thing.** A *graph
+/// link* is a rule livemix keeps ([`GraphLinkConfig`]); a link livemix made for
+/// one is its own and is not reported here; and a *foreign link* is a real
+/// PipeWire link on the same pairing that somebody else asked for — a patchbay,
+/// `pw-link`, a session manager putting a device back. It is reported so the
+/// patchbay can draw it, since a tick that only showed livemix's own links would
+/// say a port was unwired while audio was running through it.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct ForeignLink {
+    /// The link's own global id, which is what taking it down names.
+    pub id: GlobalId,
+    /// The livemix port this end of it lands on, and which channel of it.
+    pub port: PortId,
+    pub channel: u32,
+    /// The graph port at the other end, by the id the patchbay's rows are keyed
+    /// on.
+    pub peer: GlobalId,
+}
+
+/// Every foreign link livemix can currently see, as one set.
+///
+/// Sent whole rather than diffed, because what is worth knowing is the shape of
+/// the set — a cell asks "is this pairing wired by somebody else", which is a
+/// question about all of them — and because the daemon reports a link going
+/// away and a link arriving as two events with nothing joining them.
+#[derive(Debug, Encode, Decode)]
+pub struct ForeignLinksEvent {
+    /// Every foreign link, in a stable order.
+    pub links: Vec<ForeignLink>,
+}
+
 /// An object has left the PipeWire graph.
 ///
 /// One shape for nodes and for ports, since the variant that carries it says
@@ -6445,6 +6480,9 @@ pub enum StateEvent {
     /// A port left the PipeWire graph.
     #[musli(Text, name = "graph-port-removed")]
     GraphPortRemoved(GraphObjectRemovedEvent),
+    /// The set of links somebody else made onto livemix's ports has changed.
+    #[musli(Text, name = "foreign-links-updated")]
+    ForeignLinksUpdated(ForeignLinksEvent),
     /// A plugin has been added or changed.
     PluginUpdated(PluginUpdatedEvent),
     /// A plugin has been removed.
@@ -6554,6 +6592,7 @@ impl StateEvent {
             StateEvent::GraphNodeRemoved(_) => "graph-node-removed",
             StateEvent::GraphPortUpdated(_) => "graph-port-updated",
             StateEvent::GraphPortRemoved(_) => "graph-port-removed",
+            StateEvent::ForeignLinksUpdated(_) => "foreign-links-updated",
             StateEvent::PluginUpdated(_) => "plugin-updated",
             StateEvent::PluginRemoved(_) => "plugin-removed",
             StateEvent::ConfigUpdated(_) => "config-updated",

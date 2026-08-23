@@ -26,6 +26,14 @@ pub(crate) struct ToggleProps {
     /// user's back. The press goes to wherever the rule can be read instead.
     #[prop_or_default]
     pub(crate) by_rule: bool,
+    /// Wired by somebody else, with nothing here saying it should be.
+    ///
+    /// Neither connected nor not: the signal really is travelling, and nothing
+    /// will put it back once the far end goes. Drawn as a question rather than
+    /// as a tick because that is what it is — and a press answers it the way an
+    /// empty cell's does, by writing the rule that says so.
+    #[prop_or_default]
+    pub(crate) unadopted: bool,
 }
 
 #[function_component(Toggle)]
@@ -37,10 +45,17 @@ pub(crate) fn toggle(props: &ToggleProps) -> Html {
         Callback::from(move |_: MouseEvent| onclick.emit(()))
     };
 
-    let (class, icon, default_title) = match (props.checked, props.by_rule) {
-        (true, true) => ("link-toggle on by-rule", "icon bolt", "toggle-by-rule"),
-        (true, false) => ("link-toggle on", "icon link", "toggle-connected"),
-        (false, _) => ("link-toggle off", "icon plus", "toggle-disconnected"),
+    let (class, icon, default_title) = match (props.checked, props.by_rule, props.unadopted) {
+        (true, true, _) => ("link-toggle on by-rule", "icon bolt", "toggle-by-rule"),
+        (true, false, _) => ("link-toggle on", "icon link", "toggle-connected"),
+        // Ahead of the empty cell, since what it is *not* is unwired: a faint
+        // plus over a link carrying audio is the one reading that is wrong.
+        (false, _, true) => (
+            "link-toggle unadopted",
+            "icon question-mark-circle",
+            "toggle-unadopted",
+        ),
+        (false, _, false) => ("link-toggle off", "icon plus", "toggle-disconnected"),
     };
 
     let title = props

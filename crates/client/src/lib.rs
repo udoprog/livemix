@@ -28,7 +28,7 @@ mod direction;
 pub use self::direction::Direction;
 
 mod graph;
-pub use self::graph::{GraphLinkObjectId, GraphNode, GraphPort};
+pub use self::graph::{GraphConnection, GraphLinkObjectId, GraphNode, GraphPort};
 
 mod ports;
 pub use self::ports::{

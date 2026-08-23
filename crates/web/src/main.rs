@@ -183,7 +183,8 @@ impl Changed {
             | api::StateEvent::GraphNodeUpdated(..)
             | api::StateEvent::GraphNodeRemoved(..)
             | api::StateEvent::GraphPortUpdated(..)
-            | api::StateEvent::GraphPortRemoved(..) => Changed::Graph,
+            | api::StateEvent::GraphPortRemoved(..)
+            | api::StateEvent::ForeignLinksUpdated(..) => Changed::Graph,
             api::StateEvent::GraphClockUpdated(..) => Changed::Clock,
             api::StateEvent::AutostartUpdated(..) => Changed::Autostart,
             api::StateEvent::ServerUpdated(..) => Changed::Server,
@@ -831,6 +832,7 @@ impl Component for App {
                         self.global.graph_links().borrow_mut().clear();
                         self.global.graph_nodes().borrow_mut().clear();
                         self.global.graph_ports().borrow_mut().clear();
+                        self.global.foreign_links().borrow_mut().clear();
                         self.global.plugins().borrow_mut().clear();
                         // Hosts are re-announced after a reconnect. Do not
                         // leave windows pointing at the previous graph while
@@ -1882,6 +1884,15 @@ impl Component for App {
                     }
                     api::StateEvent::GraphPortRemoved(api::GraphObjectRemovedEvent { id }) => {
                         self.global.graph_ports().borrow_mut().remove(&id);
+                    }
+                    api::StateEvent::ForeignLinksUpdated(api::ForeignLinksEvent { links }) => {
+                        // Keyed as a cell is keyed, since that is the only
+                        // question asked of them: the set arrives whole, so it
+                        // is rebuilt rather than merged.
+                        *self.global.foreign_links().borrow_mut() = links
+                            .into_iter()
+                            .map(|fl| ((fl.port, fl.channel, fl.peer), fl.id))
+                            .collect();
                     }
                 }
 

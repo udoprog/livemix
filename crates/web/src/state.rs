@@ -1857,6 +1857,9 @@ struct GlobalState {
     // daemon built the graph in.
     graph_nodes: RefCell<BTreeMap<GlobalId, api::GraphNode>>,
     graph_ports: RefCell<BTreeMap<GlobalId, api::GraphPort>>,
+    // Links onto livemix's ports that livemix did not make, keyed the way a
+    // patchbay cell is keyed so a cell is one lookup rather than a walk.
+    foreign_links: RefCell<HashMap<(PortId, u32, GlobalId), GlobalId>>,
     plugins: RefCell<Plugins>,
     /// The next identifier this model will draw for itself, on one that names
     /// its own.
@@ -2027,6 +2030,7 @@ impl GlobalState {
             graph_links: RefCell::new(BTreeMap::new()),
             graph_nodes: RefCell::new(BTreeMap::new()),
             graph_ports: RefCell::new(BTreeMap::new()),
+            foreign_links: RefCell::new(HashMap::new()),
             plugins: RefCell::new(Plugins::default()),
             naming: Cell::new(None),
         }
@@ -5222,6 +5226,13 @@ impl Global {
     #[inline]
     pub(crate) fn graph_ports(&self) -> &RefCell<BTreeMap<GlobalId, api::GraphPort>> {
         &self.state.graph_ports
+    }
+
+    /// The links onto livemix's ports that livemix did not make, by the cell
+    /// each of them stands in.
+    #[inline]
+    pub(crate) fn foreign_links(&self) -> &RefCell<HashMap<(PortId, u32, GlobalId), GlobalId>> {
+        &self.state.foreign_links
     }
 
     #[inline]

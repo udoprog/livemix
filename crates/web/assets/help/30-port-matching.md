@@ -60,6 +60,13 @@ themselves: what a rule does by itself is what your hand does here.
 patchbay
 ```
 
+A **question mark** is a third answer, and the one worth knowing: something that
+is not livemix has wired that pairing — a patchbay, `pw-link`, a desktop putting
+a device back where it was. The signal really is travelling, and livemix will
+not put it back once that device goes, because nothing here says it should.
+Pressing it writes the rule that says so and hands the link over: from then on
+it is livemix's, and it comes back on its own.
+
 ## Where a rule lives
 
 One rule per link, and a link is one channel of one livemix port. So a stereo

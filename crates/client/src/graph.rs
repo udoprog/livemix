@@ -133,3 +133,65 @@ impl GraphPort {
             || self.audio_channel().is_some()
     }
 }
+
+/// A link observed in the PipeWire graph: two ports somebody joined, whoever
+/// that was.
+///
+/// **Not a [`GraphLinkObjectId`], and deliberately a different word.** That
+/// names a link *this client asked for*, by a handle allocated before the
+/// daemon had answered with anything; this is a global the registry announced,
+/// and most of them were made by somebody else — a patchbay, `pw-link`, a
+/// session manager putting a device back where it was. A caller that wants to
+/// know what the graph is actually wired like has to read these, since a link
+/// it created itself is the one case it already knew about.
+///
+/// The four endpoint ids are read out of the properties at announce time rather
+/// than kept whole, because unlike a node or a port a link *is* its endpoints:
+/// there is no question to ask of one that is not answered by the pair, and a
+/// link whose properties cannot be parsed into a pair is one nothing could act
+/// on.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct GraphConnection {
+    /// The global id of the link itself, which is what destroying it names.
+    pub id: GlobalId,
+    /// The node and port the link takes its signal from.
+    pub output_node: GlobalId,
+    pub output_port: GlobalId,
+    /// The node and port the link delivers it to.
+    pub input_node: GlobalId,
+    pub input_port: GlobalId,
+}
+
+impl GraphConnection {
+    /// Read one out of the properties a link global was announced with, or
+    /// `None` for one that did not name both of its ends.
+    pub(crate) fn from_props(id: GlobalId, props: &Properties) -> Option<Self> {
+        let get = |key| props.get(key).and_then(|v| str::parse::<GlobalId>(v).ok());
+
+        Some(Self {
+            id,
+            output_node: get(prop::LINK_OUTPUT_NODE)?,
+            output_port: get(prop::LINK_OUTPUT_PORT)?,
+            input_node: get(prop::LINK_INPUT_NODE)?,
+            input_port: get(prop::LINK_INPUT_PORT)?,
+        })
+    }
+
+    /// The port at the far end of this link from `port`, or `None` if the link
+    /// does not touch it at all.
+    #[inline]
+    pub fn peer_of(&self, port: GlobalId) -> Option<GlobalId> {
+        match port {
+            _ if port == self.output_port => Some(self.input_port),
+            _ if port == self.input_port => Some(self.output_port),
+            _ => None,
+        }
+    }
+
+    /// Whether this link joins exactly these two ports, in either order.
+    #[inline]
+    pub fn joins(&self, a: GlobalId, b: GlobalId) -> bool {
+        self.peer_of(a) == Some(b)
+    }
+}
