@@ -18,9 +18,10 @@ use client::{ClientNodeId, Direction, PortId, Stats, Stream};
 use protocol::prop;
 
 use crate::SharedClient;
+use crate::audio_backend::control;
 use crate::mixer::{
     Analysis, Balance, BusData, BusId, BusInputMix, BusOutputMix, DirectOutMix, Dynamics,
-    PortChannel, PortIndex, Processor, Scratch, entry,
+    PortIndex, Processor, Scratch, entry,
 };
 use crate::plugins::{ConfigKey, Inserts};
 use crate::shared::{AtomicState, AtomicTrack, ClientEvent};
@@ -716,81 +717,24 @@ impl Bridge {
 
                     let slot = mapping.slot;
 
-                    // Attach the lock-free control handle; gain/mute/solo are
-                    // then polled from it each process cycle rather than
-                    // carried on this event. A freshly seen port snaps to its
-                    // stored gain, an existing one ramps. The meter and
-                    // spectrum cells are where the levels computed each cycle
-                    // are published.
-                    // Read before the strip is touched, so `attach` below folds
-                    // them in and a strip seen for the first time snaps to where
-                    // its DCAs actually leave it rather than sliding there a
-                    // cycle later. A live assignment takes the other route; see
-                    // `ClientEvent::DcaAssigned`.
-                    shared.dcas_riding(api::DcaTarget::Port { id }, &mut self.dcas);
+                    // The transport index of each channel, which is the whole of
+                    // what this backend contributes to the reconcile below; see
+                    // `crate::audio_backend::control`.
+                    let indices = (0..mapping.channels.len())
+                        .map(|channel| mapping.index(channel))
+                        .collect::<Vec<_>>();
 
-                    let (data_channels, dynamics, analysis, balance, head) = match p.direction {
-                        api::Direction::Input => {
-                            let data = entry(&mut mixer.inputs, slot);
-                            data.id = p.id;
-                            data.dry.reserve_limit();
-                            data.post.reserve_limit();
-                            (
-                                &mut data.channels,
-                                &mut data.dynamics,
-                                &mut data.analysis,
-                                &mut data.balance,
-                                Some((&mut data.trim, &mut data.polarity)),
-                            )
-                        }
-                        api::Direction::Output => {
-                            let data = entry(&mut mixer.outputs, slot);
-                            data.id = p.id;
-                            // Only an output port can be a monitor, and this is
-                            // the one flag that changes what a *different*
-                            // strip's routing does: while anything is soloed
-                            // this port carries the cue instead of its mix. It
-                            // also decides what `SoloMode::Auto` resolves to, so
-                            // gaining or losing one changes what solo does
-                            // everywhere; see the end of this method.
-                            data.monitor = p.monitor;
-                            (
-                                &mut data.channels,
-                                &mut data.dynamics,
-                                &mut data.analysis,
-                                &mut data.balance,
-                                None,
-                            )
-                        }
-                    };
-
-                    dynamics.set_dcas(&self.dcas);
-                    dynamics.attach(&p.control, p.state, is_new);
-                    analysis.attach(&p.meter, &p.spectra, p.meter_insertion, p.analyze);
-                    balance.attach(&p.balance_control, p.balance, is_new);
-
-                    // Only an input port has a trim and a polarity; both are the
-                    // head of a capture channel strip, and there is nothing
-                    // ahead of an output.
-                    if let Some((trim, polarity)) = head {
-                        trim.attach(&p.trim_control, p.trim, is_new);
-                        polarity.attach(&p.polarity_control, p.polarity, is_new);
-                    }
-
-                    // Mirror the layout into the data model and the reverse
-                    // index the process path resolves ports through.
-                    data_channels.resize_with(wanted, PortChannel::default);
-
-                    for channel in 0..mapping.channels.len() {
-                        let Some(index) = mapping.index(channel) else {
-                            continue;
-                        };
-
-                        match direction {
-                            Direction::Input => mixer.input_channels.insert(index, slot, channel),
-                            Direction::Output => mixer.output_channels.insert(index, slot, channel),
-                        }
-                    }
+                    control::attach_port(
+                        mixer,
+                        &shared,
+                        &mut self.dcas,
+                        id,
+                        p,
+                        slot,
+                        p.direction,
+                        &indices,
+                        is_new,
+                    );
 
                     self.to_port.insert(id, mapping);
 

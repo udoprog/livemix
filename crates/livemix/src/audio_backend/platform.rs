@@ -206,17 +206,6 @@ impl<'a> AudioBackend<'a> {
         })
     }
 
-    /// Which one this is.
-    pub(crate) fn kind(&self) -> AudioBackendKind {
-        match self {
-            Self::Null(..) => AudioBackendKind::Null,
-            #[cfg(target_os = "linux")]
-            Self::PipeWire(..) => AudioBackendKind::PipeWire,
-            #[cfg(target_os = "windows")]
-            Self::Wasapi(..) => AudioBackendKind::Wasapi,
-        }
-    }
-
     pub(crate) fn run(&mut self) -> Result<()> {
         match self {
             Self::Null(backend) => backend.run(),
