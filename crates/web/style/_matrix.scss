@@ -363,7 +363,14 @@
 // thing written on the cell itself (`grid-row: span n`), because it is the one
 // thing only the model knows.
 .matrix-group-side {
-    align-items: flex-end;
+    // **Centred, and the same either way round.** The cell is a column, so this
+    // is the horizontal axis: the name used to be set against the ticks —
+    // `flex-end` where they follow it, `flex-start` where they lead — which is
+    // right for a name that fills its column and wrong for one that is capped,
+    // since a capped name sits at one edge of a box wider than itself and reads
+    // as hanging off it. Centred, the column reads as a column whatever is in
+    // it, which is also why `.matrix-end` no longer has anything to say here.
+    align-items: center;
     font-weight: bold;
     user-select: none;
     white-space: nowrap;
@@ -416,8 +423,7 @@
         text-align: left;
     }
 
-    .matrix-corner,
-    .matrix-group-side {
+    .matrix-corner {
         align-items: flex-start;
     }
 }
@@ -474,6 +480,28 @@
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
+
+    // **A node's name is capped, and what is past the cap is cut.**
+    //
+    // A node is named by whatever published it, and what the graph publishes is
+    // a device description — so this column was as wide as the longest name on
+    // the machine, and the ticks the matrix is *for* were pushed off the side of
+    // the panel. The whole name is a hover away on this button's own `title`,
+    // which is the rule a tab and a strip's band already keep: the row gives up
+    // its names before it gives up what it is a row of.
+    max-width: $node-name-width;
+
+    // The chevron says whether the node is open and is the same size whatever
+    // the name does; it is the name that gives way.
+    > .icon {
+        flex: 0 0 auto;
+    }
+
+    > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
 
     &:hover,
     &.selected {

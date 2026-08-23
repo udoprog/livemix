@@ -404,6 +404,16 @@ $input-height-touch: 48px;
 $field-width: 10em;
 $field-width-sm: 6em;
 $field-width-xs: 3em;
+
+// **The widest a node's name is allowed to make the patchbay's name column.**
+//
+// A node is named by whatever published it, and what the graph publishes is a
+// device description — *Family 17h/19h HD Audio Controller Analog Stereo* — so
+// the column was as wide as the longest thing on the machine and the ticks the
+// matrix is *for* were pushed off the side of the panel. A dozen characters is a
+// name you can tell from the one under it; the rest is a hover away on the
+// button's own `title`, which is the rule a tab and a strip already keep.
+$node-name-width: 12em;
 $levels-size: 100px;
 // The peak marker ruled across a meter. Named because the line's thickness and
 // the half of it the marker is pulled back by are one fact: centred on the level

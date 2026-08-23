@@ -575,3 +575,114 @@ pub async fn a_demo_has_something_going_through_it(
 
     Ok(())
 }
+
+/// **A node's name is capped, and stands in the middle of its column.**
+///
+/// A node is named by whatever published it, and what the graph publishes is a
+/// device description — *Built-in Audio Analog Stereo* — so the patchbay's name
+/// column was as wide as the longest name on the machine and the ticks the
+/// matrix is *for* were pushed off the side of the panel.
+///
+/// Read on the manual's own patchbay, because that is the only place in this
+/// suite where there is a graph to draw: `e2e::run` starts livemix
+/// `without_audio`, so the real window has no nodes in it. The demo's are the
+/// same component drawing the same markup against a made-up machine, and one of
+/// them is deliberately long enough to be cut.
+#[tracing::instrument(skip_all)]
+pub async fn a_nodes_name_is_capped_and_centred(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const NODE: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .graph-node";
+    const HEAD: &str =
+        "[data-test='help-body'] .help-demo[data-demo='patchbay'] .matrix-group-side";
+    const LABEL: &str =
+        "[data-test='help-body'] .help-demo[data-demo='patchbay'] .graph-node > span";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='port-matching']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_until("the patchbay demo's nodes", async || {
+            Ok(!driver.find_all(By::Css(NODE)).await?.is_empty())
+        })
+        .await?;
+
+    // The demo is well down a long page, so it is brought into view before the
+    // camera: a snapshot of the paragraphs above it says nothing about the thing
+    // this is looking at.
+    driver.find_all(By::Css(NODE)).await?[0]
+        .scroll_into_view()
+        .await?;
+    driver.snapshot("patchbay-names").await?;
+
+    let names = driver.find_all(By::Css(NODE)).await?;
+    let heads = driver.find_all(By::Css(HEAD)).await?;
+
+    ensure!(
+        names.len() == heads.len() && !names.is_empty(),
+        "the demo drew {} names in {} heads",
+        names.len(),
+        heads.len()
+    );
+
+    for (name, head) in names.iter().zip(&heads) {
+        let name = name.rect().await?;
+        let head = head.rect().await?;
+
+        // Capped: a name never sets the column's width, whatever it is called.
+        // Asserted against the head it stands in rather than against the number
+        // in the stylesheet, which is the taste and not the claim.
+        ensure!(
+            name.width <= head.width + 0.5,
+            "a node's name is {}px in a {}px column, so it is what decides how \
+             wide the column is",
+            name.width,
+            head.width
+        );
+
+        // And centred: the same gap either side of it.
+        let before = name.x - head.x;
+        let after = (head.x + head.width) - (name.x + name.width);
+
+        ensure!(
+            (before - after).abs() <= 1.0,
+            "a node's name stands {before}px from one side of its column and \
+             {after}px from the other"
+        );
+    }
+
+    // **And one of them is actually being cut**, or none of this proves the cap
+    // does anything: three short names sit inside any cap there is, and a test
+    // that only asked whether they fitted would pass with the cap taken off. The
+    // demo's interface is named the way a real one is, at a line's length.
+    let mut clipped = 0;
+
+    for name in driver.find_all(By::Css(LABEL)).await? {
+        let drawn = name.prop("clientWidth").await?.parse::<f64>()?;
+        let whole = name.prop("scrollWidth").await?.parse::<f64>()?;
+
+        if whole > drawn {
+            clipped += 1;
+        }
+    }
+
+    ensure!(
+        clipped > 0,
+        "no name on the patchbay is being cut, so the cap is not doing anything"
+    );
+
+    Ok(())
+}

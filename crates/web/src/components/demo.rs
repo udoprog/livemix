@@ -43,7 +43,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 use yew::prelude::*;
 
-use crate::components::{Inspector, Routing, Rules};
+use crate::components::{GraphLinks, Inspector, Routing, Rules};
 use crate::error::ErrorSink;
 use crate::state::{Entry, Fader, Global, GlobalSamples, Port};
 
@@ -57,6 +57,7 @@ pub(crate) fn demo(name: &str) -> Option<Html> {
     match name {
         "routing" => Some(html! { <RoutingDemo /> }),
         "rules" => Some(html! { <RulesDemo /> }),
+        "patchbay" => Some(html! { <PatchbayDemo /> }),
         "inspector" => Some(html! { <InspectorDemo /> }),
         _ => None,
     }
@@ -104,7 +105,14 @@ fn graph(global: &Global) {
                     "node.name",
                     "alsa_input.usb-Focusrite_Scarlett_2i2_USB-00.analog-stereo",
                 ),
-                ("node.description", "Scarlett 2i2"),
+                // **As long as a real one.** What PipeWire publishes as a
+                // description is a device's own words for itself, and they run
+                // to a line — *Scarlett 2i2 USB Analog Stereo*, *Family 17h/19h
+                // HD Audio Controller Analog Stereo*. A demo whose names are all
+                // one word is one that looks nothing like the machine it is
+                // teaching, and it is the one place the patchbay's cap on how
+                // wide a name may be can be seen doing anything.
+                ("node.description", "Scarlett 2i2 USB Analog Stereo"),
                 ("media.class", "Audio/Source"),
                 ("object.path", "alsa:pcm:1:front:1:capture"),
                 ("device.description", "Scarlett 2i2"),
@@ -401,6 +409,28 @@ fn RoutingDemo() -> Html {
 #[function_component]
 fn RulesDemo() -> Html {
     html! { <Bench><Rules /></Bench> }
+}
+
+/// The patchbay, on the same desk: what the graph is wired to livemix's inputs,
+/// and the one window a rule's answer actually shows up in.
+///
+/// **The page that teaches rules had no picture of what a rule makes.** It shows
+/// the properties a rule is written against (the inspector) and the place it is
+/// written (the rules window), and stopped there — where what a rule *is* is a
+/// link on this matrix, made and unmade as the graph moves.
+///
+/// The input side, because that is the direction the page's own examples are
+/// written in: a rule naming Firefox is a rule about something feeding livemix.
+#[function_component]
+fn PatchbayDemo() -> Html {
+    html! {
+        <Bench>
+            <GraphLinks
+                ready={true}
+                direction={Direction::Input}
+                onwebsocketerror={Callback::noop()} />
+        </Bench>
+    }
 }
 
 /// Every node on the demo graph, with the properties each carries — which is

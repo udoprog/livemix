@@ -45,6 +45,21 @@ you are running.
 rules
 ```
 
+## Where the answer shows up
+
+A rule is not a setting that sits somewhere: what it *is* is a link on the
+patchbay, made when something the rule names appears and taken down when it goes.
+This is the same made-up machine, wired to livemix's inputs — the side the
+examples above are written in, since a rule naming Firefox is a rule about
+something feeding livemix.
+
+Open a node to see its ports, and the ticks beside them are the links themselves:
+what a rule does by itself is what your hand does here.
+
+```livemix
+patchbay
+```
+
 ## Where a rule lives
 
 One rule per link, and a link is one channel of one livemix port. So a stereo
@@ -296,8 +311,11 @@ application.name ~ "^(Firefox|Chromium)$" and media.class = "Stream/Output/Audio
 # The left channel of anything that has one.
 audio.channel = "FL"
 
-# A device whose ports are numbered differently between sessions.
-node.description = "Scarlett 2i2" and port.name ~ "^capture_[0-9]+$"
+# A device whose ports are numbered differently between sessions. A description
+# is the device's own words for itself, so it is matched by what it starts with
+# rather than in full: they are long, and they gain a suffix when the profile
+# changes under them.
+node.description ~ "^Scarlett 2i2" and port.name ~ "^capture_[0-9]+$"
 
 # Everything from one application except what it monitors.
 application.name = "Ardour" and port.name !~ "^monitor_"
