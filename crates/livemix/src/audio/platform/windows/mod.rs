@@ -380,8 +380,10 @@ impl<'a> AudioBackend<'a> {
         let (nodes, ports) = self.publisher.graph();
         let bindings = control.bindings(nodes, ports);
 
-        // The block size the desk asks to run at, or `None` for whatever the
-        // devices want.
+        // The block size the desk asks to run at, or `None` for nobody having
+        // said — which is answered by the endpoint and livemix between them
+        // rather than left at the engine's ten milliseconds. See
+        // `stream::LOW_LATENCY_MS`.
         //
         // **`enforce` is not asked about, and that is not an oversight.** On
         // PipeWire it means "hold the graph here against whatever else moves it",

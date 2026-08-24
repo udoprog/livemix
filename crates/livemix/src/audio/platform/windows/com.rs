@@ -19,7 +19,9 @@ use std::ptr::NonNull;
 
 use anyhow::{Result, bail};
 use windows_sys::Win32::Foundation::{HANDLE, PROPERTYKEY};
-use windows_sys::Win32::Media::Audio::{AUDCLNT_SHAREMODE, EDataFlow, ERole, WAVEFORMATEX};
+use windows_sys::Win32::Media::Audio::{
+    AUDCLNT_SHAREMODE, AudioClientProperties, EDataFlow, ERole, WAVEFORMATEX,
+};
 use windows_sys::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows_sys::Win32::System::Com::{CLSCTX, CoCreateInstance};
 use windows_sys::core::{GUID, HRESULT, IUnknown_Vtbl, PCWSTR, PWSTR};
@@ -214,6 +216,53 @@ interface! {
         /// the same wait the doorbells are heard on.
         set_event_handle(HANDLE) -> HRESULT,
         get_service(*const GUID, *mut *mut c_void) -> HRESULT,
+    }
+}
+
+interface! {
+    /// The same stream, told what kind of stream it is before it is opened.
+    ///
+    /// **The whole reason this is here is `set_client_properties`**, and there
+    /// are two things livemix says through it: which signal-processing mode the
+    /// endpoint should put this stream through, and whether the engine may run
+    /// at the format being asked for rather than converting to its own. Both
+    /// have to be said *before* `get_shared_mode_engine_period` — the periods an
+    /// endpoint will take are per mode, and raw's are usually the driver's
+    /// smallest — which is why this is not simply folded into the newer
+    /// interface below.
+    ///
+    /// Present since Windows 8. Older machines answer `E_NOINTERFACE` and run
+    /// the stream through whatever the endpoint's default mode is.
+    ///
+    /// Everything above `is_offload_capable` is inherited from `IAudioClient`
+    /// and is declared only because the slots after it would move if it were
+    /// not. `is_offload_capable` and `get_buffer_size_limits` are typed loosely
+    /// for the same reason: they are never called, and their argument types
+    /// would drag in offload structures nothing here has any use for.
+    IAudioClient2(0x726778cd_f60a_4eda_82de_e47610cd78aa) {
+        init(AUDCLNT_SHAREMODE, u32, i64, i64, *const WAVEFORMATEX, *const GUID) -> HRESULT,
+        get_buffer_size(*mut u32) -> HRESULT,
+        get_stream_latency(*mut i64) -> HRESULT,
+        get_current_padding(*mut u32) -> HRESULT,
+        is_format_supported(
+            AUDCLNT_SHAREMODE,
+            *const WAVEFORMATEX,
+            *mut *mut WAVEFORMATEX,
+        ) -> HRESULT,
+        get_mix_format(*mut *mut WAVEFORMATEX) -> HRESULT,
+        get_device_period(*mut i64, *mut i64) -> HRESULT,
+        start() -> HRESULT,
+        stop() -> HRESULT,
+        reset() -> HRESULT,
+        set_event_handle(HANDLE) -> HRESULT,
+        get_service(*const GUID, *mut *mut c_void) -> HRESULT,
+        is_offload_capable(i32, *mut i32) -> HRESULT,
+        /// What kind of stream this is: the category, and the options that pick
+        /// raw processing and format matching. Refused with
+        /// `AUDCLNT_E_ALREADY_INITIALIZED` once the stream is open, so it is
+        /// only ever the first thing said to a fresh client.
+        set_client_properties(*const AudioClientProperties) -> HRESULT,
+        get_buffer_size_limits(*const WAVEFORMATEX, i32, *mut i64, *mut i64) -> HRESULT,
     }
 }
 

@@ -8,6 +8,11 @@
 //! and its outputs cannot be the thing that silences the desktop, and the price —
 //! the engine resamples and mixes livemix in with everyone else, at its rate and
 //! not livemix's — is the price of being a citizen rather than the only tenant.
+//! Two of the things exclusive mode was reached for can be had without it, and
+//! are: a **raw** stream has the vendor's own signal processing taken out from in
+//! front of it, and `MATCH_FORMAT` runs the engine at livemix's rate where
+//! nothing else is holding it at another. Both are asked for and neither is
+//! insisted on; see [`Attempt::all`].
 //!
 //! *Event driven* because the alternative is polling `GetCurrentPadding` on a
 //! timer, and a mixer that keeps its own time on a general-purpose scheduler is a
@@ -20,12 +25,15 @@ use std::ffi::c_void;
 use std::ptr;
 use std::slice;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::Media::Audio::{
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_ENGINE_FORMAT_LOCKED,
+    AUDCLNT_E_ENGINE_PERIODICITY_LOCKED, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDCLNT_STREAMOPTIONS,
+    AUDCLNT_STREAMOPTIONS_MATCH_FORMAT, AUDCLNT_STREAMOPTIONS_NONE, AUDCLNT_STREAMOPTIONS_RAW,
+    AudioCategory_Other, AudioClientProperties, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
 use windows_sys::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE;
 use windows_sys::Win32::Media::Multimedia::{
@@ -92,6 +100,23 @@ enum Service {
     Capture(Ptr<IAudioCaptureClient>),
 }
 
+/// How long a block livemix asks for when nobody has said, in milliseconds.
+///
+/// **Ten milliseconds is not a choice anybody made.** It is the shared-mode
+/// engine's compatibility default, and Microsoft's own low-latency guidance is
+/// that an application wanting anything else has to say so — a stream that says
+/// nothing gets 10 ms whatever the hardware can do. So livemix says.
+///
+/// **Not the endpoint's minimum**, which is where the power draw and the
+/// glitches are, and which the whole machine follows livemix down to: asking for
+/// a small buffer moves *every* application on that endpoint to it until livemix
+/// exits. This is a figure low enough to be worth having and high enough to be a
+/// reasonable thing to do to a laptop somebody else is also using.
+///
+/// Overridden by a stored quantum, which is somebody having said. See
+/// [`Attempt::all`].
+const LOW_LATENCY_MS: u32 = 3;
+
 /// The periods one endpoint will run its shared-mode engine at, in frames.
 ///
 /// **The whole of what a wanted quantum can be answered with here.** PipeWire
@@ -155,6 +180,32 @@ impl Periods {
             period.saturating_add(self.fundamental).min(self.max)
         } else {
             period
+        }
+    }
+
+    /// The smallest period this endpoint will take that is still at least
+    /// `frames` long.
+    ///
+    /// [`Periods::fit`] the other way up, and for the other kind of question: a
+    /// quantum somebody asked for is never quietly made larger, but a *floor*
+    /// livemix picked for itself is a lower bound and rounding it down would be
+    /// asking for less than was meant. See [`LOW_LATENCY_MS`].
+    fn at_least(self, frames: u32) -> u32 {
+        let period = frames.clamp(self.min, self.max);
+
+        let over = period % self.fundamental;
+
+        if over == 0 {
+            return period;
+        }
+
+        let up = period + (self.fundamental - over);
+
+        // Past what this endpoint takes, so the multiple below is the only one
+        // left — which is exactly `fit`.
+        match up > self.max {
+            true => self.fit(period),
+            false => up,
         }
     }
 }
@@ -258,21 +309,33 @@ impl Stream {
     /// mixer that refused one of them would have no input on an ordinary machine.
     /// `AUTOCONVERTPCM` puts a resampler in the engine's own path, which is both
     /// better than one written here and the only one that keeps the endpoint in
-    /// shared mode.
+    /// shared mode. Where the engine is free to run at the wanted rate instead —
+    /// nobody else holding it at another — `MATCH_FORMAT` asks it to, and then
+    /// there is no resampler at all.
     ///
     /// `quantum` is the block size livemix would like to run at, in frames, or
-    /// `None` to take whatever the engine's own period is. **Asking is not
-    /// getting**: it is clamped to what the endpoint will accept and rounded to a
-    /// multiple of the period it counts in, and a machine older than
+    /// `None` for nobody having said — which is **not** the same as taking the
+    /// engine's own period, and is answered with [`LOW_LATENCY_MS`]. **Asking is
+    /// not getting**: it is clamped to what the endpoint will accept and rounded
+    /// to a multiple of the period it counts in, and a machine older than
     /// [`IAudioClient3`] cannot be asked at all. What was actually granted is
     /// [`Stream::period`], and that is what the cycle is measured in.
+    ///
+    /// **Nothing here is one call that either works or does not.** What livemix
+    /// would like — the vendor's processing out of the way, the engine at
+    /// livemix's own rate, a period of livemix's choosing — is three preferences,
+    /// and an endpoint may refuse any of them without there being anything wrong
+    /// with it. So [`Attempt::all`] lays them out in order of what is worth
+    /// having and the first one the endpoint takes is the stream, ending with the
+    /// one that asks for nothing at all and is what every stream did before any
+    /// of this could be asked for.
     pub(super) fn open(
         endpoint: &Endpoint,
         wanted: Option<u32>,
         quantum: Option<u32>,
         loopback: bool,
     ) -> Result<Self> {
-        let client = com::activate::<IAudioClient>(&endpoint.device, CLSCTX_ALL)
+        let probe = com::activate::<IAudioClient>(&endpoint.device, CLSCTX_ALL)
             .with_context(|| format!("activating an audio client on {}", endpoint.name))?;
 
         let mut format: *mut WAVEFORMATEX = ptr::null_mut();
@@ -280,40 +343,27 @@ impl Stream {
         // SAFETY: A live client, and an output written before success is
         // returned.
         unsafe {
-            com::ok((client.vtbl().get_mix_format)(client.as_raw(), &mut format))
+            com::ok((probe.vtbl().get_mix_format)(probe.as_raw(), &mut format))
                 .context("asking the endpoint what the engine is mixing at")?;
         }
 
+        // **One question is all this client is for.** Every attempt below opens
+        // on a client of its own, because a client whose `Initialize` failed is
+        // documented as one to let go of rather than one to ask again — and the
+        // properties an attempt sets can only be set on a fresh one.
+        drop(probe);
+
         // A copy of the mix format with the rate changed, when one is wanted that
-        // the engine is not already at. Held here so it outlives the call below,
-        // which is all `Initialize` needs of it.
+        // the engine is not already at. Held here so it outlives every call
+        // below, which is all `Initialize` needs of it.
         //
         // SAFETY: `get_mix_format` succeeded, so this points at a live
         // `WAVEFORMATEX` whose `cbSize` says how much more follows it.
         let converted = unsafe { retune(format, wanted) };
 
-        // **A loopback stream is not event driven, and cannot be.** The event a
-        // render endpoint signals is "I need more audio"; a loopback client is
-        // reading what was played to it and has nothing to be asked for, so
-        // nothing signals — least of all while the device is idle, which is
-        // exactly when a wait built over it would never wake. It is polled
-        // instead, off whatever else woke the thread, which costs nothing here:
-        // the loop already pumps every endpoint on every wake without asking
-        // which handle fired. See the note at the top of `super`.
-        let driven = if loopback {
-            AUDCLNT_STREAMFLAGS_LOOPBACK
-        } else {
-            AUDCLNT_STREAMFLAGS_EVENTCALLBACK
-        };
-
-        let (asked, flags) = match &converted {
-            Some(owned) => (
-                owned.as_ptr().cast::<WAVEFORMATEX>(),
-                driven
-                    | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-                    | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-            ),
-            None => (format.cast_const(), driven),
+        let asked = match &converted {
+            Some(owned) => owned.as_ptr().cast::<WAVEFORMATEX>(),
+            None => format.cast_const(),
         };
 
         // Read from whichever format is actually being asked for, before anything
@@ -323,106 +373,22 @@ impl Stream {
         // SAFETY: Either the engine's own header or the copy just made from it.
         let layout = unsafe { read_layout(asked) };
 
-        // What periods this endpoint will take, and the one settled on where a
-        // quantum was wanted. `None` for the second leaves the engine's own
-        // period, which is what `init` below takes and the only thing it takes.
-        //
+        let attempts = Attempt::all(endpoint.raw, quantum, loopback, converted.is_some());
+
         // SAFETY: `asked` points at a live format header for the whole of this,
         // either the engine's own or the copy made from it above.
-        //
-        // Not asked for a loopback: `InitializeSharedAudioStream` has no polled
-        // form, and a loopback cannot be event driven — so the two cannot be had
-        // together. It takes the engine's period, which is the endpoint's own and
-        // is what the render side is already running at anyway.
-        let (periods, period) = match loopback {
-            true => (None, None),
-            false => unsafe { shared_period(&client, asked, quantum, endpoint) },
-        };
-
-        let initialized = match &period {
-            // SAFETY: As above. The stream is opened through the newer interface
-            // on the same object, so everything below goes on reaching it through
-            // `client`. Always event-driven: this call has no polled form, which
-            // is why the flag is not asked about.
-            Some((client3, period)) => unsafe {
-                com::ok((client3.vtbl().initialize_shared_audio_stream)(
-                    client3.as_raw(),
-                    flags,
-                    *period,
-                    asked,
-                    ptr::null(),
-                ))
-            },
-            // SAFETY: As above. `Initialize` copies what it is given, so the
-            // format only has to outlive this call.
-            None => unsafe {
-                com::ok((client.vtbl().init)(
-                    client.as_raw(),
-                    AUDCLNT_SHAREMODE_SHARED,
-                    flags,
-                    // The device period. Zero is not "no buffer": in shared,
-                    // event-driven mode it is the one duration the engine
-                    // accepts, and naming another is
-                    // `AUDCLNT_E_BUFDURATION_PERIOD_NOT_EQUAL`.
-                    0,
-                    0,
-                    asked,
-                    ptr::null(),
-                ))
-            },
-        };
-
-        let mut period = period.map(|(_, period)| period);
-
-        // **A period that will not open is not worth losing the endpoint over.**
-        // Asking for one is livemix having a preference; carrying the audio is
-        // the job. So a refusal falls back to the engine's own period, which is
-        // what this endpoint would have run at before anybody could ask.
-        //
-        // On a *fresh* client, because a failed `Initialize` leaves the old one
-        // in no state to be asked again — the documented answer is to let it go
-        // and activate another.
-        let (client, initialized) = match initialized {
-            Err(error) if period.is_some() => {
-                tracing::warn!(
-                    endpoint = %endpoint.name,
-                    ?period,
-                    "Endpoint would not open at the wanted period, taking its own: {error}"
-                );
-
-                period = None;
-
-                match com::activate::<IAudioClient>(&endpoint.device, CLSCTX_ALL) {
-                    // SAFETY: A live client, and a format that outlives the call.
-                    Ok(fresh) => {
-                        let again = unsafe {
-                            com::ok((fresh.vtbl().init)(
-                                fresh.as_raw(),
-                                AUDCLNT_SHAREMODE_SHARED,
-                                flags,
-                                0,
-                                0,
-                                asked,
-                                ptr::null(),
-                            ))
-                        };
-
-                        (fresh, again)
-                    }
-                    // Not even another client to be had, so the refusal above is
-                    // the answer and is the one worth reporting.
-                    Err(_) => (client, Err(error)),
-                }
-            }
-            initialized => (client, initialized),
-        };
+        let opened = unsafe { open_somehow(endpoint, asked, &attempts) };
 
         // SAFETY: Ours since `get_mix_format` returned, and read out above.
         unsafe {
             CoTaskMemFree(format.cast::<c_void>());
         }
 
-        initialized.with_context(|| format!("opening a shared stream on {}", endpoint.name))?;
+        let Opened {
+            client,
+            periods,
+            period,
+        } = opened.with_context(|| format!("opening a shared stream on {}", endpoint.name))?;
 
         let layout = layout.with_context(|| {
             format!(
@@ -781,6 +747,391 @@ impl Drop for Stream {
     }
 }
 
+/// What block size one attempt asks an endpoint for.
+///
+/// **Three answers and not two**, because "nobody has said" and "take whatever
+/// the engine is doing" were the same `None` and are not the same thing: the
+/// first is livemix picking a period, the second is the fallback that picks none
+/// — and telling them apart is what stops the fallback asking for the same
+/// period that had just been refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    /// The block size somebody chose, in frames.
+    Wanted(u32),
+    /// Nobody chose one, so livemix asks for the smallest period this endpoint
+    /// takes that is at least [`LOW_LATENCY_MS`] long.
+    Low,
+    /// The engine's own period, which is what every stream took before any of
+    /// this could be asked for.
+    Engine,
+}
+
+/// One way of asking for a stream, and one of several tried in order. See
+/// [`Attempt::all`], which is where the order is decided and argued for.
+#[derive(Debug, Clone, Copy)]
+struct Attempt {
+    /// What kind of stream this is, said through
+    /// [`IAudioClient2`](com::IAudioClient2) before anything else is asked.
+    options: AUDCLNT_STREAMOPTIONS,
+    /// The `AUDCLNT_STREAMFLAGS_*` bits the stream is opened with.
+    flags: u32,
+    /// The block size this attempt asks for.
+    quantum: Ask,
+    /// Whether the endpoint is asked what periods it will take at all.
+    ///
+    /// False only for a loopback, which has no choice to make and so no reason
+    /// to ask; see [`Attempt::all`].
+    periods: bool,
+}
+
+impl Attempt {
+    /// Every way livemix will try to open one endpoint, in the order they are
+    /// worth having.
+    ///
+    /// **The last one asks for nothing**, and is the stream this endpoint would
+    /// have carried before any of these calls existed. Everything before it is a
+    /// preference, and an endpoint refusing one of them is an ordinary answer
+    /// rather than a fault — which is what makes the order the whole of the
+    /// policy here.
+    ///
+    /// Takes what the endpoint said rather than the endpoint, because the order
+    /// is a rule about preferences rather than about devices — the same
+    /// separation [`Periods::fit`] and [`super::transport::ready_for`] are
+    /// written for, and for the same reason: no particular sound card can be
+    /// relied on to produce the cases worth stating.
+    fn all(raw: bool, quantum: Option<u32>, loopback: bool, converted: bool) -> Vec<Self> {
+        // **Raw wherever the endpoint said it would take one.** livemix is the
+        // mixer, so the vendor's own signal processing sitting in front of it is
+        // both latency and a signal somebody else decided the shape of. It is
+        // asked for only where `RawProcessingSupported` said yes: an endpoint
+        // that never said so is opened the ordinary way rather than argued with.
+        let raw = match raw {
+            true => AUDCLNT_STREAMOPTIONS_RAW,
+            false => AUDCLNT_STREAMOPTIONS_NONE,
+        };
+
+        // **A loopback stream is not event driven, and cannot be.** The event a
+        // render endpoint signals is "I need more audio"; a loopback client is
+        // reading what was played to it and has nothing to be asked for, so
+        // nothing signals — least of all while the device is idle, which is
+        // exactly when a wait built over it would never wake. It is polled
+        // instead, off whatever else woke the thread, which costs nothing here:
+        // the loop already pumps every endpoint on every wake without asking
+        // which handle fired. See the note at the top of `super`.
+        let driven = match loopback {
+            true => AUDCLNT_STREAMFLAGS_LOOPBACK,
+            false => AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+        };
+
+        // The engine's own resampler, put in the path when livemix is asking for
+        // a rate the engine is not at. Better than one written here, and the only
+        // one that keeps the endpoint in shared mode.
+        let convert = match converted {
+            true => AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+            false => 0,
+        };
+
+        // **A loopback takes the endpoint's own period and nothing else.**
+        // `InitializeSharedAudioStream` has no polled form and a loopback cannot
+        // be event driven, so the two cannot be had together — and the period it
+        // ends up with is the render side's, which is the one livemix asked for
+        // over there anyway.
+        let quantum = match (loopback, quantum) {
+            (true, _) => Ask::Engine,
+            (false, Some(quantum)) => Ask::Wanted(quantum),
+            (false, None) => Ask::Low,
+        };
+
+        let periods = !loopback;
+
+        let mut attempts = Vec::with_capacity(3);
+
+        // **The engine at livemix's rate, rather than converting into it.**
+        // `MATCH_FORMAT` is only honoured while nobody else has the engine
+        // running at something else, and is answered with
+        // `AUDCLNT_E_ENGINE_FORMAT_LOCKED` when they have — so this is a stream
+        // with no resampler in front of it where that is free, and the ordinary
+        // converted stream where it is not.
+        //
+        // Not for a loopback: that is a reader of what other applications are
+        // playing, and a reader does not get to pick the format they write in.
+        if converted && !loopback {
+            attempts.push(Self {
+                options: raw | AUDCLNT_STREAMOPTIONS_MATCH_FORMAT,
+                flags: driven,
+                quantum,
+                periods,
+            });
+        }
+
+        attempts.push(Self {
+            options: raw,
+            flags: driven | convert,
+            quantum,
+            periods,
+        });
+
+        // **A period that will not open is not worth losing the endpoint over.**
+        // Asking for one is livemix having a preference; carrying the audio is
+        // the job.
+        if quantum != Ask::Engine {
+            attempts.push(Self {
+                options: raw,
+                flags: driven | convert,
+                quantum: Ask::Engine,
+                periods,
+            });
+        }
+
+        attempts
+    }
+}
+
+/// A stream that opened, and what it took.
+struct Opened {
+    client: Ptr<IAudioClient>,
+    periods: Option<Periods>,
+    period: Option<u32>,
+}
+
+/// Open `endpoint` the first way it will take, and answer the last refusal if it
+/// takes none of them.
+///
+/// # Safety
+///
+/// `format` must point at a live `WAVEFORMATEX`, with `cbSize` describing
+/// whatever follows it, for the whole of the call.
+unsafe fn open_somehow(
+    endpoint: &Endpoint,
+    format: *const WAVEFORMATEX,
+    attempts: &[Attempt],
+) -> Result<Opened> {
+    let mut refused = None;
+
+    for (index, &attempt) in attempts.iter().enumerate() {
+        // SAFETY: The caller's promise, which holds for every pass.
+        match unsafe { try_open(endpoint, format, attempt) } {
+            Ok(opened) => return Ok(opened),
+            Err(error) => {
+                // Only worth a line while there is somewhere else to go. The
+                // last refusal is the answer and is reported as one.
+                if index + 1 < attempts.len() {
+                    tracing::debug!(
+                        endpoint = %endpoint.name,
+                        ?attempt,
+                        "Endpoint would not open this way, trying the next: {error}"
+                    );
+                }
+
+                refused = Some(error);
+            }
+        }
+    }
+
+    Err(refused.unwrap_or_else(|| anyhow!("no way of opening {} to try", endpoint.name)))
+}
+
+/// Open `endpoint` one particular way, on a client of that attempt's own.
+///
+/// # Safety
+///
+/// As [`open_somehow`].
+unsafe fn try_open(
+    endpoint: &Endpoint,
+    format: *const WAVEFORMATEX,
+    attempt: Attempt,
+) -> Result<Opened> {
+    let client = com::activate::<IAudioClient>(&endpoint.device, CLSCTX_ALL)
+        .with_context(|| format!("activating an audio client on {}", endpoint.name))?;
+
+    // **Before the periods are asked for, not merely before the stream is
+    // opened.** What an endpoint will take is answered per signal-processing
+    // mode, and a raw stream's constraints are usually the smallest the driver
+    // has — so asking afterwards would be measuring against the wrong mode.
+    set_client_properties(&client, attempt.options, endpoint);
+
+    // What periods this endpoint will take, and the one settled on where a
+    // quantum was wanted. `None` for the second leaves the engine's own period,
+    // which is what `init` below takes and the only thing it takes.
+    //
+    // SAFETY: The caller's promise.
+    let (periods, chosen) = match attempt.periods {
+        true => unsafe { shared_period(&client, format, attempt.quantum, endpoint) },
+        false => (None, None),
+    };
+
+    let initialized = match &chosen {
+        // SAFETY: As above. The stream is opened through the newer interface on
+        // the same object, so everything after this goes on reaching it through
+        // `client`. Always event-driven: this call has no polled form, which is
+        // why the flag is not asked about.
+        Some((client3, period)) => unsafe {
+            com::ok((client3.vtbl().initialize_shared_audio_stream)(
+                client3.as_raw(),
+                attempt.flags,
+                *period,
+                format,
+                ptr::null(),
+            ))
+        },
+        // SAFETY: As above. `Initialize` copies what it is given, so the format
+        // only has to outlive this call.
+        None => unsafe {
+            com::ok((client.vtbl().init)(
+                client.as_raw(),
+                AUDCLNT_SHAREMODE_SHARED,
+                attempt.flags,
+                // The device period. Zero is not "no buffer": in shared,
+                // event-driven mode it is the one duration the engine accepts,
+                // and naming another is
+                // `AUDCLNT_E_BUFDURATION_PERIOD_NOT_EQUAL`.
+                0,
+                0,
+                format,
+                ptr::null(),
+            ))
+        },
+    };
+
+    if let Err(error) = initialized {
+        // **A locked engine is another application's answer, not a fault.** Both
+        // of these say the same thing — somebody else is already running this
+        // endpoint's engine, and what livemix asked for is not theirs to give up
+        // — and they are the one refusal here that is nothing to do with the
+        // endpoint's capabilities. Said plainly, and with the number livemix lost
+        // to where it can be had, because the alternative reads in the log as a
+        // device that would not take a period it takes perfectly well.
+        let locked = match error.code() {
+            AUDCLNT_E_ENGINE_PERIODICITY_LOCKED => Some("period"),
+            AUDCLNT_E_ENGINE_FORMAT_LOCKED => Some("format"),
+            _ => None,
+        };
+
+        if let Some(locked) = locked {
+            // SAFETY: A live client, whether or not `Initialize` took.
+            let running = match &chosen {
+                Some((client3, _)) => unsafe { current_period(client3) },
+                None => None,
+            };
+
+            tracing::info!(
+                endpoint = %endpoint.name,
+                ?running,
+                asked = ?attempt.quantum,
+                "Another application is holding this endpoint's engine, so its {locked} is not livemix's to choose"
+            );
+        }
+
+        return Err(error.into());
+    }
+
+    Ok(Opened {
+        client,
+        periods,
+        period: chosen.map(|(_, period)| period),
+    })
+}
+
+/// What the engine is *actually* running an endpoint at, in frames.
+///
+/// Asked only where something has just said the engine is already running:
+/// livemix has then lost a preference to another application, and the number it
+/// lost to is the one worth having. `None` from a client that will not say,
+/// which is nothing to report on top of the refusal that led here.
+///
+/// # Safety
+///
+/// `client3` must be a live client.
+unsafe fn current_period(client3: &Ptr<com::IAudioClient3>) -> Option<u32> {
+    let mut format: *mut WAVEFORMATEX = ptr::null_mut();
+    let mut period = 0;
+
+    // SAFETY: A live client, and two outputs written before success is returned.
+    let asked = unsafe {
+        com::ok((client3.vtbl().get_current_shared_mode_engine_period)(
+            client3.as_raw(),
+            &mut format,
+            &mut period,
+        ))
+    };
+
+    // SAFETY: Ours if the call succeeded, and left null if it did not — which is
+    // a free `CoTaskMemFree` rather than a case to branch on.
+    unsafe {
+        CoTaskMemFree(format.cast::<c_void>());
+    }
+
+    asked.ok().map(|()| period)
+}
+
+/// Say what kind of stream this is going to be, before anything is asked of the
+/// endpoint or opened on it.
+///
+/// **Never fatal.** A machine older than Windows 8 has no
+/// [`IAudioClient2`](com::IAudioClient2) to say it through, and an endpoint may
+/// refuse the options outright; either way what follows is the stream livemix
+/// would have opened without asking, which is a line in the log rather than a
+/// lost endpoint. An option that was refused is one the *next* attempt does not
+/// carry — see [`Attempt::all`].
+fn set_client_properties(
+    client: &Ptr<IAudioClient>,
+    options: AUDCLNT_STREAMOPTIONS,
+    endpoint: &Endpoint,
+) {
+    let client2 = match com::cast::<com::IAudioClient2, _>(client) {
+        Ok(client2) => client2,
+        Err(error) => {
+            tracing::debug!(
+                endpoint = %endpoint.name,
+                "Endpoint cannot be told what kind of stream this is: {error}"
+            );
+
+            return;
+        }
+    };
+
+    let properties = AudioClientProperties {
+        cbSize: size_of::<AudioClientProperties>() as u32,
+        bIsOffload: 0,
+        // **`Other`, and deliberately not `Media`.** A category picks the
+        // signal-processing mode the endpoint runs the stream through, and every
+        // mode carries its own packet-size constraints — the movie mode in
+        // Microsoft's own driver sample is eight times the default mode's. Other
+        // is the default mode, which is where the small periods live, and a desk
+        // is not any of the things the other categories describe.
+        eCategory: AudioCategory_Other,
+        Options: options,
+    };
+
+    // SAFETY: A live client that has not been initialized — every caller
+    // activates one and comes straight here — and a structure that outlives the
+    // call, which is all `SetClientProperties` needs of it.
+    let set = unsafe {
+        com::ok((client2.vtbl().set_client_properties)(
+            client2.as_raw(),
+            &properties,
+        ))
+    };
+
+    match set {
+        Ok(()) => {
+            if options & AUDCLNT_STREAMOPTIONS_RAW != 0 {
+                tracing::debug!(
+                    endpoint = %endpoint.name,
+                    "Opening raw, with the endpoint's own processing out of the way"
+                );
+            }
+        }
+        Err(error) => {
+            tracing::debug!(
+                endpoint = %endpoint.name,
+                options,
+                "Endpoint would not take these stream options: {error}"
+            );
+        }
+    }
+}
+
 /// Settle on a period to open `endpoint` at, and the interface to open it with.
 ///
 /// `None` where the quantum cannot be asked for at all — a machine older than
@@ -793,7 +1144,9 @@ impl Drop for Stream {
 /// multiple of the fundamental it counts in, because those are the terms of the
 /// call: anything else is `AUDCLNT_E_INVALID_DEVICE_PERIOD` and a stream that
 /// does not open. Rounded *down* rather than to nearest, so a quantum is never
-/// quietly turned into more latency than was asked for.
+/// quietly turned into more latency than was asked for — except for
+/// [`Ask::Low`], which is a floor livemix picked rather than a size somebody
+/// asked for, and so rounds the other way.
 ///
 /// # Safety
 ///
@@ -802,7 +1155,7 @@ impl Drop for Stream {
 unsafe fn shared_period(
     client: &Ptr<IAudioClient>,
     format: *const WAVEFORMATEX,
-    quantum: Option<u32>,
+    quantum: Ask,
     endpoint: &Endpoint,
 ) -> (Option<Periods>, Option<(Ptr<com::IAudioClient3>, u32)>) {
     let client3 = match com::cast::<com::IAudioClient3, _>(client) {
@@ -853,8 +1206,26 @@ unsafe fn shared_period(
     // Asked whatever happens, because the settings page has to say what the
     // choices are before anybody has made one. Whether one is *taken* is the
     // next line.
-    let Some(quantum) = quantum else {
-        return (Some(periods), None);
+    let quantum = match quantum {
+        Ask::Wanted(quantum) => quantum,
+        // SAFETY: The caller promises a live header, and the whole family is
+        // `#[repr(packed)]` — hence the unaligned read.
+        Ask::Low => {
+            let rate = unsafe { ptr::read_unaligned(format).nSamplesPerSec };
+            let floor = rate / 1_000 * LOW_LATENCY_MS;
+
+            let period = periods.at_least(floor);
+
+            tracing::debug!(
+                endpoint = %endpoint.name,
+                floor,
+                period,
+                "Nobody has asked for a quantum, so taking the lowest worth having"
+            );
+
+            return (Some(periods), Some((client3, period)));
+        }
+        Ask::Engine => return (Some(periods), None),
     };
 
     let period = periods.fit(quantum);
@@ -983,9 +1354,15 @@ unsafe fn read_layout(format: *const WAVEFORMATEX) -> Option<Layout> {
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::Media::Audio::{
+        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+        AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMOPTIONS_MATCH_FORMAT,
+        AUDCLNT_STREAMOPTIONS_RAW,
+    };
+
     use super::super::com::{Apartment, Threading};
     use super::super::device::{Devices, Flow};
-    use super::{Periods, Stream};
+    use super::{Ask, Attempt, Periods, Stream};
 
     /// **What is asked for is not what is granted**, and every way it can be
     /// refused is a stream that does not open at all: a period outside the range
@@ -1017,6 +1394,91 @@ mod tests {
         assert_eq!(Periods::new(480, 0, 480, 4800), None);
         assert_eq!(Periods::new(480, 480, 0, 4800), None);
         assert_eq!(Periods::new(480, 480, 4800, 480), None);
+    }
+
+    /// **A floor rounds the other way from a request**, which is the whole
+    /// reason there are two of these: `fit` must never hand back more latency
+    /// than was asked for, and `at_least` must never hand back less time than the
+    /// mixer was promised.
+    #[test]
+    fn a_floor_rounds_up_where_a_request_rounds_down() {
+        let fine = Periods::new(480, 128, 128, 4800).expect("a usable answer");
+
+        // 144 frames is three milliseconds at 48k, and 128 is under it.
+        assert_eq!(fine.at_least(144), 256);
+        assert_eq!(fine.fit(144), 128);
+
+        // Already on a multiple, so there is nothing to round.
+        assert_eq!(fine.at_least(256), 256);
+
+        // Under the minimum is the minimum; over the maximum is the largest
+        // multiple that is still inside it, which 4800 is not.
+        assert_eq!(fine.at_least(1), 128);
+        assert_eq!(fine.at_least(999_999), 4736);
+
+        // **A maximum that is not itself a multiple** is the one case where
+        // rounding up leaves the range: the multiple below is then all there is,
+        // which is `fit`'s answer.
+        let awkward = Periods::new(512, 128, 128, 500).expect("a usable answer");
+        assert_eq!(awkward.at_least(400), 384);
+    }
+
+    /// **Every preference livemix has is one an endpoint may refuse**, so what
+    /// matters is that the list ends somewhere an endpoint cannot refuse: the
+    /// stream it would have carried before any of this could be asked for.
+    #[test]
+    fn every_ladder_ends_at_the_stream_that_asks_for_nothing() {
+        // The ordinary shape: a raw endpoint at a rate livemix wants converted,
+        // with nobody having chosen a quantum.
+        let full = Attempt::all(true, None, false, true);
+
+        assert_eq!(full.len(), 3);
+
+        // The first asks for everything: raw, the engine at livemix's rate, and
+        // a period of livemix's picking. No resampler flags, because the whole
+        // point of `MATCH_FORMAT` is that there is nothing to resample.
+        assert_eq!(
+            full[0].options,
+            AUDCLNT_STREAMOPTIONS_RAW | AUDCLNT_STREAMOPTIONS_MATCH_FORMAT
+        );
+        assert_eq!(full[0].flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 0);
+        assert_eq!(full[0].quantum, Ask::Low);
+
+        // The second gives up the format and takes the engine's resampler.
+        assert_eq!(full[1].options, AUDCLNT_STREAMOPTIONS_RAW);
+        assert_ne!(full[1].flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 0);
+        assert_eq!(full[1].quantum, Ask::Low);
+
+        // And the last gives up the period too.
+        assert_eq!(full.last().expect("a last attempt").quantum, Ask::Engine);
+
+        // Every one of them is event driven, which is not a preference: it is
+        // what puts the cycle inside the wait the doorbells are heard on.
+        for attempt in &full {
+            assert_ne!(attempt.flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0);
+        }
+
+        // **A loopback has no preferences at all**, so there is exactly one way
+        // to open it and it is the plain one: polled, at the endpoint's own
+        // period, and reading whatever other applications are writing.
+        let loopback = Attempt::all(true, Some(128), true, true);
+
+        assert_eq!(loopback.len(), 1);
+        assert_eq!(loopback[0].quantum, Ask::Engine);
+        assert!(!loopback[0].periods);
+        assert_eq!(loopback[0].flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0);
+        assert_ne!(loopback[0].flags & AUDCLNT_STREAMFLAGS_LOOPBACK, 0);
+        assert_eq!(loopback[0].options & AUDCLNT_STREAMOPTIONS_MATCH_FORMAT, 0);
+
+        // An endpoint that never said it takes a raw stream is not asked for
+        // one, and one already at the wanted rate has no format to match.
+        let plain = Attempt::all(false, Some(256), false, false);
+
+        assert_eq!(plain.len(), 2);
+        assert_eq!(plain[0].options, 0);
+        assert_eq!(plain[0].quantum, Ask::Wanted(256));
+        assert_eq!(plain[0].flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 0);
+        assert_eq!(plain[1].quantum, Ask::Engine);
     }
 
     /// **`IAudioClient` has twelve slots, and a wrong one is a crash on the audio

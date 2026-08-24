@@ -445,10 +445,8 @@ impl Endpoints {
                 .filter(|fifo| fits(fifo, channels))
                 .unwrap_or_else(|| Fifo::new(channels, self.duration)),
             // And the loop that was holding it against the render clock, still
-            // where it had converged to. Half the bound is the fill it holds to:
-            // room to absorb a late wake in either direction, which is what the
-            // FIFO is for once the rates are matched.
-            drift: drift.unwrap_or_else(|| Drift::new(self.duration * Fifo::LIMIT / 2)),
+            // where it had converged to.
+            drift: drift.unwrap_or_else(|| Drift::new(target(self.duration))),
             blocks: vec![vec![0.0; self.duration]; channels],
             loopback,
         });
@@ -671,6 +669,23 @@ impl Endpoints {
     }
 }
 
+/// The fill a capture FIFO is held at, and so what it costs in latency.
+///
+/// **The floor is not zero, it is one whole block.** A cycle runs only once
+/// every input is holding `duration` frames ([`ready_for`]), so a target of one
+/// block is a target sitting exactly on the edge at which the desk stalls: a
+/// wake that delivers a few frames short defers the cycle for every endpoint at
+/// once, and the render side goes on draining meanwhile. What is worth choosing
+/// is the *slack* above that edge, which is what absorbs a late wake — and it is
+/// half a block, where it was a whole one until the period livemix asks for
+/// stopped being the engine's ten milliseconds.
+///
+/// Read the other way: a capture path costs one block plus this, so the way to
+/// make it cheaper is a shorter block, not a thinner cushion.
+fn target(duration: usize) -> usize {
+    duration + duration / 2
+}
+
 /// Whether a cycle has both something to consume and somewhere to put what it
 /// produces, given how many frames each side is holding.
 ///
@@ -887,7 +902,7 @@ mod tests {
 
     use super::{
         Carried, Drift, Endpoints, Fifo, Ports, Stream, Transport, fits, hermite, mix_into,
-        ready_for,
+        ready_for, target,
     };
 
     /// **One endpoint channel, two strips, a port each.**
@@ -1105,6 +1120,34 @@ mod tests {
             (1.0..=2.0).contains(&middle),
             "halfway between 1 and 2 came out at {middle}"
         );
+    }
+
+    /// **The fill the loop holds to has to sit above the edge a cycle runs at,
+    /// and below the bound frames are dropped at.** Under the first, a wake that
+    /// came a little short stalls the whole desk; over the second, the guard
+    /// throws away what the loop is trying to hold.
+    #[test]
+    fn the_drift_target_sits_between_the_stall_and_the_bound() {
+        for duration in [32, 48, 128, 480, 1024] {
+            let target = target(duration);
+
+            assert!(
+                ready_for(duration, [target].into_iter(), empty()),
+                "a FIFO at its target would not run a cycle at {duration}"
+            );
+
+            assert!(
+                target < duration * Fifo::LIMIT,
+                "the target at {duration} is at or past the bound frames are dropped at"
+            );
+
+            // And it is really a cushion rather than the edge itself: a block
+            // short of the target still runs.
+            assert!(
+                target > duration,
+                "the target at {duration} leaves no room for a late wake"
+            );
+        }
     }
 
     /// **The loop pushes the ratio the way that closes the gap**, and never

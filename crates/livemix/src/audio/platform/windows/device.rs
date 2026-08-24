@@ -12,13 +12,13 @@ use std::ptr;
 use std::slice;
 
 use anyhow::{Context, Result};
-use windows_sys::Win32::Foundation::PROPERTYKEY;
+use windows_sys::Win32::Foundation::{PROPERTYKEY, VARIANT_TRUE};
 use windows_sys::Win32::Media::Audio::{
     DEVICE_STATE_ACTIVE, EDataFlow, MMDeviceEnumerator, eCapture, eConsole, eRender,
 };
 use windows_sys::Win32::System::Com::StructuredStorage::{PROPVARIANT, PropVariantClear};
 use windows_sys::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree, STGM_READ};
-use windows_sys::Win32::System::Variant::VT_LPWSTR;
+use windows_sys::Win32::System::Variant::{VT_BOOL, VT_LPWSTR};
 use windows_sys::core::{GUID, PWSTR};
 
 use super::com::{self, IMMDevice, IMMDeviceCollection, IMMDeviceEnumerator, IPropertyStore, Ptr};
@@ -32,6 +32,14 @@ use super::com::{self, IMMDevice, IMMDeviceCollection, IMMDeviceEnumerator, IPro
 const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
     pid: 14,
+};
+
+/// `PKEY_Devices_AudioDevice_RawProcessingSupported`, which is the one thing
+/// that says whether this endpoint will carry a stream with the vendor's signal
+/// processing taken out of the way. See [`Endpoint::raw`].
+const PKEY_DEVICE_RAW_PROCESSING_SUPPORTED: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x8943b373_388c_4395_b557_bc6dbaffafdb),
+    pid: 2,
 };
 
 /// Which way audio travels through an endpoint, said in livemix's terms rather
@@ -69,6 +77,17 @@ pub(super) struct Endpoint {
     /// What the endpoint calls itself, for anything a person reads.
     pub(super) name: String,
     pub(super) flow: Flow,
+    /// Whether this endpoint says it will take a raw stream — one with the
+    /// vendor's own signal processing taken out from in front of it.
+    ///
+    /// **Read here rather than at open time** because it is a fact about the
+    /// device that does not change while it is plugged in, and because the
+    /// property store is a second object to open and a second thing to fail.
+    ///
+    /// Absent is `false`, which is the useful reading of a device that does not
+    /// answer: raw is asked for only where something said yes. See
+    /// [`super::stream::Stream::open`].
+    pub(super) raw: bool,
     /// The endpoint itself, kept so a stream can be opened on it without going
     /// back through the enumerator.
     pub(super) device: Ptr<IMMDevice>,
@@ -222,12 +241,74 @@ fn endpoint(device: Ptr<IMMDevice>, flow: Flow) -> Result<Endpoint> {
         }
     };
 
+    // **A device that will not say is a device that does not support it.** The
+    // key is absent on plenty of endpoints, and an absent key and a `false` are
+    // the same instruction: open this one the ordinary way.
+    let raw = raw_processing_supported(&device).unwrap_or_else(|error| {
+        tracing::debug!(%id, "Endpoint would not say whether it takes a raw stream: {error}");
+        false
+    });
+
     Ok(Endpoint {
         id,
         name,
         flow,
+        raw,
         device,
     })
+}
+
+/// Open an endpoint's property store for reading.
+fn property_store(device: &Ptr<IMMDevice>) -> Result<Ptr<IPropertyStore>> {
+    let mut raw = ptr::null_mut();
+
+    // SAFETY: Read-only access to a live endpoint's property store.
+    unsafe {
+        com::ok((device.vtbl().open_property_store)(
+            device.as_raw(),
+            STGM_READ,
+            &mut raw,
+        ))?;
+
+        Ptr::<IPropertyStore>::from_raw(raw)
+    }
+}
+
+/// Whether this endpoint will carry a stream in raw processing mode.
+///
+/// See [`Endpoint::raw`]; the caller decides what a refusal means, because a
+/// property store that would not open and a device that answered no are the same
+/// answer here and only one of them is worth a line in the log.
+fn raw_processing_supported(device: &Ptr<IMMDevice>) -> Result<bool> {
+    let properties = property_store(device)?;
+
+    let mut value = PROPVARIANT::default();
+
+    // SAFETY: A live store, and a zeroed variant for it to write into.
+    unsafe {
+        com::ok((properties.vtbl().get_value)(
+            properties.as_raw(),
+            &PKEY_DEVICE_RAW_PROCESSING_SUPPORTED,
+            &mut value,
+        ))?;
+    }
+
+    // SAFETY: `get_value` succeeded, so the variant is initialized and its tag
+    // says which arm of the union to read. `VT_EMPTY` is what an endpoint
+    // without the key answers, and reads as no.
+    let supported = unsafe {
+        let anonymous = &value.Anonymous.Anonymous;
+        anonymous.vt == VT_BOOL && anonymous.Anonymous.boolVal == VARIANT_TRUE
+    };
+
+    // SAFETY: The variant owns whatever it was filled with, and this is the only
+    // place it is given back. A boolean owns nothing, but the type does not say
+    // so and the next key read here might not be one.
+    unsafe {
+        PropVariantClear(&mut value);
+    }
+
+    Ok(supported)
 }
 
 fn device_id(device: &Ptr<IMMDevice>) -> Result<String> {
@@ -251,18 +332,7 @@ fn device_id(device: &Ptr<IMMDevice>) -> Result<String> {
 }
 
 fn friendly_name(device: &Ptr<IMMDevice>) -> Result<String> {
-    let mut raw = ptr::null_mut();
-
-    // SAFETY: Read-only access to a live endpoint's property store.
-    let properties = unsafe {
-        com::ok((device.vtbl().open_property_store)(
-            device.as_raw(),
-            STGM_READ,
-            &mut raw,
-        ))?;
-
-        Ptr::<IPropertyStore>::from_raw(raw)?
-    };
+    let properties = property_store(device)?;
 
     let mut value = PROPVARIANT::default();
 
