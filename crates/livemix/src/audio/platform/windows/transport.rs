@@ -686,6 +686,33 @@ fn target(duration: usize) -> usize {
     duration + duration / 2
 }
 
+/// How many blocks of mixed audio may be waiting in front of a render endpoint
+/// before the mixer stops running cycles.
+///
+/// **Not [`Fifo::LIMIT`], which is where frames start being thrown away.** Those
+/// are two different questions and they used to have one answer: a cycle ran
+/// while the render FIFO was under the *drop* bound, so the mixer worked up to
+/// four blocks ahead of the device and every one of them was latency.
+///
+/// It is worst on a desk with **no capture endpoint** — playing tracks out to
+/// speakers, which is an ordinary way to use livemix. [`ready_for`]'s input half
+/// is vacuously true when there is nothing to wait for, so cycles run flat out
+/// until the FIFO reaches the bound and then stay there; at the 3 ms period
+/// [`Stream::open`] asks for, four blocks is about twelve milliseconds given
+/// away for nothing.
+///
+/// Two: one block on its way to the device and one of slack for a wake that came
+/// late. Below that a wake which arrives a little early finds nothing to hand
+/// over; above it, the extra is only ever delay. The real cushion against a
+/// missed wake is the engine buffer behind the endpoint, not this.
+const RENDER_LEAD: usize = 2;
+
+// Working ahead as far as the guard turns the guard into latency, which is the
+// state this was in. Stated here rather than in a test because it is a fact
+// about two constants and there is no run of livemix that could make it true
+// again.
+const _: () = assert!(RENDER_LEAD < Fifo::LIMIT);
+
 /// Whether a cycle has both something to consume and somewhere to put what it
 /// produces, given how many frames each side is holding.
 ///
@@ -697,10 +724,10 @@ fn ready_for(
     inputs: impl Iterator<Item = usize>,
     outputs: impl Iterator<Item = usize>,
 ) -> bool {
-    let bound = duration * Fifo::LIMIT;
+    let lead = duration * RENDER_LEAD;
 
     inputs.into_iter().all(|frames| frames >= duration)
-        && outputs.into_iter().all(|frames| frames + duration <= bound)
+        && outputs.into_iter().all(|frames| frames + duration <= lead)
 }
 
 /// Whether buffering carried over from the last pass still fits the endpoint it
@@ -901,8 +928,8 @@ mod tests {
     use std::iter::empty;
 
     use super::{
-        Carried, Drift, Endpoints, Fifo, Ports, Stream, Transport, fits, hermite, mix_into,
-        ready_for, target,
+        Carried, Drift, Endpoints, Fifo, Ports, RENDER_LEAD, Stream, Transport, fits, hermite,
+        mix_into, ready_for, target,
     };
 
     /// **One endpoint channel, two strips, a port each.**
@@ -1210,21 +1237,49 @@ mod tests {
     #[test]
     fn nothing_to_capture_is_not_a_reason_to_run_forever() {
         let duration = 480;
-        let bound = duration * Fifo::LIMIT;
+        let lead = duration * RENDER_LEAD;
 
         // Empty input side, output side holding nothing: a cycle should run.
         assert!(ready_for(duration, empty(), [0].into_iter()));
 
-        // Output side a full FIFO ahead: it should not.
-        assert!(!ready_for(duration, empty(), [bound].into_iter()));
+        // Output side as far ahead as it is allowed to get: it should not.
+        assert!(!ready_for(duration, empty(), [lead].into_iter()));
 
         // The boundary either side of the last block that fits.
-        assert!(ready_for(duration, empty(), [bound - duration].into_iter()));
+        assert!(ready_for(duration, empty(), [lead - duration].into_iter()));
         assert!(!ready_for(
             duration,
             empty(),
-            [bound - duration + 1].into_iter()
+            [lead - duration + 1].into_iter()
         ));
+    }
+
+    /// **How far ahead the mixer may work is not the same question as when
+    /// frames are thrown away**, and answering both with [`Fifo::LIMIT`] made
+    /// every render endpoint carry the drop bound as latency.
+    ///
+    /// The case is a desk with nothing to capture, which is the one that shows
+    /// it: nothing paces the cycles, so they run until this rule stops them and
+    /// the FIFO then stays wherever that was. Asked of `ready_for` at a spread
+    /// of block sizes rather than of the constants, which answer for themselves
+    /// where they are declared.
+    #[test]
+    fn the_mixer_stops_well_short_of_the_bound_frames_are_dropped_at() {
+        for duration in [32, 48, 128, 480, 1024] {
+            let dropping = duration * Fifo::LIMIT;
+
+            // A render FIFO holding one whole block less than the drop bound is
+            // already too far ahead to run another cycle, which is what says the
+            // mixer never fills it up to that bound in the first place.
+            assert!(
+                !ready_for(duration, empty(), [dropping - duration].into_iter()),
+                "at {duration} the mixer would still work its way up to the drop bound"
+            );
+
+            // And it does not stall on an empty one either, which is the other
+            // way to get this wrong.
+            assert!(ready_for(duration, empty(), [0].into_iter()));
+        }
     }
 
     /// An input side that has not been fed a whole block holds the cycle back,
