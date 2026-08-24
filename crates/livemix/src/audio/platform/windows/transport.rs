@@ -897,10 +897,21 @@ fn ready_for(
     inputs: impl Iterator<Item = usize>,
     outputs: impl Iterator<Item = usize>,
 ) -> bool {
-    let lead = duration * RENDER_LEAD;
-
     inputs.into_iter().all(|frames| frames >= duration)
-        && outputs.into_iter().all(|frames| frames + duration <= lead)
+        && outputs.into_iter().all(|frames| has_room(frames, duration))
+}
+
+/// Whether a render FIFO already holding `frames` has room for another block.
+///
+/// **The output half of [`ready_for`], said once so that the two callers cannot
+/// drift apart.** The other is [`Transport::acquire`], which refuses a buffer
+/// with [`Acquire::Busy`] — "a buffer was not free", the xrun the DSP panel
+/// shows. That guard used to be [`Fifo::LIMIT`], the bound frames are *dropped*
+/// at, and since `e98ea3b` gated the cycle here instead a render FIFO could
+/// never be anywhere near it by the time `acquire` was asked: the refusal was
+/// unreachable and the panel could never show it on Windows.
+fn has_room(frames: usize, duration: usize) -> bool {
+    frames + duration <= duration * RENDER_LEAD
 }
 
 /// Whether buffering carried over from the last pass still fits the endpoint it
@@ -1098,9 +1109,11 @@ impl Transport for Endpoints {
             return Err(Acquire::Unnegotiated);
         };
 
-        // The device is further behind than the FIFO may hold, so this block has
-        // nowhere to go. An xrun, and the right one: a buffer was not free.
-        if output.fifo.frames() >= self.duration * Fifo::LIMIT {
+        // The device is further behind than the mixer may work ahead of it, so
+        // this block has nowhere to go. An xrun, and the right one: a buffer was
+        // not free. The same rule the cycle is gated on, so what `ready` refuses
+        // to start is what this refuses to hand out.
+        if !has_room(output.fifo.frames(), self.duration) {
             return Err(Acquire::Busy);
         }
 
@@ -1138,7 +1151,7 @@ mod tests {
 
     use super::{
         Carried, Drift, Endpoints, Fifo, Pace, Ports, RENDER_LEAD, Stream, Transport, fits,
-        hermite, interleave, mix_into, ready_for, tap, target,
+        has_room, hermite, interleave, mix_into, ready_for, tap, target,
     };
 
     /// **A desk with nothing to pace it runs on the wall clock, not flat out.**
@@ -1725,6 +1738,31 @@ mod tests {
             // And it does not stall on an empty one either, which is the other
             // way to get this wrong.
             assert!(ready_for(duration, empty(), [0].into_iter()));
+        }
+    }
+
+    /// **What refuses a buffer has to be what refuses a cycle.**
+    ///
+    /// `acquire` guarded at [`Fifo::LIMIT`], the bound frames are *dropped* at,
+    /// while the cycle has been gated at [`RENDER_LEAD`] since `e98ea3b` — so a
+    /// render FIFO was never within a block and a half of the guard by the time
+    /// `acquire` was asked, `Acquire::Busy` could not be returned at all, and the
+    /// xrun that says "a buffer was not free" could never show on Windows.
+    #[test]
+    fn a_buffer_is_refused_on_the_same_bound_the_cycle_is() {
+        for duration in [32, 48, 128, 480, 1024] {
+            for held in [0, duration, duration * RENDER_LEAD, duration * Fifo::LIMIT] {
+                assert_eq!(
+                    has_room(held, duration),
+                    ready_for(duration, empty(), [held].into_iter()),
+                    "at {duration} a FIFO holding {held} answered two ways"
+                );
+            }
+
+            // And the refusal is reachable, which is the whole complaint: the
+            // last block that fits is taken and the one after it is not.
+            assert!(has_room(duration * RENDER_LEAD - duration, duration));
+            assert!(!has_room(duration * RENDER_LEAD - duration + 1, duration));
         }
     }
 
