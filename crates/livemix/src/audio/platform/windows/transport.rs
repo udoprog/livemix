@@ -65,7 +65,13 @@ impl Fifo {
     /// that the latency it can hide stays inaudible.
     const LIMIT: usize = 4;
 
+    /// **A width of at least one is an invariant, not a check.** Every read here
+    /// divides or multiplies by it, and a zero-width FIFO is not a state any
+    /// endpoint can be in — `add_input` and `add_output` already clamp what the
+    /// stream reports. Settled once, so the innermost loops carry no `max`.
     fn new(channels: usize, duration: usize) -> Self {
+        let channels = channels.max(1);
+
         Self {
             samples: VecDeque::with_capacity(channels * duration * (Self::LIMIT + 1)),
             channels,
@@ -77,7 +83,7 @@ impl Fifo {
 
     /// How many whole frames are waiting.
     fn frames(&self) -> usize {
-        self.samples.len() / self.channels.max(1)
+        self.samples.len() / self.channels
     }
 
     /// Trim to the bound, dropping the *oldest* frames.
@@ -90,7 +96,7 @@ impl Fifo {
         if self.samples.len() > cap {
             let excess = self.samples.len() - cap;
             self.samples.drain(..excess);
-            self.dropped += (excess / self.channels.max(1)) as u64;
+            self.dropped += (excess / self.channels) as u64;
         }
     }
 
@@ -98,21 +104,6 @@ impl Fifo {
     fn push(&mut self, samples: &[f32], limit: usize) {
         self.samples.extend(samples.iter().copied());
         self.trim(limit);
-    }
-
-    /// One channel of one frame, with the ends held rather than read past.
-    ///
-    /// Holding the last sample is what an interpolator wants at a boundary:
-    /// reading zero there is a step to silence and back, which is a click, where
-    /// holding is at worst a moment of flatness.
-    fn at(&self, frame: usize, channel: usize) -> f32 {
-        let last = self.frames().saturating_sub(1);
-        let frame = frame.min(last);
-
-        self.samples
-            .get(frame * self.channels + channel)
-            .copied()
-            .unwrap_or(0.0)
     }
 
     /// Read `frames` output frames, consuming `ratio` input frames for each.
@@ -123,6 +114,7 @@ impl Fifo {
     /// drifting passes through bit-exact and only pays a few multiplies for the
     /// privilege. See [`Drift`] for where the ratio comes from.
     fn take_resampled(&mut self, frames: usize, ratio: f64, blocks: &mut [Vec<f32>]) {
+        let channels = self.channels;
         let have = self.frames();
 
         // **Every channel starts from the same place**, which is why the start
@@ -133,29 +125,42 @@ impl Fifo {
         let start = self.position;
         let mut end = start;
 
-        for (channel, block) in blocks.iter_mut().enumerate() {
-            block.clear();
-            block.resize(frames, 0.0);
+        {
+            // **Resolved once for the whole read, because this is the innermost
+            // thing the backend does.** Four taps per output sample per channel
+            // used to be four `VecDeque` lookups, each of which recomputed the
+            // frame count — and the frame count is a division by a channel count
+            // the compiler cannot know. Hoisted out, a tap is a multiply, a
+            // compare and a slice index.
+            let (front, back) = self.samples.as_slices();
+            let last = have.saturating_sub(1);
 
-            let mut at = start;
+            for (channel, block) in blocks.iter_mut().enumerate() {
+                // Sized rather than cleared and refilled: every slot is written
+                // below, so zeroing them first is a memset per channel per cycle
+                // that is thrown away before anything reads it.
+                block.resize(frames, 0.0);
 
-            for slot in block.iter_mut() {
-                let base = at.floor().max(0.0) as usize;
-                let t = (at - at.floor()) as f32;
+                let mut at = start;
 
-                *slot = hermite(
-                    self.at(base.saturating_sub(1), channel),
-                    self.at(base, channel),
-                    self.at(base + 1, channel),
-                    self.at(base + 2, channel),
-                    t,
-                );
+                for slot in block.iter_mut() {
+                    let base = at.floor().max(0.0) as usize;
+                    let t = (at - at.floor()) as f32;
 
-                at += ratio;
+                    *slot = hermite(
+                        tap(front, back, channels, last, base.saturating_sub(1), channel),
+                        tap(front, back, channels, last, base, channel),
+                        tap(front, back, channels, last, base + 1, channel),
+                        tap(front, back, channels, last, base + 2, channel),
+                        t,
+                    );
+
+                    at += ratio;
+                }
+
+                // They all walk the same path, so they all end in the same place.
+                end = at;
             }
-
-            // They all walk the same path, so they all end in the same place.
-            end = at;
         }
 
         // Everything the read went past is what was consumed, less one frame kept
@@ -190,15 +195,56 @@ impl Fifo {
         let want = (frames * self.channels).min(out.len());
         let have = self.samples.len().min(want);
 
-        for (at, slot) in out.iter_mut().enumerate().take(want) {
-            *slot = if at < have { self.samples[at] } else { 0.0 };
+        {
+            // Two copies rather than a sample at a time: what is being handed
+            // over is a whole block of a device buffer, and the ring is at most
+            // two runs of memory however it happens to be wrapped.
+            let (front, back) = self.samples.as_slices();
+            let head = front.len().min(have);
+
+            out[..head].copy_from_slice(&front[..head]);
+            out[head..have].copy_from_slice(&back[..have - head]);
         }
 
+        // Only as far as was asked for. Whatever is past `want` belongs to
+        // whoever handed the buffer over and is not this FIFO's to write.
+        out[have..want].fill(0.0);
+
         if have < want {
-            self.starved += ((want - have) / self.channels.max(1)) as u64;
+            self.starved += ((want - have) / self.channels) as u64;
         }
 
         self.samples.drain(..have);
+    }
+}
+
+/// One channel of one frame out of a ring's two halves, with the ends held
+/// rather than read past.
+///
+/// Holding the last sample is what an interpolator wants at a boundary: reading
+/// zero there is a step to silence and back, which is a click, where holding is
+/// at worst a moment of flatness.
+///
+/// A free function taking the halves rather than a method taking `&self`,
+/// because everything it needs — where the ring is split, how many frames are in
+/// it — is the same for every tap of a read and is worked out once by
+/// [`Fifo::take_resampled`]. See there.
+#[inline]
+fn tap(
+    front: &[f32],
+    back: &[f32],
+    channels: usize,
+    last: usize,
+    frame: usize,
+    channel: usize,
+) -> f32 {
+    let at = frame.min(last) * channels + channel;
+
+    match front.get(at) {
+        Some(&sample) => sample,
+        // Past the first run, so that far into the second. A ring that has not
+        // wrapped has an empty second run and never reaches this.
+        None => back.get(at - front.len()).copied().unwrap_or(0.0),
     }
 }
 
@@ -929,7 +975,7 @@ mod tests {
 
     use super::{
         Carried, Drift, Endpoints, Fifo, Ports, RENDER_LEAD, Stream, Transport, fits, hermite,
-        mix_into, ready_for, target,
+        mix_into, ready_for, tap, target,
     };
 
     /// **One endpoint channel, two strips, a port each.**
@@ -1087,6 +1133,127 @@ mod tests {
         let mut out = vec![0.0; 8];
         back.drain_into(4, &mut out);
         assert_eq!(out, frames);
+    }
+
+    /// **A ring that has wrapped reads the same as one that has not.**
+    ///
+    /// The taps and the drain both work off `as_slices`, which is one run of
+    /// memory while the ring is unwrapped and two once it has been pushed and
+    /// drained enough to straddle the end of its buffer. Every test above
+    /// happens to run on a fresh FIFO, which is exactly the case that never
+    /// wraps — so an index that forgot the second half would pass all of them
+    /// and drop half the audio on a machine.
+    ///
+    /// Wrapped on purpose rather than by hoping: the head is walked forward with
+    /// the deque's own ends — never `drain`, which is free to put the head back
+    /// at the start when it empties the buffer — until what is pushed next has
+    /// to run off the end.
+    #[test]
+    fn a_wrapped_ring_reads_the_same_as_a_flat_one() {
+        let duration = 8;
+
+        // Left ascending, right descending, so reading one channel where the
+        // other was meant is a different answer rather than the same one twice.
+        let frames = (0..duration * 2)
+            .map(|n| match n % 2 {
+                0 => n as f32 + 1.0,
+                _ => -(n as f32 + 1.0),
+            })
+            .collect::<Vec<_>>();
+
+        let mut flat = Fifo::new(2, duration);
+        flat.push(&frames, duration * 4);
+
+        let mut wrapped = Fifo::new(2, duration);
+        let capacity = wrapped.samples.capacity();
+
+        assert!(
+            capacity > frames.len(),
+            "the FIFO under test is too small to wrap a block around"
+        );
+
+        // Far enough that the block below runs off the end, and an even number so
+        // the interleaving stays frame aligned. The length never exceeds one, so
+        // nothing here can reallocate and move the head back.
+        let advance = (capacity - frames.len() / 2) & !1;
+
+        for _ in 0..advance {
+            wrapped.samples.push_back(0.0);
+            wrapped.samples.pop_front();
+        }
+
+        wrapped.push(&frames, duration * 4);
+
+        assert!(
+            !wrapped.samples.as_slices().1.is_empty(),
+            "the ring under test did not actually wrap"
+        );
+
+        // The interpolator reads four taps around each position, so a ratio that
+        // is not one is what actually exercises the far side of the split.
+        let mut from_flat = vec![vec![0.0; duration]; 2];
+        flat.take_resampled(duration, 1.1, &mut from_flat);
+
+        let mut from_wrapped = vec![vec![0.0; duration]; 2];
+        wrapped.take_resampled(duration, 1.1, &mut from_wrapped);
+
+        assert_eq!(
+            from_wrapped, from_flat,
+            "a wrapped ring resampled differently"
+        );
+        assert_eq!(wrapped.frames(), flat.frames());
+
+        // And the drain, which is the other reader of the split.
+        let mut flat_out = vec![0.0; 4];
+        let mut wrapped_out = vec![0.0; 4];
+
+        flat.drain_into(2, &mut flat_out);
+        wrapped.drain_into(2, &mut wrapped_out);
+
+        assert_eq!(wrapped_out, flat_out, "a wrapped ring drained differently");
+    }
+
+    /// **The tap reads across the split, and holds at the end rather than past
+    /// it.**
+    ///
+    /// The interpolator asks for `base - 1` through `base + 2`, so the two taps
+    /// at the end of a block are routinely past the last frame there is — and on
+    /// a wrapped ring the frame it wants may be in either run. Stated directly
+    /// because it is four calls per output sample and a mistake in it is a
+    /// backend that drops half its audio.
+    #[test]
+    fn a_tap_reads_either_half_and_holds_at_the_end() {
+        // Three stereo frames, split after the first: what a ring holding
+        // (1,-1) (2,-2) (3,-3) looks like once it has wrapped.
+        let front = [1.0f32, -1.0];
+        let back = [2.0f32, -2.0, 3.0, -3.0];
+        let last = 2;
+
+        // The first frame is in the front run, the rest in the back one.
+        assert_eq!(tap(&front, &back, 2, last, 0, 0), 1.0);
+        assert_eq!(tap(&front, &back, 2, last, 0, 1), -1.0);
+        assert_eq!(tap(&front, &back, 2, last, 1, 0), 2.0);
+        assert_eq!(tap(&front, &back, 2, last, 2, 1), -3.0);
+
+        // Past the end holds the last frame rather than reading on, on both
+        // channels — which is what keeps the tail of a short block flat instead
+        // of stepping to silence.
+        assert_eq!(tap(&front, &back, 2, last, 3, 0), 3.0);
+        assert_eq!(tap(&front, &back, 2, last, 99, 1), -3.0);
+
+        // And an unwrapped ring is the same reading with nothing in the second
+        // run, which is the ordinary case.
+        let whole = [1.0f32, -1.0, 2.0, -2.0, 3.0, -3.0];
+
+        for frame in 0..4 {
+            for channel in 0..2 {
+                assert_eq!(
+                    tap(&whole, &[], 2, last, frame, channel),
+                    tap(&front, &back, 2, last, frame, channel),
+                    "frame {frame} channel {channel} read differently once split"
+                );
+            }
+        }
     }
 
     /// A cycle that asks for more than is held still gets a whole block, and the
