@@ -3,23 +3,26 @@
 //! **A thread of its own, and it is not a choice.** A window belongs to the
 //! thread that created it and only that thread may pump its messages. An async
 //! task cannot be that thread: a multi-threaded runtime is free to resume a task
-//! on a different worker after every `await`, and `PeekMessage` called from the
-//! wrong thread does not fail — it quietly reports that there is nothing there,
-//! so the icon would simply stop answering.
+//! on a different worker after every `await`, and a queue read from the wrong
+//! thread does not fail — it quietly reports that there is nothing there, so the
+//! icon would simply stop answering.
 //!
 //! So the window lives on a plain thread, and the two sides talk over channels:
 //! statuses go in, and what the user pressed comes back out for the async side to
 //! act on through the borrowed [`Tray`] it holds. That is also what settles the
 //! lifetime — the thread owns copies of the icons rather than borrowing them.
 //!
-//! The thread waits on a poll rather than on the queue, which is what [`POLL`]
-//! is: it has two things to watch, its own messages and the channel, and thirty
-//! milliseconds is well under what a hand can notice.
+//! **The thread waits on its queue, and on nothing else.** It has two things to
+//! answer to and only one of them is waitable, so the other is made waitable:
+//! the application side posts [`STATUS_MESSAGE`] after putting a status on the
+//! channel, and the wait wakes for it like any other message. Polling the two in
+//! turn would mean answering a press up to a poll interval late, which is what a
+//! hand notices as a tray that is slow.
 //!
 //! # Nothing needs a window procedure
 //!
-//! Shell notifications are *posted* to the window, so they come back out of
-//! `PeekMessage` and can be answered in the loop that drained them. The menu is
+//! Shell notifications are *posted* to the window, so they come back out of the
+//! wait and can be answered in the loop that took them. The menu is
 //! opened with `TPM_RETURNCMD`, which answers with the item chosen instead of
 //! posting a command. Between the two there is nothing left for a procedure to
 //! do, so the class uses `DefWindowProcW` — which is also what keeps every piece
@@ -34,7 +37,6 @@
 
 use std::io;
 use std::ptr;
-use std::time::Duration;
 
 use anyhow::{Context, Result as AnyResult};
 use tokio::sync::watch;
@@ -50,26 +52,28 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, HICON, HMENU, HWND_MESSAGE,
-    ICONINFO, MF_SEPARATOR, MF_STRING, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
-    RegisterWindowMessageW, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    TranslateMessage, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON, HMENU,
+    ICONINFO, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW,
+    SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
+    WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
 use crate::status::Level;
 use crate::{Control, Pixmap, Status, Tray};
 
-/// How often window messages are drained.
-///
-/// Under what a hand notices, and far above what a tray costs to poll. See the
-/// module documentation for why this is a poll at all.
-const POLL: Duration = Duration::from_millis(30);
-
 /// The message the shell posts to say something happened to the icon.
 ///
-/// Anything from `WM_APP` up is the application's to define, and this window has
-/// exactly one thing posted to it.
+/// Anything from `WM_APP` up is the application's to define.
 const TRAY_MESSAGE: u32 = WM_APP + 1;
+
+/// Posted by the application side to say a new status is waiting.
+///
+/// **This is what lets the thread below simply wait.** A tray has two things to
+/// answer to — the shell, which posts messages, and livemix, which sends a
+/// status down a channel — and only one of them is something a thread can block
+/// on. Waking the queue for the other turns them into one thing, so the wait is
+/// a wait rather than a sleep with a look around afterwards.
+const STATUS_MESSAGE: u32 = WM_APP + 2;
 
 /// What the menu items answer with. Any non-zero number will do; these are
 /// simply the three things a tray can be asked for.
@@ -110,22 +114,36 @@ impl Window {
             RegisterClassW(&wnd);
         }
 
-        // **Message-only**, which is what `HWND_MESSAGE` as the parent means: no
-        // pixels, never shown, never in the task switcher. It is an address to
-        // post to and nothing else.
+        // **Top-level and never shown, rather than message-only.** A window
+        // parented to `HWND_MESSAGE` costs nothing and is the obvious thing for
+        // something that only wants an address to post to — but it is not a
+        // window the desktop can see, and two things here need one that is:
+        //
+        // - **`TaskbarCreated` is a broadcast**, and broadcasts reach top-level
+        //   windows only. A message-only window never hears the shell come back
+        //   after it restarts, so the icon goes and never returns. That was the
+        //   whole of "the tray stops working".
+        // - **A menu belongs to a window that can be in front.** `TrackPopupMenu`
+        //   wants an owner that can take the foreground, and a message-only
+        //   window cannot, so the menu was owned by a window that could never be
+        //   given it.
+        //
+        // `WS_EX_TOOLWINDOW` is what keeps it out of the task switcher, which is
+        // the one thing being message-only was buying. It is never shown, so
+        // there are no pixels either way.
         //
         // SAFETY: Nul-terminated strings that outlive the call.
         let window = unsafe {
             CreateWindowExW(
-                0,
+                WS_EX_TOOLWINDOW,
                 class.as_ptr(),
                 class.as_ptr(),
+                WS_OVERLAPPED,
                 0,
                 0,
                 0,
                 0,
-                0,
-                HWND_MESSAGE,
+                ptr::null_mut(),
                 ptr::null_mut(),
                 instance,
                 ptr::null(),
@@ -357,6 +375,17 @@ fn menu(window: HWND) -> Option<usize> {
         )
     };
 
+    // **The message that makes the menu let go.** Documented on
+    // `TrackPopupMenu`, and it looks like superstition until it is missing: the
+    // window is left owing the menu one more trip through its queue, and until
+    // it gets one the next press on the icon is swallowed. A tray whose menu
+    // opens once and then ignores every second right-click is this line.
+    //
+    // SAFETY: A live window belonging to this thread.
+    unsafe {
+        PostMessageW(window, WM_NULL, 0, 0);
+    }
+
     match chosen {
         0 => None,
         chosen => Some(chosen as usize),
@@ -427,8 +456,14 @@ fn serve(
     first: Status,
     statuses: std::sync::mpsc::Receiver<Status>,
     actions: tokio::sync::mpsc::Sender<Action>,
+    ready: tokio::sync::oneshot::Sender<isize>,
 ) -> AnyResult<()> {
     let window = Window::new()?;
+
+    // What the application side posts to when it has a status waiting. Sent
+    // before the icon is added, so nothing can be missed for want of an address;
+    // a caller that has already gone is not an error here.
+    _ = ready.send(window.0 as isize);
 
     // Explorer restarting takes every tray icon with it and then broadcasts this
     // to say so. Without it, a shell that crashed leaves livemix running with no
@@ -453,81 +488,83 @@ fn serve(
     'serving: loop {
         let mut message: MSG = unsafe { std::mem::zeroed() };
 
-        // SAFETY: A live window belonging to this thread, and an output written
-        // before a message is reported.
-        while unsafe { PeekMessageW(&mut message, window.0, 0, 0, PM_REMOVE) } != 0 {
-            if message.message == TRAY_MESSAGE {
-                // The shell packs which mouse message it was into the low word of
-                // the parameter, whatever else is in the rest of it.
-                let pressed = match (message.lParam as u32) & 0xffff {
-                    WM_LBUTTONUP => Some(Action::Open),
-                    WM_RBUTTONUP => match menu(window.0) {
-                        Some(OPEN) => Some(Action::Open),
-                        Some(RESTART) => Some(Action::Restart),
-                        Some(QUIT) => Some(Action::Quit),
-                        _ => None,
-                    },
+        // **Blocks until there is something to do, which is the whole point.**
+        // A null window asks for everything this thread owns. Zero is `WM_QUIT`
+        // and `-1` is a genuine failure, which is the one case that must not be
+        // read as a message.
+        //
+        // SAFETY: An output written before a message is reported.
+        match unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) } {
+            0 => break 'serving,
+            -1 => {
+                return Err(io::Error::last_os_error()).context("waiting on the tray's messages");
+            }
+            _ => {}
+        }
+
+        if message.message == TRAY_MESSAGE {
+            // The shell packs which mouse message it was into the low word of
+            // the parameter, whatever else is in the rest of it.
+            let pressed = match (message.lParam as u32) & 0xffff {
+                WM_LBUTTONUP => Some(Action::Open),
+                WM_RBUTTONUP => match menu(window.0) {
+                    Some(OPEN) => Some(Action::Open),
+                    Some(RESTART) => Some(Action::Restart),
+                    Some(QUIT) => Some(Action::Quit),
                     _ => None,
-                };
+                },
+                _ => None,
+            };
 
-                if let Some(pressed) = pressed {
-                    // **Never blocking**, for the same reason `Tray::command` is
-                    // not: a full queue is a request already superseded, and a
-                    // thread that waited here would stop answering the shell.
-                    if actions.try_send(pressed).is_err() {
-                        tracing::debug!("Nobody is listening for tray presses");
-                    }
+            if let Some(pressed) = pressed {
+                // **Never blocking**, for the same reason `Tray::command` is
+                // not: a full queue is a request already superseded, and a
+                // thread that waited here would stop answering the shell.
+                if actions.try_send(pressed).is_err() {
+                    tracing::debug!("Nobody is listening for tray presses");
                 }
+            }
+        } else if message.message == restored {
+            tracing::debug!("The shell restarted; adding the tray icon again");
 
-                continue;
+            // SAFETY: As the first add.
+            unsafe {
+                Shell_NotifyIconW(NIM_ADD, &data);
+            }
+        } else if message.message == STATUS_MESSAGE {
+            // Only the newest matters: a status is the whole state rather than a
+            // change to it, so a burst is one redraw.
+            let mut latest = None;
+
+            loop {
+                match statuses.try_recv() {
+                    Ok(status) => latest = Some(status),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    // The application let go, which is the way out.
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break 'serving,
+                }
             }
 
-            if message.message == restored {
-                tracing::debug!("The shell restarted; adding the tray icon again");
-
-                // SAFETY: As the first add.
-                unsafe {
-                    Shell_NotifyIconW(NIM_ADD, &data);
+            if let Some(next) = latest {
+                if next.level() != current.level() {
+                    drawn = owned.pick(next.level());
                 }
 
-                continue;
-            }
+                current = next;
+                data = notify_data(window.0, drawn.as_ref(), &current);
 
+                // SAFETY: A live window and a fully described entry.
+                if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
+                    tracing::debug!("The shell would not update the tray icon");
+                }
+            }
+        } else {
             // SAFETY: A message just taken out of this thread's own queue.
             unsafe {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
         }
-
-        // Only the newest matters: a status is the whole state rather than a
-        // change to it, so a burst is one redraw.
-        let mut latest = None;
-
-        loop {
-            match statuses.try_recv() {
-                Ok(status) => latest = Some(status),
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                // The application let go, which is the way out.
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => break 'serving,
-            }
-        }
-
-        if let Some(next) = latest {
-            if next.level() != current.level() {
-                drawn = owned.pick(next.level());
-            }
-
-            current = next;
-            data = notify_data(window.0, drawn.as_ref(), &current);
-
-            // SAFETY: A live window and a fully described entry.
-            if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
-                tracing::debug!("The shell would not update the tray icon");
-            }
-        }
-
-        std::thread::sleep(POLL);
     }
 
     // SAFETY: The entry added above, named by the same window and id.
@@ -555,11 +592,17 @@ pub(crate) async fn run(
 
     let (send_status, statuses) = std::sync::mpsc::channel();
     let (send_action, mut actions) = tokio::sync::mpsc::channel(8);
+    let (send_window, window) = tokio::sync::oneshot::channel();
 
     let thread = std::thread::Builder::new()
         .name("systray".to_owned())
-        .spawn(move || serve(owned, first, statuses, send_action))
+        .spawn(move || serve(owned, first, statuses, send_action, send_window))
         .context("spawning the tray thread")?;
+
+    // The thread answers as soon as it has a window. A failure before that drops
+    // the sender rather than answering, which leaves this `None` and every wake
+    // below a no-op — correct, since there is then nothing to wake.
+    let window = window.await.ok();
 
     loop {
         tokio::select! {
@@ -573,6 +616,8 @@ pub(crate) async fn run(
                 if send_status.send(*status.borrow_and_update()).is_err() {
                     break;
                 }
+
+                wake(window);
             }
             action = actions.recv() => {
                 match action {
@@ -585,9 +630,12 @@ pub(crate) async fn run(
         }
     }
 
-    // Dropped first, which is what the thread is watching for, and then waited
-    // on so the icon is gone before this returns. It notices within `POLL`.
+    // Dropped first, which is what the thread is watching for, and then woken so
+    // that it looks: it is asleep on its own queue and would otherwise sit there
+    // until the shell happened to post something. Waited on afterwards, so the
+    // icon is gone before this returns.
     drop(send_status);
+    wake(window);
 
     match thread.join() {
         Ok(result) => result,
@@ -650,5 +698,110 @@ mod tests {
         };
 
         assert!(icon(&pixmap).is_err(), "a short pixmap should be refused");
+    }
+}
+
+/// Wake the tray thread, which is asleep on its own message queue.
+///
+/// `None` is a thread that never got as far as having a window, and there is
+/// nothing to wake. A window that has since gone simply refuses the post, which
+/// is the same case one message later.
+fn wake(window: Option<isize>) {
+    let Some(window) = window else {
+        return;
+    };
+
+    // SAFETY: Posting to another thread's window is exactly what `PostMessageW`
+    // is for, and a handle that is no longer live is answered with a failure
+    // rather than acted on.
+    unsafe {
+        PostMessageW(window as HWND, STATUS_MESSAGE, 0, 0);
+    }
+}
+
+#[cfg(test)]
+mod serve_tests {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, IsWindowVisible, PostMessageW, WM_LBUTTONUP,
+    };
+
+    use super::{Action, Owned, STATUS_MESSAGE, TRAY_MESSAGE, serve};
+    use crate::Status;
+
+    unsafe extern "system" fn count(window: super::HWND, data: isize) -> i32 {
+        let target = data as *mut (super::HWND, bool);
+        // SAFETY: The pointer is to a local of the caller below, alive for the
+        // whole enumeration.
+        unsafe {
+            if window == (*target).0 {
+                (*target).1 = true;
+            }
+        }
+        1
+    }
+
+    /// The window has to be a top-level one — a broadcast is how the shell says
+    /// it has come back, and message-only windows do not hear those — and it must
+    /// never be visible, because livemix has no window to show.
+    ///
+    /// A press has to come back out without anything having to poll for it.
+    #[test]
+    fn the_tray_answers_its_window_without_polling() {
+        let (send_status, statuses) = mpsc::channel();
+        let (send_action, mut actions) = tokio::sync::mpsc::channel(8);
+        let (send_window, window) = tokio::sync::oneshot::channel();
+
+        let thread = std::thread::spawn(move || {
+            serve(
+                Owned { icons: Vec::new() },
+                Status::default(),
+                statuses,
+                send_action,
+                send_window,
+            )
+        });
+
+        let window = window.blocking_recv().expect("the thread should report a window") as super::HWND;
+
+        // Top-level: `EnumWindows` walks top-level windows only, so a message-only
+        // window is not in it.
+        let mut found = (window, false);
+        unsafe { EnumWindows(Some(count), &mut found as *mut _ as isize) };
+        assert!(found.1, "the tray window should be a top-level window");
+
+        assert_eq!(
+            unsafe { IsWindowVisible(window) },
+            0,
+            "the tray window must never be shown"
+        );
+
+        // A left click, delivered the way the shell delivers one.
+        unsafe { PostMessageW(window, TRAY_MESSAGE, 1, WM_LBUTTONUP as isize) };
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let action = loop {
+            match actions.try_recv() {
+                Ok(action) => break Some(action),
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                Err(_) => break None,
+            }
+        };
+
+        assert!(
+            matches!(action, Some(Action::Open)),
+            "a left click on the icon should ask to open livemix"
+        );
+
+        // And the way out: dropping the channel plus a wake, which is what `run`
+        // does. Without the wake this would sit on its queue forever.
+        drop(send_status);
+        unsafe { PostMessageW(window, STATUS_MESSAGE, 0, 0) };
+
+        assert!(thread.join().expect("the thread should not panic").is_ok());
     }
 }
