@@ -121,6 +121,10 @@ impl Control {
         // a dozen times in one burst is one attach.
         let mut attach: Vec<api::ChainHost> = Vec::new();
 
+        // Coalesced the same way, and for the same reason: assigning a handful of
+        // strips to a DCA is one restatement, not one per strip.
+        let mut dcas_dirty = false;
+
         while let Some((_, event)) = client.next() {
             match event {
                 ClientEvent::PortUpdated(id) => {
@@ -346,9 +350,48 @@ impl Control {
                     let config = client.shared().solo_config();
                     control::apply_solo(mixer, &config);
                 }
+                // **A DCA is a fader that rides other faders, so moving one has
+                // to reach every strip under it.** A strip adopts the DCAs riding
+                // it as it is attached, and nothing re-adopts them afterwards —
+                // so without this a DCA made, assigned or deleted while the desk
+                // was up did nothing at all until the strip happened to be
+                // rebuilt for some other reason.
+                ClientEvent::DcaUpdated(_)
+                | ClientEvent::DcaRemoved(_)
+                | ClientEvent::DcaAssigned(..) => {
+                    dcas_dirty = true;
+                }
                 // Everything else is either something this backend has no answer
                 // for yet, or something that does not change what it runs.
                 _ => {}
+            }
+        }
+
+        if dcas_dirty {
+            let shared = client.shared();
+
+            // Every strip a DCA can ride, restated. The smoother is deliberately
+            // left where it is: putting a strip under a DCA that is pulled down,
+            // or taking one back out, is a fader move and ramps like one.
+            for (&id, mapping) in self.to_port.iter() {
+                let dynamics = match mapping.direction {
+                    Direction::Input => mixer.inputs.get_mut(mapping.slot).map(|d| &mut d.dynamics),
+                    Direction::Output => {
+                        mixer.outputs.get_mut(mapping.slot).map(|d| &mut d.dynamics)
+                    }
+                };
+
+                let Some(dynamics) = dynamics else {
+                    continue;
+                };
+
+                shared.dcas_riding(api::DcaTarget::Port { id }, &mut self.dcas);
+                dynamics.set_dcas(&self.dcas);
+            }
+
+            for bus in mixer.buses.iter_mut() {
+                shared.dcas_riding(api::DcaTarget::Bus { id: bus.id }, &mut self.dcas);
+                bus.dynamics.set_dcas(&self.dcas);
             }
         }
 
@@ -896,6 +939,92 @@ mod initialize_tests {
             control.bindings(&nodes, &ports).len(),
             1,
             "the stored patch should bind once the desk has been restated"
+        );
+    }
+}
+
+#[cfg(test)]
+mod dca_tests {
+    use std::collections::BTreeSet;
+
+    use api::{DcaId, DcaTarget, Direction, Style};
+
+    use super::Control;
+    use crate::config::{Config, Dca};
+    use crate::mixer::Processor;
+    use crate::shared::Shared;
+
+    /// **A DCA rides strips that already exist, so assigning one has to reach
+    /// them.**
+    ///
+    /// A strip adopts whatever DCAs ride it at the moment it is attached, and
+    /// nothing re-adopts them afterwards. So a DCA assigned while the desk is up
+    /// reaches the mixer only if the pass that drains the client restates them —
+    /// and until it did, pulling a DCA down moved nothing at all until the strip
+    /// happened to be rebuilt for some unrelated reason.
+    #[test]
+    fn a_dca_assigned_while_running_reaches_the_strip() {
+        let dca_id = DcaId::new(1);
+
+        let mut config = Config::default_desk();
+
+        let port = config
+            .ports
+            .iter()
+            .find(|p| p.direction == Direction::Input)
+            .expect("the default desk has input channels")
+            .id;
+
+        config.dcas.insert(
+            dca_id,
+            Dca {
+                id: dca_id,
+                name: String::from("group"),
+                style: Style::default(),
+                order: 0,
+                gain: 1.0,
+                mute: false,
+                solo: false,
+                solo_safe: false,
+                desktop: false,
+                // Riding nothing yet: the assignment is the thing under test.
+                targets: BTreeSet::new(),
+            },
+        );
+
+        let shared = Shared::from_config(&config).expect("a desk");
+        let client = shared.notify_client();
+        client.initialize();
+
+        let mut control = Control::default();
+        let mut mixer = Processor::new();
+        control
+            .update(&client, &mut mixer)
+            .expect("the desk as it stands");
+
+        let slot = control
+            .to_port
+            .get(&port)
+            .expect("the strip should have been attached")
+            .slot;
+
+        assert!(
+            mixer.inputs[slot].dynamics.dcas.is_empty(),
+            "nothing rides the strip before it is assigned"
+        );
+
+        client
+            .shared()
+            .assign_dca(dca_id, DcaTarget::Port { id: port }, true);
+
+        control
+            .update(&client, &mut mixer)
+            .expect("draining the assignment");
+
+        assert_eq!(
+            mixer.inputs[slot].dynamics.dcas.len(),
+            1,
+            "the strip should be riding the DCA it was just assigned to"
         );
     }
 }
