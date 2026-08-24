@@ -47,6 +47,9 @@ const TAPS_SCSS: &str = "crates/web/style/_taps_generated.scss";
 // day either of them moves.
 const FAVICON_SVG: &str = "crates/web/assets/favicon.svg";
 const DESKTOP_SVG: &str = "crates/livemix/assets/livemix.svg";
+// The same drawing as a Windows icon file, which `crates/livemix/build.rs` turns
+// into the resource the shell draws the executable with.
+const WINDOWS_ICO: &str = "crates/livemix/assets/livemix.ico";
 const TRAY_ICON_DIR: &str = "crates/livemix/assets/tray";
 const TRAY_ICONS_RS: &str = "crates/livemix/src/tray_icons.rs";
 const GNOME_ICON_DIR: &str = "crates/livemix/assets/gnome-extension/icons";
@@ -240,9 +243,10 @@ fn generate_locales(root: &Path) -> Result<()> {
 
 /// Redraw livemix's icon everywhere it is used.
 ///
-/// One drawing, two renderings. The tray gets a PNG per level per size, since a
-/// host wants a choice of sizes and the icon carries the level; everything else
-/// gets markup, which scales itself.
+/// One drawing, several renderings. The tray gets a PNG per level per size, since
+/// a host wants a choice of sizes and the icon carries the level; Windows gets an
+/// `.ico` of the same picture at the sizes its shell picks between; everything
+/// else gets markup, which scales itself.
 ///
 /// The favicon is drawn at `Level::Clear` rather than at whatever the DSP is
 /// doing. A tray icon is tinted because it is the only thing on screen saying
@@ -256,6 +260,7 @@ fn generate_icons(root: &Path) -> Result<()> {
     let svg = icon::svg(systray::Level::Clear);
     write_file(&root.join(FAVICON_SVG), &svg)?;
     write_file(&root.join(DESKTOP_SVG), &svg)?;
+    write_bytes(&root.join(WINDOWS_ICO), &icon::ico(systray::Level::Clear)?)?;
 
     let dir = root.join(TRAY_ICON_DIR);
     let gnome = root.join(GNOME_ICON_DIR);

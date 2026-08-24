@@ -247,6 +247,124 @@ pub(crate) fn svg(level: Level) -> String {
     out
 }
 
+/// The sizes an `.ico` carries.
+///
+/// More than the tray's two, because this file is what Windows draws the binary
+/// with and the shell picks a size per place it is shown: 16 in a title bar, 32
+/// on the desktop, 48 in a folder, 256 in the extra-large view. Every one of
+/// them is drawn rather than scaled from a neighbour, which is the whole reason
+/// an icon file holds several pictures.
+pub(crate) const ICO_SIZES: [i32; 7] = [16, 20, 24, 32, 48, 64, 256];
+
+/// Above this size the picture goes into the file as a PNG rather than as a
+/// bitmap.
+///
+/// A 256 pixel bitmap is a quarter of a megabyte and a PNG of it is two
+/// kilobytes; every shell since Vista reads either. Below it the bitmap is kept,
+/// since that is what every reader has always understood and the saving is
+/// nothing.
+const ICO_PNG_FROM: i32 = 256;
+
+/// livemix's icon as a Windows `.ico`, at every size in [`ICO_SIZES`].
+///
+/// **The one rendering that is not for a tray.** It is what the shell draws the
+/// executable with — in Explorer, on the taskbar, in alt-tab and on the shortcut
+/// `livemix --install` writes — so it is drawn at [`Level::Clear`] like the
+/// favicon: a binary sitting on the desktop is not the thing on screen reporting
+/// how the DSP is doing.
+pub(crate) fn ico(level: Level) -> Result<Vec<u8>> {
+    let mut images = Vec::new();
+
+    for size in ICO_SIZES {
+        let rgba = draw(size, level);
+
+        let image = if size >= ICO_PNG_FROM {
+            encode(size, rgba)?
+        } else {
+            dib(size, &rgba)
+        };
+
+        images.push((size, image));
+    }
+
+    // The directory is fixed-width, so where each picture lands is known before
+    // any of them are written.
+    let mut out = Vec::new();
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&(u16::try_from(images.len())?).to_le_bytes());
+
+    let mut offset = u32::try_from(6 + images.len() * 16)?;
+
+    for (size, image) in &images {
+        out.extend_from_slice(&entry(*size, image.len())?);
+        out.extend_from_slice(&offset.to_le_bytes());
+        offset += u32::try_from(image.len())?;
+    }
+
+    for (_, image) in &images {
+        out.extend_from_slice(image);
+    }
+
+    Ok(out)
+}
+
+/// The twelve bytes every directory entry starts with, in a file and in the
+/// resource a build embeds. What follows them is the only difference between the
+/// two: a file says where the picture is, a resource says which resource it is.
+///
+/// A side of 256 is written as `0`, which is the format's way of saying that the
+/// byte it is stored in cannot hold it.
+fn entry(size: i32, len: usize) -> Result<[u8; 12]> {
+    let side = u8::try_from(size % 256).context("Icon side does not fit a byte")?;
+    let len = u32::try_from(len)?;
+
+    let mut out = [0u8; 12];
+    out[0] = side;
+    out[1] = side;
+    // Colour count and a reserved byte, both zero for a 32-bit picture.
+    out[4..6].copy_from_slice(&1u16.to_le_bytes());
+    out[6..8].copy_from_slice(&32u16.to_le_bytes());
+    out[8..12].copy_from_slice(&len.to_le_bytes());
+    Ok(out)
+}
+
+/// One picture as the bitmap an icon holds: a header claiming twice the height,
+/// the colour rows bottom-up as BGRA, and a one-bit mask after them.
+///
+/// **The mask is all zeroes and still has to be there.** Every pixel of a 32-bit
+/// icon is decided by its own alpha, so the mask says "draw this" everywhere;
+/// leaving it out is a file that some readers show and others do not.
+fn dib(size: i32, rgba: &[u8]) -> Vec<u8> {
+    let size = size as usize;
+    // One bit per pixel, rows padded out to whole four-byte words.
+    let mask_stride = size.div_ceil(32) * 4;
+
+    let mut out = Vec::with_capacity(40 + size * size * 4 + mask_stride * size);
+
+    // BITMAPINFOHEADER. The height is doubled because it counts the mask rows
+    // as well as the colour ones, which is the one thing about this header that
+    // is peculiar to icons.
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(size as i32).to_le_bytes());
+    out.extend_from_slice(&((size as i32) * 2).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    // Uncompressed, and the remaining fields — image size, both resolutions and
+    // both palette counts — are all zero or unused for a 32-bit bitmap.
+    out.extend_from_slice(&[0u8; 24]);
+
+    for y in (0..size).rev() {
+        for x in 0..size {
+            let i = (y * size + x) * 4;
+            out.extend_from_slice(&[rgba[i + 2], rgba[i + 1], rgba[i], rgba[i + 3]]);
+        }
+    }
+
+    out.resize(out.len() + mask_stride * size, 0);
+    out
+}
+
 /// A number as short as it can be written without moving.
 ///
 /// The geometry is stated as fractions, so printing a scaled one plainly leaves
@@ -270,7 +388,7 @@ fn num(value: f32) -> String {
 mod tests {
     use systray::Level;
 
-    use super::{SIZES, draw, pngs, rects, rgb, svg};
+    use super::{ICO_PNG_FROM, ICO_SIZES, SIZES, dib, draw, ico, pngs, rects, rgb, svg};
 
     #[test]
     fn every_offered_size_is_drawn_rgba8() {
@@ -325,5 +443,75 @@ mod tests {
         let svg = svg(Level::Clear);
         assert!(svg.contains("x=\"19.5\""), "{svg}");
         assert!(svg.contains("width=\"9\""), "{svg}");
+    }
+    /// Everything the shell reads out of the file is read back here: a reader
+    /// which disagrees about a single offset shows a blank icon and says
+    /// nothing, so the one guard worth having is parsing it the way Windows
+    /// does.
+    #[test]
+    fn every_size_is_in_the_icon_file_where_the_directory_says() {
+        let ico = ico(Level::Clear).unwrap();
+
+        assert_eq!(&ico[0..2], &[0, 0], "reserved");
+        assert_eq!(&ico[2..4], &[1, 0], "an icon rather than a cursor");
+
+        let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+        assert_eq!(count, ICO_SIZES.len());
+
+        for (at, size) in ICO_SIZES.into_iter().enumerate() {
+            let entry = &ico[6 + at * 16..][..16];
+
+            // A side of 256 is stored as zero, which is what the byte can say.
+            assert_eq!(entry[0], (size % 256) as u8);
+            assert_eq!(entry[1], (size % 256) as u8);
+            assert_eq!(u16::from_le_bytes([entry[6], entry[7]]), 32);
+
+            let len = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+            let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+
+            // Wholly inside the file, which is the fault a hand-built directory
+            // makes and no reader reports.
+            let picture = &ico[offset..offset + len];
+
+            if size >= ICO_PNG_FROM {
+                assert!(picture.starts_with(b"\x89PNG"));
+                continue;
+            }
+
+            // A bitmap, claiming twice its height because the mask rows are
+            // counted with the colour ones.
+            let size = size as usize;
+            assert_eq!(u32::from_le_bytes(picture[0..4].try_into().unwrap()), 40);
+            assert_eq!(
+                i32::from_le_bytes(picture[4..8].try_into().unwrap()),
+                size as i32
+            );
+            assert_eq!(
+                i32::from_le_bytes(picture[8..12].try_into().unwrap()),
+                size as i32 * 2
+            );
+            assert_eq!(len, 40 + size * size * 4 + size.div_ceil(32) * 4 * size);
+        }
+    }
+
+    /// The rows go in bottom-up and the channels are ordered blue first, which
+    /// is the one thing about a bitmap that is easy to get backwards and
+    /// impossible to see in a diff.
+    #[test]
+    fn a_bitmap_row_is_the_bottom_one_in_blue_green_red_order() {
+        let size = 32;
+        let rgba = draw(size, Level::Over);
+        let dib = dib(size, &rgba);
+        let (r, g, b) = rgb(Level::Over);
+
+        // The middle fader's cap again, at the same place the tray test looks.
+        let (x, y) = ((size / 2) as usize, (size / 3) as usize);
+        let src = (y * size as usize + x) * 4;
+        assert_eq!(rgba[src..src + 4], [r, g, b, 0xff]);
+
+        // Which is this far up from the bottom of the bitmap.
+        let row = size as usize - 1 - y;
+        let at = 40 + (row * size as usize + x) * 4;
+        assert_eq!(dib[at..at + 4], [b, g, r, 0xff]);
     }
 }
