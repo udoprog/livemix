@@ -78,6 +78,7 @@ use windows_sys::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
 
 use crate::audio_backend::control as shared_control;
 use crate::mixer::{PROCESS_ARENA_BYTES, PortIndex, Processor};
+use crate::shared::ClockSettings;
 use crate::{SharedClient, Wake};
 
 use self::com::{Apartment, Threading};
@@ -335,15 +336,26 @@ impl<'a> AudioBackend<'a> {
                 // What the DSP panel and the tray read. Published from here for
                 // the same reason the rate is: it is a window the cycle filled,
                 // and this is the first moment after it that is allowed to lock.
-                shared_control::publish_timings(&mut self.inner, self.client);
+                //
+                // Drift is folded in first, so what is published is the window
+                // the cycles above filled *including* what the FIFOs in front of
+                // them had to do to keep up.
+                let (dropped, starved) = endpoints.drift();
+                let (said_dropped, said_starved) = said_drift;
 
-                let drift = endpoints.drift();
+                // **Only what it climbed by.** These counters live on the FIFOs,
+                // and a FIFO goes away with the endpoint it stood in front of —
+                // so the total can fall as well as rise, and a fall is a device
+                // leaving rather than a fault being undone.
+                self.inner.window.drift_dropped += dropped.saturating_sub(said_dropped);
+                self.inner.window.drift_starved += starved.saturating_sub(said_starved);
 
-                if drift != said_drift {
-                    let (dropped, starved) = drift;
+                if (dropped, starved) != said_drift {
                     tracing::warn!(dropped, starved, "Endpoint clocks have drifted");
-                    said_drift = drift;
+                    said_drift = (dropped, starved);
                 }
+
+                shared_control::publish_timings(&mut self.inner, self.client);
             }
         }
 
@@ -416,20 +428,18 @@ impl<'a> AudioBackend<'a> {
 
                 // **The clock endpoint answers for the whole desk.** It is the
                 // one whose period every other stream is squared against, so
-                // whether the size can be chosen at all is its answer to give.
-                // The same field PipeWire fills in with whether the daemon's
-                // settings object is there to write to.
-                let tunable = carried.stream.tunable();
-
-                self.client
-                    .shared()
-                    .update_graph_clock(|clock| clock.writable = tunable);
+                // what the sizes are — and whether they can be chosen at all —
+                // is its answer to give and nobody else's.
+                let periods = carried.stream.periods();
 
                 let rate = carried.stream.layout().rate;
                 let duration = carried
                     .stream
                     .period()
                     .context("asking the render period")? as usize;
+
+                publish_clock(self.client, rate, carried.stream.chosen(), periods);
+
                 (rate, duration, Some((endpoint.id.clone(), carried)))
             }
             // No render endpoint at all. The desk still runs, for the same reason
@@ -561,4 +571,55 @@ impl<'a> AudioBackend<'a> {
 
         Ok((endpoints, bound))
     }
+}
+
+/// Say what this machine's clock is, in the terms the settings page reads.
+///
+/// **The same six readings PipeWire publishes about the graph, answered about
+/// one device.** There is no graph here for them to be anything else's: the
+/// render endpoint owns the clock, every other stream is opened against it, and
+/// what it will accept is the whole of what a wanted quantum can be answered
+/// with. Left entirely unset before this, so the page showed nothing where it
+/// shows numbers on Linux.
+///
+/// A machine older than [`IAudioClient3`](com::IAudioClient3) has no periods to
+/// report and cannot be told one either, which is the same answer to both
+/// questions and why `writable` is read off the same value.
+fn publish_clock(
+    client: &SharedClient,
+    rate: u32,
+    chosen: Option<u32>,
+    periods: Option<stream::Periods>,
+) {
+    tracing::debug!(rate, ?chosen, ?periods, "Endpoint clock");
+
+    client.shared().update_graph_clock(|clock| {
+        clock.writable = periods.is_some();
+
+        // **Always, and it is not a guess.** Shared mode *is* 32-bit float: the
+        // engine mixes in it and converts at the edges, and a stream that
+        // negotiated anything else was refused back in `read_layout`.
+        clock.format = Some("F32");
+
+        clock.settings = ClockSettings {
+            rate: Some(rate),
+            // Nothing forces a rate here. livemix asks the engine to convert to
+            // the render endpoint's rate and the engine obliges, which is a
+            // conversion rather than the machine being pinned.
+            force_rate: None,
+            quantum: periods.map(|p| p.default),
+            // **What livemix actually opened the endpoints at**, and `None` where
+            // it took whatever they wanted — which is what "forced" means on a
+            // backend that owns its own streams rather than sharing a graph with
+            // everybody else. Not the size that was *asked* for: a request the
+            // endpoint would not take falls back to its own period, and reporting
+            // the ask there would be reporting something that is not happening.
+            force_quantum: chosen,
+            min_quantum: periods.map(|p| p.min),
+            max_quantum: periods.map(|p| p.max),
+            // The largest it will run at all, which for one endpoint is the same
+            // number as the ceiling a request is clamped to.
+            quantum_limit: periods.map(|p| p.max),
+        };
+    });
 }

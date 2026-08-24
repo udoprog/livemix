@@ -430,7 +430,7 @@ fn columns(
 /// here until it has been given a name, rather than quietly going unreported by
 /// both the readings that walk this: the panel's own rows, and the readout
 /// saying what one column of the chart is made of.
-fn counters(health: &api::HealthEvent) -> [Counter; 10] {
+fn counters(health: &api::HealthEvent) -> [Counter; 12] {
     let api::HealthEvent {
         input_xruns,
         input_inactive,
@@ -442,6 +442,8 @@ fn counters(health: &api::HealthEvent) -> [Counter; 10] {
         cycles_skipped,
         track_overruns,
         track_underruns,
+        drift_dropped,
+        drift_starved,
     } = *health;
 
     let fault = |name, value| Counter {
@@ -469,6 +471,12 @@ fn counters(health: &api::HealthEvent) -> [Counter; 10] {
         // lost a block is a hole in a file, not a gap in what was heard.
         fault("dsp-health-track-overruns", track_overruns),
         fault("dsp-health-track-underruns", track_underruns),
+        // And the two that only a backend opening its own devices can report: a
+        // capture clock and a render clock that are not the same clock. A graph
+        // server hides this by being the one clock everything runs on, so on
+        // PipeWire these stay at zero.
+        fault("dsp-health-drift-dropped", drift_dropped),
+        fault("dsp-health-drift-starved", drift_starved),
     ]
 }
 

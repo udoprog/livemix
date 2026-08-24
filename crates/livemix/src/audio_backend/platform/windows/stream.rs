@@ -92,6 +92,23 @@ enum Service {
     Capture(Ptr<IAudioCaptureClient>),
 }
 
+/// The periods one endpoint will run its shared-mode engine at, in frames.
+///
+/// **The whole of what a wanted quantum can be answered with here.** PipeWire
+/// reports the same four numbers about the graph as a whole (`clock.quantum`,
+/// `clock.min-quantum`, `clock.max-quantum`, `clock.quantum-limit`); these are
+/// one device's, because on Windows there is no graph for them to be anything
+/// else's. See `Stream::open` for how a wanted size is brought inside them.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Periods {
+    /// What the engine runs at when nobody asks otherwise.
+    pub(super) default: u32,
+    /// Everything asked for has to be a multiple of this.
+    pub(super) fundamental: u32,
+    pub(super) min: u32,
+    pub(super) max: u32,
+}
+
 /// An endpoint that has been opened and is ready to be started.
 ///
 /// **Field order is drop order, and here it matters.** The device signals the
@@ -115,13 +132,14 @@ pub(super) struct Stream {
     /// a quantum could be asked for and what a machine too old for
     /// [`IAudioClient3`] still has. See [`Stream::period`].
     period: Option<u32>,
-    /// Whether this endpoint could be asked for a period at all, which is a fact
-    /// about the machine rather than about what was asked.
+    /// What periods this endpoint says it will take, where it could be asked at
+    /// all.
     ///
-    /// Answered even where nothing was wanted, because the settings page needs to
-    /// know whether the size controls mean anything before anybody has touched
-    /// them. See [`Stream::tunable`].
-    tunable: bool,
+    /// Asked even where no quantum was wanted, because the settings page has to
+    /// say what the choices *are* before anybody has made one — and because
+    /// whether it can be asked is the same question as whether the size controls
+    /// mean anything. See [`Stream::periods`].
+    periods: Option<Periods>,
     /// Whether [`Stream::start`] was reached, so dropping a stream that never
     /// began does not ask the device to stop something it never started.
     running: bool,
@@ -228,13 +246,13 @@ impl Stream {
         // SAFETY: Either the engine's own header or the copy just made from it.
         let layout = unsafe { read_layout(asked) };
 
-        // Whether this endpoint can be asked for a period at all, and the one
-        // settled on where a quantum was wanted. `None` leaves the engine's own
+        // What periods this endpoint will take, and the one settled on where a
+        // quantum was wanted. `None` for the second leaves the engine's own
         // period, which is what `init` below takes and the only thing it takes.
         //
         // SAFETY: `asked` points at a live format header for the whole of this,
         // either the engine's own or the copy made from it above.
-        let (tunable, period) = unsafe { shared_period(&client, asked, quantum, endpoint) };
+        let (periods, period) = unsafe { shared_period(&client, asked, quantum, endpoint) };
 
         let initialized = match &period {
             // SAFETY: As above. The stream is opened through the newer interface
@@ -382,7 +400,7 @@ impl Stream {
             layout,
             frames,
             period,
-            tunable,
+            periods,
             running: false,
         })
     }
@@ -393,15 +411,27 @@ impl Stream {
         self.event.handle
     }
 
-    /// Whether this endpoint can be opened at a period of livemix's choosing.
+    /// What periods this endpoint can be opened at, and so whether it can be
+    /// opened at one of livemix`s choosing at all.
     ///
     /// What the settings page needs in order to say whether the size controls
     /// mean anything — the same question `clock.writable` answers on PipeWire,
     /// where it is whether the daemon's settings object is there to write to.
     /// See [`Stream::open`].
     #[inline]
-    pub(super) fn tunable(&self) -> bool {
-        self.tunable
+    pub(super) fn periods(&self) -> Option<Periods> {
+        self.periods
+    }
+
+    /// The period livemix asked for and got, or `None` where it took whatever
+    /// the endpoint wanted.
+    ///
+    /// Not the same as [`Stream::period`], which always answers with the size a
+    /// cycle is measured in: a request the endpoint would not take falls back to
+    /// its own period, and this is what says which of the two happened.
+    #[inline]
+    pub(super) fn chosen(&self) -> Option<u32> {
+        self.period
     }
 
     #[inline]
@@ -665,7 +695,7 @@ unsafe fn shared_period(
     format: *const WAVEFORMATEX,
     quantum: Option<u32>,
     endpoint: &Endpoint,
-) -> (bool, Option<(Ptr<com::IAudioClient3>, u32)>) {
+) -> (Option<Periods>, Option<(Ptr<com::IAudioClient3>, u32)>) {
     let client3 = match com::cast::<com::IAudioClient3, _>(client) {
         Ok(client3) => client3,
         // `E_NOINTERFACE` on anything before Windows 10 1703, which is an answer
@@ -677,15 +707,8 @@ unsafe fn shared_period(
                 "Endpoint cannot be asked for a period: {error}"
             );
 
-            return (false, None);
+            return (None, None);
         }
-    };
-
-    // The interface is here, so the question can be put — which is what the
-    // settings page wants to know before anybody has asked anything. Whether it
-    // *is* asked is the next line.
-    let Some(quantum) = quantum else {
-        return (true, None);
     };
 
     let (mut default, mut fundamental, mut min, mut max) = (0u32, 0u32, 0u32, 0u32);
@@ -709,13 +732,31 @@ unsafe fn shared_period(
             "Endpoint would not say what periods it takes: {error}"
         );
 
-        return (false, None);
+        return (None, None);
     }
 
     // An endpoint that answered with nothing usable has not really answered, so
     // it is not one that can be asked either.
+    if fundamental == 0 || min == 0 || max < min {
+        return (None, None);
+    }
+
+    let periods = Periods {
+        default,
+        fundamental,
+        min,
+        max,
+    };
+
+    // Asked whatever happens, because the settings page has to say what the
+    // choices are before anybody has made one. Whether one is *taken* is the
+    // next line.
+    let Some(quantum) = quantum else {
+        return (Some(periods), None);
+    };
+
     let Some(period) = fit_period(quantum, fundamental, min, max) else {
-        return (false, None);
+        return (Some(periods), None);
     };
 
     if period != quantum {
@@ -731,7 +772,7 @@ unsafe fn shared_period(
         );
     }
 
-    (true, Some((client3, period)))
+    (Some(periods), Some((client3, period)))
 }
 
 /// The period an endpoint will actually take, given the one that was wanted.

@@ -4461,6 +4461,22 @@ pub struct HealthEvent {
     /// clears itself the moment the graph comes back inside the limit, and a
     /// counter is what says it happened at all.
     pub cycles_skipped: u64,
+    /// Frames thrown away because a capture device's clock ran ahead of the one
+    /// livemix is pacing against, and the buffer between them filled.
+    ///
+    /// **The one fault that belongs to having more than one clock**, which is a
+    /// state a graph server hides and a backend opening devices directly cannot.
+    /// Two cards nominally at 48k are not at the same 48k, so livemix reads each
+    /// capture endpoint at a ratio that holds its buffer near a target fill; that
+    /// loop absorbs real drift, which is parts per million. Reaching the bound
+    /// means something else — a device that stopped, a wake that never came.
+    pub drift_dropped: u64,
+    /// Frames invented, because it ran behind and the buffer ran dry.
+    ///
+    /// The same fault from the other side, and read together with
+    /// [`Self::drift_dropped`]: one of them climbing says which way the clocks
+    /// are apart, and both climbing says the wakes are not arriving at all.
+    pub drift_starved: u64,
 }
 
 impl HealthEvent {
@@ -4501,6 +4517,8 @@ impl HealthEvent {
             track_overruns,
             track_underruns,
             cycles_skipped,
+            drift_dropped,
+            drift_starved,
         } = *self;
 
         input_xruns
@@ -4512,6 +4530,8 @@ impl HealthEvent {
             .saturating_add(track_overruns)
             .saturating_add(track_underruns)
             .saturating_add(cycles_skipped)
+            .saturating_add(drift_dropped)
+            .saturating_add(drift_starved)
     }
 
     /// These counters relative to an earlier `baseline`, per counter, saturating
@@ -4542,6 +4562,8 @@ impl HealthEvent {
             track_underruns: self
                 .track_underruns
                 .saturating_sub(baseline.track_underruns),
+            drift_dropped: self.drift_dropped.saturating_sub(baseline.drift_dropped),
+            drift_starved: self.drift_starved.saturating_sub(baseline.drift_starved),
         }
     }
 
@@ -4565,6 +4587,8 @@ impl HealthEvent {
         self.cycles_skipped = self.cycles_skipped.saturating_add(other.cycles_skipped);
         self.track_overruns = self.track_overruns.saturating_add(other.track_overruns);
         self.track_underruns = self.track_underruns.saturating_add(other.track_underruns);
+        self.drift_dropped = self.drift_dropped.saturating_add(other.drift_dropped);
+        self.drift_starved = self.drift_starved.saturating_add(other.drift_starved);
     }
 }
 

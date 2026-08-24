@@ -69,15 +69,24 @@ pub enum ClientEvent {
     /// to join, never broadcast, because what a session is showing is only ever
     /// sent to the socket that is in it.
     JoinSession(SessionId),
-    /// Write the graph's forced quantum now, or release it with `None`.
+    /// Run at this block size now, or take whatever the machine wants with
+    /// `None`.
     ///
     /// The one command among these events: everything else says what changed and
     /// leaves each observer to decide what that means, while this asks the audio
-    /// backend, the only client holding a PipeWire connection, to do something
-    /// once. Nothing about it is persisted.
+    /// backend — the only client that holds the audio stack open — to do
+    /// something once. Nothing about it is persisted.
+    ///
+    /// **Only a shared graph can be asked this**, which is why it is a command at
+    /// all. PipeWire's quantum belongs to every client at once, so it can drift
+    /// away from what livemix wants and there has to be a way to shove it back. A
+    /// backend that opens its own devices has nothing to shove: the size it
+    /// opened them at *is* the size, and the stored setting is the only thing
+    /// that decides it. So this is not unimplemented on WASAPI — there is nothing
+    /// there for it to mean, and the button that sends it is disabled instead.
     #[cfg_attr(
         not(target_os = "linux"),
-        allow(dead_code, reason = "only a graph has a quantum to force")
+        allow(dead_code, reason = "only a shared graph can drift off a quantum")
     )]
     ForceQuantum(Option<u32>),
     /// A port has been added.

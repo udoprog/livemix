@@ -13,12 +13,14 @@ pub(crate) use self::shared::{
     Timings, Track, TrackState,
 };
 
-/// What only a graph server has to say for itself.
+/// What the clock livemix runs on will and will not do.
 ///
-/// The daemon`s own clock settings are a fact about a graph livemix is a client
-/// of. A backend that opens devices directly has none, so this is gated rather
-/// than carried as a re-export nothing on that side can use.
-#[cfg(target_os = "linux")]
+/// **Not only a graph server's, though it was written as one.** These began as
+/// the daemon`s own settings — a fact about a graph livemix is a client of — and
+/// were gated away from a backend that opens devices directly on the grounds
+/// that it has none. It has them; they are one device's rather than the whole
+/// machine's. WASAPI answers every one of them about the endpoint that owns the
+/// clock, which is what a settings page needs whichever backend is running.
 pub(crate) use self::shared::ClockSettings;
 
 mod client;
