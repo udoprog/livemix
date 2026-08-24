@@ -26,6 +26,13 @@
 //! of parts per million, applied continuously, instead of a whole frame dropped
 //! when the error finally accumulates into one.
 //!
+//! One endpoint is exempt, and only one: the render endpoint the cycle takes its
+//! clock from. Everything else is squared against it, so there is nothing for a
+//! resampler to correct there — but a *second* render device has a crystal of
+//! its own and nothing pacing the mixer to it, so it gets the same loop on the
+//! way out that a capture endpoint gets on the way in. See
+//! [`Fifo::drain_resampled`].
+//!
 //! [`Fifo::LIMIT`] is still there behind it, and still counted through
 //! [`Endpoints::drift`]. It is no longer the mechanism, though: it is the guard
 //! for whatever the loop cannot absorb — a device that stopped, a wake that never
@@ -216,6 +223,64 @@ impl Fifo {
         }
 
         self.samples.drain(..have);
+    }
+
+    /// Fill `out` with `frames` frames, consuming `ratio` input frames for each.
+    ///
+    /// **The interleaved twin of [`Fifo::take_resampled`]**, and it exists for
+    /// the same reason on the other side of the desk: a render endpoint that is
+    /// not the one the clock was taken from runs on a crystal of its own, and
+    /// nothing paces the mixer to it. Reading it out at a ratio is what holds
+    /// the FIFO in front of it steady, exactly as it does for a capture
+    /// endpoint.
+    ///
+    /// [`Fifo::drain_into`] is still what the clock endpoint uses. That one is
+    /// two `copy_from_slice`s, and there is nothing for a resampler to correct
+    /// on the device every other stream is squared against.
+    fn drain_resampled(&mut self, frames: usize, ratio: f64, out: &mut [f32]) {
+        let channels = self.channels;
+        let want = (frames * channels).min(out.len());
+        let have = self.frames();
+
+        // Carried between calls so a fractional position is not lost at a block
+        // boundary, the same as the read side.
+        let mut at = self.position;
+
+        {
+            // Resolved once for the whole drain; see [`Fifo::take_resampled`],
+            // which says why.
+            let (front, back) = self.samples.as_slices();
+            let last = have.saturating_sub(1);
+
+            for frame in out[..want].chunks_mut(channels) {
+                let base = at.floor().max(0.0) as usize;
+                let t = (at - at.floor()) as f32;
+
+                for (channel, slot) in frame.iter_mut().enumerate() {
+                    *slot = hermite(
+                        tap(front, back, channels, last, base.saturating_sub(1), channel),
+                        tap(front, back, channels, last, base, channel),
+                        tap(front, back, channels, last, base + 1, channel),
+                        tap(front, back, channels, last, base + 2, channel),
+                        t,
+                    );
+                }
+
+                at += ratio;
+            }
+        }
+
+        // Everything the drain went past is what was consumed, less one frame
+        // kept as the interpolator's left-hand tap.
+        let reached = at.floor().max(0.0) as usize;
+        let consumed = reached.saturating_sub(1).min(have);
+
+        if reached > have {
+            self.starved += (reached - have) as u64;
+        }
+
+        self.samples.drain(..consumed * channels);
+        self.position = at - consumed as f64;
     }
 }
 
@@ -473,6 +538,17 @@ struct Output {
     endpoint: String,
     channels: usize,
     fifo: Fifo,
+    /// The loop holding this endpoint's FIFO steady, and `None` on the one the
+    /// clock was taken from.
+    ///
+    /// **One render endpoint is the clock and the rest are not.** The mixer runs
+    /// a cycle when that one wants a block, so what is written for it is what it
+    /// takes, 1:1, and there is nothing to correct. A second render device has a
+    /// crystal of its own and nothing pacing the mixer to it — so its FIFO
+    /// drifts, and since [`ready_for`] cannot answer for it without pacing the
+    /// whole desk to the slower of the two, the loop in front of it is what
+    /// holds it. See [`Fifo::drain_resampled`].
+    drift: Option<Drift>,
     blocks: Vec<Vec<f32>>,
 }
 
@@ -490,7 +566,8 @@ struct Output {
 pub(super) struct Carried {
     pub(super) stream: Stream,
     fifo: Option<Fifo>,
-    /// Only a capture endpoint has a drift loop; a render one is the clock.
+    /// `None` for the endpoint the clock was taken from, which has no loop, and
+    /// for a stream that has only just been opened.
     drift: Option<Drift>,
 }
 
@@ -643,8 +720,17 @@ impl Endpoints {
     }
 
     /// Take on a render endpoint, answering where it sits.
-    pub(super) fn add_output(&mut self, endpoint: String, carried: Carried) -> usize {
-        let Carried { stream, fifo, .. } = carried;
+    ///
+    /// `clock` for the one the cycle takes its time from, of which there is at
+    /// most one: it is written to 1:1 and it is what [`Endpoints::ready`] gates
+    /// on. Every other render endpoint gets a drift loop instead. See
+    /// [`Output::drift`].
+    pub(super) fn add_output(&mut self, endpoint: String, carried: Carried, clock: bool) -> usize {
+        let Carried {
+            stream,
+            fifo,
+            drift,
+        } = carried;
 
         let channels = usize::from(stream.layout().channels).max(1);
         let at = self.outputs.len();
@@ -658,6 +744,12 @@ impl Endpoints {
             fifo: fifo
                 .filter(|fifo| fits(fifo, channels))
                 .unwrap_or_else(|| Fifo::new(channels, self.duration)),
+            drift: match clock {
+                true => None,
+                // Carried over where there was one, so an endpoint nobody
+                // touched keeps the correction it had converged to.
+                false => Some(drift.unwrap_or_else(|| Drift::new(target(self.duration)))),
+            },
             blocks: vec![vec![0.0; self.duration]; channels],
         });
 
@@ -722,7 +814,7 @@ impl Endpoints {
                 Carried {
                     stream: o.stream,
                     fifo: Some(o.fifo),
-                    drift: None,
+                    drift: o.drift,
                 },
             )
         });
@@ -795,9 +887,24 @@ impl Endpoints {
 
             let waiting = output.fifo.frames();
 
+            // **Nothing to correct on the endpoint the clock came from**, which
+            // is why this is `None` there: the mixer runs a cycle when that
+            // device asks for one, so what was written for it is what it takes.
+            // Every other render endpoint keeps its own time and is read out at
+            // whatever ratio holds its FIFO steady. See [`Output::drift`].
+            let ratio = output.drift.as_mut().map(|drift| drift.ratio(waiting));
+
+            // How many frames the FIFO can actually supply, which at a ratio
+            // other than one is not the number it holds — less the frame kept
+            // back as the interpolator's left-hand tap.
+            let available = match ratio {
+                Some(ratio) => (waiting.saturating_sub(1) as f64 / ratio) as usize,
+                None => waiting,
+            };
+
             // Only what is actually held: padding the rest with silence would buy
             // nothing and would push real audio further behind the device.
-            let frames = space.min(waiting as u32);
+            let frames = space.min(u32::try_from(available).unwrap_or(u32::MAX));
 
             if frames == 0 {
                 continue;
@@ -805,8 +912,9 @@ impl Endpoints {
 
             let fifo = &mut output.fifo;
 
-            output.stream.render(frames, |out| {
-                fifo.drain_into(frames as usize, out);
+            output.stream.render(frames, |out| match ratio {
+                Some(ratio) => fifo.drain_resampled(frames as usize, ratio, out),
+                None => fifo.drain_into(frames as usize, out),
             })?;
         }
 
@@ -837,24 +945,36 @@ impl Endpoints {
         // would otherwise be a desk that stops running cycles — and every meter,
         // every plugin and every recording stops with it. What it has not got is
         // silence, which `inputs` delivers.
+        //
+        // **And nor does a render endpoint that is not the clock.** This rule is
+        // back-pressure, and back-pressure only works against the device the
+        // cycle is paced by: asked of every output, two render devices leave the
+        // mixer running at the slower one's rate and the faster one draining to
+        // empty. What holds *those* steady is the loop in front of them; see
+        // [`Output::drift`].
         ready_for(
             self.duration,
             self.inputs
                 .iter()
                 .filter(|i| !i.loopback)
                 .map(|i| i.fifo.frames()),
-            self.outputs.iter().map(|o| o.fifo.frames()),
+            self.outputs
+                .iter()
+                .filter(|o| o.drift.is_none())
+                .map(|o| o.fifo.frames()),
         )
     }
 
     /// Whether any endpoint here keeps time for the cycle.
     ///
-    /// A render endpoint signals when it wants the next block and a capture one
-    /// when it has delivered one, and either is a clock. A loopback is neither —
-    /// it announces nothing and is read off whatever else woke the thread — so a
-    /// desk with only loopbacks is as unpaced as a desk with nothing at all.
+    /// The render endpoint the clock was taken from signals when it wants the
+    /// next block, and a capture endpoint when it has delivered one; either is a
+    /// clock. A loopback is neither — it announces nothing and is read off
+    /// whatever else woke the thread — and nor is a second render device, which
+    /// is resampled into rather than waited on. A desk with only those is as
+    /// unpaced as a desk with nothing at all.
     fn paced(&self) -> bool {
-        !self.outputs.is_empty() || self.inputs.iter().any(|i| !i.loopback)
+        self.outputs.iter().any(|o| o.drift.is_none()) || self.inputs.iter().any(|i| !i.loopback)
     }
 
     /// How long the wait may block before a cycle is due.
@@ -892,7 +1012,10 @@ impl Endpoints {
     }
 }
 
-/// The fill a capture FIFO is held at, and so what it costs in latency.
+/// The fill a drifting FIFO is held at, and so what it costs in latency.
+///
+/// Every FIFO with a [`Drift`] loop in front of it: each capture endpoint, and
+/// each render endpoint other than the one the clock was taken from.
 ///
 /// **The floor is not zero, it is one whole block.** A cycle runs only once
 /// every input is holding `duration` frames ([`ready_for`]), so a target of one
@@ -1159,11 +1282,23 @@ impl Transport for Endpoints {
             return Err(Acquire::Unnegotiated);
         };
 
-        // The device is further behind than the mixer may work ahead of it, so
-        // this block has nowhere to go. An xrun, and the right one: a buffer was
-        // not free. The same rule the cycle is gated on, so what `ready` refuses
-        // to start is what this refuses to hand out.
-        if !has_room(output.fifo.frames(), self.duration) {
+        // The device is further behind than there is anywhere to put this block,
+        // so it has nowhere to go. An xrun, and the right one: a buffer was not
+        // free.
+        //
+        // **Which bound that is depends on what paces the endpoint.** The clock
+        // endpoint is gated on the same rule the cycle is, so what `ready`
+        // refuses to start is what this refuses to hand out. Nothing gates a
+        // second render device there at all — its FIFO is held near its own
+        // target by the loop in front of it, which is comfortably past the lead
+        // — so the bound that means a buffer was not free is the one frames are
+        // dropped at.
+        let free = match output.drift {
+            Some(_) => output.fifo.frames() < self.duration * Fifo::LIMIT,
+            None => has_room(output.fifo.frames(), self.duration),
+        };
+
+        if !free {
             return Err(Acquire::Busy);
         }
 
@@ -1342,6 +1477,73 @@ mod tests {
         let mut out = vec![0.0; 4];
         fifo.drain_into(4, &mut out);
         assert_eq!(out, [1.0, 2.0, 0.0, 0.0]);
+    }
+
+    /// **A second render endpoint must not pace the mixer.**
+    ///
+    /// `ready` is back-pressure, and back-pressure only works against the device
+    /// the cycle is timed by. Asked about every output, two render devices leave
+    /// the mixer running at whichever is slower and the other one draining to
+    /// empty — and the fill its own loop holds it at is *past* the lead, so it
+    /// would not merely slow the desk down, it would stop it.
+    #[test]
+    fn a_second_render_endpoint_does_not_pace_the_mixer() {
+        let duration = 480;
+        let lead = duration * RENDER_LEAD;
+
+        // Where the loop in front of a second render endpoint holds it, which is
+        // already too full for the rule below to let another cycle run.
+        let held = target(duration);
+        assert!(held + duration > lead);
+
+        assert!(!ready_for(duration, empty(), [0, held].into_iter()));
+
+        // With it left out, which is what `ready` actually asks, the cycle runs
+        // on the endpoint the clock came from.
+        assert!(ready_for(duration, empty(), [0].into_iter()));
+    }
+
+    /// **The way out of a second render endpoint is the way in from a capture
+    /// one.** At a ratio of one it is the drain it stands beside, sample for
+    /// sample; at anything else it consumes at that rate, which is what holds
+    /// the FIFO steady against a crystal nothing is pacing the mixer to.
+    #[test]
+    fn a_render_endpoint_that_is_not_the_clock_is_resampled_out() {
+        let frames = (0..12)
+            .map(|n| match n % 2 {
+                0 => n as f32 + 1.0,
+                _ => -(n as f32 + 1.0),
+            })
+            .collect::<Vec<_>>();
+
+        let mut plain = Fifo::new(2, 4);
+        plain.push(&frames, 64);
+        let mut flat = vec![0.0; 8];
+        plain.drain_into(4, &mut flat);
+
+        let mut steady = Fifo::new(2, 4);
+        steady.push(&frames, 64);
+        let mut out = vec![0.0; 8];
+        steady.drain_resampled(4, 1.0, &mut out);
+
+        assert_eq!(out, flat, "a steady stream did not pass through untouched");
+
+        // One frame is held back as the interpolator's left-hand tap, which is
+        // what lets the next block start where this one left off.
+        assert_eq!(steady.frames(), plain.frames() + 1);
+
+        // And reading faster consumes faster, which is the whole mechanism.
+        let mut fast = Fifo::new(2, 4);
+        fast.push(&frames, 64);
+        let mut out = vec![0.0; 8];
+        fast.drain_resampled(4, 1.5, &mut out);
+
+        assert!(
+            fast.frames() < steady.frames(),
+            "reading at 1.5 left {} frames, reading at 1.0 left {}",
+            fast.frames(),
+            steady.frames()
+        );
     }
 
     /// **Buffering carried across a repatch has to fit what it is carried onto.**
@@ -1967,7 +2169,7 @@ mod tests {
             _ => false,
         };
 
-        endpoints.add_output(String::from("render"), Carried::opened(render));
+        endpoints.add_output(String::from("render"), Carried::opened(render), true);
 
         let handles = endpoints.events().collect::<Vec<_>>();
         endpoints.start().expect("starting the endpoints");

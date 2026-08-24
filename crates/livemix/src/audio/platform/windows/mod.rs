@@ -490,7 +490,9 @@ impl<'a> AudioBackend<'a> {
         let mut opened = HashSet::new();
 
         if let Some((id, carried)) = render {
-            let at = endpoints.add_output(id.clone(), carried);
+            // The one the clock was taken from, and so the one the cycle is
+            // paced by and written to unresampled.
+            let at = endpoints.add_output(id.clone(), carried, true);
             opened.insert((id.clone(), api::Direction::Output));
             open.insert((id, api::Direction::Output), at);
         }
@@ -546,7 +548,11 @@ impl<'a> AudioBackend<'a> {
             // the desk feeds a render one — the same inversion `publish` draws.
             let at = match binding.direction {
                 api::Direction::Input => endpoints.add_input(binding.endpoint.clone(), carried),
-                api::Direction::Output => endpoints.add_output(binding.endpoint.clone(), carried),
+                // Not the clock — that one was added above — so it is resampled
+                // into against whatever its own crystal is doing.
+                api::Direction::Output => {
+                    endpoints.add_output(binding.endpoint.clone(), carried, false)
+                }
             };
 
             open.insert((binding.endpoint.clone(), binding.direction), at);
