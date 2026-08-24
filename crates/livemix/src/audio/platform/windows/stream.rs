@@ -844,7 +844,7 @@ impl Attempt {
 
         let periods = !loopback;
 
-        let mut attempts = Vec::with_capacity(3);
+        let mut attempts = Vec::with_capacity(4);
 
         // **The engine at livemix's rate, rather than converting into it.**
         // `MATCH_FORMAT` is only honoured while nobody else has the engine
@@ -877,6 +877,23 @@ impl Attempt {
         if quantum != Ask::Engine {
             attempts.push(Self {
                 options: raw,
+                flags: driven | convert,
+                quantum: Ask::Engine,
+                periods,
+            });
+        }
+
+        // **And neither is a raw stream.** "An option that was refused is one the
+        // next attempt does not carry" was true of `MATCH_FORMAT` and of nothing
+        // else: raw sat on every rung above, so an endpoint that *took* the raw
+        // mode and then refused `Initialize` under its constraints was lost
+        // outright — where a plain shared stream would have opened. Last of all,
+        // because what it gives up is the vendor's signal processing being out
+        // of the way, and having that in front of the mixer is worse than
+        // nothing only if you would rather have nothing.
+        if raw != AUDCLNT_STREAMOPTIONS_NONE {
+            attempts.push(Self {
+                options: AUDCLNT_STREAMOPTIONS_NONE,
                 flags: driven | convert,
                 quantum: Ask::Engine,
                 periods,
@@ -1357,7 +1374,7 @@ mod tests {
     use windows_sys::Win32::Media::Audio::{
         AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
         AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMOPTIONS_MATCH_FORMAT,
-        AUDCLNT_STREAMOPTIONS_RAW,
+        AUDCLNT_STREAMOPTIONS_NONE, AUDCLNT_STREAMOPTIONS_RAW,
     };
 
     use super::super::com::{Apartment, Threading};
@@ -1432,7 +1449,7 @@ mod tests {
         // with nobody having chosen a quantum.
         let full = Attempt::all(true, None, false, true);
 
-        assert_eq!(full.len(), 3);
+        assert_eq!(full.len(), 4);
 
         // The first asks for everything: raw, the engine at livemix's rate, and
         // a period of livemix's picking. No resampler flags, because the whole
@@ -1449,8 +1466,18 @@ mod tests {
         assert_ne!(full[1].flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 0);
         assert_eq!(full[1].quantum, Ask::Low);
 
-        // And the last gives up the period too.
-        assert_eq!(full.last().expect("a last attempt").quantum, Ask::Engine);
+        // The third gives up the period too.
+        assert_eq!(full[2].options, AUDCLNT_STREAMOPTIONS_RAW);
+        assert_eq!(full[2].quantum, Ask::Engine);
+
+        // **And the last gives up the raw mode**, which is the rung that used to
+        // be missing: raw was on every attempt, so an endpoint that took the raw
+        // mode and then refused to initialize under its constraints was lost
+        // outright where a plain shared stream would have opened.
+        let last = full.last().expect("a last attempt");
+
+        assert_eq!(last.options, AUDCLNT_STREAMOPTIONS_NONE);
+        assert_eq!(last.quantum, Ask::Engine);
 
         // Every one of them is event driven, which is not a preference: it is
         // what puts the cycle inside the wait the doorbells are heard on.
@@ -1461,14 +1488,21 @@ mod tests {
         // **A loopback has no preferences at all**, so there is exactly one way
         // to open it and it is the plain one: polled, at the endpoint's own
         // period, and reading whatever other applications are writing.
+        // The one exception is the raw mode, which it may still be refused.
         let loopback = Attempt::all(true, Some(128), true, true);
 
-        assert_eq!(loopback.len(), 1);
+        assert_eq!(loopback.len(), 2);
         assert_eq!(loopback[0].quantum, Ask::Engine);
         assert!(!loopback[0].periods);
         assert_eq!(loopback[0].flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0);
         assert_ne!(loopback[0].flags & AUDCLNT_STREAMFLAGS_LOOPBACK, 0);
         assert_eq!(loopback[0].options & AUDCLNT_STREAMOPTIONS_MATCH_FORMAT, 0);
+        assert_eq!(loopback[1].options, AUDCLNT_STREAMOPTIONS_NONE);
+        assert_ne!(loopback[1].flags & AUDCLNT_STREAMFLAGS_LOOPBACK, 0);
+
+        // An endpoint that never said it takes a raw stream has no raw attempt
+        // to drop, so nothing is appended for it to give up.
+        assert_eq!(Attempt::all(false, None, true, true).len(), 1);
 
         // An endpoint that never said it takes a raw stream is not asked for
         // one, and one already at the wanted rate has no format to match.
