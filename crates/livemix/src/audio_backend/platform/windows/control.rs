@@ -124,6 +124,19 @@ impl Control {
         // strips to a DCA is one restatement, not one per strip.
         let mut dcas_dirty = false;
 
+        // **The tape, adopted once, here rather than when the backend is built.**
+        // This is the control plane, and it is the only place the process
+        // callback's state may be reached from something holding a lock — the
+        // same reason every other lock-free cell is adopted on this pass.
+        //
+        // Without it the cycle has no tape to poll, so `Running` stays at its
+        // default: nothing ever records, no take ever plays, and the playhead
+        // never moves. The rings are built either way (`refresh_tracks` runs
+        // below), which is what made it look like a recorder that worked.
+        if mixer.tape.is_none() {
+            mixer.tape = Some(client.shared().transport().clone());
+        }
+
         while let Some((_, event)) = client.next() {
             match event {
                 ClientEvent::PortUpdated(id) => {
