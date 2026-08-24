@@ -47,6 +47,30 @@ use crate::SharedClient;
 use super::device::{Devices, Endpoint, Flow};
 use super::stream::Stream;
 
+/// What a loopback node's name has appended to the endpoint's own.
+///
+/// **A render endpoint is published twice**: once as the sink audio is played
+/// into, and once as a source carrying what *was* played into it. They are one
+/// device and two things to patch, so they need two names — a link is written
+/// against `node.name`, and one name would be a rule that matched both ends of
+/// the same device.
+///
+/// `#` because no Windows endpoint identifier contains one: they are of the form
+/// `{0.0.0.00000000}.{guid}`, so nothing real can collide with a decorated name
+/// and the decoration can be taken off again without ambiguity. See
+/// [`loopback_of`].
+pub(super) const LOOPBACK_SUFFIX: &str = "#loopback";
+
+/// The endpoint a loopback node's name is decorating, or `None` where it is not
+/// one.
+///
+/// The inverse of the decoration above, and the reason it is a suffix rather
+/// than a property: what arrives back from the control plane is a `node.name`
+/// out of a stored rule, and it has to name the device again.
+pub(super) fn loopback_of(name: &str) -> Option<&str> {
+    name.strip_suffix(LOOPBACK_SUFFIX)
+}
+
 /// Every speaker position WASAPI can name, in the order a channel mask assigns
 /// them, paired with what PipeWire calls the same position.
 ///
@@ -112,22 +136,42 @@ pub(super) fn channels(channels: u16, mask: u32) -> Vec<String> {
 fn describe(
     endpoint: &Endpoint,
     layout: Layout,
+    loopback: bool,
     ids: &mut Ids,
 ) -> (api::GraphNode, Vec<api::GraphPort>) {
-    let (class, direction, prefix) = match endpoint.flow {
-        // A render endpoint is a sink, and a sink is something you send to.
-        Flow::Render => ("Audio/Sink", api::Direction::Input, "playback"),
-        Flow::Capture => ("Audio/Source", api::Direction::Output, "capture"),
+    let (class, direction, prefix) = match (endpoint.flow, loopback) {
+        // A render endpoint is a sink, and a sink is something you send to —
+        // except when it is being read, which is the whole of what a loopback is:
+        // the same device, offered as somewhere audio comes *from*.
+        (Flow::Render, false) => ("Audio/Sink", api::Direction::Input, "playback"),
+        (Flow::Capture, _) | (Flow::Render, true) => {
+            ("Audio/Source", api::Direction::Output, "capture")
+        }
     };
 
-    let node_id = ids.get(endpoint.id.clone());
+    // Two names for one device where it is published twice, so a rule can name
+    // either without naming both. See `LOOPBACK_SUFFIX`.
+    let name = match loopback {
+        true => format!("{}{LOOPBACK_SUFFIX}", endpoint.id),
+        false => endpoint.id.clone(),
+    };
+
+    let node_id = ids.get(name.clone());
 
     let mut props = api::Props::default();
-    props.insert("node.name", endpoint.id.as_str());
-    props.insert("node.description", endpoint.name.as_str());
+    props.insert("node.name", name.as_str());
+    // What a person reads, and it has to say which of the two this is: a device
+    // list showing the same friendly name twice is one somebody has to guess at.
+    props.insert(
+        "node.description",
+        match loopback {
+            true => format!("{} (what is playing)", endpoint.name),
+            false => endpoint.name.clone(),
+        },
+    );
     props.insert("node.nick", endpoint.name.as_str());
     props.insert("media.class", class);
-    props.insert("object.path", format!("wasapi:{}", endpoint.id));
+    props.insert("object.path", format!("wasapi:{name}"));
     props.insert("audio.rate", layout.rate.to_string());
     props.insert("audio.channels", layout.channels.to_string());
     props.insert(api::graph::BACKEND, AudioBackendKind::Wasapi.name());
@@ -140,7 +184,7 @@ fn describe(
         .map(|(at, channel)| {
             // Keyed on the endpoint *and* the channel: two endpoints both
             // carrying an `FL` are two different ports.
-            let id = ids.get(format!("{}/{channel}", endpoint.id));
+            let id = ids.get(format!("{name}/{channel}"));
 
             let mut props = api::Props::default();
             props.insert("port.name", format!("{prefix}_{channel}"));
@@ -283,18 +327,34 @@ impl Publisher {
                     }
                 };
 
-                let (node, described) = describe(&endpoint, layout, &mut self.ids);
+                // A render endpoint is published twice: as the sink audio is
+                // played into, and as a source carrying what was played into it.
+                // That second one is the only way anything on this machine can
+                // send audio to livemix without a driver — see `super`'s note on
+                // the open question, of which this is the first answer.
+                //
+                // A capture endpoint is published once. There is nothing being
+                // played to it to read back.
+                let published = match endpoint.flow {
+                    Flow::Render => [false, true].as_slice(),
+                    Flow::Capture => [false].as_slice(),
+                };
 
-                nodes.insert(node.id, node.clone());
+                for &loopback in published {
+                    let (node, described) = describe(&endpoint, layout, loopback, &mut self.ids);
 
-                // Nodes before the ports that belong to them, the same order the
-                // PipeWire registry announces them in, so nothing downstream ever
-                // holds a port whose node it has not been told about.
-                shared.upsert_graph_node(node);
+                    nodes.insert(node.id, node.clone());
 
-                for port in described {
-                    ports.insert(port.id, port.clone());
-                    shared.upsert_graph_port(port);
+                    // Nodes before the ports that belong to them, the same order
+                    // the PipeWire registry announces them in, so nothing
+                    // downstream ever holds a port whose node it has not been
+                    // told about.
+                    shared.upsert_graph_node(node);
+
+                    for port in described {
+                        ports.insert(port.id, port.clone());
+                        shared.upsert_graph_port(port);
+                    }
                 }
             }
         }
@@ -322,7 +382,29 @@ impl Publisher {
 mod tests {
     use api::AudioBackendKind;
 
-    use super::channels;
+    use super::{LOOPBACK_SUFFIX, channels, loopback_of};
+
+    /// **The decoration has to come off again exactly.** What arrives back from
+    /// the control plane is a `node.name` out of a stored rule, and it has to
+    /// name a device this machine can be asked for — so a name that decorates and
+    /// a name that is undecorated must not be confusable either way round.
+    #[test]
+    fn a_loopback_name_says_which_device_it_is() {
+        // The shape a Windows endpoint identifier actually has.
+        let id = "{0.0.0.00000000}.{a1b2c3d4-0000-0000-0000-000000000000}";
+
+        let decorated = format!("{id}{LOOPBACK_SUFFIX}");
+
+        assert_eq!(loopback_of(&decorated), Some(id));
+
+        // And the device's own name is not one: the sink and the source are two
+        // things to patch, and reading one as the other would open the wrong half
+        // of the device.
+        assert_eq!(loopback_of(id), None);
+
+        // Nothing real can collide, because no endpoint identifier holds a `#`.
+        assert!(!id.contains('#'), "the decoration would be ambiguous");
+    }
     use windows_sys::Win32::Media::KernelStreaming::{
         SPEAKER_BACK_LEFT, SPEAKER_BACK_RIGHT, SPEAKER_FRONT_CENTER, SPEAKER_FRONT_LEFT,
         SPEAKER_FRONT_RIGHT, SPEAKER_LOW_FREQUENCY,
@@ -435,7 +517,7 @@ mod tests {
                     mask: layout.mask,
                 };
 
-                let (node, ports) = describe(&endpoint, layout, &mut ids);
+                let (node, ports) = describe(&endpoint, layout, false, &mut ids);
 
                 // A link is written against `node.name`, so it must be the stable
                 // identifier and never the renameable friendly name.

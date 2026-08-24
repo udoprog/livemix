@@ -24,8 +24,8 @@ use anyhow::{Context, Result, bail};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
-    WAVEFORMATEXTENSIBLE,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
 use windows_sys::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE;
 use windows_sys::Win32::Media::Multimedia::{
@@ -99,14 +99,64 @@ enum Service {
 /// `clock.min-quantum`, `clock.max-quantum`, `clock.quantum-limit`); these are
 /// one device's, because on Windows there is no graph for them to be anything
 /// else's. See `Stream::open` for how a wanted size is brought inside them.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Periods {
     /// What the engine runs at when nobody asks otherwise.
     pub(super) default: u32,
     /// Everything asked for has to be a multiple of this.
-    pub(super) fundamental: u32,
+    fundamental: u32,
     pub(super) min: u32,
     pub(super) max: u32,
+}
+
+impl Periods {
+    /// What an endpoint answered, where it answered with something usable.
+    ///
+    /// **`None` is a device that has not really answered.** A fundamental of
+    /// zero, a minimum of zero, or a range the wrong way round are all shapes
+    /// nothing can be fitted inside — and a device that says one of them is one
+    /// to leave at its own period rather than one to argue with.
+    ///
+    /// Checked here so that a `Periods` in hand is one [`Periods::fit`] can
+    /// answer against without a second opinion.
+    fn new(default: u32, fundamental: u32, min: u32, max: u32) -> Option<Self> {
+        if fundamental == 0 || min == 0 || max < min {
+            return None;
+        }
+
+        Some(Self {
+            default,
+            fundamental,
+            min,
+            max,
+        })
+    }
+
+    /// The period this endpoint will actually take, given the one that was
+    /// wanted.
+    ///
+    /// A rule about numbers rather than about devices, and separated for the
+    /// reason [`super::transport::ready_for`] is: the cases worth stating — a
+    /// quantum below what the device allows, one that is not a multiple of the
+    /// fundamental — are ones no particular sound card can be relied on to
+    /// produce.
+    ///
+    /// **Rounded down, not to nearest**, so a quantum is never quietly turned
+    /// into more latency than was asked for.
+    fn fit(self, quantum: u32) -> u32 {
+        let period = quantum.clamp(self.min, self.max);
+
+        // Down to the multiple below, then back up if that fell under the
+        // minimum — which it can, since the minimum is not necessarily a
+        // multiple of the fundamental itself.
+        let period = period - period % self.fundamental;
+
+        if period < self.min {
+            period.saturating_add(self.fundamental).min(self.max)
+        } else {
+            period
+        }
+    }
 }
 
 /// An endpoint that has been opened and is ready to be started.
@@ -119,7 +169,12 @@ pub(super) struct Periods {
 pub(super) struct Stream {
     client: Ptr<IAudioClient>,
     service: Service,
-    event: Event,
+    /// The handle the device signals when the next block is due, where anything
+    /// signals one at all.
+    ///
+    /// `None` for a loopback stream, which is read rather than asked for and so
+    /// has nothing to announce. See [`Stream::open`].
+    event: Option<Event>,
     layout: Layout,
     /// How many frames the endpoint's buffer holds, which is not how many a cycle
     /// carries: the engine keeps a whole buffer and wakes livemix once per device
@@ -140,6 +195,13 @@ pub(super) struct Stream {
     /// whether it can be asked is the same question as whether the size controls
     /// mean anything. See [`Stream::periods`].
     periods: Option<Periods>,
+    /// Whether this is a render endpoint being read rather than played into.
+    ///
+    /// Kept because two things downstream have to know: such a stream signals
+    /// nothing, and it delivers nothing at all while the device is idle — which
+    /// is silence rather than a fault, and must not hold a cycle back. See
+    /// [`Stream::loopback`].
+    loopback: bool,
     /// Whether [`Stream::start`] was reached, so dropping a stream that never
     /// began does not ask the device to stop something it never started.
     running: bool,
@@ -208,6 +270,7 @@ impl Stream {
         endpoint: &Endpoint,
         wanted: Option<u32>,
         quantum: Option<u32>,
+        loopback: bool,
     ) -> Result<Self> {
         let client = com::activate::<IAudioClient>(&endpoint.device, CLSCTX_ALL)
             .with_context(|| format!("activating an audio client on {}", endpoint.name))?;
@@ -229,14 +292,28 @@ impl Stream {
         // `WAVEFORMATEX` whose `cbSize` says how much more follows it.
         let converted = unsafe { retune(format, wanted) };
 
+        // **A loopback stream is not event driven, and cannot be.** The event a
+        // render endpoint signals is "I need more audio"; a loopback client is
+        // reading what was played to it and has nothing to be asked for, so
+        // nothing signals — least of all while the device is idle, which is
+        // exactly when a wait built over it would never wake. It is polled
+        // instead, off whatever else woke the thread, which costs nothing here:
+        // the loop already pumps every endpoint on every wake without asking
+        // which handle fired. See the note at the top of `super`.
+        let driven = if loopback {
+            AUDCLNT_STREAMFLAGS_LOOPBACK
+        } else {
+            AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+        };
+
         let (asked, flags) = match &converted {
             Some(owned) => (
                 owned.as_ptr().cast::<WAVEFORMATEX>(),
-                AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                driven
                     | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                     | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
             ),
-            None => (format.cast_const(), AUDCLNT_STREAMFLAGS_EVENTCALLBACK),
+            None => (format.cast_const(), driven),
         };
 
         // Read from whichever format is actually being asked for, before anything
@@ -252,7 +329,15 @@ impl Stream {
         //
         // SAFETY: `asked` points at a live format header for the whole of this,
         // either the engine's own or the copy made from it above.
-        let (periods, period) = unsafe { shared_period(&client, asked, quantum, endpoint) };
+        //
+        // Not asked for a loopback: `InitializeSharedAudioStream` has no polled
+        // form, and a loopback cannot be event driven — so the two cannot be had
+        // together. It takes the engine's period, which is the endpoint's own and
+        // is what the render side is already running at anyway.
+        let (periods, period) = match loopback {
+            true => (None, None),
+            false => unsafe { shared_period(&client, asked, quantum, endpoint) },
+        };
 
         let initialized = match &period {
             // SAFETY: As above. The stream is opened through the newer interface
@@ -346,18 +431,28 @@ impl Stream {
             )
         })?;
 
-        let event = Event::new()
-            .with_context(|| format!("making the event {} is waited on with", endpoint.name))?;
+        // Only where something will signal it. A loopback stream is polled, so a
+        // handle made for it would be one the wait blocked on forever.
+        let event = match loopback {
+            true => None,
+            false => {
+                let event = Event::new().with_context(|| {
+                    format!("making the event {} is waited on with", endpoint.name)
+                })?;
 
-        // SAFETY: A live, initialized client, and a handle that outlives it —
-        // see the field order above.
-        unsafe {
-            com::ok((client.vtbl().set_event_handle)(
-                client.as_raw(),
-                event.handle,
-            ))
-            .context("handing the endpoint the event it is to signal")?;
-        }
+                // SAFETY: A live, initialized client, and a handle that outlives
+                // it — see the field order above.
+                unsafe {
+                    com::ok((client.vtbl().set_event_handle)(
+                        client.as_raw(),
+                        event.handle,
+                    ))
+                    .context("handing the endpoint the event it is to signal")?;
+                }
+
+                Some(event)
+            }
+        };
 
         let mut frames = 0;
 
@@ -370,15 +465,18 @@ impl Stream {
             .context("asking the endpoint how much it holds")?;
         }
 
-        let service = match endpoint.flow {
+        // **A loopback is a render endpoint that is read**, which is the one case
+        // where the device's own flow does not decide this: what is wanted is the
+        // capture half of a stream opened on a device audio is played *to*.
+        let service = match (endpoint.flow, loopback) {
             // Backwards on purpose, and it is the same inversion as everywhere
             // else here: a *render* endpoint is one audio is played into, so
             // livemix writes it; a capture endpoint is one livemix reads.
-            Flow::Render => Service::Render(
+            (Flow::Render, false) => Service::Render(
                 com::service::<IAudioRenderClient>(&client)
                     .context("taking the render half of the stream")?,
             ),
-            Flow::Capture => Service::Capture(
+            (Flow::Capture, _) | (Flow::Render, true) => Service::Capture(
                 com::service::<IAudioCaptureClient>(&client)
                     .context("taking the capture half of the stream")?,
             ),
@@ -401,14 +499,25 @@ impl Stream {
             frames,
             period,
             periods,
+            loopback,
             running: false,
         })
     }
 
-    /// The handle the backend's wait is built over.
+    /// The handle the backend`s wait is built over, where there is one.
     #[inline]
-    pub(super) fn event(&self) -> HANDLE {
-        self.event.handle
+    pub(super) fn event(&self) -> Option<HANDLE> {
+        Some(self.event.as_ref()?.handle)
+    }
+
+    /// Whether this is a render endpoint being read rather than played into.
+    ///
+    /// **What is idle is not what is broken.** Nothing being played to a device
+    /// means nothing to read from it, and a cycle that waited for a block that
+    /// was never coming would stop the whole desk over a quiet machine.
+    #[inline]
+    pub(super) fn loopback(&self) -> bool {
+        self.loopback
     }
 
     /// What periods this endpoint can be opened at, and so whether it can be
@@ -737,15 +846,8 @@ unsafe fn shared_period(
 
     // An endpoint that answered with nothing usable has not really answered, so
     // it is not one that can be asked either.
-    if fundamental == 0 || min == 0 || max < min {
+    let Some(periods) = Periods::new(default, fundamental, min, max) else {
         return (None, None);
-    }
-
-    let periods = Periods {
-        default,
-        fundamental,
-        min,
-        max,
     };
 
     // Asked whatever happens, because the settings page has to say what the
@@ -755,9 +857,7 @@ unsafe fn shared_period(
         return (Some(periods), None);
     };
 
-    let Some(period) = fit_period(quantum, fundamental, min, max) else {
-        return (Some(periods), None);
-    };
+    let period = periods.fit(quantum);
 
     if period != quantum {
         tracing::debug!(
@@ -773,34 +873,6 @@ unsafe fn shared_period(
     }
 
     (Some(periods), Some((client3, period)))
-}
-
-/// The period an endpoint will actually take, given the one that was wanted.
-///
-/// A rule about numbers rather than about devices, and separated for the reason
-/// [`super::transport::ready_for`] is: the cases worth stating — a quantum below
-/// what the device allows, one that is not a multiple of the fundamental — are
-/// ones no particular sound card can be relied on to produce.
-///
-/// `None` where the endpoint answered with nothing usable, which is a device
-/// that has not really answered rather than one with an unusual period.
-fn fit_period(quantum: u32, fundamental: u32, min: u32, max: u32) -> Option<u32> {
-    if fundamental == 0 || min == 0 || max < min {
-        return None;
-    }
-
-    let period = quantum.clamp(min, max);
-
-    // Down to the multiple below, then back up if that fell under the minimum —
-    // which it can, since the minimum is not necessarily a multiple of the
-    // fundamental itself.
-    let period = period - period % fundamental;
-
-    Some(if period < min {
-        period.saturating_add(fundamental).min(max)
-    } else {
-        period
-    })
 }
 
 /// A copy of `format` at `wanted` Hz, or `None` if it is already there and
@@ -913,34 +985,38 @@ unsafe fn read_layout(format: *const WAVEFORMATEX) -> Option<Layout> {
 mod tests {
     use super::super::com::{Apartment, Threading};
     use super::super::device::{Devices, Flow};
-    use super::{Stream, fit_period};
+    use super::{Periods, Stream};
 
     /// **What is asked for is not what is granted**, and every way it can be
     /// refused is a stream that does not open at all: a period outside the range
     /// or off the fundamental is `AUDCLNT_E_INVALID_DEVICE_PERIOD`.
     #[test]
     fn a_wanted_period_is_brought_within_what_the_endpoint_takes() {
-        // The ordinary shape: 480-frame fundamental, so 128 is not on offer and
+        // The ordinary shape: a 480-frame fundamental, so 128 is not on offer and
         // the smallest thing that is comes back instead.
-        assert_eq!(fit_period(128, 480, 480, 4800), Some(480));
-        assert_eq!(fit_period(480, 480, 480, 4800), Some(480));
-        assert_eq!(fit_period(1024, 480, 480, 4800), Some(960));
-        assert_eq!(fit_period(999_999, 480, 480, 4800), Some(4800));
+        let ordinary = Periods::new(480, 480, 480, 4800).expect("a usable answer");
+
+        assert_eq!(ordinary.fit(128), 480);
+        assert_eq!(ordinary.fit(480), 480);
+        assert_eq!(ordinary.fit(1024), 960);
+        assert_eq!(ordinary.fit(999_999), 4800);
 
         // **Down, not to nearest.** 1024 is nearer 1080 than 960 on a 120-frame
         // fundamental, and answering 1080 would be quietly handing back more
         // latency than was asked for.
-        assert_eq!(fit_period(1024, 120, 120, 4800), Some(960));
+        let fine = Periods::new(480, 120, 120, 4800).expect("a usable answer");
+        assert_eq!(fine.fit(1024), 960);
 
         // A minimum that is not itself a multiple of the fundamental: rounding
         // down lands under it, so the multiple above is the first one that fits.
-        assert_eq!(fit_period(500, 128, 400, 4800), Some(512));
+        let awkward = Periods::new(512, 128, 400, 4800).expect("a usable answer");
+        assert_eq!(awkward.fit(500), 512);
 
         // An endpoint that answered with nothing usable is one that has not
         // really answered, and is left to open at its own period.
-        assert_eq!(fit_period(480, 0, 480, 4800), None);
-        assert_eq!(fit_period(480, 480, 0, 4800), None);
-        assert_eq!(fit_period(480, 480, 4800, 480), None);
+        assert_eq!(Periods::new(480, 0, 480, 4800), None);
+        assert_eq!(Periods::new(480, 480, 0, 4800), None);
+        assert_eq!(Periods::new(480, 480, 4800, 480), None);
     }
 
     /// **`IAudioClient` has twelve slots, and a wrong one is a crash on the audio
@@ -962,7 +1038,7 @@ mod tests {
                 continue;
             };
 
-            let stream = Stream::open(&endpoint, None, None)
+            let stream = Stream::open(&endpoint, None, None, false)
                 .expect("a shared stream on the default endpoint");
 
             // A rate of zero would mean `read_layout` accepted a header it never

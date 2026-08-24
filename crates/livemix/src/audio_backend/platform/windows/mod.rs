@@ -7,10 +7,12 @@
 //! binds a livemix strip to an endpoint through the same patchbay rules the
 //! PipeWire backend uses — see `super::control`.
 //!
-//! What is still missing is the other direction. livemix opens endpoints; it
-//! does not *offer* one, so nothing on the machine can send audio to livemix by
-//! name the way it can under PipeWire. That is the open question below, and it
-//! is the one real capability the two backends do not share.
+//! The other direction is **half** answered. livemix opens endpoints; it does
+//! not yet *offer* one, so nothing on the machine can send audio to livemix by
+//! name the way it can under PipeWire — but every render endpoint is also
+//! published as a source carrying what is being played to it, which gets the
+//! desktop's audio in without a driver. See the open question below for what
+//! that does not do.
 //!
 //! # How this differs from the PipeWire backend, which is the whole difficulty
 //!
@@ -27,24 +29,26 @@
 //! a rule drawn on Windows matches an endpoint the same way it matches a
 //! PipeWire node, and `super::control` opens what it matched.
 //!
-//! What cannot be answered that way is the other direction. **Offering the
-//! system a port livemix can be sent audio on is the open design question, and
-//! it is not a porting exercise** — it is a question with real answers to choose
-//! between:
+//! The other direction was the open design question, and **the first of its
+//! three answers is in**:
 //!
 //! - Loopback capture (`AUDCLNT_STREAMFLAGS_LOOPBACK`) takes what is being played
-//!   to an endpoint, which gets the desktop's audio in without a driver, but
-//!   gets *all* of it as one stream rather than per application.
+//!   to an endpoint. **Done**: every render endpoint is published a second time
+//!   as a source (see `publish::LOOPBACK_SUFFIX`), so a strip can be fed by
+//!   whatever the desktop is playing, with no driver. What it does not do is
+//!   separate one application from another — it is all of it, as one stream per
+//!   device.
 //! - Per-application capture (`ActivateAudioInterfaceAsync` with a process loop-
-//!   back activation) does separate one application from another, at the cost of
-//!   a newer API and an asynchronous activation path.
+//!   back activation) does separate them, at the cost of a newer API and an
+//!   asynchronous activation path. Additive to the above rather than a
+//!   replacement for it.
 //! - A virtual device would let applications send to livemix by name, the way the
 //!   PipeWire backend's device nodes do — and needs a driver, which is a
 //!   different kind of project.
 //!
 //! Whichever it is, the *binding* it produces — this strip reads that endpoint —
-//! is what `super::control` already reconciles, so what is left to write is the
-//! endpoint itself rather than anything about the desk. See `super`'s note on it.
+//! is what `super::control` already reconciles, which is why the first of them
+//! cost almost nothing above the endpoint itself.
 //!
 //! # The wait
 //!
@@ -423,7 +427,7 @@ impl<'a> AudioBackend<'a> {
             Some(endpoint) => {
                 let carried = match spare.remove(&(endpoint.id.clone(), api::Direction::Output)) {
                     Some(carried) => carried,
-                    None => Carried::opened(Stream::open(&endpoint, None, quantum)?),
+                    None => Carried::opened(Stream::open(&endpoint, None, quantum, false)?),
                 };
 
                 // **The clock endpoint answers for the whole desk.** It is the
@@ -484,14 +488,22 @@ impl<'a> AudioBackend<'a> {
                 continue;
             }
 
+            // **A loopback names a render device and is read**, which is the one
+            // case where the name has to be undecorated before the machine is
+            // asked for it and the flow does not follow the direction. See
+            // `publish::LOOPBACK_SUFFIX`.
+            let loopback = publish::loopback_of(&binding.endpoint);
+            let id = loopback.unwrap_or(binding.endpoint.as_str());
+
             // An output of the desk is played into a render endpoint, and an
-            // input of it is fed by a capture one.
-            let flow = match binding.direction {
-                api::Direction::Input => Flow::Capture,
-                api::Direction::Output => Flow::Render,
+            // input of it is fed by a capture one — or by a render one that is
+            // being listened to rather than played into.
+            let flow = match (binding.direction, loopback.is_some()) {
+                (api::Direction::Input, false) => Flow::Capture,
+                (api::Direction::Output, _) | (api::Direction::Input, true) => Flow::Render,
             };
 
-            let Ok(endpoint) = self.devices.by_id(&binding.endpoint, flow) else {
+            let Ok(endpoint) = self.devices.by_id(id, flow) else {
                 tracing::warn!(
                     endpoint = %binding.endpoint,
                     "A strip is patched to an endpoint this machine does not have"
@@ -504,7 +516,7 @@ impl<'a> AudioBackend<'a> {
             // to; see `Stream::open`.
             let carried = match spare.remove(&(binding.endpoint.clone(), binding.direction)) {
                 Some(carried) => carried,
-                None => match Stream::open(&endpoint, Some(rate), quantum) {
+                None => match Stream::open(&endpoint, Some(rate), quantum, loopback.is_some()) {
                     Ok(stream) => Carried::opened(stream),
                     Err(error) => {
                         tracing::warn!(

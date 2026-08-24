@@ -281,6 +281,10 @@ struct Input {
     /// The loop holding this endpoint`s FIFO against the render clock.
     drift: Drift,
     blocks: Vec<Vec<f32>>,
+    /// Whether this is a render endpoint being read rather than a capture one.
+    /// See [`Stream::loopback`], and `ready_for`, which such an endpoint is kept
+    /// out of.
+    loopback: bool,
 }
 
 /// One render endpoint, and the block each of its channels is being given.
@@ -415,6 +419,7 @@ impl Endpoints {
         } = carried;
 
         let channels = usize::from(stream.layout().channels).max(1);
+        let loopback = stream.loopback();
         let at = self.inputs.len();
 
         self.inputs.push(Input {
@@ -432,6 +437,7 @@ impl Endpoints {
             // FIFO is for once the rates are matched.
             drift: drift.unwrap_or_else(|| Drift::new(self.duration * Fifo::LIMIT / 2)),
             blocks: vec![vec![0.0; self.duration]; channels],
+            loopback,
         });
 
         at
@@ -540,11 +546,14 @@ impl Endpoints {
     }
 
     /// Every handle the wait is built over, in the order it will report them.
+    /// Only the streams that signal one. A loopback is read off whatever else
+    /// woke the thread and announces nothing, so a handle for it would be one
+    /// the wait blocked on and never heard from.
     pub(super) fn events(&self) -> impl Iterator<Item = HANDLE> + '_ {
         self.inputs
             .iter()
-            .map(|i| i.stream.event())
-            .chain(self.outputs.iter().map(|o| o.stream.event()))
+            .filter_map(|i| i.stream.event())
+            .chain(self.outputs.iter().filter_map(|o| o.stream.event()))
     }
 
     /// Take whatever the capture endpoints have ready.
@@ -613,9 +622,17 @@ impl Endpoints {
     /// then stop until [`Endpoints::pump_out`] has given some of it to the
     /// device.
     pub(super) fn ready(&self) -> bool {
+        // **A loopback never holds a cycle back.** It has frames only while
+        // something is being played to the device it reads, so a quiet machine
+        // would otherwise be a desk that stops running cycles — and every meter,
+        // every plugin and every recording stops with it. What it has not got is
+        // silence, which `inputs` delivers.
         ready_for(
             self.duration,
-            self.inputs.iter().map(|i| i.fifo.frames()),
+            self.inputs
+                .iter()
+                .filter(|i| !i.loopback)
+                .map(|i| i.fifo.frames()),
             self.outputs.iter().map(|o| o.fifo.frames()),
         )
     }
@@ -750,6 +767,19 @@ impl Transport for Endpoints {
         // Deinterleaved for every endpoint first, because `visit` borrows the
         // blocks and nothing may still be writing them by then.
         for input in &mut self.inputs {
+            // **An idle loopback is silence, not starvation.** Nothing being
+            // played to a device means nothing to read from it; taking a block
+            // anyway would hold the interpolator`s last sample across the gap and
+            // count every cycle of a quiet machine as a clock running behind.
+            if input.loopback && input.fifo.frames() < duration {
+                for block in &mut input.blocks {
+                    block.clear();
+                    block.resize(duration, 0.0);
+                }
+
+                continue;
+            }
+
             // Measured before the read, since reading is what changes it.
             let ratio = input.drift.ratio(input.fifo.frames());
             input
@@ -858,6 +888,31 @@ mod tests {
         // each of them.
         assert_eq!(ports.inputs[first.index()], (0, 1));
         assert_eq!(ports.inputs[second.index()], (0, 1));
+    }
+
+    /// **A loopback with nothing behind it must not stop the desk.**
+    ///
+    /// It has frames only while something is being played to the device it reads,
+    /// so on a quiet machine it has none — and an input that has to hold a whole
+    /// block before a cycle may run would then hold every cycle, taking every
+    /// meter, every plugin and every recording with it. `ready` keeps them out of
+    /// this for exactly that reason; what is stated here is that the rule they
+    /// are kept out of really would have stopped everything.
+    #[test]
+    fn an_input_with_nothing_in_it_would_hold_every_cycle() {
+        let duration = 480;
+
+        // What a loopback of an idle device looks like beside a capture endpoint
+        // that is delivering normally.
+        assert!(!ready_for(
+            duration,
+            [duration, 0].into_iter(),
+            [0].into_iter()
+        ));
+
+        // And with it left out, which is what `ready` actually asks, the cycle
+        // runs on what the other endpoint brought.
+        assert!(ready_for(duration, [duration].into_iter(), [0].into_iter()));
     }
 
     /// **Buffering carried across a repatch has to fit what it is carried onto.**
@@ -1151,7 +1206,8 @@ mod tests {
             return;
         };
 
-        let render = Stream::open(&endpoint, None, None).expect("the default render endpoint");
+        let render =
+            Stream::open(&endpoint, None, None, false).expect("the default render endpoint");
         let rate = render.layout().rate;
         let duration = render.period().expect("a device period") as usize;
 
@@ -1161,7 +1217,7 @@ mod tests {
         // does — a capture endpoint at another rate is a different problem.
         let captures = match devices
             .default(Flow::Capture)
-            .and_then(|e| Stream::open(&e, Some(rate), None))
+            .and_then(|e| Stream::open(&e, Some(rate), None, false))
         {
             Ok(capture) if capture.layout().rate == rate => {
                 endpoints.add_input(String::from("capture"), Carried::opened(capture));
