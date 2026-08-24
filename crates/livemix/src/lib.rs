@@ -20,10 +20,9 @@ pub(crate) use audio_backend::{
     AudioBackend, audio_backend_is_compiled, audio_backend_statuses, preferred_audio_backend,
 };
 
-mod interfaces;
-
-mod wake;
-pub(crate) use wake::Wake;
+// Both of these are the machine rather than the mixer, and live in `system`
+// beside everything else livemix asks the machine for.
+pub(crate) use system::Wake;
 
 mod audio_math;
 

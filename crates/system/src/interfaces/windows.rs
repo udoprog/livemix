@@ -1,6 +1,9 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ptr;
 use std::slice;
+use std::string::String;
+use std::vec;
+use std::vec::Vec;
 
 use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -8,6 +11,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
     IP_ADAPTER_ADDRESSES_LH,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+
 use windows_sys::Win32::Networking::WinSock::{
     AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6,
 };
@@ -27,7 +31,7 @@ const ATTEMPTS: usize = 3;
 /// two. 16 KiB covers a machine with a good handful of adapters.
 const INITIAL: usize = 16 * 1024;
 
-pub(crate) fn interfaces() -> Vec<super::Interface> {
+pub fn interfaces() -> Vec<super::Interface> {
     let Some(buffer) = adapters() else {
         return Vec::new();
     };

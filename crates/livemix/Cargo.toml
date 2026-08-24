@@ -12,6 +12,10 @@ bundle = []
 bench = []
 
 [dependencies]
+# The machine, whichever machine it is: the audio thread's doorbell and the
+# addresses this host can be reached at. Unconditional, unlike the PipeWire
+# stack below, because both have an answer on every target livemix builds for.
+system = { path = "../system" }
 musli-web = { version = "0.4.6", default-features = false, features = ["axum08", "format-descriptive", "format-json"] }
 api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
 dsp = { path = "../dsp" }
@@ -65,7 +69,6 @@ required-features = ["bench"]
 pod = { path = "../pod" }
 protocol = { path = "../protocol" }
 client = { path = "../client" }
-system = { path = "../system" }
 
 # The Win32 surface the WASAPI backend and the doorbell beside it are written
 # against. `windows-sys` rather than `windows`: everything reached for here is a

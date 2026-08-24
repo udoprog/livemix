@@ -6,18 +6,18 @@ use std::io;
 /// these before it decides whether to start a mixer at all, and a target with no
 /// backend is one where nothing will ever ring them. Failing here would turn
 /// "livemix runs without audio" into "livemix does not run".
-pub(crate) struct Wake;
+pub struct Wake;
 
 impl Wake {
-    pub(crate) fn new() -> io::Result<Self> {
+    pub fn new() -> io::Result<Self> {
         Ok(Self)
     }
 
-    pub(crate) fn signal(&self) -> io::Result<()> {
+    pub fn signal(&self) -> io::Result<()> {
         Ok(())
     }
 
-    pub(crate) fn take(&self) -> io::Result<bool> {
+    pub fn take(&self) -> io::Result<bool> {
         Ok(false)
     }
 }

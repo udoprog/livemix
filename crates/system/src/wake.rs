@@ -17,11 +17,11 @@
 //! A backend is one module exposing exactly one type and three items:
 //!
 //! ```ignore
-//! pub(crate) struct Wake;
+//! pub struct Wake;
 //! impl Wake {
-//!     pub(crate) fn new() -> std::io::Result<Self>;
-//!     pub(crate) fn signal(&self) -> std::io::Result<()>;
-//!     pub(crate) fn take(&self) -> std::io::Result<bool>;
+//!     pub fn new() -> std::io::Result<Self>;
+//!     pub fn signal(&self) -> std::io::Result<()>;
+//!     pub fn take(&self) -> std::io::Result<bool>;
 //! }
 //! ```
 //!
@@ -52,4 +52,4 @@ mod imp;
 #[path = "wake/unsupported.rs"]
 mod imp;
 
-pub(crate) use self::imp::Wake;
+pub use self::imp::Wake;

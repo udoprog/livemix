@@ -21,7 +21,7 @@ use windows_sys::Win32::System::Threading::{
 /// wakeup rather than a lost one. Everything that rings this doorbell has
 /// already queued what it is ringing about, so the pass that follows sees the
 /// work whichever side of the clear the signal fell on.
-pub(crate) struct Wake {
+pub struct Wake {
     event: HANDLE,
 }
 
@@ -32,7 +32,7 @@ unsafe impl Send for Wake {}
 unsafe impl Sync for Wake {}
 
 impl Wake {
-    pub(crate) fn new() -> io::Result<Self> {
+    pub fn new() -> io::Result<Self> {
         // SAFETY: Every pointer handed over is either null or unused, which is
         // what a nameless event with default security is.
         let event = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
@@ -44,7 +44,7 @@ impl Wake {
         Ok(Self { event })
     }
 
-    pub(crate) fn signal(&self) -> io::Result<()> {
+    pub fn signal(&self) -> io::Result<()> {
         // SAFETY: The handle is ours for as long as this value is alive.
         if unsafe { SetEvent(self.event) } == 0 {
             return Err(io::Error::last_os_error());
@@ -53,7 +53,7 @@ impl Wake {
         Ok(())
     }
 
-    pub(crate) fn take(&self) -> io::Result<bool> {
+    pub fn take(&self) -> io::Result<bool> {
         // A zero timeout is a test, not a wait: this is called for every wakeup
         // and most wakeups belong to the audio stack rather than to the door.
         //
@@ -73,7 +73,7 @@ impl Wake {
     /// The handle a backend's own wait is built over, which is how the doorbell
     /// ends up inside that wait rather than beside it.
     #[inline]
-    pub(crate) fn handle(&self) -> HANDLE {
+    pub fn handle(&self) -> HANDLE {
         self.event
     }
 }
