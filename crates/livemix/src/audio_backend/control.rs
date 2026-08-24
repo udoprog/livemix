@@ -426,6 +426,50 @@ pub(crate) fn apply_solo(mixer: &mut Processor, config: &api::SoloConfig) {
     mixer.solo.routing = config.mode.resolve(mixer.outputs.iter().any(|d| d.monitor));
 }
 
+/// Tell every strip and every bus which DCAs are riding it, again.
+///
+/// **A DCA rides strips that already exist**, so a strip picks its DCAs up as it
+/// is attached and nothing re-adopts them afterwards. Without this, making a DCA,
+/// assigning a strip to one, or deleting one does nothing at all until that strip
+/// happens to be rebuilt for some unrelated reason.
+///
+/// Called once at the end of a pass rather than per event: a handful of strips
+/// assigned in one burst is one restatement, not one apiece.
+///
+/// The strips arrive as an iterator because the two backends keep entirely
+/// different books about what carries a port — the mapping is the one thing in
+/// the control plane that really is a question about an audio stack — and all
+/// this needs of it is which port sits at which slot, in which direction.
+///
+/// The smoother is deliberately left where it is: putting a strip under a DCA
+/// that is pulled down, or taking one back out, is a fader move and ramps like
+/// one.
+pub(crate) fn restate_dcas(
+    mixer: &mut Processor,
+    shared: &SharedState<'_>,
+    dcas: &mut Vec<Arc<AtomicState>>,
+    ports: impl IntoIterator<Item = (ApiPortId, Direction, usize)>,
+) {
+    for (id, direction, slot) in ports {
+        let dynamics = match direction {
+            Direction::Input => mixer.inputs.get_mut(slot).map(|d| &mut d.dynamics),
+            Direction::Output => mixer.outputs.get_mut(slot).map(|d| &mut d.dynamics),
+        };
+
+        let Some(dynamics) = dynamics else {
+            continue;
+        };
+
+        shared.dcas_riding(api::DcaTarget::Port { id }, dcas);
+        dynamics.set_dcas(dcas);
+    }
+
+    for bus in mixer.buses.iter_mut() {
+        shared.dcas_riding(api::DcaTarget::Bus { id: bus.id }, dcas);
+        bus.dynamics.set_dcas(dcas);
+    }
+}
+
 /// Everything that has to be true again once a pass has finished changing things.
 ///
 /// Called at the end of a control-plane pass rather than after each change: every

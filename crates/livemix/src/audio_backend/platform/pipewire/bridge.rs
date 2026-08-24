@@ -775,31 +775,14 @@ impl Bridge {
         }
 
         if dcas_dirty {
-            let shared = client.shared();
-
-            // Every strip a DCA can ride, restated. The smoother is deliberately
-            // left where it is: putting a strip under a DCA that is pulled down,
-            // or taking one back out, is a fader move and ramps like one.
-            for (&id, mapping) in self.to_port.iter() {
-                let slot = mapping.slot;
-
-                let dynamics = match mapping.direction {
-                    Direction::Input => mixer.inputs.get_mut(slot).map(|d| &mut d.dynamics),
-                    Direction::Output => mixer.outputs.get_mut(slot).map(|d| &mut d.dynamics),
-                };
-
-                let Some(dynamics) = dynamics else {
-                    continue;
-                };
-
-                shared.dcas_riding(api::DcaTarget::Port { id }, &mut self.dcas);
-                dynamics.set_dcas(&self.dcas);
-            }
-
-            for bus in mixer.buses.iter_mut() {
-                shared.dcas_riding(api::DcaTarget::Bus { id: bus.id }, &mut self.dcas);
-                bus.dynamics.set_dcas(&self.dcas);
-            }
+            control::restate_dcas(
+                mixer,
+                &client.shared(),
+                &mut self.dcas,
+                self.to_port
+                    .iter()
+                    .map(|(&id, mapping)| (id, mapping.direction, mapping.slot)),
+            );
         }
 
         // Restated on every pass rather than behind a dirty flag, and that is
