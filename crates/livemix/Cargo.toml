@@ -4,6 +4,11 @@ edition = "2024"
 publish = false
 
 [features]
+# Keep the console on Windows, for a build meant to be run from a prompt. The
+# default is a GUI binary, which the desktop launches without opening a terminal
+# beside the tray icon; see the attribute at the top of `main.rs`. Every other
+# target ignores this entirely.
+cli = []
 test-pipewire-sys = []
 timings = []
 bundle = []

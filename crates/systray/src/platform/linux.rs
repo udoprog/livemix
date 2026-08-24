@@ -85,6 +85,7 @@ const BUFFER: i32 = 4;
 const GLITCHES: i32 = 5;
 const RESTART: i32 = 7;
 const QUIT: i32 = 8;
+const LOGS: i32 = 9;
 
 /// Where the per-control entries begin, and how many each takes.
 ///
@@ -550,6 +551,15 @@ impl<'a> Item<'a> {
         }
 
         entries.push(Entry::separator(6));
+
+        // Above the two that end the run, and only where there is a directory
+        // behind it: a mixer started by the session has no terminal, so when
+        // something has gone wrong the log is the only account of it and this is
+        // what is on screen.
+        if self.tray.config.logs.is_some() {
+            entries.push(Entry::new(LOGS, String::from("Open log folder")));
+        }
+
         // Beside quit rather than in a group of its own: they are the two ways
         // to end this run, and which one is wanted is read by comparing them
         // against each other.
@@ -587,6 +597,8 @@ impl<'a> Item<'a> {
 
         match id {
             OPEN => self.tray.open(),
+            // Neither ends the loop: showing a folder is not a run finishing.
+            LOGS => self.tray.open_logs(),
             // Both end the loop, which is what releases the bus names on the way
             // out. A restart wants that even more than a quit does: the process
             // replacing this one asks for the same two names.

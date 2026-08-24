@@ -4971,6 +4971,17 @@ impl Global {
         self.send(Message::UpdatingConfig, api::RestartRequest);
     }
 
+    /// Ask the server to show its log directory on its own machine.
+    ///
+    /// Nothing local happens, and nothing comes back but the acknowledgement: a
+    /// folder is opened where livemix is running, which is where the files are.
+    /// A page open from another machine reads the path out of
+    /// [`GlobalServer::logs`] instead.
+    #[inline]
+    pub(crate) fn open_logs(&self) {
+        self.send(Message::UpdatingConfig, api::OpenLogsRequest);
+    }
+
     /// Store one of an effect's parameters, applying it here as it goes.
     ///
     /// The local write is the point. A gesture is often several edits computed

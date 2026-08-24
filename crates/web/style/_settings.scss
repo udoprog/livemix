@@ -90,3 +90,19 @@
     word-break: break-all;
     opacity: 0.85;
 }
+
+// A reading with the one thing that can be done about it beside it: the log
+// directory and the button that opens it. Wrapping rather than shrinking the
+// path, because a path is the half worth reading whole and a button carries its
+// own label — a narrow page puts the button under the path rather than cutting
+// the path to fit it.
+.form-reading-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $padding-sm;
+
+    .form-reading {
+        flex: 1 1 12rem;
+    }
+}

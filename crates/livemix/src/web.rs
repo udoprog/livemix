@@ -1391,6 +1391,13 @@ async fn handler(
             bound: bound.bound.clone(),
             launched: bound.launched.clone(),
             addresses,
+            // Only once there is something there. The directory is made when
+            // logging starts, so one that does not exist is a run that could not
+            // open a log at all — and a page offering to show an empty path is
+            // worse than one that says nothing.
+            logs: crate::logging::directory()
+                .filter(|dir| dir.is_dir())
+                .map(|dir| dir.display().to_string()),
         }
     }
 
@@ -2339,6 +2346,23 @@ impl ws::Handler for MyHandler {
 
                 tracing::info!("Restart requested by a client");
                 self.stopping.ask(crate::Exit::Restart);
+            }
+            api::Request::OpenLogs => {
+                if incoming.read::<api::OpenLogsRequest>().is_none() {
+                    return Ok(());
+                }
+
+                // On the server's machine, which is the only machine that has
+                // the folder. A page open from somewhere else is reading the
+                // path out of `ServerEvent::logs` instead, and this is a button
+                // it should not have been shown; nothing here can tell the two
+                // apart, and launching a file browser on the host is harmless
+                // either way.
+                if let Some(dir) = crate::logging::directory() {
+                    browser::reveal(&dir);
+                }
+
+                outgoing.write(api::Empty);
             }
             api::Request::AddGraphLink => {
                 let Some(request) = incoming.read::<api::AddGraphLinkRequest>() else {

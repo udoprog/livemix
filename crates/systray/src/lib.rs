@@ -53,6 +53,7 @@
 //! # }
 //! ```
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, watch};
@@ -120,6 +121,7 @@ impl Systray {
                 title: String::from("livemix"),
                 url: url.into(),
                 icons: Icons::new(),
+                logs: None,
             },
         }
     }
@@ -131,6 +133,18 @@ impl Systray {
     /// over a missing picture would be the crate's least useful opinion.
     pub fn with_icons(mut self, icons: Icons) -> Self {
         self.config.icons = icons;
+        self
+    }
+
+    /// Offer the directory the caller writes its logs to, so the menu can open
+    /// it in the desktop's file browser.
+    ///
+    /// **The one thing a tray can offer that a window cannot**, on the run where
+    /// it matters most: a mixer started by the session has no terminal behind
+    /// it, so when something has gone wrong the log is the only account of it and
+    /// the tray is what is on screen. Left unset, the entry is not drawn at all.
+    pub fn with_logs(mut self, logs: impl Into<PathBuf>) -> Self {
+        self.config.logs = Some(logs.into());
         self
     }
 
@@ -355,6 +369,19 @@ impl Tray {
         browser::open(&self.config.url);
     }
 
+    /// Show the log directory in the desktop's file browser.
+    ///
+    /// Does nothing where the caller configured none, which is also where no
+    /// backend draws the entry — so this is only reachable at all through a menu
+    /// line that exists because there is a directory behind it.
+    pub(crate) fn open_logs(&self) {
+        let Some(logs) = &self.config.logs else {
+            return;
+        };
+
+        browser::reveal(logs);
+    }
+
     /// Pass on what the desktop has asked of a control.
     ///
     /// **A full queue drops the oldest rather than waiting**, which is what
@@ -410,6 +437,12 @@ pub(crate) struct Config {
     pub(crate) title: String,
     pub(crate) url: String,
     pub(crate) icons: Icons,
+    /// Where the caller writes its logs, if it wants the menu to offer them.
+    ///
+    /// `None` leaves the entry out altogether rather than drawing a dead one: a
+    /// caller that keeps no log has nothing to show, and a menu line that does
+    /// nothing only invites the question it cannot answer.
+    pub(crate) logs: Option<PathBuf>,
 }
 
 #[cfg(test)]
@@ -434,6 +467,7 @@ mod tests {
                 title: String::from("livemix"),
                 url: String::from("http://localhost:8140"),
                 icons: Icons::new(),
+                logs: None,
             },
             shutdown: shutdown.clone(),
             commands,

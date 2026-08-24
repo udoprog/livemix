@@ -1,3 +1,17 @@
+// **No console window on Windows unless one was asked for.**
+//
+// The commonest way livemix starts is with the desktop session or from a
+// shortcut, and a console subsystem binary makes the shell open a terminal for
+// it — a black window beside the tray icon for the life of the mixer, which
+// nothing puts there deliberately. A GUI subsystem binary gets none, at the
+// price of having nowhere to print: hence `logging`, which writes every run to a
+// file whatever subsystem this is.
+//
+// `--features cli` puts the console back, for a build meant to be run from a
+// prompt. Only Windows has the distinction at all; every other target ignores
+// the attribute and keeps its stderr either way.
+#![cfg_attr(all(not(feature = "cli"), windows), windows_subsystem = "windows")]
+
 use std::env;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -152,8 +166,11 @@ fn report_panics() {
 
 fn main() -> Result<()> {
     // Before the runtime, so that whatever the shutdown has to report at the
-    // very end still has somewhere to go.
-    tracing_subscriber::fmt::try_init().map_err(anyhow::Error::msg)?;
+    // very end still has somewhere to go. Its answer is where the log went, and
+    // it is carried all the way to the tray and the settings page: a log nobody
+    // can find is not much better than no log, and a GUI build has no terminal
+    // in which to have printed the path.
+    let logs = livemix::logging::init();
 
     report_panics();
 
@@ -188,7 +205,7 @@ fn main() -> Result<()> {
         .build()
         .context("Building the async runtime")?;
 
-    let result = runtime.block_on(run(args));
+    let result = runtime.block_on(run(args, logs));
 
     // After `run`, never inside it: a deadline is only reachable once
     // `block_on` has handed the thread back, which is why everything `run`
@@ -274,7 +291,7 @@ async fn install(install: bool) -> Result<()> {
     Ok(())
 }
 
-async fn run(args: Args) -> Result<Exit> {
+async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
     let dirs = directories_next::ProjectDirs::from("se", "tedro", "livemix")
         .ok_or_else(|| anyhow!("Failed to determine configuration directory"))?;
 
@@ -388,9 +405,15 @@ async fn run(args: Args) -> Result<Exit> {
         return app.run().await;
     }
 
-    let systray = Systray::new(&url)
-        .with_icons(livemix::tray_icons::icons())
-        .spawn();
+    let mut systray = Systray::new(&url).with_icons(livemix::tray_icons::icons());
+
+    // Only where a file was actually opened. A run with nowhere to log is a run
+    // whose menu must not offer a folder that has nothing in it.
+    if let Some(logs) = &logs {
+        systray = systray.with_logs(logs);
+    }
+
+    let systray = systray.spawn();
 
     app.with_systray(systray.clone())
         .with_shutdown(async { systray.shutdown().await.into() })

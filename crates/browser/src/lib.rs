@@ -30,3 +30,39 @@ pub fn open(url: &str) {
         Err(error) => tracing::warn!("Failed to open {url}: {error}"),
     });
 }
+
+/// Show `path` in whatever the desktop uses to browse files, without waiting for
+/// it.
+///
+/// **Here rather than beside the caller for the reason [`open`] is**: the tray
+/// menu and the settings page both offer to show livemix's log directory, and
+/// two copies of "how a desktop is handed a folder" would be two ways for that
+/// one answer to come out differently. It is also the same blocking-task rule —
+/// a file manager is launched exactly as a browser is, and takes exactly as long
+/// to come back.
+///
+/// A launcher rather than [`webbrowser`]: that one is written for URLs, and a
+/// path turned into a `file:` URL is a second thing to get wrong on a platform
+/// where the answer is one command.
+pub fn reveal(path: &std::path::Path) {
+    let path = path.to_owned();
+
+    blocking::spawn("open-folder", move || {
+        // `explorer` exits non-zero even when it did open the window, which is
+        // documented behaviour and why the status is not read on any platform:
+        // what is wanted is that the launcher was found, and that is the only
+        // thing `spawn` can actually fail on.
+        let command = if cfg!(windows) {
+            "explorer"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+
+        match std::process::Command::new(command).arg(&path).spawn() {
+            Ok(_) => tracing::debug!("Opened {}", path.display()),
+            Err(error) => tracing::warn!("Failed to open {}: {error}", path.display()),
+        }
+    });
+}

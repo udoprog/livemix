@@ -95,3 +95,9 @@ pub mod install;
 /// because `main` is what starts a tray, and generated because the same drawing
 /// is also the frontend's favicon.
 pub mod tray_icons;
+
+/// Where livemix's log goes, and where to look for the last few runs of it.
+///
+/// Public because `main` starts the logging, and because the tray and the
+/// settings page both offer to open the directory it names.
+pub mod logging;

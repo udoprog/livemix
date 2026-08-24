@@ -236,6 +236,8 @@ pub(crate) enum Msg {
     SetReturnOnStop(bool),
     /// Ask the server to restart onto what is stored, and follow it there.
     ApplyRestart,
+    /// Ask the server to show its log directory on its own machine.
+    OpenLogs,
     /// Put the surface back the way it ships. Nothing happens here: the layout
     /// belongs to the window manager, and this only asks.
     ResetLayout,
@@ -623,6 +625,10 @@ impl Component for Settings {
 
                 self.global.restart();
                 true
+            }
+            Msg::OpenLogs => {
+                self.global.open_logs();
+                false
             }
             Msg::ResetLayout => {
                 props.onresetlayout.emit(());
@@ -1297,6 +1303,36 @@ impl Settings {
         let pending_field =
             action.map(|action| self.field("server-pending", "server-pending-hint", action));
 
+        // **The path *and* a button, rather than either alone.** The button opens
+        // the folder on the machine livemix is running on, which is the answer
+        // when this page is open there — and the wrong machine entirely when it
+        // is not, since livemix is reachable over the network. The path is what
+        // makes the other case answerable at all.
+        let logs = server.logs.clone().map(|path| {
+            self.field(
+                "server-logs",
+                "server-logs-hint",
+                html! {
+                    <div class="form-reading-row">
+                        // The same monospace reading the tracks directory is
+                        // shown in, since it is the same kind of answer: a path
+                        // the server resolved, which may have to be typed
+                        // somewhere else.
+                        <span class="form-reading" data-test="server-logs">{path}</span>
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="server-logs-open"
+                            onclick={link.callback(|_: MouseEvent| Msg::OpenLogs)}
+                        >
+                            <span class="icon folder-open" aria-hidden="true" />
+                            <span>{self.l10n.text("server-logs-open")}</span>
+                        </button>
+                    </div>
+                },
+            )
+        });
+
         html! {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("server-hint")}</span>
@@ -1333,6 +1369,8 @@ impl Settings {
                 {unset}
 
                 {self.reading("server-bound", server.bound.clone())}
+
+                {logs}
 
                 {pending_field}
             </div>

@@ -594,6 +594,17 @@ api::define! {
     impl Broadcast for Spectra {
         impl Event for SpectraBody;
     }
+
+    // Appended at the very end for the reason spelled out above the tracks
+    // block: identifiers are allocated in declaration order, so the only place a
+    // new one can go without renumbering something a browser is already asking
+    // for is after everything else.
+
+    pub type OpenLogs;
+    impl Endpoint for OpenLogs {
+        impl Request for OpenLogsRequest;
+        type Response<'de> = Empty;
+    }
 }
 
 macro_rules! id {
@@ -5983,6 +5994,21 @@ pub struct ForceQuantumRequest {
 #[derive(Debug, Encode, Decode)]
 pub struct RestartRequest;
 
+/// Show the server's log directory in its own machine's file browser.
+///
+/// **Asked of the server because only the server can do it.** A browser cannot
+/// open a folder, and the folder is not on the browser's machine in any case —
+/// livemix is reachable over the network, so "open my logs" is a request about
+/// the host the mixer is running on. The path is reported in
+/// [`ServerEvent::logs`] so a page that is *not* on that machine can still read
+/// where to look.
+///
+/// Nothing is reported back beyond the request having been passed on: a file
+/// browser is launched and not waited for, exactly as the tray's own entry does
+/// it.
+#[derive(Debug, Encode, Decode)]
+pub struct OpenLogsRequest;
+
 /// Where this server is listening, and what it could listen on instead.
 ///
 /// Reported rather than derived from the stored setting, and reported in three
@@ -6006,6 +6032,13 @@ pub struct ServerEvent {
     /// Every address this machine has, so that choosing one is picking from a
     /// list rather than knowing what to type.
     pub addresses: Vec<ServerAddress>,
+    /// Where this server writes its log, or `None` where it has nowhere to.
+    ///
+    /// Reported rather than known, for the reason [`TransportEvent::directory`]
+    /// is: the path is whatever the platform hands this user, and the browser
+    /// may not even be on the same machine. Shown so it can be read and typed
+    /// somewhere else; [`OpenLogsRequest`] is what opens it where it is.
+    pub logs: Option<String>,
 }
 
 /// One address this machine can be reached at.

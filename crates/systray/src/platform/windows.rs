@@ -416,21 +416,26 @@ fn show(menu: HMENU, window: HWND) {
     }
 }
 
-/// Where each item sits, which is how [`WM_MENUCOMMAND`] names the one that was
-/// chosen: `MNS_NOTIFYBYPOS` reports a position rather than an identifier.
-const OPEN_AT: usize = 0;
-const RESTART_AT: usize = 2;
-const QUIT_AT: usize = 3;
-
 /// A popup menu, destroyed when it goes.
 ///
 /// **Built once and kept**, rather than made and thrown away per press. It never
 /// changes, and a menu that outlives the click is one whose handle a
 /// `WM_MENUCOMMAND` can still name by the time it is answered.
-struct Menu(HMENU);
+struct Menu {
+    handle: HMENU,
+    /// What each line does, by where it sits — which is how a press arrives:
+    /// `MNS_NOTIFYBYPOS` reports a position rather than an identifier.
+    ///
+    /// A table built as the menu is, rather than the constants this used to be.
+    /// The log entry is only drawn where there is a directory behind it, so the
+    /// lines below it sit one place further down on some runs than on others, and
+    /// a fixed position for Quit would be Restart on the other kind of run.
+    /// Separators are `None`, which is also what the shell never reports.
+    actions: Vec<Option<Action>>,
+}
 
 impl Menu {
-    fn new() -> AnyResult<Self> {
+    fn new(logs: bool) -> AnyResult<Self> {
         // SAFETY: A plain call; the handle is checked before it is used.
         let handle = unsafe { CreatePopupMenu() };
 
@@ -438,7 +443,10 @@ impl Menu {
             return Err(io::Error::last_os_error()).context("making the tray menu");
         }
 
-        let menu = Self(handle);
+        let mut menu = Self {
+            handle,
+            actions: Vec::new(),
+        };
 
         // **`MNS_NOTIFYBYPOS` is what makes a choice arrive as a message.**
         // Without it the menu answers with `WM_COMMAND` carrying an identifier,
@@ -456,19 +464,34 @@ impl Menu {
         };
 
         // SAFETY: A live menu and a fully described `MENUINFO`.
-        if unsafe { SetMenuInfo(menu.0, &info) } == 0 {
+        if unsafe { SetMenuInfo(menu.handle, &info) } == 0 {
             return Err(io::Error::last_os_error()).context("styling the tray menu");
         }
 
-        menu.string(OPEN_AT, "Open livemix")?;
-        menu.separator(1)?;
-        menu.string(RESTART_AT, "Restart")?;
-        menu.string(QUIT_AT, "Quit")?;
+        menu.string("Open livemix", Action::Open)?;
+        menu.separator()?;
+
+        // Between opening the mixer and stopping it, which is where it is read
+        // from: something has gone wrong, and the log is what there is to go on.
+        if logs {
+            menu.string("Open log folder", Action::Logs)?;
+            menu.separator()?;
+        }
+
+        menu.string("Restart", Action::Restart)?;
+        menu.string("Quit", Action::Quit)?;
         Ok(menu)
     }
 
-    /// One item somebody can press.
-    fn string(&self, at: usize, text: &str) -> AnyResult<()> {
+    /// What the line at `at` does, or `None` for a separator or a position the
+    /// shell named that this menu does not have.
+    fn action_at(&self, at: usize) -> Option<Action> {
+        *self.actions.get(at)?
+    }
+
+    /// One item somebody can press, appended at the end.
+    fn string(&mut self, text: &str, action: Action) -> AnyResult<()> {
+        let at = self.actions.len();
         let text = wide(text);
 
         let mut item: MENUITEMINFOW = unsafe { std::mem::zeroed() };
@@ -481,25 +504,29 @@ impl Menu {
 
         // SAFETY: A live menu, and a string that outlives the call — the menu
         // copies what it is given.
-        if unsafe { InsertMenuItemW(self.0, at as u32, 1, &item) } == 0 {
+        if unsafe { InsertMenuItemW(self.handle, at as u32, 1, &item) } == 0 {
             return Err(io::Error::last_os_error()).context("adding a menu item");
         }
 
+        self.actions.push(Some(action));
         Ok(())
     }
 
-    /// The line between what opens livemix and what stops it.
-    fn separator(&self, at: usize) -> AnyResult<()> {
+    /// A line between two groups of them.
+    fn separator(&mut self) -> AnyResult<()> {
+        let at = self.actions.len();
+
         let mut item: MENUITEMINFOW = unsafe { std::mem::zeroed() };
         item.cbSize = size_of::<MENUITEMINFOW>() as u32;
         item.fMask = MIIM_FTYPE;
         item.fType = MFT_SEPARATOR;
 
         // SAFETY: A live menu and a fully described item.
-        if unsafe { InsertMenuItemW(self.0, at as u32, 1, &item) } == 0 {
+        if unsafe { InsertMenuItemW(self.handle, at as u32, 1, &item) } == 0 {
             return Err(io::Error::last_os_error()).context("adding a menu separator");
         }
 
+        self.actions.push(None);
         Ok(())
     }
 }
@@ -508,7 +535,7 @@ impl Drop for Menu {
     fn drop(&mut self) {
         // SAFETY: Ours since it was made, and nothing reads it after this.
         unsafe {
-            DestroyMenu(self.0);
+            DestroyMenu(self.handle);
         }
     }
 }
@@ -518,8 +545,11 @@ impl Drop for Menu {
 /// The thread cannot act on any of these itself: opening a browser and stopping
 /// the application are [`Tray`]'s to decide, and `Tray` is borrowed by the task
 /// rather than owned by the thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
     Open,
+    /// Show the log directory in Explorer.
+    Logs,
     Restart,
     Quit,
 }
@@ -529,6 +559,10 @@ struct Owned {
     /// One entry per level, in `Level::index` order, holding whatever pixmaps
     /// were configured for it.
     icons: Vec<Vec<Pixmap>>,
+    /// Whether the caller has a log directory to offer, which is the one thing
+    /// about the menu that is not fixed. The path itself stays on the async
+    /// side: this thread never opens it, it only draws the line that asks for it.
+    logs: bool,
 }
 
 impl Owned {
@@ -592,7 +626,7 @@ fn serve(
         return Err(io::Error::last_os_error()).context("adding the tray icon");
     }
 
-    let menu = Menu::new()?;
+    let menu = Menu::new(owned.logs)?;
 
     tracing::debug!("Tray icon added");
 
@@ -653,7 +687,7 @@ fn serve(
                 // Showing it answers nothing by itself: what was chosen arrives
                 // afterwards as its own message.
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
-                    show(menu.0, window.0);
+                    show(menu.handle, window.0);
                     None
                 }
                 _ => None,
@@ -705,12 +739,7 @@ fn serve(
             // `MNS_NOTIFYBYPOS` names the item by where it sits rather than by
             // an identifier, and the menu it sits in comes along so a second
             // menu could be told apart from this one.
-            let pressed = match message.wParam {
-                OPEN_AT => Some(Action::Open),
-                RESTART_AT => Some(Action::Restart),
-                QUIT_AT => Some(Action::Quit),
-                _ => None,
-            };
+            let pressed = menu.action_at(message.wParam);
 
             if let Some(pressed) = pressed
                 && actions.try_send(pressed).is_err()
@@ -754,6 +783,7 @@ pub(crate) async fn run(
             .iter()
             .map(|&level| tray.pixmaps(level).to_vec())
             .collect(),
+        logs: tray.config.logs.is_some(),
     };
 
     let first = *status.borrow_and_update();
@@ -790,6 +820,7 @@ pub(crate) async fn run(
             action = actions.recv() => {
                 match action {
                     Some(Action::Open) => tray.open(),
+                    Some(Action::Logs) => tray.open_logs(),
                     Some(Action::Restart) => tray.restart(),
                     Some(Action::Quit) => tray.quit(),
                     None => break,
@@ -841,6 +872,48 @@ mod tests {
     #[test]
     fn a_wide_string_is_terminated() {
         assert_eq!(wide("hi"), [b'h' as u16, b'i' as u16, 0]);
+    }
+
+    /// **A press is named by where it sits, so the table has to move with the
+    /// menu.**
+    ///
+    /// `MNS_NOTIFYBYPOS` reports a position and nothing else, and the log entry
+    /// is only drawn where there is a directory behind it — so the lines under
+    /// it sit one place further down on some runs than on others. Read against
+    /// fixed positions, which is what this used to do, Quit on a run with logs
+    /// would have been Restart on a run without.
+    #[test]
+    fn a_menu_says_what_each_of_its_positions_does() {
+        let plain = Menu::new(false).expect("a menu");
+
+        assert_eq!(plain.actions, [
+            Some(Action::Open),
+            None,
+            Some(Action::Restart),
+            Some(Action::Quit),
+        ]);
+
+        let with_logs = Menu::new(true).expect("a menu");
+
+        assert_eq!(with_logs.actions, [
+            Some(Action::Open),
+            None,
+            Some(Action::Logs),
+            None,
+            Some(Action::Restart),
+            Some(Action::Quit),
+        ]);
+
+        // And what a press resolves to, which is the thing actually read: the
+        // same line has moved, and both menus still answer for their own.
+        assert_eq!(plain.action_at(3), Some(Action::Quit));
+        assert_eq!(with_logs.action_at(3), None);
+        assert_eq!(with_logs.action_at(5), Some(Action::Quit));
+
+        // A separator, and a position past the end: the shell naming either is
+        // nothing to act on rather than something to guess at.
+        assert_eq!(plain.action_at(1), None);
+        assert_eq!(plain.action_at(9), None);
     }
 
     /// **A pixmap is A, R, G, B and a Windows bitmap is B, G, R, A**, so an icon
@@ -929,7 +1002,10 @@ mod serve_tests {
 
         let thread = std::thread::spawn(move || {
             serve(
-                Owned { icons: Vec::new() },
+                Owned {
+                    icons: Vec::new(),
+                    logs: false,
+                },
                 Status::default(),
                 statuses,
                 send_action,
