@@ -929,6 +929,7 @@ routing-direct-hint = Straight from an input to an output, at that input's own f
 graph-filter-port = Show only this port
 graph-no-ports = No ports available
 graph-backend-unknown = Unknown backend
+graph-carried = This channel carries { $count } links
 
 ## Link rules (rules.rs)
 

@@ -10,7 +10,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{Channel, SampleSource, Toggle};
-use crate::l10n::L10n;
+use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
 use crate::ui::{GraphFilter, OpenWindows, RulesFilter, WindowKind};
 
@@ -96,6 +96,21 @@ fn cell_at(
     }
 
     cell
+}
+
+/// How many links are written on one channel of one livemix port.
+///
+/// **Links, not endpoints.** One rule reaching five devices is one thing
+/// somebody wrote and should read as one; five rules each reaching one are five
+/// patching attempts that each left something behind, which is the state this is
+/// here to show. Summing several sources into a channel is a real thing to want,
+/// so the count is shown rather than warned about — what was missing was any
+/// sign at all that a channel carries more than one thing.
+fn carried(graph_links: &BTreeMap<GraphLinkId, GraphLink>, port: PortId, channel: u32) -> usize {
+    graph_links
+        .values()
+        .filter(|gl| gl.port == port && gl.channel == channel)
+        .count()
 }
 
 /// The colour one run of rows is drawn in — a node's ports, or a backend's
@@ -587,6 +602,25 @@ impl GraphLinks {
             let grouped = col.channels > 1;
             let onclick = ctx.link().callback(move |()| Msg::Filter(port));
 
+            // **What a channel already carries, said on the channel itself.**
+            // Nothing else in the matrix says it: a strip that picked up five
+            // links because five patching attempts each left one behind looked
+            // exactly like one that was meant to. Only past one, since one link
+            // on a channel is the ordinary case and a badge on every column would
+            // say nothing.
+            let carried = carried(graph_links, col.port, col.channel);
+
+            let carried = (carried > 1).then(|| {
+                html! {
+                    <span
+                        class="matrix-carried"
+                        title={self.l10n.msg("graph-carried", &args([("count", carried)]))}
+                    >
+                        {carried.to_string()}
+                    </span>
+                }
+            });
+
             head.push(html! {
                 <section
                     class={classes!(
@@ -606,6 +640,7 @@ impl GraphLinks {
                         channel={col.channel as usize}
                         title={self.l10n.text("graph-filter-port")}>
                         <span class="name">{col.side.clone()}</span>
+                        {carried}
                     </Channel>
                 </section>
             });
@@ -881,9 +916,52 @@ impl GraphLinks {
 
 #[cfg(test)]
 mod tests {
-    use api::{AudioBackendKind, GlobalId, GraphNode};
+    use std::collections::BTreeMap;
 
-    use super::backend_group;
+    use api::{AudioBackendKind, GlobalId, GraphLinkId, GraphNode, PortId, Rule};
+
+    use super::{backend_group, carried};
+    use crate::state::GraphLink;
+
+    /// **A channel that picked up five links has to be able to say so**, since
+    /// nothing else in the matrix does: five patching attempts that each left one
+    /// behind looked exactly like one link that was meant to be there.
+    #[test]
+    fn a_channel_counts_what_is_written_on_it() {
+        let port = PortId::new(1);
+        let other = PortId::new(2);
+
+        let link = |at: u64, port, channel| {
+            (
+                GraphLinkId::new(at),
+                GraphLink {
+                    port,
+                    channel,
+                    rule: Rule::equals("node.name", "a-device"),
+                    enabled: true,
+                },
+            )
+        };
+
+        let links = BTreeMap::from([
+            link(1, port, 0),
+            link(2, port, 0),
+            link(3, port, 0),
+            // The other side of the same stereo port, which is a channel of its
+            // own and must not be counted here.
+            link(4, port, 1),
+            // And another port entirely.
+            link(5, other, 0),
+        ]);
+
+        assert_eq!(carried(&links, port, 0), 3);
+        assert_eq!(carried(&links, port, 1), 1);
+        assert_eq!(carried(&links, other, 0), 1);
+
+        // A channel nothing is written on carries nothing, which is what keeps
+        // the badge off every column of an empty matrix.
+        assert_eq!(carried(&links, other, 1), 0);
+    }
 
     /// A node published by `backend`, or by nothing at all where it is `None`.
     fn node(backend: Option<&str>) -> GraphNode {

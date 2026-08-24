@@ -257,6 +257,25 @@
     }
 }
 
+// How many links a channel of the patchbay already carries, drawn on the column
+// head beside the channel's own name.
+//
+// **Present only past one**, so it reads as "there is more here than you may
+// think" rather than as a reading. Summing several sources into one channel is a
+// real thing to want; what was missing was any sign that a channel had picked up
+// five of them, one per patching attempt that left something behind.
+//
+// Not turned with the band it sits in: a number read sideways is a number nobody
+// reads, and this is small enough to stand upright in the room the band leaves.
+.matrix-carried {
+    flex: 0 0 auto;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.75em;
+    font-weight: 600;
+    opacity: 0.75;
+    user-select: none;
+}
+
 // A column head with nothing to draw but its name: a channel of a fold matrix,
 // where the columns are numbers of one thing rather than named strips. Turned by
 // itself, since there is no band to hang it in.
