@@ -165,7 +165,7 @@ fn describe(
     props.insert(
         "node.description",
         match loopback {
-            true => format!("{} (what is playing)", endpoint.name),
+            true => format!("{} loopback", endpoint.name),
             false => endpoint.name.clone(),
         },
     );
