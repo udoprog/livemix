@@ -606,7 +606,10 @@ impl Control {
                 continue;
             }
 
-            taken.insert((index, binding.direction), (binding.port, binding.port_channel));
+            taken.insert(
+                (index, binding.direction),
+                (binding.port, binding.port_channel),
+            );
 
             let Some(mapping) = self.to_port.get_mut(&binding.port) else {
                 continue;
@@ -646,7 +649,6 @@ impl Control {
                 mixer.set_format(mapping.direction, index, Some(Format { rate }));
             }
         }
-
     }
 }
 
@@ -1084,8 +1086,12 @@ mod unlink_tests {
         let (nodes, ports) = published();
         let mut control = Control::default();
 
-        control.wanted.insert(GraphLinkId::new(1), want(0, "capture_FL"));
-        control.wanted.insert(GraphLinkId::new(2), want(1, "capture_FR"));
+        control
+            .wanted
+            .insert(GraphLinkId::new(1), want(0, "capture_FL"));
+        control
+            .wanted
+            .insert(GraphLinkId::new(2), want(1, "capture_FR"));
 
         assert_eq!(control.bindings(&nodes, &ports).len(), 2, "both channels");
 

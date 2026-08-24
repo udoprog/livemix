@@ -462,11 +462,7 @@ impl Bridge {
                     // that link has to go the same way as the one that was there
                     // before the rule.
                     for id in self.foreign_links_joining(stream, own_port_global, ext_port_global) {
-                        tracing::debug!(
-                            ?glid,
-                            ?id,
-                            "Taking down a foreign link a rule now covers"
-                        );
+                        tracing::debug!(?glid, ?id, "Taking down a foreign link a rule now covers");
 
                         stream.destroy_graph_connection(id)?;
                     }

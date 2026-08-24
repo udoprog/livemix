@@ -386,7 +386,12 @@ impl<'a> AudioBackend<'a> {
         // measured in the render period — so if either moved, what is still
         // running is running to the wrong measure and has to be opened again.
         if clock.is_some_and(|clock| clock != (rate, duration)) {
-            tracing::debug!(?clock, rate, duration, "The clock moved; reopening everything");
+            tracing::debug!(
+                ?clock,
+                rate,
+                duration,
+                "The clock moved; reopening everything"
+            );
             spare.clear();
         }
 

@@ -1,4 +1,5 @@
-//! Putting livemix into the desktop's own menu, and taking it out again.
+//! Putting livemix into a freedesktop desktop's own menu, and taking it out
+//! again.
 //!
 //! Three files under the user's data directory: a desktop entry so the launcher
 //! lists livemix, the icon that entry names, and a D-Bus service file so the bus
@@ -52,15 +53,7 @@ use std::process::Command;
 use anyhow::{Context, Result, anyhow, bail};
 use autostart::desktop;
 
-/// What livemix is called on the session bus, and therefore what its desktop
-/// entry and its D-Bus service file are named.
-///
-/// The one name the three of them share. A desktop entry claiming
-/// `DBusActivatable=true` under some other file name is one the bus will never
-/// find the service for, and a service file naming a bus livemix does not claim
-/// is a launcher waiting for a name that never appears, so this is exported
-/// rather than restated, and `main` claims exactly this.
-pub const APP_ID: &str = "se.tedro.Livemix";
+use crate::install::{APP_ID, Report};
 
 /// What the icon is called. The icon is named without a path in the entry, so
 /// the icon theme finds it by this name in any size it has.
@@ -79,7 +72,7 @@ const DESCRIPTION: &str = "Low-latency PipeWire mixer";
 const CATEGORIES: &str = "AudioVideo;Audio;Mixer;";
 
 /// The icon itself, as markup. See the module docs for why it is embedded.
-const ICON: &str = include_str!("../assets/livemix.svg");
+const ICON: &str = include_str!("../../../assets/livemix.svg");
 
 /// What GNOME knows the extension by: the directory it lives in, and the name it
 /// goes by in [`KEY`].
@@ -100,43 +93,33 @@ const KEY: &str = "enabled-extensions";
 const EXTENSION: &[(&str, &str)] = &[
     (
         "metadata.json",
-        include_str!("../assets/gnome-extension/metadata.json"),
+        include_str!("../../../assets/gnome-extension/metadata.json"),
     ),
     (
         "extension.js",
-        include_str!("../assets/gnome-extension/extension.js"),
+        include_str!("../../../assets/gnome-extension/extension.js"),
     ),
     (
         "stylesheet.css",
-        include_str!("../assets/gnome-extension/stylesheet.css"),
+        include_str!("../../../assets/gnome-extension/stylesheet.css"),
     ),
     (
         "icons/livemix-unknown.svg",
-        include_str!("../assets/gnome-extension/icons/livemix-unknown.svg"),
+        include_str!("../../../assets/gnome-extension/icons/livemix-unknown.svg"),
     ),
     (
         "icons/livemix-clear.svg",
-        include_str!("../assets/gnome-extension/icons/livemix-clear.svg"),
+        include_str!("../../../assets/gnome-extension/icons/livemix-clear.svg"),
     ),
     (
         "icons/livemix-tight.svg",
-        include_str!("../assets/gnome-extension/icons/livemix-tight.svg"),
+        include_str!("../../../assets/gnome-extension/icons/livemix-tight.svg"),
     ),
     (
         "icons/livemix-over.svg",
-        include_str!("../assets/gnome-extension/icons/livemix-over.svg"),
+        include_str!("../../../assets/gnome-extension/icons/livemix-over.svg"),
     ),
 ];
-
-/// What an install or an uninstall did.
-///
-/// The notes are separate from the paths because they are not about the file
-/// system: enabling an extension is the shell's own setting, and it can fail or
-/// be impossible on a machine where every file was still written correctly.
-pub struct Report {
-    pub paths: Vec<PathBuf>,
-    pub notes: Vec<String>,
-}
 
 /// Install the desktop entry, its icon and the GNOME extension, reporting what
 /// was written.
@@ -145,7 +128,7 @@ pub struct Report {
 /// useful: the session bus has to be told that a service file appeared, or
 /// livemix is installed, correct, and not activatable until the next login. See
 /// [`instance::reload_services`].
-pub async fn install() -> Result<Report> {
+pub(crate) async fn install() -> Result<Report> {
     let data = data_home()?;
     let entry = entry_path(&data);
     let icon = icon_path(&data);
@@ -208,7 +191,7 @@ pub async fn install() -> Result<Report> {
 /// run since, and this is a file anything outside the process can remove.
 ///
 /// Only this module can answer it: the name and the location are its.
-pub fn installed_icon() -> Option<String> {
+pub(crate) fn installed_icon() -> Option<String> {
     let installed = data_home().is_ok_and(|data| icon_path(&data).is_file());
     installed.then(|| ID.to_owned())
 }
@@ -220,7 +203,7 @@ pub fn installed_icon() -> Option<String> {
 /// time. Disabling the extension is the same statement, so a shell which cannot
 /// be asked is not one either: the directory goes regardless, and an extension
 /// whose files are gone is not an extension.
-pub async fn uninstall() -> Result<Report> {
+pub(crate) async fn uninstall() -> Result<Report> {
     let data = data_home()?;
     let mut paths = Vec::new();
 
