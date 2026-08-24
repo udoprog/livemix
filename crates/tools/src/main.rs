@@ -523,6 +523,48 @@ mod tests {
             .expect("a settable time");
     }
 
+    /// The same, for a *directory*, which is what says an icon has been removed.
+    ///
+    /// **A directory is not opened the way a file is on Windows.** `CreateFile`
+    /// refuses one outright unless it is told to expect it — that is what
+    /// `FILE_FLAG_BACKUP_SEMANTICS` says, despite its name having nothing to do
+    /// with backups — and asking for write access to a directory is refused as
+    /// well, so what is asked for is the one right the call actually needs.
+    ///
+    /// Opening it as an ordinary file is what this did, which meant the whole of
+    /// `cargo test -p tools` failed on Windows with "Access is denied" while the
+    /// code under test was fine: `stale` reads these times through `metadata`,
+    /// which has never needed a handle.
+    #[cfg(windows)]
+    fn stamp_dir(path: &std::path::Path, at: SystemTime) {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        /// `FILE_WRITE_ATTRIBUTES`, which is what setting a time needs and all
+        /// that it needs.
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+
+        /// `FILE_FLAG_BACKUP_SEMANTICS`: the caller knows this may be a
+        /// directory.
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
+        File::options()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .expect("the directory")
+            .set_modified(at)
+            .expect("a settable time");
+    }
+
+    /// Everywhere else a directory is a file like any other.
+    #[cfg(not(windows))]
+    fn stamp_dir(path: &std::path::Path, at: SystemTime) {
+        File::open(path)
+            .expect("the directory")
+            .set_modified(at)
+            .expect("a settable time");
+    }
+
     #[test]
     fn nothing_is_regenerated_until_something_moves() {
         let dir = tempfile::tempdir().expect("a temporary directory");
@@ -539,10 +581,7 @@ mod tests {
 
         // The directory itself is stamped as well as what is in it, since that
         // is what says an icon has been *removed*.
-        File::open(&input)
-            .expect("the directory")
-            .set_modified(then)
-            .expect("a settable time");
+        stamp_dir(&input, then);
 
         let inputs = [input.as_path()];
         let outputs = [output.clone()];
