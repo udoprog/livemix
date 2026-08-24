@@ -1039,7 +1039,7 @@ mod tests {
             return;
         };
 
-        let render = Stream::open(&endpoint, None).expect("the default render endpoint");
+        let render = Stream::open(&endpoint, None, None).expect("the default render endpoint");
         let rate = render.layout().rate;
         let duration = render.period().expect("a device period") as usize;
 
@@ -1049,7 +1049,7 @@ mod tests {
         // does — a capture endpoint at another rate is a different problem.
         let captures = match devices
             .default(Flow::Capture)
-            .and_then(|e| Stream::open(&e, Some(rate)))
+            .and_then(|e| Stream::open(&e, Some(rate), None))
         {
             Ok(capture) if capture.layout().rate == rate => {
                 endpoints.add_input(String::from("capture"), capture);

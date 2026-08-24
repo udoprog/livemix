@@ -108,6 +108,20 @@ pub(super) struct Stream {
     /// carries: the engine keeps a whole buffer and wakes livemix once per device
     /// period.
     frames: u32,
+    /// The period this stream was actually opened at, in frames, where it was
+    /// asked for rather than taken from the device.
+    ///
+    /// `None` is the engine's own period, which is what every stream had before
+    /// a quantum could be asked for and what a machine too old for
+    /// [`IAudioClient3`] still has. See [`Stream::period`].
+    period: Option<u32>,
+    /// Whether this endpoint could be asked for a period at all, which is a fact
+    /// about the machine rather than about what was asked.
+    ///
+    /// Answered even where nothing was wanted, because the settings page needs to
+    /// know whether the size controls mean anything before anybody has touched
+    /// them. See [`Stream::tunable`].
+    tunable: bool,
     /// Whether [`Stream::start`] was reached, so dropping a stream that never
     /// began does not ask the device to stop something it never started.
     running: bool,
@@ -165,7 +179,18 @@ impl Stream {
     /// `AUTOCONVERTPCM` puts a resampler in the engine's own path, which is both
     /// better than one written here and the only one that keeps the endpoint in
     /// shared mode.
-    pub(super) fn open(endpoint: &Endpoint, wanted: Option<u32>) -> Result<Self> {
+    ///
+    /// `quantum` is the block size livemix would like to run at, in frames, or
+    /// `None` to take whatever the engine's own period is. **Asking is not
+    /// getting**: it is clamped to what the endpoint will accept and rounded to a
+    /// multiple of the period it counts in, and a machine older than
+    /// [`IAudioClient3`] cannot be asked at all. What was actually granted is
+    /// [`Stream::period`], and that is what the cycle is measured in.
+    pub(super) fn open(
+        endpoint: &Endpoint,
+        wanted: Option<u32>,
+        quantum: Option<u32>,
+    ) -> Result<Self> {
         let client = com::activate::<IAudioClient>(&endpoint.device, CLSCTX_ALL)
             .with_context(|| format!("activating an audio client on {}", endpoint.name))?;
 
@@ -203,21 +228,90 @@ impl Stream {
         // SAFETY: Either the engine's own header or the copy just made from it.
         let layout = unsafe { read_layout(asked) };
 
-        // SAFETY: As above. `Initialize` copies what it is given, so the format
-        // only has to outlive this call.
-        let initialized = unsafe {
-            com::ok((client.vtbl().init)(
-                client.as_raw(),
-                AUDCLNT_SHAREMODE_SHARED,
-                flags,
-                // The device period. Zero is not "no buffer": in shared,
-                // event-driven mode it is the one duration the engine accepts,
-                // and naming another is `AUDCLNT_E_BUFDURATION_PERIOD_NOT_EQUAL`.
-                0,
-                0,
-                asked,
-                ptr::null(),
-            ))
+        // Whether this endpoint can be asked for a period at all, and the one
+        // settled on where a quantum was wanted. `None` leaves the engine's own
+        // period, which is what `init` below takes and the only thing it takes.
+        //
+        // SAFETY: `asked` points at a live format header for the whole of this,
+        // either the engine's own or the copy made from it above.
+        let (tunable, period) = unsafe { shared_period(&client, asked, quantum, endpoint) };
+
+        let initialized = match &period {
+            // SAFETY: As above. The stream is opened through the newer interface
+            // on the same object, so everything below goes on reaching it through
+            // `client`. Always event-driven: this call has no polled form, which
+            // is why the flag is not asked about.
+            Some((client3, period)) => unsafe {
+                com::ok((client3.vtbl().initialize_shared_audio_stream)(
+                    client3.as_raw(),
+                    flags,
+                    *period,
+                    asked,
+                    ptr::null(),
+                ))
+            },
+            // SAFETY: As above. `Initialize` copies what it is given, so the
+            // format only has to outlive this call.
+            None => unsafe {
+                com::ok((client.vtbl().init)(
+                    client.as_raw(),
+                    AUDCLNT_SHAREMODE_SHARED,
+                    flags,
+                    // The device period. Zero is not "no buffer": in shared,
+                    // event-driven mode it is the one duration the engine
+                    // accepts, and naming another is
+                    // `AUDCLNT_E_BUFDURATION_PERIOD_NOT_EQUAL`.
+                    0,
+                    0,
+                    asked,
+                    ptr::null(),
+                ))
+            },
+        };
+
+        let mut period = period.map(|(_, period)| period);
+
+        // **A period that will not open is not worth losing the endpoint over.**
+        // Asking for one is livemix having a preference; carrying the audio is
+        // the job. So a refusal falls back to the engine's own period, which is
+        // what this endpoint would have run at before anybody could ask.
+        //
+        // On a *fresh* client, because a failed `Initialize` leaves the old one
+        // in no state to be asked again — the documented answer is to let it go
+        // and activate another.
+        let (client, initialized) = match initialized {
+            Err(error) if period.is_some() => {
+                tracing::warn!(
+                    endpoint = %endpoint.name,
+                    ?period,
+                    "Endpoint would not open at the wanted period, taking its own: {error}"
+                );
+
+                period = None;
+
+                match com::activate::<IAudioClient>(&endpoint.device, CLSCTX_ALL) {
+                    // SAFETY: A live client, and a format that outlives the call.
+                    Ok(fresh) => {
+                        let again = unsafe {
+                            com::ok((fresh.vtbl().init)(
+                                fresh.as_raw(),
+                                AUDCLNT_SHAREMODE_SHARED,
+                                flags,
+                                0,
+                                0,
+                                asked,
+                                ptr::null(),
+                            ))
+                        };
+
+                        (fresh, again)
+                    }
+                    // Not even another client to be had, so the refusal above is
+                    // the answer and is the one worth reporting.
+                    Err(_) => (client, Err(error)),
+                }
+            }
+            initialized => (client, initialized),
         };
 
         // SAFETY: Ours since `get_mix_format` returned, and read out above.
@@ -277,6 +371,7 @@ impl Stream {
             rate = layout.rate,
             channels = layout.channels,
             frames,
+            ?period,
             "Opened a shared stream"
         );
 
@@ -286,6 +381,8 @@ impl Stream {
             event,
             layout,
             frames,
+            period,
+            tunable,
             running: false,
         })
     }
@@ -294,6 +391,17 @@ impl Stream {
     #[inline]
     pub(super) fn event(&self) -> HANDLE {
         self.event.handle
+    }
+
+    /// Whether this endpoint can be opened at a period of livemix's choosing.
+    ///
+    /// What the settings page needs in order to say whether the size controls
+    /// mean anything — the same question `clock.writable` answers on PipeWire,
+    /// where it is whether the daemon's settings object is there to write to.
+    /// See [`Stream::open`].
+    #[inline]
+    pub(super) fn tunable(&self) -> bool {
+        self.tunable
     }
 
     #[inline]
@@ -336,7 +444,16 @@ impl Stream {
     /// The device period rather than the buffer size: the buffer is what the
     /// endpoint holds, the period is what one event is worth, and it is the
     /// period that the mixer's block is squared against.
+    ///
+    /// A stream opened at a period of livemix's own answers with that, and does
+    /// not ask the device: `get_device_period` reports the engine's default
+    /// whatever this stream was opened at, so asking it would report the size
+    /// that was passed over rather than the one in use.
     pub(super) fn period(&self) -> Result<u32> {
+        if let Some(period) = self.period {
+            return Ok(period);
+        }
+
         let mut default = 0i64;
         let mut minimum = 0i64;
 
@@ -525,6 +642,126 @@ impl Drop for Stream {
     }
 }
 
+/// Settle on a period to open `endpoint` at, and the interface to open it with.
+///
+/// `None` where the quantum cannot be asked for at all — a machine older than
+/// [`IAudioClient3`], or an endpoint that will not say what it accepts — which
+/// is not a failure: the caller opens at the engine's own period, which is what
+/// every stream did before a quantum could be asked for.
+///
+/// **What comes back is what the endpoint will take, not what was asked for.**
+/// The period is clamped to the range it answers with and rounded down to a
+/// multiple of the fundamental it counts in, because those are the terms of the
+/// call: anything else is `AUDCLNT_E_INVALID_DEVICE_PERIOD` and a stream that
+/// does not open. Rounded *down* rather than to nearest, so a quantum is never
+/// quietly turned into more latency than was asked for.
+///
+/// # Safety
+///
+/// `format` must point at a live `WAVEFORMATEX`, with `cbSize` describing
+/// whatever follows it.
+unsafe fn shared_period(
+    client: &Ptr<IAudioClient>,
+    format: *const WAVEFORMATEX,
+    quantum: Option<u32>,
+    endpoint: &Endpoint,
+) -> (bool, Option<(Ptr<com::IAudioClient3>, u32)>) {
+    let client3 = match com::cast::<com::IAudioClient3, _>(client) {
+        Ok(client3) => client3,
+        // `E_NOINTERFACE` on anything before Windows 10 1703, which is an answer
+        // rather than a fault: that machine runs at the engine's period, as it
+        // always has.
+        Err(error) => {
+            tracing::debug!(
+                endpoint = %endpoint.name,
+                "Endpoint cannot be asked for a period: {error}"
+            );
+
+            return (false, None);
+        }
+    };
+
+    // The interface is here, so the question can be put — which is what the
+    // settings page wants to know before anybody has asked anything. Whether it
+    // *is* asked is the next line.
+    let Some(quantum) = quantum else {
+        return (true, None);
+    };
+
+    let (mut default, mut fundamental, mut min, mut max) = (0u32, 0u32, 0u32, 0u32);
+
+    // SAFETY: A live client, the format the caller promised, and four outputs
+    // written before success is returned.
+    let asked = unsafe {
+        com::ok((client3.vtbl().get_shared_mode_engine_period)(
+            client3.as_raw(),
+            format,
+            &mut default,
+            &mut fundamental,
+            &mut min,
+            &mut max,
+        ))
+    };
+
+    if let Err(error) = asked {
+        tracing::debug!(
+            endpoint = %endpoint.name,
+            "Endpoint would not say what periods it takes: {error}"
+        );
+
+        return (false, None);
+    }
+
+    // An endpoint that answered with nothing usable has not really answered, so
+    // it is not one that can be asked either.
+    let Some(period) = fit_period(quantum, fundamental, min, max) else {
+        return (false, None);
+    };
+
+    if period != quantum {
+        tracing::debug!(
+            endpoint = %endpoint.name,
+            quantum,
+            period,
+            default,
+            fundamental,
+            min,
+            max,
+            "The wanted quantum is not one this endpoint takes; using the nearest it does"
+        );
+    }
+
+    (true, Some((client3, period)))
+}
+
+/// The period an endpoint will actually take, given the one that was wanted.
+///
+/// A rule about numbers rather than about devices, and separated for the reason
+/// [`super::transport::ready_for`] is: the cases worth stating — a quantum below
+/// what the device allows, one that is not a multiple of the fundamental — are
+/// ones no particular sound card can be relied on to produce.
+///
+/// `None` where the endpoint answered with nothing usable, which is a device
+/// that has not really answered rather than one with an unusual period.
+fn fit_period(quantum: u32, fundamental: u32, min: u32, max: u32) -> Option<u32> {
+    if fundamental == 0 || min == 0 || max < min {
+        return None;
+    }
+
+    let period = quantum.clamp(min, max);
+
+    // Down to the multiple below, then back up if that fell under the minimum —
+    // which it can, since the minimum is not necessarily a multiple of the
+    // fundamental itself.
+    let period = period - period % fundamental;
+
+    Some(if period < min {
+        period.saturating_add(fundamental).min(max)
+    } else {
+        period
+    })
+}
+
 /// A copy of `format` at `wanted` Hz, or `None` if it is already there and
 /// nothing needs copying.
 ///
@@ -635,7 +872,35 @@ unsafe fn read_layout(format: *const WAVEFORMATEX) -> Option<Layout> {
 mod tests {
     use super::super::com::{Apartment, Threading};
     use super::super::device::{Devices, Flow};
-    use super::Stream;
+    use super::{Stream, fit_period};
+
+    /// **What is asked for is not what is granted**, and every way it can be
+    /// refused is a stream that does not open at all: a period outside the range
+    /// or off the fundamental is `AUDCLNT_E_INVALID_DEVICE_PERIOD`.
+    #[test]
+    fn a_wanted_period_is_brought_within_what_the_endpoint_takes() {
+        // The ordinary shape: 480-frame fundamental, so 128 is not on offer and
+        // the smallest thing that is comes back instead.
+        assert_eq!(fit_period(128, 480, 480, 4800), Some(480));
+        assert_eq!(fit_period(480, 480, 480, 4800), Some(480));
+        assert_eq!(fit_period(1024, 480, 480, 4800), Some(960));
+        assert_eq!(fit_period(999_999, 480, 480, 4800), Some(4800));
+
+        // **Down, not to nearest.** 1024 is nearer 1080 than 960 on a 120-frame
+        // fundamental, and answering 1080 would be quietly handing back more
+        // latency than was asked for.
+        assert_eq!(fit_period(1024, 120, 120, 4800), Some(960));
+
+        // A minimum that is not itself a multiple of the fundamental: rounding
+        // down lands under it, so the multiple above is the first one that fits.
+        assert_eq!(fit_period(500, 128, 400, 4800), Some(512));
+
+        // An endpoint that answered with nothing usable is one that has not
+        // really answered, and is left to open at its own period.
+        assert_eq!(fit_period(480, 0, 480, 4800), None);
+        assert_eq!(fit_period(480, 480, 0, 4800), None);
+        assert_eq!(fit_period(480, 480, 4800, 480), None);
+    }
 
     /// **`IAudioClient` has twelve slots, and a wrong one is a crash on the audio
     /// thread.** It is the largest hand-written vtable in this backend and by
@@ -656,8 +921,8 @@ mod tests {
                 continue;
             };
 
-            let stream =
-                Stream::open(&endpoint, None).expect("a shared stream on the default endpoint");
+            let stream = Stream::open(&endpoint, None, None)
+                .expect("a shared stream on the default endpoint");
 
             // A rate of zero would mean `read_layout` accepted a header it never
             // read, which is exactly what a mis-ordered vtable looks like from

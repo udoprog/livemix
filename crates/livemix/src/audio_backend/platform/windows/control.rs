@@ -349,6 +349,14 @@ impl Control {
                     let config = client.shared().solo_config();
                     control::apply_solo(mixer, &config);
                 }
+                // **The block size is a property of the open streams**, so a
+                // different one being wanted is answered by opening them again.
+                // Reported as a move rather than acted on here: what is open is
+                // the caller's, and it already knows how to carry across what has
+                // not changed. See `AudioBackend::bind`.
+                ClientEvent::ConfigChanged(key) if key == api::GraphConfig::KEY => {
+                    moved = true;
+                }
                 // **A DCA is a fader that rides other faders, so moving one has
                 // to reach every strip under it.** A strip adopts the DCAs riding
                 // it as it is attached, and nothing re-adopts them afterwards —

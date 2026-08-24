@@ -218,6 +218,71 @@ interface! {
 }
 
 interface! {
+    /// The same stream, asked for a period of livemix's choosing.
+    ///
+    /// **The whole reason this is here is `initialize_shared_audio_stream`.**
+    /// `IAudioClient::init` takes the engine's own period and nothing else — in
+    /// shared, event-driven mode naming any other duration is
+    /// `AUDCLNT_E_BUFDURATION_PERIOD_NOT_EQUAL` — so on that interface alone the
+    /// quantum is whatever the device happens to want. This one takes a period in
+    /// *frames*, within the range `get_shared_mode_engine_period` answers with,
+    /// which is what a wanted quantum means on Windows.
+    ///
+    /// Present since Windows 10 1703. Older machines answer `E_NOINTERFACE` and
+    /// go on running at the engine's period, which is what they have always done.
+    ///
+    /// Everything above `get_shared_mode_engine_period` is inherited — twelve
+    /// slots from `IAudioClient` and three from `IAudioClient2` — and is declared
+    /// only because the slots after it would move if it were not. The three
+    /// inherited from `IAudioClient2` are typed loosely for the same reason: they
+    /// are never called, and their argument types would drag in offload
+    /// structures nothing here has any use for.
+    IAudioClient3(0x7ed4ee07_8e67_4cd4_8c1a_2b7a5987ad42) {
+        init(AUDCLNT_SHAREMODE, u32, i64, i64, *const WAVEFORMATEX, *const GUID) -> HRESULT,
+        get_buffer_size(*mut u32) -> HRESULT,
+        get_stream_latency(*mut i64) -> HRESULT,
+        get_current_padding(*mut u32) -> HRESULT,
+        is_format_supported(
+            AUDCLNT_SHAREMODE,
+            *const WAVEFORMATEX,
+            *mut *mut WAVEFORMATEX,
+        ) -> HRESULT,
+        get_mix_format(*mut *mut WAVEFORMATEX) -> HRESULT,
+        get_device_period(*mut i64, *mut i64) -> HRESULT,
+        start() -> HRESULT,
+        stop() -> HRESULT,
+        reset() -> HRESULT,
+        set_event_handle(HANDLE) -> HRESULT,
+        get_service(*const GUID, *mut *mut c_void) -> HRESULT,
+        /// `IAudioClient2::IsOffloadCapable`.
+        is_offload_capable(i32, *mut i32) -> HRESULT,
+        /// `IAudioClient2::SetClientProperties`.
+        set_client_properties(*const c_void) -> HRESULT,
+        /// `IAudioClient2::GetBufferSizeLimits`.
+        get_buffer_size_limits(*const WAVEFORMATEX, i32, *mut i64, *mut i64) -> HRESULT,
+        /// The periods this endpoint will accept for a format, in frames:
+        /// default, fundamental, minimum, maximum. Anything asked for has to sit
+        /// between the last two and be a multiple of the fundamental.
+        get_shared_mode_engine_period(
+            *const WAVEFORMATEX,
+            *mut u32,
+            *mut u32,
+            *mut u32,
+            *mut u32,
+        ) -> HRESULT,
+        get_current_shared_mode_engine_period(*mut *mut WAVEFORMATEX, *mut u32) -> HRESULT,
+        /// Open the stream at a period of our own choosing. Always event-driven:
+        /// there is no polled form of this call.
+        initialize_shared_audio_stream(
+            u32,
+            u32,
+            *const WAVEFORMATEX,
+            *const GUID,
+        ) -> HRESULT,
+    }
+}
+
+interface! {
     IAudioRenderClient(0xf294acfc_3146_4483_a7bf_addca7c260e2) {
         get_buffer(u32, *mut *mut u8) -> HRESULT,
         release_buffer(u32, u32) -> HRESULT,
@@ -264,6 +329,32 @@ pub(super) fn activate<V: Vtbl>(device: &Ptr<IMMDevice>, context: CLSCTX) -> Res
             &V::IID,
             context,
             ptr::null(),
+            &mut raw,
+        ))?;
+
+        Ptr::from_raw(raw)
+    }
+}
+
+/// Ask one object for another of its interfaces.
+///
+/// **The same object, reached a second way**, so what comes back is a reference
+/// of its own and the caller ends up holding two. Which is exactly what is
+/// wanted where a newer interface only adds slots to an older one: initializing
+/// through the newer pointer initializes the object the older one names.
+///
+/// An interface the object does not implement answers `E_NOINTERFACE`, which is
+/// an ordinary answer rather than a fault — it is how "this machine is older
+/// than that call" is asked.
+pub(super) fn cast<W: Vtbl, V: Vtbl>(object: &Ptr<V>) -> Result<Ptr<W>> {
+    let mut raw = ptr::null_mut();
+
+    // SAFETY: A live object, since `object` holds a reference to it, and
+    // `W::IID` names the interface `W` describes.
+    unsafe {
+        ok((object.vtbl().unknown().QueryInterface)(
+            object.as_raw(),
+            &W::IID,
             &mut raw,
         ))?;
 

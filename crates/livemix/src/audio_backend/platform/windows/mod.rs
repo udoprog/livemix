@@ -115,6 +115,15 @@ pub(crate) struct AudioBackend<'a> {
     shutdown: &'a Wake,
     notify: &'a Wake,
     client: &'a SharedClient,
+    /// The block size the last pass opened its streams at, so a different one
+    /// being wanted is noticed as a *change*.
+    ///
+    /// A stream carries the period it was opened at for as long as it is open, so
+    /// this is what says the running ones are no longer what the desk is asking
+    /// for. `None` both before anything has been opened and where nothing in
+    /// particular is wanted, which is the same answer either way: whatever the
+    /// devices themselves want.
+    quantum: Option<u32>,
     /// Unused here, and it is not clear it ever will be: an icon is something a
     /// device published to a desktop's device list, and livemix does not publish
     /// devices on Windows. Kept so the platform contract is one signature rather
@@ -167,6 +176,8 @@ impl<'a> AudioBackend<'a> {
             shutdown,
             notify,
             client,
+            // Nothing has been opened, so nothing has been opened at a size.
+            quantum: None,
             icon,
         })
     }
@@ -353,11 +364,38 @@ impl<'a> AudioBackend<'a> {
         let (nodes, ports) = self.publisher.graph();
         let bindings = control.bindings(nodes, ports);
 
+        // The block size the desk asks to run at, or `None` for whatever the
+        // devices want.
+        //
+        // **`enforce` is not asked about, and that is not an oversight.** On
+        // PipeWire it means "hold the graph here against whatever else moves it",
+        // because the quantum there is one setting shared by every client. There
+        // is no shared graph here: livemix opens its own endpoints, and the size
+        // it opens them at is nobody else's. So a quantum that has been set is a
+        // quantum that is used.
+        let quantum = self.client.shared().graph_config().quantum;
+
         // What the last pass left running, to be taken back below wherever the
         // desk still asks for the same endpoint. Whatever is not taken is
         // dropped at the end of this function, which closes it.
         let clock = open.as_ref().map(|e| (e.rate(), e.duration()));
         let mut spare = open.map(Endpoints::into_streams).unwrap_or_default();
+
+        // **A stream is opened at a period, so a different one wanted means
+        // opening them again.** Cleared here rather than after the clock is
+        // known, because the render endpoint is the one that decides the clock:
+        // carried over, it would go on reporting the period it was opened at and
+        // the new quantum would never be reached.
+        if self.quantum != quantum {
+            tracing::debug!(
+                was = ?self.quantum,
+                now = ?quantum,
+                "The wanted quantum moved; reopening everything"
+            );
+
+            spare.clear();
+            self.quantum = quantum;
+        }
 
         // The render endpoint owns the clock, so one has to be picked before
         // anything can be opened at its rate. Whichever the desk is patched to;
@@ -373,8 +411,19 @@ impl<'a> AudioBackend<'a> {
             Some(endpoint) => {
                 let stream = match spare.remove(&(endpoint.id.clone(), api::Direction::Output)) {
                     Some(stream) => stream,
-                    None => Stream::open(&endpoint, None)?,
+                    None => Stream::open(&endpoint, None, quantum)?,
                 };
+
+                // **The clock endpoint answers for the whole desk.** It is the
+                // one whose period every other stream is squared against, so
+                // whether the size can be chosen at all is its answer to give.
+                // The same field PipeWire fills in with whether the daemon's
+                // settings object is there to write to.
+                let tunable = stream.tunable();
+
+                self.client
+                    .shared()
+                    .update_graph_clock(|clock| clock.writable = tunable);
 
                 let rate = stream.layout().rate;
                 let duration = stream.period().context("asking the render period")? as usize;
@@ -442,7 +491,7 @@ impl<'a> AudioBackend<'a> {
             // to; see `Stream::open`.
             let stream = match spare.remove(&(binding.endpoint.clone(), binding.direction)) {
                 Some(stream) => stream,
-                None => match Stream::open(&endpoint, Some(rate)) {
+                None => match Stream::open(&endpoint, Some(rate), quantum) {
                     Ok(stream) => stream,
                     Err(error) => {
                         tracing::warn!(
