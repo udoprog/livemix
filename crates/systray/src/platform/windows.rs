@@ -849,7 +849,7 @@ pub(crate) async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{icon, tooltip, wide};
+    use super::{Action, Menu, icon, tooltip, wide};
     use crate::{Pixmap, Status};
 
     /// **A tooltip that overruns `szTip` is refused, not cut.** The shell shows
