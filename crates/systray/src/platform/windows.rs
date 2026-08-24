@@ -19,15 +19,17 @@
 //! turn would mean answering a press up to a poll interval late, which is what a
 //! hand notices as a tray that is slow.
 //!
-//! # Nothing needs a window procedure
+//! # The one thing the window procedure is for
 //!
-//! Shell notifications are *posted* to the window, so they come back out of the
-//! wait and can be answered in the loop that took them. The menu is
-//! opened with `TPM_RETURNCMD`, which answers with the item chosen instead of
-//! posting a command. Between the two there is nothing left for a procedure to
-//! do, so the class uses `DefWindowProcW` — which is also what keeps every piece
-//! of state in this file an ordinary local instead of something reached through a
-//! pointer parked in `GWLP_USERDATA`.
+//! **The shell sends the icon's callback rather than posting it**, so it arrives
+//! by a call into the procedure and never enters the queue. `window_proc` catches
+//! it and posts it on to the same window, which puts it back where everything
+//! else is answered; see there for what that cost when it was missing.
+//!
+//! It does the same for `WM_MENUCOMMAND`, which is how the menu says what was
+//! chosen. Nothing else needs a procedure, so every piece of state in this file
+//! stays an ordinary local instead of something reached through a pointer parked
+//! in `GWLP_USERDATA`.
 //!
 //! # The controls channel is not read
 //!
@@ -36,11 +38,12 @@
 //! and this one does.
 
 use std::io;
+use std::mem::size_of;
 use std::ptr;
 
 use anyhow::{Context, Result as AnyResult};
 use tokio::sync::watch;
-use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
     DeleteObject, HBITMAP,
@@ -51,11 +54,13 @@ use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON, HMENU,
-    ICONINFO, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW,
-    SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
-    WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
+    DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, HICON, HMENU,
+    ICONINFO, InSendMessage, InsertMenuItemW, MENUINFO, MENUITEMINFOW, MFT_SEPARATOR, MFT_STRING,
+    MIIM_FTYPE, MIIM_STRING, MIM_APPLYTOSUBMENUS, MIM_STYLE, MNS_NOTIFYBYPOS, MSG, PostMessageW,
+    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetMenuInfo, TrackPopupMenu,
+    TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_MENUCOMMAND, WM_NULL, WM_RBUTTONUP,
+    WNDCLASSW, WS_DISABLED,
 };
 
 use crate::status::Level;
@@ -75,12 +80,6 @@ const TRAY_MESSAGE: u32 = WM_APP + 1;
 /// a wait rather than a sleep with a look around afterwards.
 const STATUS_MESSAGE: u32 = WM_APP + 2;
 
-/// What the menu items answer with. Any non-zero number will do; these are
-/// simply the three things a tray can be asked for.
-const OPEN: usize = 1;
-const RESTART: usize = 2;
-const QUIT: usize = 3;
-
 /// The window class, registered once per process.
 const CLASS: &str = "livemix-tray";
 
@@ -89,7 +88,49 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// A window that exists only to have messages posted to it.
+/// **The shell *sends* the icon's callback, it does not post it.**
+///
+/// That one word is the difference between a tray that answers and one that does
+/// not. A sent message is delivered by calling the window procedure directly —
+/// it never goes near the queue — so a program that reads its queue and leaves
+/// the procedure as `DefWindowProcW` throws every click away without ever seeing
+/// one. Which is exactly what this did: the icon drew, its tooltip showed, the
+/// shell knew where it was, livemix received everything anybody *posted* to it,
+/// and not one press ever arrived.
+///
+/// So the procedure catches it and posts it on to the same window. The loop then
+/// finds it in the queue with everything else and answers it in one place, which
+/// is the whole reason for the hop.
+unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    msg: u32,
+    w_param: WPARAM,
+    l_param: LPARAM,
+) -> LRESULT {
+    // **Only what was sent, or this posts to itself for ever.** The loop hands
+    // every message on to the window, this one included — so a procedure that
+    // re-posted whatever it saw would see its own post, re-post that, and spin
+    // the thread flooding its own queue. `InSendMessage` is the difference
+    // between the shell's copy, which has to be turned into a posted one to be
+    // seen at all, and the copy that is already on its way through.
+    //
+    // SAFETY: Both ask about the message being handled right now.
+    if (msg == TRAY_MESSAGE || msg == WM_MENUCOMMAND) && unsafe { InSendMessage() } != 0 {
+        // SAFETY: The window this procedure was called for, which is live for the
+        // length of the call.
+        unsafe {
+            PostMessageW(hwnd, msg, w_param, l_param);
+        }
+
+        return 0;
+    }
+
+    // SAFETY: Handing back what was handed in, which is what a procedure that
+    // does not answer a message owes it.
+    unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) }
+}
+
+/// A window that exists only to have messages sent and posted to it.
 struct Window(HWND);
 
 impl Window {
@@ -100,7 +141,7 @@ impl Window {
         let class = wide(CLASS);
 
         let mut wnd: WNDCLASSW = unsafe { std::mem::zeroed() };
-        wnd.lpfnWndProc = Some(DefWindowProcW);
+        wnd.lpfnWndProc = Some(window_proc);
         wnd.hInstance = instance;
         wnd.lpszClassName = class.as_ptr();
 
@@ -132,13 +173,18 @@ impl Window {
         // the one thing being message-only was buying. It is never shown, so
         // there are no pixels either way.
         //
+        // **And not disabled.** A disabled window cannot be activated, so
+        // `SetForegroundWindow` refuses it and the menu below is left with an
+        // owner that can never come to the front: it opens, and then no item can
+        // be picked, because a popup with no foreground owner takes no input.
+        //
         // SAFETY: Nul-terminated strings that outlive the call.
         let window = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW,
+                0,
                 class.as_ptr(),
                 class.as_ptr(),
-                WS_OVERLAPPED,
+                WS_DISABLED,
                 0,
                 0,
                 0,
@@ -322,78 +368,141 @@ fn notify_data(window: HWND, icon: Option<&Icon>, status: &Status) -> NOTIFYICON
     data
 }
 
-/// Show the menu where the pointer is and answer what was chosen.
+/// Show the menu where the pointer is.
 ///
 /// **`SetForegroundWindow` first, and it is not optional.** A popup owned by a
-/// window that is not in front does not close when the pointer goes elsewhere: it
-/// hangs there until something else is clicked, which is a menu the user cannot
-/// dismiss.
-fn menu(window: HWND) -> Option<usize> {
+/// window that is not in front takes no input at all: it opens, and then nothing
+/// in it highlights, let alone answers to a press.
+///
+/// **And no `TPM_RETURNCMD`.** Asking `TrackPopupMenu` to hand the answer back
+/// makes it run the menu itself and return what was chosen; what arrives here
+/// instead is a `WM_MENUCOMMAND` naming the item by position, which is what
+/// `MNS_NOTIFYBYPOS` on the menu asks for. Same answer, reached the way the
+/// shell expects a tray menu to reach it.
+fn show(menu: HMENU, window: HWND) {
     let mut at = POINT { x: 0, y: 0 };
 
     // SAFETY: An output written before success is reported; a failure leaves the
     // origin, which puts the menu in a corner rather than nowhere.
-    unsafe {
+    // SAFETY: Plain calls against a live window.
+    let (fg, front) = unsafe {
         GetCursorPos(&mut at);
-        SetForegroundWindow(window);
-    }
-
-    // SAFETY: A plain call; the handle is checked before it is used.
-    let handle = unsafe { CreatePopupMenu() };
-
-    if handle.is_null() {
-        return None;
-    }
-
-    let popup = Menu(handle);
-    let open = wide("Open livemix");
-    let restart = wide("Restart");
-    let quit = wide("Quit");
-
-    // SAFETY: A live menu, and strings that outlive the call — the menu copies
-    // what it is given.
-    unsafe {
-        AppendMenuW(popup.0, MF_STRING, OPEN, open.as_ptr());
-        AppendMenuW(popup.0, MF_SEPARATOR, 0, ptr::null());
-        AppendMenuW(popup.0, MF_STRING, RESTART, restart.as_ptr());
-        AppendMenuW(popup.0, MF_STRING, QUIT, quit.as_ptr());
-    }
-
-    // `TPM_RETURNCMD` is what makes this a question rather than a command posted
-    // somewhere else; see the module documentation.
-    //
-    // SAFETY: A live menu and a live window.
-    let chosen = unsafe {
-        TrackPopupMenu(
-            popup.0,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            at.x,
-            at.y,
-            0,
-            window,
-            ptr::null(),
-        )
+        let fg = SetForegroundWindow(window);
+        (fg, GetForegroundWindow())
     };
 
+    // **A menu takes no input unless its owner is in front.** Not a detail: a
+    // popup whose owner never came to the foreground opens, draws, and then does
+    // not so much as light an item under the pointer. Logged because the call
+    // reporting success is not the same as the window actually being there.
+    tracing::trace!(
+        set_foreground = fg,
+        became_foreground = front == window,
+        "Opening the menu"
+    );
+
+    // SAFETY: A live menu and a live window.
+    unsafe {
+        TrackPopupMenu(menu, 0, at.x, at.y, 0, window, ptr::null());
+    }
+
     // **The message that makes the menu let go.** Documented on
-    // `TrackPopupMenu`, and it looks like superstition until it is missing: the
-    // window is left owing the menu one more trip through its queue, and until
-    // it gets one the next press on the icon is swallowed. A tray whose menu
-    // opens once and then ignores every second right-click is this line.
+    // `TrackPopupMenu`: the window is left owing the menu one more trip through
+    // its queue, and until it gets one the next press on the icon is swallowed.
     //
     // SAFETY: A live window belonging to this thread.
     unsafe {
         PostMessageW(window, WM_NULL, 0, 0);
     }
-
-    match chosen {
-        0 => None,
-        chosen => Some(chosen as usize),
-    }
 }
 
+/// Where each item sits, which is how [`WM_MENUCOMMAND`] names the one that was
+/// chosen: `MNS_NOTIFYBYPOS` reports a position rather than an identifier.
+const OPEN_AT: usize = 0;
+const RESTART_AT: usize = 2;
+const QUIT_AT: usize = 3;
+
 /// A popup menu, destroyed when it goes.
+///
+/// **Built once and kept**, rather than made and thrown away per press. It never
+/// changes, and a menu that outlives the click is one whose handle a
+/// `WM_MENUCOMMAND` can still name by the time it is answered.
 struct Menu(HMENU);
+
+impl Menu {
+    fn new() -> AnyResult<Self> {
+        // SAFETY: A plain call; the handle is checked before it is used.
+        let handle = unsafe { CreatePopupMenu() };
+
+        if handle.is_null() {
+            return Err(io::Error::last_os_error()).context("making the tray menu");
+        }
+
+        let menu = Self(handle);
+
+        // **`MNS_NOTIFYBYPOS` is what makes a choice arrive as a message.**
+        // Without it the menu answers with `WM_COMMAND` carrying an identifier,
+        // and the identifier is the thing a tray menu has least use for: the
+        // items are fixed, and where they sit says the same thing without a
+        // second table to keep in step.
+        let info = MENUINFO {
+            cbSize: size_of::<MENUINFO>() as u32,
+            fMask: MIM_APPLYTOSUBMENUS | MIM_STYLE,
+            dwStyle: MNS_NOTIFYBYPOS,
+            cyMax: 0,
+            hbrBack: ptr::null_mut(),
+            dwContextHelpID: 0,
+            dwMenuData: 0,
+        };
+
+        // SAFETY: A live menu and a fully described `MENUINFO`.
+        if unsafe { SetMenuInfo(menu.0, &info) } == 0 {
+            return Err(io::Error::last_os_error()).context("styling the tray menu");
+        }
+
+        menu.string(OPEN_AT, "Open livemix")?;
+        menu.separator(1)?;
+        menu.string(RESTART_AT, "Restart")?;
+        menu.string(QUIT_AT, "Quit")?;
+        Ok(menu)
+    }
+
+    /// One item somebody can press.
+    fn string(&self, at: usize, text: &str) -> AnyResult<()> {
+        let text = wide(text);
+
+        let mut item: MENUITEMINFOW = unsafe { std::mem::zeroed() };
+        item.cbSize = size_of::<MENUITEMINFOW>() as u32;
+        item.fMask = MIIM_FTYPE | MIIM_STRING;
+        item.fType = MFT_STRING;
+        // Cast away const: the field is typed as an out pointer for the call
+        // that *reads* an item, and is only read from for the one that adds one.
+        item.dwTypeData = text.as_ptr() as *mut u16;
+
+        // SAFETY: A live menu, and a string that outlives the call — the menu
+        // copies what it is given.
+        if unsafe { InsertMenuItemW(self.0, at as u32, 1, &item) } == 0 {
+            return Err(io::Error::last_os_error()).context("adding a menu item");
+        }
+
+        Ok(())
+    }
+
+    /// The line between what opens livemix and what stops it.
+    fn separator(&self, at: usize) -> AnyResult<()> {
+        let mut item: MENUITEMINFOW = unsafe { std::mem::zeroed() };
+        item.cbSize = size_of::<MENUITEMINFOW>() as u32;
+        item.fMask = MIIM_FTYPE;
+        item.fType = MFT_SEPARATOR;
+
+        // SAFETY: A live menu and a fully described item.
+        if unsafe { InsertMenuItemW(self.0, at as u32, 1, &item) } == 0 {
+            return Err(io::Error::last_os_error()).context("adding a menu separator");
+        }
+
+        Ok(())
+    }
+}
 
 impl Drop for Menu {
     fn drop(&mut self) {
@@ -483,6 +592,8 @@ fn serve(
         return Err(io::Error::last_os_error()).context("adding the tray icon");
     }
 
+    let menu = Menu::new()?;
+
     tracing::debug!("Tray icon added");
 
     'serving: loop {
@@ -502,17 +613,49 @@ fn serve(
             _ => {}
         }
 
+        // **Every message, not only the ones this file knows the name of.** What
+        // actually arrives when somebody presses the icon is the one thing
+        // reading this file cannot tell you, and a shell saying something
+        // unexpected looks exactly like a shell saying nothing unless the
+        // unexpected is logged too. `RUST_LOG=systray=trace`.
+        tracing::trace!(
+            message = format!("0x{:04x}", message.message),
+            w = message.wParam,
+            l = message.lParam,
+            "The window was sent a message"
+        );
+
         if message.message == TRAY_MESSAGE {
             // The shell packs which mouse message it was into the low word of
             // the parameter, whatever else is in the rest of it.
-            let pressed = match (message.lParam as u32) & 0xffff {
+            let said = (message.lParam as u32) & 0xffff;
+
+            // **What the shell said, whichever way it says it.** Left in at
+            // trace, because the one thing that cannot be worked out by reading
+            // this file is what actually arrives when somebody presses the icon:
+            // the menu is known to open when it is asked to, so a menu that never
+            // appears is a message that never came, and this is the line that
+            // tells the two apart. `RUST_LOG=systray=trace`.
+            tracing::trace!(
+                said = format!("0x{said:04x}"),
+                "The shell said something about the icon"
+            );
+
+            let pressed = match said {
                 WM_LBUTTONUP => Some(Action::Open),
-                WM_RBUTTONUP => match menu(window.0) {
-                    Some(OPEN) => Some(Action::Open),
-                    Some(RESTART) => Some(Action::Restart),
-                    Some(QUIT) => Some(Action::Quit),
-                    _ => None,
-                },
+                // **Two ways of saying one thing.** An icon registered without a
+                // version gets the raw mouse message, and a shell that has moved
+                // on sends `WM_CONTEXTMENU` for the press that asks for a menu.
+                // Both are answered, because which one arrives is the shell's
+                // choice rather than livemix's, and a tray whose menu depends on
+                // that is a tray whose menu sometimes is not there.
+                //
+                // Showing it answers nothing by itself: what was chosen arrives
+                // afterwards as its own message.
+                WM_RBUTTONUP | WM_CONTEXTMENU => {
+                    show(menu.0, window.0);
+                    None
+                }
                 _ => None,
             };
 
@@ -558,12 +701,36 @@ fn serve(
                     tracing::debug!("The shell would not update the tray icon");
                 }
             }
-        } else {
-            // SAFETY: A message just taken out of this thread's own queue.
-            unsafe {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
+        } else if message.message == WM_MENUCOMMAND {
+            // `MNS_NOTIFYBYPOS` names the item by where it sits rather than by
+            // an identifier, and the menu it sits in comes along so a second
+            // menu could be told apart from this one.
+            let pressed = match message.wParam {
+                OPEN_AT => Some(Action::Open),
+                RESTART_AT => Some(Action::Restart),
+                QUIT_AT => Some(Action::Quit),
+                _ => None,
+            };
+
+            if let Some(pressed) = pressed
+                && actions.try_send(pressed).is_err()
+            {
+                tracing::debug!("Nobody is listening for tray presses");
             }
+        }
+
+        // **Everything else goes on to the window.** A loop that keeps the
+        // messages it recognises is a window that never hears them, and a window
+        // has plenty to do with them besides what this file does: a menu alone
+        // needs its whole opening and closing sequence to reach `DefWindowProcW`,
+        // and it takes no input at all if it does not — the items do not even
+        // light up under the pointer. Only the two the procedure re-posts are
+        // held back, and only because handing those back is a loop.
+        //
+        // SAFETY: A message just taken out of this thread's own queue.
+        unsafe {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
         }
     }
 
@@ -764,7 +931,9 @@ mod serve_tests {
             )
         });
 
-        let window = window.blocking_recv().expect("the thread should report a window") as super::HWND;
+        let window = window
+            .blocking_recv()
+            .expect("the thread should report a window") as super::HWND;
 
         // Top-level: `EnumWindows` walks top-level windows only, so a message-only
         // window is not in it.
