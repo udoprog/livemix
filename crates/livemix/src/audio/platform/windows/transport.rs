@@ -277,9 +277,32 @@ fn hermite(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
 /// Proportional and deliberately slow. The error being corrected is parts per
 /// million, so the loop has all the time in the world, and a fast one would turn
 /// ordinary jitter into audible pitch movement.
+///
+/// # The reading is a block noisier than the thing being measured
+///
+/// **The fill is read once a cycle, just before the block is taken, and it moves
+/// by a whole packet whenever a wake carries two instead of one.** That is
+/// ordinary scheduler behaviour on any busy machine, and it is measurement noise
+/// rather than drift — the average over a second is what the two crystals are
+/// actually doing. Fed to the proportional term raw it was neither slow nor
+/// gentle: a couple of frames of error already saturated the guard, so the ratio
+/// slammed between its ends on jitter alone, which is precisely the audible
+/// pitch movement this was meant to avoid.
+///
+/// So the fill is filtered first, and the gain is then set against the filter
+/// rather than against the reading: [`Drift::SMOOTHING`] decides how long a
+/// window the fill is averaged over, and [`Drift::GAIN`] is the value that
+/// leaves the loop critically damped at that window — no overshoot to ring back
+/// out of, which on a pitch is a wobble rather than a settle.
 struct Drift {
     ratio: f64,
     target: f64,
+    /// The filtered fill, in frames.
+    ///
+    /// `None` until the first reading, which it then *starts* from rather than
+    /// walking up to from zero — an average that began at nothing would spend
+    /// its first window telling the loop the FIFO was empty when it was not.
+    average: Option<f64>,
 }
 
 impl Drift {
@@ -291,14 +314,32 @@ impl Drift {
     /// wrong, and the FIFO bound is what catches that.
     const RANGE: f64 = 0.005;
 
-    /// How hard to correct. Small: the loop is fed once per cycle, so even this
-    /// converges in a second or two, and anything brisker is pitch modulation.
-    const GAIN: f64 = 0.02;
+    /// How much of each reading the filtered fill takes on.
+    ///
+    /// A five-hundred-cycle window, which is a few seconds at the periods
+    /// livemix opens endpoints at. Long enough that a wake carrying an extra
+    /// packet moves the average by half a frame, and short enough that a device
+    /// which really is drifting is answered while the FIFO still has room.
+    const SMOOTHING: f64 = 0.002;
+
+    /// How hard to correct, against the *filtered* fill.
+    ///
+    /// **Set by [`SMOOTHING`](Self::SMOOTHING), not chosen beside it.** The fill
+    /// moves by roughly `GAIN / 1.5` of its error per cycle while the average
+    /// moves by `SMOOTHING` of it, and those two poles are critically damped
+    /// when the first is a quarter of the second — anything brisker is a loop
+    /// that overshoots and rings, and a ringing loop is a wobbling pitch.
+    ///
+    /// What it costs is a standing error: a card out by fifty parts per million
+    /// settles about a millisecond above target rather than on it, which the
+    /// FIFO has room for several times over.
+    const GAIN: f64 = 0.00075;
 
     fn new(target: usize) -> Self {
         Self {
             ratio: 1.0,
             target: target as f64,
+            average: None,
         }
     }
 
@@ -308,9 +349,18 @@ impl Drift {
             return 1.0;
         }
 
+        let fill = fill as f64;
+
+        let average = match self.average {
+            Some(average) => average + (fill - average) * Self::SMOOTHING,
+            None => fill,
+        };
+
+        self.average = Some(average);
+
         // Positive when the FIFO is fuller than wanted, which means the input
         // side is running fast and should be read faster to match.
-        let error = (fill as f64 - self.target) / self.target;
+        let error = (average - self.target) / self.target;
 
         self.ratio = (1.0 + error * Self::GAIN).clamp(1.0 - Self::RANGE, 1.0 + Self::RANGE);
         self.ratio
@@ -1634,6 +1684,92 @@ mod tests {
                 "the target at {duration} leaves no room for a late wake"
             );
         }
+    }
+
+    /// **Ordinary scheduler jitter must not become a pitch shift.**
+    ///
+    /// The fill is read once a cycle just before the block is taken, so it moves
+    /// by a whole packet whenever a wake carries two instead of one. Fed to the
+    /// proportional term raw, a couple of frames of error already saturated the
+    /// guard — so the ratio slammed between ±0.5%, about eight cents, on a
+    /// machine that was merely busy. Asked over a run of readings rather than at
+    /// one, which is the only way this shows.
+    #[test]
+    fn ordinary_jitter_does_not_move_the_pitch() {
+        let duration = 480;
+        let held = target(duration);
+        let mut drift = Drift::new(held);
+
+        // A whole block either side of the target, alternating: what two packets
+        // arriving on one wake look like, over and over.
+        let mut worst = 0.0f64;
+
+        for cycle in 0..8_000 {
+            let fill = match cycle % 2 {
+                0 => held + duration,
+                _ => held - duration,
+            };
+
+            let ratio = drift.ratio(fill);
+
+            // Past the window the average is taken over, so what is left is the
+            // jitter rather than the loop finding its feet.
+            if cycle > 4_000 {
+                worst = worst.max((ratio - 1.0).abs());
+            }
+        }
+
+        assert!(
+            worst < 20e-6,
+            "a block of jitter moved the ratio by {} parts per million",
+            worst * 1e6
+        );
+    }
+
+    /// **And it is still a loop.** Filtering the reading must not stop a fill
+    /// that is genuinely off target from being corrected — the standing error a
+    /// gentle loop leaves is the price, and it is paid in a millisecond of fill
+    /// rather than in pitch.
+    #[test]
+    fn a_fill_that_is_really_off_target_is_still_corrected() {
+        let duration = 480;
+        let held = target(duration);
+
+        // The same jitter as above, about a mean a quarter of a block high.
+        let bias = duration / 4;
+        let mut drift = Drift::new(held);
+        let mut ratio = 1.0;
+
+        for cycle in 0..8_000 {
+            let fill = match cycle % 2 {
+                0 => held + bias + duration,
+                _ => held + bias - duration,
+            };
+
+            ratio = drift.ratio(fill);
+        }
+
+        assert!(ratio > 1.0, "a FIFO above target was not read faster");
+
+        // Proportional, so where it settles says what the standing error is: the
+        // mean fill is a quarter of a block high and the ratio answers for it.
+        // Within what is left of the jitter after the filter, which is under a
+        // hundredth of the correction itself.
+        let expect = 1.0 + (bias as f64 / held as f64) * Drift::GAIN;
+        assert!(
+            (ratio - expect).abs() < 1e-6,
+            "the loop settled at {ratio}, not {expect}"
+        );
+
+        // Below target it goes the other way, from the same start.
+        let mut drift = Drift::new(held);
+        let mut ratio = 1.0;
+
+        for _ in 0..8_000 {
+            ratio = drift.ratio(held - bias);
+        }
+
+        assert!(ratio < 1.0, "a FIFO below target was not read slower");
     }
 
     /// **The loop pushes the ratio the way that closes the gap**, and never
