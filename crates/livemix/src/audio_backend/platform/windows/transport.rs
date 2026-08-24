@@ -32,7 +32,6 @@
 //! came — and reaching it now means something other than drift is wrong.
 
 use std::collections::{HashMap, VecDeque};
-use std::ops::Range;
 
 use anyhow::Result;
 use windows_sys::Win32::Foundation::HANDLE;
@@ -282,8 +281,6 @@ struct Input {
     /// The loop holding this endpoint`s FIFO against the render clock.
     drift: Drift,
     blocks: Vec<Vec<f32>>,
-    /// The transport port index this endpoint's first channel sits at.
-    base: usize,
 }
 
 /// One render endpoint, and the block each of its channels is being given.
@@ -294,17 +291,57 @@ struct Output {
     channels: usize,
     fifo: Fifo,
     blocks: Vec<Vec<f32>>,
-    base: usize,
+}
+
+/// Which endpoint channel each transport port index names, per direction.
+///
+/// **One entry per port handed out, and several entries may name one endpoint
+/// channel.** That is what makes a channel splittable, and it is the shape
+/// PipeWire has always had: there a device port is *linked* to as many client
+/// ports as somebody draws, and the daemon copies the block to each of them on
+/// the way in and sums them on the way out. This is the same arrangement with
+/// the daemon's part written out here.
+///
+/// Indices used to be worked out as `base + channel` off the endpoint, so an
+/// endpoint channel *was* a port and two strips patched to one capture channel
+/// had one port between them. The mixer resolves a port to a single strip
+/// channel — see [`crate::mixer::ChannelIndex`], which is right, since on
+/// PipeWire every strip channel has a graph port of its own — so the second
+/// patch took the first one's audio and left its cell ticked over silence.
+#[derive(Default)]
+struct Ports {
+    inputs: Vec<(usize, usize)>,
+    outputs: Vec<(usize, usize)>,
+}
+
+impl Ports {
+    /// One direction's table.
+    fn side(&mut self, direction: api::Direction) -> &mut Vec<(usize, usize)> {
+        match direction {
+            api::Direction::Input => &mut self.inputs,
+            api::Direction::Output => &mut self.outputs,
+        }
+    }
+
+    /// Hand out a port naming channel `channel` of the endpoint at `at`.
+    ///
+    /// **A fresh port every time, even on a channel that already has one.** That
+    /// is the whole of the split: the caller decides that a channel is worth
+    /// another port, and this never folds two asks into one.
+    fn bind(&mut self, direction: api::Direction, at: usize, channel: usize) -> PortIndex {
+        let ports = self.side(direction);
+        let index = PortIndex::new(ports.len() as u32);
+        ports.push((at, channel));
+        index
+    }
 }
 
 /// The mixer's view of however many endpoints are open.
-///
-/// Port indices are handed out densely per direction and per channel — an
-/// endpoint's channels are contiguous from its `base` — which is the shape
-/// PipeWire ends up assigning and what [`crate::mixer::ChannelIndex`] expects.
 pub(super) struct Endpoints {
     inputs: Vec<Input>,
     outputs: Vec<Output>,
+    /// What each transport port index names. See [`Ports`].
+    ports: Ports,
     rate: u32,
     duration: usize,
     cycle: u32,
@@ -318,6 +355,7 @@ impl Endpoints {
         Self {
             inputs: Vec::new(),
             outputs: Vec::new(),
+            ports: Ports::default(),
             rate,
             duration,
             cycle: 1,
@@ -335,10 +373,14 @@ impl Endpoints {
         self.rate
     }
 
-    /// Take on a capture endpoint, answering the port indices its channels got.
-    pub(super) fn add_input(&mut self, endpoint: String, stream: Stream) -> Range<usize> {
+    /// Take on a capture endpoint, answering where it sits.
+    ///
+    /// No port comes with it: a port is what a *binding* gets, so an endpoint
+    /// nothing is patched to is opened, clocked and drained without ever being
+    /// visited. See [`Endpoints::bind`].
+    pub(super) fn add_input(&mut self, endpoint: String, stream: Stream) -> usize {
         let channels = usize::from(stream.layout().channels).max(1);
-        let base = self.inputs.iter().map(|i| i.channels).sum();
+        let at = self.inputs.len();
 
         self.inputs.push(Input {
             stream,
@@ -349,16 +391,15 @@ impl Endpoints {
             // which is what the FIFO is for once the rates are matched.
             drift: Drift::new(self.duration * Fifo::LIMIT / 2),
             blocks: vec![vec![0.0; self.duration]; channels],
-            base,
         });
 
-        base..base + channels
+        at
     }
 
-    /// Take on a render endpoint, answering the port indices its channels got.
-    pub(super) fn add_output(&mut self, endpoint: String, stream: Stream) -> Range<usize> {
+    /// Take on a render endpoint, answering where it sits.
+    pub(super) fn add_output(&mut self, endpoint: String, stream: Stream) -> usize {
         let channels = usize::from(stream.layout().channels).max(1);
-        let base = self.outputs.iter().map(|o| o.channels).sum();
+        let at = self.outputs.len();
 
         self.outputs.push(Output {
             stream,
@@ -366,10 +407,38 @@ impl Endpoints {
             channels,
             fifo: Fifo::new(channels, self.duration),
             blocks: vec![vec![0.0; self.duration]; channels],
-            base,
         });
 
-        base..base + channels
+        at
+    }
+
+    /// Hand out a transport port on one channel of one open endpoint.
+    ///
+    /// **A fresh port every time, even on a channel that already has one**, which
+    /// is the whole of what lets an endpoint channel be split: two strips patched
+    /// to one capture channel get a port each, and the mixer goes on resolving
+    /// one port to one strip channel. The copying and the summing that used to
+    /// have nowhere to happen are [`Transport::inputs`] and [`Transport::publish`]
+    /// below.
+    ///
+    /// `None` where the endpoint has no such channel, which is a rule naming a
+    /// channel of a device that has since been replaced by one with fewer.
+    pub(super) fn bind(
+        &mut self,
+        direction: api::Direction,
+        at: usize,
+        channel: usize,
+    ) -> Option<PortIndex> {
+        let channels = match direction {
+            api::Direction::Input => self.inputs.get(at)?.channels,
+            api::Direction::Output => self.outputs.get(at)?.channels,
+        };
+
+        if channel >= channels {
+            return None;
+        }
+
+        Some(self.ports.bind(direction, at, channel))
     }
 
     /// Give back every open stream, by what it was opened for.
@@ -530,6 +599,26 @@ fn ready_for(
         && outputs.into_iter().all(|frames| frames + duration <= bound)
 }
 
+/// Sum one published block into what an endpoint channel is carrying.
+///
+/// **Summed, not written.** Two strips patched to one speaker channel hold a
+/// port each and publish their own block, and what the device carries is both of
+/// them — the mix PipeWire's own device port does when two links land on it.
+/// Every block is left `duration` long and zeroed by [`Transport::end_cycle`], so
+/// the first publisher of a cycle adds onto silence and a channel nobody
+/// publishes to stays silent.
+///
+/// Separated from [`Transport::publish`] for the same reason [`ready_for`] is
+/// separated from [`Endpoints::ready`]: it is a rule about blocks rather than
+/// about devices, and the case that matters needs no sound card to state.
+fn mix_into(block: &mut [f32], samples: &[f32]) {
+    let len = block.len().min(samples.len());
+
+    for (block, sample) in block[..len].iter_mut().zip(&samples[..len]) {
+        *block += *sample;
+    }
+}
+
 /// The sources feeding one input port, which on an endpoint is exactly one.
 ///
 /// A WASAPI capture endpoint is a device, not a graph: there is one thing
@@ -598,21 +687,24 @@ impl Transport for Endpoints {
                 .take_resampled(duration, ratio, &mut input.blocks);
         }
 
-        for input in &self.inputs {
-            for (channel, block) in input.blocks.iter().enumerate() {
-                let mut one = One(Some(block.as_slice()));
-                visit(PortIndex::new((input.base + channel) as u32), &mut one);
-            }
+        // One visit per *port*, not per endpoint channel. A channel two strips
+        // are patched to has two ports and is handed to both, which is the copy
+        // PipeWire makes when a device port is linked twice.
+        for (index, &(at, channel)) in self.ports.inputs.iter().enumerate() {
+            let Some(block) = self.inputs.get(at).and_then(|i| i.blocks.get(channel)) else {
+                continue;
+            };
+
+            let mut one = One(Some(block.as_slice()));
+            visit(PortIndex::new(index as u32), &mut one);
         }
 
         Ok(())
     }
 
     fn output_ports(&self, visit: &mut dyn FnMut(PortIndex)) {
-        for output in &self.outputs {
-            for channel in 0..output.channels {
-                visit(PortIndex::new((output.base + channel) as u32));
-            }
+        for index in 0..self.ports.outputs.len() {
+            visit(PortIndex::new(index as u32));
         }
     }
 
@@ -624,14 +716,11 @@ impl Transport for Endpoints {
     }
 
     fn acquire(&mut self, port: PortIndex, _: u32) -> Result<(Acquired, usize), Acquire> {
-        let index = port.index();
+        let Some(&(at, channel)) = self.ports.outputs.get(port.index()) else {
+            return Err(Acquire::Unnegotiated);
+        };
 
-        let Some((at, output)) = self
-            .outputs
-            .iter()
-            .enumerate()
-            .find(|(_, o)| index >= o.base && index < o.base + o.channels)
-        else {
+        let Some(output) = self.outputs.get(at) else {
             return Err(Acquire::Unnegotiated);
         };
 
@@ -641,7 +730,6 @@ impl Transport for Endpoints {
             return Err(Acquire::Busy);
         }
 
-        let channel = index - output.base;
         let handle = Acquired::new(self.acquired.len() as u32);
         self.acquired.push((at, channel));
 
@@ -661,9 +749,7 @@ impl Transport for Endpoints {
             return 0;
         };
 
-        block.clear();
-        block.extend_from_slice(samples);
-        block.resize(self.duration, 0.0);
+        mix_into(block, samples);
 
         // Nothing here is a peer that can fall behind: the device either took the
         // last block or the FIFO is holding it, and the FIFO is what `acquire`
@@ -676,7 +762,65 @@ impl Transport for Endpoints {
 mod tests {
     use std::iter::empty;
 
-    use super::{Drift, Endpoints, Fifo, Stream, Transport, hermite, ready_for};
+    use super::{Drift, Endpoints, Fifo, Ports, Stream, Transport, hermite, mix_into, ready_for};
+
+    /// **One endpoint channel, two strips, a port each.**
+    ///
+    /// A port used to be worked out as `base + channel` off the endpoint, so an
+    /// endpoint channel *was* a port and two strips patched to one capture
+    /// channel had one port between them. The mixer resolves a port to a single
+    /// strip channel — rightly, since on PipeWire every strip channel has a graph
+    /// port of its own — so the second patch took the first one's audio and left
+    /// its cell ticked over silence.
+    #[test]
+    fn a_channel_may_be_bound_more_than_once() {
+        let mut ports = Ports::default();
+
+        let first = ports.bind(api::Direction::Input, 0, 1);
+        let second = ports.bind(api::Direction::Input, 0, 1);
+
+        assert_ne!(first, second, "the second patch took the first one's port");
+
+        // And both name the channel they were bound to, so the block reaches
+        // each of them.
+        assert_eq!(ports.inputs[first.index()], (0, 1));
+        assert_eq!(ports.inputs[second.index()], (0, 1));
+    }
+
+    /// **The two directions are separate spaces.** `Endpoints` counts inputs and
+    /// outputs from zero apiece, so the first capture port and the first render
+    /// port are both index zero and are not the same thing at all.
+    #[test]
+    fn the_two_directions_count_from_zero_apiece() {
+        let mut ports = Ports::default();
+
+        let capture = ports.bind(api::Direction::Input, 0, 0);
+        let render = ports.bind(api::Direction::Output, 0, 0);
+
+        assert_eq!(capture, render);
+        assert_eq!(ports.inputs.len(), 1);
+        assert_eq!(ports.outputs.len(), 1);
+    }
+
+    /// **Two strips into one speaker channel are heard together**, which is what
+    /// the device port does on PipeWire when two links land on it. Written rather
+    /// than summed, the second publisher of a cycle would replace the first.
+    #[test]
+    fn publishing_twice_into_one_channel_sums() {
+        // As `end_cycle` leaves it: `duration` long and silent.
+        let mut block = vec![0.0f32; 4];
+
+        mix_into(&mut block, &[1.0, 1.0, 1.0, 1.0]);
+        mix_into(&mut block, &[0.25, 0.25, 0.25, 0.25]);
+
+        assert_eq!(block, [1.25, 1.25, 1.25, 1.25]);
+
+        // A block shorter than the cycle leaves the rest of it as it was, which
+        // for the first publisher is the silence it started from.
+        let mut short = vec![0.0f32; 4];
+        mix_into(&mut short, &[2.0, 2.0]);
+        assert_eq!(short, [2.0, 2.0, 0.0, 0.0]);
+    }
 
     /// **Interleaving is where a stereo desk silently becomes a mono one.** Round
     /// tripping a known pattern is what says the two halves agree with each

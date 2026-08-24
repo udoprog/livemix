@@ -528,11 +528,10 @@ impl Control {
 
         // **Stable, because the rules are walked out of a map.** Which order they
         // come in decides which endpoint is opened first and so what transport
-        // index each one lands on, and — where two strips name one endpoint
-        // channel — which of them ends up carrying it. Left to the map that came
-        // out differently on every repatch, so patching one strip could move the
-        // audio of another, and unpatching could move it back. Sorted, the same
-        // desk binds the same way every time.
+        // port each binding lands on. Left to the map that came out differently
+        // on every repatch, so patching one strip could move the audio of
+        // another, and unpatching could move it back. Sorted, the same desk binds
+        // the same way every time.
         bindings.sort_by(|a, b| {
             (&a.endpoint, a.endpoint_channel, a.port, a.port_channel).cmp(&(
                 &b.endpoint,
@@ -556,8 +555,7 @@ impl Control {
         &mut self,
         mixer: &mut Processor,
         rate: u32,
-        indices: &HashMap<(String, usize, Direction), PortIndex>,
-        bindings: &[Binding],
+        bindings: &[(Binding, PortIndex)],
     ) {
         // **Taken down before they are put up.** The index maps a transport
         // index to a strip and a channel, so a binding that moved would
@@ -582,47 +580,16 @@ impl Control {
             }
         }
 
-        // **One endpoint channel feeds one strip channel, and no more.** What the
-        // mixer is told is a transport index, and `ChannelIndex` holds one strip
-        // and one channel per index — so a second strip patched to the same
-        // capture channel does not split it, it takes it, and the first goes
-        // quiet with its cell still ticked. Said out loud rather than left to be
-        // discovered, since nothing else about the desk shows it.
-        // Keyed by direction as well as by index, because the two are separate
-        // spaces: `Endpoints` counts inputs and outputs from zero apiece, so
-        // input 0 and output 0 are both `PortIndex(0)` and are not the same
-        // thing at all. Keyed on the index alone, the first output binding
-        // collided with the first input one and was refused.
-        let mut taken: HashMap<(PortIndex, Direction), (ApiPortId, usize)> = HashMap::new();
-
-        for binding in bindings {
-            let key = (
-                binding.endpoint.clone(),
-                binding.endpoint_channel,
-                binding.direction,
-            );
-
-            let Some(&index) = indices.get(&key) else {
-                continue;
-            };
-
-            if let Some(&(port, channel)) = taken.get(&(index, binding.direction)) {
-                tracing::warn!(
-                    endpoint = %binding.endpoint,
-                    endpoint_channel = binding.endpoint_channel,
-                    carrying = ?(port, channel),
-                    refused = ?(binding.port, binding.port_channel),
-                    "An endpoint channel can only feed one strip channel; \
-                     the second patch on it is being ignored"
-                );
-
-                continue;
-            }
-
-            taken.insert(
-                (index, binding.direction),
-                (binding.port, binding.port_channel),
-            );
+        // **Every binding arrives with a transport port of its own**, so an
+        // endpoint channel two strips are patched to is two ports and each strip
+        // gets one. It used to be one port per endpoint *channel*, which the
+        // mixer resolves to a single strip channel — rightly, since on PipeWire
+        // every strip channel has a graph port of its own — so the second patch
+        // took the first one's audio and left its cell ticked over silence. That
+        // was refused and logged here; there is nothing left to refuse. See
+        // `Endpoints::bind`.
+        for (binding, index) in bindings {
+            let index = *index;
 
             let Some(mapping) = self.to_port.get_mut(&binding.port) else {
                 continue;
@@ -866,8 +833,6 @@ pub(super) mod binding_tests {
     /// stops being fed rather than going on carrying whatever index it had.
     #[test]
     fn rebinding_takes_down_what_is_no_longer_named() {
-        use std::collections::HashMap;
-
         use crate::mixer::{PortIndex, Processor};
 
         use super::Binding;
@@ -893,19 +858,18 @@ pub(super) mod binding_tests {
             data.channels.push(crate::mixer::PortChannel::default());
         }
 
-        let mut indices = HashMap::new();
+        let bound = [(
+            Binding {
+                endpoint: "mic".to_owned(),
+                endpoint_channel: 0,
+                port,
+                port_channel: 0,
+                direction: Direction::Input,
+            },
+            PortIndex::new(3),
+        )];
 
-        indices.insert(("mic".to_owned(), 0, Direction::Input), PortIndex::new(3));
-
-        let bound = [Binding {
-            endpoint: "mic".to_owned(),
-            endpoint_channel: 0,
-            port,
-            port_channel: 0,
-            direction: Direction::Input,
-        }];
-
-        control.rebind(&mut mixer, 48_000, &indices, &bound);
+        control.rebind(&mut mixer, 48_000, &bound);
 
         assert_eq!(
             mixer.input_channels.get(PortIndex::new(3)),
@@ -923,7 +887,7 @@ pub(super) mod binding_tests {
         );
 
         // And with nothing named, the index is empty again.
-        control.rebind(&mut mixer, 48_000, &indices, &[]);
+        control.rebind(&mut mixer, 48_000, &[]);
 
         assert_eq!(
             mixer.input_channels.get(PortIndex::new(3)),
@@ -1197,7 +1161,6 @@ mod order_tests {
 
 #[cfg(test)]
 mod direction_tests {
-    use std::collections::HashMap;
 
     use api::{Direction, PortId as ApiPortId};
 
@@ -1206,11 +1169,11 @@ mod direction_tests {
 
     /// **An input index and an output index are not the same index.**
     ///
-    /// `Endpoints` counts each direction from zero, so the first capture channel
-    /// and the first render channel are both `PortIndex(0)` while referring to
-    /// entirely different transports. Anything that watches which indices are
-    /// spoken for has to say which side it means, or the first output binding
-    /// looks like a second claim on the first input one and is thrown away.
+    /// `Endpoints` counts each direction from zero, so the first capture port and
+    /// the first render port are both `PortIndex(0)` while naming entirely
+    /// different transports. Anything here that keyed on the index alone would
+    /// read the first output binding as a second claim on the first input one and
+    /// throw it away, which is what an earlier pass did.
     #[test]
     fn the_two_directions_do_not_share_an_index_space() {
         let input = ApiPortId::new(1);
@@ -1240,28 +1203,30 @@ mod direction_tests {
             .push(crate::mixer::PortChannel::default());
 
         // Both sides land on index zero, which is exactly the case in hand.
-        let mut indices = HashMap::new();
-        indices.insert(("mic".to_owned(), 0, Direction::Input), PortIndex::new(0));
-        indices.insert(("spk".to_owned(), 0, Direction::Output), PortIndex::new(0));
-
         let bindings = [
-            Binding {
-                endpoint: "mic".to_owned(),
-                endpoint_channel: 0,
-                port: input,
-                port_channel: 0,
-                direction: Direction::Input,
-            },
-            Binding {
-                endpoint: "spk".to_owned(),
-                endpoint_channel: 0,
-                port: output,
-                port_channel: 0,
-                direction: Direction::Output,
-            },
+            (
+                Binding {
+                    endpoint: "mic".to_owned(),
+                    endpoint_channel: 0,
+                    port: input,
+                    port_channel: 0,
+                    direction: Direction::Input,
+                },
+                PortIndex::new(0),
+            ),
+            (
+                Binding {
+                    endpoint: "spk".to_owned(),
+                    endpoint_channel: 0,
+                    port: output,
+                    port_channel: 0,
+                    direction: Direction::Output,
+                },
+                PortIndex::new(0),
+            ),
         ];
 
-        control.rebind(&mut mixer, 48_000, &indices, &bindings);
+        control.rebind(&mut mixer, 48_000, &bindings);
 
         for (port, side) in [(input, "input"), (output, "output")] {
             assert_eq!(
@@ -1275,7 +1240,6 @@ mod direction_tests {
 
 #[cfg(test)]
 mod fan_out_tests {
-    use std::collections::HashMap;
 
     use api::{Direction, PortId as ApiPortId};
 
@@ -1309,20 +1273,25 @@ mod fan_out_tests {
             .channels
             .push(crate::mixer::PortChannel::default());
 
-        // Two render endpoints, so two transport indices.
-        let mut indices = HashMap::new();
-        indices.insert(("spk".to_owned(), 0, Direction::Output), PortIndex::new(0));
-        indices.insert(("line".to_owned(), 0, Direction::Output), PortIndex::new(1));
+        // Two render endpoints, so two transport ports.
+        let bindings = ["spk", "line"]
+            .into_iter()
+            .enumerate()
+            .map(|(at, endpoint)| {
+                (
+                    Binding {
+                        endpoint: endpoint.to_owned(),
+                        endpoint_channel: 0,
+                        port,
+                        port_channel: 0,
+                        direction: Direction::Output,
+                    },
+                    PortIndex::new(at as u32),
+                )
+            })
+            .collect::<Vec<_>>();
 
-        let bindings = ["spk", "line"].map(|endpoint| Binding {
-            endpoint: endpoint.to_owned(),
-            endpoint_channel: 0,
-            port,
-            port_channel: 0,
-            direction: Direction::Output,
-        });
-
-        control.rebind(&mut mixer, 48_000, &indices, &bindings);
+        control.rebind(&mut mixer, 48_000, &bindings);
 
         assert_eq!(
             control.to_port[&port].channels[0],
@@ -1363,19 +1332,24 @@ mod fan_out_tests {
             .channels
             .push(crate::mixer::PortChannel::default());
 
-        let mut indices = HashMap::new();
-        indices.insert(("mic".to_owned(), 0, Direction::Input), PortIndex::new(0));
-        indices.insert(("line".to_owned(), 0, Direction::Input), PortIndex::new(1));
+        let bindings = ["mic", "line"]
+            .into_iter()
+            .enumerate()
+            .map(|(at, endpoint)| {
+                (
+                    Binding {
+                        endpoint: endpoint.to_owned(),
+                        endpoint_channel: 0,
+                        port,
+                        port_channel: 0,
+                        direction: Direction::Input,
+                    },
+                    PortIndex::new(at as u32),
+                )
+            })
+            .collect::<Vec<_>>();
 
-        let bindings = ["mic", "line"].map(|endpoint| Binding {
-            endpoint: endpoint.to_owned(),
-            endpoint_channel: 0,
-            port,
-            port_channel: 0,
-            direction: Direction::Input,
-        });
-
-        control.rebind(&mut mixer, 48_000, &indices, &bindings);
+        control.rebind(&mut mixer, 48_000, &bindings);
 
         assert_eq!(
             control.to_port[&port].channels[0],

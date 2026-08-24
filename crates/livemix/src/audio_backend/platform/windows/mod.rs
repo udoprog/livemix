@@ -71,7 +71,6 @@ mod stream;
 mod transport;
 
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
 use anyhow::{Context, Result};
 use windows_sys::Win32::Foundation::WAIT_FAILED;
@@ -220,9 +219,9 @@ impl<'a> AudioBackend<'a> {
         let mut running: Option<Endpoints> = None;
 
         'patching: loop {
-            let (mut endpoints, indices, bindings) = self.bind(&control, running.take())?;
+            let (mut endpoints, bound) = self.bind(&control, running.take())?;
 
-            control.rebind(&mut self.inner, endpoints.rate(), &indices, &bindings);
+            control.rebind(&mut self.inner, endpoints.rate(), &bound);
 
             // **Built before anything is started.** A running stream is one the
             // device is already signalling, and events raised before there is a
@@ -350,7 +349,7 @@ impl<'a> AudioBackend<'a> {
         &mut self,
         control: &Control,
         open: Option<Endpoints>,
-    ) -> Result<(Endpoints, Indices, Vec<Binding>)> {
+    ) -> Result<(Endpoints, Vec<(Binding, PortIndex)>)> {
         let (nodes, ports) = self.publisher.graph();
         let bindings = control.bindings(nodes, ports);
 
@@ -401,22 +400,23 @@ impl<'a> AudioBackend<'a> {
         }
 
         let mut endpoints = Endpoints::new(rate, duration);
-        let mut indices = Indices::new();
+
+        // Where each endpoint that actually opened sits, so a binding can be
+        // given a port on it.
+        let mut open: HashMap<(String, api::Direction), usize> = HashMap::new();
+
+        // Every endpoint that has been tried, which is not the same set: one that
+        // failed to open must not be tried again by the next binding naming it.
+        let mut opened = HashSet::new();
 
         if let Some((id, stream)) = render {
-            let channels = endpoints.add_output(id.clone(), stream);
-            record(&mut indices, &id, api::Direction::Output, channels);
+            let at = endpoints.add_output(id.clone(), stream);
+            opened.insert((id.clone(), api::Direction::Output));
+            open.insert((id, api::Direction::Output), at);
         }
 
         // Every other endpoint a binding names, opened once however many strips
         // are patched to it.
-        let mut opened = HashSet::new();
-
-        // The clock is already open and already recorded.
-        if let Some(first) = indices.keys().next().cloned() {
-            opened.insert((first.0, first.2));
-        }
-
         for binding in &bindings {
             if !opened.insert((binding.endpoint.clone(), binding.direction)) {
                 continue;
@@ -456,22 +456,48 @@ impl<'a> AudioBackend<'a> {
 
             // An input of the desk is fed by a capture endpoint, and an output of
             // the desk feeds a render one — the same inversion `publish` draws.
-            let channels = match binding.direction {
+            let at = match binding.direction {
                 api::Direction::Input => endpoints.add_input(binding.endpoint.clone(), stream),
                 api::Direction::Output => endpoints.add_output(binding.endpoint.clone(), stream),
             };
 
-            record(&mut indices, &binding.endpoint, binding.direction, channels);
+            open.insert((binding.endpoint.clone(), binding.direction), at);
+        }
+
+        // **One transport port per binding**, rather than one per endpoint
+        // channel. That is what lets two strips share an endpoint channel: they
+        // get a port each, and the mixer goes on resolving one port to one strip
+        // channel — which is what it does on PipeWire, where each strip channel
+        // has a graph port of its own. See `Endpoints::bind`.
+        let mut bound = Vec::with_capacity(bindings.len());
+
+        for binding in bindings {
+            let Some(&at) = open.get(&(binding.endpoint.clone(), binding.direction)) else {
+                continue;
+            };
+
+            let Some(index) = endpoints.bind(binding.direction, at, binding.endpoint_channel)
+            else {
+                tracing::warn!(
+                    endpoint = %binding.endpoint,
+                    channel = binding.endpoint_channel,
+                    "A strip is patched to a channel this endpoint has not got"
+                );
+
+                continue;
+            };
+
+            bound.push((binding, index));
         }
 
         tracing::info!(
             rate,
             duration = endpoints.duration(),
-            bound = bindings.len(),
+            bound = bound.len(),
             "Endpoints opened for what the desk is patched to"
         );
 
-        if bindings.is_empty() {
+        if bound.is_empty() {
             // **Said plainly, because the alternative is a desk that looks alive
             // and is not.** Faders move, meters sit at zero, and this is the one
             // line that explains why.
@@ -481,25 +507,6 @@ impl<'a> AudioBackend<'a> {
             );
         }
 
-        Ok((endpoints, indices, bindings))
-    }
-}
-
-/// Where each channel of each open endpoint landed in the transport, keyed by
-/// what a binding names it with.
-type Indices = HashMap<(String, usize, api::Direction), PortIndex>;
-
-/// Note where each channel of one endpoint landed.
-fn record(
-    indices: &mut Indices,
-    endpoint: &str,
-    direction: api::Direction,
-    channels: Range<usize>,
-) {
-    for (channel, index) in channels.enumerate() {
-        indices.insert(
-            (endpoint.to_owned(), channel, direction),
-            PortIndex::new(index as u32),
-        );
+        Ok((endpoints, bound))
     }
 }
