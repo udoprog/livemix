@@ -209,8 +209,13 @@ impl<'a> AudioBackend<'a> {
         // as it actually stands rather than an empty one.
         control.update(self.client, &mut self.inner)?;
 
+        // Carried from one patching pass to the next, so an endpoint the desk
+        // still asks for keeps the stream it already had. See
+        // [`Endpoints::into_streams`].
+        let mut running: Option<Endpoints> = None;
+
         'patching: loop {
-            let (mut endpoints, indices, bindings) = self.bind(&control)?;
+            let (mut endpoints, indices, bindings) = self.bind(&control, running.take())?;
 
             control.rebind(&mut self.inner, endpoints.rate(), &indices, &bindings);
 
@@ -271,12 +276,22 @@ impl<'a> AudioBackend<'a> {
                     repatch = true;
                 }
 
-                if repatch && control.is_dirty() {
-                    // Whatever is in the FIFOs goes with the streams that were
-                    // carrying it, which is better than carrying it across: the
-                    // last device's audio through the next one's strip is worse
-                    // than a gap.
+                // **`repatch` is the whole question, and the control plane is
+                // only one of the two ways it becomes true.** It used to have to
+                // agree — and a device arriving is exactly the case where it has
+                // nothing to say, since nothing about the desk changed, only what
+                // is out there for its rules to match. So plugging in an
+                // interface a rule names did nothing until something unrelated
+                // happened to dirty the desk.
+                if repatch {
+                    // **The set is rebuilt; the devices are not.** Indices are
+                    // positional, so every binding is worked out from scratch —
+                    // but a stream the desk still asks for is handed straight
+                    // back, and only the FIFO in front of it is new. Relinking
+                    // one strip used to stop and start every endpoint, which was
+                    // a gap in the audio of strips nobody had touched.
                     tracing::debug!("Patching changed; opening what the desk now asks for");
+                    running = Some(endpoints);
                     continue 'patching;
                 }
 
@@ -326,9 +341,19 @@ impl<'a> AudioBackend<'a> {
     /// **Only what is bound.** An endpoint nothing is patched to is one livemix
     /// has no business holding open: it would take the device from whatever else
     /// wants it, and carry nothing.
-    fn bind(&mut self, control: &Control) -> Result<(Endpoints, Indices, Vec<Binding>)> {
+    fn bind(
+        &mut self,
+        control: &Control,
+        open: Option<Endpoints>,
+    ) -> Result<(Endpoints, Indices, Vec<Binding>)> {
         let (nodes, ports) = self.publisher.graph();
         let bindings = control.bindings(nodes, ports);
+
+        // What the last pass left running, to be taken back below wherever the
+        // desk still asks for the same endpoint. Whatever is not taken is
+        // dropped at the end of this function, which closes it.
+        let clock = open.as_ref().map(|e| (e.rate(), e.duration()));
+        let mut spare = open.map(Endpoints::into_streams).unwrap_or_default();
 
         // The render endpoint owns the clock, so one has to be picked before
         // anything can be opened at its rate. Whichever the desk is patched to;
@@ -342,7 +367,11 @@ impl<'a> AudioBackend<'a> {
 
         let (rate, duration, render) = match render {
             Some(endpoint) => {
-                let stream = Stream::open(&endpoint, None)?;
+                let stream = match spare.remove(&(endpoint.id.clone(), api::Direction::Output)) {
+                    Some(stream) => stream,
+                    None => Stream::open(&endpoint, None)?,
+                };
+
                 let rate = stream.layout().rate;
                 let duration = stream.period().context("asking the render period")? as usize;
                 (rate, duration, Some((endpoint.id.clone(), stream)))
@@ -352,11 +381,20 @@ impl<'a> AudioBackend<'a> {
             None => (FALLBACK_RATE, FALLBACK_DURATION, None),
         };
 
+        // **Everything else was opened against the old clock.** A stream is
+        // opened asking the engine to convert to the render rate, and a cycle
+        // measured in the render period — so if either moved, what is still
+        // running is running to the wrong measure and has to be opened again.
+        if clock.is_some_and(|clock| clock != (rate, duration)) {
+            tracing::debug!(?clock, rate, duration, "The clock moved; reopening everything");
+            spare.clear();
+        }
+
         let mut endpoints = Endpoints::new(rate, duration);
         let mut indices = Indices::new();
 
         if let Some((id, stream)) = render {
-            let channels = endpoints.add_output(stream);
+            let channels = endpoints.add_output(id.clone(), stream);
             record(&mut indices, &id, api::Direction::Output, channels);
         }
 
@@ -389,24 +427,28 @@ impl<'a> AudioBackend<'a> {
                 continue;
             };
 
-            // Asked for the render rate, so the engine converts rather than
-            // livemix having to; see `Stream::open`.
-            let stream = match Stream::open(&endpoint, Some(rate)) {
-                Ok(stream) => stream,
-                Err(error) => {
-                    tracing::warn!(
-                        endpoint = %endpoint.name,
-                        "Could not open a patched endpoint: {error:#}"
-                    );
-                    continue;
-                }
+            // Carried over where it is already running, and asked for the render
+            // rate otherwise so the engine converts rather than livemix having
+            // to; see `Stream::open`.
+            let stream = match spare.remove(&(binding.endpoint.clone(), binding.direction)) {
+                Some(stream) => stream,
+                None => match Stream::open(&endpoint, Some(rate)) {
+                    Ok(stream) => stream,
+                    Err(error) => {
+                        tracing::warn!(
+                            endpoint = %endpoint.name,
+                            "Could not open a patched endpoint: {error:#}"
+                        );
+                        continue;
+                    }
+                },
             };
 
             // An input of the desk is fed by a capture endpoint, and an output of
             // the desk feeds a render one — the same inversion `publish` draws.
             let channels = match binding.direction {
-                api::Direction::Input => endpoints.add_input(stream),
-                api::Direction::Output => endpoints.add_output(stream),
+                api::Direction::Input => endpoints.add_input(binding.endpoint.clone(), stream),
+                api::Direction::Output => endpoints.add_output(binding.endpoint.clone(), stream),
             };
 
             record(&mut indices, &binding.endpoint, binding.direction, channels);

@@ -314,6 +314,14 @@ impl Stream {
     }
 
     pub(super) fn start(&mut self) -> Result<()> {
+        // **Already running is already started.** A stream carried across a
+        // repatch is one the device never stopped signalling, and asking it to
+        // start again is both an error and a thing to have to think about at
+        // every call site.
+        if self.running {
+            return Ok(());
+        }
+
         // SAFETY: A live, initialized client.
         unsafe {
             com::ok((self.client.vtbl().start)(self.client.as_raw()))

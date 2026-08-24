@@ -99,17 +99,9 @@ pub(super) struct Control {
     tracks: control::TrackScratch,
     /// Every persistent link, as the client last said it.
     wanted: HashMap<GraphLinkId, Wanted>,
-    /// Set when anything that decides a binding moved, so the pass that reopens
-    /// endpoints runs once rather than once per event.
-    dirty: bool,
 }
 
 impl Control {
-    /// Whether anything has happened that changes which endpoints should be open.
-    pub(super) fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
     /// Drain what the client has said and reconcile the mixer against it.
     ///
     /// Returns whether the set of bindings may have moved, which is what tells
@@ -176,7 +168,6 @@ impl Control {
                     // one that widened has a channel a rule was already written
                     // for, and one that narrowed has a channel whose binding has
                     // to come down.
-                    self.dirty = true;
                     moved = true;
                 }
                 ClientEvent::PortRemoved(id) => {
@@ -195,7 +186,6 @@ impl Control {
 
                     control::remove_port(mixer, mapping.slot, mapping.direction);
                     self.slots(mapping.direction).release(mapping.slot);
-                    self.dirty = true;
                     moved = true;
                 }
                 ClientEvent::BusUpdated(bus_id) => {
@@ -277,19 +267,16 @@ impl Control {
                     }
 
                     drop(links);
-                    self.dirty = true;
                     moved = true;
                 }
                 // A reapply is somebody asking for the rules to be tried again,
                 // which here is a rebind: the rule did not change, but what it
                 // matches may have.
                 ClientEvent::GraphLinkReapplied(_) => {
-                    self.dirty = true;
                     moved = true;
                 }
                 ClientEvent::GraphLinkRemoved(_, id) => {
                     self.wanted.remove(&id);
-                    self.dirty = true;
                     moved = true;
                 }
                 ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
@@ -588,7 +575,12 @@ impl Control {
         // capture channel does not split it, it takes it, and the first goes
         // quiet with its cell still ticked. Said out loud rather than left to be
         // discovered, since nothing else about the desk shows it.
-        let mut taken: HashMap<PortIndex, (ApiPortId, usize)> = HashMap::new();
+        // Keyed by direction as well as by index, because the two are separate
+        // spaces: `Endpoints` counts inputs and outputs from zero apiece, so
+        // input 0 and output 0 are both `PortIndex(0)` and are not the same
+        // thing at all. Keyed on the index alone, the first output binding
+        // collided with the first input one and was refused.
+        let mut taken: HashMap<(PortIndex, Direction), (ApiPortId, usize)> = HashMap::new();
 
         for binding in bindings {
             let key = (
@@ -601,7 +593,7 @@ impl Control {
                 continue;
             };
 
-            if let Some(&(port, channel)) = taken.get(&index) {
+            if let Some(&(port, channel)) = taken.get(&(index, binding.direction)) {
                 tracing::warn!(
                     endpoint = %binding.endpoint,
                     endpoint_channel = binding.endpoint_channel,
@@ -614,7 +606,7 @@ impl Control {
                 continue;
             }
 
-            taken.insert(index, (binding.port, binding.port_channel));
+            taken.insert((index, binding.direction), (binding.port, binding.port_channel));
 
             let Some(mapping) = self.to_port.get_mut(&binding.port) else {
                 continue;
@@ -655,7 +647,6 @@ impl Control {
             }
         }
 
-        self.dirty = false;
     }
 }
 
@@ -1164,6 +1155,84 @@ mod order_tests {
                 order(ids),
                 first,
                 "the same desk bound differently depending on insertion order"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod direction_tests {
+    use std::collections::HashMap;
+
+    use api::{Direction, PortId as ApiPortId};
+
+    use super::{Binding, Control, Mapping};
+    use crate::mixer::{PortIndex, Processor};
+
+    /// **An input index and an output index are not the same index.**
+    ///
+    /// `Endpoints` counts each direction from zero, so the first capture channel
+    /// and the first render channel are both `PortIndex(0)` while referring to
+    /// entirely different transports. Anything that watches which indices are
+    /// spoken for has to say which side it means, or the first output binding
+    /// looks like a second claim on the first input one and is thrown away.
+    #[test]
+    fn the_two_directions_do_not_share_an_index_space() {
+        let input = ApiPortId::new(1);
+        let output = ApiPortId::new(2);
+
+        let mut control = Control::default();
+
+        for (port, direction) in [(input, Direction::Input), (output, Direction::Output)] {
+            control.to_port.insert(
+                port,
+                Mapping {
+                    direction,
+                    slot: 0,
+                    channels: vec![None],
+                },
+            );
+        }
+
+        let mut mixer = Processor::new();
+
+        crate::mixer::entry(&mut mixer.inputs, 0)
+            .channels
+            .push(crate::mixer::PortChannel::default());
+
+        crate::mixer::entry(&mut mixer.outputs, 0)
+            .channels
+            .push(crate::mixer::PortChannel::default());
+
+        // Both sides land on index zero, which is exactly the case in hand.
+        let mut indices = HashMap::new();
+        indices.insert(("mic".to_owned(), 0, Direction::Input), PortIndex::new(0));
+        indices.insert(("spk".to_owned(), 0, Direction::Output), PortIndex::new(0));
+
+        let bindings = [
+            Binding {
+                endpoint: "mic".to_owned(),
+                endpoint_channel: 0,
+                port: input,
+                port_channel: 0,
+                direction: Direction::Input,
+            },
+            Binding {
+                endpoint: "spk".to_owned(),
+                endpoint_channel: 0,
+                port: output,
+                port_channel: 0,
+                direction: Direction::Output,
+            },
+        ];
+
+        control.rebind(&mut mixer, 48_000, &indices, &bindings);
+
+        for (port, side) in [(input, "input"), (output, "output")] {
+            assert_eq!(
+                control.to_port[&port].channels[0],
+                Some(PortIndex::new(0)),
+                "the {side} binding should have been kept"
             );
         }
     }

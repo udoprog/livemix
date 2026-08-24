@@ -31,7 +31,7 @@
 //! for whatever the loop cannot absorb — a device that stopped, a wake that never
 //! came — and reaching it now means something other than drift is wrong.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
 use anyhow::Result;
@@ -274,6 +274,9 @@ impl Drift {
 /// being run.
 struct Input {
     stream: Stream,
+    /// What this stream was opened for, so a repatch can recognise it and carry
+    /// it across rather than stopping the device and opening it again.
+    endpoint: String,
     channels: usize,
     fifo: Fifo,
     /// The loop holding this endpoint`s FIFO against the render clock.
@@ -286,6 +289,8 @@ struct Input {
 /// One render endpoint, and the block each of its channels is being given.
 struct Output {
     stream: Stream,
+    /// As [`Input::endpoint`].
+    endpoint: String,
     channels: usize,
     fifo: Fifo,
     blocks: Vec<Vec<f32>>,
@@ -331,12 +336,13 @@ impl Endpoints {
     }
 
     /// Take on a capture endpoint, answering the port indices its channels got.
-    pub(super) fn add_input(&mut self, stream: Stream) -> Range<usize> {
+    pub(super) fn add_input(&mut self, endpoint: String, stream: Stream) -> Range<usize> {
         let channels = usize::from(stream.layout().channels).max(1);
         let base = self.inputs.iter().map(|i| i.channels).sum();
 
         self.inputs.push(Input {
             stream,
+            endpoint,
             channels,
             fifo: Fifo::new(channels, self.duration),
             // Half the bound: room to absorb a late wake in either direction,
@@ -350,12 +356,13 @@ impl Endpoints {
     }
 
     /// Take on a render endpoint, answering the port indices its channels got.
-    pub(super) fn add_output(&mut self, stream: Stream) -> Range<usize> {
+    pub(super) fn add_output(&mut self, endpoint: String, stream: Stream) -> Range<usize> {
         let channels = usize::from(stream.layout().channels).max(1);
         let base = self.outputs.iter().map(|o| o.channels).sum();
 
         self.outputs.push(Output {
             stream,
+            endpoint,
             channels,
             fifo: Fifo::new(channels, self.duration),
             blocks: vec![vec![0.0; self.duration]; channels],
@@ -363,6 +370,31 @@ impl Endpoints {
         });
 
         base..base + channels
+    }
+
+    /// Give back every open stream, by what it was opened for.
+    ///
+    /// **What survives a repatch.** Changing one link rebuilds the whole set —
+    /// the transport indices are positional, so a stream that stays has to be
+    /// put back in the new order rather than left where it was — but rebuilding
+    /// the *set* need not mean reopening the *devices*. A stream handed back
+    /// here has never stopped, so a strip that nobody touched does not hear the
+    /// gap that stopping and starting its endpoint would leave.
+    ///
+    /// What the caller does not take is dropped, which closes it. That is how an
+    /// endpoint nothing is patched to any more goes away.
+    pub(super) fn into_streams(self) -> HashMap<(String, api::Direction), Stream> {
+        let inputs = self
+            .inputs
+            .into_iter()
+            .map(|i| ((i.endpoint, api::Direction::Input), i.stream));
+
+        let outputs = self
+            .outputs
+            .into_iter()
+            .map(|o| ((o.endpoint, api::Direction::Output), o.stream));
+
+        inputs.chain(outputs).collect()
     }
 
     /// Start every endpoint. Nothing signals until this, which is why the wait is
@@ -876,13 +908,13 @@ mod tests {
             .and_then(|e| Stream::open(&e, Some(rate)))
         {
             Ok(capture) if capture.layout().rate == rate => {
-                endpoints.add_input(capture);
+                endpoints.add_input(String::from("capture"), capture);
                 true
             }
             _ => false,
         };
 
-        endpoints.add_output(render);
+        endpoints.add_output(String::from("render"), render);
 
         let handles = endpoints.events().collect::<Vec<_>>();
         endpoints.start().expect("starting the endpoints");
