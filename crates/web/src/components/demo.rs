@@ -195,10 +195,10 @@ fn graph(global: &Global) {
     // one where the signal really is travelling and nothing here asked for it:
     // Firefox's left channel into the first strip, as a patchbay or `pw-link`
     // would leave it.
-    global.foreign_links().borrow_mut().insert(
-        (PortId::new(1), 0, GlobalId::new(37)),
-        GlobalId::new(200),
-    );
+    global
+        .foreign_links()
+        .borrow_mut()
+        .insert((PortId::new(1), 0, GlobalId::new(37)), GlobalId::new(200));
 }
 
 /// The desk every demo is played on: a few channels and somewhere for them to

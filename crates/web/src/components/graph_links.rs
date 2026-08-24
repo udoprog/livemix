@@ -1,7 +1,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
-use api::{Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, Rule, Style};
+use api::{
+    AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, Rule, Style,
+};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -96,13 +98,15 @@ fn cell_at(
     cell
 }
 
-/// The colour one external node's run of rows is drawn in, as the property every
-/// name cell in a matrix is shaded from.
+/// The colour one run of rows is drawn in — a node's ports, or a backend's
+/// nodes — as the property every name cell in a matrix is shaded from.
 ///
 /// A node out in the graph has no colour anybody chose, so it is given one from
 /// its name: the same device is the same colour between runs, where its id is
 /// this session's. It is what tells one run of ports from the next in a window
-/// where the names alone are `playback_FL`, `playback_FR`, `capture_FL`.
+/// where the names alone are `playback_FL`, `playback_FR`, `capture_FL`. A
+/// backend's run is shaded the same way and from the same names, so the two
+/// levels of grouping read as one thing rather than two conventions.
 ///
 /// **Opaque, and dark enough to be a background.** It shades the cells naming
 /// the ports and nothing else: the ticks are the matrix, and a wash across those
@@ -120,6 +124,35 @@ fn node_color(node_name: &str) -> String {
 
     let hue = h % 360;
     format!("--port-color: hsl({hue}, 38%, 24%);")
+}
+
+/// Which backend's run a row belongs to: where that run stands, and the name it
+/// stands under.
+///
+/// **Sorted in [`AudioBackendKind::ALL`] order rather than alphabetically**, so
+/// the backends come out in the order they are preferred in — which is the order
+/// somebody reading a settings page has already seen them in. A name this build
+/// has never heard of follows all of them, since it was written by a newer
+/// livemix and there is nothing better to say about where it belongs, and a node
+/// carrying no name at all is last: it predates the key, so nobody said.
+///
+/// Read off [`GraphNode::backend`] rather than the parsed kind alone, because two
+/// names this build cannot resolve are still two different backends and must not
+/// be folded into one run.
+fn backend_group(node: &GraphNode) -> (usize, &str) {
+    let Some(name) = node.backend() else {
+        return (AudioBackendKind::ALL.len() + 1, "");
+    };
+
+    let at = match node.backend_kind() {
+        Some(kind) => AudioBackendKind::ALL
+            .iter()
+            .position(|&k| k == kind)
+            .unwrap_or(AudioBackendKind::ALL.len()),
+        None => AudioBackendKind::ALL.len(),
+    };
+
+    (at, name)
 }
 
 /// A column in a matrix: one channel of one livemix port, with its label and
@@ -412,9 +445,10 @@ impl Component for GraphLinks {
         let wanted = direction.opposite();
 
         // One row per port out in the graph, of the direction this side wires
-        // to. Sorted by what the node is *called* so the rows group the way a
-        // reader expects; the model underneath is in the order the daemon built
-        // the graph in, which is nobody's idea of alphabetical.
+        // to. Sorted by which backend published the node and then by what the
+        // node is *called*, so the rows group the way a reader expects; the model
+        // underneath is in the order the daemon built the graph in, which is
+        // nobody's idea of alphabetical.
         let mut rows = Vec::new();
 
         for port in graph_ports.values() {
@@ -431,7 +465,17 @@ impl Component for GraphLinks {
             rows.push(Endpoint { port, node });
         }
 
-        rows.sort_by_key(|e| (e.node.label(), e.node.id.get(), e.port.label()));
+        // The backend leads the key, so a backend's nodes are one contiguous run
+        // and the runs of ports inside it are contiguous too — which is what lets
+        // the matrix below draw both as spans rather than working either out.
+        rows.sort_by_key(|e| {
+            (
+                backend_group(e.node),
+                e.node.label(),
+                e.node.id.get(),
+                e.port.label(),
+            )
+        });
 
         // For outputs the signal leaves livemix towards the external node, so
         // put the external labels on the right; for inputs they stay on the
@@ -465,6 +509,24 @@ impl GraphLinks {
             .clone()
     }
 
+    /// What to call the backend a node came out of, over the run of rows its
+    /// nodes make.
+    ///
+    /// The title where this build knows the backend, and the raw name where it
+    /// does not: a name written by a newer livemix is still the only true thing
+    /// there is to say about that run, and showing it is what lets somebody
+    /// reading the matrix tell that a group is there at all. A node from before
+    /// the key says so in words rather than standing under a blank.
+    fn backend_label(&self, node: &GraphNode) -> AttrValue {
+        match node.backend_kind() {
+            Some(kind) => AttrValue::from(kind.title()),
+            None => match node.backend() {
+                Some(name) => AttrValue::from(name.to_owned()),
+                None => self.l10n.text("graph-backend-unknown"),
+            },
+        }
+    }
+
     /// Render one connection matrix: livemix ports are the columns across the
     /// top, external ports the rows, and a tick at each intersection makes or
     /// takes away a link. Every port of one node is a run, headed by the node's
@@ -496,9 +558,22 @@ impl GraphLinks {
             };
         }
 
+        // Whether the rows come from more than one backend, and so whether there
+        // is anything for a column naming them to tell apart. **Only then**: a
+        // column repeating the same word down the whole matrix says nothing and
+        // costs the width to say it, and one backend is what every machine
+        // running livemix today has.
+        //
+        // Read off the sorted rows, so it is a comparison of neighbours rather
+        // than a set built to be counted.
+        let by_backend = rows
+            .windows(2)
+            .any(|w| backend_group(w[0].node) != backend_group(w[1].node));
+
         // Two columns of names beside the ticks: which node a row is on, and
-        // which of that node's ports it is.
-        let width = cols.len() + 2;
+        // which of that node's ports it is — three where the backends are being
+        // told apart as well.
+        let width = cols.len() + 2 + usize::from(by_backend);
 
         // The column heads: our own ports, one band per channel. A stereo port
         // is named once over its pair (see `Column`), so a head down here says
@@ -563,174 +638,233 @@ impl GraphLinks {
             });
         }
 
-        // A cell each for the two columns of names, rather than one corner
-        // spanning both: an empty cell needs no telling how far to reach, and
-        // the corner is the one of the two that stands beside the ticks.
+        // A cell each for the columns of names, rather than one corner spanning
+        // them: an empty cell needs no telling how far to reach, and the corner
+        // is the one of them that stands beside the ticks.
         let corner = html! { <section class="matrix-cell matrix-corner" /> };
         let filler = html! { <section class="matrix-cell" /> };
+
+        // The name columns as the header rows see them: every one a filler, and
+        // as many as the body below writes.
+        let name_cols = 2 + usize::from(by_backend);
+        let fillers = vec![filler.clone(); name_cols];
+
+        // The same, with the one that stands beside the ticks made the corner.
+        // Outermost first, which is the order the body writes them in where the
+        // names lead; where they follow, both are reversed together.
+        let mut heads = fillers.clone();
+        heads.pop();
+        heads.push(corner);
 
         // The names stand in a row of their own above the channels, and only
         // where there is a port with more than one channel to stand over.
         let named = cols.iter().any(|col| col.channels > 1).then(|| {
+            let fillers = fillers.clone();
+
             if row_header_right {
                 html! {
-                    <section class="matrix-row">
-                        {for names}{filler.clone()}{filler.clone()}
-                    </section>
+                    <section class="matrix-row">{for names}{for fillers}</section>
                 }
             } else {
                 html! {
-                    <section class="matrix-row">
-                        {filler.clone()}{filler.clone()}{for names}
-                    </section>
+                    <section class="matrix-row">{for fillers}{for names}</section>
                 }
             }
         });
 
         let header = if row_header_right {
+            let heads = heads.into_iter().rev().collect::<Vec<_>>();
+
             html! {
                 <>
                     {named}
-                    <section class="matrix-row">{for head}{corner}{filler}</section>
+                    <section class="matrix-row">{for head}{for heads}</section>
                 </>
             }
         } else {
             html! {
                 <>
                     {named}
-                    <section class="matrix-row">{filler}{corner}{for head}</section>
+                    <section class="matrix-row">{for heads}{for head}</section>
                 </>
             }
         };
 
-        // Rows are sorted by node, so each node is a contiguous run and a run is
-        // one group.
+        // Rows are sorted by backend and then by node, so each is a contiguous
+        // run: a node's ports are one group, and the nodes one backend published
+        // are a group over those.
         let mut body = Vec::new();
-        let mut i = 0;
+        let mut b = 0;
 
-        while i < rows.len() {
-            let node = rows[i].node;
-            let first = i;
+        while b < rows.len() {
+            let backend = backend_group(rows[b].node);
+            let backend_first = b;
 
-            while i < rows.len() && rows[i].node.id == node.id {
-                i += 1;
+            while b < rows.len() && backend_group(rows[b].node) == backend {
+                b += 1;
             }
 
-            let group = &rows[first..i];
+            let backend_rows = &rows[backend_first..b];
 
-            // What the run of rows naming this node's ports is shaded in. Its
-            // name rather than its id, so the same device comes back the same
-            // colour; see `node_color`.
-            let color = node_color(node.name().unwrap_or_default());
+            // The head naming the backend, written into the very first row of its
+            // run and spanning the rest — the same rectangle a node's name makes
+            // over its ports, one level out. Taken by the first row that draws
+            // it, which is what stops it being written once per node.
+            let mut backend_head = by_backend.then(|| {
+                let color = node_color(backend.1);
+                let label = self.backend_label(backend_rows[0].node);
 
-            // A label rather than a control: what a node is wired to is the run
-            // of ticks beside it, so there is nothing here to press.
-            let name = html! {
-                <span
-                    class="graph-node"
-                    title={node.name().unwrap_or_default().to_owned()}>
-                    <span>{node.label()}</span>
-                </span>
-            };
-
-            let mut group_rows = Vec::with_capacity(group.len());
-
-            for (row, endpoint) in group.iter().enumerate() {
-                // The head belongs to every row of the group, so it is written
-                // in the first of them and spans the rest. The same rectangle a
-                // run of channels makes in the routing matrix, in the same
-                // classes: a node has no colour of its own, so the block is the
-                // ordinary one every uncoloured band falls back to rather than a
-                // hue invented for it.
-                // Whichever of the two stands to the right of the seam between
-                // them paints it, since a seam is painted from its trailing
-                // side: the head where the names follow the ticks, the name
-                // where they lead. Painting it from the wrong one lays a strip
-                // of the group's colour into the ticks instead.
-                let group_head = (row == 0).then(|| {
-                    html! {
-                        <section
-                            class={classes!(
-                                "matrix-cell",
-                                "matrix-run",
-                                "matrix-group-side",
-                                "matrix-shade",
-                                row_header_right.then_some("matrix-shade-column"),
-                            )}
-                            style={format!("grid-row: span {}; {color}", group.len())}
-                        >
-                            {name.clone()}
-                        </section>
-                    }
-                });
-
-                let label = endpoint.port.label();
-
-                let side = html! {
+                html! {
                     <section
                         class={classes!(
                             "matrix-cell",
-                            "matrix-side",
-                            "matrix-name",
+                            "matrix-run",
+                            "matrix-group-side",
                             "matrix-shade",
-                            (!row_header_right).then_some("matrix-shade-column"),
-                            (row > 0).then_some("matrix-shade-row"),
+                            row_header_right.then_some("matrix-shade-column"),
                         )}
-                        style={color.clone()}
+                        style={format!("grid-row: span {}; {color}", backend_rows.len())}
                         title={label.clone()}
                     >
-                        {label}
+                        <span class="graph-node"><span>{label}</span></span>
                     </section>
+                }
+            });
+
+            let mut i = 0;
+
+            while i < backend_rows.len() {
+                let node = backend_rows[i].node;
+                let first = i;
+
+                while i < backend_rows.len() && backend_rows[i].node.id == node.id {
+                    i += 1;
+                }
+
+                let group = &backend_rows[first..i];
+
+                // What the run of rows naming this node's ports is shaded in. Its
+                // name rather than its id, so the same device comes back the same
+                // colour; see `node_color`.
+                let color = node_color(node.name().unwrap_or_default());
+
+                // A label rather than a control: what a node is wired to is the run
+                // of ticks beside it, so there is nothing here to press.
+                let name = html! {
+                    <span
+                        class="graph-node"
+                        title={node.name().unwrap_or_default().to_owned()}>
+                        <span>{node.label()}</span>
+                    </span>
                 };
 
-                let mut ticks = Vec::with_capacity(cols.len());
+                let mut group_rows = Vec::with_capacity(group.len());
 
-                for col in cols {
-                    let (port_id, channel) = (col.port, col.channel);
+                for (row, endpoint) in group.iter().enumerate() {
+                    // The head belongs to every row of the group, so it is written
+                    // in the first of them and spans the rest. The same rectangle a
+                    // run of channels makes in the routing matrix, in the same
+                    // classes: a node has no colour of its own, so the block is the
+                    // ordinary one every uncoloured band falls back to rather than a
+                    // hue invented for it.
+                    // Whichever of the two stands to the right of the seam between
+                    // them paints it, since a seam is painted from its trailing
+                    // side: the head where the names follow the ticks, the name
+                    // where they lead. Painting it from the wrong one lays a strip
+                    // of the group's colour into the ticks instead.
+                    let group_head = (row == 0).then(|| {
+                        html! {
+                            <section
+                                class={classes!(
+                                    "matrix-cell",
+                                    "matrix-run",
+                                    "matrix-group-side",
+                                    "matrix-shade",
+                                    row_header_right.then_some("matrix-shade-column"),
+                                )}
+                                style={format!("grid-row: span {}; {color}", group.len())}
+                            >
+                                {name.clone()}
+                            </section>
+                        }
+                    });
 
-                    let cell = cell_at(graph_links, foreign, endpoint, port_id, channel);
-                    let checked = matches!(cell, Cell::Exact(_) | Cell::ByRule(_));
-                    let by_rule = matches!(cell, Cell::ByRule(_));
-                    let unadopted = matches!(cell, Cell::Foreign);
+                    let label = endpoint.port.label();
 
-                    let onclick = self.press(ctx, port_id, channel, endpoint.port.id);
-
-                    ticks.push(html! {
-                        <section class="matrix-cell route">
-                            <Toggle {checked} {by_rule} {unadopted} {onclick} />
+                    let side = html! {
+                        <section
+                            class={classes!(
+                                "matrix-cell",
+                                "matrix-side",
+                                "matrix-name",
+                                "matrix-shade",
+                                (!row_header_right).then_some("matrix-shade-column"),
+                                (row > 0).then_some("matrix-shade-row"),
+                            )}
+                            style={color.clone()}
+                            title={label.clone()}
+                        >
+                            {label}
                         </section>
+                    };
+
+                    let mut ticks = Vec::with_capacity(cols.len());
+
+                    for col in cols {
+                        let (port_id, channel) = (col.port, col.channel);
+
+                        let cell = cell_at(graph_links, foreign, endpoint, port_id, channel);
+                        let checked = matches!(cell, Cell::Exact(_) | Cell::ByRule(_));
+                        let by_rule = matches!(cell, Cell::ByRule(_));
+                        let unadopted = matches!(cell, Cell::Foreign);
+
+                        let onclick = self.press(ctx, port_id, channel, endpoint.port.id);
+
+                        ticks.push(html! {
+                            <section class="matrix-cell route">
+                                <Toggle {checked} {by_rule} {unadopted} {onclick} />
+                            </section>
+                        });
+                    }
+
+                    // Taken here rather than outside the loops, so it lands on
+                    // whichever row happens to be the first of the backend's run
+                    // without either loop having to know which that is.
+                    let backend_head = backend_head.take();
+
+                    // The names are read after the ticks where the signal leaves
+                    // livemix towards what they name, and before them where it
+                    // arrives from there — and the backend, which is the outermost
+                    // of them, is furthest from the ticks either way.
+                    let cells = if row_header_right {
+                        ticks
+                            .into_iter()
+                            .chain([side])
+                            .chain(group_head)
+                            .chain(backend_head)
+                            .collect::<Vec<_>>()
+                    } else {
+                        backend_head
+                            .into_iter()
+                            .chain(group_head)
+                            .chain([side])
+                            .chain(ticks)
+                            .collect::<Vec<_>>()
+                    };
+
+                    group_rows.push(html! {
+                        <section class="matrix-row">{for cells}</section>
                     });
                 }
 
-                // The names are read after the ticks where the signal leaves
-                // livemix towards what they name, and before them where it
-                // arrives from there.
-                let cells = if row_header_right {
-                    ticks
-                        .into_iter()
-                        .chain([side])
-                        .chain(group_head)
-                        .collect::<Vec<_>>()
-                } else {
-                    group_head
-                        .into_iter()
-                        .chain([side])
-                        .chain(ticks)
-                        .collect::<Vec<_>>()
-                };
-
-                group_rows.push(html! {
-                    <section class="matrix-row">{for cells}</section>
-                });
+                body.push(html! { <>{for group_rows}</> });
             }
-
-            body.push(html! { <>{for group_rows}</> });
         }
 
         let class = classes!("matrix", row_header_right.then_some("matrix-end"));
 
         // Every column is sized by what is in it, which is what a grid has to be
-        // told: the two of names by the longest name, and each of the rest by
+        // told: those of names by the longest name in them, and each of the rest by
         // the tick under it.
         let style = format!("grid-template-columns: repeat({width}, max-content);");
 
@@ -742,5 +876,91 @@ impl GraphLinks {
                 {for body}
             </section>
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use api::{AudioBackendKind, GlobalId, GraphNode};
+
+    use super::backend_group;
+
+    /// A node published by `backend`, or by nothing at all where it is `None`.
+    fn node(backend: Option<&str>) -> GraphNode {
+        let mut props = api::Props::default();
+        props.insert("node.name", "a-device");
+
+        if let Some(backend) = backend {
+            props.insert(api::graph::BACKEND, backend);
+        }
+
+        GraphNode {
+            id: GlobalId::new(1),
+            props,
+        }
+    }
+
+    /// **The rows of one backend have to be one run**, because the matrix draws
+    /// the head over them as a span and works the span out by counting
+    /// neighbours that agree. Two nodes of the same backend that did not sort
+    /// together would be two heads saying the same word with somebody else's
+    /// rows in between.
+    #[test]
+    fn one_backend_is_one_run() {
+        for &kind in AudioBackendKind::ALL {
+            assert_eq!(
+                backend_group(&node(Some(kind.name()))),
+                backend_group(&node(Some(kind.name()))),
+            );
+        }
+    }
+
+    /// The backends come out in the order they are preferred in rather than
+    /// alphabetically — `pipewire` before `wasapi` before `null`, which
+    /// alphabetical would not give.
+    #[test]
+    fn the_runs_come_out_best_first() {
+        // Held for the length of the test: a group borrows its name out of the
+        // node it was read from.
+        let nodes = AudioBackendKind::ALL
+            .iter()
+            .map(|kind| (kind, node(Some(kind.name()))))
+            .collect::<Vec<_>>();
+
+        let mut last = None;
+
+        for (kind, node) in &nodes {
+            let group = backend_group(node);
+
+            if let Some(last) = last {
+                assert!(last < group, "{kind} sorts before the backend ahead of it");
+            }
+
+            last = Some(group);
+        }
+    }
+
+    /// A name this build cannot resolve follows every one it can, and a node
+    /// with no name at all follows that — but neither is folded into the other,
+    /// and two unknown names stay two runs.
+    #[test]
+    fn what_cannot_be_named_sorts_last_without_being_merged() {
+        let (null, jack, asio, none) = (
+            node(Some(AudioBackendKind::Null.name())),
+            node(Some("jack")),
+            node(Some("asio")),
+            node(None),
+        );
+
+        let known = backend_group(&null);
+        let jack = backend_group(&jack);
+        let asio = backend_group(&asio);
+        let absent = backend_group(&none);
+
+        assert!(known < jack);
+        assert!(known < asio);
+        assert_ne!(jack, asio, "two unknown backends are two runs");
+        assert!(jack < absent);
+        assert!(asio < absent);
     }
 }

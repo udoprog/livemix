@@ -928,6 +928,7 @@ routing-direct = Direct
 routing-direct-hint = Straight from an input to an output, at that input's own fader. No bus, so nothing to name and no master to ride.
 graph-filter-port = Show only this port
 graph-no-ports = No ports available
+graph-backend-unknown = Unknown backend
 
 ## Link rules (rules.rs)
 
