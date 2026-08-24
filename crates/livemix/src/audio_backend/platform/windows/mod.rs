@@ -84,7 +84,7 @@ use self::com::{Apartment, Threading};
 use self::control::{Binding, Control};
 use self::device::{Devices, Flow};
 use self::stream::Stream;
-use self::transport::Endpoints;
+use self::transport::{Carried, Endpoints};
 
 /// How many handles one wait may cover, which the kernel fixes at 64.
 ///
@@ -379,7 +379,7 @@ impl<'a> AudioBackend<'a> {
         // desk still asks for the same endpoint. Whatever is not taken is
         // dropped at the end of this function, which closes it.
         let clock = open.as_ref().map(|e| (e.rate(), e.duration()));
-        let mut spare = open.map(Endpoints::into_streams).unwrap_or_default();
+        let mut spare = open.map(Endpoints::into_carried).unwrap_or_default();
 
         // **A stream is opened at a period, so a different one wanted means
         // opening them again.** Cleared here rather than after the clock is
@@ -409,9 +409,9 @@ impl<'a> AudioBackend<'a> {
 
         let (rate, duration, render) = match render {
             Some(endpoint) => {
-                let stream = match spare.remove(&(endpoint.id.clone(), api::Direction::Output)) {
-                    Some(stream) => stream,
-                    None => Stream::open(&endpoint, None, quantum)?,
+                let carried = match spare.remove(&(endpoint.id.clone(), api::Direction::Output)) {
+                    Some(carried) => carried,
+                    None => Carried::opened(Stream::open(&endpoint, None, quantum)?),
                 };
 
                 // **The clock endpoint answers for the whole desk.** It is the
@@ -419,15 +419,18 @@ impl<'a> AudioBackend<'a> {
                 // whether the size can be chosen at all is its answer to give.
                 // The same field PipeWire fills in with whether the daemon's
                 // settings object is there to write to.
-                let tunable = stream.tunable();
+                let tunable = carried.stream.tunable();
 
                 self.client
                     .shared()
                     .update_graph_clock(|clock| clock.writable = tunable);
 
-                let rate = stream.layout().rate;
-                let duration = stream.period().context("asking the render period")? as usize;
-                (rate, duration, Some((endpoint.id.clone(), stream)))
+                let rate = carried.stream.layout().rate;
+                let duration = carried
+                    .stream
+                    .period()
+                    .context("asking the render period")? as usize;
+                (rate, duration, Some((endpoint.id.clone(), carried)))
             }
             // No render endpoint at all. The desk still runs, for the same reason
             // the null backend does; it simply has nowhere to play.
@@ -458,8 +461,8 @@ impl<'a> AudioBackend<'a> {
         // failed to open must not be tried again by the next binding naming it.
         let mut opened = HashSet::new();
 
-        if let Some((id, stream)) = render {
-            let at = endpoints.add_output(id.clone(), stream);
+        if let Some((id, carried)) = render {
+            let at = endpoints.add_output(id.clone(), carried);
             opened.insert((id.clone(), api::Direction::Output));
             open.insert((id, api::Direction::Output), at);
         }
@@ -489,10 +492,10 @@ impl<'a> AudioBackend<'a> {
             // Carried over where it is already running, and asked for the render
             // rate otherwise so the engine converts rather than livemix having
             // to; see `Stream::open`.
-            let stream = match spare.remove(&(binding.endpoint.clone(), binding.direction)) {
-                Some(stream) => stream,
+            let carried = match spare.remove(&(binding.endpoint.clone(), binding.direction)) {
+                Some(carried) => carried,
                 None => match Stream::open(&endpoint, Some(rate), quantum) {
-                    Ok(stream) => stream,
+                    Ok(stream) => Carried::opened(stream),
                     Err(error) => {
                         tracing::warn!(
                             endpoint = %endpoint.name,
@@ -506,8 +509,8 @@ impl<'a> AudioBackend<'a> {
             // An input of the desk is fed by a capture endpoint, and an output of
             // the desk feeds a render one — the same inversion `publish` draws.
             let at = match binding.direction {
-                api::Direction::Input => endpoints.add_input(binding.endpoint.clone(), stream),
-                api::Direction::Output => endpoints.add_output(binding.endpoint.clone(), stream),
+                api::Direction::Input => endpoints.add_input(binding.endpoint.clone(), carried),
+                api::Direction::Output => endpoints.add_output(binding.endpoint.clone(), carried),
             };
 
             open.insert((binding.endpoint.clone(), binding.direction), at);

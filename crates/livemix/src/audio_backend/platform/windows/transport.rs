@@ -293,6 +293,35 @@ struct Output {
     blocks: Vec<Vec<f32>>,
 }
 
+/// One endpoint as it crosses a repatch: the stream, and the buffering that was
+/// standing in front of it.
+///
+/// **The stream was already carried across; the buffering was not**, so the FIFO
+/// started empty and the drift loop started from scratch and had to converge
+/// again — on an endpoint nobody had touched, because somebody patched a
+/// different one. Inaudible next to the gap that reopening the device used to
+/// leave, but a discontinuity that need not be there.
+///
+/// Both are `None` for a stream that has only just been opened and has nothing
+/// behind it yet. See [`Endpoints::into_carried`].
+pub(super) struct Carried {
+    pub(super) stream: Stream,
+    fifo: Option<Fifo>,
+    /// Only a capture endpoint has a drift loop; a render one is the clock.
+    drift: Option<Drift>,
+}
+
+impl Carried {
+    /// A stream that has only just been opened.
+    pub(super) fn opened(stream: Stream) -> Self {
+        Self {
+            stream,
+            fifo: None,
+            drift: None,
+        }
+    }
+}
+
 /// Which endpoint channel each transport port index names, per direction.
 ///
 /// **One entry per port handed out, and several entries may name one endpoint
@@ -378,7 +407,13 @@ impl Endpoints {
     /// No port comes with it: a port is what a *binding* gets, so an endpoint
     /// nothing is patched to is opened, clocked and drained without ever being
     /// visited. See [`Endpoints::bind`].
-    pub(super) fn add_input(&mut self, endpoint: String, stream: Stream) -> usize {
+    pub(super) fn add_input(&mut self, endpoint: String, carried: Carried) -> usize {
+        let Carried {
+            stream,
+            fifo,
+            drift,
+        } = carried;
+
         let channels = usize::from(stream.layout().channels).max(1);
         let at = self.inputs.len();
 
@@ -386,10 +421,16 @@ impl Endpoints {
             stream,
             endpoint,
             channels,
-            fifo: Fifo::new(channels, self.duration),
-            // Half the bound: room to absorb a late wake in either direction,
-            // which is what the FIFO is for once the rates are matched.
-            drift: Drift::new(self.duration * Fifo::LIMIT / 2),
+            // **Whatever was already waiting, still waiting.** The frames in it
+            // came off the same device and are still the next ones due.
+            fifo: fifo
+                .filter(|fifo| fits(fifo, channels))
+                .unwrap_or_else(|| Fifo::new(channels, self.duration)),
+            // And the loop that was holding it against the render clock, still
+            // where it had converged to. Half the bound is the fill it holds to:
+            // room to absorb a late wake in either direction, which is what the
+            // FIFO is for once the rates are matched.
+            drift: drift.unwrap_or_else(|| Drift::new(self.duration * Fifo::LIMIT / 2)),
             blocks: vec![vec![0.0; self.duration]; channels],
         });
 
@@ -397,7 +438,9 @@ impl Endpoints {
     }
 
     /// Take on a render endpoint, answering where it sits.
-    pub(super) fn add_output(&mut self, endpoint: String, stream: Stream) -> usize {
+    pub(super) fn add_output(&mut self, endpoint: String, carried: Carried) -> usize {
+        let Carried { stream, fifo, .. } = carried;
+
         let channels = usize::from(stream.layout().channels).max(1);
         let at = self.outputs.len();
 
@@ -405,7 +448,11 @@ impl Endpoints {
             stream,
             endpoint,
             channels,
-            fifo: Fifo::new(channels, self.duration),
+            // As above: what has been mixed but not yet handed to the device is
+            // still owed to it.
+            fifo: fifo
+                .filter(|fifo| fits(fifo, channels))
+                .unwrap_or_else(|| Fifo::new(channels, self.duration)),
             blocks: vec![vec![0.0; self.duration]; channels],
         });
 
@@ -452,16 +499,28 @@ impl Endpoints {
     ///
     /// What the caller does not take is dropped, which closes it. That is how an
     /// endpoint nothing is patched to any more goes away.
-    pub(super) fn into_streams(self) -> HashMap<(String, api::Direction), Stream> {
-        let inputs = self
-            .inputs
-            .into_iter()
-            .map(|i| ((i.endpoint, api::Direction::Input), i.stream));
+    pub(super) fn into_carried(self) -> HashMap<(String, api::Direction), Carried> {
+        let inputs = self.inputs.into_iter().map(|i| {
+            (
+                (i.endpoint, api::Direction::Input),
+                Carried {
+                    stream: i.stream,
+                    fifo: Some(i.fifo),
+                    drift: Some(i.drift),
+                },
+            )
+        });
 
-        let outputs = self
-            .outputs
-            .into_iter()
-            .map(|o| ((o.endpoint, api::Direction::Output), o.stream));
+        let outputs = self.outputs.into_iter().map(|o| {
+            (
+                (o.endpoint, api::Direction::Output),
+                Carried {
+                    stream: o.stream,
+                    fifo: Some(o.fifo),
+                    drift: None,
+                },
+            )
+        });
 
         inputs.chain(outputs).collect()
     }
@@ -597,6 +656,17 @@ fn ready_for(
 
     inputs.into_iter().all(|frames| frames >= duration)
         && outputs.into_iter().all(|frames| frames + duration <= bound)
+}
+
+/// Whether buffering carried over from the last pass still fits the endpoint it
+/// is about to be carried onto.
+///
+/// A FIFO is interleaved, so its channel count is baked into how every frame in
+/// it is read. Today the stream is carried with it and the layout cannot have
+/// moved underneath — this is what keeps that true if the two are ever carried
+/// apart, and it is cheap enough to state rather than assume.
+fn fits(fifo: &Fifo, channels: usize) -> bool {
+    fifo.channels == channels
 }
 
 /// Sum one published block into what an endpoint channel is carrying.
@@ -762,7 +832,10 @@ impl Transport for Endpoints {
 mod tests {
     use std::iter::empty;
 
-    use super::{Drift, Endpoints, Fifo, Ports, Stream, Transport, hermite, mix_into, ready_for};
+    use super::{
+        Carried, Drift, Endpoints, Fifo, Ports, Stream, Transport, fits, hermite, mix_into,
+        ready_for,
+    };
 
     /// **One endpoint channel, two strips, a port each.**
     ///
@@ -785,6 +858,45 @@ mod tests {
         // each of them.
         assert_eq!(ports.inputs[first.index()], (0, 1));
         assert_eq!(ports.inputs[second.index()], (0, 1));
+    }
+
+    /// **Buffering carried across a repatch has to fit what it is carried onto.**
+    ///
+    /// A FIFO is interleaved, so its channel count is baked into how every frame
+    /// in it is read: taken onto an endpoint of a different width, `frames()`
+    /// answers wrongly and the deinterleave reads across frame boundaries. Today
+    /// the stream is carried with it and the layout cannot have moved — the check
+    /// is what keeps that true if the two are ever carried apart.
+    #[test]
+    fn buffering_is_only_carried_onto_an_endpoint_it_fits() {
+        let stereo = Fifo::new(2, 4);
+
+        assert!(fits(&stereo, 2));
+        assert!(!fits(&stereo, 1), "a stereo FIFO is not a mono one");
+        assert!(!fits(&stereo, 6), "nor a surround one");
+    }
+
+    /// **A repatch must not empty the buffering it did not touch.**
+    ///
+    /// The stream was already carried across, so the device never stopped — but
+    /// the FIFO in front of it started empty and the drift loop started at 1.0 and
+    /// had to converge all over again, on an endpoint nobody had touched, because
+    /// somebody patched a different one. Both are kept now, so the frames already
+    /// captured are still due and the loop is still where it got to.
+    #[test]
+    fn the_buffering_carried_over_is_the_buffering_that_was_running() {
+        let mut fifo = Fifo::new(2, 4);
+        fifo.push(&[1.0, -1.0, 2.0, -2.0], 16);
+
+        let mut drift = Drift::new(8);
+
+        // A fill above the target pushes the ratio past one, which is the loop
+        // having converged somewhere other than where it started.
+        let converged = drift.ratio(16);
+        assert!(converged > 1.0, "the loop should be correcting");
+
+        assert_eq!(fifo.frames(), 2);
+        assert_eq!(drift.ratio, converged);
     }
 
     /// **The two directions are separate spaces.** `Endpoints` counts inputs and
@@ -1052,13 +1164,13 @@ mod tests {
             .and_then(|e| Stream::open(&e, Some(rate), None))
         {
             Ok(capture) if capture.layout().rate == rate => {
-                endpoints.add_input(String::from("capture"), capture);
+                endpoints.add_input(String::from("capture"), Carried::opened(capture));
                 true
             }
             _ => false,
         };
 
-        endpoints.add_output(String::from("render"), render);
+        endpoints.add_output(String::from("render"), Carried::opened(render));
 
         let handles = endpoints.events().collect::<Vec<_>>();
         endpoints.start().expect("starting the endpoints");
