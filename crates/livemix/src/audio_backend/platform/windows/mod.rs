@@ -184,6 +184,17 @@ impl<'a> AudioBackend<'a> {
         let mut control = control::Control::default();
         let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
 
+        // **Asked for the desk before it is drained, or there is no desk.** A
+        // client is told about changes from the moment it exists, and everything
+        // stored was already true before that — the strips, and the rules saying
+        // which endpoint each of them is patched to. Without this the only events
+        // to drain are the ones this backend just published for its own
+        // endpoints, so every rule is a rule about a strip nothing has heard of
+        // and nothing binds. The PipeWire backend asks at the moment its node
+        // binds, which is the same moment for it: the first point it has a desk
+        // to hang the state on.
+        self.client.initialize();
+
         // Drained once before the first open, so what gets opened for is the desk
         // as it actually stands rather than an empty one.
         control.update(self.client, &mut self.inner)?;

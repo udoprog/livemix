@@ -588,7 +588,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod binding_tests {
+pub(super) mod binding_tests {
     use std::collections::BTreeMap;
 
     use api::{Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId as ApiPortId, Rule};
@@ -598,7 +598,7 @@ mod binding_tests {
 
     /// A capture endpoint as `publish` would put it in the patchbay: a source,
     /// with an output port per channel.
-    fn published() -> (BTreeMap<GlobalId, GraphNode>, BTreeMap<GlobalId, GraphPort>) {
+    pub(super) fn published() -> (BTreeMap<GlobalId, GraphNode>, BTreeMap<GlobalId, GraphPort>) {
         let node_id = GlobalId::new(1);
 
         let mut props = api::Props::default();
@@ -790,6 +790,77 @@ mod binding_tests {
             mixer.input_channels.get(PortIndex::new(3)),
             None,
             "an unpatched channel went on being fed"
+        );
+    }
+}
+
+#[cfg(test)]
+mod initialize_tests {
+    use api::{Direction, GraphLinkId, Rule};
+
+    use super::Control;
+    use super::binding_tests::published;
+    use crate::config::{Config, GraphLink};
+    use crate::mixer::Processor;
+    use crate::shared::Shared;
+
+    /// **The desk is older than the backend, so the backend has to ask for it.**
+    ///
+    /// A client hears what changes after it exists, and everything stored — the
+    /// strips, and the rules saying which endpoint each one is patched to — was
+    /// already true before this one did. Without the ask the only events to drain
+    /// are the ones this backend itself just published for its own endpoints:
+    /// every rule is then a rule about a strip nothing has heard of, nothing
+    /// binds, and the desk runs cycles of silence over a patchbay that looks
+    /// correctly wired from the outside. Which is exactly what it did.
+    #[test]
+    fn a_stored_patch_only_binds_once_the_desk_has_been_asked_for() {
+        let (nodes, ports) = published();
+
+        let mut config = Config::default_desk();
+
+        let port = config
+            .ports
+            .iter()
+            .find(|p| p.direction == Direction::Input)
+            .expect("the default desk has input channels")
+            .id;
+
+        config.graph_links.push(GraphLink {
+            id: GraphLinkId::new(1),
+            port,
+            channel: 0,
+            direction: Direction::Input,
+            rule: Rule::parse("audio.channel = \"FL\"").expect("a rule"),
+            enabled: true,
+        });
+
+        let shared = Shared::from_config(&config).expect("a desk");
+
+        // A client that was never asked to restate what is already there.
+        let cold = shared.notify_client();
+        let mut control = Control::default();
+        control
+            .update(&cold, &mut Processor::new())
+            .expect("draining a fresh client");
+
+        assert!(
+            control.bindings(&nodes, &ports).is_empty(),
+            "a client that was not initialized cannot know about a stored patch"
+        );
+
+        // And the same client, asked.
+        let warm = shared.notify_client();
+        warm.initialize();
+        let mut control = Control::default();
+        control
+            .update(&warm, &mut Processor::new())
+            .expect("draining an initialized client");
+
+        assert_eq!(
+            control.bindings(&nodes, &ports).len(),
+            1,
+            "the stored patch should bind once the desk has been restated"
         );
     }
 }
