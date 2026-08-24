@@ -20,13 +20,14 @@ use std::ptr::NonNull;
 use anyhow::{Result, bail};
 use windows_sys::Win32::Foundation::{HANDLE, PROPERTYKEY};
 use windows_sys::Win32::Media::Audio::{
-    AUDCLNT_SHAREMODE, AudioClientProperties, EDataFlow, ERole, WAVEFORMATEX,
+    AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_SHAREMODE, AudioClientProperties, EDataFlow, ERole,
+    WAVEFORMATEX,
 };
 use windows_sys::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows_sys::Win32::System::Com::{CLSCTX, CoCreateInstance};
 use windows_sys::core::{GUID, HRESULT, IUnknown_Vtbl, PCWSTR, PWSTR};
 
-pub(super) use system::com::{Apartment, Threading, ok};
+pub(super) use system::com::{Apartment, Error, Threading, ok};
 
 /// A COM object, which is a pointer to a pointer to a table of functions.
 #[repr(C)]
@@ -430,6 +431,28 @@ pub(super) fn service<V: Vtbl>(client: &Ptr<IAudioClient>) -> Result<Ptr<V>> {
     }
 }
 
+/// Whether an error is the endpoint saying it is not there any more.
+///
+/// `AUDCLNT_E_DEVICE_INVALIDATED` is what every call on a stream answers once
+/// the device behind it has been unplugged, disabled, or had its format changed
+/// out from under it. It is not a fault in the caller, and it is fatal to that
+/// one stream and to nothing else — which is the whole reason it is asked about
+/// rather than propagated: an interface being unplugged used to take every other
+/// endpoint down with it and the desk came back only through the backoff around
+/// the audio thread.
+///
+/// Asked of an [`anyhow::Error`] because that is what a caller is holding by the
+/// time it can do anything about it. The code is carried whole through whatever
+/// context was added on the way up — see [`system::com::Error`], which is kept
+/// as the raw `HRESULT` for exactly this — and the chain is walked because the
+/// context is what is on the outside.
+pub(super) fn invalidated(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .filter_map(|error| error.downcast_ref::<Error>())
+        .any(|error| error.code() == AUDCLNT_E_DEVICE_INVALIDATED)
+}
+
 /// Whether two interface identifiers are the same one.
 ///
 /// Written out because `windows-sys` derives nothing on [`GUID`] but `Copy` and
@@ -437,4 +460,38 @@ pub(super) fn service<V: Vtbl>(client: &Ptr<IAudioClient>) -> Result<Ptr<V>> {
 #[inline]
 pub(super) fn same_guid(a: &GUID, b: &GUID) -> bool {
     a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::anyhow;
+    use windows_sys::Win32::Media::Audio::{
+        AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_UNSUPPORTED_FORMAT,
+    };
+
+    use super::{invalidated, ok};
+
+    /// **A device that went away has to be told apart from a device that
+    /// refused**, and by the time anybody can act on it the code is several
+    /// layers of context down. One is a stream to retire and a repatch; the
+    /// other is a fault, and reading them the same way either drops endpoints
+    /// that are fine or takes the whole desk down with one that is not.
+    #[test]
+    fn a_device_that_went_away_is_recognised_through_the_context() {
+        let gone = ok(AUDCLNT_E_DEVICE_INVALIDATED).unwrap_err();
+        let gone = anyhow::Error::from(gone)
+            .context("taking a block from a capture endpoint")
+            .context("reading the endpoints");
+
+        assert!(invalidated(&gone));
+
+        // Any other refusal is a fault and stays one.
+        let refused = ok(AUDCLNT_E_UNSUPPORTED_FORMAT).unwrap_err();
+        let refused = anyhow::Error::from(refused).context("opening an endpoint");
+
+        assert!(!invalidated(&refused));
+
+        // And so is an error that never came from COM at all.
+        assert!(!invalidated(&anyhow!("a wait failed")));
+    }
 }

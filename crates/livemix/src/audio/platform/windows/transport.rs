@@ -47,6 +47,7 @@ use windows_sys::Win32::System::Threading::INFINITE;
 
 use crate::mixer::{Acquire, Acquired, Clock, Deliveries, Delivery, PortIndex, Transport};
 
+use super::com;
 use super::stream::Stream;
 
 /// Interleaved frames waiting on one side of an endpoint.
@@ -529,6 +530,8 @@ struct Input {
     /// See [`Stream::loopback`], and `ready_for`, which such an endpoint is kept
     /// out of.
     loopback: bool,
+    /// Whether the device said it is not there any more. See [`Endpoints::pump_in`].
+    lost: bool,
 }
 
 /// One render endpoint, and the block each of its channels is being given.
@@ -550,6 +553,8 @@ struct Output {
     /// holds it. See [`Fifo::drain_resampled`].
     drift: Option<Drift>,
     blocks: Vec<Vec<f32>>,
+    /// As [`Input::lost`]. See [`Endpoints::pump_out`].
+    lost: bool,
 }
 
 /// One endpoint as it crosses a repatch: the stream, and the buffering that was
@@ -714,6 +719,7 @@ impl Endpoints {
             drift: drift.unwrap_or_else(|| Drift::new(target(self.duration))),
             blocks: vec![vec![0.0; self.duration]; channels],
             loopback,
+            lost: false,
         });
 
         at
@@ -751,6 +757,7 @@ impl Endpoints {
                 false => Some(drift.unwrap_or_else(|| Drift::new(target(self.duration)))),
             },
             blocks: vec![vec![0.0; self.duration]; channels],
+            lost: false,
         });
 
         at
@@ -796,8 +803,11 @@ impl Endpoints {
     ///
     /// What the caller does not take is dropped, which closes it. That is how an
     /// endpoint nothing is patched to any more goes away.
+    /// A stream whose device said it is gone is not handed on: it would be
+    /// carried straight back onto the endpoint that is no longer answering. See
+    /// [`Endpoints::retired`].
     pub(super) fn into_carried(self) -> HashMap<(String, api::Direction), Carried> {
-        let inputs = self.inputs.into_iter().map(|i| {
+        let inputs = self.inputs.into_iter().filter(|i| !i.lost).map(|i| {
             (
                 (i.endpoint, api::Direction::Input),
                 Carried {
@@ -808,7 +818,7 @@ impl Endpoints {
             )
         });
 
-        let outputs = self.outputs.into_iter().map(|o| {
+        let outputs = self.outputs.into_iter().filter(|o| !o.lost).map(|o| {
             (
                 (o.endpoint, api::Direction::Output),
                 Carried {
@@ -853,6 +863,9 @@ impl Endpoints {
     }
 
     /// Take whatever the capture endpoints have ready.
+    ///
+    /// An endpoint that says it is not there any more is retired rather than
+    /// propagated; see [`Endpoints::retired`], which the caller asks afterwards.
     pub(super) fn pump_in(&mut self) -> Result<()> {
         let limit = self.duration * Fifo::LIMIT;
 
@@ -860,7 +873,7 @@ impl Endpoints {
             let channels = input.channels;
             let fifo = &mut input.fifo;
 
-            input.stream.capture(|samples, silent| {
+            let read = input.stream.capture(|samples, silent| {
                 if silent {
                     // The memory behind a silent packet is undefined rather than
                     // quiet, so what is pushed is the silence it stands for and
@@ -870,16 +883,47 @@ impl Endpoints {
                 } else {
                     fifo.push(samples, limit);
                 }
-            })?;
+            });
+
+            if let Err(error) = read {
+                if !com::invalidated(&error) {
+                    return Err(error);
+                }
+
+                tracing::warn!(
+                    endpoint = %input.endpoint,
+                    "Capture endpoint is no longer there: {error:#}"
+                );
+
+                input.lost = true;
+            }
         }
 
         Ok(())
     }
 
     /// Give the render endpoints whatever they have room for.
+    ///
+    /// As [`Endpoints::pump_in`], an endpoint that went away is retired here
+    /// rather than propagated.
     pub(super) fn pump_out(&mut self) -> Result<()> {
         for output in &mut self.outputs {
-            let space = output.stream.space()?;
+            let space = match output.stream.space() {
+                Ok(space) => space,
+                Err(error) => {
+                    if !com::invalidated(&error) {
+                        return Err(error);
+                    }
+
+                    tracing::warn!(
+                        endpoint = %output.endpoint,
+                        "Render endpoint is no longer there: {error:#}"
+                    );
+
+                    output.lost = true;
+                    continue;
+                }
+            };
 
             if space == 0 {
                 continue;
@@ -912,13 +956,41 @@ impl Endpoints {
 
             let fifo = &mut output.fifo;
 
-            output.stream.render(frames, |out| match ratio {
+            let written = output.stream.render(frames, |out| match ratio {
                 Some(ratio) => fifo.drain_resampled(frames as usize, ratio, out),
                 None => fifo.drain_into(frames as usize, out),
-            })?;
+            });
+
+            if let Err(error) = written {
+                if !com::invalidated(&error) {
+                    return Err(error);
+                }
+
+                tracing::warn!(
+                    endpoint = %output.endpoint,
+                    "Render endpoint is no longer there: {error:#}"
+                );
+
+                output.lost = true;
+            }
         }
 
         Ok(())
+    }
+
+    /// Whether any endpoint here has said it is not there any more.
+    ///
+    /// **One stream retired, not the desk.** Every call on a stream whose device
+    /// has gone answers `AUDCLNT_E_DEVICE_INVALIDATED`, and propagating that out
+    /// of a pump ended the audio thread — so unplugging one interface dropped
+    /// every other endpoint with it, and the desk came back only through the
+    /// backoff around the thread. What is wanted instead is what a device
+    /// *arriving* already gets: a repatch. [`Endpoints::into_carried`] leaves a
+    /// lost stream behind rather than handing it on, so the next pass opens the
+    /// endpoint again where the machine still has it and goes without it where
+    /// it does not.
+    pub(super) fn retired(&self) -> bool {
+        self.inputs.iter().any(|i| i.lost) || self.outputs.iter().any(|o| o.lost)
     }
 
     /// Whether a cycle has both something to consume and somewhere to put what

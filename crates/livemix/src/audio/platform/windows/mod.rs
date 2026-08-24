@@ -342,6 +342,18 @@ impl<'a> AudioBackend<'a> {
 
                 endpoints.pump_out().context("writing the endpoints")?;
 
+                // **One device going does not take the others with it.** An
+                // endpoint that has been unplugged, disabled or reconfigured
+                // answers every call with `AUDCLNT_E_DEVICE_INVALIDATED`, and
+                // that used to come out of the pumps and end the audio thread.
+                // It is the same answer as a device *arriving*: open what the
+                // desk asks for against what the machine now has.
+                if endpoints.retired() {
+                    tracing::debug!("An endpoint went away; opening what is left");
+                    running = Some(endpoints);
+                    continue 'patching;
+                }
+
                 // What the web layer labels spectrum frequencies with, and the
                 // latency it reports. Cheap relaxed stores.
                 self.client.shared().set_graph_rate(self.inner.graph_rate);
