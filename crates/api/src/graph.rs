@@ -344,8 +344,8 @@ impl GraphPort {
 
 #[cfg(test)]
 mod tests {
-    use crate::{AudioBackendKind, Direction, GlobalId, GraphNode, GraphPort, Props, Rule};
     use super::BACKEND;
+    use crate::{AudioBackendKind, Direction, GlobalId, GraphNode, GraphPort, Props, Rule};
 
     fn node() -> GraphNode {
         GraphNode {

@@ -728,8 +728,8 @@ pub(super) mod binding_tests {
     use std::collections::BTreeMap;
 
     use api::{
-        AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId as ApiPortId,
-        Rule,
+        AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort,
+        PortId as ApiPortId, Rule,
     };
 
     use super::{Control, Mapping, Wanted};
