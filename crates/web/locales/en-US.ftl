@@ -491,8 +491,12 @@ clock-enforce = Enforce while running
 clock-enforce-hint = Apply the buffer size on startup, and again whenever anything else moves the graph off it, including releasing the graph again if the size is Auto. With this off, the size is only applied when you ask for it: with Apply once below, or by picking a size from the toolbar.
 clock-apply = Apply once
 clock-apply-hint = Set the graph to this buffer size now, and leave whatever changes it afterwards alone. With Auto this releases the graph, so it negotiates its own size again.
-clock-global-hint = The quantum belongs to the whole PipeWire graph: every application sharing it runs the same number of frames per cycle. Forcing one is not undone when livemix exits: pick Auto and apply to hand the graph back.
+clock-global-hint = The quantum belongs to the whole graph: every application sharing it runs the same number of frames per cycle. Forcing one is not undone when livemix exits: pick Auto and apply to hand the graph back.
+# The same page under a backend that opens its own devices. There is no graph to
+# share, so none of what the line above warns about can happen.
+clock-own-hint = The buffer size is livemix's own: it opens its devices at this and nothing else on the machine is affected. Smaller means less latency and less time for each cycle to finish in; a device that will not run at the size asked for runs at the nearest it will.
 clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it.
+clock-not-shared-hint = { $backend } opens its own devices, so the buffer size is livemix's alone: what it was opened at is what it runs at, and nothing else on the machine can move it. There is nothing to hold it against and nothing to apply it to, so both are off here — the size above is the whole of the setting, and changing it reopens the devices.
 clock-realtime = Realtime audio thread
 clock-realtime-hint = Ask the system to let livemix's audio thread interrupt other work so that a cycle meets its deadline even while the machine is busy. Turn it off to give up that guarantee in exchange for staying out of everything else's way, which is worth doing where the audio matters less than what the machine is otherwise doing. Whether it can be granted at all depends on how the system is set up.
 clock-realtime-state = Scheduling
@@ -500,7 +504,7 @@ clock-realtime-normal = Ordinary priority
 clock-realtime-direct = Realtime priority
 clock-realtime-rtkit = Realtime priority, granted by rtkit
 clock-realtime-denied = Ordinary priority: realtime was refused
-clock-realtime-denied-hint = Nothing on this system would grant realtime scheduling, so cycles may be late while the machine is busy. Usually this means the account has no realtime priority limit and rtkit is not running: installing PipeWire's own limits configuration, or joining a group that has one, is what grants it.
+clock-realtime-denied-hint = Nothing on this system would grant realtime scheduling, so cycles may be late while the machine is busy. On Linux this usually means the account has no realtime priority limit and rtkit is not running: installing PipeWire's own limits configuration, or joining a group that has one, is what grants it.
 
 clock-backend = Audio backend
 clock-backend-hint = Which audio system livemix runs on. Every backend livemix knows is listed, including any this copy was not built with, so a choice made on one machine still says what it meant on another. Changing this restarts the audio thread; the desk, its routing and anything recording are all kept across the gap.
@@ -676,6 +680,7 @@ config-device = Own device
 config-device-hint = Whether this port stands in the graph as a node of its own rather than as a pair of ports on the livemix node. A node is what an application picks from its output list and what the system can make a default, so this is what turns a channel into something a browser or a call can be pointed at by name; without it the port is still there to be patched, just not to be chosen. Costs one graph hop, so it is worth setting on the few channels other applications reach for rather than on all of them.
 config-device-on = Its own device
 config-device-off = On the livemix node
+config-device-unsupported-hint = { $backend } opens the machine's own devices rather than standing in a graph, so a port cannot be offered as a device somebody picks by name. The setting is kept and comes back if livemix is run on a backend that can publish one; the port is still there to be patched either way.
 config-dcas = DCAs
 config-dcas-hint = Click a DCA to put this strip under it or take it back out. A DCA leaves this fader where it is and scales what passes it, and its mute and solo become this strip's.
 config-dca-rides = Riding
@@ -937,7 +942,7 @@ graph-carried = This channel carries { $count } links
 
 ## Link rules (rules.rs)
 
-rules-hint = A link says what to connect to as a rule over the properties a PipeWire port and its node publish, so it goes on meaning the same thing after a device is unplugged and plugged back in. What each rule matches right now is listed under it.
+rules-hint = A link says what to connect to as a rule over the properties a port and the node that owns it publish, so it goes on meaning the same thing after a device is unplugged and plugged back in. What each rule matches right now is listed under it.
 rules-add = Add rule
 rules-add-hint = Add a rule to this channel. It starts matching nothing until you write one.
 rules-none = Nothing is wired to this channel.
@@ -969,7 +974,7 @@ inspector-node-aside = id { $id } · { $ports } ports
 inspector-port-aside = id { $id } · { $direction }
 
 inspector-bookkeeping = Identifiers
-inspector-bookkeeping-hint = The properties that say which object this is to PipeWire rather than anything about what it is: object.serial, object.path, factory.id, client.id, node.id and port.id. Every one of them is on a node and on each of its ports, so they push what actually tells two ports apart down under four lines that are the same everywhere. A rule can still be written against them, which is why they are hidden rather than gone.
+inspector-bookkeeping-hint = The properties that say which object this is to the audio server rather than anything about what it is: object.serial, object.path, factory.id, client.id, node.id and port.id. Every one of them is on a node and on each of its ports, so they push what actually tells two ports apart down under four lines that are the same everywhere. A rule can still be written against them, which is why they are hidden rather than gone.
 
 ## Patchbay toggles (toggle.rs)
 

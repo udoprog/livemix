@@ -94,6 +94,81 @@ impl AudioBackendKind {
             Self::Null => "Run the mixer with nowhere to send the sound.",
         }
     }
+
+    /// What this backend can do, so a client can say what it cannot.
+    ///
+    /// **A fact about the stack, not about the machine**, which is why it is here
+    /// rather than published from the audio thread. Whether PipeWire shares its
+    /// quantum with every other client is true before livemix starts and stays
+    /// true whichever daemon answers; what the *machine* can do — whether the
+    /// settings object is bound, whether realtime was granted — is reported
+    /// separately, because that changes underneath a running mixer and this does
+    /// not.
+    ///
+    /// A client that has one of these already knows which backend is running, so
+    /// nothing has to be plumbed to it. See [`BackendCapabilities`].
+    pub const fn capabilities(self) -> BackendCapabilities {
+        match self {
+            Self::PipeWire => BackendCapabilities {
+                shared_graph: true,
+                publishes_devices: true,
+                adopts_links: true,
+            },
+            // Endpoints livemix opens itself, and nothing else on the machine
+            // takes part in any of it.
+            Self::Wasapi => BackendCapabilities {
+                shared_graph: false,
+                publishes_devices: false,
+                adopts_links: false,
+            },
+            // Nowhere for the sound to go is nowhere for any of this to happen
+            // either.
+            Self::Null => BackendCapabilities {
+                shared_graph: false,
+                publishes_devices: false,
+                adopts_links: false,
+            },
+        }
+    }
+}
+
+/// What one audio backend is able to do, as far as a client has to care.
+///
+/// **Every field is about something the interface offers**, so each is here
+/// because some control or some reading would otherwise lie. They are answered
+/// per backend rather than per machine; see [`AudioBackendKind::capabilities`].
+///
+/// A control a backend cannot honour is **disabled and explained, not hidden**.
+/// Hiding is right where the answer is about the machine and will never change
+/// under the reader — `realtime_supported` is that, and hides its switch. These
+/// are about the backend somebody *chose*, and a control that vanished when they
+/// changed that choice would read as a bug rather than as an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct BackendCapabilities {
+    /// Whether the block size belongs to the whole machine rather than to
+    /// livemix alone.
+    ///
+    /// PipeWire's quantum is one setting every client shares, so it can be moved
+    /// out from under livemix and there has to be a way to hold it or shove it
+    /// back — which is what `enforce` and the Apply button are for. A backend
+    /// that opens its own devices has neither problem nor remedy: the size it
+    /// opened them at is the size, and the stored setting is the only thing that
+    /// decides it.
+    pub shared_graph: bool,
+    /// Whether a strip can be offered to the rest of the machine as a device of
+    /// its own, so applications can pick it by name.
+    ///
+    /// What the per-port **Own device** switch asks for. Without it a port is
+    /// still there to be patched, just not to be chosen.
+    pub publishes_devices: bool,
+    /// Whether anything other than livemix can make a connection livemix would
+    /// then be offered the chance to adopt.
+    ///
+    /// The patchbay's third cell state. Where nothing else can wire anything,
+    /// every connection shown is one livemix made, and the state simply never
+    /// arises.
+    pub adopts_links: bool,
 }
 
 impl fmt::Display for AudioBackendKind {
@@ -197,6 +272,28 @@ pub struct AudioBackendStatus {
 #[cfg(test)]
 mod tests {
     use super::{AudioBackendKind, Availability};
+
+    /// **A backend that opens its own devices shares nothing**, and the three
+    /// capabilities are three ways of saying that. Written out per backend rather
+    /// than derived from one flag because they are three separate questions that
+    /// happen to agree today: a backend could gain the ability to publish a
+    /// device without ever gaining a shared quantum.
+    #[test]
+    fn only_a_graph_shares_anything() {
+        let pipewire = AudioBackendKind::PipeWire.capabilities();
+
+        assert!(pipewire.shared_graph);
+        assert!(pipewire.publishes_devices);
+        assert!(pipewire.adopts_links);
+
+        for kind in [AudioBackendKind::Wasapi, AudioBackendKind::Null] {
+            let can = kind.capabilities();
+
+            assert!(!can.shared_graph, "{kind} has no graph to share a quantum");
+            assert!(!can.publishes_devices, "{kind} publishes no devices");
+            assert!(!can.adopts_links, "{kind} has nobody else's links to adopt");
+        }
+    }
 
     /// **The names are a compatibility surface.** They go into a stored config
     /// row and onto the command line, so this test is here to be *broken* by a

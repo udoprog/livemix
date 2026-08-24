@@ -840,14 +840,36 @@ impl Settings {
 
         let wanted = config.quantum;
 
-        // Nothing can be written without the daemon's settings object, and
-        // without it a wanted quantum is only a note to itself. Say so once,
-        // beside the controls it disables, rather than on each of them.
-        let unavailable = (!clock.writable).then(|| {
-            html! {
-                <span class="form-hint">{self.l10n.text("clock-unavailable-hint")}</span>
-            }
-        });
+        // **What the running backend can do**, which is a different question from
+        // what this machine can do. Whether the daemon's settings object is bound
+        // is the machine's answer and moves under a running mixer; whether the
+        // block size is shared with everything else on the machine at all is the
+        // backend's, and is true before livemix starts.
+        //
+        // Nothing running is not a reason to disable anything: a setting is being
+        // stored for whatever runs next, and greying it out because the answer is
+        // not known yet would be answering it.
+        let can = clock.backend.map(api::AudioBackendKind::capabilities);
+        let shared_graph = can.is_none_or(|can| can.shared_graph);
+
+        // Two ways for the same controls to be dead, said once each, beside the
+        // controls rather than on each of them. Held apart because they are
+        // genuinely different answers: one is "not yet", the other is "not here".
+        let unavailable = if !shared_graph {
+            let backend = clock.backend.map(|kind| kind.title()).unwrap_or_default();
+
+            Some(html! {
+                <span class="form-hint">
+                    {self.l10n.msg("clock-not-shared-hint", &args([("backend", backend)]))}
+                </span>
+            })
+        } else {
+            (!clock.writable).then(|| {
+                html! {
+                    <span class="form-hint">{self.l10n.text("clock-unavailable-hint")}</span>
+                }
+            })
+        };
 
         // Livemix's own thread rather than the graph, and ruled off from it for
         // that reason: the buffer size is the whole machine's, this is ours.
@@ -968,7 +990,17 @@ impl Settings {
 
         html! {
             <div class="form">
-                <span class="form-hint">{self.l10n.text("clock-global-hint")}</span>
+                // What the size *is* depends on whether anything else shares it,
+                // and the two answers have nothing in common: one warns that a
+                // force outlives livemix, the other that only livemix is affected
+                // at all.
+                <span class="form-hint">
+                    {self.l10n.text(if shared_graph {
+                        "clock-global-hint"
+                    } else {
+                        "clock-own-hint"
+                    })}
+                </span>
 
                 {readings}
 
@@ -1003,10 +1035,21 @@ impl Settings {
                     {sizes}
                 </div>
 
+                // **Nothing to hold it against where the size is livemix`s alone.**
+                // Enforcing is a remedy for a graph that other clients can move,
+                // so on a backend that opens its own devices there is neither the
+                // problem nor anything for the switch to do.
                 {self.setting(
                     "clock-enforce",
                     "clock-enforce-hint",
-                    self.switch("clock-enforce", config.enforce, link.callback(Msg::SetEnforce)),
+                    html! {
+                        <Switch
+                            on={config.enforce}
+                            onchange={link.callback(Msg::SetEnforce)}
+                            test="clock-enforce"
+                            disabled={!shared_graph}
+                        />
+                    },
                     Some(link.callback(|()| Msg::SetEnforce(GraphConfig::default().enforce))),
                 )}
 
@@ -1020,7 +1063,7 @@ impl Settings {
                     <button
                         type="button"
                         class="btn"
-                        disabled={clock.forced_quantum == wanted || !clock.writable}
+                        disabled={clock.forced_quantum == wanted || !clock.writable || !shared_graph}
                         title={self.l10n.text("clock-apply-hint")}
                         onclick={link.callback(move |_: MouseEvent| Msg::Force(wanted))}
                     >

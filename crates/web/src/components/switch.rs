@@ -17,6 +17,16 @@ pub(crate) struct Props {
     /// surfaces, so this is left unset there.
     #[prop_or_default]
     pub(crate) title: Option<AttrValue>,
+    /// Whether the setting cannot be changed from here.
+    ///
+    /// **Still drawn, and still saying which state it is in.** A setting the
+    /// running audio backend has no answer for is one somebody stored and one
+    /// that comes back the day they run on a stack that does have an answer, so
+    /// the value is worth showing even where the press does nothing. Why it is
+    /// disabled belongs beside it, in the words of whoever knows: see
+    /// `BackendCapabilities`, which is where every use of this so far comes from.
+    #[prop_or_default]
+    pub(crate) disabled: bool,
 }
 
 /// A setting that is on or off, as the one button it is.
@@ -60,6 +70,7 @@ pub(crate) fn Switch(props: &Props) -> Html {
             type="button"
             class={classes!("form-toggle", "form-switch", on.then_some("active"))}
             aria-pressed={on.to_string()}
+            disabled={props.disabled}
             data-test={props.test.clone()}
             title={props.title.clone()}
             {onclick}

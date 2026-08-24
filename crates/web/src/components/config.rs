@@ -102,6 +102,9 @@ pub(crate) struct Config {
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
+    /// Watched for the running backend, which decides whether a strip can be
+    /// offered to the machine as a device at all. See `config-device`.
+    _clock: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
@@ -125,6 +128,7 @@ impl Component for Config {
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
         let _dcas = global.on_dcas(ctx.link().callback(|_| Msg::Changed));
+        let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
@@ -142,6 +146,7 @@ impl Component for Config {
             _ports,
             _buses,
             _dcas,
+            _clock,
             l10n,
             _l10n_handle,
             open_windows,
@@ -582,20 +587,48 @@ impl Component for Config {
         // Only a port has one. A media class is carried by a node and what a
         // node exposes is ports, so there is nothing for a bus or a DCA to
         // stand as — which is why this is absent on them rather than inert.
+        // **And whether the running backend can offer one at all.** A port
+        // published as a device is a node the rest of the machine can pick by
+        // name, which is something a graph server does and something a backend
+        // opening its own devices has no way to do. Left drawn and disabled
+        // rather than taken away: the setting is stored, and it comes back the
+        // day livemix runs on a stack that can honour it.
+        //
+        // Nothing running is not an answer, so it is not treated as one.
+        let backend = self.global.clock().borrow().backend;
+
+        let publishes_devices = backend
+            .map(api::AudioBackendKind::capabilities)
+            .is_none_or(|can| can.publishes_devices);
+
         let device_field = self.device(ctx).map(|device| {
             let onclick = ctx
                 .link()
                 .callback(move |_: MouseEvent| Msg::SetDevice(!device));
 
+            // The hint is what says *why* the control is dead, so it is the hint
+            // that changes rather than a second line appearing beside it.
+            let hint = if publishes_devices {
+                self.l10n.text("config-device-hint")
+            } else {
+                let backend = backend.map(|kind| kind.title()).unwrap_or_default();
+
+                AttrValue::from(
+                    self.l10n
+                        .msg("config-device-unsupported-hint", &args([("backend", backend)])),
+                )
+            };
+
             self.setting(
                 "config-device",
-                self.l10n.text("config-device-hint"),
+                hint,
                 html! {
                     <button
                         type="button"
                         class={classes!("form-toggle", device.then_some("active"))}
                         data-test="config-device"
                         aria-pressed={device.to_string()}
+                        disabled={!publishes_devices}
                         {onclick}
                     >
                         <span class={classes!("icon", if device { "microphone" } else { "no-symbol" })} />
