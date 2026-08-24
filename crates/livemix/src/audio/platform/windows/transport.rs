@@ -191,18 +191,6 @@ impl Fifo {
         self.position = end - consumed as f64;
     }
 
-    /// Interleave one block per channel onto the tail.
-    fn put_from(&mut self, frames: usize, blocks: &[Vec<f32>], limit: usize) {
-        for frame in 0..frames {
-            for block in blocks {
-                self.samples
-                    .push_back(block.get(frame).copied().unwrap_or(0.0));
-            }
-        }
-
-        self.trim(limit);
-    }
-
     /// Fill `out` with `frames` frames, padding with silence if short.
     fn drain_into(&mut self, frames: usize, out: &mut [f32]) {
         let want = (frames * self.channels).min(out.len());
@@ -535,6 +523,12 @@ pub(super) struct Endpoints {
     started: Option<Instant>,
     /// What runs the cycle when no endpoint here does. See [`Pace`].
     pace: Pace,
+    /// Where a cycle's blocks are gathered on the way to a render FIFO.
+    ///
+    /// One buffer for the whole transport rather than one per endpoint: it is
+    /// filled and handed over inside [`Transport::end_cycle`] and nothing holds
+    /// it between cycles, so the outputs may share it. See [`interleave`].
+    interleaved: Vec<f32>,
 }
 
 impl Endpoints {
@@ -549,6 +543,7 @@ impl Endpoints {
             acquired: Vec::new(),
             started: None,
             pace: Pace::new(rate, duration, Instant::now()),
+            interleaved: Vec::new(),
         }
     }
 
@@ -919,6 +914,39 @@ fn fits(fifo: &Fifo, channels: usize) -> bool {
     fifo.channels == channels
 }
 
+/// Gather one block per channel into the interleaved frames a device reads.
+///
+/// **The write side of the two `copy_from_slice`s [`Fifo::drain_into`] does**,
+/// and it used to be the one path here that still worked a sample at a time: a
+/// `push_back` per sample, each with a capacity check and a bounds check on the
+/// block it came from, for the same block count per cycle as the drain. Gathered
+/// into a run of memory instead, which the FIFO then takes whole.
+///
+/// A channel the cycle wrote nothing for is silence, which is a FIFO wider than
+/// the endpoint's blocks — not a state `add_output` can produce, and cheaper to
+/// answer than to assume away.
+///
+/// Separated from [`Transport::end_cycle`] for the same reason [`mix_into`] is:
+/// it is a rule about blocks rather than about devices.
+fn interleave(out: &mut Vec<f32>, frames: usize, blocks: &[Vec<f32>], channels: usize) {
+    // Sized once and written through below, so the gather itself never stops to
+    // grow the buffer and carries no bounds check per sample.
+    out.clear();
+    out.resize(frames * channels, 0.0);
+
+    for (channel, block) in blocks.iter().enumerate().take(channels) {
+        let have = block.len().min(frames);
+
+        for (slot, sample) in out[channel..]
+            .iter_mut()
+            .step_by(channels)
+            .zip(&block[..have])
+        {
+            *slot = *sample;
+        }
+    }
+}
+
 /// Sum one published block into what an endpoint channel is carrying.
 ///
 /// **Summed, not written.** Two strips patched to one speaker channel hold a
@@ -983,15 +1011,19 @@ impl Transport for Endpoints {
 
         let limit = self.duration * Fifo::LIMIT;
         let duration = self.duration;
+        let interleaved = &mut self.interleaved;
 
         // Whatever the cycle wrote into each output's blocks becomes interleaved
         // frames the device can be given as room appears.
         for output in &mut self.outputs {
-            output.fifo.put_from(duration, &output.blocks, limit);
+            interleave(interleaved, duration, &output.blocks, output.channels);
+            output.fifo.push(interleaved, limit);
 
+            // Left silent for the next cycle rather than emptied and grown back
+            // to the same length: `mix_into` sums onto what is there, so the
+            // first publisher of a cycle has to be adding onto silence.
             for block in &mut output.blocks {
-                block.clear();
-                block.resize(duration, 0.0);
+                block.fill(0.0);
             }
         }
 
@@ -1016,8 +1048,7 @@ impl Transport for Endpoints {
             // count every cycle of a quiet machine as a clock running behind.
             if input.loopback && input.fifo.frames() < duration {
                 for block in &mut input.blocks {
-                    block.clear();
-                    block.resize(duration, 0.0);
+                    block.fill(0.0);
                 }
 
                 continue;
@@ -1107,7 +1138,7 @@ mod tests {
 
     use super::{
         Carried, Drift, Endpoints, Fifo, Pace, Ports, RENDER_LEAD, Stream, Transport, fits,
-        hermite, mix_into, ready_for, tap, target,
+        hermite, interleave, mix_into, ready_for, tap, target,
     };
 
     /// **A desk with nothing to pace it runs on the wall clock, not flat out.**
@@ -1351,12 +1382,36 @@ mod tests {
         // guessing at what came before it.
         assert_eq!(fifo.frames(), 1);
 
+        let mut interleaved = Vec::new();
+        interleave(&mut interleaved, 4, &blocks, 2);
+
         let mut back = Fifo::new(2, 4);
-        back.put_from(4, &blocks, 16);
+        back.push(&interleaved, 16);
 
         let mut out = vec![0.0; 8];
         back.drain_into(4, &mut out);
         assert_eq!(out, frames);
+    }
+
+    /// **A channel the cycle wrote nothing for is silence, not the frame next to
+    /// it.** The gather walks each block with a stride of the channel count, so
+    /// a block that is short — or missing altogether — has to leave its own
+    /// slots alone rather than shifting everything after it by one.
+    #[test]
+    fn a_channel_with_nothing_in_it_interleaves_as_silence() {
+        let mut out = Vec::new();
+
+        // Two channels, the second of them short.
+        interleave(&mut out, 3, &[vec![1.0, 2.0, 3.0], vec![-1.0]], 2);
+        assert_eq!(out, [1.0, -1.0, 2.0, 0.0, 3.0, 0.0]);
+
+        // And a FIFO wider than the blocks the cycle filled.
+        interleave(&mut out, 2, &[vec![1.0, 2.0]], 2);
+        assert_eq!(out, [1.0, 0.0, 2.0, 0.0]);
+
+        // Filled again, so nothing of the last gather is left behind.
+        interleave(&mut out, 2, &[vec![7.0, 8.0], vec![9.0, 10.0]], 2);
+        assert_eq!(out, [7.0, 9.0, 8.0, 10.0]);
     }
 
     /// **A ring that has wrapped reads the same as one that has not.**
