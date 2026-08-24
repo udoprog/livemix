@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::Result;
 // `client::PortId` (a pipewire buffer/port index) and the api port identifier
 // share the bare `PortId` name, so the api one is aliased here.
-use api::{GraphLinkId, PortId as ApiPortId};
+use api::{AudioBackendKind, GraphLinkId, PortId as ApiPortId};
 use client::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, Stream};
 use protocol::Properties;
 
@@ -578,8 +578,8 @@ impl Bridge {
             nodes.entry(node_id).or_insert_with(|| api::GraphNode {
                 id: node_id,
                 // Stamped rather than left absent, so a rule can name the
-                // subsystem on either backend instead of matching one by the
-                // silence of the other. See `api::graph::SUBSYSTEM`.
+                // backend on either one instead of matching one by the
+                // silence of the other. See `api::graph::BACKEND`.
                 props: stamped(&node.props),
             });
 
@@ -645,7 +645,7 @@ pub(super) fn props(props: &Properties) -> api::Props {
 /// two to disagree.
 fn stamped(props: &Properties) -> api::Props {
     let mut props = self::props(props);
-    props.insert(api::graph::SUBSYSTEM, api::graph::SUBSYSTEM_PIPEWIRE);
+    props.insert(api::graph::BACKEND, AudioBackendKind::PipeWire.name());
     props
 }
 

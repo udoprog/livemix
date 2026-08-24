@@ -21,7 +21,7 @@
 //! - `port.name` follows the `playback_FL` / `capture_FL` convention, and
 //!   `audio.channel` carries the position on its own for anything matching that
 //!   instead.
-//! - [`api::graph::SUBSYSTEM`] is the one key livemix owns rather than observes.
+//! - [`api::graph::BACKEND`] is the one key livemix owns rather than observes.
 //!
 //! # Direction is inverted here, and it is not a mistake
 //!
@@ -35,6 +35,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
+use api::AudioBackendKind;
 use windows_sys::Win32::Media::KernelStreaming::{
     SPEAKER_BACK_CENTER, SPEAKER_BACK_LEFT, SPEAKER_BACK_RIGHT, SPEAKER_FRONT_CENTER,
     SPEAKER_FRONT_LEFT, SPEAKER_FRONT_LEFT_OF_CENTER, SPEAKER_FRONT_RIGHT,
@@ -55,7 +56,7 @@ use super::stream::Stream;
 /// `FC`.
 /// Which channel of its endpoint a port carries, as an index into the stream.
 ///
-/// livemix`s own key, like [`api::graph::SUBSYSTEM`]: no audio server publishes
+/// livemix`s own key, like [`api::graph::BACKEND`]: no audio server publishes
 /// it, and it is here because the position in `audio.channel` is what a rule
 /// matches on while the *index* is what a transport is keyed on.
 pub(super) const CHANNEL: &str = "livemix.channel";
@@ -129,7 +130,7 @@ fn describe(
     props.insert("object.path", format!("wasapi:{}", endpoint.id));
     props.insert("audio.rate", layout.rate.to_string());
     props.insert("audio.channels", layout.channels.to_string());
-    props.insert(api::graph::SUBSYSTEM, api::graph::SUBSYSTEM_WASAPI);
+    props.insert(api::graph::BACKEND, AudioBackendKind::Wasapi.name());
 
     let node = api::GraphNode { id: node_id, props };
 
@@ -319,6 +320,8 @@ impl Publisher {
 
 #[cfg(test)]
 mod tests {
+    use api::AudioBackendKind;
+
     use super::channels;
     use windows_sys::Win32::Media::KernelStreaming::{
         SPEAKER_BACK_LEFT, SPEAKER_BACK_RIGHT, SPEAKER_FRONT_CENTER, SPEAKER_FRONT_LEFT,
@@ -438,7 +441,7 @@ mod tests {
                 // identifier and never the renameable friendly name.
                 assert_eq!(node.name(), Some(endpoint.id.as_str()));
                 assert_eq!(node.description(), Some(endpoint.name.as_str()));
-                assert_eq!(node.subsystem(), Some(api::graph::SUBSYSTEM_WASAPI));
+                assert_eq!(node.backend_kind(), Some(AudioBackendKind::Wasapi));
 
                 let (class, direction) = match flow {
                     Flow::Render => ("Audio/Sink", api::Direction::Input),

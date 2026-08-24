@@ -727,7 +727,10 @@ mod tests {
 pub(super) mod binding_tests {
     use std::collections::BTreeMap;
 
-    use api::{Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId as ApiPortId, Rule};
+    use api::{
+        AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId as ApiPortId,
+        Rule,
+    };
 
     use super::{Control, Mapping, Wanted};
     use crate::audio_backend::platform::windows::publish::CHANNEL;
@@ -741,7 +744,7 @@ pub(super) mod binding_tests {
         props.insert("node.name", "{0.0.1.00000000}.{mic}");
         props.insert("node.description", "Line In");
         props.insert("media.class", "Audio/Source");
-        props.insert(api::graph::SUBSYSTEM, api::graph::SUBSYSTEM_WASAPI);
+        props.insert(api::graph::BACKEND, AudioBackendKind::Wasapi.name());
 
         let mut nodes = BTreeMap::new();
         nodes.insert(node_id, GraphNode { id: node_id, props });

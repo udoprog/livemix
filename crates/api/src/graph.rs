@@ -25,7 +25,7 @@ use yew::html::IntoPropValue;
 #[cfg(feature = "yew")]
 use yew::virtual_dom::{Key, VNode};
 
-use crate::{Direction, Properties, Union};
+use crate::{AudioBackendKind, Direction, Properties, Union};
 
 /// The `node.name` property: what a link names a node by.
 const NODE_NAME: &str = "node.name";
@@ -39,7 +39,7 @@ const OBJECT_PATH: &str = "object.path";
 /// The `audio.channel` property, which only audio ports carry.
 const AUDIO_CHANNEL: &str = "audio.channel";
 
-/// The `livemix.subsystem` property: which audio stack a node came out of.
+/// The `livemix.backend` property: which audio backend a node came out of.
 ///
 /// **The one key here that no audio server sets.** Everything else in this file
 /// is a property some graph announced about itself; this one is livemix's own,
@@ -47,17 +47,15 @@ const AUDIO_CHANNEL: &str = "audio.channel";
 /// written against is no longer necessarily *the* graph. `pipewire` and `wasapi`
 /// are the two so far.
 ///
+/// The value is always an [`AudioBackendKind::name`] rather than a spelling of
+/// its own, so the key a rule matches on and the backend a person picks in the
+/// settings page can never drift apart.
+///
 /// Namespaced under `livemix.` so it can never collide with a real key, and
 /// stamped on **both** backends rather than left absent on one: a rule that has
-/// to be written as "the subsystem is wasapi, or there is no subsystem at all"
+/// to be written as "the backend is wasapi, or there is no backend at all"
 /// is a rule that silently widens the day a third backend arrives.
-pub const SUBSYSTEM: &str = "livemix.subsystem";
-
-/// The value [`SUBSYSTEM`] carries on nodes observed in a PipeWire graph.
-pub const SUBSYSTEM_PIPEWIRE: &str = "pipewire";
-
-/// The value [`SUBSYSTEM`] carries on nodes published from WASAPI endpoints.
-pub const SUBSYSTEM_WASAPI: &str = "wasapi";
+pub const BACKEND: &str = "livemix.backend";
 
 /// The id PipeWire gave an object in its graph.
 ///
@@ -248,14 +246,25 @@ impl GraphNode {
         self.props.get(OBJECT_PATH)
     }
 
-    /// Which audio stack this node came out of. See [`SUBSYSTEM`].
+    /// Which audio backend this node came out of, as it was stamped. See
+    /// [`BACKEND`].
     ///
     /// `None` only for a node published by a livemix old enough to predate the
     /// key, which is worth tolerating rather than asserting against: an
     /// observation that arrives without it is still a node that can be patched.
     #[inline]
-    pub fn subsystem(&self) -> Option<&str> {
-        self.props.get(SUBSYSTEM)
+    pub fn backend(&self) -> Option<&str> {
+        self.props.get(BACKEND)
+    }
+
+    /// The same, resolved to the backend it names.
+    ///
+    /// `None` where the node predates the key *or* names a backend this build
+    /// has never heard of - a newer livemix wrote it, and the honest answer is
+    /// that this one cannot say which group the node belongs in.
+    #[inline]
+    pub fn backend_kind(&self) -> Option<AudioBackendKind> {
+        self.backend()?.parse().ok()
     }
 
     /// What to put on screen for this node: its description where it has one,
@@ -335,7 +344,8 @@ impl GraphPort {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Direction, GlobalId, GraphNode, GraphPort, Props, Rule};
+    use crate::{AudioBackendKind, Direction, GlobalId, GraphNode, GraphPort, Props, Rule};
+    use super::BACKEND;
 
     fn node() -> GraphNode {
         GraphNode {
@@ -398,5 +408,45 @@ mod tests {
         };
 
         assert_eq!(anonymous.label(), "41");
+    }
+    /// **The key and its values are a compatibility surface.** Every stored link
+    /// that names a backend names it by this spelling, so a rename here quietly
+    /// retires whatever anybody had patched.
+    #[test]
+    fn the_stamped_backend_is_spelled_the_way_it_is_configured() {
+        assert_eq!(BACKEND, "livemix.backend");
+
+        for &kind in AudioBackendKind::ALL {
+            let node = GraphNode {
+                id: GlobalId::new(1),
+                props: [(BACKEND, kind.name())].into_iter().collect(),
+            };
+
+            // What is stamped is what a rule matches on, and what it resolves
+            // back to is the same backend the settings page names.
+            assert_eq!(node.backend(), Some(kind.name()));
+            assert_eq!(node.backend_kind(), Some(kind));
+        }
+    }
+
+    /// A node from a livemix that predates the key, or from one newer than this
+    /// build, is still a node that can be patched.
+    #[test]
+    fn an_unstamped_or_unknown_backend_is_not_a_failure() {
+        let anonymous = GraphNode {
+            id: GlobalId::new(1),
+            props: Props::new(),
+        };
+
+        assert_eq!(anonymous.backend(), None);
+        assert_eq!(anonymous.backend_kind(), None);
+
+        let future = GraphNode {
+            id: GlobalId::new(2),
+            props: [(BACKEND, "coreaudio")].into_iter().collect(),
+        };
+
+        assert_eq!(future.backend(), Some("coreaudio"));
+        assert_eq!(future.backend_kind(), None);
     }
 }
