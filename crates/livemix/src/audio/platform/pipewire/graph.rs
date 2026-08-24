@@ -17,7 +17,7 @@ use client::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, Stream};
 use protocol::Properties;
 
 use crate::SharedClient;
-use crate::audio_backend::control;
+use crate::audio::control;
 
 use super::Bridge;
 

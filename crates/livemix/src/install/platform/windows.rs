@@ -25,7 +25,7 @@
 //! supported way to produce one is to make an `IShellLink`, tell it what it
 //! points at, and ask its `IPersistFile` to save it — which is why this file
 //! declares two vtables. They are hand-written for the same reason
-//! `audio_backend`'s are: `windows-sys` has every constant and no interfaces,
+//! `audio`'s are: `windows-sys` has every constant and no interfaces,
 //! and reaching two of them is not worth a second binding generator.
 //!
 //! **The slots are the ABI.** Both tables below list every method the header

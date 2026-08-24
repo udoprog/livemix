@@ -3,7 +3,7 @@
 // from exactly one place, the audio backend's cycle, and a target whose backend
 // does not have one yet reports every last function in it as dead. That is two
 // hundred and forty warnings saying one thing, and the one thing is already
-// written down in `audio_backend::platform`.
+// written down in `audio::platform`.
 //
 // Named against Linux rather than against a feature because that is precisely
 // what it is: the PipeWire backend is the one that drives a cycle today. **This
@@ -15,8 +15,8 @@ mod bundle;
 
 mod serve_dir;
 
-mod audio_backend;
-pub(crate) use audio_backend::{
+mod audio;
+pub(crate) use audio::{
     AudioBackend, audio_backend_is_compiled, audio_backend_statuses, preferred_audio_backend,
 };
 

@@ -1975,7 +1975,7 @@ impl Stream {
         //
         // Bounded against what the negotiation already fixed: livemix advertises
         // at most `MAX_BUFFERS` buffers of one block each (see the
-        // `PARAM_BUFFERS` object in `audio_backend`), so anything past these is
+        // `PARAM_BUFFERS` object in `audio`), so anything past these is
         // a message that does not answer what was asked.
         if n_buffers > MAX_BUFFERS {
             bail!("{n_buffers} buffers is past the {MAX_BUFFERS} that were offered");

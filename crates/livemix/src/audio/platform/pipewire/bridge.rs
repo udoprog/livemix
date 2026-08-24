@@ -15,7 +15,7 @@ use client::{ClientNodeId, Direction, PortId, Stats, Stream};
 use protocol::prop;
 
 use crate::SharedClient;
-use crate::audio_backend::control;
+use crate::audio::control;
 use crate::mixer::{PortIndex, Processor};
 use crate::shared::{AtomicState, ClientEvent};
 
@@ -409,7 +409,7 @@ impl Bridge {
 
                     // The transport index of each channel, which is the whole of
                     // what this backend contributes to the reconcile below; see
-                    // `crate::audio_backend::control`.
+                    // `crate::audio::control`.
                     let indices = (0..mapping.channels.len())
                         .map(|channel| mapping.index(channel))
                         .collect::<Vec<_>>();

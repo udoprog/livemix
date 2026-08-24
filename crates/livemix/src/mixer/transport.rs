@@ -2,7 +2,7 @@
 //!
 //! The mixer core knows nothing about PipeWire. It asks a [`Transport`] for the
 //! driver clock, for the blocks each input port was handed this cycle, and for
-//! somewhere to put each finished output channel. [`crate::audio_backend`]
+//! somewhere to put each finished output channel. [`crate::audio`]
 //! implements this over a PipeWire client node; [`super::testing`] implements
 //! it over plain vectors, which is what lets a whole cycle be driven from a
 //! test or a benchmark.

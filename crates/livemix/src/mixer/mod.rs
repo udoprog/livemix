@@ -7,13 +7,13 @@
 //! cycle-local metadata comes from a bump arena that is reset per cycle.
 //!
 //! Nothing here knows about PipeWire. Audio reaches the mixer through
-//! [`Transport`], which [`crate::audio_backend`] implements over a PipeWire
+//! [`Transport`], which [`crate::audio`] implements over a PipeWire
 //! client node and [`testing`] implements over plain vectors, which is what
 //! lets a whole cycle be driven from a test or a benchmark.
 //!
 //! `Processor`'s control-plane half, the code that reconciles this state
 //! against client events and the PipeWire graph, lives in
-//! [`crate::audio_backend`] as a second inherent impl block, which is why the
+//! [`crate::audio`] as a second inherent impl block, which is why the
 //! items here are `pub(crate)` rather than private.
 
 // The mixer's surface, most of which only a backend's cycle ever names — so on a

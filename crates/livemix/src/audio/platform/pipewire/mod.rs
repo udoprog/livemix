@@ -29,7 +29,7 @@ use protocol::Connection;
 use protocol::{Properties, id, object, prop};
 use system::{Interest, Poll, PollEvent, RecvBuf, Token};
 
-use crate::audio_backend::control;
+use crate::audio::control;
 use crate::mixer::{PROCESS_ARENA_BYTES, Processor};
 use crate::shared::Health;
 use crate::{SharedClient, Wake};

@@ -133,7 +133,7 @@ pub(crate) struct Processor {
     pub(crate) report_accum_nanos: u64,
     // Set on cycles where the ~1s diagnostics window has elapsed, so the input
     // pass can emit a per-port line on the same cycle. Only ever acted on when
-    // the `livemix::audio_backend` debug level is enabled.
+    // the `livemix::audio` debug level is enabled.
     pub(crate) report_diag: bool,
     // Set when the roughly one-second diagnostics window closes. Timing
     // aggregation and its shared-state write happen only then, not per block.

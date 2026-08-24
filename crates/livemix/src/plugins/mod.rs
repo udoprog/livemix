@@ -9,7 +9,7 @@
 //! plugin is reconfigured (see [`Chain::advance`]). Nothing hashes a key,
 //! allocates, or takes a lock while audio is being processed; the one exception
 //! is a block-size change, which grows a scratch buffer exactly as
-//! [`crate::audio_backend`]'s own accumulators do.
+//! [`crate::audio`]'s own accumulators do.
 
 mod align;
 mod chain;

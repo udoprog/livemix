@@ -16,7 +16,7 @@
 //! resources with a fixed twelve-field header apiece, and `link.exe` takes one
 //! directly. So it is written here, from the `.ico` that `cargo run -p tools --
 //! icons` already draws, and nothing outside the Rust toolchain is needed. The
-//! same trade `crates/livemix/src/audio_backend/platform/windows/com.rs` makes
+//! same trade `crates/livemix/src/audio/platform/windows/com.rs` makes
 //! against a COM binding generator.
 //!
 //! # What an icon actually is in a PE

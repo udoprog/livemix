@@ -80,7 +80,7 @@ use anyhow::{Context, Result};
 use windows_sys::Win32::Foundation::WAIT_FAILED;
 use windows_sys::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
 
-use crate::audio_backend::control as shared_control;
+use crate::audio::control as shared_control;
 use crate::mixer::{PROCESS_ARENA_BYTES, PortIndex, Processor};
 use crate::shared::ClockSettings;
 use crate::{SharedClient, Wake};

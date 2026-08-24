@@ -1,7 +1,7 @@
 //! Turning what the desk says into what the mixer runs, on Windows.
 //!
 //! **Most of this is not here.** Attaching a strip's fader, making a bus, wiring
-//! a send: all of that is [`crate::audio_backend::control`], shared with the
+//! a send: all of that is [`crate::audio::control`], shared with the
 //! PipeWire backend because none of it is a question about an audio stack. What
 //! is left in this file is the one thing that *is* — which livemix port is
 //! carried by which endpoint channel, and therefore what transport index each
@@ -14,7 +14,7 @@
 //! port announce. `super::publish` puts every WASAPI endpoint into the graph
 //! model in exactly that vocabulary, so the rules a user draws in the patchbay
 //! match endpoints here the same way they match PipeWire nodes there — and
-//! [`control::matching_ports`](crate::audio_backend::control::matching_ports) is
+//! [`control::matching_ports`](crate::audio::control::matching_ports) is
 //! the same matcher on both.
 //!
 //! What differs is what a match *means*. On PipeWire it means "ask the daemon for
@@ -27,7 +27,7 @@ use anyhow::Result;
 use api::{Direction, GlobalId, GraphLinkId, PortId as ApiPortId, Rule};
 
 use crate::SharedClient;
-use crate::audio_backend::control;
+use crate::audio::control;
 use crate::mixer::{Format, PortIndex, Processor};
 use crate::shared::{AtomicState, ClientEvent};
 
@@ -468,7 +468,7 @@ impl Control {
         // Left in at `trace`, which nothing turns on by accident, because the two
         // ways it goes wrong look identical from outside — no rules to apply, or
         // rules that apply to nothing — and telling them apart is the whole of
-        // the diagnosis. `RUST_LOG=livemix::audio_backend=trace`.
+        // the diagnosis. `RUST_LOG=livemix::audio=trace`.
         if tracing::enabled!(tracing::Level::TRACE) {
             tracing::trace!(
                 wanted = self.wanted.len(),
@@ -704,7 +704,7 @@ pub(super) mod binding_tests {
     };
 
     use super::{Control, Mapping, Wanted};
-    use crate::audio_backend::platform::windows::publish::CHANNEL;
+    use crate::audio::platform::windows::publish::CHANNEL;
 
     /// A capture endpoint as `publish` would put it in the patchbay: a source,
     /// with an output port per channel.

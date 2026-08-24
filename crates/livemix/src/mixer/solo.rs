@@ -45,7 +45,7 @@ pub(crate) struct SoloBus {
     /// Which of the two things a solo does here, with [`api::SoloMode::Auto`]
     /// already resolved against whether anything is a monitor.
     ///
-    /// Settled on the control plane, in `audio_backend`, because the answer
+    /// Settled on the control plane, in `audio`, because the answer
     /// changes only when the configuration or the set of monitors does, and
     /// because a cycle that had to go looking for a monitor before it could
     /// decide what a fader means would be asking a control-plane question from

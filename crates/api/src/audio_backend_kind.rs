@@ -15,7 +15,7 @@
 //!
 //! A variant here, a `name` that is lowercase and stable — it is written into the
 //! config row and typed on the command line, so it is a compatibility surface —
-//! and a module behind `livemix::audio_backend::platform`. Nothing else: the
+//! and a module behind `livemix::audio::platform`. Nothing else: the
 //! command line builds its accepted values from [`AudioBackendKind::ALL`], and so
 //! does the settings page.
 
