@@ -107,6 +107,18 @@ impl Fifo {
         self.trim(limit);
     }
 
+    /// Take `frames` frames of silence on at the tail.
+    ///
+    /// **A run of zeroes has nothing to materialise**, which is the whole point:
+    /// a capture endpoint flags whole packets as silent whenever the input is
+    /// idle, and expanding each of them into a buffer first was an allocation
+    /// per packet on the audio thread and a copy that carried no information.
+    fn push_silence(&mut self, frames: usize, limit: usize) {
+        self.samples
+            .extend(std::iter::repeat_n(0.0, frames * self.channels));
+        self.trim(limit);
+    }
+
     /// Read `frames` output frames, consuming `ratio` input frames for each.
     ///
     /// **A ratio of exactly 1.0 is not a special case here, and does not need to
@@ -708,17 +720,16 @@ impl Endpoints {
         let limit = self.duration * Fifo::LIMIT;
 
         for input in &mut self.inputs {
+            let channels = input.channels;
             let fifo = &mut input.fifo;
-            let mut quiet = Vec::new();
 
             input.stream.capture(|samples, silent| {
                 if silent {
                     // The memory behind a silent packet is undefined rather than
                     // quiet, so what is pushed is the silence it stands for and
-                    // not what happens to be there.
-                    quiet.clear();
-                    quiet.resize(samples.len(), 0.0);
-                    fifo.push(&quiet, limit);
+                    // not what happens to be there — written straight onto the
+                    // tail rather than through a buffer of zeroes.
+                    fifo.push_silence(samples.len() / channels, limit);
                 } else {
                     fifo.push(samples, limit);
                 }
@@ -1209,6 +1220,34 @@ mod tests {
         // And with it left out, which is what `ready` actually asks, the cycle
         // runs on what the other endpoint brought.
         assert!(ready_for(duration, [duration].into_iter(), [0].into_iter()));
+    }
+
+    /// **A silent packet is a run of zeroes, and the same run either way.**
+    ///
+    /// It used to be expanded into a `Vec` declared inside the pump loop, which
+    /// is an allocation per packet on the audio thread — and a capture endpoint
+    /// on an idle input flags them routinely. What is stated here is that the
+    /// path which no longer allocates leaves the FIFO holding exactly what the
+    /// one that did left it holding.
+    #[test]
+    fn silence_pushed_straight_on_is_the_silence_it_stands_for() {
+        let mut written = Fifo::new(2, 4);
+        written.push(&[0.0; 6], 16);
+
+        let mut expanded = Fifo::new(2, 4);
+        expanded.push_silence(3, 16);
+
+        assert_eq!(expanded.frames(), written.frames());
+        assert_eq!(expanded.samples, written.samples);
+
+        // And it goes on the tail, behind whatever was already waiting.
+        let mut fifo = Fifo::new(1, 4);
+        fifo.push(&[1.0, 2.0], 16);
+        fifo.push_silence(2, 16);
+
+        let mut out = vec![0.0; 4];
+        fifo.drain_into(4, &mut out);
+        assert_eq!(out, [1.0, 2.0, 0.0, 0.0]);
     }
 
     /// **Buffering carried across a repatch has to fit what it is carried onto.**
