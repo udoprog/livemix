@@ -564,7 +564,7 @@ impl<'a> AudioBackend<'a> {
             bound.push((binding, index));
         }
 
-        tracing::info!(
+        tracing::trace!(
             rate,
             duration = endpoints.duration(),
             bound = bound.len(),
