@@ -187,6 +187,16 @@ impl Bridge {
             }
         }
 
+        // The seam `control` sits behind is the transport index, so everything
+        // handed across it speaks the model's direction rather than the
+        // daemon's.
+        fn client_direction(direction: Direction) -> api::Direction {
+            match direction {
+                Direction::Input => api::Direction::Input,
+                Direction::Output => api::Direction::Output,
+            }
+        }
+
         let Some(node_id) = current_node else {
             return Ok(());
         };
@@ -491,14 +501,7 @@ impl Bridge {
                     let slot = mapping.slot;
                     self.slots(direction).release(slot);
 
-                    control::remove_port(
-                        mixer,
-                        slot,
-                        match direction {
-                            Direction::Input => api::Direction::Input,
-                            Direction::Output => api::Direction::Output,
-                        },
-                    );
+                    control::remove_port(mixer, slot, client_direction(direction));
                 }
                 ClientEvent::BusUpdated(bus_id) => {
                     let shared = client.shared();
@@ -600,14 +603,9 @@ impl Bridge {
                     let Self { to_port, .. } = &*self;
 
                     control::set_plugin_setting(mixer, host, plugin_id, &key, &value, |id| {
-                        to_port.get(&id).map(|m| {
-                            let direction = match m.direction {
-                                Direction::Input => api::Direction::Input,
-                                Direction::Output => api::Direction::Output,
-                            };
-
-                            (m.slot, direction)
-                        })
+                        to_port
+                            .get(&id)
+                            .map(|m| (m.slot, client_direction(m.direction)))
                     });
                 }
                 ClientEvent::AnalyzerSettingChanged {
@@ -781,7 +779,7 @@ impl Bridge {
                 &mut self.dcas,
                 self.to_port
                     .iter()
-                    .map(|(&id, mapping)| (id, mapping.direction, mapping.slot)),
+                    .map(|(&id, m)| (id, client_direction(m.direction), m.slot)),
             );
         }
 
@@ -804,14 +802,9 @@ impl Bridge {
         } = self;
 
         control::refresh_tracks(tracks, mixer, client, |id| {
-            to_port.get(&id).map(|m| {
-                let direction = match m.direction {
-                    Direction::Input => api::Direction::Input,
-                    Direction::Output => api::Direction::Output,
-                };
-
-                (m.slot, direction)
-            })
+            to_port
+                .get(&id)
+                .map(|m| (m.slot, client_direction(m.direction)))
         });
 
         // How soloing listens, restated once per pass rather than tracked by a
@@ -832,14 +825,7 @@ impl Bridge {
             let strips = self
                 .to_port
                 .iter()
-                .map(|(&id, m)| {
-                    let direction = match m.direction {
-                        Direction::Input => api::Direction::Input,
-                        Direction::Output => api::Direction::Output,
-                    };
-
-                    (id, (m.slot, direction))
-                })
+                .map(|(&id, m)| (id, (m.slot, client_direction(m.direction))))
                 .collect::<HashMap<_, _>>();
 
             for host in attach {
