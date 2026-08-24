@@ -81,7 +81,7 @@ use crate::audio_backend::control as shared_control;
 use crate::mixer::{PROCESS_ARENA_BYTES, PortIndex, Processor};
 use crate::{SharedClient, Wake};
 
-use self::com::Apartment;
+use self::com::{Apartment, Threading};
 use self::control::{Binding, Control};
 use self::device::{Devices, Flow};
 use self::stream::Stream;
@@ -134,7 +134,12 @@ impl<'a> AudioBackend<'a> {
         // Before anything else, and on this thread: an apartment is a property
         // of the thread that entered it, and every interface below is reached
         // from inside this one.
-        let apartment = Apartment::enter()?;
+        //
+        // Multithreaded, which is what WASAPI wants and what a thread with no
+        // message pump can honestly claim: a single-threaded apartment promises
+        // to dispatch window messages, and the audio thread is precisely the
+        // thread that will never do that.
+        let apartment = Apartment::enter(Threading::Multi)?;
         let devices = Devices::new()?;
 
         // Said once, at the level a fault is looked for at. What Windows is

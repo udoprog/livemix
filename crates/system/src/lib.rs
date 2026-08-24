@@ -51,6 +51,11 @@ mod interfaces;
 #[cfg(feature = "std")]
 pub use self::interfaces::{Interface, interfaces};
 
+// An apartment is a property of a thread, and more than one part of livemix
+// reaches for COM on a thread of its own.
+#[cfg(target_os = "windows")]
+pub mod com;
+
 /// Indicates if an I/O operation would block.
 #[non_exhaustive]
 pub enum WouldBlock {

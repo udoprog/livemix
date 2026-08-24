@@ -41,20 +41,13 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 use anyhow::{Context, Result, anyhow, bail};
-use windows_sys::Win32::Foundation::S_OK;
-use windows_sys::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-    CoTaskMemFree, CoUninitialize,
-};
+use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows_sys::Win32::UI::Shell::{FOLDERID_Programs, SHGetKnownFolderPath, ShellLink};
 use windows_sys::core::{GUID, HRESULT, IUnknown_Vtbl, PCWSTR, PWSTR};
 
-use crate::install::Report;
+use system::com::{Apartment, Threading, ok};
 
-/// `RPC_E_CHANGED_MODE`: the thread is already in an apartment, and not the one
-/// asked for. Not a failure — the apartment it is in will do — but it does mean
-/// this is not the call that has to undo it.
-const RPC_E_CHANGED_MODE: HRESULT = 0x80010106_u32 as HRESULT;
+use crate::install::Report;
 
 const IID_ISHELL_LINK_W: GUID = GUID::from_u128(0x000214f9_0000_0000_c000_000000000046);
 const IID_IPERSIST_FILE: GUID = GUID::from_u128(0x0000010b_0000_0000_c000_000000000046);
@@ -131,51 +124,6 @@ impl Drop for Ptr {
             (vtbl.Release)(self.0);
         }
     }
-}
-
-/// The COM apartment this call runs in.
-struct Apartment {
-    /// Whether this is what put the thread in one, and so whether it is this
-    /// that has to take it back out.
-    owned: bool,
-}
-
-impl Apartment {
-    fn enter() -> Result<Self> {
-        // Single-threaded, which is what the shell is written for.
-        //
-        // SAFETY: No reserved pointer is wanted, which is what null means here.
-        let hr = unsafe { CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32) };
-
-        if hr == RPC_E_CHANGED_MODE {
-            return Ok(Self { owned: false });
-        }
-
-        ok(hr).context("entering a COM apartment")?;
-        Ok(Self { owned: true })
-    }
-}
-
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        if !self.owned {
-            return;
-        }
-
-        // SAFETY: Balances exactly one successful `CoInitializeEx` above.
-        unsafe {
-            CoUninitialize();
-        }
-    }
-}
-
-/// Answer an `HRESULT`.
-fn ok(hr: HRESULT) -> Result<()> {
-    if hr >= S_OK {
-        return Ok(());
-    }
-
-    bail!("HRESULT 0x{:08x}", hr as u32)
 }
 
 /// A nul-terminated wide string, which is what every call here takes.
@@ -270,7 +218,8 @@ fn link_path() -> Result<PathBuf> {
 
 /// Make a shortcut at `link` pointing at `exe`.
 fn write_link(link: &Path, exe: &Path) -> Result<()> {
-    let _apartment = Apartment::enter()?;
+    // Single-threaded, which is what the shell is written against.
+    let _apartment = Apartment::enter(Threading::Single)?;
 
     let mut raw: *mut c_void = ptr::null_mut();
 

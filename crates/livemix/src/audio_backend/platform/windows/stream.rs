@@ -633,7 +633,7 @@ unsafe fn read_layout(format: *const WAVEFORMATEX) -> Option<Layout> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::com::Apartment;
+    use super::super::com::{Apartment, Threading};
     use super::super::device::{Devices, Flow};
     use super::Stream;
 
@@ -648,7 +648,7 @@ mod tests {
     /// calling.
     #[test]
     fn a_default_endpoint_opens_at_a_format_the_mixer_can_take() {
-        let _apartment = Apartment::enter().expect("a multithreaded apartment");
+        let _apartment = Apartment::enter(Threading::Multi).expect("a multithreaded apartment");
         let devices = Devices::new().expect("a device enumerator");
 
         for flow in [Flow::Render, Flow::Capture] {

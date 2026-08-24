@@ -14,106 +14,17 @@
 //! slot would otherwise be a mystery.
 
 use std::ffi::c_void;
-use std::fmt;
 use std::ptr;
 use std::ptr::NonNull;
 
 use anyhow::{Result, bail};
-use windows_sys::Win32::Foundation::{HANDLE, PROPERTYKEY, S_FALSE, S_OK};
+use windows_sys::Win32::Foundation::{HANDLE, PROPERTYKEY};
 use windows_sys::Win32::Media::Audio::{AUDCLNT_SHAREMODE, EDataFlow, ERole, WAVEFORMATEX};
 use windows_sys::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows_sys::Win32::System::Com::{
-    CLSCTX, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-};
+use windows_sys::Win32::System::Com::{CLSCTX, CoCreateInstance};
 use windows_sys::core::{GUID, HRESULT, IUnknown_Vtbl, PCWSTR, PWSTR};
 
-/// `RPC_E_CHANGED_MODE`: this thread is already in an apartment, and it is not
-/// the one that was asked for. Named because it is the one outcome of
-/// [`Apartment::enter`] that looks like a failure and is not.
-const RPC_E_CHANGED_MODE: HRESULT = 0x80010106_u32 as HRESULT;
-
-/// A failed `HRESULT`, carried as itself.
-///
-/// Kept as the raw code rather than turned into prose at the throw site: the
-/// codes that matter to this backend are ones it *tests for* — an endpoint that
-/// went away mid-stream, a format the device will not take — and an error that
-/// has already become a sentence cannot be asked which one it was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Error {
-    code: HRESULT,
-}
-
-impl Error {
-    #[inline]
-    #[expect(dead_code, reason = "for the recovery paths that are still to come")]
-    pub(super) fn code(self) -> HRESULT {
-        self.code
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "HRESULT 0x{:08x}", self.code as u32)
-    }
-}
-
-impl core::error::Error for Error {}
-
-/// Answer an `HRESULT`, which is the one thing every call below has in common.
-///
-/// `S_FALSE` counts as success, because it is: the calls here that can return it
-/// mean "already so", and reading that as a fault would make entering an
-/// apartment twice an error the second time.
-#[inline]
-pub(super) fn ok(hr: HRESULT) -> Result<(), Error> {
-    if hr == S_OK || hr == S_FALSE {
-        return Ok(());
-    }
-
-    Err(Error { code: hr })
-}
-
-/// The COM apartment this thread runs in, left on until the backend is done.
-///
-/// Multithreaded, which is what WASAPI wants and what a thread with no message
-/// pump can honestly claim: a single-threaded apartment promises to dispatch
-/// window messages, and the audio thread is precisely the thread that will never
-/// do that.
-pub(super) struct Apartment {
-    /// Whether *this* is what put the thread in an apartment, and so whether it
-    /// is this that has to take it back out. A host that had already chosen one
-    /// keeps it — see `RPC_E_CHANGED_MODE`, which is not an error but is very
-    /// much not ours to undo.
-    owned: bool,
-}
-
-impl Apartment {
-    pub(super) fn enter() -> Result<Self> {
-        // SAFETY: No reserved pointer is wanted, which is what null means here.
-        let hr = unsafe { CoInitializeEx(ptr::null(), COINIT_MULTITHREADED as u32) };
-
-        if hr == RPC_E_CHANGED_MODE {
-            tracing::debug!("Thread is already in a single-threaded apartment; leaving it there");
-            return Ok(Self { owned: false });
-        }
-
-        ok(hr)?;
-        Ok(Self { owned: true })
-    }
-}
-
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        if !self.owned {
-            return;
-        }
-
-        // SAFETY: Balances exactly one successful `CoInitializeEx` above.
-        unsafe {
-            CoUninitialize();
-        }
-    }
-}
+pub(super) use system::com::{Apartment, Threading, ok};
 
 /// A COM object, which is a pointer to a pointer to a table of functions.
 #[repr(C)]

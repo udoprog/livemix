@@ -412,11 +412,11 @@ mod tests {
     /// Skipped rather than failed on a machine with no endpoints at all.
     #[test]
     fn every_endpoint_is_described_the_way_a_link_expects() {
-        use super::super::com::Apartment;
+        use super::super::com::{Apartment, Threading};
         use super::super::device::Devices;
         use super::{Flow, Ids, Layout, Stream, describe};
 
-        let _apartment = Apartment::enter().expect("a multithreaded apartment");
+        let _apartment = Apartment::enter(Threading::Multi).expect("a multithreaded apartment");
         let devices = Devices::new().expect("a device enumerator");
         let mut ids = Ids::default();
 

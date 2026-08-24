@@ -885,10 +885,10 @@ mod tests {
 
         use windows_sys::Win32::System::Threading::WaitForMultipleObjects;
 
-        use super::super::com::Apartment;
+        use super::super::com::{Apartment, Threading};
         use super::super::device::{Devices, Flow};
 
-        let _apartment = Apartment::enter().expect("a multithreaded apartment");
+        let _apartment = Apartment::enter(Threading::Multi).expect("a multithreaded apartment");
         let devices = Devices::new().expect("a device enumerator");
 
         let Ok(endpoint) = devices.default(Flow::Render) else {

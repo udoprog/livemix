@@ -331,7 +331,7 @@ unsafe fn wide_to_string(raw: PWSTR) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::com::Apartment;
+    use super::super::com::{Apartment, Threading};
     use super::{Devices, Flow};
 
     /// **The vtables in `com` are hand-written, and nothing checks them.** A slot
@@ -346,7 +346,7 @@ mod tests {
     /// not the machine.
     #[test]
     fn every_endpoint_can_be_asked_what_it_is() {
-        let _apartment = Apartment::enter().expect("a multithreaded apartment");
+        let _apartment = Apartment::enter(Threading::Multi).expect("a multithreaded apartment");
         let devices = Devices::new().expect("a device enumerator");
 
         for flow in [Flow::Render, Flow::Capture] {
