@@ -418,15 +418,50 @@ impl Control {
     ) -> Vec<Binding> {
         let mut bindings = Vec::new();
 
+        // **A desk that will not make a sound is a question about this table.**
+        // Left in at `trace`, which nothing turns on by accident, because the two
+        // ways it goes wrong look identical from outside — no rules to apply, or
+        // rules that apply to nothing — and telling them apart is the whole of
+        // the diagnosis. `RUST_LOG=livemix::audio_backend=trace`.
+        if tracing::enabled!(tracing::Level::TRACE) {
+            tracing::trace!(
+                wanted = self.wanted.len(),
+                nodes = nodes.len(),
+                ports = ports.len(),
+                "Binding the desk to what has been published"
+            );
+
+            for port in ports.values() {
+                tracing::trace!(
+                    node = ?port.node,
+                    endpoint = ?nodes.get(&port.node).and_then(|n| n.name()),
+                    direction = ?port.direction,
+                    name = ?port.name(),
+                    "Published"
+                );
+            }
+        }
+
         for want in self.wanted.values() {
             if !want.enabled {
+                tracing::trace!(port = ?want.port, channel = want.channel, "Rule is disabled");
                 continue;
             }
 
             // A rule may name several ports, and every one of them is wired: two
             // microphones both matching "the ones called input" is two sources
             // into one strip, which is a decision the rule made.
-            for (node, port) in control::matching_ports(nodes, ports, &want.rule, want.direction) {
+            let matched = control::matching_ports(nodes, ports, &want.rule, want.direction);
+
+            tracing::trace!(
+                port = ?want.port,
+                channel = want.channel,
+                direction = ?want.direction,
+                matched = matched.len(),
+                "Rule applied"
+            );
+
+            for (node, port) in matched {
                 let Some(node) = nodes.get(&node) else {
                     continue;
                 };
