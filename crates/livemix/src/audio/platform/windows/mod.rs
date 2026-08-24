@@ -78,7 +78,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use windows_sys::Win32::Foundation::WAIT_FAILED;
-use windows_sys::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
+use windows_sys::Win32::System::Threading::WaitForMultipleObjects;
 
 use crate::audio::control as shared_control;
 use crate::mixer::{PROCESS_ARENA_BYTES, PortIndex, Processor};
@@ -102,7 +102,9 @@ const MAXIMUM_WAIT: usize = 64;
 ///
 /// Only reached on a machine with no playback device at all, where the desk
 /// still has to run: strips still meter, tracks still record, and a rate has to
-/// be some number for any of that to be true.
+/// be some number for any of that to be true. Nothing signals on such a desk, so
+/// these two are also what the wait times out at and what paces the cycles it
+/// wakes for — see [`transport::Endpoints::timeout`].
 const FALLBACK_RATE: u32 = 48_000;
 const FALLBACK_DURATION: usize = 480;
 
@@ -260,8 +262,18 @@ impl<'a> AudioBackend<'a> {
                 // SAFETY: Every handle is owned by something that outlives this
                 // loop — the two doorbells by the caller, the stream events by
                 // `endpoints`.
+                // **A block, where nothing here is going to signal.** Every
+                // handle past the two doorbells belongs to an endpoint that says
+                // when the next block is due; a desk with none of them has only
+                // the wall clock, and a wait with no timeout would sit on it for
+                // ever. See [`Endpoints::timeout`].
                 let signalled = unsafe {
-                    WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, INFINITE)
+                    WaitForMultipleObjects(
+                        handles.len() as u32,
+                        handles.as_ptr(),
+                        0,
+                        endpoints.timeout(),
+                    )
                 };
 
                 if signalled == WAIT_FAILED {

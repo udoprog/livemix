@@ -32,10 +32,11 @@
 //! came — and reaching it now means something other than drift is wrong.
 
 use std::collections::{HashMap, VecDeque};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::System::Threading::INFINITE;
 
 use crate::mixer::{Acquire, Acquired, Clock, Deliveries, Delivery, PortIndex, Transport};
 
@@ -316,6 +317,87 @@ impl Drift {
     }
 }
 
+/// What paces a desk that has no endpoint to take a clock from.
+///
+/// **A cycle needs a clock, and it does not have to be a device's.** Everywhere
+/// else here one is: a render endpoint signals when it wants the next block and
+/// a capture endpoint when it has one, and [`ready_for`] turns that into cycles.
+/// A machine with no playback device at all and nothing patched to a capture one
+/// has neither — and both halves of that rule are `all()` over an empty
+/// iterator, which is `true`. So the desk that is supposed to go on metering and
+/// recording instead ran cycles as fast as the thread could turn them over, at
+/// pro-audio priority, and never reached the wait again to hear the shutdown
+/// doorbell.
+///
+/// The answer is the wall clock, which is what [`super::FALLBACK_RATE`] and
+/// [`super::FALLBACK_DURATION`] were always describing: a block is a length of
+/// time, so a cycle comes due once per block of it and no sooner.
+struct Pace {
+    /// One block, as wall time.
+    block: Duration,
+    /// When the next cycle falls due.
+    due: Instant,
+}
+
+impl Pace {
+    /// How far behind the deadline may fall before it is moved rather than
+    /// caught up to.
+    ///
+    /// A wait that came back seconds late is a suspended machine or a stalled
+    /// thread, not a hundred cycles owed — and running them back to back would
+    /// be a burst of work nobody is waiting for, at the priority least suited to
+    /// it.
+    const SLIP: u32 = 4;
+
+    fn new(rate: u32, duration: usize, now: Instant) -> Self {
+        // Nanoseconds rather than seconds as a float, so a period that divides
+        // evenly stays even.
+        let nanos = (duration as u64)
+            .saturating_mul(1_000_000_000)
+            .checked_div(u64::from(rate))
+            .unwrap_or(0);
+
+        Self {
+            // Never zero: a block of no time at all is the same spin this type
+            // exists to stop.
+            block: Duration::from_nanos(nanos.max(1)),
+            due: now,
+        }
+    }
+
+    /// Start counting from `now`, which is the moment the endpoints were
+    /// started rather than the moment they were opened.
+    fn reset(&mut self, now: Instant) {
+        self.due = now;
+    }
+
+    /// Whether a cycle has come due, taking it if it has.
+    fn ready(&mut self, now: Instant) -> bool {
+        if now < self.due {
+            return false;
+        }
+
+        self.due = match now.saturating_duration_since(self.due) > self.block * Self::SLIP {
+            true => now + self.block,
+            false => self.due + self.block,
+        };
+
+        true
+    }
+
+    /// How long a wait may block before this says another cycle is due, in
+    /// milliseconds.
+    ///
+    /// Rounded down and floored at one: a timeout of zero is a wait that does
+    /// not wait, and one millisecond of overshoot on a block is less than the
+    /// scheduler's own granularity.
+    fn timeout(&self) -> u32 {
+        u32::try_from(self.block.as_millis())
+            .unwrap_or(u32::MAX)
+            .max(1)
+    }
+}
+
 /// One capture endpoint, and the block each of its channels holds for the cycle
 /// being run.
 struct Input {
@@ -439,6 +521,8 @@ pub(super) struct Endpoints {
     /// status badge and the tray all read clean on Windows no matter what the
     /// cycle actually did.
     started: Option<Instant>,
+    /// What runs the cycle when no endpoint here does. See [`Pace`].
+    pace: Pace,
 }
 
 impl Endpoints {
@@ -452,6 +536,7 @@ impl Endpoints {
             cycle: 1,
             acquired: Vec::new(),
             started: None,
+            pace: Pace::new(rate, duration, Instant::now()),
         }
     }
 
@@ -599,6 +684,11 @@ impl Endpoints {
             output.stream.start()?;
         }
 
+        // Counted from here rather than from whenever this set was built:
+        // opening a handful of endpoints takes long enough that a deadline set
+        // back there would already be behind.
+        self.pace.reset(Instant::now());
+
         Ok(())
     }
 
@@ -678,7 +768,14 @@ impl Endpoints {
     /// into back-pressure: cycles run until the render side is a full FIFO ahead,
     /// then stop until [`Endpoints::pump_out`] has given some of it to the
     /// device.
-    pub(super) fn ready(&self) -> bool {
+    pub(super) fn ready(&mut self) -> bool {
+        // **Nothing here keeps time, so the wall clock does.** Both halves below
+        // are `all()` over an iterator, and both are vacuously true with nothing
+        // to iterate — which used to be a spin rather than a mixer. See [`Pace`].
+        if !self.paced() {
+            return self.pace.ready(Instant::now());
+        }
+
         // **A loopback never holds a cycle back.** It has frames only while
         // something is being played to the device it reads, so a quiet machine
         // would otherwise be a desk that stops running cycles — and every meter,
@@ -692,6 +789,30 @@ impl Endpoints {
                 .map(|i| i.fifo.frames()),
             self.outputs.iter().map(|o| o.fifo.frames()),
         )
+    }
+
+    /// Whether any endpoint here keeps time for the cycle.
+    ///
+    /// A render endpoint signals when it wants the next block and a capture one
+    /// when it has delivered one, and either is a clock. A loopback is neither —
+    /// it announces nothing and is read off whatever else woke the thread — so a
+    /// desk with only loopbacks is as unpaced as a desk with nothing at all.
+    fn paced(&self) -> bool {
+        !self.outputs.is_empty() || self.inputs.iter().any(|i| !i.loopback)
+    }
+
+    /// How long the wait may block before a cycle is due.
+    ///
+    /// [`INFINITE`] wherever an endpoint keeps time: something will signal, and
+    /// waking early to find nothing to do is work for its own sake. Otherwise a
+    /// block, because nothing else is going to wake this thread — and without it
+    /// the desk that [`super::FALLBACK_DURATION`] exists for never runs a cycle
+    /// at all.
+    pub(super) fn timeout(&self) -> u32 {
+        match self.paced() {
+            true => INFINITE,
+            false => self.pace.timeout(),
+        }
     }
 
     /// What the FIFOs have had to throw away and invent, as (dropped, starved)
@@ -974,9 +1095,73 @@ mod tests {
     use std::iter::empty;
 
     use super::{
-        Carried, Drift, Endpoints, Fifo, Ports, RENDER_LEAD, Stream, Transport, fits, hermite,
-        mix_into, ready_for, tap, target,
+        Carried, Drift, Endpoints, Fifo, Pace, Ports, RENDER_LEAD, Stream, Transport, fits,
+        hermite, mix_into, ready_for, tap, target,
     };
+
+    /// **A desk with nothing to pace it runs on the wall clock, not flat out.**
+    ///
+    /// Both halves of `ready_for` are `all()` over an iterator and both are
+    /// vacuously true with nothing to iterate — so a machine with no playback
+    /// device and nothing patched to a capture one ran `while ready()` as fast
+    /// as the thread could turn cycles over, at pro-audio priority, and never
+    /// reached the wait again to hear the shutdown doorbell.
+    #[test]
+    fn a_desk_nothing_paces_runs_on_the_wall_clock() {
+        use std::time::{Duration, Instant};
+
+        let start = Instant::now();
+        let mut pace = Pace::new(48_000, 480, start);
+
+        // The first cycle is due immediately, and the second is not: that
+        // second answer is the whole of the fix.
+        assert!(pace.ready(start));
+        assert!(!pace.ready(start));
+        assert!(!pace.ready(start + Duration::from_millis(9)));
+
+        // A block later, one more — and only one.
+        assert!(pace.ready(start + Duration::from_millis(10)));
+        assert!(!pace.ready(start + Duration::from_millis(10)));
+
+        // A wake that carried two blocks runs the two that were owed.
+        let late = start + Duration::from_millis(30);
+        assert!(pace.ready(late));
+        assert!(pace.ready(late));
+        assert!(!pace.ready(late));
+
+        // **And a machine that was asleep does not owe an hour of cycles.**
+        // Past the slip the deadline is moved to now rather than caught up to,
+        // so what follows is one block's worth of work and not a burst of it.
+        let woke = start + Duration::from_secs(60);
+        assert!(pace.ready(woke));
+        assert!(!pace.ready(woke));
+    }
+
+    /// **An unpaced desk has to be woken by something, and there is only the
+    /// timeout.** Every handle in the wait past the two doorbells belongs to an
+    /// endpoint that signals; with none of them, a wait with no timeout sits on
+    /// the doorbells for ever and the cycles above never come due at all.
+    #[test]
+    fn nothing_to_signal_means_the_wait_has_to_time_out() {
+        use windows_sys::Win32::System::Threading::INFINITE;
+
+        // A desk with no endpoint whatever, which is the machine with no
+        // playback device that `FALLBACK_DURATION` is for.
+        let endpoints = Endpoints::new(48_000, 480);
+
+        assert!(!endpoints.paced());
+        assert_eq!(
+            endpoints.timeout(),
+            10,
+            "a block at 48k is ten milliseconds"
+        );
+        assert_ne!(endpoints.timeout(), INFINITE);
+
+        // And a period short enough to round to nothing still waits, since a
+        // timeout of zero is a wait that does not wait.
+        let brisk = Endpoints::new(48_000, 32);
+        assert_eq!(brisk.timeout(), 1);
+    }
 
     /// **One endpoint channel, two strips, a port each.**
     ///
