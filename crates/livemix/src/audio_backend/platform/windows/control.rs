@@ -527,6 +527,22 @@ impl Control {
             }
         }
 
+        // **Stable, because the rules are walked out of a map.** Which order they
+        // come in decides which endpoint is opened first and so what transport
+        // index each one lands on, and — where two strips name one endpoint
+        // channel — which of them ends up carrying it. Left to the map that came
+        // out differently on every repatch, so patching one strip could move the
+        // audio of another, and unpatching could move it back. Sorted, the same
+        // desk binds the same way every time.
+        bindings.sort_by(|a, b| {
+            (&a.endpoint, a.endpoint_channel, a.port, a.port_channel).cmp(&(
+                &b.endpoint,
+                b.endpoint_channel,
+                b.port,
+                b.port_channel,
+            ))
+        });
+
         bindings
     }
 
@@ -566,6 +582,14 @@ impl Control {
             }
         }
 
+        // **One endpoint channel feeds one strip channel, and no more.** What the
+        // mixer is told is a transport index, and `ChannelIndex` holds one strip
+        // and one channel per index — so a second strip patched to the same
+        // capture channel does not split it, it takes it, and the first goes
+        // quiet with its cell still ticked. Said out loud rather than left to be
+        // discovered, since nothing else about the desk shows it.
+        let mut taken: HashMap<PortIndex, (ApiPortId, usize)> = HashMap::new();
+
         for binding in bindings {
             let key = (
                 binding.endpoint.clone(),
@@ -576,6 +600,21 @@ impl Control {
             let Some(&index) = indices.get(&key) else {
                 continue;
             };
+
+            if let Some(&(port, channel)) = taken.get(&index) {
+                tracing::warn!(
+                    endpoint = %binding.endpoint,
+                    endpoint_channel = binding.endpoint_channel,
+                    carrying = ?(port, channel),
+                    refused = ?(binding.port, binding.port_channel),
+                    "An endpoint channel can only feed one strip channel; \
+                     the second patch on it is being ignored"
+                );
+
+                continue;
+            }
+
+            taken.insert(index, (binding.port, binding.port_channel));
 
             let Some(mapping) = self.to_port.get_mut(&binding.port) else {
                 continue;
@@ -1026,5 +1065,106 @@ mod dca_tests {
             1,
             "the strip should be riding the DCA it was just assigned to"
         );
+    }
+}
+
+#[cfg(test)]
+mod unlink_tests {
+    use api::{Direction, GraphLinkId, PortId as ApiPortId, Rule};
+
+    use super::binding_tests::published;
+    use super::{Control, Wanted};
+
+    fn want(channel: u32, name: &str) -> Wanted {
+        Wanted {
+            port: ApiPortId::new(7),
+            channel,
+            direction: Direction::Input,
+            rule: Rule::parse(&format!("port.name = \"{name}\"")).expect("a rule"),
+            enabled: true,
+        }
+    }
+
+    /// Taking one channel of a strip off its endpoint must leave the other where
+    /// it was: a stereo pair is two links, and unlinking the right is not a
+    /// statement about the left.
+    #[test]
+    fn unlinking_one_channel_leaves_the_other() {
+        let (nodes, ports) = published();
+        let mut control = Control::default();
+
+        control.wanted.insert(GraphLinkId::new(1), want(0, "capture_FL"));
+        control.wanted.insert(GraphLinkId::new(2), want(1, "capture_FR"));
+
+        assert_eq!(control.bindings(&nodes, &ports).len(), 2, "both channels");
+
+        // The right-hand link goes.
+        control.wanted.remove(&GraphLinkId::new(2));
+
+        let left = control.bindings(&nodes, &ports);
+        assert_eq!(left.len(), 1, "the left channel should survive");
+        assert_eq!(left[0].port_channel, 0);
+        assert_eq!(left[0].endpoint_channel, 0);
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use api::{Direction, GraphLinkId, PortId as ApiPortId, Rule};
+
+    use super::binding_tests::published;
+    use super::{Control, Wanted};
+
+    /// **The same desk has to bind the same way every time.**
+    ///
+    /// The rules are walked out of a map, and the order they come in decides
+    /// which endpoint is opened first, what transport index each lands on, and
+    /// which of two strips naming one endpoint channel ends up carrying it. Left
+    /// to the map that answer changed on every repatch, so patching one strip
+    /// could move another strip's audio and unpatching could move it back.
+    #[test]
+    fn binding_order_does_not_depend_on_the_map() {
+        let (nodes, ports) = published();
+
+        // Enough rules that a hash map will not hand them back in insertion
+        // order, inserted in a different order each time round.
+        let order = |ids: [u32; 4]| {
+            let mut control = Control::default();
+
+            // Derived from the id rather than from where it sits, so every
+            // ordering below describes the very same desk.
+            for id in ids {
+                let channel = id % 2;
+                let name = ["capture_FL", "capture_FR"][(id % 2) as usize];
+
+                control.wanted.insert(
+                    GraphLinkId::new(u64::from(id)),
+                    Wanted {
+                        port: ApiPortId::new(u64::from(id)),
+                        channel,
+                        direction: Direction::Input,
+                        rule: Rule::parse(&format!("port.name = \"{name}\"")).expect("a rule"),
+                        enabled: true,
+                    },
+                );
+            }
+
+            control
+                .bindings(&nodes, &ports)
+                .into_iter()
+                .map(|b| (b.endpoint, b.endpoint_channel, b.port, b.port_channel))
+                .collect::<Vec<_>>()
+        };
+
+        let first = order([1, 2, 3, 4]);
+        assert_eq!(first.len(), 4, "every rule should bind");
+
+        for ids in [[4, 3, 2, 1], [2, 4, 1, 3], [3, 1, 4, 2]] {
+            assert_eq!(
+                order(ids),
+                first,
+                "the same desk bound differently depending on insertion order"
+            );
+        }
     }
 }
