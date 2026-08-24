@@ -32,6 +32,7 @@
 //! came — and reaching it now means something other than drift is wrong.
 
 use std::collections::{HashMap, VecDeque};
+use std::time::Instant;
 
 use anyhow::Result;
 use windows_sys::Win32::Foundation::HANDLE;
@@ -381,6 +382,17 @@ pub(super) struct Endpoints {
     /// What each handle [`Transport::acquire`] gave out refers to, as an index
     /// into `outputs` and a channel within it.
     acquired: Vec<(usize, usize)>,
+    /// When the cycle in progress was opened, so [`Transport::end_cycle`] can
+    /// say how long it took.
+    ///
+    /// **Measured here because nothing else is measuring it.** On PipeWire the
+    /// graph times the callback and hands the figure back; a backend that owns
+    /// its own thread has no such bookkeeping to borrow. Reporting nothing left
+    /// the mixer's window of cycle times permanently empty, and that window is
+    /// what carries the health counters to shared state — so the DSP panel, the
+    /// status badge and the tray all read clean on Windows no matter what the
+    /// cycle actually did.
+    started: Option<Instant>,
 }
 
 impl Endpoints {
@@ -393,6 +405,7 @@ impl Endpoints {
             duration,
             cycle: 1,
             acquired: Vec::new(),
+            started: None,
         }
     }
 
@@ -734,10 +747,20 @@ impl Transport for Endpoints {
     }
 
     fn start_cycle(&mut self) -> Result<bool> {
+        // Every cycle reaching here is ours to run: livemix drives these
+        // endpoints itself, so there is no other client whose turn it might be.
+        self.started = Some(Instant::now());
         Ok(true)
     }
 
     fn end_cycle(&mut self) -> Result<Option<u64>> {
+        // Read before the interleaving below, so what is reported is the cycle's
+        // own work measured against the cycle's own budget.
+        let elapsed = self
+            .started
+            .take()
+            .map(|started| u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX));
+
         let limit = self.duration * Fifo::LIMIT;
         let duration = self.duration;
 
@@ -754,7 +777,7 @@ impl Transport for Endpoints {
 
         self.acquired.clear();
         self.cycle = self.cycle.wrapping_add(1);
-        Ok(None)
+        Ok(elapsed)
     }
 
     fn inputs(
@@ -1271,6 +1294,8 @@ mod tests {
     /// One cycle's worth of transport traffic with no mixer behind it: read the
     /// inputs, take a buffer for every output port, publish silence into it.
     fn silent_cycle(endpoints: &mut Endpoints, duration: usize) {
+        assert!(endpoints.start_cycle().expect("starting the cycle"));
+
         endpoints
             .inputs(0, &mut |_, deliveries| while deliveries.next().is_some() {})
             .expect("reading the inputs");
@@ -1287,5 +1312,30 @@ mod tests {
         }
 
         endpoints.end_cycle().expect("ending the cycle");
+    }
+
+    /// **A cycle says how long it took, and that is what carries DSP health.**
+    ///
+    /// Answering `None` here is allowed by the trait and was what this did, so
+    /// the mixer's window of cycle times stayed empty for the life of the
+    /// process — and since the health counters are published in that same
+    /// window, the DSP panel, the status badge and the tray read clean on
+    /// Windows however much the audio was actually glitching.
+    ///
+    /// No device needed: the clock is this thread's, not the endpoint's.
+    #[test]
+    fn a_cycle_reports_how_long_it_took() {
+        let mut endpoints = Endpoints::new(48_000, 480);
+
+        assert!(endpoints.start_cycle().expect("starting the cycle"));
+
+        assert!(
+            endpoints.end_cycle().expect("ending the cycle").is_some(),
+            "a cycle that was opened must report its time"
+        );
+
+        // And only for a cycle that was opened, so a stray close reports nothing
+        // rather than however long it has been since the last one.
+        assert!(endpoints.end_cycle().expect("ending the cycle").is_none());
     }
 }

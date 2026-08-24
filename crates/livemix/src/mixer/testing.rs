@@ -86,6 +86,13 @@ pub struct Fake {
     outputs: Vec<FakeOutput>,
     /// Maps an [`Acquired`] handle back to the output port it came from.
     acquired: Vec<usize>,
+    /// Whether a cycle reports how long it took.
+    ///
+    /// A [`Transport`] is allowed to say it cannot tell, and one that did left
+    /// the mixer's window of cycle times empty — which used to suppress the
+    /// whole published reading, health counters and all. See
+    /// [`Transport::end_cycle`].
+    timed: bool,
 }
 
 impl Fake {
@@ -148,6 +155,11 @@ impl Fake {
     pub fn set_triggered(&mut self, triggered: bool) {
         self.triggered = triggered;
     }
+
+    /// Whether a cycle can say how long it took.
+    pub fn set_timed(&mut self, timed: bool) {
+        self.timed = timed;
+    }
 }
 
 impl Transport for Fake {
@@ -172,7 +184,7 @@ impl Transport for Fake {
     fn end_cycle(&mut self) -> Result<Option<u64>> {
         self.acquired.clear();
         self.cycle = self.cycle.wrapping_add(1);
-        Ok(Some(0))
+        Ok(self.timed.then_some(0))
     }
 
     fn inputs(
@@ -1184,6 +1196,7 @@ impl Builder {
             unplugged: Vec::new(),
             outputs: Vec::new(),
             acquired: Vec::new(),
+            timed: true,
         };
 
         // Transport port indices are handed out densely per direction, so a

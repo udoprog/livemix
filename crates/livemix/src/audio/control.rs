@@ -770,23 +770,49 @@ pub(crate) fn set_plugin_setting(
 /// them out on this side means the audio thread hands over a fixed-size answer
 /// instead of a growing array, and it is the same arithmetic whatever stack the
 /// cycles came from.
+///
+/// **The health counters ride along, and do not depend on the times.** A
+/// transport that cannot observe how long a cycle took still knows what went
+/// wrong in it, and a window with no times in it is a window with `count` zero —
+/// which readers already treat as "nothing measured yet" — rather than a window
+/// that is never published. Gating the whole update on having a timing meant a
+/// backend reporting none had a permanently clean DSP panel, status badge and
+/// tray, however badly it was actually glitching.
 pub(crate) fn publish_timings(mixer: &mut Processor, client: &SharedClient) {
-    if !mixer.publish_timings || mixer.timings.is_empty() {
+    if !mixer.publish_timings {
         return;
     }
 
     mixer.publish_timings = false;
+    client.shared().update_timings(summarize_timings(mixer));
+}
 
+/// Reduce the window the mixer has been collecting to the fixed-size reading
+/// that is published.
+///
+/// Split out from [`publish_timings`] so what it does can be asserted on without
+/// a shared client behind it.
+pub(crate) fn summarize_timings(mixer: &Processor) -> crate::shared::Timings {
     let timings = &mixer.timings;
 
     let mut update = crate::shared::Timings {
         sum: 0,
         sum_squares: 0,
         count: timings.len() as u64,
-        min: u64::MAX,
-        max: u64::MIN,
+        // Zero rather than the identities the fold wants, so a window with no
+        // times in it reports two ends that read as "nothing measured" instead
+        // of a minimum of `u64::MAX`.
+        min: 0,
+        max: 0,
         health: mixer.health,
     };
+
+    if timings.is_empty() {
+        return update;
+    }
+
+    update.min = u64::MAX;
+    update.max = u64::MIN;
 
     for &s in timings {
         update.sum = update.sum.saturating_add(s);
@@ -801,7 +827,7 @@ pub(crate) fn publish_timings(mixer: &mut Processor, client: &SharedClient) {
         update.max = update.max.max(s);
     }
 
-    client.shared().update_timings(update);
+    update
 }
 
 /// Forget a strip that has gone, and everything routed to or from it.
@@ -855,5 +881,92 @@ pub(crate) fn remove_port(mixer: &mut Processor, slot: usize, direction: Directi
         }
 
         bus.rebuild_routes();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use api::Kind;
+
+    use crate::mixer::testing::{Availability, Rig};
+
+    /// Cycles to close one health window at a 64-frame quantum and 48 kHz.
+    ///
+    /// A cycle is `64 * 1e9 / 48000` nanoseconds and a window is a second of
+    /// them, so 751 would do; the rounding up is so a change to either number
+    /// makes this fail loudly rather than by one cycle.
+    const WINDOW: usize = 800;
+
+    /// **Health reaches shared state even when no cycle could be timed.**
+    ///
+    /// [`Transport::end_cycle`] is allowed to answer `None` — a backend that
+    /// owns its own thread has no graph bookkeeping to read a cycle time out of,
+    /// which is exactly the WASAPI case — and the published window used to be
+    /// suppressed outright whenever nothing had been measured. The health
+    /// counters ride in that same window, so a backend reporting no times left
+    /// the DSP panel, the status badge and the tray reading clean no matter what
+    /// the cycles actually did.
+    ///
+    /// [`Transport::end_cycle`]: crate::mixer::Transport::end_cycle
+    #[test]
+    fn health_is_published_without_cycle_times() {
+        let mut rig = Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build();
+
+        let out = rig.output_port(0, 0);
+
+        rig.transport.set_timed(false);
+        rig.transport.set_availability(out, Availability::Busy);
+        rig.feed(0, &vec![1.0f32; 64]);
+
+        for _ in 0..WINDOW {
+            rig.cycle().expect("cycle");
+        }
+
+        assert!(
+            rig.mixer.publish_timings,
+            "a window must have closed within {WINDOW} cycles"
+        );
+
+        let update = super::summarize_timings(&rig.mixer);
+
+        assert_eq!(update.count, 0, "no cycle was timed");
+        assert_eq!(update.min, 0, "an untimed window has no lower end");
+        assert_eq!(update.max, 0, "an untimed window has no upper end");
+        assert!(
+            update.health.output_xruns > 0,
+            "a busy output must be published without a cycle time beside it"
+        );
+    }
+
+    /// The other half of the same rule: a window that *was* timed still reports
+    /// its two ends, so relaxing the guard above cannot quietly flatten them.
+    #[test]
+    fn a_timed_window_reports_its_ends() {
+        let mut rig = Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build();
+
+        rig.feed(0, &vec![1.0f32; 64]);
+
+        for _ in 0..WINDOW {
+            rig.cycle().expect("cycle");
+        }
+
+        let update = super::summarize_timings(&rig.mixer);
+
+        assert!(update.count > 0, "the rig's transport times every cycle");
+        assert!(update.min <= update.max);
     }
 }
