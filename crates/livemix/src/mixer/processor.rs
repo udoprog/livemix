@@ -787,7 +787,19 @@ impl Processor {
                 return;
             }
 
-            // The first delivery writes the whole block, so it is not cleared
+            // **Whether this is the first thing to reach the channel this cycle,
+            // not the first delivery of this port.** More than one transport port
+            // may carry one strip channel — a strip patched to two capture
+            // devices is exactly that — and the two have to sum. Deciding it per
+            // port made the second one start over and copy across what the first
+            // had put there, so patching a second device silently replaced the
+            // first instead of adding to it.
+            //
+            // `active` is cleared for every channel at the top of the cycle and
+            // set below, so it is already the question being asked.
+            let first = !d.active;
+
+            // The first writer lays down the whole block, so it is not cleared
             // first; whatever no source reached is zeroed below instead. A port
             // that is fed nothing still ends the cycle silent rather than stale.
             d.begin_overwrite(duration);
@@ -846,7 +858,7 @@ impl Processor {
 
                 delivered = delivered.max(input.len());
 
-                if mixes == 1 {
+                if first && mixes == 1 {
                     let len = d.buffer.len().min(input.len());
                     d.buffer[..len].copy_from_slice(&input[..len]);
                     // Established as this cycle's block; anything the source did
@@ -857,7 +869,10 @@ impl Processor {
                 }
             }
 
-            if mixes == 0 {
+            // Only the first writer may silence the channel. A later port that
+            // delivered nothing has nothing to say about what the earlier ones
+            // put there, and zeroing here would take their audio with it.
+            if first && mixes == 0 {
                 d.silence_from(0);
             }
 

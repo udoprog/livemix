@@ -12,6 +12,7 @@ use api::{ChannelMap, Insertion, Kind, SoloRouting};
 
 use crate::shared::State;
 
+use super::PortIndex;
 use super::testing::{Availability, Rig, Target};
 
 /// Cycles to run for a meter to release all the way to its silence floor.
@@ -3394,4 +3395,52 @@ fn every_point_on_a_bus_plays_a_take() {
 
         assert_eq!(rig.published(0, 0), &take[..], "a bus at {at:?}");
     }
+}
+
+/// **Two devices into one channel sum, they do not take turns.**
+///
+/// A strip patched to two capture endpoints is two transport ports landing on
+/// one channel. The cycle used to decide "first delivery overwrites, the rest
+/// add" per *port*, so the second one started over and copied across what the
+/// first had put there — patching a second device silently replaced the first
+/// instead of adding to it.
+#[test]
+fn two_devices_on_one_input_channel_are_summed() {
+    let mut rig = Rig::builder()
+        .duration(8)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let first = rig.input_port(0, 0);
+
+    // A second transport port carrying the same strip channel, which is what a
+    // second endpoint patched to it produces.
+    let second = first + 8;
+    let slot = rig.mixer.input_channels.get(PortIndex::new(first as u32));
+    let (slot, channel) = slot.expect("the rig's own port should be registered");
+
+    rig.mixer
+        .input_channels
+        .insert(PortIndex::new(second as u32), slot, channel);
+
+    // The format is what decides whether a port is read at all.
+    rig.mixer.set_format(
+        api::Direction::Input,
+        PortIndex::new(second as u32),
+        Some(super::Format { rate: 48_000 }),
+    );
+
+    let a = [1.0f32; 8];
+    let b = [0.25f32; 8];
+
+    rig.transport.feed(first, 0, &a);
+    rig.transport.feed(second, 0, &b);
+    rig.cycle().expect("cycle");
+
+    // Straight through a unity fader, so what leaves is what arrived: both.
+    assert_eq!(rig.published(0, 0), &[1.25f32; 8][..]);
 }

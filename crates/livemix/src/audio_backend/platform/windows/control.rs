@@ -66,13 +66,20 @@ struct Mapping {
     /// The slot every route into and out of this strip is keyed on. Allocated
     /// once and kept for the strip's life, so a layout change never moves it.
     slot: usize,
-    /// The transport index carrying each channel, or `None` for a channel
-    /// nothing is bound to.
+    /// The transport indices carrying each channel, empty for a channel nothing
+    /// is bound to.
     ///
     /// **A strip with no binding is a strip, not an error.** It has a fader, a
     /// meter and somewhere to route to; it simply has no sound arriving yet, and
     /// that is the state every strip is in before it is patched.
-    channels: Vec<Option<PortIndex>>,
+    ///
+    /// **Several, because a channel is not limited to one device.** An output
+    /// channel patched to two endpoints plays the same audio out of both, and an
+    /// input channel patched to two sums them — which is what a desk does and
+    /// what the patchbay already lets somebody ask for. Held as one index apiece
+    /// this was last-one-wins: the second patch overwrote the first, and the
+    /// device that lost it went quiet with its cell still ticked.
+    channels: Vec<Vec<PortIndex>>,
 }
 
 /// What a desired link says: which channel of which strip, wired to whatever the
@@ -143,7 +150,7 @@ impl Control {
                     // Narrowing drops trailing channels and widening adds
                     // unbound ones. The first channel is never removed, so the
                     // slot every route is keyed on survives a layout change.
-                    mapping.channels.resize(wanted, None);
+                    mapping.channels.resize_with(wanted, Vec::new);
 
                     control::attach_port(
                         mixer,
@@ -153,9 +160,14 @@ impl Control {
                         p,
                         mapping.slot,
                         direction,
-                        &mapping.channels,
+                        // Nothing: this backend keeps several indices per channel,
+                        // which the shared helper has no shape for, so it does
+                        // its own registering below.
+                        &[],
                         is_new,
                     );
+
+                    register(mixer, &mapping);
 
                     self.to_port.insert(id, mapping);
 
@@ -552,19 +564,20 @@ impl Control {
         // otherwise leave an entry behind delivering somebody else`s audio.
         for mapping in self.to_port.values_mut() {
             for channel in &mut mapping.channels {
-                let Some(index) = channel.take() else {
-                    continue;
-                };
+                // Every index on the channel, since a channel may be carried by
+                // more than one.
+                for index in channel.drain(..) {
+                    // **Cleared before the index is dropped, not after.** The
+                    // format is reached *through* the index — it resolves the
+                    // strip and the channel — so clearing it second would find
+                    // nothing and leave a stale format behind on a channel
+                    // nothing feeds.
+                    mixer.set_format(mapping.direction, index, None);
 
-                // **Cleared before the index is dropped, not after.** The format
-                // is reached *through* the index — it resolves the strip and the
-                // channel — so clearing it second would find nothing and leave a
-                // stale format behind on a channel nothing feeds.
-                mixer.set_format(mapping.direction, index, None);
-
-                match mapping.direction {
-                    Direction::Input => mixer.input_channels.remove(index),
-                    Direction::Output => mixer.output_channels.remove(index),
+                    match mapping.direction {
+                        Direction::Input => mixer.input_channels.remove(index),
+                        Direction::Output => mixer.output_channels.remove(index),
+                    }
                 }
             }
         }
@@ -619,24 +632,19 @@ impl Control {
                 continue;
             }
 
-            let Some(slot) = mapping.channels.get_mut(binding.port_channel) else {
+            let Some(carried) = mapping.channels.get_mut(binding.port_channel) else {
                 continue;
             };
 
-            *slot = Some(index);
+            // Pushed rather than assigned: a channel patched to a second device
+            // gains an index, it does not swap the one it had.
+            carried.push(index);
         }
 
         for mapping in self.to_port.values() {
-            for (channel, index) in mapping.channels.iter().enumerate() {
-                let Some(index) = *index else {
-                    continue;
-                };
+            register(mixer, mapping);
 
-                match mapping.direction {
-                    Direction::Input => mixer.input_channels.insert(index, mapping.slot, channel),
-                    Direction::Output => mixer.output_channels.insert(index, mapping.slot, channel),
-                }
-
+            for &index in mapping.channels.iter().flatten() {
                 // **Set, or the channel is skipped entirely.** A channel with no
                 // format does not match the graph rate — see
                 // `mixer::format_matches` — and a strip of unmatched channels is
@@ -647,6 +655,24 @@ impl Control {
                 // After the insert, since the format is reached through the index
                 // the insert just made.
                 mixer.set_format(mapping.direction, index, Some(Format { rate }));
+            }
+        }
+    }
+}
+
+/// Tell the mixer which strip channel each transport index carries.
+///
+/// **Any number of indices may name one channel**, and the mixer's own index is
+/// keyed the right way round for it: it resolves a transport port to a strip and
+/// a channel, so a channel played out of three devices is three ports resolving
+/// to the same answer, and three capture ports landing on one channel is the
+/// same thing read the other way.
+fn register(mixer: &mut Processor, mapping: &Mapping) {
+    for (channel, carried) in mapping.channels.iter().enumerate() {
+        for &index in carried {
+            match mapping.direction {
+                Direction::Input => mixer.input_channels.insert(index, mapping.slot, channel),
+                Direction::Output => mixer.output_channels.insert(index, mapping.slot, channel),
             }
         }
     }
@@ -851,7 +877,7 @@ pub(super) mod binding_tests {
             Mapping {
                 direction: Direction::Input,
                 slot: 0,
-                channels: vec![None, None],
+                channels: vec![Vec::new(), Vec::new()],
             },
         );
 
@@ -1195,7 +1221,7 @@ mod direction_tests {
                 Mapping {
                     direction,
                     slot: 0,
-                    channels: vec![None],
+                    channels: vec![Vec::new()],
                 },
             );
         }
@@ -1237,9 +1263,125 @@ mod direction_tests {
         for (port, side) in [(input, "input"), (output, "output")] {
             assert_eq!(
                 control.to_port[&port].channels[0],
-                Some(PortIndex::new(0)),
+                [PortIndex::new(0)],
                 "the {side} binding should have been kept"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod fan_out_tests {
+    use std::collections::HashMap;
+
+    use api::{Direction, PortId as ApiPortId};
+
+    use super::{Binding, Control, Mapping};
+    use crate::mixer::{PortIndex, Processor};
+
+    /// **One channel, two devices, both of them fed.**
+    ///
+    /// A strip channel used to hold a single transport index, so patching it to a
+    /// second endpoint overwrote the first and that device went quiet with its
+    /// cell still ticked. Both have to be carried, and the mixer's index is keyed
+    /// the right way round for it: it resolves a transport port to a strip, so
+    /// any number of ports may resolve to the same one.
+    #[test]
+    fn one_output_channel_reaches_every_device_on_it() {
+        let port = ApiPortId::new(1);
+        let mut control = Control::default();
+
+        control.to_port.insert(
+            port,
+            Mapping {
+                direction: Direction::Output,
+                slot: 0,
+                channels: vec![Vec::new()],
+            },
+        );
+
+        let mut mixer = Processor::new();
+
+        crate::mixer::entry(&mut mixer.outputs, 0)
+            .channels
+            .push(crate::mixer::PortChannel::default());
+
+        // Two render endpoints, so two transport indices.
+        let mut indices = HashMap::new();
+        indices.insert(("spk".to_owned(), 0, Direction::Output), PortIndex::new(0));
+        indices.insert(("line".to_owned(), 0, Direction::Output), PortIndex::new(1));
+
+        let bindings = ["spk", "line"].map(|endpoint| Binding {
+            endpoint: endpoint.to_owned(),
+            endpoint_channel: 0,
+            port,
+            port_channel: 0,
+            direction: Direction::Output,
+        });
+
+        control.rebind(&mut mixer, 48_000, &indices, &bindings);
+
+        assert_eq!(
+            control.to_port[&port].channels[0],
+            [PortIndex::new(0), PortIndex::new(1)],
+            "the channel should carry both devices"
+        );
+
+        // And both transport ports resolve back to the one strip channel, which
+        // is what makes the cycle write the same audio into each.
+        for index in [PortIndex::new(0), PortIndex::new(1)] {
+            assert_eq!(
+                mixer.output_channels.get(index),
+                Some((0, 0)),
+                "{index:?} should be fed by the strip"
+            );
+        }
+    }
+
+    /// The same the other way round: several capture channels landing on one
+    /// strip channel are all carried, so the cycle has something to sum.
+    #[test]
+    fn one_input_channel_takes_every_device_on_it() {
+        let port = ApiPortId::new(1);
+        let mut control = Control::default();
+
+        control.to_port.insert(
+            port,
+            Mapping {
+                direction: Direction::Input,
+                slot: 0,
+                channels: vec![Vec::new()],
+            },
+        );
+
+        let mut mixer = Processor::new();
+
+        crate::mixer::entry(&mut mixer.inputs, 0)
+            .channels
+            .push(crate::mixer::PortChannel::default());
+
+        let mut indices = HashMap::new();
+        indices.insert(("mic".to_owned(), 0, Direction::Input), PortIndex::new(0));
+        indices.insert(("line".to_owned(), 0, Direction::Input), PortIndex::new(1));
+
+        let bindings = ["mic", "line"].map(|endpoint| Binding {
+            endpoint: endpoint.to_owned(),
+            endpoint_channel: 0,
+            port,
+            port_channel: 0,
+            direction: Direction::Input,
+        });
+
+        control.rebind(&mut mixer, 48_000, &indices, &bindings);
+
+        assert_eq!(
+            control.to_port[&port].channels[0],
+            [PortIndex::new(0), PortIndex::new(1)],
+            "the channel should take both devices"
+        );
+
+        for index in [PortIndex::new(0), PortIndex::new(1)] {
+            assert_eq!(mixer.input_channels.get(index), Some((0, 0)));
         }
     }
 }
