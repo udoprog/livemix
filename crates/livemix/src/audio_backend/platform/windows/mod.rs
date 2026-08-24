@@ -1,12 +1,16 @@
 //! The mixer over WASAPI.
 //!
-//! **The cycle runs; the desk is not wired up yet.** What works here is the COM
-//! plumbing, endpoint enumeration, opening event-driven shared-mode streams, a
-//! [`Transport`](crate::mixer::Transport) over their buffers, and a wait that
-//! drives [`Processor::process`] from the device's own clock. What is missing is
-//! the control plane: nothing yet binds a livemix strip to an endpoint, so the
-//! mixer runs cycles over an empty desk and every one of them is silence. See
-//! [`AudioBackend::run`], which says so out loud on the way in.
+//! **The cycle runs and the desk is wired to it.** The COM plumbing, endpoint
+//! enumeration, event-driven shared-mode streams, a
+//! [`Transport`](crate::mixer::Transport) over their buffers, a wait that drives
+//! [`Processor::process`] from the device's own clock, and a control plane that
+//! binds a livemix strip to an endpoint through the same patchbay rules the
+//! PipeWire backend uses — see `super::control`.
+//!
+//! What is still missing is the other direction. livemix opens endpoints; it
+//! does not *offer* one, so nothing on the machine can send audio to livemix by
+//! name the way it can under PipeWire. That is the open question below, and it
+//! is the one real capability the two backends do not share.
 //!
 //! # How this differs from the PipeWire backend, which is the whole difficulty
 //!
@@ -17,10 +21,16 @@
 //! audio, the link reconciler that keeps stored wiring standing against a graph
 //! that changes underneath it, the patchbay that shows it all.
 //!
-//! WASAPI has none of that. There is no graph, no patchbay, and no way to offer
-//! the system a port; there are endpoints, and a process either opens one or does
-//! not. So **what a livemix strip is on Windows is an open design question, not a
-//! porting exercise** — and it is a question with real answers to choose between:
+//! WASAPI has none of that. There are endpoints, and a process either opens one
+//! or does not. The patchbay is answered anyway: `super::publish` puts every
+//! endpoint into the graph model in the vocabulary the rules are written in, so
+//! a rule drawn on Windows matches an endpoint the same way it matches a
+//! PipeWire node, and `super::control` opens what it matched.
+//!
+//! What cannot be answered that way is the other direction. **Offering the
+//! system a port livemix can be sent audio on is the open design question, and
+//! it is not a porting exercise** — it is a question with real answers to choose
+//! between:
 //!
 //! - Loopback capture (`AUDCLNT_STREAMFLAGS_LOOPBACK`) takes what is being played
 //!   to an endpoint, which gets the desktop's audio in without a driver, but
@@ -33,8 +43,8 @@
 //!   different kind of project.
 //!
 //! Whichever it is, the *binding* it produces — this strip reads that endpoint —
-//! is what the control plane would then reconcile, and that is the piece the two
-//! backends will end up sharing. See `super`'s note on it.
+//! is what `super::control` already reconciles, so what is left to write is the
+//! endpoint itself rather than anything about the desk. See `super`'s note on it.
 //!
 //! # The wait
 //!
