@@ -112,21 +112,18 @@ impl AudioBackendKind {
             Self::PipeWire => BackendCapabilities {
                 shared_graph: true,
                 publishes_devices: true,
-                adopts_links: true,
             },
             // Endpoints livemix opens itself, and nothing else on the machine
             // takes part in any of it.
             Self::Wasapi => BackendCapabilities {
                 shared_graph: false,
                 publishes_devices: false,
-                adopts_links: false,
             },
             // Nowhere for the sound to go is nowhere for any of this to happen
             // either.
             Self::Null => BackendCapabilities {
                 shared_graph: false,
                 publishes_devices: false,
-                adopts_links: false,
             },
         }
     }
@@ -162,13 +159,6 @@ pub struct BackendCapabilities {
     /// What the per-port **Own device** switch asks for. Without it a port is
     /// still there to be patched, just not to be chosen.
     pub publishes_devices: bool,
-    /// Whether anything other than livemix can make a connection livemix would
-    /// then be offered the chance to adopt.
-    ///
-    /// The patchbay's third cell state. Where nothing else can wire anything,
-    /// every connection shown is one livemix made, and the state simply never
-    /// arises.
-    pub adopts_links: bool,
 }
 
 impl fmt::Display for AudioBackendKind {
@@ -273,25 +263,23 @@ pub struct AudioBackendStatus {
 mod tests {
     use super::{AudioBackendKind, Availability};
 
-    /// **A backend that opens its own devices shares nothing**, and the three
-    /// capabilities are three ways of saying that. Written out per backend rather
-    /// than derived from one flag because they are three separate questions that
-    /// happen to agree today: a backend could gain the ability to publish a
-    /// device without ever gaining a shared quantum.
+    /// **A backend that opens its own devices shares nothing**, and both
+    /// capabilities are ways of saying that. Written out per backend rather than
+    /// derived from one flag because they are two separate questions that happen
+    /// to agree today: a backend could gain the ability to publish a device
+    /// without ever gaining a shared quantum.
     #[test]
     fn only_a_graph_shares_anything() {
         let pipewire = AudioBackendKind::PipeWire.capabilities();
 
         assert!(pipewire.shared_graph);
         assert!(pipewire.publishes_devices);
-        assert!(pipewire.adopts_links);
 
         for kind in [AudioBackendKind::Wasapi, AudioBackendKind::Null] {
             let can = kind.capabilities();
 
             assert!(!can.shared_graph, "{kind} has no graph to share a quantum");
             assert!(!can.publishes_devices, "{kind} publishes no devices");
-            assert!(!can.adopts_links, "{kind} has nobody else's links to adopt");
         }
     }
 
