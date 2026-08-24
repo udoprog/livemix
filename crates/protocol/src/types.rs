@@ -18,6 +18,14 @@ pub struct Header {
 
 impl Header {
     /// Construct a new header.
+    ///
+    /// Only ever *written* by the connection, which is the one part of this crate
+    /// a target without a unix socket does not build; reading one back is what
+    /// the rest of the format does with it.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only a connection sends a message")
+    )]
     #[inline]
     pub(crate) fn new(id: u32, op: u8, size: u32, seq: u32, n_fds: u32) -> Option<Self> {
         if size > 0xffffff {

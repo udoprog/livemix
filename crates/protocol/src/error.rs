@@ -60,6 +60,15 @@ impl From<AllocError> for Error {
     }
 }
 
+/// Several of these describe something going wrong with the *connection*, which
+/// is the one part of this crate a target without a unix socket does not build.
+/// They are left in place rather than gated one by one: the enum and its
+/// `Display` would then have to agree about a dozen cfgs, and what is being said
+/// is one thing said once.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only a connection can fail this way")
+)]
 #[derive(Debug)]
 pub(crate) enum ErrorKind {
     PodError(pod::Error),

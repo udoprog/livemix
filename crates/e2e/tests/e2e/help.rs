@@ -546,8 +546,7 @@ pub async fn the_patchbay_offers_to_adopt_a_link_somebody_else_made(
 ) -> Result<()> {
     const UNADOPTED: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
                              .link-toggle.unadopted";
-    const LINKED: &str =
-        "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle.on";
+    const LINKED: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle.on";
 
     driver.wait_page("page-mix").await?;
 

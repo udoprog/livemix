@@ -216,7 +216,7 @@ impl ExampleApplication {
     }
 }
 
-fn main() -> Result<()> {
+pub(crate) fn main() -> Result<()> {
     tracing_subscriber::fmt::try_init().map_err(anyhow::Error::msg)?;
 
     let poll = Poll::new()?;
