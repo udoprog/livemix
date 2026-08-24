@@ -1064,6 +1064,17 @@ where
             }
         }
 
+        // **Before the process goes, and waited for.** The tray runs in a task
+        // nobody was holding on to, so a run that simply ended left that task
+        // cancelled wherever it happened to be — on Windows inside its message
+        // loop, before the line that tells the shell to remove the icon. What was
+        // left behind is an icon whose window has gone, which does nothing when
+        // it is clicked and which the shell goes on drawing until somebody
+        // hovers the notification area.
+        if let Some(systray) = &systray {
+            systray.stop().await;
+        }
+
         tracing::info!("Shutting down");
         Ok(exit)
     }

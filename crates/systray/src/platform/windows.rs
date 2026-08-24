@@ -747,6 +747,7 @@ pub(crate) async fn run(
     tray: &Tray,
     status: &mut watch::Receiver<Status>,
     _: &mut watch::Receiver<Vec<Control>>,
+    closing: &mut watch::Receiver<bool>,
 ) -> AnyResult<()> {
     let owned = Owned {
         icons: Level::ALL
@@ -794,6 +795,11 @@ pub(crate) async fn run(
                     None => break,
                 }
             }
+            // **livemix is going, so the icon has to go first.** Broken out of
+            // rather than acted on here: everything that takes the icon down is
+            // the tail below, and reaching it is the whole of what this arm is
+            // for. A sender that has gone is the same answer by another route.
+            _ = closing.changed() => break,
         }
     }
 

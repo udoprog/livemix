@@ -80,6 +80,14 @@ mod platform;
 /// not grow a queue for as long as it is ignored.
 const COMMAND_QUEUE: usize = 64;
 
+/// How long [`Handle::stop`] waits for the tray to actually be gone.
+///
+/// Long enough for a message loop to be woken, notice, and tell the shell to
+/// remove the icon — which is a handful of milliseconds on a machine that is
+/// answering at all — and short enough that a tray which is not answering does
+/// not become a mixer that will not quit.
+const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Why the tray asked the application to stop.
 ///
 /// One signal rather than two, because the two are the same decision: the mixer
@@ -152,14 +160,22 @@ impl Systray {
         let (commands, commands_rx) = mpsc::channel(COMMAND_QUEUE);
         let shutdown = Arc::new(watch::Sender::new(None));
 
+        // **Not the same signal as `shutdown` above, and the difference matters.**
+        // That one is the *user* asking, through the tray, for livemix to stop;
+        // this one is livemix telling the tray that it is stopping. The first is
+        // a reason to shut down and the second is part of shutting down.
+        let (closing, closing_rx) = watch::channel(false);
+
         let tray = Tray {
             config: self.config,
             shutdown: shutdown.clone(),
             commands,
         };
 
-        tokio::spawn(async move {
-            match platform::run(&tray, &mut receiver, &mut controls_rx).await {
+        let task = tokio::spawn(async move {
+            let mut closing = closing_rx;
+
+            match platform::run(&tray, &mut receiver, &mut controls_rx, &mut closing).await {
                 Ok(()) => tracing::debug!("Systray shut down"),
                 Err(error) => tracing::warn!("Systray unavailable: {error}"),
             }
@@ -170,6 +186,8 @@ impl Systray {
             controls: Arc::new(controls),
             commands: Arc::new(tokio::sync::Mutex::new(commands_rx)),
             shutdown,
+            closing: Arc::new(closing),
+            task: Arc::new(tokio::sync::Mutex::new(Some(task))),
         }
     }
 }
@@ -188,6 +206,19 @@ pub struct Handle {
     /// arm of the application's `select!` is the only reader there is.
     commands: Arc<tokio::sync::Mutex<mpsc::Receiver<Command>>>,
     shutdown: Arc<watch::Sender<Option<Shutdown>>>,
+    /// livemix telling the tray to go away, as opposed to the tray telling
+    /// livemix to. See [`Handle::stop`].
+    closing: Arc<watch::Sender<bool>>,
+    /// The task the tray runs in, so that stopping can *wait* for it.
+    ///
+    /// **A detached task is not a thing you can be sure has finished**, and on
+    /// Windows the icon is only taken off the shell by the tail of that task —
+    /// so a process that exited without waiting left the shell drawing an icon
+    /// whose window was already gone, which does nothing when it is clicked.
+    ///
+    /// Taken by whichever caller stops it first; a second `stop` finds nothing
+    /// left to wait for, which is the right answer rather than an error.
+    task: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
 impl Handle {
@@ -251,6 +282,49 @@ impl Handle {
         match receiver.wait_for(Option::is_some).await.as_deref() {
             Ok(Some(shutdown)) => *shutdown,
             Ok(None) | Err(_) => Shutdown::Quit,
+        }
+    }
+
+    /// Take the icon down, and **wait until it is actually gone**.
+    ///
+    /// The waiting is the whole point. The tray runs in a task nobody held on to,
+    /// so a process that finished and exited left that task cancelled wherever it
+    /// happened to be — which on Windows is inside the message loop, before the
+    /// line that tells the shell to remove the icon. What the shell was left with
+    /// is an icon whose window has gone, which it goes on drawing until somebody
+    /// hovers the notification area and it notices.
+    ///
+    /// Called on the way out rather than left to the runtime, and safe to call
+    /// twice: the second finds the task already taken and returns.
+    pub async fn stop(&self) {
+        // `send_replace` rather than `send`, which refuses — and leaves the value
+        // as it was — once the last receiver has gone. A tray that has already
+        // stopped is the ordinary case here, and it is not one where the ask
+        // should quietly fail to be recorded.
+        self.closing.send_replace(true);
+
+        let task = self.task.lock().await.take();
+
+        let Some(task) = task else {
+            return;
+        };
+
+        // **Bounded, because this is a shutdown path.** The Windows backend joins
+        // its message-loop thread on the way out, and a thread that is wedged —
+        // a menu still tracking, a shell that has stopped answering — would
+        // otherwise be a mixer that never exits. Leaving an icon behind is the
+        // thing being fixed here; refusing to quit would be worse than it.
+        //
+        // A tray that panicked is a tray that is not drawing anything, which is
+        // what was wanted; it is reported because a panic nobody mentions is one
+        // nobody fixes.
+        match tokio::time::timeout(STOP_TIMEOUT, task).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!("The tray did not stop cleanly: {error}"),
+            Err(_) => tracing::warn!(
+                "The tray did not stop within {STOP_TIMEOUT:?}; \
+                 the icon may be left behind"
+            ),
         }
     }
 }
@@ -368,9 +442,37 @@ mod tests {
             controls: Arc::new(watch::Sender::new(Vec::new())),
             commands: Arc::new(tokio::sync::Mutex::new(commands_rx)),
             shutdown,
+            closing: Arc::new(watch::Sender::new(false)),
+            // No task, since no backend is running: `stop` then finds nothing to
+            // wait for, which is exactly what it does on a platform whose tray
+            // never started.
+            task: Arc::new(tokio::sync::Mutex::new(None)),
         };
 
         (tray, handle)
+    }
+
+    /// **Stopping asks once and then waits**, and it is called on a shutdown path
+    /// where anything that blocks forever is a mixer that will not exit.
+    ///
+    /// Two things have to be true of it: a tray with no backend running is
+    /// nothing to wait for rather than something to wait for indefinitely, and
+    /// stopping twice is the second caller finding it already done. Both are
+    /// reachable here, where no platform tray is started; whether the icon
+    /// actually leaves the shell is a question only a desktop can answer.
+    #[tokio::test]
+    async fn stopping_is_safe_with_nothing_to_stop_and_safe_to_repeat() {
+        let (_tray, handle) = pair();
+
+        handle.stop().await;
+
+        // And the ask itself is recorded, so a backend that was running would
+        // have been told even though nothing here was listening.
+        assert!(*handle.closing.borrow());
+
+        // A clone is the same tray, so this is the second caller rather than a
+        // second tray.
+        handle.clone().stop().await;
     }
 
     /// The whole of what a panel press has to survive: it is made in one task

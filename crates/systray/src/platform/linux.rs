@@ -110,6 +110,7 @@ pub(crate) async fn run(
     tray: &Tray,
     status: &mut watch::Receiver<Status>,
     controls: &mut watch::Receiver<Vec<Control>>,
+    closing: &mut watch::Receiver<bool>,
 ) -> AnyResult<()> {
     let mut conn = Connection::session_bus().await?;
     tracing::debug!("Systray connected as {}", conn.unique_name());
@@ -172,6 +173,11 @@ pub(crate) async fn run(
 
                 Wake::Controls
             }
+            // **livemix is going, so the item has to go first.** Broken out of
+            // rather than acted on here: releasing the names is the tail below,
+            // and reaching it is the whole of what this arm is for. A sender that
+            // has gone is the same answer by another route.
+            _ = closing.changed() => break,
         };
 
         match wake {

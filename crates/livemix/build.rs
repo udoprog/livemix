@@ -248,7 +248,7 @@ fn write_entry(res: &mut Vec<u8>, kind: u16, name: u16, data: &[u8]) {
 
 /// Round what has been written up to the next four-byte boundary.
 fn pad(res: &mut Vec<u8>) {
-    while res.len() % 4 != 0 {
+    while !res.len().is_multiple_of(4) {
         res.push(0);
     }
 }
