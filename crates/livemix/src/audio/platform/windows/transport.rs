@@ -45,6 +45,7 @@ use anyhow::Result;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::Threading::INFINITE;
 
+use crate::audio::pacing;
 use crate::mixer::{Acquire, Acquired, Clock, Deliveries, Delivery, PortIndex, Transport};
 
 use super::com;
@@ -72,12 +73,23 @@ impl Fifo {
     ///
     /// Four is enough to absorb a scheduler that missed a wake, and small enough
     /// that the latency it can hide stays inaudible.
-    const LIMIT: usize = 4;
+    ///
+    /// **Blocks of what is the question [`pacing::bound`] answers**, and it is
+    /// not always the cycle: an endpoint whose period is longer than the cycle
+    /// falls behind in units of its own. This is kept as the count so that the
+    /// two readings of it either side of that function stay one number.
+    const LIMIT: usize = pacing::FIFO_LIMIT;
 
     /// **A width of at least one is an invariant, not a check.** Every read here
     /// divides or multiplies by it, and a zero-width FIFO is not a state any
     /// endpoint can be in — `add_input` and `add_output` already clamp what the
     /// stream reports. Settled once, so the innermost loops carry no `max`.
+    ///
+    /// `duration` is a hint at how much this will hold and nothing more: what it
+    /// is actually trimmed at is the `limit` each [`Fifo::push`] carries, which
+    /// is [`pacing::bound`] and is per endpoint. Callers pass the longer of the
+    /// cycle and the endpoint's own period, so the allocation covers the bound
+    /// plus the delivery that overshoots it.
     fn new(channels: usize, duration: usize) -> Self {
         let channels = channels.max(1);
 
@@ -522,6 +534,14 @@ struct Input {
     /// it across rather than stopping the device and opening it again.
     endpoint: String,
     channels: usize,
+    /// How many frames this endpoint hands over at a time, which is **not** how
+    /// many the cycle takes at a time.
+    ///
+    /// Every endpoint resolves its own period against its own fundamental and
+    /// minimum, so two devices on one machine ordinarily disagree — and both the
+    /// fill [`Input::fifo`] is aimed at and the bound it is trimmed at are
+    /// measured in this rather than in the cycle. See [`pacing`].
+    packet: usize,
     fifo: Fifo,
     /// The loop holding this endpoint`s FIFO against the render clock.
     drift: Drift,
@@ -540,6 +560,9 @@ struct Output {
     /// As [`Input::endpoint`].
     endpoint: String,
     channels: usize,
+    /// As [`Input::packet`]. The cycle's own size for the clock endpoint, since
+    /// that endpoint's period is what the cycle *is*.
+    packet: usize,
     fifo: Fifo,
     /// The loop holding this endpoint's FIFO steady, and `None` on the one the
     /// clock was taken from.
@@ -705,18 +728,30 @@ impl Endpoints {
         let loopback = stream.loopback();
         let at = self.inputs.len();
 
+        // **What this endpoint delivers at a time, which is not what the cycle
+        // takes at a time.** Every endpoint resolves its own period against its
+        // own fundamental and minimum, so a machine with two devices on it
+        // ordinarily has two answers — and both the fill this FIFO is aimed at
+        // and the bound it is trimmed at are measured in this one. See
+        // `audio::pacing`, which is where the arithmetic and its tests are.
+        //
+        // Falling back to the cycle where the endpoint will not say, which is
+        // what every endpoint was assumed to be until now.
+        let packet = packet_of(&stream, self.duration);
+
         self.inputs.push(Input {
             stream,
             endpoint,
             channels,
+            packet,
             // **Whatever was already waiting, still waiting.** The frames in it
             // came off the same device and are still the next ones due.
             fifo: fifo
                 .filter(|fifo| fits(fifo, channels))
-                .unwrap_or_else(|| Fifo::new(channels, self.duration)),
+                .unwrap_or_else(|| Fifo::new(channels, self.duration.max(packet))),
             // And the loop that was holding it against the render clock, still
             // where it had converged to.
-            drift: drift.unwrap_or_else(|| Drift::new(target(self.duration))),
+            drift: drift.unwrap_or_else(|| Drift::new(pacing::target(self.duration, packet))),
             blocks: vec![vec![0.0; self.duration]; channels],
             loopback,
             lost: false,
@@ -741,20 +776,29 @@ impl Endpoints {
         let channels = usize::from(stream.layout().channels).max(1);
         let at = self.outputs.len();
 
+        // As on the way in. The clock endpoint's own period *is* the cycle, so
+        // this answers with the cycle for it and with something else only for a
+        // second render device — which is exactly the one that has a loop in
+        // front of it.
+        let packet = packet_of(&stream, self.duration);
+
         self.outputs.push(Output {
             stream,
             endpoint,
             channels,
+            packet,
             // As above: what has been mixed but not yet handed to the device is
             // still owed to it.
             fifo: fifo
                 .filter(|fifo| fits(fifo, channels))
-                .unwrap_or_else(|| Fifo::new(channels, self.duration)),
+                .unwrap_or_else(|| Fifo::new(channels, self.duration.max(packet))),
             drift: match clock {
                 true => None,
                 // Carried over where there was one, so an endpoint nobody
                 // touched keeps the correction it had converged to.
-                false => Some(drift.unwrap_or_else(|| Drift::new(target(self.duration)))),
+                false => {
+                    Some(drift.unwrap_or_else(|| Drift::new(pacing::target(self.duration, packet))))
+                }
             },
             blocks: vec![vec![0.0; self.duration]; channels],
             lost: false,
@@ -867,10 +911,18 @@ impl Endpoints {
     /// An endpoint that says it is not there any more is retired rather than
     /// propagated; see [`Endpoints::retired`], which the caller asks afterwards.
     pub(super) fn pump_in(&mut self) -> Result<()> {
-        let limit = self.duration * Fifo::LIMIT;
+        let duration = self.duration;
 
         for input in &mut self.inputs {
             let channels = input.channels;
+
+            // **Per endpoint, because the packet is per endpoint.** One bound
+            // measured in the cycle for every input was a bound below the height
+            // of this one's own sawtooth wherever its period was the longer of
+            // the two — and the frames it then dropped were counted as clock
+            // drift, which is what put "Clock ahead" on the panel for a pair of
+            // clocks keeping perfect time.
+            let limit = pacing::bound(duration, input.packet);
             let fifo = &mut input.fifo;
 
             let read = input.stream.capture(|samples, silent| {
@@ -1084,24 +1136,20 @@ impl Endpoints {
     }
 }
 
-/// The fill a drifting FIFO is held at, and so what it costs in latency.
+/// How many frames one endpoint moves at a time, falling back to the cycle's own
+/// size where it will not say.
 ///
-/// Every FIFO with a [`Drift`] loop in front of it: each capture endpoint, and
-/// each render endpoint other than the one the clock was taken from.
-///
-/// **The floor is not zero, it is one whole block.** A cycle runs only once
-/// every input is holding `duration` frames ([`ready_for`]), so a target of one
-/// block is a target sitting exactly on the edge at which the desk stalls: a
-/// wake that delivers a few frames short defers the cycle for every endpoint at
-/// once, and the render side goes on draining meanwhile. What is worth choosing
-/// is the *slack* above that edge, which is what absorbs a late wake — and it is
-/// half a block, where it was a whole one until the period livemix asks for
-/// stopped being the engine's ten milliseconds.
-///
-/// Read the other way: a capture path costs one block plus this, so the way to
-/// make it cheaper is a shorter block, not a thinner cushion.
-fn target(duration: usize) -> usize {
-    duration + duration / 2
+/// **A stream opened at a period of livemix's own answers with that**; one on a
+/// machine too old to be asked answers with the engine's, and one that errors is
+/// an endpoint about to be reported broken anyway. The cycle is the safe fallback
+/// because it is what every endpoint here was *assumed* to move at until the two
+/// were told apart — so a device that will not answer behaves exactly as it did
+/// before. See [`Input::packet`] and [`pacing`].
+fn packet_of(stream: &Stream, duration: usize) -> usize {
+    stream
+        .period()
+        .ok()
+        .map_or(duration, |frames| (frames as usize).max(1))
 }
 
 /// How many blocks of mixed audio may be waiting in front of a render endpoint
@@ -1265,13 +1313,16 @@ impl Transport for Endpoints {
             .take()
             .map(|started| u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX));
 
-        let limit = self.duration * Fifo::LIMIT;
         let duration = self.duration;
         let interleaved = &mut self.interleaved;
 
         // Whatever the cycle wrote into each output's blocks becomes interleaved
         // frames the device can be given as room appears.
         for output in &mut self.outputs {
+            // Per endpoint, as on the way in: the clock endpoint answers with the
+            // cycle, and a second render device with whatever it takes at a time.
+            let limit = pacing::bound(duration, output.packet);
+
             interleave(interleaved, duration, &output.blocks, output.channels);
             output.fifo.push(interleaved, limit);
 
@@ -1366,7 +1417,7 @@ impl Transport for Endpoints {
         // — so the bound that means a buffer was not free is the one frames are
         // dropped at.
         let free = match output.drift {
-            Some(_) => output.fifo.frames() < self.duration * Fifo::LIMIT,
+            Some(_) => output.fifo.frames() < pacing::bound(self.duration, output.packet),
             None => has_room(output.fifo.frames(), self.duration),
         };
 
@@ -1936,27 +1987,32 @@ mod tests {
     /// and below the bound frames are dropped at.** Under the first, a wake that
     /// came a little short stalls the whole desk; over the second, the guard
     /// throws away what the loop is trying to hold.
+    ///
+    /// The arithmetic itself is `audio::pacing`'s and is checked there across
+    /// both periods, on every platform — this is the half that ties it back to
+    /// [`ready_for`], which is the rule a cycle actually starts on and which
+    /// lives here.
     #[test]
     fn the_drift_target_sits_between_the_stall_and_the_bound() {
         for duration in [32, 48, 128, 480, 1024] {
-            let target = target(duration);
+            // Both the matched case and an endpoint delivering in lumps several
+            // cycles long, which is what a machine with two devices on it has.
+            for packet in [duration, duration * 3, duration / 2] {
+                let packet = packet.max(1);
+                let target = pacing::target(duration, packet);
 
-            assert!(
-                ready_for(duration, [target].into_iter(), empty()),
-                "a FIFO at its target would not run a cycle at {duration}"
-            );
+                assert!(
+                    ready_for(duration, [target].into_iter(), empty()),
+                    "a FIFO at its target would not run a cycle at {duration} \
+                     with a packet of {packet}"
+                );
 
-            assert!(
-                target < duration * Fifo::LIMIT,
-                "the target at {duration} is at or past the bound frames are dropped at"
-            );
-
-            // And it is really a cushion rather than the edge itself: a block
-            // short of the target still runs.
-            assert!(
-                target > duration,
-                "the target at {duration} leaves no room for a late wake"
-            );
+                assert!(
+                    target < pacing::bound(duration, packet),
+                    "the target at {duration} with a packet of {packet} is at or \
+                     past the bound frames are dropped at"
+                );
+            }
         }
     }
 

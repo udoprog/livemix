@@ -18,6 +18,14 @@
 //! [`Transport`]: crate::mixer::Transport
 
 mod control;
+
+// Compiled everywhere though only one backend asks for it: what is in it is
+// arithmetic about two clocks, and the whole reason it is not inside that
+// backend is that a platform livemix cannot build on is a platform whose rules
+// nothing checks. See the module's own note.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) mod pacing;
+
 mod platform;
 pub(crate) use self::platform::{
     AudioBackend, is_compiled as audio_backend_is_compiled, preferred as preferred_audio_backend,

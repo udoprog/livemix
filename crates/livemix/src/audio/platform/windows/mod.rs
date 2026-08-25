@@ -450,6 +450,7 @@ impl<'a> AudioBackend<'a> {
             .or_else(|| self.devices.default(Flow::Render).ok());
 
         let (rate, duration, render) = match render {
+            // Bound below, where the clock endpoint has answered.
             Some(endpoint) => {
                 let carried = match spare.remove(&(endpoint.id.clone(), api::Direction::Output)) {
                     Some(carried) => carried,
@@ -476,6 +477,24 @@ impl<'a> AudioBackend<'a> {
             // the null backend does; it simply has nowhere to play.
             None => (FALLBACK_RATE, FALLBACK_DURATION, None),
         };
+
+        // **What every other endpoint is asked for, which is the clock's answer
+        // rather than the question the clock was asked.**
+        //
+        // `Ask::Low` — what `None` means here — is resolved *per endpoint*
+        // against that endpoint's own fundamental and minimum, so under a
+        // quantum of `Auto` two devices on one machine settle at two different
+        // periods: an interface answering 144 frames beside a microphone that
+        // will not go below 480 is the ordinary shape of a laptop with something
+        // plugged into it. Every FIFO between them is then filled and drained in
+        // lumps that disagree, which `audio::pacing` now sizes for — but sizing
+        // for it is not the same as asking for it, and there is no reason to.
+        //
+        // So `Auto` picks one number, once, and every other endpoint is asked for
+        // *that*. Each still fits it to what it can do, so a device that cannot
+        // reach it lands where it lands; what changes is that they are all aiming
+        // at the same place rather than each at its own floor.
+        let wanted = quantum.or_else(|| u32::try_from(duration).ok());
 
         // **Everything else was opened against the old clock.** A stream is
         // opened asking the engine to convert to the render rate, and a cycle
@@ -544,7 +563,7 @@ impl<'a> AudioBackend<'a> {
             // to; see `Stream::open`.
             let carried = match spare.remove(&(binding.endpoint.clone(), binding.direction)) {
                 Some(carried) => carried,
-                None => match Stream::open(&endpoint, Some(rate), quantum, loopback.is_some()) {
+                None => match Stream::open(&endpoint, Some(rate), wanted, loopback.is_some()) {
                     Ok(stream) => Carried::opened(stream),
                     Err(error) => {
                         tracing::warn!(
