@@ -4396,6 +4396,24 @@ pub struct DeviceHealth {
     pub dropped: u64,
     /// Frames its buffering invented because it ran dry.
     pub starved: u64,
+    /// The least it has had in hand at a service since it was opened, in frames.
+    ///
+    /// **The only reading here that answers before anything has gone wrong.**
+    /// Every counter above is a fault that has already been heard; this is how
+    /// close the device came to one, which is what "is this buffer size viable
+    /// on this machine" is really asking. A device that has run for ten minutes
+    /// and never dropped below three hundred frames has room to spare; one that
+    /// touched four is a scheduling hiccup away from the counters above moving,
+    /// and having not glitched *yet* says nothing about the next minute.
+    ///
+    /// What "in hand" is differs by side, because what runs out differs by side.
+    /// On a playback device it is what the endpoint still had to play when
+    /// livemix arrived — everything it puts out between two wakes comes out of
+    /// that. On a capture device it is what was waiting over and above the block
+    /// the cycle took, since at zero the next cycle is the one it misses.
+    ///
+    /// `None` until it has been served once.
+    pub slack: Option<u32>,
 }
 
 /// What every device livemix has open is doing, published together because they

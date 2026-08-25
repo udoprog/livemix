@@ -564,6 +564,35 @@ struct Trouble {
     /// difference between "something glitched" and "this microphone glitched
     /// and everything else was fine".
     missed: u64,
+    /// The least this endpoint has had in hand at a service, in frames.
+    ///
+    /// **The only reading here that answers before anything has gone wrong.**
+    /// Every counter above is a fault that has already been heard; this is how
+    /// close the device came to one, which is what "is this buffer size viable
+    /// on this machine" actually asks. A device that has run for ten minutes and
+    /// never dropped below three hundred frames has room to spare; one that
+    /// touched four is a scheduling hiccup away from the counters above moving,
+    /// and no amount of *not* having glitched yet says otherwise.
+    ///
+    /// **The least since the stream was opened, not since the last publish.** It
+    /// then converges — a size that has been survived for a minute is not going
+    /// to look better in the next one — which is both the reading somebody wants
+    /// and what keeps this from being a number that changes every second and has
+    /// to be sent to every client for the privilege.
+    ///
+    /// `None` until the first service, which is a device nothing is known about
+    /// rather than one with no slack at all.
+    slack: Option<u32>,
+}
+
+impl Trouble {
+    /// Note that this endpoint had `frames` in hand when it was served.
+    fn had(&mut self, frames: u32) {
+        self.slack = Some(match self.slack {
+            Some(slack) => slack.min(frames),
+            None => frames,
+        });
+    }
 }
 
 /// One capture endpoint, and the block each of its channels holds for the cycle
@@ -1083,6 +1112,12 @@ impl Endpoints {
                 output.trouble.late += 1;
             }
 
+            // **How much it still had to play when livemix arrived**, which on
+            // this side is the whole of what the slack means: everything the
+            // device puts out between two wakes comes out of this, so it is the
+            // margin the next late wake has to fit inside.
+            output.trouble.had(room.padding);
+
             if room.space == 0 {
                 continue;
             }
@@ -1276,6 +1311,7 @@ impl Endpoints {
                 missed: trouble.missed,
                 dropped: i.fifo.dropped,
                 starved: i.fifo.starved,
+                slack: trouble.slack,
             }
         });
 
@@ -1295,6 +1331,7 @@ impl Endpoints {
                 missed: 0,
                 dropped: o.fifo.dropped,
                 starved: o.fifo.starved,
+                slack: trouble.slack,
             }
         });
 
@@ -1640,6 +1677,15 @@ impl Transport for Endpoints {
 
                 continue;
             }
+
+            // **What it had over and above the block it owed**, which is this
+            // side's slack: at zero the next cycle is the one it misses. Not the
+            // raw fill, which cannot be read without knowing the block size and
+            // is a different number on every desk.
+            let waiting = input.fifo.frames();
+            input
+                .trouble
+                .had(u32::try_from(waiting.saturating_sub(duration)).unwrap_or(u32::MAX));
 
             // Measured before the read, since reading is what changes it.
             let ratio = input.drift.ratio(input.fifo.frames());

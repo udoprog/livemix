@@ -23,6 +23,7 @@ use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::clock;
 use crate::l10n::{L10n, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
 use crate::stored::is_default;
@@ -504,6 +505,10 @@ fn device_counters(health: &api::DeviceHealth) -> Vec<Counter> {
         missed,
         dropped,
         starved,
+        // Not a counter and not a fault: it is what the device had left rather
+        // than what it lost, and it is drawn above these with the sizes it is a
+        // margin against.
+        slack: _,
     } = *health;
 
     let fault = |name, value| Counter {
@@ -1035,34 +1040,40 @@ impl Dsp {
 
         let nodes = self.global.graph_nodes().borrow();
 
-        let named = |device: &str| {
-            let label = nodes
+        let node = |device: &str| {
+            nodes
                 .values()
                 .find(|node| node.name() == Some(device))
-                .map(api::GraphNode::label);
-
-            AttrValue::from(label.unwrap_or_else(|| device.to_owned()))
+                .cloned()
         };
 
         let rows = devices.iter().map(|health| {
+            let node = node(&health.device);
+            let label = node
+                .as_ref()
+                .map(api::GraphNode::label)
+                .unwrap_or_else(|| health.device.clone());
+
             // A sound card is published twice under one friendly name — once to
             // play into and once to read from — so the direction is part of
             // naming it and not decoration. The same two phrasings the settings
             // page picks a device by.
             let title = match health.direction {
-                api::Direction::Input => l10n.msg(
-                    "clock-device-playback",
-                    &args([("device", named(&health.device).to_string())]),
-                ),
-                api::Direction::Output => l10n.msg(
-                    "clock-device-capture",
-                    &args([("device", named(&health.device).to_string())]),
-                ),
+                api::Direction::Input => {
+                    l10n.msg("clock-device-playback", &args([("device", label)]))
+                }
+                api::Direction::Output => {
+                    l10n.msg("clock-device-capture", &args([("device", label)]))
+                }
             };
 
-            let frames = |value: u32| {
-                AttrValue::from(l10n.msg("clock-frames", &args([("frames", value.to_string())])))
-            };
+            // **This device's own rate, not the desk's.** Every number below is
+            // a count of frames and only a rate turns one into a time — and a
+            // microphone at 44.1k beside speakers at 48k is the ordinary shape
+            // of a laptop, so the desk's rate would put the wrong milliseconds
+            // against half the list.
+            let rate = node.as_ref().and_then(api::GraphNode::rate);
+            let frames = |value: u32| clock::frames(l10n, Some(value), rate);
 
             html! {
                 <>
@@ -1079,6 +1090,28 @@ impl Dsp {
                     <div class="form-field">
                         <span class="form-label">{l10n.text("clock-device-buffer")}</span>
                         <span class="form-value">{frames(health.buffer)}</span>
+                    </div>
+
+                    // **The one reading here that answers before anything has
+                    // gone wrong.** Everything under it is a fault that was
+                    // already audible; this is how close the device came to one,
+                    // which is what somebody choosing a buffer size is actually
+                    // asking. Above the counters for that reason: it is the
+                    // reading that is still useful when they are all zero.
+                    <div class="form-field">
+                        <span class="form-label">
+                            {l10n.text("dsp-device-slack")}
+                            <Help text={l10n.text("dsp-device-slack-hint")} />
+                        </span>
+                        <span class="form-value">
+                            {match health.slack {
+                                Some(slack) => frames(slack),
+                                // Nothing has been through it yet, which is a
+                                // device with no reading rather than one with no
+                                // room.
+                                None => l10n.text("dsp-unknown"),
+                            }}
+                        </span>
                     </div>
 
                     {for device_counters(health).into_iter().map(row)}

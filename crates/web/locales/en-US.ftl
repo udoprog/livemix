@@ -148,6 +148,8 @@ dsp-health-drift-starved-hint = Frames invented because a capture device's clock
 # size of its own.
 dsp-devices = Devices
 dsp-devices-hint = What each device livemix has open has had to put up with, and put the desk through, since it was opened. Counted from zero each time a device is opened — which is what changing its buffer size does — so these are what the size in force has cost so far. A device with a size that suits it sits at zero across the board however long it runs.
+dsp-device-slack = Closest to empty
+dsp-device-slack-hint = The least this device has had left at any point since it was opened — what it still had to play, or what was waiting beyond the block the cycle took. The one reading here that answers before anything has gone wrong: a device that has run for minutes and never dropped below a few milliseconds has room to spare, and one that has touched zero is a single late wake away from every counter below it moving. Set the buffer size by this rather than by waiting for the faults.
 dsp-device-short = Not fed in time
 dsp-device-short-hint = Frames this playback device was going to be missing by the time it next asked for audio, because livemix had not produced them yet. The mixer is not keeping up with the device: give it a larger block size on the desk, or less work per cycle. Its own buffer size is not what is wrong.
 dsp-device-late = Ran empty
