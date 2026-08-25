@@ -774,54 +774,60 @@
     opacity: 0.45;
 }
 
-// Three columns: the plot, the gain reduction it is read with, and the levels
-// passing through. No `gap`, because the two gutters are not the same gutter:
-// the reduction is deliberately close enough to the plot to be read as part of
-// it, and the levels are deliberately far enough away to be read as a group of
-// their own. Stretched rather than bottom-aligned so every meter stands the full
-// height of the plot: a meter is read by how far up it the bar is, and one two
-// thirds the height of its neighbour is a different scale, not a shorter one.
+// Two columns: the plot, and the run of meters read against it. Stretched
+// rather than bottom-aligned so every meter stands the full height of the plot:
+// a meter is read by how far up it the bar is, and one two thirds the height of
+// its neighbour is a different scale, not a shorter one.
 .transfer {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: stretch;
 }
 
-.transfer-readout {
-    display: flex;
-    align-items: stretch;
-    gap: $padding-lg;
-    margin-left: $padding-xl;
-    font-size: $font-size-detail;
-    font-variant-numeric: tabular-nums;
-}
-
-// A meter is either readable or it is nothing, so the row of them holds its
-// width and the plot beside it gives way instead; it is the one thing here
-// that can be read at any size. The floor is what keeps them readable when the plot
-// has been squeezed to nothing; above it they simply take the plot's height.
-.transfer-level-group {
-    display: grid;
-    flex: 0 0 auto;
-    grid-template-rows: auto minmax(5rem, 1fr) auto;
-    justify-items: center;
-    gap: $padding-sm;
-}
-
-// Outside the readout row, so it restates that row's type; and it is up
-// against the plot, which is the whole point of it being its own column.
+// **One grid for the whole run, three rows deep**: the labels, the bars, and the
+// figures. Every meter puts its parts in those rows rather than in a box of its
+// own, so the three lines are three lines across the run instead of three per
+// meter that happen to line up — which is also what lets the unit stand at the
+// end of the figures and belong to all of them.
 //
-// Packed to the start rather than centred like the readout groups, because this
-// column is as wide as its widest line and that line is the figure, not the bar.
-// Centred, every character the reading gains pushes the bar half of itself
-// further from the curve it is read against, which is how the unit came to be
-// dropped from it. Aligning to the start puts the whole of that width on the
-// far side instead, so the bar stays where it is and the plot gives up the room.
-.transfer-gain {
-    margin-left: $padding-sm;
-    justify-items: start;
+// A meter is either readable or it is nothing, so the run holds its width and
+// the plot beside it gives way instead; it is the one thing here that can be
+// read at any size. The row floor keeps the bars readable when the plot has been
+// squeezed to nothing; above it they simply take the plot's height.
+//
+// The gutter is small and there is one of them. It was `$padding-xl` before the
+// run and `$padding-lg` between each, which put the levels at the far side of
+// the panel from the curve they are read against; what tells the reduction from
+// the levels is its own wider bar, which says it where it is read rather than by
+// spending a third of the width saying it.
+.transfer-readout {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: auto minmax(5rem, 1fr) auto;
+    align-items: stretch;
+    justify-items: center;
+    gap: $padding-sm $padding-sm;
+    margin-left: $padding;
     font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
+}
+
+// A grouping and not a box, exactly as a `.form-field` is: its three parts are
+// the run's own grid items, which is the whole reason every label, bar and
+// figure stands on one line with its neighbours'.
+.transfer-level-group {
+    display: contents;
+}
+
+// The unit, once, at the end of the figures. On their row and not centred in a
+// column of its own: it is read as the last word of the line of readings, which
+// is what makes it belong to all of them rather than to the meter it happens to
+// stand nearest.
+.transfer-readout-unit {
+    grid-row: 3;
+    align-self: end;
+    justify-self: start;
+    color: $hint-color;
 }
 
 // Wide enough to be read from where a mixer is actually sat, which the 4px the
@@ -830,27 +836,43 @@
 .transfer-level-prominent {
     width: 0.85rem;
     border-radius: $border-radius-sm;
+
+    // **One colour, the whole way up, and not the meter's three bands.**
+    //
+    // Those bands mean *comfortable*, *getting loud* and *clipping*: they are a
+    // statement about a level against full scale, placed where the headroom
+    // setting says (see `meter_stops`). Gain reduction is not a level against
+    // full scale — it is how far the plugin is pulling one down — so banded, the
+    // ladder read as though a little reduction were safe and a lot were a fault,
+    // which is a reading of a signal that is not there. It also moved with a
+    // setting that has nothing to do with it.
+    //
+    // Red because that is what reduction is drawn in on every desk that draws
+    // it, and because the one thing this bar *does* mean is "the plugin is
+    // acting" — which is the same red the meters spend on the level that means
+    // something is happening. The rungs stay: it is the same ladder, read the
+    // same way, and only the ink is flat.
+    &::before {
+        background-image: none;
+        background-color: $meter-over-color;
+    }
 }
 
 .transfer-readout-label {
     color: $hint-color;
 }
 
-.transfer-readout-value {
-    min-width: 4.3rem;
-    text-align: center;
-}
-
-// The reduction now states its unit like every other reading, so it reserves
-// the same room as they do: one reservation for one string, and a column that
-// cannot change width as the reading swings between `0.0 dB` and `-12.3 dB`,
-// which would be the plot beside it resizing while the music plays.
+// Room for `-77.6` and no more. **Reserved rather than fitted**, so a column
+// cannot change width as its reading swings between `0.0` and `-12.3` — which
+// would be the plot beside it resizing while the music plays.
 //
-// Ranged from the start, unlike the levels, because this column is packed to the
-// start: a figure centred in the room it reserves would stand a long way right
-// of the bar it belongs to, with nothing between the two.
-.transfer-gain .transfer-readout-value {
-    text-align: left;
+// It was `4.3rem`, which is what `-77.6 dB` asks for, and that reservation is
+// what ruled the run: a bar is a tenth of an inch wide and every one of them was
+// held four times its own width apart by the figure underneath. The unit is said
+// once at the end of the row now; see `fmt_db`.
+.transfer-readout-value {
+    min-width: 2.9rem;
+    text-align: center;
 }
 
 .transfer-unity {
@@ -880,18 +902,20 @@
     // width and the meters fall in underneath it, still in the same order, and
     // still with the reduction leading them.
     .transfer {
-        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1fr);
         row-gap: $padding;
     }
 
     .transfer-plot {
-        grid-column: 1 / -1;
         justify-self: center;
         align-self: center;
     }
 
-    .transfer-gain {
+    // Under the plot now rather than beside it, so the gutter that held it off
+    // the plot's right edge is a gutter to nothing.
+    .transfer-readout {
         margin-left: 0;
+        justify-self: center;
     }
 }
 

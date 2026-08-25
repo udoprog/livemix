@@ -35,6 +35,7 @@
 mod buses;
 mod defaults;
 mod dsp;
+mod dynamics;
 mod eq;
 mod faders;
 mod format;
@@ -61,6 +62,9 @@ e2e::harness! {
     },
     defaults::{
         a_fresh_livemix_comes_up_as_a_desk(desk),
+    },
+    dynamics::{
+        a_plugins_meters_stand_together_beside_its_curve,
     },
     dsp::{
         the_health_counters_are_a_chart_beside_the_cycle_times(timings),

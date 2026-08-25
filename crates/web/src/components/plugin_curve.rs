@@ -646,22 +646,27 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                 { point }
             </svg>
 
-            // Gain reduction is the one reading here that says what the plugin
-            // is *doing* rather than what is passing through it, so it is put
-            // against the plot's own right edge and drawn wide: it is read
-            // together with the curve, as how far down that curve the signal is
-            // being taken, rather than filed with the levels. Its own column,
-            // outside the readout row, is what lets it sit that close.
-            <DynamicsLevel
-                label="gain"
-                value_db={props.reduction_db}
-                fraction={reduction_fraction(props.reduction_db)}
-                reverse=true
-                active={live}
-                prominent=true
-            />
-
+            // **One run of meters, packed against the plot they are read with.**
+            // It was two groups a `$padding-xl` apart, on the argument that the
+            // reduction says what the plugin is *doing* and the levels say what
+            // is passing through it — which is true, and is now said by the
+            // reduction's own wider bar rather than by a gutter wide enough to
+            // put the levels at the far side of the panel. What a meter is read
+            // against is the curve beside it, and every one of these was further
+            // from that curve than it needed to be.
             <div class="transfer-readout">
+                // Gain reduction first and nearest the plot: it is read together
+                // with the curve, as how far down that curve the signal is being
+                // taken.
+                <DynamicsLevel
+                    label="gain"
+                    value_db={props.reduction_db}
+                    fraction={reduction_fraction(props.reduction_db)}
+                    reverse=true
+                    active={live}
+                    prominent=true
+                />
+
                 // What the detector is hearing, and only while that is
                 // something other than the audio. Unkeyed it would be a second
                 // copy of `in` sitting beside it, and a meter that only ever
@@ -693,6 +698,11 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                     fraction={level_fraction(props.output_db)}
                     active={live}
                 />
+
+                // The unit, once, for the run of readings under the bars; see
+                // `fmt_db`. In the value row rather than over the labels,
+                // because it is about the figures and not about the meters.
+                <span class="transfer-readout-unit">{UNIT}</span>
             </div>
         </div>
     }
@@ -733,10 +743,11 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
         props.reverse.then_some("reverse"),
         props.prominent.then_some("transfer-level-prominent"),
     );
-    let group = classes!(
-        "transfer-level-group",
-        props.prominent.then_some("transfer-gain"),
-    );
+    // No `transfer-gain` beside it any more: that named the reduction's own
+    // *column*, which it had while it stood outside the run of levels. It is in
+    // the run now and the group is `display: contents`, so what tells it from
+    // the levels is the width of its bar and nothing about the box.
+    let group = classes!("transfer-level-group");
     let cover = 100.0 - props.fraction.clamp(0.0, 1.0) * 100.0;
 
     // Built once per setting and cloned after, which is what a `Meter` holds a
@@ -753,13 +764,8 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
         meter_stops(meters.headroom, meters.silence)
     });
 
-    // Every reading here carries its unit, the gain reduction included. It went
-    // without for a while, to keep its column as narrow as the bar it holds,
-    // but a number with no unit beside three that have one reads as a different
-    // kind of quantity rather than as the same one stated shorter, which is the
-    // one thing a figure standing this close to the curve must not do. The width
-    // it costs is taken out of the plot rather than out of the coupling; see
-    // `.transfer-gain`.
+    // None of these carries its unit; the run says it once at the end of the
+    // figures. See `fmt_db`, which is where that is argued.
     let value = if props.active {
         fmt_db(props.value_db)
     } else {
@@ -773,7 +779,13 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
             // The band stops go on explicitly: this is `.meter`'s markup
             // written out rather than a `Meter`, so nothing else here carries
             // the two percentages the ladder is cut at.
-            <section {class} style={(*stops).clone()}>
+            //
+            // **Except on the reduction, which has no bands.** It is drawn in
+            // one colour (`.transfer-level-prominent`), so the two percentages
+            // would be a setting handed to a ladder that does not read it — and
+            // a reader finding them on the element would reasonably conclude
+            // they meant something here.
+            <section {class} style={(!props.prominent).then(|| (*stops).clone())}>
                 <section class="meter-cover" style={format!("height: {cover}%")} />
             </section>
 
@@ -792,14 +804,29 @@ fn reduction_fraction(db: f32) -> f64 {
     (-f64::from(db) / 72.0).clamp(0.0, 1.0)
 }
 
-/// A level in decibels, or a dash when there is nothing to show.
+/// A level, or a dash when there is nothing to show.
+///
+/// **No unit, because none of them carries one.** Every reading in this run is
+/// decibels and they are read as a group, so the unit said four times is three
+/// characters of column reserved four times over — and the column is what pushed
+/// the bars apart, since a bar is thin and `-77.6 dB` is six times its width.
+///
+/// It used to be stated on every one of them, on the argument that a number with
+/// no unit *beside numbers that have one* reads as a different kind of quantity.
+/// That is true and is why they all lose it together: what the argument objects
+/// to is one reading being spelled differently from its neighbours, not the unit
+/// being left out. The run says it once instead ([`UNIT`]), where a run of
+/// meters says everything else about itself.
 fn fmt_db(db: f32) -> String {
     if !db.is_finite() || db <= dsp::SILENCE_DB {
         return "—".to_owned();
     }
 
-    format!("{db:.1} dB")
+    format!("{db:.1}")
 }
+
+/// What the readings under the meters are in, said once for the run.
+const UNIT: &str = "dB";
 
 /// The visualization a dynamics plugin has, beyond its own controls: a level
 /// against a level, which nothing else on screen does.
