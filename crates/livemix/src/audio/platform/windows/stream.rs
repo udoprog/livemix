@@ -28,7 +28,8 @@ use std::slice;
 use anyhow::{Context, Result, anyhow, bail};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::Media::Audio::{
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_ENGINE_FORMAT_LOCKED,
+    AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
+    AUDCLNT_E_ENGINE_FORMAT_LOCKED,
     AUDCLNT_E_ENGINE_PERIODICITY_LOCKED, AUDCLNT_SHAREMODE_SHARED,
     AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
     AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDCLNT_STREAMOPTIONS,
@@ -239,6 +240,33 @@ pub(super) struct Granted {
     pub(super) buffer: u32,
 }
 
+/// Where a render endpoint stands at the moment it was asked: what it will take,
+/// and what it has left to play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Room {
+    /// Frames of room to write into.
+    pub(super) space: u32,
+    /// Frames the endpoint still has to play.
+    pub(super) padding: u32,
+}
+
+impl Room {
+    /// Whether the endpoint has nothing left to play.
+    ///
+    /// **Not the same fault as being handed less than was asked for, and it is
+    /// the worse one.** Short is livemix having produced too little for a device
+    /// that was still playing; dry is the device having already reached the end
+    /// of what it had — so whatever it put out between then and this wake was
+    /// not livemix's audio at all, however full the FIFO behind it happens to
+    /// be. One says the mixer is not keeping up; the other says this thread was
+    /// not scheduled in time, which no amount of mixing headroom fixes and a
+    /// larger device buffer does.
+    #[inline]
+    pub(super) fn dry(self) -> bool {
+        self.padding == 0
+    }
+}
+
 /// An endpoint that has been opened and is ready to be started.
 ///
 /// **Field order is drop order, and here it matters.** The device signals the
@@ -277,6 +305,11 @@ pub(super) struct Stream {
     /// Whether [`Stream::start`] was reached, so dropping a stream that never
     /// began does not ask the device to stop something it never started.
     running: bool,
+    /// Whether a packet has been taken off this stream yet.
+    ///
+    /// Only [`Stream::capture`] reads it, and only to spend the discontinuity
+    /// the first packet of every stream carries by construction. See there.
+    captured: bool,
 }
 
 impl Stream {
@@ -504,6 +537,7 @@ impl Stream {
             period,
             loopback,
             running: false,
+            captured: false,
         })
     }
 
@@ -609,18 +643,31 @@ impl Stream {
         Ok(u32::try_from(frames).unwrap_or(u32::MAX).max(1))
     }
 
-    /// Hand over every packet the endpoint has ready, interleaved.
+    /// Hand over every packet the endpoint has ready, interleaved, answering how
+    /// many of them Windows flagged as discontinuous.
     ///
     /// Drained to empty rather than one packet per wake: an event says a block
     /// is due, not that only one is waiting, and a wake that took one packet
     /// while another sat behind it would fall a period further behind on every
     /// cycle.
-    pub(super) fn capture(&mut self, mut visit: impl FnMut(&[f32], bool)) -> Result<()> {
+    ///
+    /// **A discontinuity is the device saying livemix was too late.** The engine
+    /// keeps one buffer per endpoint and overwrites it whether or not anybody
+    /// read it, so a wake that arrives after it has wrapped loses whatever was
+    /// in it — and `DATA_DISCONTINUITY` on the next packet is the only record
+    /// that anything was lost. Nothing else here can see it: the FIFO is handed
+    /// a shorter run of frames and has no way to know a longer one was due.
+    ///
+    /// It is a *count of packets* rather than of frames, because that is what
+    /// the flag is: the gap it stands for is exactly the part nobody was given
+    /// and so exactly the part nobody can measure.
+    pub(super) fn capture(&mut self, mut visit: impl FnMut(&[f32], bool)) -> Result<u64> {
         let Service::Capture(service) = &self.service else {
-            return Ok(());
+            return Ok(0);
         };
 
         let channels = usize::from(self.layout.channels);
+        let mut discontinuities = 0;
 
         loop {
             let mut packet = 0;
@@ -655,6 +702,21 @@ impl Stream {
                 .context("taking a block from a capture endpoint")?;
             }
 
+            // **The first packet of a stream carries this by design**, which is
+            // the whole reason the flag is not simply counted: a stream that has
+            // just started has no previous position to be continuous with, so
+            // every endpoint would report one fault the moment it opened — and
+            // a size change reopens every endpoint, which is precisely when
+            // somebody is looking at the reading.
+            if flags & (AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY as u32) != 0 {
+                match self.captured {
+                    true => discontinuities += 1,
+                    false => self.captured = true,
+                }
+            } else {
+                self.captured = true;
+            }
+
             // **Every path from here owes the buffer back.** A block taken and
             // not released stalls the endpoint permanently, so the visit happens
             // between the two and nothing between them may return early.
@@ -682,15 +744,26 @@ impl Stream {
             }
         }
 
-        Ok(())
+        Ok(discontinuities)
     }
 
-    /// How many frames the endpoint has room for right now.
-    pub(super) fn space(&self) -> Result<u32> {
+    /// How much room a render endpoint has, and how much it is still holding.
+    ///
+    /// **Both, off one call, because the second is the reading nothing was
+    /// taking.** `GetCurrentPadding` answers what is left to play; the room to
+    /// write is the rest of the buffer, and that is all this used to return.
+    /// What was thrown away with the padding is the only evidence livemix has
+    /// that it arrived *late*: the whole buffer being free means the endpoint
+    /// played the last of it and then played whatever was left over, before this
+    /// thread was scheduled. See [`Room::dry`].
+    pub(super) fn room(&self) -> Result<Room> {
         // A capture endpoint has no room to write into, and asking is a
         // question about the wrong half of the stream.
         if !matches!(self.service, Service::Render(..)) {
-            return Ok(0);
+            return Ok(Room {
+                space: 0,
+                padding: 0,
+            });
         }
 
         let mut padding = 0;
@@ -704,7 +777,10 @@ impl Stream {
             .context("asking a render endpoint how full it is")?;
         }
 
-        Ok(self.frames.saturating_sub(padding))
+        Ok(Room {
+            space: self.frames.saturating_sub(padding),
+            padding,
+        })
     }
 
     /// Take `frames` frames of room on a render endpoint and fill them.

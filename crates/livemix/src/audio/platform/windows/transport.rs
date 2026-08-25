@@ -526,6 +526,37 @@ impl Pace {
     }
 }
 
+/// What one endpoint's own service has had to do to keep up, as running totals.
+///
+/// **Beside the FIFO's counters rather than in them, because these are about the
+/// *device* and those are about the buffer.** `Fifo::dropped` and
+/// `Fifo::starved` say what the queue between two clocks had to throw away or
+/// invent; these say what the endpoint at the end of it was given, and the two
+/// disagree in exactly the case worth reporting — a FIFO with audio in it, in
+/// front of a device that had already run out.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Trouble {
+    /// Frames a render endpoint will be missing by the time it next wakes.
+    ///
+    /// **Measured against one period, not against the room in the buffer.** How
+    /// much room an endpoint has says nothing about whether it is in trouble: the
+    /// mixer is deliberately held to [`pacing::lead`] frames ahead, so a device
+    /// whose buffer is larger than that has room going spare on every wake by
+    /// design. What matters is whether what it holds after being served will last
+    /// it until livemix is next due — a shortfall here is a device that *will*
+    /// glitch, seen the wake before it does.
+    short: u64,
+    /// Wakes at which a render endpoint had already run dry.
+    ///
+    /// The confirmed fault [`Trouble::short`] predicts, and not the same thing as
+    /// having been given too little: this is the device having reached the end of
+    /// what it had before this thread was scheduled at all. See [`Room::dry`].
+    late: u64,
+    /// Packets a capture endpoint said were discontinuous, each of them frames
+    /// the engine overwrote before livemix read them. See [`Stream::capture`].
+    discontinuities: u64,
+}
+
 /// One capture endpoint, and the block each of its channels holds for the cycle
 /// being run.
 struct Input {
@@ -550,6 +581,8 @@ struct Input {
     /// See [`Stream::loopback`], and `ready_for`, which such an endpoint is kept
     /// out of.
     loopback: bool,
+    /// What this endpoint's own service has had to do to keep up.
+    trouble: Trouble,
     /// Whether the device said it is not there any more. See [`Endpoints::pump_in`].
     lost: bool,
 }
@@ -580,6 +613,8 @@ struct Output {
     /// holds it. See [`Fifo::drain_resampled`].
     drift: Option<Drift>,
     blocks: Vec<Vec<f32>>,
+    /// As [`Input::trouble`], and the side most of it is about.
+    trouble: Trouble,
     /// As [`Input::lost`]. See [`Endpoints::pump_out`].
     lost: bool,
 }
@@ -783,6 +818,12 @@ impl Endpoints {
             drift: drift.unwrap_or_else(|| Drift::new(pacing::target(self.duration, packet))),
             blocks: vec![vec![0.0; self.duration]; channels],
             loopback,
+            // **From zero on a reopen, and that is the honest reading.** These
+            // are what one *stream* was given; the stream in front of this
+            // endpoint a moment ago is not the one behind it now, and a size
+            // that was changed to see whether it glitches must not inherit the
+            // glitches of the size before it.
+            trouble: Trouble::default(),
             lost: false,
         });
 
@@ -830,6 +871,8 @@ impl Endpoints {
                 }
             },
             blocks: vec![vec![0.0; self.duration]; channels],
+            // As on the way in: one stream's own record, started when it was.
+            trouble: Trouble::default(),
             lost: false,
         });
 
@@ -966,17 +1009,24 @@ impl Endpoints {
                 }
             });
 
-            if let Err(error) = read {
-                if !com::invalidated(&error) {
-                    return Err(error);
+            match read {
+                // **What the engine overwrote before livemix read it**, which
+                // is the one capture fault nothing else here can see: the FIFO
+                // is handed a shorter run of frames and has no way to know a
+                // longer one was due. See [`Stream::capture`].
+                Ok(discontinuities) => input.trouble.discontinuities += discontinuities,
+                Err(error) => {
+                    if !com::invalidated(&error) {
+                        return Err(error);
+                    }
+
+                    tracing::warn!(
+                        endpoint = %input.endpoint,
+                        "Capture endpoint is no longer there: {error:#}"
+                    );
+
+                    input.lost = true;
                 }
-
-                tracing::warn!(
-                    endpoint = %input.endpoint,
-                    "Capture endpoint is no longer there: {error:#}"
-                );
-
-                input.lost = true;
             }
         }
 
@@ -989,8 +1039,8 @@ impl Endpoints {
     /// rather than propagated.
     pub(super) fn pump_out(&mut self) -> Result<()> {
         for output in &mut self.outputs {
-            let space = match output.stream.space() {
-                Ok(space) => space,
+            let room = match output.stream.room() {
+                Ok(room) => room,
                 Err(error) => {
                     if !com::invalidated(&error) {
                         return Err(error);
@@ -1006,7 +1056,18 @@ impl Endpoints {
                 }
             };
 
-            if space == 0 {
+            // **Counted before anything is written, because it is about what
+            // happened before this thread ran.** An endpoint holding nothing
+            // played the last of what it had and then played whatever the engine
+            // left in the buffer, and no amount of audio waiting in the FIFO
+            // behind it makes that not have happened. This is the fault a device
+            // buffer set too small produces, and until now livemix could not see
+            // it at all.
+            if room.dry() {
+                output.trouble.late += 1;
+            }
+
+            if room.space == 0 {
                 continue;
             }
 
@@ -1029,7 +1090,9 @@ impl Endpoints {
 
             // Only what is actually held: padding the rest with silence would buy
             // nothing and would push real audio further behind the device.
-            let frames = space.min(u32::try_from(available).unwrap_or(u32::MAX));
+            let frames = room.space.min(u32::try_from(available).unwrap_or(u32::MAX));
+
+            output.trouble.short += shortfall(room.padding, frames, output.packet);
 
             if frames == 0 {
                 continue;
@@ -1159,6 +1222,9 @@ impl Endpoints {
             input_starved: self.inputs.iter().map(|i| i.fifo.starved).sum(),
             output_dropped: self.outputs.iter().map(|o| o.fifo.dropped).sum(),
             output_starved: self.outputs.iter().map(|o| o.fifo.starved).sum(),
+            input_discontinuities: self.inputs.iter().map(|i| i.trouble.discontinuities).sum(),
+            output_short: self.outputs.iter().map(|o| o.trouble.short).sum(),
+            output_late: self.outputs.iter().map(|o| o.trouble.late).sum(),
         }
     }
 }
@@ -1188,7 +1254,22 @@ pub(super) struct Faults {
     /// Frames a render FIFO could not supply when the device asked. **The
     /// audible one**: what the device played instead was whatever the driver
     /// puts in an unfilled buffer.
+    ///
+    /// **Unreachable in this backend, and left here to say so.**
+    /// [`Endpoints::pump_out`] only ever asks the FIFO for what it holds, so the
+    /// drain is never short and this never climbs. What the device was not given
+    /// is [`Faults::output_short`], which is the same fault measured where it can
+    /// actually be seen.
     pub(super) output_starved: u64,
+    /// Packets a capture endpoint reported as discontinuous: frames the engine
+    /// overwrote before livemix read them. See [`Stream::capture`].
+    pub(super) input_discontinuities: u64,
+    /// Frames a render endpoint will be short of by its next wake. See
+    /// [`Trouble::short`].
+    pub(super) output_short: u64,
+    /// Wakes at which a render endpoint had already run dry. See
+    /// [`Trouble::late`].
+    pub(super) output_late: u64,
 }
 
 /// How many frames one endpoint moves at a time, falling back to the cycle's own
@@ -1228,6 +1309,30 @@ fn ready_for(
         && outputs
             .into_iter()
             .all(|(frames, packet)| has_room(frames, duration, packet))
+}
+
+/// How many frames a render endpoint will be missing by the time it next wakes,
+/// given what it was still holding, what it has just been written, and the
+/// period it consumes between wakes.
+///
+/// **Measured against a period, not against the room in the buffer**, and that
+/// distinction is the whole of it. How much room an endpoint has says nothing
+/// about whether it is in trouble: the mixer is deliberately held to
+/// [`pacing::lead`] frames ahead of it, so a device whose buffer is larger than
+/// that has room going spare on every wake and is perfectly healthy — a
+/// shortfall measured against the room would report a fault on every one of
+/// them. What says trouble is whether what it holds afterwards lasts until
+/// livemix is next due, because a period is what it consumes in the meantime.
+///
+/// Separated from [`Endpoints::pump_out`] for the reason [`ready_for`] is
+/// separated from [`Endpoints::ready`]: it is a rule about numbers, and the case
+/// that matters most — a device whose period is longer than the block, served by
+/// a mixer that is not keeping up — is one no particular sound card can be relied
+/// on to produce.
+fn shortfall(padding: u32, written: u32, packet: usize) -> u64 {
+    let held = padding.saturating_add(written);
+    let owed = u32::try_from(packet).unwrap_or(u32::MAX);
+    u64::from(owed.saturating_sub(held))
 }
 
 /// Whether a render FIFO already holding `frames` has room for another block.
@@ -1494,10 +1599,66 @@ mod tests {
     use std::iter::empty;
 
     use super::{
-        Carried, Drift, Endpoints, Fifo, Pace, Ports, Stream, Transport, fits, has_room, hermite,
-        interleave, mix_into, pacing, ready_for, tap,
+        Carried, Drift, Endpoints, Fifo, Pace, Ports, Stream, Transport, fits, has_room,
+        hermite, interleave, mix_into, pacing, ready_for, shortfall, tap,
     };
     use crate::audio::pacing::RENDER_LEAD;
+    use crate::audio::platform::windows::stream::Room;
+
+    /// **A device with room going spare is not a device in trouble.** The
+    /// shortfall has to be measured against what the endpoint consumes before
+    /// livemix is next due, because the mixer is deliberately held to
+    /// `pacing::lead` frames ahead of it — so an endpoint whose buffer is larger
+    /// than the lead has room left over on every single wake, and a rule that
+    /// read that as a fault would report one on every healthy device with a big
+    /// buffer.
+    #[test]
+    fn room_going_spare_is_not_a_shortfall() {
+        // A 480-frame period in a buffer that holds four of them, served while
+        // it still had two: 960 frames of room, and the mixer allowed to be two
+        // 128-frame blocks ahead. Nothing here is wrong.
+        assert_eq!(shortfall(960, 256, 480), 0);
+
+        // Exactly enough to reach the next wake is not a fault either. It is the
+        // edge, and the edge is where a device that is keeping up sits.
+        assert_eq!(shortfall(0, 480, 480), 0);
+    }
+
+    /// **And a device that will not last until the next wake is.** Whatever it
+    /// is holding after being served has to cover one period, since a period is
+    /// what it plays before livemix is due back — so this is the glitch seen the
+    /// wake *before* it is heard.
+    #[test]
+    fn a_device_that_will_not_reach_its_next_wake_is_short() {
+        // Held nothing, given a third of what it will play. The other two
+        // thirds are whatever the engine left in the buffer, which is the
+        // distortion a device buffer set too small produces.
+        assert_eq!(shortfall(0, 160, 480), 320);
+
+        // And the same shortfall arrived at from the other side: it was holding
+        // some, and what it was given still does not carry it over.
+        assert_eq!(shortfall(100, 60, 480), 320);
+    }
+
+    /// **An endpoint holding nothing has already glitched**, which is a
+    /// different fault from being handed too little and has a different remedy:
+    /// it played the last of what it had and then played whatever was left in
+    /// the buffer, before this thread was scheduled at all. However full the
+    /// FIFO behind it is.
+    #[test]
+    fn an_endpoint_that_has_run_out_says_so() {
+        assert!(Room {
+            space: 480,
+            padding: 0
+        }
+        .dry());
+
+        assert!(!Room {
+            space: 479,
+            padding: 1
+        }
+        .dry());
+    }
 
     /// **A desk with nothing to pace it runs on the wall clock, not flat out.**
     ///

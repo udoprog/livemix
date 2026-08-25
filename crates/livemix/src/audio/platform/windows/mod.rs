@@ -415,6 +415,28 @@ impl<'a> AudioBackend<'a> {
                 self.inner.window.output_xruns +=
                     climbed(drift.output_dropped, said_drift.output_dropped);
 
+                // **The two that a render device can actually be caught by.**
+                // Every render counter above is unreachable in this backend — the
+                // drain is never asked for more than it holds, and the guard that
+                // gates the cycle sits below the bound frames are dropped at — so
+                // until these a device buffer set too small distorted audibly and
+                // the panel read clean. `short` is the mixer not keeping the
+                // device fed; `late` is this thread not being scheduled before
+                // the device ran out. Both are output xruns in exactly the sense
+                // the panel already means, which is why they go here rather than
+                // into a vocabulary of their own.
+                self.inner.window.output_xruns +=
+                    climbed(drift.output_short, said_drift.output_short);
+                self.inner.window.output_xruns +=
+                    climbed(drift.output_late, said_drift.output_late);
+
+                // And its opposite number on the way in: frames the engine
+                // overwrote because livemix did not read them in time. Windows
+                // is the only thing that can see this, and it says so on the
+                // packet that follows the gap.
+                self.inner.window.input_xruns +=
+                    climbed(drift.input_discontinuities, said_drift.input_discontinuities);
+
                 if drift != said_drift {
                     tracing::warn!(?drift, "Endpoint clocks have drifted");
                     said_drift = drift;
