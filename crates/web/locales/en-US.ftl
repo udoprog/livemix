@@ -999,7 +999,10 @@ graph-carried = This channel carries { $count } links
 # a press that sets what livemix opens *that* device at. Not on the device the
 # clock is taken from — its period is the desk's block size, which the clock page
 # sets — and not on a backend that shares one graph quantum.
-graph-period-pick = Buffer size for { $device }. livemix opens this device at whatever size is set here, which decides how much latency it adds and how much of a late wake it can absorb. Auto is whatever the desk is asking for, which is the size the clock device is running at.
+graph-period-pick = Buffer size for { $device }. livemix opens this device at whatever size is set here, which decides how much latency it adds and how much of a late wake it can absorb. Auto is whatever the desk is asking for, which is what every device with no size of its own gets.
+# The same press on the device the desk's cycle is taken from, where the answer
+# reaches past the device that gave it.
+graph-period-pick-clock = Buffer size for { $device }, which is also the device the desk takes its cycle from — so this is the number every cycle is that many frames of, and every other device is squared against it. Auto is whatever the desk is asking for.
 graph-period = Opened at { $frames } frames
 
 ## Link rules (rules.rs)

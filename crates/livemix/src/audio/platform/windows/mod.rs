@@ -507,16 +507,41 @@ impl<'a> AudioBackend<'a> {
         let (rate, duration, render) = match render {
             // Bound below, where the clock endpoint has answered.
             Some(endpoint) => {
-                let carried = match spare.remove(&(endpoint.id.clone(), api::Direction::Output)) {
+                // **Asked exactly as every other endpoint is**, which is the one
+                // thing that makes this a per-device setting rather than a
+                // per-device setting with a hole in it. The clock endpoint is a
+                // device livemix opens, `IAudioClient3` takes a period for it
+                // like any other, and its answer being *also* the desk's cycle
+                // is a consequence of it being the clock rather than a reason to
+                // take the choice away.
+                //
+                // The alternative, which this was: the desk's size straight in,
+                // and a device's own answer silently ignored the moment
+                // something was patched out to it — so a size set on an
+                // interface disappeared when it became what the desk played
+                // through, which is the point at which it mattered most.
+                let ask = Ask::of(&endpoint.id, &periods, &was, quantum);
+
+                let spared = spare
+                    .remove(&(endpoint.id.clone(), api::Direction::Output))
+                    .filter(|_| ask.keep);
+
+                let carried = match spared {
                     Some(carried) => carried,
-                    None => Carried::opened(Stream::open(&endpoint, wanted_rate, quantum, false)?),
+                    None => {
+                        Carried::opened(Stream::open(&endpoint, wanted_rate, ask.period, false)?)
+                    }
                 };
 
                 // **The clock endpoint answers for the whole desk.** It is the
                 // one whose period every other stream is squared against, so
                 // what the sizes are — and whether they can be chosen at all —
                 // is its answer to give and nobody else's.
-                let periods = carried.stream.periods();
+                //
+                // Not to be confused with `periods` above, which is what has
+                // been *asked* of each device; this is what this one device says
+                // it will take.
+                let reported = carried.stream.periods();
 
                 let rate = carried.stream.layout().rate;
                 let duration = carried
@@ -531,7 +556,7 @@ impl<'a> AudioBackend<'a> {
                     self.client,
                     rate,
                     carried.stream.chosen(),
-                    periods,
+                    reported,
                     Some(api::ClockDevice {
                         id: endpoint.id.clone(),
                         name: endpoint.name.clone(),

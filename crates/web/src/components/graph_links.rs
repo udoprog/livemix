@@ -172,6 +172,19 @@ fn backend_group(node: &GraphNode) -> (usize, &str) {
     (at, name)
 }
 
+/// What one device's buffer size is set to, and whether that device is also the
+/// one the desk's cycle is taken from.
+struct Period {
+    /// The size it has been asked for, or `None` for nobody having said — which
+    /// leaves it at whatever the desk asks of a device with no answer of its
+    /// own.
+    wanted: Option<u32>,
+    /// Whether the desk's cycle is this device's period. Not a reason to withold
+    /// the control — see [`GraphLinks::period_of`] — but it is what makes this
+    /// row's answer reach further than itself, which is worth saying.
+    is_clock: bool,
+}
+
 /// A column in a matrix: one channel of one livemix port, with its label and
 /// the colours that port is drawn with. A stereo port contributes a column per
 /// channel, so each side can be patched independently.
@@ -609,7 +622,7 @@ impl GraphLinks {
     /// Whether a node is one whose period is livemix's to choose, and if so what
     /// it has been asked for.
     ///
-    /// **Three things have to be true**, and each of them is a different way of
+    /// **Two things have to be true**, and each of them is a different way of
     /// there being no question to ask:
     ///
     /// - The running backend opens its own devices
@@ -619,12 +632,16 @@ impl GraphLinks {
     /// - The node came out of *that* backend. The patchbay draws every node
     ///   livemix can see, and a run published by something else is not livemix's
     ///   to open.
-    /// - It is not the endpoint the clock was taken off. That one's period *is*
-    ///   the desk's block size — the cycle is that many frames and every other
-    ///   stream is squared against it — so it has a setting already, on the
-    ///   clock page, and offering a second one here would be two controls over
-    ///   one number.
-    fn period_of(&self, node: &GraphNode, periods: &DevicePeriods) -> Option<Option<u32>> {
+    ///
+    /// **The clock endpoint is not a third.** It was, for one commit, on the
+    /// argument that its period *is* the desk's cycle and so has a setting
+    /// already — but that made the one device whose buffer size matters most the
+    /// one device whose buffer size could not be set, and it made a size set on
+    /// a device vanish the moment something was patched out to it. On this
+    /// backend every stream is opened with a period of its own; the clock's
+    /// being the cycle as well is a consequence of it being the clock, not a
+    /// reason to take the choice away.
+    fn period_of(&self, node: &GraphNode, periods: &DevicePeriods) -> Option<Period> {
         let clock = self.global.clock().borrow();
 
         let control = clock.backend.map_or(QuantumControl::Negotiated, |kind| {
@@ -637,15 +654,10 @@ impl GraphLinks {
 
         let name = node.name()?;
 
-        if clock
-            .device
-            .as_ref()
-            .is_some_and(|device| device.id == name)
-        {
-            return None;
-        }
-
-        Some(periods.get(name))
+        Some(Period {
+            wanted: periods.get(name),
+            is_clock: clock.device.as_ref().is_some_and(|d| d.id == name),
+        })
     }
 
     /// What to call the backend a node came out of, over the run of rows its
@@ -919,8 +931,8 @@ impl GraphLinks {
                 // opens its own devices the node *is* a device livemix opens,
                 // and the size it is opened at is a setting about that device
                 // and nothing else. It belongs on the thing it is about, which
-                // is this row; see `GraphLinks::period_of` for the three ways
-                // there is no question to ask.
+                // is this row; see `GraphLinks::period_of` for the ways there is
+                // no question to ask.
                 let title = node.name().unwrap_or_default().to_owned();
 
                 let name = match self.period_of(node, &periods) {
@@ -944,7 +956,7 @@ impl GraphLinks {
                         // chip a channel carrying more than one link wears, for
                         // the same reason: a small number said on the thing it
                         // is true of.
-                        let asked = period.map(|period| {
+                        let asked = period.wanted.map(|period| {
                             html! {
                                 <span
                                     class="matrix-carried"
@@ -958,6 +970,14 @@ impl GraphLinks {
                             }
                         });
 
+                        // The clock device's answer reaches further than itself
+                        // — the desk's cycle is its period — so its press says
+                        // so rather than reading like every other row's.
+                        let hint = match period.is_clock {
+                            true => "graph-period-pick-clock",
+                            false => "graph-period-pick",
+                        };
+
                         html! {
                             <button
                                 type="button"
@@ -965,10 +985,7 @@ impl GraphLinks {
                                     open.then_some("active"))}
                                 ref={open.then(|| self.sizes_anchor.clone()).unwrap_or_default()}
                                 aria-expanded={open.to_string()}
-                                title={self.l10n.msg(
-                                    "graph-period-pick",
-                                    &args([("device", title)]),
-                                )}
+                                title={self.l10n.msg(hint, &args([("device", title)]))}
                                 {onclick}
                             >
                                 <span>{node.label()}</span>
