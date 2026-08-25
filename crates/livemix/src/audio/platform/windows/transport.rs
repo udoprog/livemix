@@ -1115,25 +1115,51 @@ impl Endpoints {
         }
     }
 
-    /// What the FIFOs have had to throw away and invent, as (dropped, starved)
-    /// frames — the two numbers that say the clocks have drifted.
-    pub(super) fn drift(&self) -> (u64, u64) {
-        let dropped = self
-            .inputs
-            .iter()
-            .map(|i| i.fifo.dropped)
-            .chain(self.outputs.iter().map(|o| o.fifo.dropped))
-            .sum();
-
-        let starved = self
-            .inputs
-            .iter()
-            .map(|i| i.fifo.starved)
-            .chain(self.outputs.iter().map(|o| o.fifo.starved))
-            .sum();
-
-        (dropped, starved)
+    /// What the FIFOs have had to throw away and invent, per side.
+    ///
+    /// **Per side, because the two sides are different faults with different
+    /// remedies.** A capture FIFO that filled is a device delivering faster than
+    /// the desk consumes; a render FIFO that ran dry is the device asking for
+    /// audio and being given silence, which is the one of these anybody *hears*.
+    /// Summed together, as they were, a render endpoint's numbers were reported
+    /// under a reading whose own words are "a capture device's clock" — so the
+    /// panel named the wrong side of the desk for half the faults it could show.
+    pub(super) fn faults(&self) -> Faults {
+        Faults {
+            input_dropped: self.inputs.iter().map(|i| i.fifo.dropped).sum(),
+            input_starved: self.inputs.iter().map(|i| i.fifo.starved).sum(),
+            output_dropped: self.outputs.iter().map(|o| o.fifo.dropped).sum(),
+            output_starved: self.outputs.iter().map(|o| o.fifo.starved).sum(),
+        }
     }
+}
+
+/// What the FIFOs on each side of the desk have had to throw away and invent.
+///
+/// Running totals, and they can *fall*: a FIFO goes away with the endpoint it
+/// stood in front of, so a drop is a device leaving rather than a fault being
+/// undone. See how [`super::AudioBackend`] folds them into a window.
+///
+/// Named for what they *are* rather than for drift, which is only one of the
+/// things that produces them — and not, on the evidence, the commonest. See
+/// [`Drift`] for the loop that corrects real drift; reaching these counters
+/// means that loop was not what was needed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Faults {
+    /// Frames a capture FIFO threw away because it filled: that device is
+    /// running ahead of the desk.
+    pub(super) input_dropped: u64,
+    /// Frames a capture FIFO invented because it ran dry: that device is running
+    /// behind.
+    pub(super) input_starved: u64,
+    /// Frames a render FIFO threw away because it filled, which is the mixer
+    /// having run ahead of the device. `ready_for`'s output half exists to stop
+    /// this, so a count here is that guard having been outrun.
+    pub(super) output_dropped: u64,
+    /// Frames a render FIFO could not supply when the device asked. **The
+    /// audible one**: what the device played instead was whatever the driver
+    /// puts in an unfilled buffer.
+    pub(super) output_starved: u64,
 }
 
 /// How many frames one endpoint moves at a time, falling back to the cycle's own
@@ -2330,7 +2356,7 @@ mod tests {
         // starved for every frame of every cycle, which is the one way this can
         // pass while moving no audio at all.
         if captures {
-            let (_, starved) = endpoints.drift();
+            let starved = endpoints.faults().input_starved;
 
             assert!(
                 starved < (cycles * duration) as u64,

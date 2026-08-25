@@ -273,7 +273,7 @@ impl<'a> AudioBackend<'a> {
             endpoints.start().context("starting the endpoints")?;
 
             // Reported once rather than per cycle, and only when it changes.
-            let mut said_drift = (0, 0);
+            let mut said_drift = transport::Faults::default();
 
             loop {
                 // SAFETY: Every handle is owned by something that outlives this
@@ -385,19 +385,39 @@ impl<'a> AudioBackend<'a> {
                 // Drift is folded in first, so what is published is the window
                 // the cycles above filled *including* what the FIFOs in front of
                 // them had to do to keep up.
-                let (dropped, starved) = endpoints.drift();
-                let (said_dropped, said_starved) = said_drift;
+                let drift = endpoints.faults();
 
                 // **Only what it climbed by.** These counters live on the FIFOs,
                 // and a FIFO goes away with the endpoint it stood in front of —
                 // so the total can fall as well as rise, and a fall is a device
                 // leaving rather than a fault being undone.
-                self.inner.window.drift_dropped += dropped.saturating_sub(said_dropped);
-                self.inner.window.drift_starved += starved.saturating_sub(said_starved);
+                let climbed = |now: u64, said: u64| now.saturating_sub(said);
 
-                if (dropped, starved) != said_drift {
-                    tracing::warn!(dropped, starved, "Endpoint clocks have drifted");
-                    said_drift = (dropped, starved);
+                // **The two sides go to two readings.** The clock pair is a
+                // *capture* reading — its own words on the panel are "a capture
+                // device's clock" — and a render endpoint's numbers were being
+                // added to it, so half of what it could ever report named the
+                // wrong side of the desk.
+                //
+                // A render FIFO that could not answer the device is an output
+                // xrun in exactly the sense the panel already means: the device
+                // asked for a block and got nothing. One that filled instead is
+                // the mixer having outrun `ready_for`'s output half, which is
+                // the same fault seen from the other end and belongs in the same
+                // counter rather than in a reading about capture clocks.
+                self.inner.window.drift_dropped +=
+                    climbed(drift.input_dropped, said_drift.input_dropped);
+                self.inner.window.drift_starved +=
+                    climbed(drift.input_starved, said_drift.input_starved);
+
+                self.inner.window.output_xruns +=
+                    climbed(drift.output_starved, said_drift.output_starved);
+                self.inner.window.output_xruns +=
+                    climbed(drift.output_dropped, said_drift.output_dropped);
+
+                if drift != said_drift {
+                    tracing::warn!(?drift, "Endpoint clocks have drifted");
+                    said_drift = drift;
                 }
 
                 // On the same one-second tick, and read before the line below
