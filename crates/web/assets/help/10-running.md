@@ -10,7 +10,7 @@ by running `livemix` in a terminal; whichever way, what opens is this surface in
 a browser.
 
 Only one runs per desktop session. Starting livemix while it is already running
-does not start a second one — it hands the request to the copy that is already
+does not start a second one. It hands the request to the copy that is already
 there and opens its UI, which is why the launcher, the tray icon and running the
 command again all do the same thing. `--no-single-instance` gives that up, which
 is what running two mixers against two `--db` files needs.

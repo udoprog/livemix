@@ -8,7 +8,7 @@ toolbar-disconnected = Disconnected
 toolbar-format = This browser asked the server for the { $format } format, which it is speaking instead of the usual one. Set in the address (?format=json) and gone the moment it is taken back out.
 # Shown in place of the workspace until the server has stated both the machine
 # and the session this browser is looking through.
-loading = Loading…
+loading = Loading...
 toolbar-dsp-open = DSP cycle times and health. Click for details.
 toolbar-dsp-tight = The slowest recent cycle used { $percent }% of the { $budget } a cycle has. There is almost no headroom left, so the next scheduling hiccup will drop audio. Click for details.
 toolbar-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has: the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
@@ -126,8 +126,8 @@ dsp-family-transient = Starting up
 # has already drawn the shape of them.
 dsp-cycles-section = Cycle times
 dsp-cycles-section-hint = What the cycles under this stretch actually came to. The chart above draws them; these are the figures behind it, and the share of a cycle each one is.
-dsp-cycles-summary = { $min } – { $max } over { $count } cycles
-dsp-device-summary = { $running } · { $slack } spare · { $faults ->
+dsp-cycles-summary = { $min } to { $max } over { $count } cycles
+dsp-device-summary = { $running }, { $slack } spare, { $faults ->
     [0] no faults
    *[other] { $faults } faults
 }
@@ -135,32 +135,32 @@ dsp-device-configure = Change what this device is running at
 dsp-region = Showing
 dsp-region-hint = What everything below is a reading of. With the pointer off the chart it is the whole of what the chart is showing; with the pointer on a column it is that column alone. Merging is exact, so a column standing for a minute reports the true average and the true spread of that minute, and the slowest cycle in it survives as its own.
 dsp-region-empty = Nothing was measured over this stretch: livemix was not running, or the graph was not.
-dsp-span = { $from } – { $to }
+dsp-span = { $from } to { $to }
 dsp-span-now = now
 dsp-span-ago = { $time } ago
 dsp-cycles = Cycles measured
 dsp-recent = Glitches, last minute
 dsp-recent-hint = Cycles dropped over the last minute: the same figure the toolbar badge and the system tray are showing, worked out once by the server so that all three agree. It falls back to zero on its own once the machine settles, which is why there is nothing here to dismiss. The counters further down break the same kind of fault out by cause, but over the stretch of the chart rather than over the last minute.
 dsp-health = Health
-dsp-health-hint = What went wrong over the stretch the chart is showing, drawn on the same columns as the cycle times above so that reading straight down a column is reading one moment. The bars are banded by what kind of trouble it was — the mix, the clocks or the disk — which is the question that decides where to go and look. Open it for which counter moved, and when.
+dsp-health-hint = What went wrong over the stretch the chart is showing, drawn on the same columns as the cycle times above so that reading straight down a column is reading one moment. The bars are banded by what kind of trouble it was (the mix, the clocks or the disk), which is the question that decides where to go and look. Open it for which counter moved, and when.
 dsp-health-input-xruns = Input xruns
 dsp-health-input-xruns-hint = A connected source that had already been delivering had no audio ready when the cycle ran, so silence was mixed in its place. Usually a source that stalled or fell behind. A source that has not started yet is counted as input inactive instead.
 dsp-health-output-xruns = Output xruns
-dsp-health-output-xruns-hint = The desk had nothing to give a playback device when it asked. On a graph that is an output port with no free buffer when the cycle ran — often a slow downstream sink. On a backend that opens its own devices it is the buffer in front of one running dry, which is the fault you actually hear: what the device played instead is whatever its driver leaves in an unfilled buffer.
+dsp-health-output-xruns-hint = The desk had nothing to give a playback device when it asked. On a graph that is an output port with no free buffer when the cycle ran, often a slow downstream sink. On a backend that opens its own devices it is the buffer in front of one running dry, which is the fault you actually hear: what the device played instead is whatever its driver leaves in an unfilled buffer.
 dsp-health-input-inactive = Input inactive
 dsp-health-input-inactive-hint = A connected source took no part in the cycle and had none to take: its buffers were not negotiated yet, it had never delivered a block, or the block it handed over was empty. Expected for a few cycles every time something starts playing, since a link is silent by construction until both ends have run. Sustained counts mean a source that never finished negotiating, or one still linked that has stopped producing.
 dsp-health-input-size = Input size mismatch
-dsp-health-input-size-hint = A source delivered a block that was not exactly one cycle long, so audio was truncated or padded with silence. Points at a rate or quantum disagreement — a source running through an adaptive resampler delivers one sample either side of the quantum in alternation.
+dsp-health-input-size-hint = A source delivered a block that was not exactly one cycle long, so audio was truncated or padded with silence. Points at a rate or quantum disagreement: a source running through an adaptive resampler delivers one sample either side of the quantum in alternation.
 dsp-health-output-size = Output size mismatch
 dsp-health-output-size-hint = An output buffer was too small to hold a whole cycle, so the tail of the block was dropped. Points at a negotiated buffer size below the graph quantum.
 dsp-health-output-stalled = Peer stalled
 dsp-health-output-stalled-hint = A downstream sink had not read the block it was handed before the next one overwrote it, so a whole cycle was dropped unread. The pool never runs dry and no buffer goes missing, so this is the only counter that moves. Usually a sink that cannot keep pace with the graph, such as bluetooth.
 dsp-health-track-overruns = Recording dropped
-dsp-health-track-overruns-hint = A block of a recording was dropped because the buffer between the audio thread and the disk filled up: the writer has not run in the couple of seconds it holds, so there is a hole in the take. The mix is unaffected — the audio thread never waits on a disk. Sustained counts mean the storage is too slow, or too busy, for the number of tracks being recorded.
+dsp-health-track-overruns-hint = A block of a recording was dropped because the buffer between the audio thread and the disk filled up: the writer has not run in the couple of seconds it holds, so there is a hole in the take. The mix is unaffected, because the audio thread never waits on a disk. Sustained counts mean the storage is too slow, or too busy, for the number of tracks being recorded.
 dsp-health-track-underruns = Playback starved
 dsp-health-track-underruns-hint = A block of playback was not ready when the cycle wanted it, so the track contributed silence. A few immediately after a seek are expected, which is what a seek sounds like; sustained counts mean the storage is not keeping up with what is being played back.
 dsp-health-drift-dropped = Clock ahead
-dsp-health-drift-dropped-hint = Frames thrown away because a capture device's clock ran ahead of the one livemix paces against, and the buffer between them filled. Only a backend that opens devices itself can see this: two cards nominally at the same rate are not, and livemix reads each capture endpoint at a ratio that holds its buffer near a target fill. That loop absorbs real drift, which is parts per million, so a count here means something else — a device that stopped, or a wake that never came.
+dsp-health-drift-dropped-hint = Frames thrown away because a capture device's clock ran ahead of the one livemix paces against, and the buffer between them filled. Only a backend that opens devices itself can see this: two cards nominally at the same rate are not, and livemix reads each capture endpoint at a ratio that holds its buffer near a target fill. That loop absorbs real drift, which is parts per million, so a count here means something else: a device that stopped, or a wake that never came.
 dsp-health-drift-starved = Clock behind
 dsp-health-drift-starved-hint = Frames invented because a capture device's clock ran behind the one livemix paces against, and the buffer between them ran dry. The same fault as the one above seen from the other side; read together, one of them climbing says which way the clocks are apart and both climbing says the wakes are not arriving at all. Both are about devices audio comes *from*: the same trouble on a playback device is counted as an output xrun.
 # The per-device breakdown, on a backend that opens its own devices. The
@@ -168,15 +168,15 @@ dsp-health-drift-starved-hint = Frames invented because a capture device's clock
 # the only form of the reading somebody can act on when every device has a buffer
 # size of its own.
 dsp-devices = Devices
-dsp-devices-hint = What each device livemix has open has had to put up with, and put the desk through, since it was opened. Counted from zero each time a device is opened — which is what changing its buffer size does — so these are what the size in force has cost so far. A device with a size that suits it sits at zero across the board however long it runs.
+dsp-devices-hint = What each device livemix has open has had to put up with, and put the desk through, since it was opened. Counted from zero each time a device is opened, which is what changing its buffer size does, so these are what the size in force has cost so far. A device with a size that suits it sits at zero across the board however long it runs.
 dsp-device-slack = Closest to empty
-dsp-device-slack-hint = The least this device has had left at any point since it was opened — what it still had to play, or what was waiting beyond the block the cycle took. The one reading here that answers before anything has gone wrong: a device that has run for minutes and never dropped below a few milliseconds has room to spare, and one that has touched zero is a single late wake away from every counter below it moving. Set the buffer size by this rather than by waiting for the faults.
+dsp-device-slack-hint = The least this device has had left at any point since it was opened: what it still had to play, or what was waiting beyond the block the cycle took. The one reading here that answers before anything has gone wrong: a device that has run for minutes and never dropped below a few milliseconds has room to spare, and one that has touched zero is a single late wake away from every counter below it moving. Set the buffer size by this rather than by waiting for the faults.
 dsp-device-short = Not fed in time
 dsp-device-short-hint = Frames this playback device was going to be missing by the time it next asked for audio, because livemix had not produced them yet. The mixer is not keeping up with the device: give it a larger block size on the desk, or less work per cycle. Its own buffer size is not what is wrong.
 dsp-device-late = Ran empty
-dsp-device-late-hint = Times this playback device had already played everything it held before livemix got back to it, so what came out in between was whatever was left in its buffer. This is not the mixer being slow — it is this thread not being scheduled inside the device's own period — so the remedy is a larger buffer on this device. A machine that does this at 3 ms and not at 10 ms is telling you what it can be asked for.
+dsp-device-late-hint = Times this playback device had already played everything it held before livemix got back to it, so what came out in between was whatever was left in its buffer. This is not the mixer being slow. It is this thread not being scheduled inside the device's own period, so the remedy is a larger buffer on this device. A machine that does this at 3 ms and not at 10 ms is telling you what it can be asked for.
 dsp-device-discontinuities = Read too late
-dsp-device-discontinuities-hint = Times this capture device reported that frames were lost before livemix read them. Windows keeps one buffer per device and writes over it whether or not anybody has read it, so a wake that arrives after it has wrapped loses what was in it — and the device saying so is the only record that anything went missing. A larger buffer on this device is the remedy.
+dsp-device-discontinuities-hint = Times this capture device reported that frames were lost before livemix read them. Windows keeps one buffer per device and writes over it whether or not anybody has read it, so a wake that arrives after it has wrapped loses what was in it, and the device saying so is the only record that anything went missing. A larger buffer on this device is the remedy.
 dsp-device-missed = Missed cycles
 dsp-device-missed-hint = Cycles this capture device had no whole block ready for, so it contributed silence to the mix. The frames it did have are kept and go out on the next cycle, so what is heard is a gap and then the audio continuing. This is the device holding the desk up rather than the desk failing it: a larger buffer on it, or a smaller block size on the desk, brings the two back into step.
 dsp-device-dropped = Overran
@@ -232,20 +232,20 @@ mixers-hint = Every mixer in this session. Closing the window one is drawn in le
 mixers-none = No mixers yet. Make one here: it starts showing every strip there is, and is narrowed down from its own edit bar.
 mixers-open-hint = Show this mixer
 mixers-send-hint = Put this mixer in another session
-mixers-send-title = Send · { $name }
+mixers-send-title = Send: { $name }
 mixers-forget-hint = Unmake this mixer (requires confirmation)
 mixers-forget-prompt = Remove?
 # What it costs, which is what makes the question worth asking. Nothing on the
 # desk moves: a mixer is a *view* of the one mix everybody is sharing, so what
 # goes is the arrangement and not a strip, a route or a level.
-mixers-forget-cascade = Unmaking a mixer takes its name, its colour and the arrangement it holds — which strips it shows, which it hides, and how many at a time. The strips themselves are untouched: every other mixer still shows them, and nothing about the mix changes.
+mixers-forget-cascade = Unmaking a mixer takes its name, its colour and the arrangement it holds: which strips it shows, which it hides, and how many at a time. The strips themselves are untouched: every other mixer still shows them, and nothing about the mix changes.
 mixers-add-action = Add a mixer
 # A mixer opened onto one strip's routes, or one DCA's assignments, which is a
 # panel beside the surface rather than another view of it. Titled with the word
 # on the button that opened it; see `mix-group-sends`.
-window-mix-sends = Feeds · { $name }
-window-mix-receives = Fed by · { $name }
-window-mix-rides = Rides · { $name }
+window-mix-sends = Feeds: { $name }
+window-mix-receives = Fed by: { $name }
+window-mix-rides = Rides: { $name }
 
 ## Control surface (surface.rs, control.rs, control_menu.rs)
 
@@ -281,7 +281,7 @@ surfaces-hint = Every control surface in this session. Closing the window one is
 surfaces-none = No surfaces yet. Make one here, or right-click any control and put it on a new one.
 surfaces-open-hint = Show this surface
 surfaces-send-hint = Put this surface in another session
-surfaces-send-title = Send · { $name }
+surfaces-send-title = Send: { $name }
 surfaces-forget-hint = Unmake this surface (requires confirmation)
 surfaces-forget-prompt = Remove?
 surfaces-forget-cascade = Unmaking a surface takes its grid and every control on it. The controls themselves are untouched: a cell is a reference to a fader, not a copy of one.
@@ -310,9 +310,9 @@ control-mute-hint = Whether this strip is heard. A mute is the fader's target ra
 control-solo-hint = Whether this strip is soloed. What that does depends on the solo mode: in cue it copies the strip into the monitors and moves nothing else, in place it pulls everything not soloed down in the mix itself.
 control-polarity-hint = Whether this channel is inverted on its way in, ahead of the meter and the fader. What it is for is a pair of microphones on one source arriving out of phase with each other.
 control-tap-hint = Where this strip's meter and analyzer read: either side of its fader, and either side of the effects around it. It moves the reading, never the audio.
-control-source-tap-hint = Where this route is taken from: either side of the source strip's fader, and either side of the effects around it. This one does move audio — a send taken from before a take is played in carries the strip without it.
+control-source-tap-hint = Where this route is taken from: either side of the source strip's fader, and either side of the effects around it. This one does move audio: a send taken from before a take is played in carries the strip without it.
 control-record-hint = Whether this strip is armed for recording. It has no state of its own: it stands for the lanes tapping this strip, and pressing it arms every one of them.
-control-param-hint = A parameter of an effect in this strip's chain. What its travel means is the plugin's, and is read from the live plugin rather than from a copy — two plugins spell a key the same and mean different ranges by it.
+control-param-hint = A parameter of an effect in this strip's chain. What its travel means is the plugin's, and is read from the live plugin rather than from a copy, since two plugins spell a key the same and mean different ranges by it.
 control-add-to = Add to { $name }
 control-add-to-new = Add to a new surface
 control-remove-from = Remove from { $name }
@@ -431,7 +431,7 @@ strip-meter-tap-title = Metered from
 # meter's they were two identical buttons with nothing saying which was which.
 strip-source-tap-heading = Taken from
 strip-source-tap-title = Where this route is taken
-strip-source-tap-hint = Which of the source strip's four points travels down this route: relative to its fader, and to the effects on that side of it. Anything that reaches the strip after this point — a plugin, or a take played in — does not travel.
+strip-source-tap-hint = Which of the source strip's four points travels down this route: relative to its fader, and to the effects on that side of it. Anything reaching the strip after this point does not travel, whether it is a plugin or a take played in.
 # The two readings on one line under the switches: where the fader has been
 # pushed, and how loud that came out. Neither says dB — the fader's own scale
 # does, an inch below — so these are what say which is which.
@@ -537,11 +537,11 @@ clock-forced-rate = Forced rate
 clock-default-quantum = Default quantum
 clock-default-rate = Default rate
 clock-limits = Quantum limits
-clock-limits-value = { $min } – { $max } frames, hard limit { $limit }
+clock-limits-value = { $min } to { $max } frames, hard limit { $limit }
 # The same range where the device counts in units of its own, which turns it
 # from an interval into a list. Without the step, "128 to 480" reads as though
 # any size between them could be asked for, and most of them cannot.
-clock-limits-value-step = { $min } – { $max } frames, in multiples of { $step }
+clock-limits-value-step = { $min } to { $max } frames, in multiples of { $step }
 clock-frames = { $frames } frames
 clock-frames-latency = { $frames } frames ({ $ms } ms)
 clock-latency = { $ms } ms
@@ -562,7 +562,7 @@ clock-auto-hint = Take whatever quantum the graph negotiates. Applying this rele
 # The same choice under a backend that opens its own devices, where it is not
 # "leave it alone" at all: livemix asks each device for the smallest period it
 # will take that is still a few milliseconds long.
-clock-auto-hint-device = Let livemix pick: the shortest period each device will take that is still safe on a general-purpose machine. Not the same as leaving a device at its own default, which is usually much longer — set a size below for that.
+clock-auto-hint-device = Let livemix pick: the shortest period each device will take that is still safe on a general-purpose machine. Not the same as leaving a device at its own default, which is usually much longer. Set a size below for that.
 # Said only where rounding is what actually happened — the size asked for is one
 # the device counts past rather than lands on. A size that is a multiple of the
 # unit and still not running is clock-device-refused below, which is a different
@@ -572,15 +572,15 @@ clock-rounded = Running at { $running } frames rather than { $frames }: this dev
 # it takes, and it is not the one in force. The engine's period belongs to
 # whoever opened the device first, exactly as its rate does above.
 clock-device-refused = Running at { $running } frames rather than { $frames }, which is a size this device takes. Windows only lets a device's period move while no other application is using it, so the ask was refused and it stayed where it was. The setting is kept: close whatever else is playing through it and livemix will take the size next time it opens the device.
-clock-out-of-range = { $frames } frames is outside what this machine will run — { $min } to { $max }. The setting is kept: the nearest size that works is used meanwhile, and this one takes over if it ever becomes reachable.
+clock-out-of-range = { $frames } frames is outside what this machine will run, which is { $min } to { $max }. The setting is kept: the nearest size that works is used meanwhile, and this one takes over if it ever becomes reachable.
 clock-custom = A size that is not on the list, in frames. The list is powers of two because that is what most devices and applications think in; a device that counts in something else will run at the nearest size it takes.
 # The devices, under everything that is the desk's, on a backend that opens its
 # own. A picker rather than a row per device: a machine has as many endpoints as
 # it has, and the form is one control per row.
 clock-devices = Devices
-clock-devices-hint = What one device is running at, and what it can be asked for. Every device answers for itself — its own rate, its own range of sizes — so the readings below are about whichever one is named above them and about no other.
+clock-devices-hint = What one device is running at, and what it can be asked for. Every device answers for itself, with its own rate and its own range of sizes, so the readings below are about whichever one is named above them and about no other.
 clock-device = Device
-clock-device-hint = Which device the rows below are about. Sizes are per device because devices differ — a microphone that will not go below 480 frames beside an interface that will take 144 is an ordinary laptop — and one you have not given a size of its own runs at the desk's.
+clock-device-hint = Which device the rows below are about. Sizes are per device because devices differ: a microphone that will not go below 480 frames beside an interface that will take 144 is an ordinary laptop. One you have not given a size of its own runs at the desk's.
 clock-device-pick = Choose a device
 clock-device-none = No devices yet. Either the audio thread has not started, or there is no sound card here that livemix can see.
 # What this device was actually granted when livemix opened it, which is not
@@ -598,14 +598,14 @@ clock-device-rate = Sample rate
 clock-device-channels = Channels
 clock-device-channels-value = { $channels }
 clock-device-default = Device default
-clock-device-out-of-range = { $frames } frames is outside what this device will run — { $min } to { $max }. The setting is kept: it is opened at the nearest size it takes, and this one takes over if the device ever reports that it will.
+clock-device-out-of-range = { $frames } frames is outside what this device will run, which is { $min } to { $max }. The setting is kept: it is opened at the nearest size it takes, and this one takes over if the device ever reports that it will.
 # Which way audio goes through a device, in the picker. A sound card is
 # published twice — once to play into and once to read from — and Windows gives
 # both the same friendly name, so the list has the same row twice without this.
-clock-device-playback = { $device } — playback
-clock-device-capture = { $device } — capture
+clock-device-playback = { $device } (playback)
+clock-device-capture = { $device } (capture)
 # The size shown on a device's row in the picker, where it has one of its own.
-clock-device-at = { $device } — { $frames } frames
+clock-device-at = { $device } ({ $frames } frames)
 clock-device-size = Buffer size
 clock-device-size-hint = What livemix opens { $device } at, instead of the desk's size. Smaller is less delay through this device and less time for the machine to answer each of its wakeups before it drops audio; larger is the reverse. Only sizes it will actually run are offered, which is why most round numbers are missing. Leave it on the desk's size unless this one needs something different.
 clock-device-desk = The desk's buffer size
@@ -614,18 +614,18 @@ clock-device-desk = The desk's buffer size
 # and they routinely differ.
 clock-device-range = Period range
 clock-enforce = Enforce while running
-clock-enforce-hint = Put the size back whenever anything else moves the graph off it, and on every startup. With this off it is applied only when you ask — with Apply once below, or by picking a size from the toolbar.
+clock-enforce-hint = Put the size back whenever anything else moves the graph off it, and on every startup. With this off it is applied only when you ask, with Apply once below or by picking a size from the toolbar.
 clock-apply = Apply once
 clock-apply-hint = Set the graph to this buffer size now, and leave whatever changes it afterwards alone. With Auto this releases the graph, so it negotiates its own size again.
-clock-global-hint = How many frames the desk mixes at a time. On { $backend } it is not livemix's to keep: the whole graph runs at one size, so everything else sharing it moves when this moves, and any of them can move it back — which is what the switch to hold it and the button to apply it are for. A size forced here outlives livemix; pick Auto and apply to hand the graph back.
+clock-global-hint = How many frames the desk mixes at a time. On { $backend } it is not livemix's to keep: the whole graph runs at one size, so everything else sharing it moves when this moves, and any of them can move it back, which is what the switch to hold it and the button to apply it are for. A size forced here outlives livemix; pick Auto and apply to hand the graph back.
 # The same page under a backend that opens its own devices. There is no graph to
 # share, so none of what the line above warns about can happen — and the two
 # controls it justifies are off, each saying so beside itself.
-clock-own-hint = How many frames the desk mixes at a time. Every meter, plugin and recording works a block at a time, and the mixer has one block's worth of time to finish each one — so a smaller size is less delay from input to output, and less room for the machine to be late before you hear it. Larger is the reverse. Changing it reopens every device livemix has open. On { $backend } the size is livemix's own: nothing else on the machine runs at it, and nothing else can move it.
+clock-own-hint = How many frames the desk mixes at a time. Every meter, plugin and recording works a block at a time, and the mixer has one block's worth of time to finish each one, so a smaller size is less delay from input to output, and less room for the machine to be late before you hear it. Larger is the reverse. Changing it reopens every device livemix has open. On { $backend } the size is livemix's own: nothing else on the machine runs at it, and nothing else can move it.
 # Before any backend has reported. The page is drawn in the graph's vocabulary
 # meanwhile, which is what livemix ships expecting, so it says so rather than
 # letting the reader take it for an answer.
-clock-backend-pending-hint = No audio backend has reported yet, so this page is drawn as a graph's until one does. What these settings mean depends on which one runs — pick it above, or wait for this line to say which started.
+clock-backend-pending-hint = No audio backend has reported yet, so this page is drawn as a graph's until one does. What these settings mean depends on which one runs. Pick it above, or wait for this line to say which started.
 clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it. The size above is still stored, and enforcing it will impose it if the daemon ever allows it.
 clock-enforce-unavailable = Nothing to hold the size against: { $backend } opens its own devices and no other application can move them off the size livemix asked for. The size above is the whole of the setting.
 clock-apply-unavailable = Nothing to apply it to: { $backend } takes the size when it opens a device, so changing the size above reopens them at it. There is no separate step.
@@ -647,7 +647,7 @@ clock-backend-hint = Which audio system livemix runs on. Every backend livemix k
 clock-backend-state = Running
 clock-backend-none = Nothing is running
 clock-backend-absent = This copy of livemix was not built with the { $backend } backend, so it cannot be started here. The setting is kept as it is: run a build that has it, or choose one of the others.
-clock-backend-unavailable = The { $backend } backend is not running. The setting is kept as it is, so if whatever it needs comes back — a daemon being started, a device being plugged in — livemix will use it again.
+clock-backend-unavailable = The { $backend } backend is not running. The setting is kept as it is, so if whatever it needs comes back, whether a daemon being started or a device being plugged in, livemix will use it again.
 clock-backend-null = None
 clock-backend-pipewire = PipeWire
 clock-backend-wasapi = WASAPI
@@ -695,7 +695,7 @@ server-apply = Apply and restart
 server-follow = livemix will restart, and this page will follow it to { $url }.
 server-follow-random = livemix will restart on a port chosen for it, which nothing can know in advance, so this page cannot follow. Open it again from the tray icon, or by running livemix.
 server-follow-command-line = livemix will restart on whatever address it was started with, which this page has no way of knowing. Open it again from the tray icon, or by running livemix.
-server-restarting = Waiting for livemix at { $url }…
+server-restarting = Waiting for livemix at { $url }...
 server-restarting-lost = livemix is restarting. Open it again from the tray icon, or by running livemix.
 
 ## Mixer settings (settings.rs)
@@ -770,7 +770,7 @@ raw-override-hint = Keep this edit and store it over what arrived
 
 ## Realtime analyzer (rta.rs)
 
-rta-waiting = Waiting for audio…
+rta-waiting = Waiting for audio...
 rta-empty = No sources. Turn on a strip's analyzer to add one.
 rta-stop = Stop analyzing { $name }
 rta-hide = Hide { $name } from the plot
@@ -784,8 +784,8 @@ rta-view-bars = Bars
 rta-view-spectrogram = Spectrogram
 rta-view-only = The plot has to show one of the two
 rta-settings = Analyzer settings
-rta-settings-hint = How every analyzer on the desk is read. They are set here so the effect is visible on the plot while it is being made, and they are the same settings the Analyzer page holds — one answer, wherever it is set from.
-rta-settings-summary = { $range } · { $scheme }
+rta-settings-hint = How every analyzer on the desk is read. They are set here so the effect is visible on the plot while it is being made, and they are the same settings the Analyzer page holds: one answer, wherever it is set from.
+rta-settings-summary = { $range }, { $scheme }
 rta-range = Range
 rta-split = Drag to divide the plot; double-click to even it up
 rta-now = now
@@ -825,7 +825,7 @@ config-solo-safe-hint = Whether an in-place solo leaves this strip standing, and
 config-solo-safe-on = Survives a solo
 config-solo-safe-off = Drops with the rest
 config-desktop = Desktop control
-config-desktop-hint = Whether the desktop offers this strip as a volume control: a slider in the panel with the mute and the solo beside it. Meant for the handful of things you think of as "the sound" — a microphone, the speakers, a group — rather than for every channel on the desk, since a panel holding thirty sliders is no longer a panel.
+config-desktop-hint = Whether the desktop offers this strip as a volume control: a slider in the panel with the mute and the solo beside it. Meant for the handful of things you think of as "the sound" (a microphone, the speakers, a group) rather than for every channel on the desk, since a panel holding thirty sliders is no longer a panel.
 config-desktop-on = In the panel
 config-desktop-off = Not in the panel
 config-device = Own device
@@ -929,7 +929,7 @@ tracks-name = What this track is called. Left empty it is named after whatever i
 tracks-name-reset = Give the name up, so the track is called after whatever it records
 tracks-export = Export the selected tracks, rendered whole
 tracks-export-takes = Export the selected takes on their own
-tracks-raise = Bring the selected takes forward — where takes overlap, the one in front is the one you hear
+tracks-raise = Bring the selected takes forward. Where takes overlap, the one in front is the one you hear
 tracks-raise-label = Forward
 tracks-lower = Send the selected takes back
 tracks-lower-label = Back
@@ -982,7 +982,7 @@ tracks-take-copy-path = Copy where this recording is on the machine livemix is r
 tracks-import = Bring a WAV in from somewhere else and put it on this lane at the playhead. Nothing is converted: what the file holds is recorded against it.
 tracks-import-label = Import
 tracks-take-audio = What the file holds
-tracks-fold-refuse = Leave it silent. A take read into the wrong number of channels is not a mix of it — the samples are interleaved, so it comes out garbled and at the wrong speed
+tracks-fold-refuse = Leave it silent. A take read into the wrong number of channels is not a mix of it: the samples are interleaved, so it comes out garbled and at the wrong speed
 tracks-fold-refuse-label = Don't play
 tracks-fold-down = Sum the extra channels together, so all of the take is heard through the narrower channel
 tracks-fold-down-label = Sum down
@@ -998,7 +998,7 @@ tracks-directory-default = Chosen by livemix
 tracks-directory-reset = Give the directory up, so livemix picks one for this machine again
 tracks-directory-in-use = In use
 tracks-directory-in-use-hint = Where the server actually resolved it to. Only the server can say: an unset directory depends on the machine it is running on.
-tracks-directory-none = Unavailable — this machine has no data directory
+tracks-directory-none = Unavailable: this machine has no data directory
 # The zoom menu, opened by right-clicking the reading that says how much of the
 # timeline is on screen. The zoom itself stays continuous — the wheel moves it by
 # a proportion per notch — and these are the handful worth being able to *ask*
@@ -1019,25 +1019,25 @@ toolbar-raw = Show what livemix has actually stored, key by key
 toolbar-logs = Show what the server has been logging, as it logs it
 # One question asked both ways round, so it is worded both ways round: the same
 # verb every route in livemix is described with, ends swapped.
-window-routing-port = Routing · { $direction } · { $name }
-window-routing-bus = Routing · { $name }
-window-routing-effect = Routing · { $kind } on { $host }
+window-routing-port = Routing: { $direction } { $name }
+window-routing-bus = Routing: { $name }
+window-routing-effect = Routing: { $kind } on { $host }
 window-graph-inputs = Inputs
 window-graph-outputs = Outputs
-window-graph-port = { $side } · { $name }
+window-graph-port = { $side }: { $name }
 window-settings = Settings
 window-config = Edit
-window-config-target = Edit · { $name }
+window-config-target = Edit: { $name }
 window-dsp = DSP health
 window-inspector = Inspector
 window-inspector-open = Show what the graph publishes
 window-rules = Rules
-window-rules-port = Rules · { $name }
-window-rules-link = Rule · { $name }
+window-rules-port = Rules: { $name }
+window-rules-link = Rule: { $name }
 window-rules-open = Show the rules behind these links
 window-routing-open = Show what this effect is wired to
 window-raw = Stored settings
-window-raw-of = Stored · { $name }
+window-raw-of = Stored: { $name }
 window-raw-session = this session
 window-raw-plugin = { $kind } on { $host }
 window-raw-take = take { $id }
@@ -1045,10 +1045,10 @@ window-raw-recording = recording { $id }
 window-raw-open = Show what is actually stored
 window-logs = Log
 window-session = Session
-window-session-target = Session · { $name }
-window-fx-port = { $direction } · { $name }
+window-session-target = Session: { $name }
+window-fx-port = { $direction }: { $name }
 window-fx-bus = { $name }
-window-fx-plugin = { $kind } · { $name }
+window-fx-plugin = { $kind }: { $name }
 window-fx-plugin-gone = Effect
 window-clear-filter = Show everything
 window-dock = Dock
@@ -1086,7 +1086,7 @@ routing-open-effect = Open this effect
 routing-effect-menu = Everything else about this effect
 routing-key-tap = Key taken from
 routing-key-tap-hint = Where on the source strip this detector listens
-routing-in-chain-hint = Whether the strip carries on with what this effect produced. Off, the effect still runs and its outputs still go where they are tapped — the strip carries on with what it was carrying.
+routing-in-chain-hint = Whether the strip carries on with what this effect produced. Off, the effect still runs and its outputs still go where they are tapped, and the strip carries on with what it was carrying.
 routing-direct = Direct
 routing-direct-hint = Straight from an input to an output, at that input's own fader. No bus, so nothing to name and no master to ride.
 graph-filter-port = Show only this port
@@ -1110,8 +1110,8 @@ rules-remove-hint = Remove this rule, and every link it made
 rules-matches = Matches now ({ $count })
 rules-matches-hint = The ports this rule reaches in the graph as it stands, worked out here exactly as the server works it out, with everything each of them publishes. Press the + beside a property to narrow the rule by it. A rule can name something that is not plugged in, which is the point of writing one: an empty list is not necessarily a mistake.
 rules-matches-none = Nothing in the graph matches this right now.
-rules-direction-input = Input · wired from graph outputs
-rules-direction-output = Output · wired to graph inputs
+rules-direction-input = Input: wired from graph outputs
+rules-direction-output = Output: wired to graph inputs
 rules-filter-port = Show only this port's rules
 
 ## Graph inspector (inspector.rs)
@@ -1124,8 +1124,8 @@ inspector-ports = Ports
 inspector-no-ports = No audio ports.
 inspector-add-condition = Narrow the rule by this property
 inspector-whole-hint = Show this in the inspector, with everything around it
-inspector-node-aside = id { $id } · { $ports } ports
-inspector-port-aside = id { $id } · { $direction }
+inspector-node-aside = id { $id }, { $ports } ports
+inspector-port-aside = id { $id }, { $direction }
 
 inspector-bookkeeping = Identifiers
 inspector-bookkeeping-hint = The properties that say which object this is to the audio server rather than anything about what it is: object.serial, object.path, factory.id, client.id, node.id and port.id. Every one of them is on a node and on each of its ports, so they push what actually tells two ports apart down under four lines that are the same everywhere. A rule can still be written against them, which is why they are hidden rather than gone.
@@ -1253,7 +1253,7 @@ help-back = The page before this one
 help-next = The next page
 help-search = Search
 help-search-hint = Search every page of the manual. Enter goes to the next occurrence.
-help-search-none = No “{ $query }”
+help-search-none = No "{ $query }"
 help-search-clear = Clear the search
 help-previous = The occurrence before this one
 help-forward = The next occurrence

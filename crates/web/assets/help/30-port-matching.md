@@ -49,7 +49,7 @@ rules
 
 A rule is not a setting that sits somewhere: what it *is* is a link on the
 patchbay, made when something the rule names appears and taken down when it goes.
-This is the same made-up machine, wired to livemix's inputs — the side the
+This is the same made-up machine, wired to livemix's inputs, which is the side the
 examples above are written in, since a rule naming Firefox is a rule about
 something feeding livemix.
 
@@ -61,7 +61,7 @@ patchbay
 ```
 
 A **question mark** is a third answer, and the one worth knowing: something that
-is not livemix has wired that pairing — a patchbay, `pw-link`, a desktop putting
+is not livemix has wired that pairing: a patchbay, `pw-link`, a desktop putting
 a device back where it was. The signal really is travelling, and livemix will
 not put it back once that device goes, because nothing here says it should.
 Pressing it writes the rule that says so and hands the link over: from then on
@@ -192,9 +192,9 @@ written in quotes, exactly like a value:
 ## Regular expressions
 
 Patterns are ordinary regular expressions, with two limits worth knowing before
-one surprises you. The character classes are ASCII — `\d`, `\w` and `\s` match
-what they match in English and `\p{...}` classes are not available — and there
-are no backreferences and no lookaround.
+one surprises you. The character classes are ASCII, so `\d`, `\w` and `\s` match
+what they match in English and `\p{...}` classes are not available. There
+are no backreferences and no lookaround either.
 
 A pattern is **unanchored**, so `port.name ~ "capture"` matches
 `capture_FL`. Use `^` and `$` for a whole-value match.

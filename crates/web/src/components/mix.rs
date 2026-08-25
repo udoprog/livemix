@@ -1091,7 +1091,7 @@ impl Mix {
             let label = if from == until {
                 from.to_string()
             } else {
-                format!("{from}–{until}")
+                format!("{from}-{until}")
             };
 
             Some(html! {

@@ -18,7 +18,7 @@ back in comes back to the same strip.
 
 Everything is one program: the mixing itself, the settings it remembers, and
 this surface. The surface runs in a browser and talks to the mixer over the
-address on the **Running livemix** page — which is why closing the window does
+address on the **Running livemix** page, which is why closing the window does
 not stop the mix, and why the same desk can be open on a phone and a laptop at
 once.
 

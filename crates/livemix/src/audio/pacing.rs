@@ -173,7 +173,7 @@ mod tests {
         assert!(
             was < packet,
             "the old lead was {was}, which is less than the {packet} frames one \
-             wake of that device asks for — which is the fault being fixed"
+             wake of that device asks for, which is the fault being fixed"
         );
 
         assert!(
@@ -240,7 +240,7 @@ mod tests {
         assert!(
             was < packet * 2,
             "the old bound was {was}, which a wake carrying two {packet}-frame \
-             packets passes — which is the fault being fixed"
+             packets passes, which is the fault being fixed"
         );
 
         assert!(

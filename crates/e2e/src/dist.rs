@@ -136,7 +136,7 @@ async fn resolve() -> Result<PathBuf> {
         .arg(&dist)
         .status()
         .await
-        .context("running `trunk build` — is trunk installed?")?;
+        .context("running `trunk build`, is trunk installed?")?;
 
     if !status.success() {
         bail!("`trunk build` failed: {status}");

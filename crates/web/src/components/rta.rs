@@ -1320,7 +1320,7 @@ impl Component for Rta {
 
                 for (port, meter) in links {
                     let name = AttrValue::from(match ports.get(&port) {
-                        Some(from) => format!("{} · {}", b.name, from.name),
+                        Some(from) => format!("{}: {}", b.name, from.name),
                         None => b.name.clone(),
                     });
 
@@ -1789,7 +1789,7 @@ impl Component for Rta {
 
                     html! {
                         <div class="rta-readout">
-                            <div class="rta-readout-freq">{format!("{} – {}", fmt_freq(band.f_lo), fmt_freq(band.f_hi))}</div>
+                            <div class="rta-readout-freq">{format!("{} - {}", fmt_freq(band.f_lo), fmt_freq(band.f_hi))}</div>
                             { for rows }
                         </div>
                     }
@@ -2246,7 +2246,7 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> AttrValue 
                 .get(&port)
                 .map(|port| port.name.clone());
 
-            port.map(|port| AttrValue::from(format!("{bus} · {port}")))
+            port.map(|port| AttrValue::from(format!("{bus}: {port}")))
                 .unwrap_or(bus)
         }
         // Only ever reached if a plugin's spectrum is drawn somewhere that names

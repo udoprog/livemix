@@ -344,7 +344,7 @@ pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
 
     // It is closed from its own titlebar, like any other window — which means
     // bringing it back to the front first.
-    driver.raise_tab("Fed by · main").await?;
+    driver.raise_tab("Fed by: main").await?;
     driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
     driver.wait_count(SENDS_TITLE, 0).await?;
     Ok(())
@@ -634,20 +634,20 @@ pub async fn one_mixer_shows_whichever_routes_were_asked_for(
     driver.wait_count(MIX_TABS, 0).await?;
 
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
-    driver.wait_texts(ACTIVE_TAB, ["Feeds · input1"]).await?;
+    driver.wait_texts(ACTIVE_TAB, ["Feeds: input1"]).await?;
     driver.wait_count(MIX_TABS, 2).await?;
 
     // The second press re-aims it. One panel, in the place the first one was
     // put, showing the other port's run — so still two tabs and not three.
     driver.raise_tab("Mixer").await?;
     driver.strip_menu(By::XPath(PORT_MENUS), 1, "sends").await?;
-    driver.wait_texts(ACTIVE_TAB, ["Feeds · input2"]).await?;
+    driver.wait_texts(ACTIVE_TAB, ["Feeds: input2"]).await?;
     driver.wait_count(MIX_TABS, 2).await?;
 
     // And the other direction is the same window again, not a third one.
     driver.raise_tab("Mixer").await?;
     driver.strip_menu(BUS_MENU, 0, "receives").await?;
-    driver.wait_texts(ACTIVE_TAB, ["Fed by · main"]).await?;
+    driver.wait_texts(ACTIVE_TAB, ["Fed by: main"]).await?;
     driver.wait_count(MIX_TABS, 2).await?;
     Ok(())
 }
@@ -1067,7 +1067,7 @@ pub async fn a_strips_menu_opens_its_own_rules(
     // sharing a box carries its name: the rules dock centre with the mixer.
     driver.wait_count("[data-window^='rules:']", 1).await?;
     driver
-        .wait_texts(".window-tabs .tab.active .tab-text", ["Rules · input1"])
+        .wait_texts(".window-tabs .tab.active .tab-text", ["Rules: input1"])
         .await?;
 
     // A bus is not wired to the graph at all, so its strip offers none.
@@ -1217,7 +1217,7 @@ pub async fn a_paged_group_names_its_pages_beside_the_strips(
 
     // Two pages, each named for the strips on it, and the last one for the
     // one strip left over rather than for the four slots it had room for.
-    driver.wait_texts(PAGE, ["1–4", "5"]).await?;
+    driver.wait_texts(PAGE, ["1-4", "5"]).await?;
 
     driver.wait_count(INPUT_PORTS, 4).await?;
     driver.wait_count(PAGE_ACTIVE, 1).await?;
@@ -1267,7 +1267,7 @@ pub async fn a_turned_page_is_remembered_across_a_reload(
         .click()
         .await?;
 
-    driver.wait_texts(PAGE, ["1–4", "5"]).await?;
+    driver.wait_texts(PAGE, ["1-4", "5"]).await?;
     driver.find_all(By::Css(PAGE)).await?[1].click().await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
 
@@ -1277,7 +1277,7 @@ pub async fn a_turned_page_is_remembered_across_a_reload(
     // Back on the page it was left on, holding the one strip that page is
     // named after, and not on the first, which is where a surface that had
     // forgotten would come up.
-    driver.wait_texts(PAGE, ["1–4", "5"]).await?;
+    driver.wait_texts(PAGE, ["1-4", "5"]).await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
 
     // Turning back is remembered the same way round.
@@ -1340,7 +1340,7 @@ pub async fn send_to_fader_is_remembered_across_a_reload(
     // Closing it takes both halves: the window, and the view it was named
     // after. Left behind, the view is read again on the next join and a
     // mixer reopens for a bus nobody asked about.
-    driver.raise_tab("Fed by · main").await?;
+    driver.raise_tab("Fed by: main").await?;
     driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
     driver.wait_count(SENDS_TITLE, 0).await?;
 

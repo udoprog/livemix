@@ -1261,7 +1261,7 @@ mod tests {
 
         assert!(
             range.lower_hz <= frequency && frequency <= range.upper_hz,
-            "{frequency} Hz peaked in {}–{} Hz",
+            "{frequency} Hz peaked in {} to {} Hz",
             range.lower_hz,
             range.upper_hz
         );

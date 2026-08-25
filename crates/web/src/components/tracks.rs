@@ -4979,7 +4979,7 @@ impl Tracks {
         // explained; the two widths are what the reader needs and neither of
         // them is anywhere else on screen.
         if !fits && let Some(reason) = self.mismatch(track, snippet) {
-            title.push_str(" — ");
+            title.push_str(". ");
             title.push_str(&reason);
         }
 
