@@ -216,9 +216,9 @@ fn main() -> Result<()> {
     blocking::shutdown(runtime, SHUTDOWN_TIMEOUT);
 
     // A blocking task left behind by the deadline above is not a reason to refuse
-    // a restart. Nothing survives `execve`, so a backend which stopped answering
-    // is ended by the restart just as surely as it would have been by exiting,
-    // and the database was flushed before `run` returned either way.
+    // a restart. Nothing survives the process going, so a backend which stopped
+    // answering is ended by the restart just as surely as it would have been by
+    // exiting, and the database was flushed before `run` returned either way.
     match result? {
         Exit::Quit => Ok(()),
         Exit::Restart => restart(&exe),
@@ -250,15 +250,45 @@ fn restart(exe: &Path) -> Result<()> {
     Err(error).with_context(|| anyhow!("Restarting {}", exe.display()))
 }
 
-/// Restarting needs `exec`, which replaces this process in place.
+/// Start a fresh copy of the executable and let this one exit.
 ///
-/// Spawning a replacement and exiting is not a stand-in: the two would overlap,
-/// and the second would ask for a port the first has not let go of yet, which
-/// [`TcpListener::bind`] refuses, with no retry. Unreachable today, since the
-/// platforms without `exec` are also the platforms with no tray to ask from.
+/// **The platform with no `exec` is Windows, and it has a tray with a Restart
+/// entry on it and a settings page with an Apply button.** Refusing here — which
+/// this used to do — is a mixer that shuts down and does not come back, which is
+/// what both of those gestures looked like.
+///
+/// Spawning and exiting overlaps two processes where `exec` overlaps none, and
+/// the overlap is only safe because of *when* this is called. By here `run` has
+/// returned and `blocking::shutdown` has dropped the runtime with it, so the
+/// listening socket, the database and the named pipe the `instance` crate claims
+/// the session with are all closed **before** the replacement exists. There is no
+/// window for the new mixer to find the port taken, and none for it to find the
+/// pipe still answering and hand its launch straight back to the process that
+/// spawned it — which would have read as a restart that quit.
+///
+/// Handles are not inherited the way descriptors are: `Command` marks only the
+/// standard streams inheritable, and every socket and file livemix opens is
+/// created without the flag. What the child does inherit is the console, where
+/// there is one — so a `--features cli` build restarted from a prompt goes on
+/// logging into a terminal whose shell has already printed a prompt. A GUI build,
+/// which is how livemix starts on Windows, has no console to share.
 #[cfg(not(unix))]
-fn restart(_: &Path) -> Result<()> {
-    anyhow::bail!("Restarting is not supported on this platform")
+fn restart(exe: &Path) -> Result<()> {
+    use std::process::Command;
+
+    tracing::info!("Restarting {}", exe.display());
+
+    // The arguments this process was given, rather than `autostart_args`: see the
+    // `unix` half above for why.
+    Command::new(exe)
+        .args(env::args_os().skip(1))
+        .spawn()
+        .with_context(|| anyhow!("Restarting {}", exe.display()))?;
+
+    // The handle is dropped rather than waited on, which on Windows closes it
+    // without touching the process: waiting is what would leave the old mixer
+    // alive for the whole life of the new one.
+    Ok(())
 }
 
 /// Put livemix into the desktop's menu, or take it out.

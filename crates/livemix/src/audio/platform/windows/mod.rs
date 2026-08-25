@@ -1034,7 +1034,10 @@ mod tests {
     fn a_device_with_an_answer_of_its_own_is_asked_for_it() {
         let stored = periods([("mic", 480)]);
 
-        assert_eq!(Ask::of("mic", &stored, &stored, Some(144)).period, Some(480));
+        assert_eq!(
+            Ask::of("mic", &stored, &stored, Some(144)).period,
+            Some(480)
+        );
 
         // And it reaches no further than the device it names.
         assert_eq!(
@@ -1054,7 +1057,10 @@ mod tests {
 
         let moved = Ask::of("mic", &now, &was, Some(1024));
         assert_eq!(moved.period, Some(256));
-        assert!(!moved.keep, "the device whose answer moved was not reopened");
+        assert!(
+            !moved.keep,
+            "the device whose answer moved was not reopened"
+        );
 
         let still = Ask::of("interface", &now, &was, Some(1024));
         assert_eq!(still.period, Some(144));
@@ -1170,7 +1176,12 @@ mod tests {
     /// unset.
     #[test]
     fn a_device_that_reported_no_periods_is_still_a_device() {
-        let reading = Reading::of(44_100, None, None, device("{0.0.1.00000000}.{ef01}", "Line In"));
+        let reading = Reading::of(
+            44_100,
+            None,
+            None,
+            device("{0.0.1.00000000}.{ef01}", "Line In"),
+        );
 
         assert_eq!(
             reading.device.as_ref().map(|d| d.name.as_str()),

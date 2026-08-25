@@ -627,11 +627,9 @@ impl GraphLinks {
     fn period_of(&self, node: &GraphNode, periods: &DevicePeriods) -> Option<Option<u32>> {
         let clock = self.global.clock().borrow();
 
-        let control = clock
-            .backend
-            .map_or(QuantumControl::Negotiated, |kind| {
-                kind.capabilities().quantum
-            });
+        let control = clock.backend.map_or(QuantumControl::Negotiated, |kind| {
+            kind.capabilities().quantum
+        });
 
         if control != QuantumControl::PerStream || node.backend_kind() != clock.backend {
             return None;
@@ -639,7 +637,11 @@ impl GraphLinks {
 
         let name = node.name()?;
 
-        if clock.device.as_ref().is_some_and(|device| device.id == name) {
+        if clock
+            .device
+            .as_ref()
+            .is_some_and(|device| device.id == name)
+        {
             return None;
         }
 
@@ -931,11 +933,9 @@ impl GraphLinks {
                         let device = title.clone();
                         let open = self.sizes.as_deref() == Some(device.as_str());
 
-                        let onclick = ctx.link().callback(move |_: MouseEvent| {
-                            match open {
-                                true => Msg::Sizes(None),
-                                false => Msg::Sizes(Some(device.clone())),
-                            }
+                        let onclick = ctx.link().callback(move |_: MouseEvent| match open {
+                            true => Msg::Sizes(None),
+                            false => Msg::Sizes(Some(device.clone())),
                         });
 
                         // The size it has been asked for, on the row it is about
