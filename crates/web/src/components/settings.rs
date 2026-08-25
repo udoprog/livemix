@@ -322,6 +322,17 @@ pub(crate) struct Settings {
     _autostart: Listener<()>,
     _server: Listener<()>,
     _ports: Listener<crate::state::Change<api::PortId>>,
+    /// The patchbay, which is where every reading about a *device* lives: what
+    /// it will take, and what livemix has it open at.
+    ///
+    /// **Not watched at all until now, and the page read them anyway.** A
+    /// device's node is upserted when a stream is opened on it, so the readings
+    /// under the device picker only moved when something *else* — the clock, a
+    /// port, a setting — happened to wake this component. Which is why a size
+    /// picked for a device went on being reported against the period the device
+    /// was running before it, until a click elsewhere re-rendered the page and
+    /// the reading caught up on its own.
+    _graph: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     /// What the mixer is showing. Read from context rather than passed down,
@@ -392,6 +403,11 @@ impl Component for Settings {
         // The solo page lists which output ports are monitors, so it follows
         // the ports as well as the setting it edits.
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
+        // The devices under the clock page: a backend that opens its own
+        // publishes what each endpoint will take and what it was granted onto
+        // that endpoint's node, and both move without anything else on this page
+        // moving.
+        let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
@@ -410,6 +426,7 @@ impl Component for Settings {
             _autostart,
             _server,
             _ports,
+            _graph,
             l10n,
             _l10n_handle,
             view,
@@ -1259,7 +1276,7 @@ impl Settings {
                 // own devices — a different answer per endpoint — so they are
                 // said beside the device they are about rather than beside a desk
                 // cycle that no device decides. See `device_out_of_range` and
-                // `device_rounded`.
+                // `device_running`.
                 if shared_graph {
                     {self.out_of_range(wanted, clock)}
                 }
@@ -2810,7 +2827,7 @@ impl Settings {
                 // decide. Out of range first: a size the device will not run is a
                 // bigger fact than one it rounded.
                 {self.device_out_of_range(wanted, reports)}
-                {self.device_rounded(wanted, chosen.running, reports)}
+                {self.device_running(wanted, chosen.running, reports)}
             </>
         }
     }
@@ -2848,7 +2865,7 @@ impl Settings {
     }
 
     /// Said when a device is running at something other than the size asked of
-    /// it, which is the unit it counts in rounding the ask down.
+    /// it, in whichever of the two ways that happens.
     ///
     /// **Read off what it is actually running, not off what it would run.** The
     /// backend publishes the period each open stream was granted, so this is a
@@ -2856,7 +2873,11 @@ impl Settings {
     /// claim to make, which is why an unopened device says nothing here however
     /// odd the size asked of it. `clock-device-running` above is the row that
     /// answers for that case.
-    fn device_rounded(
+    ///
+    /// Which sentence, and whether there is one at all, is
+    /// [`device_running_hint`]: a rule about three numbers, kept out here so it
+    /// can be checked without a browser.
+    fn device_running(
         &self,
         wanted: Option<u32>,
         running: Option<u32>,
@@ -2864,20 +2885,22 @@ impl Settings {
     ) -> Option<Html> {
         let wanted = wanted?;
         let running = running?;
-        let fundamental = reports?.fundamental;
+        let hint = device_running_hint(wanted, running, reports)?;
 
-        if running == wanted {
-            return None;
-        }
-
+        // The unit is only ever named by `clock-rounded`, which is the branch
+        // that has one to name: a device that would not say what it counts in is
+        // the other sentence by construction.
         let args = args([
             ("frames", wanted.to_string()),
             ("running", running.to_string()),
-            ("fundamental", fundamental.to_string()),
+            (
+                "fundamental",
+                reports.map_or_else(String::new, |p| p.fundamental.to_string()),
+            ),
         ]);
 
         Some(html! {
-            <span class="form-hint">{self.l10n.msg("clock-rounded", &args)}</span>
+            <span class="form-hint">{self.l10n.msg(hint, &args)}</span>
         })
     }
 
@@ -3086,6 +3109,50 @@ fn devices_of<'a>(
     devices
 }
 
+/// What a device's row has to say about running at something other than the
+/// size asked of it, as the message to say it with.
+///
+/// **Rounding is claimed only where rounding is the explanation.** The page used
+/// to say "this device counts in multiples of 32, so a size that is not one is
+/// rounded down" about *any* disagreement — which put that sentence under 288
+/// frames on a device counting in 32s, where 288 is exactly a multiple of 32 and
+/// nothing was rounded at all. The size a device would be given is
+/// [`api::graph::Periods::fit`] and nothing else, so that is what decides: it
+/// answering `running` is a rounding, and it answering anything else is a device
+/// that was not given what it was asked for, which is a different sentence with
+/// a different remedy.
+///
+/// **And a size outside the range says nothing here**, because
+/// `device_out_of_range` above has already said it — including what livemix does
+/// about it, which is the same thing this would be explaining a second time.
+///
+/// `None` is a device with nothing to report: running at what it was asked for,
+/// or not open, which is `clock-device-running`'s row rather than a warning.
+fn device_running_hint(
+    wanted: u32,
+    running: u32,
+    reports: Option<api::graph::Periods>,
+) -> Option<&'static str> {
+    if running == wanted {
+        return None;
+    }
+
+    if let Some(periods) = reports {
+        if !(periods.min..=periods.max).contains(&wanted) {
+            return None;
+        }
+
+        if periods.fit(wanted) == running {
+            return Some("clock-rounded");
+        }
+    }
+
+    // Reachable, and not reached. Ordinarily somebody else got to the device
+    // first: Windows lets the shared engine's period be moved only while nothing
+    // else is using it.
+    Some("clock-device-refused")
+}
+
 /// One device the picker offers.
 ///
 /// **The direction is carried because the label alone does not tell two devices
@@ -3154,7 +3221,7 @@ fn remedies(control: api::QuantumControl, writable: bool, at_wanted: bool) -> (b
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, SettingsTab, devices_of, remedies};
+    use super::{Settings, SettingsTab, device_running_hint, devices_of, remedies};
 
     /// A node as a backend publishes one: the name a link is written against,
     /// what a person reads, which way audio goes through it, and which backend
@@ -3506,5 +3573,73 @@ mod tests {
                 "the {section} section is also a tab"
             );
         }
+    }
+
+    /// A device that counts in 32s over the range a laptop's built-in output
+    /// reports, which is the shape the rounding hint was written for.
+    fn counting_in(fundamental: u32) -> api::graph::Periods {
+        api::graph::Periods {
+            default: 480,
+            fundamental,
+            min: 128,
+            max: 480,
+        }
+    }
+
+    /// **A size on the unit was never rounded, so nothing may say it was.**
+    /// Asking a device that counts in 32s for 288 frames and being told "this
+    /// device counts in multiples of 32, so a size that is not one is rounded
+    /// down" is the page explaining a rounding that did not happen — 288 is a
+    /// multiple of 32, and it is exactly what the device would be given.
+    ///
+    /// What had gone wrong underneath was staleness: the reading was the period
+    /// the device was running *before* the size was picked, and the page had
+    /// nothing watching the graph to hear it move. That is fixed where the
+    /// listener is; this is the half that stops the sentence being nonsense
+    /// whenever the two numbers do disagree for some other reason.
+    #[test]
+    fn a_size_the_device_takes_is_never_reported_as_rounded() {
+        let periods = counting_in(32);
+
+        // Reachable and reached, which is the ordinary case and says nothing.
+        assert_eq!(device_running_hint(288, 288, Some(periods)), None);
+
+        // Reachable and not reached. Something else has the engine; that is what
+        // is said, and not a rounding.
+        assert_eq!(
+            device_running_hint(288, 256, Some(periods)),
+            Some("clock-device-refused")
+        );
+    }
+
+    /// **And a size off the unit is a rounding, which is the sentence that
+    /// helps.** The device would be given the multiple below, so the page says
+    /// which one and why.
+    #[test]
+    fn a_size_off_the_unit_is_reported_as_the_rounding_it_is() {
+        let periods = counting_in(128);
+
+        assert_eq!(
+            device_running_hint(288, 256, Some(periods)),
+            Some("clock-rounded")
+        );
+
+        // The unit is the whole of the explanation, so a device that never said
+        // what it counts in cannot be given it.
+        assert_eq!(
+            device_running_hint(288, 256, None),
+            Some("clock-device-refused")
+        );
+    }
+
+    /// **A size outside the range is said once**, by the row above this one,
+    /// which also says what livemix does about it. Said twice it read as two
+    /// faults, the second of them describing a rounding that is really a clamp.
+    #[test]
+    fn a_size_outside_the_range_is_left_to_the_row_that_says_so() {
+        let periods = counting_in(32);
+
+        assert_eq!(device_running_hint(4096, 480, Some(periods)), None);
+        assert_eq!(device_running_hint(64, 128, Some(periods)), None);
     }
 }
