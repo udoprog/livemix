@@ -117,7 +117,7 @@ impl Ring {
 }
 
 /// The writing end.
-pub(crate) struct Producer {
+pub struct Producer {
     inner: Arc<Inner>,
 }
 
@@ -206,7 +206,7 @@ impl Producer {
 }
 
 /// The reading end.
-pub(crate) struct Consumer {
+pub struct Consumer {
     inner: Arc<Inner>,
 }
 

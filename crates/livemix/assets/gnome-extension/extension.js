@@ -3,7 +3,7 @@
  *
  * Stock GNOME Shell hosts no StatusNotifierItem, so livemix serves a second,
  * much smaller interface for this extension to bind; see
- * `crates/systray/src/platform/linux.rs`. Everything shown here is a property of
+ * `crates/systray/src/platform/unix.rs`. Everything shown here is a property of
  * that interface, already rendered on the other side: the strings are livemix's
  * words for its own state, not this file's opinion of them, which is what keeps
  * the panel and the tray menu from quoting the same mixer differently.

@@ -28,7 +28,7 @@
 /// be reachable and a tool looking for one agree without being told.
 pub(crate) const DEFAULT_URL: &str = "localhost:8140";
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod imp {
     use anyhow::Result;
     use tokio_dbus::ObjectPath;
@@ -68,7 +68,7 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 mod imp {
     /// No session bus to ask, so nothing to ask it. The default and `--url` are
     /// the whole of the answer here, which is the same shape the `realtime` and

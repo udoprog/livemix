@@ -886,23 +886,29 @@ mod tests {
     fn a_menu_says_what_each_of_its_positions_does() {
         let plain = Menu::new(false).expect("a menu");
 
-        assert_eq!(plain.actions, [
-            Some(Action::Open),
-            None,
-            Some(Action::Restart),
-            Some(Action::Quit),
-        ]);
+        assert_eq!(
+            plain.actions,
+            [
+                Some(Action::Open),
+                None,
+                Some(Action::Restart),
+                Some(Action::Quit),
+            ]
+        );
 
         let with_logs = Menu::new(true).expect("a menu");
 
-        assert_eq!(with_logs.actions, [
-            Some(Action::Open),
-            None,
-            Some(Action::Logs),
-            None,
-            Some(Action::Restart),
-            Some(Action::Quit),
-        ]);
+        assert_eq!(
+            with_logs.actions,
+            [
+                Some(Action::Open),
+                None,
+                Some(Action::Logs),
+                None,
+                Some(Action::Restart),
+                Some(Action::Quit),
+            ]
+        );
 
         // And what a press resolves to, which is the thing actually read: the
         // same line has moved, and both menus still answer for their own.

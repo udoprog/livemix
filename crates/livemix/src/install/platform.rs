@@ -32,16 +32,19 @@
 //!
 //! [`Report`]: super::Report
 
-#[cfg(all(unix, not(target_os = "macos")))]
-#[path = "platform/xdg.rs"]
-mod imp;
-
-#[cfg(target_os = "windows")]
-#[path = "platform/windows.rs"]
-mod imp;
-
-#[cfg(not(any(all(unix, not(target_os = "macos")), target_os = "windows")))]
-#[path = "platform/unsupported.rs"]
-mod imp;
+cfg_select! {
+    unix => {
+        #[path = "platform/unix.rs"]
+        mod imp;
+    }
+    windows => {
+        #[path = "platform/windows.rs"]
+        mod imp;
+    }
+    _ => {
+        #[path = "platform/unsupported.rs"]
+        mod imp;
+    }
+}
 
 pub(crate) use self::imp::{install, installed_icon, uninstall};

@@ -23,7 +23,7 @@ mod control;
 // arithmetic about two clocks, and the whole reason it is not inside that
 // backend is that a platform livemix cannot build on is a platform whose rules
 // nothing checks. See the module's own note.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod pacing;
 
 mod platform;

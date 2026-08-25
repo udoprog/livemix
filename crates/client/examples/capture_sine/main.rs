@@ -11,15 +11,15 @@
 //! real thing is `imp`, brought in only where it compiles, and the stub below is
 //! what a `cargo check --workspace` on Windows walks into instead.
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod imp;
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn main() -> anyhow::Result<()> {
     imp::main()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 fn main() {
     eprintln!("capture_sine records from PipeWire, which this platform has not got");
 }

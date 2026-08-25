@@ -27,7 +27,7 @@ tracing-subscriber = { version = "0.3.19", features = ["fmt", "env-filter"] }
 # Only Linux has a session bus to ask where livemix is; everywhere else the
 # default and `--url` are the whole answer. Same shape as `realtime` and
 # `systray` take for a platform with no backend.
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 tokio-dbus = "0.2.0"
 tokio-dbus-runtime = "0.2.0"
 

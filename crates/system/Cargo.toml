@@ -16,7 +16,7 @@ tracing = "0.1.41"
 
 # The doorbell's Win32 surface: a manual-reset event, and the wait that a
 # backend folds it into.
-[target.'cfg(target_os = "windows")'.dependencies]
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",

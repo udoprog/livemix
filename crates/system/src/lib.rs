@@ -17,24 +17,24 @@ extern crate std;
 // is being built: unguarded, a `cargo check` on Windows stopped here rather than
 // on anything to do with the target, and every one of the fifty-odd errors was
 // this crate being asked for a `libc` that has no `epoll` in it.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod poll;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub use self::poll::{ChangeInterest, Interest, Poll, PollEvent, Token};
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod event_fd;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub use self::event_fd::EventFd;
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod timer_fd;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub use self::timer_fd::TimerFd;
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod unix_stream;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub use self::unix_stream::UnixStream;
 
 mod buf;
@@ -53,7 +53,7 @@ pub use self::interfaces::{Interface, interfaces};
 
 // An apartment is a property of a thread, and more than one part of livemix
 // reaches for COM on a thread of its own.
-#[cfg(target_os = "windows")]
+#[cfg(windows)]
 pub mod com;
 
 /// Indicates if an I/O operation would block.

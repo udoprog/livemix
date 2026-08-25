@@ -13,7 +13,7 @@ pub use self::error::Error;
 // Only the connection below builds one of these; everything else here answers
 // with a value or with nothing at all, because a wire format that cannot be read
 // is a message that is not there rather than an error to carry.
-#[cfg(all(feature = "std", target_os = "linux"))]
+#[cfg(all(feature = "std", unix))]
 use self::error::ErrorKind;
 
 // **The one part of this crate that is not the wire format.** Everything else
@@ -25,9 +25,9 @@ use self::error::ErrorKind;
 // stays where it can exist. That is not a limitation being worked around: a
 // Windows build has no PipeWire daemon to connect to, and the backend that would
 // have used this is compiled out of livemix on that target for the same reason.
-#[cfg(all(feature = "std", target_os = "linux"))]
+#[cfg(all(feature = "std", unix))]
 mod connection;
-#[cfg(all(feature = "std", target_os = "linux"))]
+#[cfg(all(feature = "std", unix))]
 pub use self::connection::Connection;
 
 pub mod types;

@@ -11,7 +11,7 @@
 //! `cargo check --workspace` means the same thing everywhere and the one
 //! dependent (`livemix`, whose PipeWire backend is gated the same way) is not
 //! reaching for something that only sometimes compiles.
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 #![no_std]
 // TODO: REMOVE THIS ONCE THE CRATE IS READY
 #![allow(unused)]

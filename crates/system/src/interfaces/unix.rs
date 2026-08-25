@@ -5,7 +5,6 @@ use std::borrow::ToOwned;
 use std::ffi::CStr;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ptr;
-use std::string::String;
 use std::vec::Vec;
 
 use super::Interface;

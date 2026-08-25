@@ -1,5 +1,5 @@
-mod linux;
-pub use self::linux::Poll;
+mod unix;
+pub use self::unix::Poll;
 
 use core::ops::BitOrAssign;
 use core::{mem, ops::BitOr};

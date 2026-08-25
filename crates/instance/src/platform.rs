@@ -33,16 +33,19 @@
 //!
 //! [`Reload::NoBus`]: crate::Reload::NoBus
 
-#[cfg(target_os = "linux")]
-#[path = "platform/linux.rs"]
-mod imp;
-
-#[cfg(target_os = "windows")]
-#[path = "platform/windows.rs"]
-mod imp;
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-#[path = "platform/unsupported.rs"]
-mod imp;
+cfg_select! {
+    unix => {
+        #[path = "platform/unix.rs"]
+        mod imp;
+    }
+    windows => {
+        #[path = "platform/windows.rs"]
+        mod imp;
+    }
+    _ => {
+        #[path = "platform/unsupported.rs"]
+        mod imp;
+    }
+}
 
 pub(crate) use self::imp::{Primary, acquire, reload_services, serve};

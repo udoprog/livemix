@@ -107,7 +107,7 @@ impl Acquired {
 /// targets and not others, which is a fact about the platform rather than dead
 /// code.
 #[cfg_attr(
-    not(target_os = "linux"),
+    not(unix),
     allow(dead_code, reason = "only a graph has a peer that can miss a handover")
 )]
 pub(crate) enum Delivery<'a> {

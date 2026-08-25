@@ -9,7 +9,7 @@ blocking = { path = "../blocking" }
 tokio = { version = "1.45", features = ["rt"] }
 
 # The per-user `Run` key, which is the whole of the mechanism here.
-[target.'cfg(target_os = "windows")'.dependencies]
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_System_Registry",

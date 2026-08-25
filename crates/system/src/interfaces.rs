@@ -35,17 +35,20 @@
 use std::net::IpAddr;
 use std::string::String;
 
-#[cfg(target_os = "linux")]
-#[path = "interfaces/linux.rs"]
-mod imp;
-
-#[cfg(target_os = "windows")]
-#[path = "interfaces/windows.rs"]
-mod imp;
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-#[path = "interfaces/unsupported.rs"]
-mod imp;
+cfg_select! {
+    unix => {
+        #[path = "interfaces/unix.rs"]
+        mod imp;
+    }
+    windows => {
+        #[path = "interfaces/windows.rs"]
+        mod imp;
+    }
+    _ => {
+        #[path = "interfaces/unsupported.rs"]
+        mod imp;
+    }
+}
 
 pub use self::imp::interfaces;
 

@@ -65,11 +65,11 @@
 
 mod null;
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[path = "platform/pipewire/mod.rs"]
 mod pipewire;
 
-#[cfg(target_os = "windows")]
+#[cfg(windows)]
 #[path = "platform/windows/mod.rs"]
 mod windows;
 
@@ -90,9 +90,9 @@ use crate::{SharedClient, Wake};
 /// Ordered as [`AudioBackendKind::ALL`] is, best first, so the first entry is
 /// what an unconfigured livemix runs.
 pub(crate) const COMPILED: &[AudioBackendKind] = &[
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     AudioBackendKind::PipeWire,
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     AudioBackendKind::Wasapi,
     // Always. See `null`, and the note about the dispatcher never being empty.
     AudioBackendKind::Null,
@@ -149,9 +149,9 @@ pub(crate) fn statuses() -> Vec<AudioBackendStatus> {
 /// on some target nobody has.
 pub(crate) enum AudioBackend<'a> {
     Null(null::AudioBackend<'a>),
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     PipeWire(pipewire::AudioBackend<'a>),
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     Wasapi(windows::AudioBackend<'a>),
 }
 
@@ -187,11 +187,11 @@ impl<'a> AudioBackend<'a> {
             AudioBackendKind::Null => {
                 Self::Null(null::AudioBackend::new(shutdown, notify, client, icon)?)
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             AudioBackendKind::PipeWire => {
                 Self::PipeWire(pipewire::AudioBackend::new(shutdown, notify, client, icon)?)
             }
-            #[cfg(target_os = "windows")]
+            #[cfg(windows)]
             AudioBackendKind::Wasapi => {
                 Self::Wasapi(windows::AudioBackend::new(shutdown, notify, client, icon)?)
             }
@@ -209,9 +209,9 @@ impl<'a> AudioBackend<'a> {
     pub(crate) fn run(&mut self) -> Result<()> {
         match self {
             Self::Null(backend) => backend.run(),
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             Self::PipeWire(backend) => backend.run(),
-            #[cfg(target_os = "windows")]
+            #[cfg(windows)]
             Self::Wasapi(backend) => backend.run(),
         }
     }

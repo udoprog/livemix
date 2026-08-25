@@ -13,7 +13,7 @@ tracing = "0.1.41"
 
 # Only the D-Bus backend claims anything, and it is the only backend that builds
 # anywhere a session bus is expected.
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 tokio-dbus = "0.2.0"
 tokio-dbus-runtime = "0.2.0"
 
@@ -24,5 +24,5 @@ tokio-dbus-codegen = "0.2.0"
 
 # A named pipe is both halves of the answer here: whether another livemix is
 # running, and how to hand a launch to it.
-[target.'cfg(target_os = "windows")'.dependencies]
+[target.'cfg(windows)'.dependencies]
 tokio = { version = "1.45", features = ["net", "io-util"] }

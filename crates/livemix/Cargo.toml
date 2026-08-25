@@ -70,7 +70,7 @@ required-features = ["bench"]
 # the one backend that cannot be built for a target with no PipeWire to speak to:
 # `system` is epoll, eventfd and unix sockets all the way down. Same shape, and
 # the same reason, as `realtime` and `instance`.
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 pod = { path = "../pod" }
 protocol = { path = "../protocol" }
 client = { path = "../client" }
@@ -79,7 +79,7 @@ client = { path = "../client" }
 # against. `windows-sys` rather than `windows`: everything reached for here is a
 # plain C function or a COM vtable call, and the generated bindings are the whole
 # of what is wanted.
-[target.'cfg(target_os = "windows")'.dependencies]
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",

@@ -23,7 +23,7 @@ impl Header {
     /// a target without a unix socket does not build; reading one back is what
     /// the rest of the format does with it.
     #[cfg_attr(
-        not(target_os = "linux"),
+        not(unix),
         allow(dead_code, reason = "only a connection sends a message")
     )]
     #[inline]

@@ -14,7 +14,7 @@ tracing = "0.1.41"
 
 # Only the StatusNotifierItem backend talks D-Bus, and it is the only backend
 # which builds anywhere a session bus is expected.
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 tokio-dbus = "0.2.0"
 tokio-dbus-runtime = "0.2.0"
 
@@ -25,7 +25,7 @@ tokio-dbus-codegen = "0.2.0"
 
 # A message-only window, a shell notification, and an icon built from the
 # pixmaps the caller already decoded.
-[target.'cfg(target_os = "windows")'.dependencies]
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

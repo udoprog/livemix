@@ -40,16 +40,19 @@
 //! beside the three above — Linux hands out its file descriptor, which is how
 //! the PipeWire backend adds it to the same poller the graph is waited on with.
 
-#[cfg(target_os = "linux")]
-#[path = "wake/linux.rs"]
-mod imp;
-
-#[cfg(target_os = "windows")]
-#[path = "wake/windows.rs"]
-mod imp;
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-#[path = "wake/unsupported.rs"]
-mod imp;
+cfg_select! {
+    unix => {
+        #[path = "wake/unix.rs"]
+        mod imp;
+    }
+    windows => {
+        #[path = "wake/windows.rs"]
+        mod imp;
+    }
+    _ => {
+        #[path = "wake/unsupported.rs"]
+        mod imp;
+    }
+}
 
 pub use self::imp::Wake;

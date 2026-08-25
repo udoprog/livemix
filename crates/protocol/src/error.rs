@@ -66,7 +66,7 @@ impl From<AllocError> for Error {
 /// `Display` would then have to agree about a dozen cfgs, and what is being said
 /// is one thing said once.
 #[cfg_attr(
-    not(target_os = "linux"),
+    not(unix),
     allow(dead_code, reason = "only a connection can fail this way")
 )]
 #[derive(Debug)]

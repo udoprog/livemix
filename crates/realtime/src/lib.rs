@@ -57,7 +57,7 @@ pub const SUPPORTED: bool = platform::SUPPORTED;
 /// business, since only it knows how the process was launched — publishes it as
 /// `realtime_wanted`, and leaves the doing to the backend. See
 /// [`ProAudio::join`], and `AudioBackend::run`, which follows it.
-pub const SELF_MANAGED: bool = cfg!(target_os = "windows");
+pub const SELF_MANAGED: bool = cfg!(windows);
 
 /// The priority livemix asks for.
 ///
@@ -186,7 +186,7 @@ pub fn demote(thread: Thread) -> anyhow::Result<()> {
 /// crate makes.
 #[must_use = "dropping this immediately gives the scheduling straight back"]
 pub struct ProAudio {
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     handle: windows_sys::Win32::Foundation::HANDLE,
 }
 
@@ -195,7 +195,7 @@ impl ProAudio {
     ///
     /// Answers `None` where the platform has no such notion, or where it refused
     /// — the two are the same to a caller, which has nothing to do differently.
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     pub fn join() -> Option<Self> {
         use windows_sys::Win32::System::Threading::{
             AVRT_PRIORITY_CRITICAL, AvSetMmThreadCharacteristicsW, AvSetMmThreadPriority,
@@ -260,13 +260,13 @@ impl ProAudio {
     }
 
     /// Nothing to join, and that is not a failure; see the type documentation.
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(windows))]
     pub fn join() -> Option<Self> {
         None
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(windows)]
 impl Drop for ProAudio {
     fn drop(&mut self) {
         use windows_sys::Win32::System::Threading::AvRevertMmThreadCharacteristics;

@@ -85,7 +85,7 @@ pub enum ClientEvent {
     /// that decides it. So this is not unimplemented on WASAPI — there is nothing
     /// there for it to mean, and the button that sends it is disabled instead.
     #[cfg_attr(
-        not(target_os = "linux"),
+        not(unix),
         allow(dead_code, reason = "only a shared graph can drift off a quantum")
     )]
     ForceQuantum {
@@ -153,7 +153,7 @@ pub enum ClientEvent {
     /// stored in without looking the link up, and there is no row to write for
     /// this one.
     #[cfg_attr(
-        not(target_os = "linux"),
+        not(unix),
         allow(
             dead_code,
             reason = "which link was reapplied only matters where links are made one at a time"
