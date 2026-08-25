@@ -468,6 +468,25 @@ input[type='range']::-moz-range-thumb {
         color: $dark-text-color;
     }
 
+    // **A glyph on a toggle is read with the word beside it, so it takes the
+    // word's colour.** `.icon` and `.tap` each set `--icon-color` off the body
+    // text *on themselves*, which is a colour the toggle has already moved away
+    // from — on the saturated fill of an active one the label is
+    // `$dark-text-color`, and a glyph left at the body colour is near-white
+    // writing set beside black writing on one ground. The same answer
+    // `.segmented-table`'s divider gives a few rules down: what is drawn on a
+    // fill takes the colour of what is written on it.
+    //
+    // Said on the glyph rather than on the toggle, because a custom property
+    // declared on the element beats one inherited from its parent — the reason
+    // an override reaching for a whole control (`.window-btn.active`) has to be
+    // written where this one is not. A modifier still wins: `.icon.danger` is
+    // the same weight and `_icons.scss` is used after this file.
+    .icon,
+    .tap {
+        --icon-color: currentColor;
+    }
+
     @include pressable;
 }
 
