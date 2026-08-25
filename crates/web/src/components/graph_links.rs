@@ -2,15 +2,13 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use api::{
-    AudioBackendKind, ConfigKey, DevicePeriods, Direction, GlobalId, GraphLinkId, GraphNode,
-    GraphPort, PortId, QuantumControl, Rule, Style,
+    AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, Rule, Style,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::clock::BufferSizes;
 use crate::components::{Channel, SampleSource, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
@@ -172,19 +170,6 @@ fn backend_group(node: &GraphNode) -> (usize, &str) {
     (at, name)
 }
 
-/// What one device's buffer size is set to, and whether that device is also the
-/// one the desk's cycle is taken from.
-struct Period {
-    /// The size it has been asked for, or `None` for nobody having said — which
-    /// leaves it at whatever the desk asks of a device with no answer of its
-    /// own.
-    wanted: Option<u32>,
-    /// Whether the desk's cycle is this device's period. Not a reason to withold
-    /// the control — see [`GraphLinks::period_of`] — but it is what makes this
-    /// row's answer reach further than itself, which is worth saying.
-    is_clock: bool,
-}
-
 /// A column in a matrix: one channel of one livemix port, with its label and
 /// the colours that port is drawn with. A stereo port contributes a column per
 /// channel, so each side can be patched independently.
@@ -244,9 +229,6 @@ pub(crate) enum Msg {
     SetOpenWindows(OpenWindows),
     /// Something this component reads moved.
     Changed,
-    /// And something it does not read moved, which is worth saying only because
-    /// a listener has to answer with something. Nothing is redrawn.
-    Idle,
     /// A press on one cell of the matrix, which names the two ends it joins and
     /// nothing about what it would do.
     ///
@@ -263,14 +245,6 @@ pub(crate) enum Msg {
     },
     /// Narrow this window to one of livemix's own ports.
     Filter(PortId),
-    /// Open the period menu on one device, or close whichever is open.
-    ///
-    /// The device is named by the string it is published under, which is what
-    /// [`DevicePeriods`] is keyed by and what survives this session.
-    Sizes(Option<String>),
-    /// Ask the open device to run at this period, or `None` to take the ask back
-    /// and leave it at whatever the desk is asking for.
-    Pick(Option<u32>),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -297,12 +271,6 @@ pub(crate) struct GraphLinks {
     /// listener is how you stop watching.
     _ports: Listener<Change<PortId>>,
     _graph: Listener<()>,
-    /// The stored periods are read at render, so a write from another screen has
-    /// to bring this back round.
-    _configs: Listener<Change<ConfigKey>>,
-    /// And which endpoint the clock was taken off, which decides which row is
-    /// offered a period of its own — it moves as patching moves.
-    _clock: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
@@ -315,14 +283,6 @@ pub(crate) struct GraphLinks {
     /// it is the same press for as long as that cell is there. The same memo the
     /// routing matrix keeps, for the same reason.
     presses: RefCell<HashMap<(PortId, u32, GlobalId), Callback<()>>>,
-    /// The device whose period menu is open, by the name it is published under,
-    /// and the head it hangs off.
-    ///
-    /// One at a time, which is what a menu is: the anchor is a single `NodeRef`
-    /// handed to whichever head is drawing the open one, exactly as the settings
-    /// page and the toolbar each keep one for theirs.
-    sizes: Option<String>,
-    sizes_anchor: NodeRef,
 }
 
 impl Component for GraphLinks {
@@ -339,17 +299,6 @@ impl Component for GraphLinks {
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
 
-        // Only this component's own setting, and the restatement a reconnect
-        // makes. Every other application setting is somebody else's, and
-        // redrawing the widest grid in the application for one of them is work
-        // nothing asked for.
-        let _configs = global.on_config(ctx.link().callback(|change| match change {
-            Change::One(key) if key != DevicePeriods::KEY => Msg::Idle,
-            _ => Msg::Changed,
-        }));
-
-        let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
-
         let (l10n, _l10n_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetL10n))
@@ -365,15 +314,11 @@ impl Component for GraphLinks {
             _global_handle,
             _ports,
             _graph,
-            _configs,
-            _clock,
             l10n,
             _l10n_handle,
             open_windows,
             _open_windows_handle,
             presses: RefCell::new(HashMap::new()),
-            sizes: None,
-            sizes_anchor: NodeRef::default(),
         }
     }
 
@@ -469,31 +414,6 @@ impl Component for GraphLinks {
                     .show(WindowKind::Graph(GraphFilter::port(direction, port)));
 
                 false
-            }
-            Msg::Idle => false,
-            Msg::Sizes(device) => {
-                self.sizes = device;
-                true
-            }
-            Msg::Pick(period) => {
-                let Some(device) = self.sizes.take() else {
-                    return false;
-                };
-
-                // Read, changed and written whole, which is what one row
-                // holding a map means: the entry for every other device has to
-                // survive a write about this one.
-                let mut periods = self.periods();
-                periods.set(&device, period);
-
-                let Some(payload) = periods.encode() else {
-                    return true;
-                };
-
-                self.global
-                    .set_config(DevicePeriods::KEY, payload, DevicePeriods::SCOPE);
-
-                true
             }
         }
     }
@@ -604,62 +524,6 @@ impl GraphLinks {
             .clone()
     }
 
-    /// What each device has been asked to run at, as stored.
-    ///
-    /// Read out of the shared configuration rather than handed down as a prop:
-    /// it is one row read in one place, and threading it through every window
-    /// between here and the application root would be a lot of plumbing for a
-    /// setting the patchbay is the only reader of.
-    fn periods(&self) -> DevicePeriods {
-        self.global
-            .configs()
-            .borrow()
-            .get(&DevicePeriods::KEY)
-            .and_then(DevicePeriods::decode)
-            .unwrap_or_default()
-    }
-
-    /// Whether a node is one whose period is livemix's to choose, and if so what
-    /// it has been asked for.
-    ///
-    /// **Two things have to be true**, and each of them is a different way of
-    /// there being no question to ask:
-    ///
-    /// - The running backend opens its own devices
-    ///   ([`QuantumControl::PerStream`]). Under a negotiated quantum there is
-    ///   one graph size and every device on the machine runs to it, so a second
-    ///   answer would describe nothing.
-    /// - The node came out of *that* backend. The patchbay draws every node
-    ///   livemix can see, and a run published by something else is not livemix's
-    ///   to open.
-    ///
-    /// **The clock endpoint is not a third.** It was, for one commit, on the
-    /// argument that its period *is* the desk's cycle and so has a setting
-    /// already — but that made the one device whose buffer size matters most the
-    /// one device whose buffer size could not be set, and it made a size set on
-    /// a device vanish the moment something was patched out to it. On this
-    /// backend every stream is opened with a period of its own; the clock's
-    /// being the cycle as well is a consequence of it being the clock, not a
-    /// reason to take the choice away.
-    fn period_of(&self, node: &GraphNode, periods: &DevicePeriods) -> Option<Period> {
-        let clock = self.global.clock().borrow();
-
-        let control = clock.backend.map_or(QuantumControl::Negotiated, |kind| {
-            kind.capabilities().quantum
-        });
-
-        if control != QuantumControl::PerStream || node.backend_kind() != clock.backend {
-            return None;
-        }
-
-        let name = node.name()?;
-
-        Some(Period {
-            wanted: periods.get(name),
-            is_clock: clock.device.as_ref().is_some_and(|d| d.id == name),
-        })
-    }
-
     /// What to call the backend a node came out of, over the run of rows its
     /// nodes make.
     ///
@@ -708,12 +572,6 @@ impl GraphLinks {
                 </div>
             };
         }
-
-        // Read once for the whole grid rather than per node head: it is one
-        // configuration row decoded, and decoding it as many times as the
-        // machine has devices would be the widest grid in the application doing
-        // it on every render.
-        let periods = self.periods();
 
         // Whether the rows come from more than one backend, and so whether there
         // is anything for a column naming them to tell apart. **Only then**: a
@@ -925,74 +783,14 @@ impl GraphLinks {
                 // colour; see `node_color`.
                 let color = node_color(node.name().unwrap_or_default());
 
-                // **A label unless this device's own period is livemix's to
-                // choose.** What a node is wired to is the run of ticks beside
-                // it, so there was nothing here to press — but on a backend that
-                // opens its own devices the node *is* a device livemix opens,
-                // and the size it is opened at is a setting about that device
-                // and nothing else. It belongs on the thing it is about, which
-                // is this row; see `GraphLinks::period_of` for the ways there is
-                // no question to ask.
-                let title = node.name().unwrap_or_default().to_owned();
-
-                let name = match self.period_of(node, &periods) {
-                    None => html! {
-                        <span class="graph-node" {title}>
-                            <span>{node.label()}</span>
-                        </span>
-                    },
-                    Some(period) => {
-                        let device = title.clone();
-                        let open = self.sizes.as_deref() == Some(device.as_str());
-
-                        let onclick = ctx.link().callback(move |_: MouseEvent| match open {
-                            true => Msg::Sizes(None),
-                            false => Msg::Sizes(Some(device.clone())),
-                        });
-
-                        // The size it has been asked for, on the row it is about
-                        // — and nothing where nobody has asked, which is the
-                        // ordinary state and means the desk's own size. The same
-                        // chip a channel carrying more than one link wears, for
-                        // the same reason: a small number said on the thing it
-                        // is true of.
-                        let asked = period.wanted.map(|period| {
-                            html! {
-                                <span
-                                    class="matrix-carried"
-                                    title={self.l10n.msg(
-                                        "graph-period",
-                                        &args([("frames", period.to_string())]),
-                                    )}
-                                >
-                                    {period.to_string()}
-                                </span>
-                            }
-                        });
-
-                        // The clock device's answer reaches further than itself
-                        // — the desk's cycle is its period — so its press says
-                        // so rather than reading like every other row's.
-                        let hint = match period.is_clock {
-                            true => "graph-period-pick-clock",
-                            false => "graph-period-pick",
-                        };
-
-                        html! {
-                            <button
-                                type="button"
-                                class={classes!("graph-node", "graph-node-press",
-                                    open.then_some("active"))}
-                                ref={open.then(|| self.sizes_anchor.clone()).unwrap_or_default()}
-                                aria-expanded={open.to_string()}
-                                title={self.l10n.msg(hint, &args([("device", title)]))}
-                                {onclick}
-                            >
-                                <span>{node.label()}</span>
-                                {asked}
-                            </button>
-                        }
-                    }
+                // A label rather than a control: what a node is wired to is the run
+                // of ticks beside it, so there is nothing here to press.
+                let name = html! {
+                    <span
+                        class="graph-node"
+                        title={node.name().unwrap_or_default().to_owned()}>
+                        <span>{node.label()}</span>
+                    </span>
                 };
 
                 let mut group_rows = Vec::with_capacity(group.len());
@@ -1105,58 +903,13 @@ impl GraphLinks {
         // the tick under it.
         let style = format!("grid-template-columns: repeat({width}, max-content);");
 
-        // The same menu the toolbar and the clock page open, asked about one
-        // device instead of about the desk: the sizes, and what each is worth in
-        // latency, are described in exactly one place. Rendered beside the grid
-        // rather than inside a cell of it — it hangs off its head by the anchor,
-        // and a menu inside a `grid` cell would be laid out as one.
-        let sizes = self.sizes.as_deref().map(|device| {
-            let link = ctx.link();
-
-            // The rate the *desk* is running at, which is what turns a size into
-            // a latency. One rate for every endpoint by construction: livemix
-            // asks the engine to convert into the clock's, so a device's own
-            // period is that many frames of the same seconds.
-            let rate = self.global.clock().borrow().rate;
-
-            // What this device has been asked for, and `None` where nobody has
-            // asked — which the menu marks as `Auto` and is the honest reading:
-            // there is no number set, and it is running at whatever the desk is
-            // asking for.
-            let quantum = periods.get(device);
-
-            // **And what this device will actually take**, which is the whole
-            // point of the menu hanging off a device's own row: a list of powers
-            // of two is a list about nothing in particular, and this one is
-            // about the endpoint whose name is on the button.
-            let reports = rows
-                .iter()
-                .map(|row| row.node)
-                .find(|node| node.name() == Some(device))
-                .and_then(api::GraphNode::periods);
-
-            html! {
-                <BufferSizes
-                    anchor={self.sizes_anchor.clone()}
-                    {quantum}
-                    {rate}
-                    periods={reports}
-                    on_pick={link.callback(Msg::Pick)}
-                    on_close={link.callback(|()| Msg::Sizes(None))}
-                />
-            }
-        });
-
         html! {
             // No heading: the window this is in is titled after it, and saying
             // it twice costs a row of the matrix's height to do so.
-            <>
-                <section {class} {style}>
-                    {header}
-                    {for body}
-                </section>
-                {sizes}
-            </>
+            <section {class} {style}>
+                {header}
+                {for body}
+            </section>
         }
     }
 }

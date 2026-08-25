@@ -528,6 +528,24 @@ clock-auto-hint-device = Let livemix pick, which is the shortest period each dev
 clock-rounded = Running at { $running } frames rather than { $frames }: this device counts in multiples of { $fundamental }, so a size that is not one is rounded down to the multiple below it. Set a multiple of { $fundamental } to get exactly what you ask for.
 clock-out-of-range = { $frames } frames is outside what this machine reports it will run — { $min } to { $max }. The setting is kept as it is: whatever is running will use the nearest size it takes, and if this size becomes reachable again — another device, another daemon — livemix will use it.
 clock-custom = A size that is not on the list, in frames. Powers of two are what the list offers because that is what most devices and applications think in, but a device may count in multiples of something else, and a graph will take anything inside its limits.
+# The per-device buffer size, under the desk's own on a backend that opens its
+# own devices. A picker rather than a row per device: a machine has as many
+# endpoints as it has, and the form is one control per row.
+clock-device = Device
+clock-device-hint = Which device to set a buffer size for. livemix opens every device the desk is patched to, and each one takes a size of its own — so a microphone that will not go below 480 frames and an interface that will take 144 need not be asked for the same number. A device with no size of its own uses the buffer size above.
+clock-device-pick = Choose a device
+clock-device-none = No devices to configure yet. This backend opens the machine's own devices, and none has been reported — either the audio thread has not started, or the machine has no sound card livemix can see.
+# Which way audio goes through a device, in the picker. A sound card is
+# published twice — once to play into and once to read from — and Windows gives
+# both the same friendly name, so the list has the same row twice without this.
+clock-device-playback = { $device } — playback
+clock-device-capture = { $device } — capture
+# The size shown on a device's row in the picker, where it has one of its own.
+clock-device-at = { $device } — { $frames } frames
+clock-device-size = Device buffer size
+clock-device-size-hint = What livemix opens { $device } at. Smaller means less latency through this device and less time for each of its wakeups to be served in; larger means the opposite. Only the sizes this device will actually run at are offered — it counts in units of its own, so most round numbers are not among them. Leave it on the desk's size unless this device needs something different from the rest.
+clock-device-desk = The desk's buffer size
+clock-device-range = Device period range
 clock-enforce = Enforce while running
 clock-enforce-hint = Apply the buffer size on startup, and again whenever anything else moves the graph off it, including releasing the graph again if the size is Auto. With this off, the size is only applied when you ask for it: with Apply once below, or by picking a size from the toolbar.
 clock-apply = Apply once
@@ -999,15 +1017,6 @@ graph-filter-port = Show only this port
 graph-no-ports = No ports available
 graph-backend-unknown = Unknown backend
 graph-carried = This channel carries { $count } links
-# On a backend that opens its own devices, the head of a device's run of rows is
-# a press that sets what livemix opens *that* device at. Not on the device the
-# clock is taken from — its period is the desk's block size, which the clock page
-# sets — and not on a backend that shares one graph quantum.
-graph-period-pick = Buffer size for { $device }. livemix opens this device at whatever size is set here, which decides how much latency it adds and how much of a late wake it can absorb. Auto is whatever the desk is asking for, which is what every device with no size of its own gets.
-# The same press on the device the desk's cycle is taken from, where the answer
-# reaches past the device that gave it.
-graph-period-pick-clock = Buffer size for { $device }, which is also the device the desk takes its cycle from — so this is the number every cycle is that many frames of, and every other device is squared against it. Auto is whatever the desk is asking for.
-graph-period = Opened at { $frames } frames
 
 ## Link rules (rules.rs)
 

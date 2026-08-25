@@ -36,6 +36,8 @@ const NODE_DESCRIPTION: &str = "node.description";
 const PORT_NAME: &str = "port.name";
 /// The `object.path` property, which both nodes and ports may carry.
 const OBJECT_PATH: &str = "object.path";
+/// The `media.class` property: which way audio goes through a node.
+const MEDIA_CLASS: &str = "media.class";
 /// The `audio.channel` property, which only audio ports carry.
 const AUDIO_CHANNEL: &str = "audio.channel";
 
@@ -423,6 +425,24 @@ impl GraphNode {
     #[inline]
     pub fn backend_kind(&self) -> Option<AudioBackendKind> {
         self.backend()?.parse().ok()
+    }
+
+    /// Which way audio goes through this node, as its `media.class` says.
+    ///
+    /// **A sink is something you play *into*, so its direction is `Input`** —
+    /// the same inversion the rest of livemix makes, and the reason it is worth
+    /// answering here rather than at each reader: a node's class is a word about
+    /// the device and every caller wants it as a direction.
+    ///
+    /// `None` for a node that publishes no class, or one whose class is neither
+    /// — a MIDI node, a video node, something a newer server invented.
+    #[inline]
+    pub fn direction(&self) -> Option<Direction> {
+        match self.props.get(MEDIA_CLASS)? {
+            class if class.contains("Sink") => Some(Direction::Input),
+            class if class.contains("Source") => Some(Direction::Output),
+            _ => None,
+        }
     }
 
     /// What periods this node's device will run at, where it said. See

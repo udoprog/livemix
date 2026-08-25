@@ -544,10 +544,38 @@ impl<'a> AudioBackend<'a> {
                 let reported = carried.stream.periods();
 
                 let rate = carried.stream.layout().rate;
-                let duration = carried
-                    .stream
-                    .period()
-                    .context("asking the render period")? as usize;
+
+                // **What the mixer runs at, which is a setting and not a
+                // device's answer.**
+                //
+                // It was this endpoint's period, which made the desk's cycle
+                // whichever device happened to be picked as the clock — so
+                // patching the main output somewhere else changed the block
+                // size, the latency and the DSP load, and nothing said why. It
+                // also meant a device that rounds a request put the whole mixer
+                // on a size nobody chose.
+                //
+                // Nothing else had to change for this: the transport already
+                // runs a cycle only when every input holds a whole block and the
+                // clock's output has room for one (`ready_for`), already runs
+                // several cycles for one wakeup that brought several blocks'
+                // worth, and `pump_out` already gives a device however much it
+                // asked for rather than a block. The two sizes were *allowed* to
+                // disagree for every endpoint but this one.
+                //
+                // `Auto` still takes the clock endpoint's own period, and that
+                // is not the old coupling coming back: `Auto` is livemix picking
+                // the size, and the device the desk is played through is the
+                // best thing to pick it from.
+                let duration = match quantum {
+                    Some(quantum) => clamp_cycle(quantum),
+                    None => clamp_cycle(
+                        carried
+                            .stream
+                            .period()
+                            .context("asking the render period")?,
+                    ),
+                };
 
                 // The clock is always a render endpoint opened the ordinary way
                 // round, so the name it is published under is its own id — no
@@ -611,6 +639,17 @@ impl<'a> AudioBackend<'a> {
             );
             spare.clear();
         }
+
+        // **Said out loud because the two are now different numbers.** The cycle
+        // is a setting and a device's period is the device's answer, so a log
+        // that only printed the second would leave the first to be inferred from
+        // a size that may have been rounded on the way in.
+        tracing::debug!(
+            rate,
+            cycle = duration,
+            wanted = ?quantum,
+            "The desk is running at"
+        );
 
         let mut endpoints = Endpoints::new(rate, duration);
 
@@ -884,6 +923,25 @@ fn publish_clock(
     });
 }
 
+/// Hold a cycle length inside what the mixer is actually provisioned for.
+///
+/// **The one bound that is not about a device.** `MAX_BLOCK_FRAMES` is how much
+/// realtime buffer every strip on the control plane has, and a cycle past it is
+/// one the mixer would write off the end of its own arrays — so it is a hard
+/// ceiling rather than a preference. A stored size is already held to it by
+/// `GraphConfig`; a *device's* period is not held to anything livemix decided,
+/// which is what this is for.
+///
+/// The floor is [`GraphConfig::MIN_QUANTUM`] for the reason it is the floor
+/// there: below it the cycle is shorter than the wakeup jitter of a
+/// general-purpose kernel, and the only thing that grows is the xrun count.
+fn clamp_cycle(frames: u32) -> usize {
+    frames.clamp(
+        api::GraphConfig::MIN_QUANTUM,
+        api::GraphConfig::MAX_QUANTUM,
+    ) as usize
+}
+
 /// What one endpoint is opened at, and whether the stream already open on it is
 /// still the right size.
 ///
@@ -1022,7 +1080,32 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::stream::Periods;
-    use super::{Ask, FALLBACK_RATE, Reading};
+    use super::{Ask, FALLBACK_RATE, Reading, clamp_cycle};
+
+    /// **The cycle is held to what the mixer is provisioned for, wherever it
+    /// came from.** A stored size is already held there by `GraphConfig`; a
+    /// device's own period, which is what `Auto` runs the desk at, is held to
+    /// nothing livemix decided — and a cycle past `MAX_BLOCK_FRAMES` is one the
+    /// mixer writes off the end of its own arrays.
+    #[test]
+    fn a_cycle_is_held_to_what_the_mixer_is_provisioned_for() {
+        let (min, max) = (
+            api::GraphConfig::MIN_QUANTUM as usize,
+            api::GraphConfig::MAX_QUANTUM as usize,
+        );
+
+        assert_eq!(clamp_cycle(1), min);
+        assert_eq!(clamp_cycle(u32::MAX), max);
+
+        // And an ordinary size is passed through, which is every real one.
+        for frames in [48, 128, 144, 240, 480, 1024, 4096] {
+            assert_eq!(clamp_cycle(frames), frames as usize);
+        }
+
+        // The ceiling is the buffer the control plane actually has; `lib.rs`
+        // asserts the two are one number, and this is the other end of it.
+        assert_eq!(max, crate::MAX_BLOCK_FRAMES);
+    }
 
     /// A stored map, as the configuration row holds it.
     fn periods(entries: impl IntoIterator<Item = (&'static str, u32)>) -> api::DevicePeriods {

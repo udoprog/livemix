@@ -225,6 +225,14 @@ pub(crate) enum Msg {
     ToggleSizes(bool),
     /// Want this quantum, or `None` to leave the graph to negotiate its own.
     SetQuantum(Option<u32>),
+    /// Look at another device's own buffer size, by the name it is published
+    /// under. The empty string is the row that stands for none of them.
+    PickDevice(String),
+    /// Open or close the selected device's buffer size menu.
+    ToggleDeviceSizes(bool),
+    /// Ask the selected device to run at this period, or `None` to take the ask
+    /// back and leave it at whatever the desk is asking for.
+    SetDevicePeriod(Option<u32>),
     /// Want this rate in Hz, or `None` to take whatever is settled on.
     SetRate(Option<u32>),
     SetEnforce(bool),
@@ -332,6 +340,20 @@ pub(crate) struct Settings {
     /// Whether the buffer size menu is open, and the button it hangs off.
     sizes_open: bool,
     sizes_anchor: NodeRef,
+    /// Which device the per-device row below the desk's size is about, by the
+    /// name it is published under, and the same two for *its* menu.
+    ///
+    /// **One device at a time, which is what the picker is for.** A machine has
+    /// as many endpoints as it has, and the form is one control per row — so the
+    /// list of devices is a control and what it selects is the row under it,
+    /// rather than the page growing a row per sound card.
+    ///
+    /// Empty is nothing chosen, which is where the page starts: a device's
+    /// buffer size is a thing to go looking for, and offering one before it has
+    /// been asked for would be the page naming an arbitrary endpoint.
+    device: String,
+    device_sizes_open: bool,
+    device_sizes_anchor: NodeRef,
     /// The window itself, and whether it is too narrow to hold a page beside
     /// the rail of tabs. Measured rather than guessed from the viewport: the
     /// same window is wide in the centre dock and narrow at the side.
@@ -398,6 +420,9 @@ impl Component for Settings {
             _view_handle,
             sizes_open: false,
             sizes_anchor: NodeRef::default(),
+            device: String::new(),
+            device_sizes_open: false,
+            device_sizes_anchor: NodeRef::default(),
             root: NodeRef::default(),
             width: SizeWatch::new(),
             narrow: false,
@@ -550,6 +575,50 @@ impl Component for Settings {
                     },
                 );
                 redraw
+            }
+            Msg::PickDevice(device) => {
+                if self.device == device {
+                    return false;
+                }
+
+                self.device = device;
+
+                // A menu standing open over a row that is now about another
+                // device would be a press landing somewhere nobody aimed it.
+                self.device_sizes_open = false;
+                true
+            }
+            Msg::ToggleDeviceSizes(open) => {
+                if self.device_sizes_open == open {
+                    return false;
+                }
+
+                self.device_sizes_open = open;
+                true
+            }
+            Msg::SetDevicePeriod(period) => {
+                // Picking closes the menu, exactly as the desk's own size does.
+                let redraw = mem::take(&mut self.device_sizes_open);
+
+                if self.device.is_empty() {
+                    return redraw;
+                }
+
+                // Read, changed and written whole: one row holds every device's
+                // answer, so the entry for all the others has to survive a write
+                // about this one.
+                let mut periods = self.device_periods();
+                periods.set(&self.device, period);
+
+                if let Some(payload) = periods.encode() {
+                    self.global.set_config(
+                        api::DevicePeriods::KEY,
+                        payload,
+                        api::DevicePeriods::SCOPE,
+                    );
+                }
+
+                true
             }
             Msg::SetRate(rate) => self.store_graph(
                 ctx,
@@ -1087,6 +1156,15 @@ impl Settings {
                 // bigger fact than one it rounded.
                 {self.out_of_range(wanted, &clock)}
                 {self.rounded(wanted, &clock)}
+
+                // **Directly under the size it is the exception to.** The row
+                // above is what a device with no answer of its own is asked for;
+                // this is where one is given an answer. Only on a backend that
+                // opens its own devices — a graph has one quantum and every
+                // device runs to it, so there is no second answer to give.
+                if !shared_graph {
+                    {self.device_setting(ctx, &clock)}
+                }
 
                 // **Beside the size, because they are one question asked twice.**
                 // Neither says anything about latency alone — a size is a number
@@ -2491,6 +2569,205 @@ impl Settings {
             .set_config(api::ServerConfig::KEY, payload, api::ServerConfig::SCOPE);
     }
 
+    /// The device picker, and the buffer size of whichever device it names.
+    ///
+    /// **Only where livemix opens its own devices.** A graph has one quantum
+    /// that every device on the machine runs to, so there is no second answer to
+    /// put here and a picker would be offering to set something that does not
+    /// exist.
+    ///
+    /// It sits under the desk's own size because that is the relationship: the
+    /// size above is what a device with no answer of its own is asked for, and
+    /// this is where one is given an answer. Two rows rather than a list as long
+    /// as the machine's device count — the form is one control per row, and a
+    /// picker is what turns a list into one.
+    fn device_setting(&self, ctx: &Context<Self>, clock: &api::GraphClockEvent) -> Html {
+        let link = ctx.link();
+        let devices = self.devices(clock.backend);
+
+        if devices.is_empty() {
+            return html! {
+                <span class="form-hint">{self.l10n.text("clock-device-none")}</span>
+            };
+        }
+
+        // The row that stands for none of them, and where the page starts: a
+        // device's buffer size is something to go looking for, and naming one
+        // before it has been asked for would be the page picking an endpoint out
+        // of a hat.
+        let mut options = vec![Choice::new(String::new(), self.l10n.text("clock-device-pick"))];
+
+        let stored = self.device_periods();
+
+        for device in &devices {
+            // **Which way audio goes through it, because the name does not say.**
+            // A sound card is published twice — once to play into and once to
+            // read from — and Windows gives both the same friendly name, so a
+            // list of descriptions alone has the same row twice with nothing
+            // choosing between them.
+            //
+            // A sink is played into, so its direction is `Input`; that inversion
+            // is the graph's and is why this reads backwards until it is said
+            // out loud.
+            let label = match device.direction {
+                Some(api::Direction::Input) => AttrValue::from(self.l10n.msg(
+                    "clock-device-playback",
+                    &args([("device", device.label.clone())]),
+                )),
+                Some(api::Direction::Output) => AttrValue::from(self.l10n.msg(
+                    "clock-device-capture",
+                    &args([("device", device.label.clone())]),
+                )),
+                None => AttrValue::from(device.label.clone()),
+            };
+
+            // What it has been asked for, on the row that names it, so the
+            // picker says which devices have an answer without being opened one
+            // at a time.
+            let label = match stored.get(&device.name) {
+                Some(period) => AttrValue::from(self.l10n.msg(
+                    "clock-device-at",
+                    &args([("device", label.to_string()), ("frames", period.to_string())]),
+                )),
+                None => label,
+            };
+
+            options.push(Choice::new(device.name.clone(), label));
+        }
+
+        let picker = html! {
+            <Select<String>
+                current={self.device.clone()}
+                {options}
+                prompt={self.l10n.text("clock-device")}
+                help={self.l10n.text("clock-device-hint")}
+                test="clock-device"
+                onchange={link.callback(Msg::PickDevice)}
+            />
+        };
+
+        let Some(chosen) = devices.iter().find(|device| device.name == self.device) else {
+            return html! {
+                <>{self.setting("clock-device", "clock-device-hint", picker, None)}</>
+            };
+        };
+
+        let (name, label) = (&chosen.name, &chosen.label);
+
+        // What this device says it will take, so its menu offers sizes it takes
+        // rather than the powers of two everything else thinks in.
+        let reports = self
+            .global
+            .graph_nodes()
+            .borrow()
+            .values()
+            .find(|node| node.name() == Some(name.as_str()))
+            .and_then(api::GraphNode::periods);
+
+        let wanted = stored.get(name);
+        let open = self.device_sizes_open;
+
+        let menu = open.then(|| {
+            html! {
+                <BufferSizes
+                    anchor={self.device_sizes_anchor.clone()}
+                    quantum={wanted}
+                    rate={clock.rate}
+                    periods={reports}
+                    on_pick={link.callback(Msg::SetDevicePeriod)}
+                    on_close={link.callback(|()| Msg::ToggleDeviceSizes(false))}
+                />
+            }
+        });
+
+        let size_label = match wanted {
+            Some(period) => AttrValue::from(
+                self.l10n
+                    .msg("clock-frames", &args([("frames", period.to_string())])),
+            ),
+            // Not `Auto`, which on the desk's own row means livemix picking. Here
+            // it means this device has no answer of its own and takes the desk's,
+            // which is a different sentence and a number somebody can go and read
+            // one row up.
+            None => self.l10n.text("clock-device-desk"),
+        };
+
+        // The range it reports, said where the size is picked. A device is the
+        // one place these numbers are a *list* rather than a window, so the row
+        // that says so belongs beside the menu they decide the contents of.
+        let range = reports.map(|periods| {
+            self.reading(
+                "clock-device-range",
+                AttrValue::from(self.l10n.msg(
+                    "clock-limits-value-step",
+                    &args([
+                        ("min", periods.min.to_string()),
+                        ("max", periods.max.to_string()),
+                        ("step", periods.fundamental.to_string()),
+                    ]),
+                )),
+            )
+        });
+
+        html! {
+            <>
+                {self.setting("clock-device", "clock-device-hint", picker, None)}
+
+                <div
+                    class="form-field"
+                    title={self.l10n.text("settings-reset-hint")}
+                    ondblclick={link.callback(|event: MouseEvent| {
+                        event.prevent_default();
+                        Msg::SetDevicePeriod(None)
+                    })}
+                >
+                    <label class="form-label">
+                        {self.l10n.text("clock-device-size")}
+                        <Help text={AttrValue::from(self.l10n.msg(
+                            "clock-device-size-hint",
+                            &args([("device", label.clone())]),
+                        ))} />
+                    </label>
+                    <button
+                        ref={self.device_sizes_anchor.clone()}
+                        type="button"
+                        class="btn value-select fill"
+                        aria-haspopup="menu"
+                        aria-expanded={open.to_string()}
+                        data-test="clock-device-size"
+                        onclick={link.callback(move |_: MouseEvent| Msg::ToggleDeviceSizes(!open))}
+                    >
+                        <span class="fill">{size_label}</span>
+                        <span class="icon chevron-down" />
+                    </button>
+                    {menu}
+                </div>
+
+                {range}
+            </>
+        }
+    }
+
+    /// What each device has been asked to run at, as stored.
+    ///
+    /// Read out of the shared configuration rather than handed down as a prop,
+    /// for the reason the patchbay read it that way: it is one row decoded in
+    /// one place, and threading it through every window between here and the
+    /// application root would be plumbing for a setting two pages read.
+    fn device_periods(&self) -> api::DevicePeriods {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::DevicePeriods::KEY)
+            .and_then(api::DevicePeriods::decode)
+            .unwrap_or_default()
+    }
+
+    /// Every device livemix could open, as the picker lists them.
+    fn devices(&self, backend: Option<api::AudioBackendKind>) -> Vec<Device> {
+        devices_of(self.global.graph_nodes().borrow().values(), backend)
+    }
+
     /// Store what livemix wants of the clock. Storing is not applying: what
     /// reaches the graph is the force below, or enforcement.
     fn store_graph(&mut self, ctx: &Context<Self>, next: GraphConfig) -> bool {
@@ -2639,6 +2916,56 @@ fn routing_label(routing: SoloRouting) -> &'static str {
     }
 }
 
+/// Every device livemix could open, as the buffer-size picker lists them: the
+/// name it is published under, and what a person calls it.
+///
+/// **Only the running backend's**, because only those are devices livemix opens.
+/// The graph model holds every node livemix can *see* — under PipeWire that is
+/// every application on the machine with a port — and none of the rest has a
+/// buffer size that is livemix's to set. Matched on the backend rather than on
+/// `media.class`, since the question is who opens the device and not what kind
+/// of thing it is.
+///
+/// Sorted by what is read rather than by the identifier, which on Windows is a
+/// GUID and orders by nothing anybody can see. Ties broken by the identifier, so
+/// two devices with one name still come out in a stable order rather than
+/// swapping places between renders.
+fn devices_of<'a>(
+    nodes: impl Iterator<Item = &'a api::GraphNode>,
+    backend: Option<api::AudioBackendKind>,
+) -> Vec<Device> {
+    let mut devices = nodes
+        .filter(|node| node.backend_kind() == backend)
+        .filter_map(|node| {
+            Some(Device {
+                name: node.name()?.to_owned(),
+                label: node.label(),
+                direction: node.direction(),
+            })
+        })
+        .collect::<Vec<_>>();
+
+    devices.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.name.cmp(&b.name)));
+    devices
+}
+
+/// One device the picker offers.
+///
+/// **The direction is carried because the label alone does not tell two devices
+/// apart.** A sound card is published as a render endpoint and a capture
+/// endpoint, and Windows gives both the same friendly name — so a list built
+/// from descriptions has `Line 1 (Virtual Audio Cable)` twice, and nothing on
+/// screen says which of them a size would be set on. Found by looking, on a
+/// machine with four virtual cables on it.
+struct Device {
+    /// The name it is published under, which is what a stored size is keyed by.
+    name: String,
+    /// What a person calls it.
+    label: String,
+    /// Which way audio goes through it, or `None` for a node that did not say.
+    direction: Option<api::Direction>,
+}
+
 /// Whether the clock page's two remedies are live: holding the size against
 /// whatever else moves it, and writing it to the clock now.
 ///
@@ -2664,7 +2991,120 @@ fn remedies(control: api::QuantumControl, writable: bool, at_wanted: bool) -> (b
 
 #[cfg(test)]
 mod tests {
-    use super::{SettingsTab, remedies};
+    use super::{SettingsTab, devices_of, remedies};
+
+    /// A node as a backend publishes one: the name a link is written against,
+    /// what a person reads, which way audio goes through it, and which backend
+    /// it came out of.
+    fn node(
+        at: u32,
+        name: &str,
+        label: &str,
+        class: &str,
+        backend: api::AudioBackendKind,
+    ) -> api::GraphNode {
+        api::GraphNode {
+            id: api::GlobalId::new(at),
+            props: [
+                ("node.name", name),
+                ("node.description", label),
+                ("media.class", class),
+                (api::graph::BACKEND, backend.name()),
+            ]
+            .into_iter()
+            .collect(),
+        }
+    }
+
+    /// **The picker lists the devices livemix opens, and nothing else.** The
+    /// graph model holds every node livemix can see — under PipeWire that is
+    /// every application on the machine with a port — and a buffer size is only
+    /// livemix's to set on the ones it opens itself.
+    #[test]
+    fn only_the_running_backends_devices_can_be_configured() {
+        let nodes = [
+            node(1, "{guid-b}", "Speakers", "Audio/Sink", api::AudioBackendKind::Wasapi),
+            node(
+                2,
+                "alsa_output.x",
+                "Line out",
+                "Audio/Sink",
+                api::AudioBackendKind::PipeWire,
+            ),
+            node(3, "{guid-a}", "Line In", "Audio/Source", api::AudioBackendKind::Wasapi),
+        ];
+
+        let listed = devices_of(nodes.iter(), Some(api::AudioBackendKind::Wasapi));
+
+        // Read in the order a person reads them, not by an identifier that on
+        // Windows is a GUID.
+        assert_eq!(
+            listed.iter().map(|d| d.label.as_str()).collect::<Vec<_>>(),
+            ["Line In", "Speakers"]
+        );
+
+        // And a backend that is not running has no devices to offer, which is
+        // what the page draws its "nothing to configure" hint from.
+        assert!(devices_of(nodes.iter(), None).is_empty());
+    }
+
+    /// **A sound card is two devices with one name, and the list has to tell
+    /// them apart.** Found by opening the page on a machine with four virtual
+    /// cables on it: every one of them was listed twice, identically, and
+    /// nothing on screen said which of the two a size would be set on.
+    ///
+    /// The direction is what tells them apart, and it is inverted the way the
+    /// whole graph model inverts it: a **sink** is something you play *into*, so
+    /// it is the `Input` and the playback device.
+    #[test]
+    fn one_sound_card_is_two_devices_and_the_list_says_which() {
+        let nodes = [
+            node(
+                1,
+                "{render-guid}",
+                "Line 1 (Virtual Audio Cable)",
+                "Audio/Sink",
+                api::AudioBackendKind::Wasapi,
+            ),
+            node(
+                2,
+                "{capture-guid}",
+                "Line 1 (Virtual Audio Cable)",
+                "Audio/Source",
+                api::AudioBackendKind::Wasapi,
+            ),
+        ];
+
+        let listed = devices_of(nodes.iter(), Some(api::AudioBackendKind::Wasapi));
+
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].label, listed[1].label, "one name, two devices");
+
+        let directions = listed.iter().map(|d| d.direction).collect::<Vec<_>>();
+
+        assert!(
+            directions.contains(&Some(api::Direction::Input))
+                && directions.contains(&Some(api::Direction::Output)),
+            "the two are not told apart: {directions:?}"
+        );
+    }
+
+    /// **Two devices with one name still come out in a stable order.** A machine
+    /// with a pair of identical interfaces is the ordinary case this is about,
+    /// and a list that swapped them between renders would move the row under
+    /// somebody's pointer.
+    #[test]
+    fn devices_sharing_a_name_are_still_ordered() {
+        let nodes = [
+            node(1, "{guid-b}", "Scarlett 2i2", "Audio/Sink", api::AudioBackendKind::Wasapi),
+            node(2, "{guid-a}", "Scarlett 2i2", "Audio/Sink", api::AudioBackendKind::Wasapi),
+        ];
+
+        let listed = devices_of(nodes.iter(), Some(api::AudioBackendKind::Wasapi));
+
+        assert_eq!(listed[0].name, "{guid-a}");
+        assert_eq!(listed[1].name, "{guid-b}");
+    }
 
     /// **What livemix ships expecting still works.** Every control on the clock
     /// page is there for a graph whose size other clients can move, and the
