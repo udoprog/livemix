@@ -8267,12 +8267,12 @@ mod tests {
     };
 
     use super::{
-        AnalyzerRange, Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide,
-        DspView, FIRST_VIEW, GraphFilter, Release, ResizeEdges, RoutingFilter, RulesFilter,
-        Section, SettingsTab, SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front,
-        centered, contained, decode_dock, decode_layout, decode_window, dock_insertion_index,
-        dock_window_at, encode_dock, encode_layout, encode_window, order_in_stack, resized,
-        resized_dock, resized_stack, sort_for_render, stack_shares,
+        Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
+        GraphFilter, Release, ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab,
+        SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, centered, contained,
+        decode_dock, decode_layout, decode_window, dock_insertion_index, dock_window_at,
+        encode_dock, encode_layout, encode_window, order_in_stack, resized, resized_dock,
+        resized_stack, sort_for_render, stack_shares,
     };
 
     /// A stored payload, as the column holds it. Written out as JSON in these
@@ -8479,7 +8479,10 @@ mod tests {
                 },
                 rta_attack: Attack::Slow,
                 rta_release: Release::Fast,
-                rta_range: Some(AnalyzerRange::Db120),
+                // A range that is none of the offered ones, since a window may
+                // now be pinned to a typed one and that is the row worth
+                // guarding.
+                rta_range: Some(66),
                 selected: Some(PluginId::new(21)),
                 section: Some(Section::Band(2)),
                 ..window()
@@ -8504,7 +8507,7 @@ mod tests {
         assert_eq!(stored.ui.rta_release, Release::Fast);
         // Unset is *the setting*, so a window that has asked for a range of its
         // own has to come back holding it rather than as one that never asked.
-        assert_eq!(stored.ui.rta_range, Some(AnalyzerRange::Db120));
+        assert_eq!(stored.ui.rta_range, Some(66));
         assert_eq!(stored.ui.selected, Some(PluginId::new(21)));
         assert_eq!(stored.ui.section, Some(Section::Band(2)));
     }

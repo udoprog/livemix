@@ -66,7 +66,10 @@ pub(crate) use self::clear_solo::ClearSolo;
 mod seam;
 
 mod rta;
-pub(crate) use self::rta::{AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Rta, RtaView};
+pub(crate) use self::rta::{
+    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, MAX_RANGE, MIN_RANGE, RANGE_CHOICES, Rta,
+    RtaView, range_label,
+};
 
 mod plugin_curve;
 

@@ -34,8 +34,8 @@ use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Choice, NumberField, Select, Switch, TapSelect,
-    TextInput, include_current,
+    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Choice, MAX_RANGE, MIN_RANGE, NumberField,
+    RANGE_CHOICES, Select, Switch, TapSelect, TextInput, include_current, range_label,
 };
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
@@ -912,32 +912,69 @@ impl Settings {
         let link = ctx.link();
         let fresh = AnalyzerConfig::default();
 
-        // **The two answers on this page carry a name as well as a label.**
-        // Both are also a run of chips beside a plot, which a browser test
-        // presses by the same name — so the page and the panel are reached the
-        // same way, and the scheme's own label is a word in whatever language
-        // the page is being read in.
-        let ranges = AnalyzerRange::ALL
+        // **The answers on this page carry a name as well as a label**, so a
+        // browser test reaches them without knowing the language the page is
+        // read in — and the scheme's own label is a word that is translated
+        // where the range's is a number with a unit and is not.
+        let mut ranges = RANGE_CHOICES
             .into_iter()
-            .map(|value| Choice::new(value, value.label()).key(value.test_name()))
-            .collect();
+            .map(|value| Choice::new(value, range_label(value)).key(value.to_string()))
+            .collect::<Vec<_>>();
+
+        // Or a typed range leaves the button naming nothing, which reads as the
+        // setting having been lost. See `include_current`.
+        include_current(
+            &mut ranges,
+            config.range,
+            range_label(config.range),
+            config.range.to_string(),
+        );
 
         let schemes = AnalyzerScheme::ALL
             .into_iter()
             .map(|value| Choice::new(value, self.l10n.text(value.label())).key(value.test_name()))
             .collect();
 
+        // **A nearly closed set, so its menu carries a field**: the five offered
+        // are the ranges a spectrum is usually read over, and a range is a
+        // number with nothing to choose between, so the one time none of them is
+        // right the answer is typed. The same shape the buffer size and the
+        // sample rate already take; see `Settings::chooser_with`.
+        let range_field = {
+            let onchange = link.callback(Msg::SetAnalyzerRange);
+            let current = config.range;
+
+            Callback::from(move |close: Callback<()>| {
+                let onchange = onchange.clone();
+
+                let on_commit = Callback::from(move |range: AnalyzerRange| {
+                    close.emit(());
+                    onchange.emit(range);
+                });
+
+                html! {
+                    <NumberField<AnalyzerRange>
+                        value={Some(current)}
+                        min={MIN_RANGE}
+                        max={MAX_RANGE}
+                        {on_commit}
+                        title={AttrValue::from("dB")}
+                        test="analyzer-range-custom"
+                    />
+                }
+            })
+        };
+
         html! {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("analyzer-global-hint")}</span>
 
-                // A value, like the headroom's, so its row reads the number
-                // rather than a word to translate; see `AnalyzerRange::label`.
-                {self.chooser("analyzer-range", "analyzer-range-hint",
+                {self.chooser_with("analyzer-range", "analyzer-range-hint",
                     ranges,
                     config.range,
                     link.callback(Msg::SetAnalyzerRange),
-                    link.callback(move |()| Msg::SetAnalyzerRange(fresh.range)))}
+                    link.callback(move |()| Msg::SetAnalyzerRange(fresh.range)),
+                    Some(range_field))}
 
                 {self.chooser("analyzer-scheme", "analyzer-scheme-hint",
                     schemes,

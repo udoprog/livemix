@@ -12,6 +12,18 @@ use e2e::prelude::*;
 /// The settings row of the toolbar's windows menu, and the tabs that open
 /// two of the pages.
 const SETTINGS_ENTRY: &str = "toolbar-settings";
+
+/// The analyzer page, its range row, and the field in that row's menu for a
+/// depth none of the offered ones is.
+const ANALYZER_TAB: &str = "[data-test='settings-tab-analyzer']";
+const ANALYZER_RANGE: &str = "[data-test='analyzer-range']";
+const ANALYZER_RANGE_CUSTOM: &str = "[data-test='analyzer-range-custom']";
+
+/// How many depths are offered by name. Written out rather than read from
+/// `rta::RANGE_CHOICES`, which is `pub(crate)` to the frontend: what a test
+/// asserts is what the page shows, and a count taken from the code under test
+/// would agree with it however wrong both were.
+const RANGE_CHOICES: usize = 5;
 const SOLO_TAB: &str = "[data-test='settings-tab-solo']";
 const LAYOUT_TAB: &str = "[data-test='settings-tab-layout']";
 const TRACKS_TAB: &str = "[data-test='settings-tab-tracks']";
@@ -169,6 +181,47 @@ pub async fn a_buffer_size_that_is_not_offered_is_typed(
         showing.contains("300"),
         "the button shows {showing:?} after 300 was typed into the field"
     );
+
+    Ok(())
+}
+
+/// **A range is a number, so the one time none of the offered five is right the
+/// answer is typed.** It was a closed enum of exactly those five, which is a
+/// setting that cannot say -66 — and unlike a scheme or a tap point there is
+/// nothing here to choose *between*: the answer is a depth, and every depth
+/// between the bounds is a real one.
+///
+/// The same shape the buffer size and the sample rate already take, which is
+/// what this asserts by pressing it the same way.
+#[tracing::instrument(skip_all)]
+pub async fn an_analyzer_range_that_is_not_offered_is_typed(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(ANALYZER_TAB).await?.click().await?;
+
+    // One button showing the answer, with the rest behind it.
+    driver.wait_count(ANALYZER_RANGE, 1).await?;
+    driver.find_one_by(ANALYZER_RANGE).await?.click().await?;
+    driver.wait_count(SELECT_OPTION, RANGE_CHOICES).await?;
+
+    // A depth none of the five reaches, so nothing here can pass by
+    // coincidence.
+    let field = driver.find_one_by(ANALYZER_RANGE_CUSTOM).await?;
+    field.clear().await?;
+    field.send_keys("66\u{e007}").await?;
+
+    // Committing is picking: the menu goes down with it.
+    driver.wait_count(ANALYZER_RANGE_CUSTOM, 0).await?;
+
+    driver
+        .wait_until("the button to name the typed range", async || {
+            let showing = driver.find_one_by(ANALYZER_RANGE).await?.text().await?;
+            Ok(showing.contains("66"))
+        })
+        .await?;
 
     Ok(())
 }

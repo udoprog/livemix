@@ -61,10 +61,22 @@ const ANALYZER_VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct StoredAnalyzer {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    /// Its own pair of predicates rather than [`is_default`], because the
+    /// default here is not `u32`'s: a range of zero is a plot with no height to
+    /// read anything over. The same shape `DspView::span` takes, and for the
+    /// same reason — the number became a number the day it could be typed.
+    #[musli(default = default_range, skip_encoding_if = is_default_range)]
     range: AnalyzerRange,
     #[musli(default, skip_encoding_if = is_default)]
     scheme: AnalyzerScheme,
+}
+
+fn default_range() -> AnalyzerRange {
+    DEFAULT_RANGE
+}
+
+fn is_default_range(range: &AnalyzerRange) -> bool {
+    *range == DEFAULT_RANGE
 }
 
 /// How every analyzer on the surface is read: how far down its plot reaches,
@@ -83,10 +95,23 @@ struct StoredAnalyzer {
 /// what makes it a *default* rather than the answer** — one analyzer window is
 /// often opened to look further down than the rest, and that is the window's
 /// own business; see [`Props::range`].
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AnalyzerConfig {
     pub(crate) range: AnalyzerRange,
     pub(crate) scheme: AnalyzerScheme,
+}
+
+/// **Written out rather than derived**, since the range became a number: `u32`'s
+/// own default is zero, which is a plot with no height to read anything over,
+/// and a derive would have handed that to every surface that asks what livemix
+/// ships with.
+impl Default for AnalyzerConfig {
+    fn default() -> Self {
+        Self {
+            range: DEFAULT_RANGE,
+            scheme: AnalyzerScheme::default(),
+        }
+    }
 }
 
 impl AnalyzerConfig {
@@ -125,68 +150,59 @@ impl AnalyzerConfig {
 /// default of that scale, which is the analyzer's own use of this plot, where
 /// the two coincide. See [`Props::floor_db`].
 ///
-/// A run of named answers rather than a number to type, exactly as the meters'
-/// headroom and floor are: these are the ranges a spectrum is worth reading
-/// over, and a floor of -63 dB is nobody's. Fifty-four decibels is what livemix
-/// has always drawn and so is still what it comes up with — a setting that
-/// changed the picture before anybody touched it would be a redesign wearing a
-/// setting's clothes.
+/// **A nearly closed set**, like the buffer size and the sample rate and unlike
+/// the headroom beside it: the five below are the ranges a spectrum is usually
+/// worth reading over, and the answer need not be one of them. It was a closed
+/// enum of exactly those five, which is a setting that cannot say -66 — and a
+/// range is a number with nothing to choose between, so the one time none of the
+/// five is right the answer is typed. See [`crate::components::NumberSelect`],
+/// which is that shape said once.
+///
+/// Fifty-four decibels is what livemix has always drawn and so is still what it
+/// comes up with — a setting that changed the picture before anybody touched it
+/// would be a redesign wearing a setting's clothes.
 ///
 /// **Expanding it is not zooming out.** Everything on the plot is placed against
 /// this number: the bars stand taller for the same signal, the waterfall's ramp
 /// spreads over more of the range, and the ballistics move at the same
 /// *fraction of the display* per second, so a Slow release still takes its named
 /// time to cross the plot.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-pub(crate) enum AnalyzerRange {
-    Db36,
-    #[default]
-    Db54,
-    Db72,
-    Db96,
-    Db120,
-}
+pub(crate) type AnalyzerRange = u32;
 
-impl AnalyzerRange {
-    pub(crate) const ALL: [Self; 5] = [Self::Db36, Self::Db54, Self::Db72, Self::Db96, Self::Db120];
+/// The ranges offered by name, in the order they are read: shallowest first, so
+/// the list runs the way the plot deepens.
+pub(crate) const RANGE_CHOICES: [AnalyzerRange; 5] = [36, 54, 72, 96, 120];
 
-    /// How far down it reaches, as a positive number of decibels: the plot runs
-    /// from `0` to `-db()`.
-    pub(crate) fn db(self) -> f64 {
-        match self {
-            Self::Db36 => 36.0,
-            Self::Db54 => 54.0,
-            Self::Db72 => 72.0,
-            Self::Db96 => 96.0,
-            Self::Db120 => 120.0,
-        }
-    }
+/// What livemix draws before anybody has said otherwise.
+pub(crate) const DEFAULT_RANGE: AnalyzerRange = 54;
 
-    /// What the chip and the settings row read. The value itself, not a key: it
-    /// is a number with a unit on it, which is the same in every language
-    /// livemix is read in — exactly as [`Headroom::label`] is.
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Db36 => "-36 dB",
-            Self::Db54 => "-54 dB",
-            Self::Db72 => "-72 dB",
-            Self::Db96 => "-96 dB",
-            Self::Db120 => "-120 dB",
-        }
-    }
+/// What a typed range is held to.
+///
+/// **livemix's own bounds, not a signal's**, exactly as the buffer size's are.
+/// Neither is a claim about what is worth looking at — that is what the five
+/// choices are for — but outside them the picture stops being one.
+///
+/// The deepest is `dsp::SILENCE_DB`: past the level everything else calls
+/// silence, a plot spends its height on a region that is zero by definition.
+///
+/// The shallowest has to clear the **deepest headroom** (`Headroom::Db24`),
+/// because every scheme turns its colours where the headroom is set — which is
+/// what makes a colour say a signal is getting loud. A plot that stopped above
+/// that turn would put it off the bottom of its own scale and paint the whole
+/// picture in one band, so the setting would be quietly cancelling the other
+/// one. `every_offered_range_is_one_that_could_be_typed` holds the pair
+/// together.
+pub(crate) const MIN_RANGE: AnalyzerRange = 30;
+pub(crate) const MAX_RANGE: AnalyzerRange = -dsp::SILENCE_DB as AnalyzerRange;
 
-    /// What a browser test presses this chip by. The variant rather than the
-    /// label, for the reason a settings tab's is: a label is read off the page.
-    pub(crate) fn test_name(self) -> &'static str {
-        match self {
-            Self::Db36 => "36",
-            Self::Db54 => "54",
-            Self::Db72 => "72",
-            Self::Db96 => "96",
-            Self::Db120 => "120",
-        }
-    }
+/// What a range reads as, wherever one is named.
+///
+/// The value itself with its unit on it, not a key: it is the same in every
+/// language livemix is read in, exactly as `Headroom::label` is. Negative,
+/// because the number is how far *below* full scale the plot reaches and the
+/// axis it labels is signed.
+pub(crate) fn range_label(range: AnalyzerRange) -> AttrValue {
+    AttrValue::from(format!("-{range} dB"))
 }
 
 /// A colour ramp, as the levels it turns at paired with the colour it reaches
@@ -1254,7 +1270,7 @@ impl Component for Rta {
         // different question and is `Props::floor_db`, which only an equalizer
         // editor answers.
         let range = self.range.unwrap_or(self.analyzer.range);
-        let floor = range.db();
+        let floor = f64::from(range);
         let labelled = ctx.props().floor_db.unwrap_or(floor);
 
         // Collect the analyzed targets, in a stable order, with a display name
@@ -1888,7 +1904,19 @@ impl Component for Rta {
         // the range it is read over is the surface's answer rather than that
         // editor's.
         let range_controls = ctx.props().target.is_none().then(|| {
-            let chips = AnalyzerRange::ALL
+            // The offered five, plus whatever this window is actually at when
+            // that is none of them: a range can be typed now, and a run of chips
+            // with none of them lit reads as the setting having been lost. The
+            // chip-run spelling of `select::include_current`, and the reason
+            // this run is on its way out — see `TODO.md`.
+            let mut offered = RANGE_CHOICES.to_vec();
+
+            if !offered.contains(&range) {
+                let at = offered.partition_point(|&value| value < range);
+                offered.insert(at, range);
+            }
+
+            let chips = offered
                 .into_iter()
                 .map(|next| {
                     let selected = range == next;
@@ -1900,11 +1928,11 @@ impl Component for Rta {
                         <button
                             type="button"
                             class={classes!("chip", selected.then_some("selected"))}
-                            data-test={format!("rta-range-{}", next.test_name())}
+                            data-test={format!("rta-range-{next}")}
                             aria-pressed={selected.to_string()}
                             {onclick}
                         >
-                            {next.label()}
+                            {range_label(next)}
                         </button>
                     }
                 })
@@ -2178,7 +2206,7 @@ impl Rta {
         // The ramp this window is painted from — the same one the key under the
         // plot is drawn off, and built once for the whole bitmap rather than
         // once per pixel.
-        let floor = self.range.unwrap_or(self.analyzer.range).db();
+        let floor = f64::from(self.range.unwrap_or(self.analyzer.range));
         let stops = self.analyzer.scheme.field(self.meters.headroom, floor);
 
         for (y, row) in history.rows.iter().enumerate().take(height) {
@@ -2286,10 +2314,10 @@ fn fmt_freq(f: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Attack, BAND1_OF_BAND2, Ballistics,
-        BallisticsDisplay, Headroom, ROW_SECONDS, Release, RtaReading, RtaView, SPECTROGRAM_ROWS,
-        Spectrogram, Viewport, analyzer_bands, bands_for_width, magnitude_color, ramp_color,
-        ramp_gradient,
+        AnalyzerConfig, AnalyzerScheme, Attack, BAND1_OF_BAND2, Ballistics, BallisticsDisplay,
+        DEFAULT_RANGE, Headroom, MAX_RANGE, MIN_RANGE, RANGE_CHOICES, ROW_SECONDS, Release,
+        RtaReading, RtaView, SPECTROGRAM_ROWS, Spectrogram, Viewport, analyzer_bands,
+        bands_for_width, magnitude_color, ramp_color, ramp_gradient,
     };
     use api::{PortId, SampleTarget};
 
@@ -2385,8 +2413,8 @@ mod tests {
     #[test]
     fn magnitude_colour_uses_thresholds_and_smooth_transitions() {
         for headroom in Headroom::ALL {
-            for range in AnalyzerRange::ALL {
-                let stops = AnalyzerScheme::Level.bars(headroom, range.db());
+            for range in RANGE_CHOICES {
+                let stops = AnalyzerScheme::Level.bars(headroom, f64::from(range));
                 let band2 = headroom.db();
                 let band1 = band2 * BAND1_OF_BAND2;
 
@@ -2418,8 +2446,8 @@ mod tests {
     #[test]
     fn expanding_the_range_leaves_the_bars_colour_where_it_was() {
         for headroom in Headroom::ALL {
-            let narrow = AnalyzerScheme::Level.bars(headroom, AnalyzerRange::Db36.db());
-            let wide = AnalyzerScheme::Level.bars(headroom, AnalyzerRange::Db120.db());
+            let narrow = AnalyzerScheme::Level.bars(headroom, f64::from(MIN_RANGE));
+            let wide = AnalyzerScheme::Level.bars(headroom, f64::from(MAX_RANGE));
 
             assert_eq!(narrow, wide);
         }
@@ -2434,8 +2462,11 @@ mod tests {
     fn every_scheme_spans_the_range_it_is_drawn_over() {
         for scheme in AnalyzerScheme::ALL {
             for headroom in Headroom::ALL {
-                for range in AnalyzerRange::ALL {
-                    let floor = range.db();
+                // The two bounds as well as the five offered: a range is typed
+                // now, so the ends of what may be typed are exactly where a ramp
+                // that did not span its plot would first show.
+                for range in RANGE_CHOICES.into_iter().chain([MIN_RANGE, MAX_RANGE]) {
+                    let floor = f64::from(range);
                     let stops = scheme.field(headroom, floor);
 
                     assert_eq!(
@@ -2466,8 +2497,8 @@ mod tests {
     /// number as well.
     #[test]
     fn the_shipped_range_is_the_one_the_plot_was_drawn_at() {
-        assert_eq!(AnalyzerConfig::default().range.db(), FLOOR_DB);
-        assert_eq!(AnalyzerRange::default(), AnalyzerRange::Db54);
+        assert_eq!(f64::from(AnalyzerConfig::default().range), FLOOR_DB);
+        assert_eq!(AnalyzerConfig::default().range, DEFAULT_RANGE);
     }
 
     /// A stored payload comes back as what was stored. Worth its own test
@@ -2476,14 +2507,46 @@ mod tests {
     /// has touched.
     #[test]
     fn analyzer_settings_survive_being_stored() {
+        // A range that is none of the offered five, because that is the case a
+        // stored *number* had to be able to carry and a stored enum could not.
         let config = AnalyzerConfig {
-            range: AnalyzerRange::Db120,
+            range: 66,
             scheme: AnalyzerScheme::Mono,
         };
 
         let payload = config.encode().expect("the settings to encode");
 
         assert_eq!(AnalyzerConfig::decode(&payload), Some(config));
+    }
+
+    /// **What may be typed is held to livemix's own bounds**, and the offered
+    /// answers have to be inside them: a choice on the list that the field
+    /// beside it would refuse is a row that disagrees with itself.
+    #[test]
+    fn every_offered_range_is_one_that_could_be_typed() {
+        for range in RANGE_CHOICES {
+            assert!(
+                (MIN_RANGE..=MAX_RANGE).contains(&range),
+                "{range} is offered and cannot be typed"
+            );
+        }
+
+        assert!(RANGE_CHOICES.contains(&DEFAULT_RANGE));
+
+        // The deepest is where everything else calls silence: past it a plot
+        // spends its height on a region that is zero by definition.
+        assert_eq!(f64::from(MAX_RANGE), -f64::from(dsp::SILENCE_DB));
+
+        // **And the shallowest clears every headroom**, or a plot could be set
+        // shallower than the level its own colours turn at — which would put
+        // that turn off the bottom of the scale and paint the whole picture in
+        // one band, one setting quietly cancelling the other.
+        for headroom in Headroom::ALL {
+            assert!(
+                f64::from(MIN_RANGE) > -f64::from(headroom.db()),
+                "a plot may be set to {MIN_RANGE} dB, which is above the {headroom:?} turn"
+            );
+        }
     }
 
     #[test]
@@ -2584,8 +2647,21 @@ mod tests {
     fn the_temperature_ramp_turns_where_the_headroom_is() {
         for scheme in AnalyzerScheme::ALL {
             for headroom in Headroom::ALL {
-                for range in AnalyzerRange::ALL {
-                    let floor = range.db();
+                // **The offered ranges only, and not the bounds either side of
+                // them.** `field` holds the turn inside the plot on purpose
+                // (`hot.clamp`), so a -6 dB headroom on a plot reading 144 dB is
+                // pulled down to -7.2 rather than drawn a hair off the ceiling.
+                // That is the designed answer and not a turn in the wrong place;
+                // what it means is that this assertion only holds where the two
+                // settings are far enough apart for no clamping to happen, which
+                // is every pairing livemix *offers*.
+                //
+                // The bounds are exercised by
+                // `every_scheme_spans_the_range_it_is_drawn_over`, which asks
+                // the question that does hold everywhere: that the ramp still
+                // reaches both ends and never doubles back.
+                for range in RANGE_CHOICES {
+                    let floor = f64::from(range);
                     let stops = scheme.field(headroom, floor);
 
                     // Silence is the ground. A spectrogram has nothing but
@@ -2647,8 +2723,11 @@ mod tests {
     fn the_key_is_the_same_ramp_the_picture_is_painted_from() {
         for scheme in AnalyzerScheme::ALL {
             for headroom in Headroom::ALL {
-                for range in AnalyzerRange::ALL {
-                    let floor = range.db();
+                // The two bounds as well as the five offered: a range is typed
+                // now, so the ends of what may be typed are exactly where a ramp
+                // that did not span its plot would first show.
+                for range in RANGE_CHOICES.into_iter().chain([MIN_RANGE, MAX_RANGE]) {
+                    let floor = f64::from(range);
                     let stops = scheme.field(headroom, floor);
                     let gradient = ramp_gradient(&stops, floor);
 
