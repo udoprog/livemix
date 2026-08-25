@@ -4333,6 +4333,80 @@ pub struct TimingsWindowsEvent {
     pub samples: Vec<TimingSample>,
 }
 
+/// What one device livemix has open has had to put up with, and put the desk
+/// through, since it was opened.
+///
+/// **A desk-wide count says a machine is glitching; this says which device and
+/// which way round.** A backend that opens its own devices has as many clocks as
+/// it has endpoints, each with a buffer of its own that can be set separately —
+/// so "something xrun" is not a diagnosis, and the reading somebody actually
+/// needs is which endpoint could not keep up and whether it was livemix that was
+/// late to it or it that was late to livemix. [`HealthEvent`] is still what the
+/// tray and the badge read; these are what the DSP panel breaks that down into.
+///
+/// **Totals since the stream was opened, not a rolling window.** Changing a
+/// device's buffer size reopens it, which starts these at zero — and that is
+/// exactly the question they are read for: a size is set, and what it does is
+/// whatever climbs from there. A rolling minute would answer a different
+/// question and would take the evidence away while somebody was reading it.
+///
+/// Empty for a graph backend, which has one clock for the whole of itself and
+/// nothing per device to say.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct DeviceHealth {
+    /// The name the device is published under, which is what ties this reading
+    /// to the row that names it on the settings page and in the patchbay.
+    pub device: String,
+    /// Which way audio goes through it. A sink is played *into*, so it is the
+    /// `Input`; the inversion is the graph's own.
+    pub direction: Direction,
+    /// What livemix opened it at, in frames. The same number
+    /// [`graph::period::RUNNING`] carries, repeated here so a reading and the
+    /// size it is about arrive together.
+    pub period: u32,
+    /// How many frames the buffer audio actually moves through holds. See
+    /// [`graph::period::BUFFER`].
+    pub buffer: u32,
+    /// Frames a render device was going to be missing by its next wake.
+    ///
+    /// **livemix did not produce enough.** The remedy is upstream of the device:
+    /// a larger block size, or less work per cycle.
+    pub short: u64,
+    /// Wakes at which a render device had already run dry.
+    ///
+    /// **livemix did not arrive in time**, whatever it was carrying. The device
+    /// played the end of its buffer and then played whatever was left in it
+    /// before this thread was next scheduled, so the remedy is a larger buffer
+    /// on *this device* — no amount of mixing headroom reaches it.
+    pub late: u64,
+    /// Packets a capture device reported as discontinuous.
+    ///
+    /// **The device dropped frames because livemix read them too late.** The
+    /// engine keeps one buffer and overwrites it whether or not anybody read it;
+    /// this is the only record that anything was lost, since what arrives is
+    /// simply shorter.
+    pub discontinuities: u64,
+    /// Cycles a capture device could not supply a whole block for, and
+    /// contributed silence to.
+    ///
+    /// **The one that names who held the desk up.** Every other counter here is
+    /// a device being served badly; this is a device serving the desk badly.
+    pub missed: u64,
+    /// Frames its buffering threw away because it filled.
+    pub dropped: u64,
+    /// Frames its buffering invented because it ran dry.
+    pub starved: u64,
+}
+
+/// What every device livemix has open is doing, published together because they
+/// are read together: the question is which of them is the problem.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct DevicesHealthEvent {
+    /// One per open endpoint, in the order the backend holds them. Empty for a
+    /// backend with no devices of its own.
+    pub devices: Vec<DeviceHealth>,
+}
+
 /// An event emitted to provide diagnostics to the connected client about the
 /// state of the DSP by how long it takes to process audio samples.
 #[derive(Debug, Encode, Decode)]
@@ -6579,6 +6653,11 @@ pub enum StateEvent {
     /// history above.
     #[musli(Text, name = "timings-windows")]
     TimingsWindows(TimingsWindowsEvent),
+    /// What each device livemix has open is doing, on a backend that opens its
+    /// own. Sent only when it changes, which on a desk that is not glitching is
+    /// never.
+    #[musli(Text, name = "devices-health")]
+    DevicesHealthUpdated(DevicesHealthEvent),
     /// A graph link has been added or updated.
     GraphLinkUpdated(GraphLinkUpdatedEvent),
     /// A graph link has been removed.
@@ -6703,6 +6782,7 @@ impl StateEvent {
             StateEvent::TimingsUpdated(_) => "timings-updated",
             StateEvent::TimingsHistory(_) => "timings-history",
             StateEvent::TimingsWindows(_) => "timings-windows",
+            StateEvent::DevicesHealthUpdated(_) => "devices-health",
             StateEvent::GraphLinkUpdated(_) => "graph-link-updated",
             StateEvent::GraphLinkRemoved(_) => "graph-link-removed",
             StateEvent::GraphNodeUpdated(_) => "graph-node-updated",

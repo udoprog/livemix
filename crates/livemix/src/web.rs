@@ -1463,6 +1463,15 @@ async fn handler(
         let mut last_clock = graph_clock_event(&client);
         server.broadcast(api::StateEvent::GraphClockUpdated(last_clock.clone()))?;
 
+        // And what each open device is doing, so a page opened after the fault
+        // still shows it. These are totals since a device was opened rather than
+        // a rolling window, so a client that connects late has missed nothing.
+        let mut last_devices = api::DevicesHealthEvent {
+            devices: client.shared().device_health(),
+        };
+
+        server.broadcast(api::StateEvent::DevicesHealthUpdated(last_devices.clone()))?;
+
         // Likewise, and for the same reason it is polled below rather than
         // pushed: nothing inside livemix knows when it changes.
         let mut last_autostart = autostart_event(autostart.as_ref()).await;
@@ -1534,6 +1543,21 @@ async fn handler(
                         server.broadcast(api::StateEvent::TimingsWindows(
                             api::TimingsWindowsEvent { first, samples: windows },
                         ))?;
+                    }
+
+                    // What each device is doing, on the same terms as the clock
+                    // below: polled here, and sent only when it differs from
+                    // what this socket last said. A desk that is not glitching
+                    // publishes this once, when the counters first appear, and
+                    // then never again — the whole reading is a list of numbers
+                    // that do not move until something goes wrong.
+                    let devices = api::DevicesHealthEvent {
+                        devices: client.shared().device_health(),
+                    };
+
+                    if devices != last_devices {
+                        last_devices = devices.clone();
+                        server.broadcast(api::StateEvent::DevicesHealthUpdated(devices))?;
                     }
 
                     // Polled on the same tick rather than pushed from the audio

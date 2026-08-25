@@ -449,6 +449,18 @@ impl<'a> AudioBackend<'a> {
                 // can read the reading it changes.
                 if self.inner.publish_timings {
                     scheduling.sync(self.client);
+
+                    // **Which device, which is what the desk-wide counters
+                    // above cannot say.** They add every endpoint's troubles
+                    // together and report a machine that is glitching; this
+                    // says which endpoint could not keep up and whether livemix
+                    // was late to it or it to livemix, which are different
+                    // faults with different remedies. On the timings' own tick,
+                    // because it is the same kind of reading and there is no
+                    // reason for a second clock.
+                    self.client
+                        .shared()
+                        .set_device_health(endpoints.device_health());
                 }
 
                 shared_control::publish_timings(&mut self.inner, self.client);

@@ -190,7 +190,10 @@ impl Changed {
             api::StateEvent::ServerUpdated(..) => Changed::Server,
             api::StateEvent::TimingsUpdated(..)
             | api::StateEvent::TimingsHistory(..)
-            | api::StateEvent::TimingsWindows(..) => Changed::Timings,
+            | api::StateEvent::TimingsWindows(..)
+            // The same reading broken down by device, arriving on the same tick
+            // and drawn by the same panel, so it wakes the same watchers.
+            | api::StateEvent::DevicesHealthUpdated(..) => Changed::Timings,
             api::StateEvent::TrackUpdated(e) => Changed::Track(Change::One(e.track_id)),
             api::StateEvent::TrackRemoved(e) => Changed::Track(Change::One(e.track_id)),
             api::StateEvent::TrackConfigUpdated(e) => Changed::Track(Change::One(e.track_id)),
@@ -1585,6 +1588,12 @@ impl Component for App {
                             max,
                             health,
                         };
+                    }
+                    api::StateEvent::DevicesHealthUpdated(api::DevicesHealthEvent { devices }) => {
+                        // Sent whole and only when it changes, so it is stored
+                        // whole rather than merged: what is not in it is a
+                        // device that is no longer open.
+                        *self.global.device_health().borrow_mut() = devices;
                     }
                     api::StateEvent::TimingsHistory(api::TimingsHistoryEvent {
                         first,

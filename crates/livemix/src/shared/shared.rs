@@ -210,6 +210,7 @@ impl Shared {
                     health: Health::default(),
                 }),
                 timings_history: Mutex::new(TimingsHistory::new()),
+                device_health: Mutex::new(Vec::new()),
                 graph_rate: AtomicU32::new(0),
                 graph_quantum: AtomicU32::new(0),
                 graph_config: Mutex::new(
@@ -1007,6 +1008,24 @@ impl<'a> SharedState<'a> {
         let mut timings = *self.inner.timings.lock();
         timings.health = self.recent_health();
         timings
+    }
+
+    /// Say what each device the backend has open is doing.
+    ///
+    /// **`try_lock`, and a skipped write where somebody is reading**, for the
+    /// same reason [`SharedState::update_timings`] does it: this is reached from
+    /// the audio thread once a second, and a reader holding the lock is a reason
+    /// to miss one publish rather than to make the mixer wait on a browser.
+    pub(crate) fn set_device_health(&self, devices: Vec<api::DeviceHealth>) {
+        if let Some(mut health) = self.inner.device_health.try_lock() {
+            *health = devices;
+        }
+    }
+
+    /// What each device the backend has open is doing, as it last said.
+    #[inline]
+    pub(crate) fn device_health(&self) -> Vec<api::DeviceHealth> {
+        self.inner.device_health.lock().clone()
     }
 
     /// What has gone wrong over the last [`api::HEALTH_WINDOW`] windows.
@@ -5033,6 +5052,14 @@ impl<'a> SharedState<'a> {
 
 pub(super) struct Inner {
     timings: Mutex<Timings>,
+    // What each device the audio backend has open has had to put up with, and
+    // put the desk through. Written by the audio thread on its publish tick and
+    // polled by the web layer on its own, exactly as the timings beside it are:
+    // one clock per side, and neither waiting on the other.
+    //
+    // Empty for a backend with one clock for the whole of itself, which has
+    // nothing per device to say.
+    device_health: Mutex<Vec<api::DeviceHealth>>,
     // Every published window still being kept, and what is needed to say where
     // each of them sits and what happened under it. Where `timings` above is the
     // last second, this is the last hour of them.

@@ -1833,6 +1833,13 @@ struct GlobalState {
     /// arrives sixty times a second with the meters and is written straight in.
     transport: RefCell<GlobalTransport>,
     timings: RefCell<GlobalTimings>,
+    /// What each device the backend has open has had to put up with, and put the
+    /// desk through, since it was opened.
+    ///
+    /// Beside the timings because it is read beside them and arrives on the same
+    /// tick, and on the same topic for the same reason. Empty on a backend with
+    /// one clock for the whole of itself, which has nothing per device to say.
+    device_health: RefCell<Vec<api::DeviceHealth>>,
     /// Every window the server is keeping, oldest first: the last hour, handed
     /// over whole when this client connected and appended to once a second
     /// since. Held here rather than in the DSP window, because the window is
@@ -2022,6 +2029,7 @@ impl GlobalState {
             recordings: RefCell::new(HashMap::new()),
             transport: RefCell::new(GlobalTransport::default()),
             timings: RefCell::new(GlobalTimings::default()),
+            device_health: RefCell::new(Vec::new()),
             timings_history: RefCell::new(VecDeque::new()),
             timings_first: Cell::new(0),
             clock: RefCell::new(GlobalClock::default()),
@@ -5156,6 +5164,14 @@ impl Global {
     #[inline]
     pub(crate) fn timings(&self) -> &RefCell<GlobalTimings> {
         &self.state.timings
+    }
+
+    /// What each device the backend has open is doing. Rides the timings topic:
+    /// it is the same reading broken down by device, and it arrives on the same
+    /// tick.
+    #[inline]
+    pub(crate) fn device_health(&self) -> &RefCell<Vec<api::DeviceHealth>> {
+        &self.state.device_health
     }
 
     /// The windows the server is keeping, oldest first.

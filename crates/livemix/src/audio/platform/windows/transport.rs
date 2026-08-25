@@ -1241,6 +1241,66 @@ impl Endpoints {
         }
     }
 
+    /// What each open endpoint has had to put up with, and put the desk through,
+    /// as the settings and DSP pages read it.
+    ///
+    /// **Allocated, and only once a second.** This is the audio thread, so the
+    /// rule is that nothing per *cycle* allocates; a Vec of a handful of these
+    /// on the publish tick is the same cost the bind pass already pays to put a
+    /// device's period into the patchbay. Building it here rather than keeping
+    /// it as shared state the cycle writes into is what keeps the counters
+    /// themselves plain fields on the endpoint they belong to.
+    ///
+    /// An endpoint that has been lost is left out, as it is everywhere else
+    /// here: it answers every call with `AUDCLNT_E_DEVICE_INVALIDATED` and is
+    /// about to be dropped.
+    pub(super) fn device_health(&self) -> Vec<api::DeviceHealth> {
+        let inputs = self.inputs.iter().filter(|i| !i.lost).map(|i| {
+            let trouble = i.trouble;
+
+            api::DeviceHealth {
+                device: i.endpoint.clone(),
+                // **The node's direction, not the binding's**, because this is
+                // read beside the rows the settings page draws from the node: a
+                // capture endpoint publishes a `Source`, and a source is
+                // `Output`. The two conventions are opposite and each is
+                // internally consistent — a binding's `Input` is an input *of
+                // the desk*, which is fed by a capture device. See
+                // `api::graph::GraphNode::direction`.
+                direction: api::Direction::Output,
+                period: u32::try_from(i.packet).unwrap_or(u32::MAX),
+                buffer: i.stream.frames(),
+                short: 0,
+                late: 0,
+                discontinuities: trouble.discontinuities,
+                missed: trouble.missed,
+                dropped: i.fifo.dropped,
+                starved: i.fifo.starved,
+            }
+        });
+
+        let outputs = self.outputs.iter().filter(|o| !o.lost).map(|o| {
+            let trouble = o.trouble;
+
+            api::DeviceHealth {
+                device: o.endpoint.clone(),
+                // As above: a render endpoint publishes a `Sink`, and a sink is
+                // something you play into, so it is `Input`.
+                direction: api::Direction::Input,
+                period: u32::try_from(o.packet).unwrap_or(u32::MAX),
+                buffer: o.stream.frames(),
+                short: trouble.short,
+                late: trouble.late,
+                discontinuities: 0,
+                missed: 0,
+                dropped: o.fifo.dropped,
+                starved: o.fifo.starved,
+            }
+        });
+
+        inputs.chain(outputs).collect()
+    }
+
     /// What the FIFOs have had to throw away and invent, per side.
     ///
     /// **Per side, because the two sides are different faults with different
