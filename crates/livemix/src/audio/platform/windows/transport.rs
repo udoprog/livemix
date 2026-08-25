@@ -49,7 +49,7 @@ use crate::audio::pacing;
 use crate::mixer::{Acquire, Acquired, Clock, Deliveries, Delivery, PortIndex, Transport};
 
 use super::com;
-use super::stream::Stream;
+use super::stream::{Granted, Stream};
 
 /// Interleaved frames waiting on one side of an endpoint.
 ///
@@ -722,12 +722,13 @@ impl Endpoints {
     /// **Granted rather than asked for**, which is the whole reason anything
     /// reads this: a size off the endpoint's unit is rounded down on the way in,
     /// and an endpoint too old to be asked runs at its own period whatever was
-    /// wanted. See [`Stream::period`].
+    /// wanted. See [`Stream::period`] and [`Stream::frames`], which are the two
+    /// halves of it.
     ///
     /// An endpoint that has been lost is left out. It answers every call with
     /// `AUDCLNT_E_DEVICE_INVALIDATED` and is about to be dropped, so a period
     /// read off it is a number about hardware that has gone.
-    pub(super) fn running(&self) -> impl Iterator<Item = (&str, u32)> {
+    pub(super) fn running(&self) -> impl Iterator<Item = (&str, Granted)> {
         let inputs = self.inputs.iter().map(|i| (&i.endpoint, &i.stream, i.lost));
         let outputs = self
             .outputs
@@ -737,7 +738,7 @@ impl Endpoints {
         inputs
             .chain(outputs)
             .filter(|&(_, _, lost)| !lost)
-            .filter_map(|(endpoint, stream, _)| Some((endpoint.as_str(), stream.period().ok()?)))
+            .filter_map(|(endpoint, stream, _)| Some((endpoint.as_str(), stream.granted().ok()?)))
     }
 
     /// Take on a capture endpoint, answering where it sits.

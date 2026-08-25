@@ -105,6 +105,20 @@ pub mod period {
     /// would be a second implementation of the rounding that `Periods::fit`'s own
     /// documentation says must have exactly one.
     pub const RUNNING: &str = "livemix.period.running";
+    /// How many frames the buffer livemix reads or writes actually holds, where
+    /// there is one open.
+    ///
+    /// **Not the period, and the two are routinely different numbers.** The
+    /// period is how often the device wakes livemix; this is the buffer that
+    /// wake is served out of — the one audio is captured out of or rendered
+    /// into — and a shared-mode engine ordinarily allocates more than one
+    /// period's worth so a late wake still has somewhere to put its frames. It
+    /// is the size a person means by "the buffer this device is using", so it is
+    /// said rather than left to be inferred from a period beside it.
+    ///
+    /// Comes and goes with [`RUNNING`], for the same reason: it is a fact about
+    /// an open stream, not about the device.
+    pub const BUFFER: &str = "livemix.period.buffer";
 }
 
 /// What one device says it will run at: a range, and the unit it counts in.
@@ -498,6 +512,17 @@ impl GraphNode {
     #[inline]
     pub fn running_period(&self) -> Option<u32> {
         self.props.get(period::RUNNING)?.parse::<u32>().ok()
+    }
+
+    /// How many frames the buffer livemix is reading or writing on this node's
+    /// device holds, where it has one open. See [`period::BUFFER`].
+    ///
+    /// Beside [`GraphNode::running_period`] rather than folded into it, because
+    /// a device may answer one and not the other: the period is what the stream
+    /// was opened at and the buffer is what the engine allocated for it.
+    #[inline]
+    pub fn buffer_frames(&self) -> Option<u32> {
+        self.props.get(period::BUFFER)?.parse::<u32>().ok()
     }
 
     /// What sample rate this node's device is running at, where it said.

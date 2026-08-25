@@ -45,7 +45,7 @@ use windows_sys::Win32::Media::KernelStreaming::{
 use crate::SharedClient;
 
 use super::device::{Devices, Endpoint, Flow};
-use super::stream::{Periods, Stream};
+use super::stream::{Granted, Periods, Stream};
 
 /// What a loopback node's name has appended to the endpoint's own.
 ///
@@ -328,18 +328,18 @@ impl Publisher {
     pub(super) fn set_running<'a>(
         &mut self,
         client: &SharedClient,
-        running: impl IntoIterator<Item = (&'a str, u32)>,
+        running: impl IntoIterator<Item = (&'a str, Granted)>,
     ) {
-        let running: BTreeMap<&str, u32> = running.into_iter().collect();
+        let running: BTreeMap<&str, Granted> = running.into_iter().collect();
         let shared = client.shared();
 
         for node in self.nodes.values_mut() {
-            let period = node.name().and_then(|name| running.get(name)).copied();
+            let granted = node.name().and_then(|name| running.get(name)).copied();
 
             // Upserting is not free — it takes a lock and notifies every client
             // watching the patchbay — and a binding pass that reopened nothing
             // leaves every one of these exactly where it was.
-            if !stamp_running(node, period) {
+            if !stamp_running(node, granted) {
                 continue;
             }
 
@@ -348,24 +348,35 @@ impl Publisher {
     }
 }
 
-/// Put `period` on `node`, or take the reading off it, answering whether that
-/// changed anything.
+/// Put what a stream was granted on `node`, or take the readings off it,
+/// answering whether that changed anything.
+///
+/// **Both numbers or neither.** They are one stream's answer and they come and
+/// go with it, so a device left holding a buffer size after its period had been
+/// taken off would be a page reporting half of a stream that is not there.
 ///
 /// Split out so the rule can be checked without a desk, which is the only way it
 /// *can* be checked: everything around it wants a live audio thread and a machine
 /// with endpoints on it.
-fn stamp_running(node: &mut api::GraphNode, period: Option<u32>) -> bool {
-    let was = node.running_period();
+fn stamp_running(node: &mut api::GraphNode, granted: Option<Granted>) -> bool {
+    let was = (node.running_period(), node.buffer_frames());
+    let now = (granted.map(|g| g.period), granted.map(|g| g.buffer));
 
-    if was == period {
+    if was == now {
         return false;
     }
 
-    match period {
-        Some(period) => node
-            .props
-            .insert(api::graph::period::RUNNING, period.to_string()),
-        None => node.props.remove(api::graph::period::RUNNING),
+    match granted {
+        Some(Granted { period, buffer }) => {
+            node.props
+                .insert(api::graph::period::RUNNING, period.to_string());
+            node.props
+                .insert(api::graph::period::BUFFER, buffer.to_string());
+        }
+        None => {
+            node.props.remove(api::graph::period::RUNNING);
+            node.props.remove(api::graph::period::BUFFER);
+        }
     }
 
     true
@@ -477,13 +488,19 @@ impl Publisher {
 mod tests {
     use api::AudioBackendKind;
 
-    use super::{LOOPBACK_SUFFIX, channels, loopback_of, stamp_running};
+    use super::{Granted, LOOPBACK_SUFFIX, channels, loopback_of, stamp_running};
+
+    /// What a stream was granted, as the transport reports it: a period, and the
+    /// buffer that period is served out of.
+    fn granted(period: u32, buffer: u32) -> Option<Granted> {
+        Some(Granted { period, buffer })
+    }
 
     /// **What a device is running goes on and comes off with the stream.** The
     /// four periods beside it are what the endpoint says it *will* take, asked of
-    /// every endpoint on the machine; this one is what a stream was granted, so an
-    /// endpoint nothing is open on must not keep the number from the last time
-    /// something was — a page reading that would say a closed device is running.
+    /// every endpoint on the machine; these are what a stream was granted, so an
+    /// endpoint nothing is open on must not keep the numbers from the last time
+    /// something was — a page reading those would say a closed device is running.
     #[test]
     fn what_a_device_is_running_goes_when_the_stream_does() {
         let mut node = api::GraphNode {
@@ -493,11 +510,18 @@ mod tests {
                 .collect(),
         };
 
-        assert!(stamp_running(&mut node, Some(480)));
+        assert!(stamp_running(&mut node, granted(480, 1440)));
         assert_eq!(node.running_period(), Some(480));
+
+        // **And the buffer with it, which is not the same number.** The period is
+        // how often the device wakes livemix; the buffer is what audio is
+        // actually captured out of or rendered into, and the engine ordinarily
+        // allocates several periods' worth of it.
+        assert_eq!(node.buffer_frames(), Some(1440));
 
         assert!(stamp_running(&mut node, None));
         assert_eq!(node.running_period(), None);
+        assert_eq!(node.buffer_frames(), None);
     }
 
     /// **A pass that changed nothing says so**, because saying otherwise costs a
@@ -512,9 +536,13 @@ mod tests {
                 .collect(),
         };
 
-        assert!(stamp_running(&mut node, Some(480)));
-        assert!(!stamp_running(&mut node, Some(480)));
-        assert!(stamp_running(&mut node, Some(960)));
+        assert!(stamp_running(&mut node, granted(480, 1440)));
+        assert!(!stamp_running(&mut node, granted(480, 1440)));
+        assert!(stamp_running(&mut node, granted(960, 2880)));
+
+        // Either number moving is a move: an endpoint reopened at the same
+        // period with a different buffer is a different answer on the page.
+        assert!(stamp_running(&mut node, granted(960, 1920)));
 
         // And an endpoint nothing was ever open on stays untouched rather than
         // being written with an absence it already has.

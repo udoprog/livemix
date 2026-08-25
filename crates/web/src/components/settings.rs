@@ -2755,6 +2755,20 @@ impl Settings {
                     // the row says why it is blank rather than saying nothing.
                     None => self.l10n.text("clock-device-closed"),
                 })}
+
+                // **The buffer audio actually moves through, which is not the
+                // period above it.** The period is how often the device wakes
+                // livemix; this is what that wake is served out of — captured
+                // from or rendered into — and a shared-mode engine ordinarily
+                // holds several periods' worth. It is the number somebody means
+                // by "the buffer this device is using", and nothing on the page
+                // said it: the size asked for and the period granted are both
+                // above, and neither is it.
+                {self.reading("clock-device-buffer", match chosen.buffer {
+                    Some(buffer) => frames(&self.l10n, Some(buffer), rate),
+                    None => self.l10n.text("clock-device-closed"),
+                })}
+
                 {self.reading("clock-device-rate", hz(&self.l10n, rate))}
                 {self.reading("clock-device-channels", match chosen.channels {
                     Some(channels) => AttrValue::from(self.l10n.msg(
@@ -3099,6 +3113,7 @@ fn devices_of<'a>(
                 direction: node.direction(),
                 periods: node.periods(),
                 running: node.running_period(),
+                buffer: node.buffer_frames(),
                 rate: node.rate(),
                 channels: node.channels(),
             })
@@ -3188,6 +3203,13 @@ struct Device {
     /// What livemix actually opened it at, where it has it open. Absent means
     /// nothing is patched through it — see [`api::graph::period::RUNNING`].
     running: Option<u32>,
+    /// How many frames the buffer livemix reads or writes on it holds, where it
+    /// has it open — see [`api::graph::period::BUFFER`].
+    ///
+    /// **Not the period beside it.** The period is how often the device wakes
+    /// livemix; this is the buffer that wake is served out of, and it is the
+    /// number somebody setting a buffer size is looking for.
+    buffer: Option<u32>,
     /// The rate its own engine is mixing at, which is not the desk's: a
     /// microphone at 44.1k beside speakers at 48k is the ordinary shape of a
     /// laptop, and livemix asks the engine to convert between them.
@@ -3248,11 +3270,15 @@ mod tests {
 
     /// The same node with what the endpoint answered when it was asked: its
     /// engine rate, the periods it will take, and what livemix has it open at.
+    ///
+    /// `granted` is a stream's two numbers — the period it was opened at and the
+    /// buffer that period is served out of — which the backend stamps together
+    /// or not at all.
     fn reporting(
         mut node: api::GraphNode,
         rate: u32,
         periods: api::graph::Periods,
-        running: Option<u32>,
+        granted: Option<(u32, u32)>,
     ) -> api::GraphNode {
         node.props.insert("audio.rate", rate.to_string());
         node.props.insert("audio.channels", "2");
@@ -3267,9 +3293,11 @@ mod tests {
         node.props
             .insert(api::graph::period::MAX, periods.max.to_string());
 
-        if let Some(running) = running {
+        if let Some((running, buffer)) = granted {
             node.props
                 .insert(api::graph::period::RUNNING, running.to_string());
+            node.props
+                .insert(api::graph::period::BUFFER, buffer.to_string());
         }
 
         node
@@ -3324,7 +3352,7 @@ mod tests {
                 ),
                 48_000,
                 interface,
-                Some(144),
+                Some((144, 432)),
             ),
         ];
 
@@ -3352,6 +3380,13 @@ mod tests {
         // the page and must not be answered with the device's default.
         assert_eq!(interface_row.running, Some(144));
         assert_eq!(mic_row.running, None);
+
+        // **The buffer that period is served out of, which is its own number.**
+        // A device is woken every 144 frames and holds three of them, and "the
+        // buffer this device is using" means the second of those — so the page
+        // reads it rather than printing the period twice.
+        assert_eq!(interface_row.buffer, Some(432));
+        assert_eq!(mic_row.buffer, None);
     }
 
     /// **A device that will not say is a device with no answer, not a device
@@ -3372,6 +3407,7 @@ mod tests {
 
         assert_eq!(listed[0].periods, None);
         assert_eq!(listed[0].running, None);
+        assert_eq!(listed[0].buffer, None);
         assert_eq!(listed[0].rate, None);
         assert_eq!(listed[0].channels, None);
     }

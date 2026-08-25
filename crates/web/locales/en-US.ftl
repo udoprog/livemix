@@ -539,6 +539,11 @@ clock-device-none = No devices to configure yet. This backend opens the machine'
 # What this device was actually granted when livemix opened it, which is not
 # necessarily what it was asked for: see clock-rounded.
 clock-device-running = Running at
+# The buffer audio is actually captured out of or rendered into, which is not
+# the period above it: the period is how often the device wakes livemix, and the
+# shared engine ordinarily holds several of them. This is the number somebody
+# means by "the buffer this device is using".
+clock-device-buffer = Buffer
 # Nothing is patched through it. It is still a device with a size to set — that
 # size is what it will be opened at — so the row says why it is blank.
 clock-device-closed = Not open

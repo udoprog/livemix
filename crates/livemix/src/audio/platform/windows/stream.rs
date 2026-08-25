@@ -221,6 +221,24 @@ impl Periods {
     }
 }
 
+/// What one open stream was actually given, as the settings page reads it off
+/// the device's own row.
+///
+/// **Two numbers, because a period is not a buffer.** The period is how often
+/// the device wakes livemix; the buffer is what that wake is served out of, and
+/// a shared-mode engine ordinarily allocates more than one period's worth of it.
+/// A page that had only the period could say how often the device answers and
+/// not how much it is holding, which is the number somebody setting a buffer
+/// size is looking for. See [`api::graph::period`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Granted {
+    /// The period the stream was opened at, in frames.
+    pub(super) period: u32,
+    /// How many frames the buffer audio is captured out of or rendered into
+    /// holds.
+    pub(super) buffer: u32,
+}
+
 /// An endpoint that has been opened and is ready to be started.
 ///
 /// **Field order is drop order, and here it matters.** The device signals the
@@ -513,13 +531,25 @@ impl Stream {
     /// How many frames the endpoint holds, which is not how many a cycle moves:
     /// see [`Stream::period`] for that.
     ///
-    /// `allow` rather than `expect`, and only because the tests below are what
-    /// read it: an expectation would be fulfilled in a plain build and
-    /// unfulfilled in a test one, which is a warning either way round.
-    #[allow(dead_code, reason = "read by the tests below")]
+    /// This is the buffer audio is actually captured out of or rendered into,
+    /// which is why it is published as well as paced by — see [`Granted`].
     #[inline]
     pub(super) fn frames(&self) -> u32 {
         self.frames
+    }
+
+    /// Both numbers this stream was actually given, for the device's row on the
+    /// settings page.
+    ///
+    /// **Asked together because they are one answer.** A period without the
+    /// buffer it is served out of is half of what "the buffer size this device
+    /// is using" means, and reading them apart would be two walks of the open
+    /// endpoints to publish one row.
+    pub(super) fn granted(&self) -> Result<Granted> {
+        Ok(Granted {
+            period: self.period()?,
+            buffer: self.frames(),
+        })
     }
 
     pub(super) fn start(&mut self) -> Result<()> {
