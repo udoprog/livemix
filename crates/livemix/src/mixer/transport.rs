@@ -99,16 +99,24 @@ impl Acquired {
 
 /// One source`s contribution to an input port for this cycle.
 ///
-/// **Not every transport can produce all three.** A handover that was missed and
-/// a source that has not started are things a *graph* has: something else was
-/// supposed to hand a buffer over and did not. A backend that opens a device
-/// directly has no such peer — the device either gave frames or the FIFO was
-/// short, and both of those are a block. So the two are constructed on some
-/// targets and not others, which is a fact about the platform rather than dead
-/// code.
+/// **Not every transport can produce all three.** A source that has not started
+/// is a thing a *graph* has: an IO area that is mapped before its buffers exist,
+/// and a peer that has not run a cycle yet. A backend that opens a device
+/// directly has no such state — an endpoint that is open is one that is
+/// delivering — so that one is constructed on some targets and not others, which
+/// is a fact about the platform rather than dead code.
+///
+/// [`Delivery::Missed`] is **not** in that category, and used not to be
+/// constructed here only because the WASAPI backend answered a short FIFO by
+/// declining to run the cycle at all. That made one slow capture device stall
+/// every other device on the desk, silently: no counter moved, and nothing said
+/// which endpoint was holding things up. It now says so the way a graph does.
 #[cfg_attr(
     not(unix),
-    allow(dead_code, reason = "only a graph has a peer that can miss a handover")
+    allow(
+        dead_code,
+        reason = "only a graph has a source that has not started yet"
+    )
 )]
 pub(crate) enum Delivery<'a> {
     /// A source handed over this block.

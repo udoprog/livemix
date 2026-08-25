@@ -555,6 +555,15 @@ struct Trouble {
     /// Packets a capture endpoint said were discontinuous, each of them frames
     /// the engine overwrote before livemix read them. See [`Stream::capture`].
     discontinuities: u64,
+    /// Cycles a capture endpoint could not supply a whole block for, and
+    /// contributed silence to instead.
+    ///
+    /// **The one that names who is holding the desk up.** Every other counter
+    /// here is about a device being served badly; this is about a device serving
+    /// *livemix* badly, and on a desk clocked by a render endpoint it is the
+    /// difference between "something glitched" and "this microphone glitched
+    /// and everything else was fine".
+    missed: u64,
 }
 
 /// One capture endpoint, and the block each of its channels holds for the cycle
@@ -581,6 +590,12 @@ struct Input {
     /// See [`Stream::loopback`], and `ready_for`, which such an endpoint is kept
     /// out of.
     loopback: bool,
+    /// Whether this endpoint had a whole block to give the cycle in progress.
+    ///
+    /// Worked out where the blocks are deinterleaved and read where the ports
+    /// are visited, which are two passes over two different things — the second
+    /// walks ports and an endpoint may carry several.
+    short: bool,
     /// What this endpoint's own service has had to do to keep up.
     trouble: Trouble,
     /// Whether the device said it is not there any more. See [`Endpoints::pump_in`].
@@ -818,6 +833,7 @@ impl Endpoints {
             drift: drift.unwrap_or_else(|| Drift::new(pacing::target(self.duration, packet))),
             blocks: vec![vec![0.0; self.duration]; channels],
             loopback,
+            short: false,
             // **From zero on a reopen, and that is the honest reading.** These
             // are what one *stream* was given; the stream in front of this
             // endpoint a moment ago is not the one behind it now, and a size
@@ -1156,12 +1172,33 @@ impl Endpoints {
             return self.pace.ready(Instant::now());
         }
 
-        // **A loopback never holds a cycle back.** It has frames only while
-        // something is being played to the device it reads, so a quiet machine
-        // would otherwise be a desk that stops running cycles — and every meter,
-        // every plugin and every recording stops with it. What it has not got is
-        // silence, which `inputs` delivers.
+        // **A capture endpoint gates the cycle only where it is what keeps the
+        // time.** With a render endpoint clocking the desk, a capture that is
+        // short is a source that missed its handover: the cycle runs, that
+        // device contributes silence, and it takes the xrun — which is what the
+        // same situation does on PipeWire, and what stops one jittery microphone
+        // from holding up the speakers and every other device on the desk. See
+        // [`Endpoints::inputs`].
         //
+        // With no render endpoint there is nothing else to keep time, so they
+        // go on pacing it exactly as they did. That is also the right clock for a
+        // desk that is only recording: the frames arrive when the device says
+        // they do, and pacing a capture off the wall clock instead would put a
+        // resampler in front of a recording for no reason.
+        //
+        // **A loopback never holds a cycle back either way.** It has frames only
+        // while something is being played to the device it reads, so a quiet
+        // machine would otherwise be a desk that stops running cycles — and every
+        // meter, every plugin and every recording stops with it. What it has not
+        // got is silence, which `inputs` delivers.
+        let clocked = self.outputs.iter().any(|o| o.drift.is_none());
+
+        let gating = self
+            .inputs
+            .iter()
+            .filter(|i| !i.loopback && !clocked)
+            .map(|i| i.fifo.frames());
+
         // **And nor does a render endpoint that is not the clock.** This rule is
         // back-pressure, and back-pressure only works against the device the
         // cycle is paced by: asked of every output, two render devices leave the
@@ -1170,10 +1207,7 @@ impl Endpoints {
         // [`Output::drift`].
         ready_for(
             self.duration,
-            self.inputs
-                .iter()
-                .filter(|i| !i.loopback)
-                .map(|i| i.fifo.frames()),
+            gating,
             self.outputs
                 .iter()
                 .filter(|o| o.drift.is_none())
@@ -1223,6 +1257,7 @@ impl Endpoints {
             output_dropped: self.outputs.iter().map(|o| o.fifo.dropped).sum(),
             output_starved: self.outputs.iter().map(|o| o.fifo.starved).sum(),
             input_discontinuities: self.inputs.iter().map(|i| i.trouble.discontinuities).sum(),
+            input_missed: self.inputs.iter().map(|i| i.trouble.missed).sum(),
             output_short: self.outputs.iter().map(|o| o.trouble.short).sum(),
             output_late: self.outputs.iter().map(|o| o.trouble.late).sum(),
         }
@@ -1264,6 +1299,14 @@ pub(super) struct Faults {
     /// Packets a capture endpoint reported as discontinuous: frames the engine
     /// overwrote before livemix read them. See [`Stream::capture`].
     pub(super) input_discontinuities: u64,
+    /// Cycles a capture endpoint had no whole block for. See [`Trouble::missed`].
+    ///
+    /// **Not added to the desk's health here**, unlike everything else in this
+    /// type: the mixer is already told, through [`Delivery::Missed`], and counts
+    /// it as an input xrun on the port the endpoint feeds. Counted anyway
+    /// because *which device* is not something the mixer's own counter can say,
+    /// and that is the reading this whole exercise is for.
+    pub(super) input_missed: u64,
     /// Frames a render endpoint will be short of by its next wake. See
     /// [`Trouble::short`].
     pub(super) output_short: u64,
@@ -1309,6 +1352,26 @@ fn ready_for(
         && outputs
             .into_iter()
             .all(|(frames, packet)| has_room(frames, duration, packet))
+}
+
+/// What one capture endpoint hands the cycle: the block that was deinterleaved
+/// for it, or a miss where it had not got a whole one.
+///
+/// **Silence is said as a miss rather than passed off as audio.** The block is
+/// zeroed either way and the desk sounds the same; what changes is that the
+/// mixer counts an input xrun for it, in the vocabulary it already has for a
+/// source that did not hand its buffer over in time.
+///
+/// **A loopback is the exemption, and it is not a special case for its own
+/// sake.** It has frames only while something is being played to the device it
+/// reads, so an idle machine produces a stream of empty blocks that are the
+/// correct output rather than a fault — counted, they would paint every quiet
+/// minute of a desk with a loopback on it as a device falling behind.
+fn delivered(block: &[f32], short: bool, loopback: bool) -> Delivery<'_> {
+    match short && !loopback {
+        true => Delivery::Missed,
+        false => Delivery::Block(block),
+    }
 }
 
 /// How many frames a render endpoint will be missing by the time it next wakes,
@@ -1415,12 +1478,15 @@ fn mix_into(block: &mut [f32], samples: &[f32]) {
 /// The sources feeding one input port, which on an endpoint is exactly one.
 ///
 /// A WASAPI capture endpoint is a device, not a graph: there is one thing
-/// feeding it and no summing to do on the way in.
-struct One<'a>(Option<&'a [f32]>);
+/// feeding it and no summing to do on the way in. What that one thing handed
+/// over is carried rather than assumed to be a block, because a device that had
+/// nothing ready is a [`Delivery::Missed`] and the mixer counts it as the input
+/// xrun it is.
+struct One<'a>(Option<Delivery<'a>>);
 
 impl Deliveries for One<'_> {
     fn next(&mut self) -> Option<Delivery<'_>> {
-        Some(Delivery::Block(self.0.take()?))
+        self.0.take()
     }
 }
 
@@ -1490,13 +1556,26 @@ impl Transport for Endpoints {
         // Deinterleaved for every endpoint first, because `visit` borrows the
         // blocks and nothing may still be writing them by then.
         for input in &mut self.inputs {
-            // **An idle loopback is silence, not starvation.** Nothing being
-            // played to a device means nothing to read from it; taking a block
-            // anyway would hold the interpolator`s last sample across the gap and
-            // count every cycle of a quiet machine as a clock running behind.
-            if input.loopback && input.fifo.frames() < duration {
+            // **A device that has not got a whole block does not get read.**
+            // Reading anyway would hold the interpolator's last sample across
+            // the gap — a stretched, flattened stretch of audio — and empty the
+            // FIFO of the frames that *did* arrive. Left where they are, they go
+            // out whole on the next cycle: what the desk hears is a gap and then
+            // the audio continuing, which is what a source missing a handover
+            // sounds like everywhere else in livemix.
+            input.short = input.fifo.frames() < duration;
+
+            if input.short {
                 for block in &mut input.blocks {
                     block.fill(0.0);
+                }
+
+                // **An idle loopback is silence, not a fault.** Nothing being
+                // played to a device means nothing to read from it, and a quiet
+                // machine is not a machine that is falling behind. It is silence
+                // either way; what differs is whether anybody is told about it.
+                if !input.loopback {
+                    input.trouble.missed += 1;
                 }
 
                 continue;
@@ -1513,11 +1592,15 @@ impl Transport for Endpoints {
         // are patched to has two ports and is handed to both, which is the copy
         // PipeWire makes when a device port is linked twice.
         for (index, &(at, channel)) in self.ports.inputs.iter().enumerate() {
-            let Some(block) = self.inputs.get(at).and_then(|i| i.blocks.get(channel)) else {
+            let Some(input) = self.inputs.get(at) else {
                 continue;
             };
 
-            let mut one = One(Some(block.as_slice()));
+            let Some(block) = input.blocks.get(channel) else {
+                continue;
+            };
+
+            let mut one = One(Some(delivered(block, input.short, input.loopback)));
             visit(PortIndex::new(index as u32), &mut one);
         }
 
@@ -1599,11 +1682,65 @@ mod tests {
     use std::iter::empty;
 
     use super::{
-        Carried, Drift, Endpoints, Fifo, Pace, Ports, Stream, Transport, fits, has_room,
-        hermite, interleave, mix_into, pacing, ready_for, shortfall, tap,
+        Carried, Delivery, Drift, Endpoints, Fifo, Pace, Ports, Stream, Transport, delivered, fits,
+        has_room, hermite, interleave, mix_into, pacing, ready_for, shortfall, tap,
     };
     use crate::audio::pacing::RENDER_LEAD;
     use crate::audio::platform::windows::stream::Room;
+
+    /// **A capture device that had nothing ready says so, and the desk runs
+    /// anyway.** It used to hold the cycle back instead, which on a desk clocked
+    /// by a render endpoint meant one slow microphone stopped the speakers being
+    /// fed — silently, since a cycle that does not run counts nothing anywhere.
+    #[test]
+    fn a_capture_device_with_no_block_is_a_miss_rather_than_a_stall() {
+        let block = [0.0f32; 4];
+
+        assert!(
+            matches!(delivered(&block, true, false), Delivery::Missed),
+            "a short capture endpoint has to be reported as one"
+        );
+
+        assert!(matches!(
+            delivered(&block, false, false),
+            Delivery::Block(_)
+        ));
+    }
+
+    /// **An idle loopback is not a device falling behind.** It has frames only
+    /// while something is being played to the device it reads, so a quiet
+    /// machine hands over empty blocks by construction — counted, they would
+    /// paint every quiet minute of a desk with a loopback on it as a fault, and
+    /// a warning that has to be ignored is not a warning.
+    #[test]
+    fn a_quiet_loopback_is_silence_and_not_a_fault() {
+        let block = [0.0f32; 4];
+
+        assert!(
+            matches!(delivered(&block, true, true), Delivery::Block(_)),
+            "a loopback with nothing to read was reported as a fault"
+        );
+    }
+
+    /// **What gates the cycle is what keeps the time.** With a render endpoint
+    /// clocking the desk the capture endpoints are not asked, so a device that
+    /// is short no longer stops a cycle that has somewhere to put its output —
+    /// which is the whole of the change, seen at the rule it is made of.
+    #[test]
+    fn a_clocked_desk_does_not_wait_for_its_capture_devices() {
+        // A render endpoint with room, and a capture endpoint holding less than
+        // a block. Asked about both, this is not ready; asked about the render
+        // side alone, it is.
+        let outputs = || [(0usize, 480usize)].into_iter();
+
+        assert!(!ready_for(480, [300].into_iter(), outputs()));
+        assert!(ready_for(480, empty(), outputs()));
+
+        // And the back-pressure the render side provides is untouched: a full
+        // FIFO still stops cycles, which is what stops the mixer running away
+        // from the device it is clocked by.
+        assert!(!ready_for(480, empty(), [(960, 480)].into_iter()));
+    }
 
     /// **A device with room going spare is not a device in trouble.** The
     /// shortfall has to be measured against what the endpoint consumes before
