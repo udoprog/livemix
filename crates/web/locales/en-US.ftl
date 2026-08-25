@@ -142,6 +142,24 @@ dsp-health-drift-dropped = Clock ahead
 dsp-health-drift-dropped-hint = Frames thrown away because a capture device's clock ran ahead of the one livemix paces against, and the buffer between them filled. Only a backend that opens devices itself can see this: two cards nominally at the same rate are not, and livemix reads each capture endpoint at a ratio that holds its buffer near a target fill. That loop absorbs real drift, which is parts per million, so a count here means something else — a device that stopped, or a wake that never came.
 dsp-health-drift-starved = Clock behind
 dsp-health-drift-starved-hint = Frames invented because a capture device's clock ran behind the one livemix paces against, and the buffer between them ran dry. The same fault as the one above seen from the other side; read together, one of them climbing says which way the clocks are apart and both climbing says the wakes are not arriving at all. Both are about devices audio comes *from*: the same trouble on a playback device is counted as an output xrun.
+# The per-device breakdown, on a backend that opens its own devices. The
+# counters above are the desk's; these say which endpoint produced them, which is
+# the only form of the reading somebody can act on when every device has a buffer
+# size of its own.
+dsp-devices = Devices
+dsp-devices-hint = What each device livemix has open has had to put up with, and put the desk through, since it was opened. Counted from zero each time a device is opened — which is what changing its buffer size does — so these are what the size in force has cost so far. A device with a size that suits it sits at zero across the board however long it runs.
+dsp-device-short = Not fed in time
+dsp-device-short-hint = Frames this playback device was going to be missing by the time it next asked for audio, because livemix had not produced them yet. The mixer is not keeping up with the device: give it a larger block size on the desk, or less work per cycle. Its own buffer size is not what is wrong.
+dsp-device-late = Ran empty
+dsp-device-late-hint = Times this playback device had already played everything it held before livemix got back to it, so what came out in between was whatever was left in its buffer. This is not the mixer being slow — it is this thread not being scheduled inside the device's own period — so the remedy is a larger buffer on this device. A machine that does this at 3 ms and not at 10 ms is telling you what it can be asked for.
+dsp-device-discontinuities = Read too late
+dsp-device-discontinuities-hint = Times this capture device reported that frames were lost before livemix read them. Windows keeps one buffer per device and writes over it whether or not anybody has read it, so a wake that arrives after it has wrapped loses what was in it — and the device saying so is the only record that anything went missing. A larger buffer on this device is the remedy.
+dsp-device-missed = Missed cycles
+dsp-device-missed-hint = Cycles this capture device had no whole block ready for, so it contributed silence to the mix. The frames it did have are kept and go out on the next cycle, so what is heard is a gap and then the audio continuing. This is the device holding the desk up rather than the desk failing it: a larger buffer on it, or a smaller block size on the desk, brings the two back into step.
+dsp-device-dropped = Overran
+dsp-device-dropped-hint = Frames livemix threw away because the buffering in front of this device filled: it is delivering faster than the desk is consuming, and what is discarded is the oldest, since what you want after a stall is the present rather than a faithful replay of the past.
+dsp-device-starved = Underran
+dsp-device-starved-hint = Frames livemix invented because the buffering in front of this device ran dry. A few of these is drift between two crystals being corrected; a stream of them is a device that has stopped delivering, or wakes that are not arriving.
 dsp-health-output-inactive = Output inactive
 dsp-health-cycles-skipped = Cycles skipped
 dsp-health-cycles-skipped-hint = The graph asked for a cycle livemix cannot run and the cycle was skipped whole: either its clock had not been reported yet, which is a not-yet rather than a fault, or its quantum is past the limit livemix advertises its buffers against. The second means the daemon is configured with a larger clock.quantum-limit than this build was made for; lower the buffer size, or the daemon's limit. It clears itself the moment the graph comes back inside it.

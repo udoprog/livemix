@@ -480,6 +480,58 @@ fn counters(health: &api::HealthEvent) -> [Counter; 12] {
     ]
 }
 
+/// The counters one device's row shows, which is not all of them.
+///
+/// **Only the ones its direction can produce.** A capture endpoint cannot be
+/// short or late — those are about a device waiting to be *given* audio — and a
+/// render endpoint has no discontinuities or missed cycles, which are about one
+/// failing to hand audio over. Shown for both, half of every device's row would
+/// be zeroes that can never be anything else, and a reading that is structurally
+/// zero teaches somebody to skip the row it is in.
+///
+/// An **exhaustive destructure** with no `..`, for the reason [`counters`] is
+/// one: a counter added to [`api::DeviceHealth`] fails to compile here until it
+/// has been given a name and a side.
+fn device_counters(health: &api::DeviceHealth) -> Vec<Counter> {
+    let api::DeviceHealth {
+        device: _,
+        direction,
+        period: _,
+        buffer: _,
+        short,
+        late,
+        discontinuities,
+        missed,
+        dropped,
+        starved,
+    } = *health;
+
+    let fault = |name, value| Counter {
+        name,
+        value,
+        fault: true,
+    };
+
+    // A sink is played into, so `Input` is the playback side. The inversion is
+    // the graph's; see `api::graph::GraphNode::direction`.
+    let mut counters = match direction {
+        api::Direction::Input => vec![
+            fault("dsp-device-short", short),
+            fault("dsp-device-late", late),
+        ],
+        api::Direction::Output => vec![
+            fault("dsp-device-discontinuities", discontinuities),
+            fault("dsp-device-missed", missed),
+        ],
+    };
+
+    // Both sides have buffering in front of them, and both can overrun and
+    // underrun it, so these are asked of every device.
+    counters.push(fault("dsp-device-dropped", dropped));
+    counters.push(fault("dsp-device-starved", starved));
+    counters
+}
+
 /// One counter of a window, as the panel reports it.
 struct Counter {
     /// The l10n key naming it. Its hint is the same key with `-hint`.
@@ -937,6 +989,18 @@ impl Component for Dsp {
                     </>
                 }
 
+                // **Which device, under what the desk as a whole did.** The
+                // counters above say the machine glitched; these say which
+                // endpoint and which way round, which is the difference between
+                // a reading and a diagnosis on a backend that opens several
+                // devices with a buffer size each.
+                //
+                // Below the region rather than in it: these are totals since
+                // each device was opened, so they do not answer to the stretch
+                // the chart is pointed at and must not sit among readings that
+                // do.
+                {self.devices(&row)}
+
                 // The running total the tray is also showing, and the button
                 // that clears both. Kept beside each other because they are one
                 // fact and its undo, and kept apart from the counters above,
@@ -947,6 +1011,93 @@ impl Component for Dsp {
 }
 
 impl Dsp {
+    /// What each device the backend has open is running at, and what has gone
+    /// wrong on it since it was opened.
+    ///
+    /// **Nothing at all where there are no devices**, which is every backend
+    /// with one clock for the whole of itself: a graph has one buffer size,
+    /// negotiated for every client on the machine at once, and a heading over an
+    /// empty list would be livemix implying it had a reading it has not got.
+    ///
+    /// The name is resolved against the patchbay rather than shown as it
+    /// arrives, because what arrives is what a *link* names the device by — on
+    /// Windows a GUID — and nobody can pick their interface out of a list of
+    /// those. Falling back to the raw name where the node is not there, which is
+    /// a device that has just gone: a row that says less is better than a row
+    /// that disappears while it is being read.
+    fn devices(&self, row: &impl Fn(Counter) -> Html) -> Html {
+        let l10n = &self.l10n;
+        let devices = self.global.device_health().borrow();
+
+        if devices.is_empty() {
+            return Html::default();
+        }
+
+        let nodes = self.global.graph_nodes().borrow();
+
+        let named = |device: &str| {
+            let label = nodes
+                .values()
+                .find(|node| node.name() == Some(device))
+                .map(api::GraphNode::label);
+
+            AttrValue::from(label.unwrap_or_else(|| device.to_owned()))
+        };
+
+        let rows = devices.iter().map(|health| {
+            // A sound card is published twice under one friendly name — once to
+            // play into and once to read from — so the direction is part of
+            // naming it and not decoration. The same two phrasings the settings
+            // page picks a device by.
+            let title = match health.direction {
+                api::Direction::Input => l10n.msg(
+                    "clock-device-playback",
+                    &args([("device", named(&health.device).to_string())]),
+                ),
+                api::Direction::Output => l10n.msg(
+                    "clock-device-capture",
+                    &args([("device", named(&health.device).to_string())]),
+                ),
+            };
+
+            let frames = |value: u32| {
+                AttrValue::from(l10n.msg("clock-frames", &args([("frames", value.to_string())])))
+            };
+
+            html! {
+                <>
+                    <span class="form-heading">{title}</span>
+
+                    // What it is running at, beside what that cost: a fault
+                    // count means nothing without the size it was counted at,
+                    // and the size is the thing somebody came here to change.
+                    <div class="form-field">
+                        <span class="form-label">{l10n.text("clock-device-running")}</span>
+                        <span class="form-value">{frames(health.period)}</span>
+                    </div>
+
+                    <div class="form-field">
+                        <span class="form-label">{l10n.text("clock-device-buffer")}</span>
+                        <span class="form-value">{frames(health.buffer)}</span>
+                    </div>
+
+                    {for device_counters(health).into_iter().map(row)}
+                </>
+            }
+        });
+
+        html! {
+            <>
+                <span class="form-heading">
+                    {l10n.text("dsp-devices")}
+                    <Help text={l10n.text("dsp-devices-hint")} />
+                </span>
+
+                {for rows}
+            </>
+        }
+    }
+
     /// Where a pointer sits across the plot, as a fraction of its width.
     ///
     /// `None` before the plot has been laid out, which is the one moment the
