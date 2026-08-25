@@ -186,7 +186,15 @@ impl Config {
                 id,
                 order: i as u32,
                 channel: Channel::Mono,
-                kind: Kind::Mono,
+                // **Stereo, like the bus they feed and the output it leaves
+                // by.** They were mono, which made the shipped desk one that
+                // folds: a stereo source patched into `Ch 1` arrived summed,
+                // and the first thing anybody had to learn was how to widen a
+                // channel. Nothing on a modern desktop is mono by default —
+                // a browser, a player, a game are all two channels — so the
+                // width that costs nothing to narrow is the better default,
+                // and narrowing is one press on the strip's own layout.
+                kind: Kind::Stereo,
                 style,
                 name: format!("Ch {}", i + 1),
                 gain: 1.0,

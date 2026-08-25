@@ -42,9 +42,15 @@ const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
      //strip/channel/span[not(@class)]";
 
 /// **A mixer with nothing in it cannot be learned from**, so a livemix that has
-/// just been initialised comes up as a desk: four mono channels, each in a
+/// just been initialised comes up as a desk: four stereo channels, each in a
 /// colour of its own, summed into `main` and delivered from there to a stereo
 /// `main` output.
+///
+/// Stereo the whole way through, because nothing on a desktop is mono by
+/// default — a browser, a player, a game are two channels each — and a channel
+/// that arrives summed is a fold nobody asked for. Narrowing one is a press on
+/// its own layout; widening it after the fact is a thing you first have to know
+/// is possible.
 ///
 /// The routing is asserted with the surface **locked**, which is what makes it
 /// worth asserting: locked, a route run holds what is actually wired, where
@@ -64,6 +70,17 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
         .await?;
 
     driver.wait_texts(BUS_NAMES, ["main"]).await?;
+
+    // **Stereo the whole way through**, which is what a meter run of two bars
+    // says: four channels, the bus they feed and the output they leave by, and
+    // not one of them mono. A channel that arrived summed would be a fold nobody
+    // asked for, on a desk whose whole job is to be learned from.
+    //
+    // Counted off the meters rather than out of a strip's layout menu, because
+    // that is where a fold would actually show: a mono strip draws one bar, and
+    // one wide bar is exactly what says so.
+    driver.wait_count("strip meters .meter", 12).await?;
+    driver.wait_count("strip meters.mono", 0).await?;
 
     // **Each channel is drawn in a colour of its own.** Which colour is not the
     // assertion — that is a palette and it may be repicked — but that no two
