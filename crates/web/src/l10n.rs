@@ -454,6 +454,61 @@ mod tests {
         }
     }
 
+    /// **What is read on the surface is written in ASCII punctuation.**
+    ///
+    /// Not a rule about characters: an em dash in a message is a clause that was
+    /// never given a conjunction, and forty of them made the desk read like an
+    /// essay about itself. What replaced each one is what the sentence actually
+    /// wanted — a comma, a colon, brackets, or a full stop and a second
+    /// sentence — so the guard is against the dash coming back, and with it the
+    /// habit.
+    ///
+    /// Values only. The comments in the file are prose for whoever is editing
+    /// it, which is the same distinction the sweep drew by hand, and a `#` line
+    /// is not read by anybody using livemix.
+    ///
+    /// The technical symbols are *not* in this: `∞`, `μ`, `→` and `×` are what
+    /// those readings are called wherever they are read, and none of them is
+    /// punctuation standing in for a word.
+    #[test]
+    fn the_surface_is_written_in_ascii_punctuation() {
+        const TYPOGRAPHIC: [(char, &str); 6] = [
+            ('\u{2014}', "an em dash, which is a clause wanting a conjunction"),
+            ('\u{2013}', "an en dash; a range reads \"x to y\""),
+            ('\u{2026}', "an ellipsis; three full stops read the same"),
+            ('\u{201c}', "a curly quote; the straight one is the same quote"),
+            ('\u{201d}', "a curly quote; the straight one is the same quote"),
+            ('\u{00b7}', "a middot; a title takes a colon and a summary a comma"),
+        ];
+
+        let mut found = 0;
+
+        for line in EN.lines() {
+            let Some((key, value)) = line.split_once(" = ") else {
+                continue;
+            };
+
+            if key.starts_with([' ', '#', '.']) {
+                continue;
+            }
+
+            found += 1;
+
+            for (character, why) in TYPOGRAPHIC {
+                assert!(
+                    !value.contains(character),
+                    "{key} holds {character:?}, {why}"
+                );
+            }
+        }
+
+        assert!(
+            found > 100,
+            "the scan read {found} messages, which means it stopped working \
+             rather than that the application stopped having any",
+        );
+    }
+
     /// **One question is asked in one vocabulary.**
     ///
     /// Where a strip is wired is asked both ways round — what feeds it, and what
