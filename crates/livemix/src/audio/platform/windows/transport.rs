@@ -1459,7 +1459,7 @@ mod tests {
 
     use super::{
         Carried, Drift, Endpoints, Fifo, Pace, Ports, RENDER_LEAD, Stream, Transport, fits,
-        has_room, hermite, interleave, mix_into, ready_for, tap, target,
+        has_room, hermite, interleave, mix_into, pacing, ready_for, tap,
     };
 
     /// **A desk with nothing to pace it runs on the wall clock, not flat out.**
@@ -1616,7 +1616,7 @@ mod tests {
 
         // Where the loop in front of a second render endpoint holds it, which is
         // already too full for the rule below to let another cycle run.
-        let held = target(duration);
+        let held = pacing::target(duration, duration);
         assert!(held + duration > lead);
 
         assert!(!ready_for(duration, empty(), [0, held].into_iter()));
@@ -2027,7 +2027,7 @@ mod tests {
     #[test]
     fn ordinary_jitter_does_not_move_the_pitch() {
         let duration = 480;
-        let held = target(duration);
+        let held = pacing::target(duration, duration);
         let mut drift = Drift::new(held);
 
         // A whole block either side of the target, alternating: what two packets
@@ -2063,7 +2063,7 @@ mod tests {
     #[test]
     fn a_fill_that_is_really_off_target_is_still_corrected() {
         let duration = 480;
-        let held = target(duration);
+        let held = pacing::target(duration, duration);
 
         // The same jitter as above, about a mean a quarter of a block high.
         let bias = duration / 4;
