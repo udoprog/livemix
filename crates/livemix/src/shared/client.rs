@@ -69,8 +69,8 @@ pub enum ClientEvent {
     /// to join, never broadcast, because what a session is showing is only ever
     /// sent to the socket that is in it.
     JoinSession(SessionId),
-    /// Run at this block size now, or take whatever the machine wants with
-    /// `None`.
+    /// Run at this block size and rate now, taking whatever the machine wants
+    /// for either with `None`.
     ///
     /// The one command among these events: everything else says what changed and
     /// leaves each observer to decide what that means, while this asks the audio
@@ -88,7 +88,14 @@ pub enum ClientEvent {
         not(target_os = "linux"),
         allow(dead_code, reason = "only a shared graph can drift off a quantum")
     )]
-    ForceQuantum(Option<u32>),
+    ForceQuantum {
+        quantum: Option<u32>,
+        /// **Written in the same pass as the quantum**, because each write
+        /// re-drives every driver in the graph and Apply is one press: sent
+        /// apart, they would be two re-drives with a moment in between where
+        /// half of what was asked for is in force.
+        rate: Option<u32>,
+    },
     /// A port has been added.
     PortUpdated(PortId),
     /// One of a port's configuration values changed. Carried by key rather than

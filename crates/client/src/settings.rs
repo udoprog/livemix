@@ -16,6 +16,10 @@ pub(crate) const GRAPH: u32 = 0;
 /// means nothing is forced.
 pub(crate) const CLOCK_FORCE_QUANTUM: &str = "clock.force-quantum";
 
+/// The rate every driver is forced to, overriding the negotiated one. Zero means
+/// nothing is forced, exactly as for the quantum.
+pub(crate) const CLOCK_FORCE_RATE: &str = "clock.force-rate";
+
 /// The daemon's graph settings.
 ///
 /// Every field is `None` until the daemon has told us about it, which is not
@@ -70,7 +74,7 @@ impl GraphSettings {
     pub(crate) fn set(&mut self, key: &str, value: Option<&str>) -> bool {
         let field = match key {
             "clock.rate" => &mut self.rate,
-            "clock.force-rate" => &mut self.force_rate,
+            CLOCK_FORCE_RATE => &mut self.force_rate,
             "clock.quantum" => &mut self.quantum,
             CLOCK_FORCE_QUANTUM => &mut self.force_quantum,
             "clock.min-quantum" => &mut self.min_quantum,

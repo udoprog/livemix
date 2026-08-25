@@ -165,6 +165,7 @@ e2e::harness! {
         a_binary_setting_is_one_button_that_says_its_state,
         every_page_draws_the_same_switch,
         a_buffer_size_that_is_not_offered_is_typed,
+        the_sample_rate_is_a_setting,
         the_clock_page_says_what_it_is_describing,
         a_tap_point_is_one_button_with_the_points_behind_it,
         the_edit_window_draws_the_same_tap_button,

@@ -33,7 +33,8 @@ use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Choice, Select, Switch, TapSelect, TextInput,
+    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Choice, NumberField, Select, Switch, TapSelect,
+    TextInput, include_current,
 };
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
@@ -224,6 +225,8 @@ pub(crate) enum Msg {
     ToggleSizes(bool),
     /// Want this quantum, or `None` to leave the graph to negotiate its own.
     SetQuantum(Option<u32>),
+    /// Want this rate in Hz, or `None` to take whatever is settled on.
+    SetRate(Option<u32>),
     SetEnforce(bool),
     /// Whether the audio thread asks to preempt the rest of the machine, or
     /// `None` to leave it to however the server was launched.
@@ -241,8 +244,13 @@ pub(crate) enum Msg {
     /// build changes — so the page reports the mismatch rather than refusing the
     /// write, and the answer is still there when it becomes true.
     SetBackend(Option<api::AudioBackendKind>),
-    /// Write the graph's forced quantum now, or release it with `None`.
-    Force(Option<u32>),
+    /// Write the graph's forced size and rate now, as currently selected.
+    ///
+    /// **Carries nothing**, which is the rule every other press here follows: it
+    /// says what was pressed, and `update` reads what that means out of the
+    /// model. Apply used to carry the size, which made it the one control that
+    /// could act on a stale one.
+    Force,
     SetAutostart(bool),
     /// Listen on this host, keeping the port. Leaves the custom field, since
     /// picking from the list is choosing something else.
@@ -543,6 +551,13 @@ impl Component for Settings {
                 );
                 redraw
             }
+            Msg::SetRate(rate) => self.store_graph(
+                ctx,
+                GraphConfig {
+                    rate,
+                    ..props.graph
+                },
+            ),
             Msg::SetEnforce(enforce) => self.store_graph(
                 ctx,
                 GraphConfig {
@@ -564,8 +579,12 @@ impl Component for Settings {
                     ..props.graph
                 },
             ),
-            Msg::Force(quantum) => {
-                self.global.force_quantum(quantum);
+            // Read out of the props rather than carried on the message, which is
+            // the rule a press already follows here: what is pressed is Apply,
+            // and what Apply means is "the clock, as it is currently selected".
+            Msg::Force => {
+                let graph = props.graph;
+                self.global.force_clock(graph.quantum, graph.rate);
                 false
             }
             Msg::SetAutostart(enabled) => {
@@ -1050,6 +1069,13 @@ impl Settings {
                 {self.out_of_range(wanted, &clock)}
                 {self.rounded(wanted, &clock)}
 
+                // **Beside the size, because they are one question asked twice.**
+                // Neither says anything about latency alone — a size is a number
+                // of frames and only a rate turns it into a time — which is why
+                // the readings above already print them together.
+                {self.rate_setting(ctx, config.rate)}
+                {self.rate_refused(config.rate, &clock, shared_graph)}
+
                 // **Nothing to hold it against where the size is livemix`s alone.**
                 // Enforcing is a remedy for a graph that other clients can move,
                 // so on a backend that opens its own devices there is neither the
@@ -1082,7 +1108,7 @@ impl Settings {
                         class="btn"
                         disabled={!can_apply}
                         title={self.l10n.text("clock-apply-hint")}
-                        onclick={link.callback(move |_: MouseEvent| Msg::Force(wanted))}
+                        onclick={link.callback(|_: MouseEvent| Msg::Force)}
                     >
                         {self.l10n.text("clock-apply")}
                     </button>
@@ -2061,6 +2087,29 @@ impl Settings {
     where
         T: Copy + PartialEq + 'static,
     {
+        self.chooser_with(key, hint, options, current, on_change, reset, None)
+    }
+
+    /// [`Self::chooser`] for a set that is only *nearly* closed, which gets a
+    /// field under its answers.
+    ///
+    /// One implementation with a thin forwarder rather than two helpers a prop
+    /// apart: a near-copy is how two rows of one form come to disagree about what
+    /// a choice looks like, which is `Select`'s own argument for existing.
+    #[expect(clippy::too_many_arguments, reason = "a form row is what it holds")]
+    fn chooser_with<T>(
+        &self,
+        key: &'static str,
+        hint: &'static str,
+        options: Vec<Choice<T>>,
+        current: T,
+        on_change: Callback<T>,
+        reset: Callback<()>,
+        extra: Option<Callback<Callback<()>, Html>>,
+    ) -> Html
+    where
+        T: Copy + PartialEq + 'static,
+    {
         let control = html! {
             <Select<T>
                 {current}
@@ -2069,6 +2118,7 @@ impl Settings {
                 help={self.l10n.text(hint)}
                 test={key}
                 onchange={on_change}
+                {extra}
             />
         };
 
@@ -2166,6 +2216,108 @@ impl Settings {
 
         Some(html! {
             <span class="form-hint">{self.l10n.msg("clock-out-of-range", &args)}</span>
+        })
+    }
+
+    /// The rate livemix asks for, as a row.
+    ///
+    /// **Both rate families are offered, because they are not interchangeable**
+    /// (`GraphConfig::RATES`): 44.1k and its multiples are what most music is,
+    /// 48k and its multiples are what video and every desktop audio stack default
+    /// to, and a machine asked for one while its content is the other resamples
+    /// everything. Which is the thing choosing a rate deliberately is *for*.
+    ///
+    /// A nearly closed set, so it gets a field under the answers exactly as the
+    /// buffer size does — a machine may be at 37.8k for reasons of its own and a
+    /// list cannot know it.
+    fn rate_setting(&self, ctx: &Context<Self>, current: Option<u32>) -> Html {
+        let link = ctx.link();
+
+        let mut options = vec![Choice::new(None, self.l10n.text("clock-auto")).key("auto")];
+
+        let hz = |rate: u32| {
+            self.l10n
+                .msg("clock-hz", &args([("rate", rate.to_string())]))
+        };
+
+        options.extend(
+            GraphConfig::RATES
+                .into_iter()
+                .map(|rate| Choice::new(Some(rate), hz(rate)).key(rate.to_string())),
+        );
+
+        // Or a typed rate leaves the button naming nothing. `None` sorts first,
+        // which is where Auto is already drawn.
+        if let Some(rate) = current {
+            include_current(&mut options, current, hz(rate), rate.to_string());
+        }
+
+        let extra = {
+            let onchange = link.callback(|rate| Msg::SetRate(Some(rate)));
+
+            Callback::from(move |close: Callback<()>| {
+                let onchange = onchange.clone();
+
+                let on_commit = Callback::from(move |rate: u32| {
+                    close.emit(());
+                    onchange.emit(rate);
+                });
+
+                html! {
+                    <NumberField<u32>
+                        value={current}
+                        min={GraphConfig::MIN_RATE}
+                        max={GraphConfig::MAX_RATE}
+                        {on_commit}
+                        title={AttrValue::from("Hz")}
+                        test="clock-rate-custom"
+                    />
+                }
+            })
+        };
+
+        self.chooser_with(
+            "clock-wanted-rate",
+            "clock-wanted-rate-hint",
+            options,
+            current,
+            link.callback(Msg::SetRate),
+            link.callback(|()| Msg::SetRate(GraphConfig::default().rate)),
+            Some(extra),
+        )
+    }
+
+    /// Said when a rate was asked for and something else is running.
+    ///
+    /// **The ordinary case rather than a fault**, which is why it is a hint and
+    /// not a warning: a graph re-drives when it can, and a shared-mode engine
+    /// refuses a rate outright while another application has it at something
+    /// else. Reported rather than corrected, as everywhere else here — the stored
+    /// answer outlives the machine that would not take it.
+    fn rate_refused(
+        &self,
+        wanted: Option<u32>,
+        clock: &api::GraphClockEvent,
+        shared: bool,
+    ) -> Option<Html> {
+        let wanted = wanted?;
+        let running = clock.rate?;
+
+        if running == wanted {
+            return None;
+        }
+
+        let args = args([
+            ("rate", wanted.to_string()),
+            ("running", running.to_string()),
+        ]);
+        let key = match shared {
+            true => "clock-rate-refused",
+            false => "clock-rate-refused-device",
+        };
+
+        Some(html! {
+            <span class="form-hint">{self.l10n.msg(key, &args)}</span>
         })
     }
 

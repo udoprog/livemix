@@ -36,6 +36,15 @@ struct Stored {
     /// one: what is in the row is then what somebody actually set.
     #[musli(default, skip_encoding_if = is_default)]
     quantum: Option<u32>,
+    /// Absent is livemix having no opinion about the rate, which is what every
+    /// payload written before it could be asked for says by saying nothing.
+    ///
+    /// **Adding it is deliberately not a version bump**, for the reason `backend`
+    /// was not: an older row gives this field up and keeps the rest, exactly as a
+    /// row from before it existed does. `a_row_written_before_the_rate_could_be_set`
+    /// is what says so.
+    #[musli(default, skip_encoding_if = is_default)]
+    rate: Option<u32>,
     #[musli(default, skip_encoding_if = is_default)]
     enforce: bool,
     /// Absent is livemix having no opinion, which for this field means deferring
@@ -61,6 +70,17 @@ pub struct GraphConfig {
     /// The wanted quantum in frames, or `None` for no opinion, which leaves the
     /// graph to negotiate its own, as it does with livemix absent.
     pub quantum: Option<u32>,
+    /// The rate livemix wants the graph to run at in Hz, or `None` for no
+    /// opinion, which leaves it to whatever the graph or the device settled on.
+    ///
+    /// **Not the same kind of ask as the quantum, on either backend.** A graph
+    /// takes it or does not, exactly as with the quantum; a device is asked
+    /// through `MATCH_FORMAT`, which runs the *engine* at this rate rather than
+    /// resampling into it, and is refused outright while another application has
+    /// the engine at something else. So a wanted rate that is not in force is the
+    /// ordinary case rather than a fault, and is reported rather than corrected —
+    /// the same treatment a backend that will not start gets.
+    pub rate: Option<u32>,
     /// Whether the wanted quantum is held for as long as livemix runs: applied
     /// on startup, and re-applied whenever anything else moves the graph off it.
     ///
@@ -118,6 +138,27 @@ impl GraphConfig {
     /// device and every other client is thinking in them.
     pub const CHOICES: [u32; 9] = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
 
+    /// The lowest rate worth asking for, which is the telephone band and below
+    /// anything a desk is used at. A floor rather than a recommendation: what
+    /// this is guarding against is a field that can be given a rate of three.
+    pub const MIN_RATE: u32 = 8_000;
+
+    /// The highest. Past this the cycle is shorter than the wakeup jitter of a
+    /// general-purpose kernel at any usable block size, and nothing livemix does
+    /// benefits.
+    pub const MAX_RATE: u32 = 768_000;
+
+    /// The rates offered as ready-made choices.
+    ///
+    /// **Both families, because they are not interchangeable.** 44.1k and its
+    /// multiples are what a CD and most music is; 48k and its multiples are what
+    /// video, and every desktop audio stack, defaults to. A machine asked for one
+    /// while its content is the other resamples everything, which is the thing
+    /// choosing a rate deliberately is for.
+    pub const RATES: [u32; 8] = [
+        44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000,
+    ];
+
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
     pub fn decode(value: &Value) -> Option<Self> {
@@ -129,6 +170,7 @@ impl GraphConfig {
 
         Some(Self {
             quantum: stored.quantum.map(clamp),
+            rate: stored.rate.map(clamp_rate),
             enforce: stored.enforce,
             realtime: stored.realtime,
             backend: stored.backend,
@@ -139,6 +181,7 @@ impl GraphConfig {
         crate::value_of(&Stored {
             version: VERSION,
             quantum: self.quantum.map(clamp),
+            rate: self.rate.map(clamp_rate),
             enforce: self.enforce,
             realtime: self.realtime,
             backend: self.backend,
@@ -149,6 +192,16 @@ impl GraphConfig {
 /// Hold a wanted quantum inside what livemix can actually process.
 fn clamp(quantum: u32) -> u32 {
     quantum.clamp(GraphConfig::MIN_QUANTUM, GraphConfig::MAX_QUANTUM)
+}
+
+/// And a wanted rate inside what is worth asking any machine for.
+///
+/// **Clamped where the quantum is clamped and for the same reason**: these are
+/// bounds on what livemix can be asked, not on what a particular machine will
+/// take. What *that* machine reports is warned about and never corrected, so a
+/// setting made on one desk still says what it meant on another.
+fn clamp_rate(rate: u32) -> u32 {
+    rate.clamp(GraphConfig::MIN_RATE, GraphConfig::MAX_RATE)
 }
 
 #[cfg(test)]
@@ -167,6 +220,7 @@ mod tests {
     fn a_wanted_quantum_survives_the_round_trip() {
         let config = GraphConfig {
             quantum: Some(256),
+            rate: None,
             enforce: true,
             realtime: Some(false),
             backend: Some(crate::AudioBackendKind::Wasapi),
@@ -187,6 +241,7 @@ mod tests {
             GraphConfig::decode(&stored(&payload)),
             Some(GraphConfig {
                 quantum: Some(128),
+                rate: None,
                 enforce: true,
                 realtime: None,
                 backend: None,
@@ -208,11 +263,71 @@ mod tests {
             GraphConfig::decode(&stored(&payload)),
             Some(GraphConfig {
                 quantum: Some(64),
+                rate: None,
                 enforce: false,
                 realtime: Some(true),
                 backend: None,
             })
         );
+    }
+
+    /// And the same again for the rate, which is the third field added without a
+    /// version bump.
+    ///
+    /// **Every one of these tests is the same assertion about a different
+    /// field**, and that is the point: the envelope grows by fields whose absence
+    /// means "nobody said", so the thing that has to keep being true is that an
+    /// older row reads *at all* rather than falling back to the defaults
+    /// wholesale and losing the quantum somebody did set.
+    #[test]
+    fn a_row_written_before_the_rate_could_be_set() {
+        let payload = format!(r#"{{"version":{VERSION},"quantum":256,"enforce":true}}"#);
+
+        assert_eq!(
+            GraphConfig::decode(&stored(&payload)),
+            Some(GraphConfig {
+                quantum: Some(256),
+                rate: None,
+                enforce: true,
+                realtime: None,
+                backend: None,
+            })
+        );
+    }
+
+    /// A rate is held inside what livemix can be asked for, exactly as a quantum
+    /// is — and for the same reason, which is a field somebody can type into.
+    ///
+    /// What a *machine* will take is deliberately not checked here: that is a
+    /// fact about this minute, and a setting made on one desk has to survive
+    /// being read on another. The page warns and does not correct.
+    #[test]
+    fn a_rate_nothing_could_run_is_brought_back_in_range() {
+        let payload = format!(r#"{{"version":{VERSION},"rate":3}}"#);
+
+        assert_eq!(
+            GraphConfig::decode(&stored(&payload)).and_then(|c| c.rate),
+            Some(GraphConfig::MIN_RATE)
+        );
+
+        let payload = format!(r#"{{"version":{VERSION},"rate":99999999}}"#);
+
+        assert_eq!(
+            GraphConfig::decode(&stored(&payload)).and_then(|c| c.rate),
+            Some(GraphConfig::MAX_RATE)
+        );
+
+        // And every offered rate passes through untouched, which is what says the
+        // bounds are wide enough to hold the list they are guarding.
+        for rate in GraphConfig::RATES {
+            let payload = format!(r#"{{"version":{VERSION},"rate":{rate}}}"#);
+
+            assert_eq!(
+                GraphConfig::decode(&stored(&payload)).and_then(|c| c.rate),
+                Some(rate),
+                "{rate} is offered and does not survive being stored"
+            );
+        }
     }
 
     /// A backend that this build cannot run is still read back as what it says.
@@ -230,6 +345,7 @@ mod tests {
             GraphConfig::decode(&stored(&payload)),
             Some(GraphConfig {
                 quantum: None,
+                rate: None,
                 enforce: false,
                 realtime: None,
                 backend: Some(crate::AudioBackendKind::PipeWire),
@@ -256,6 +372,7 @@ mod tests {
             GraphConfig::decode(&stored(payload)),
             Some(GraphConfig {
                 quantum: Some(GraphConfig::MAX_QUANTUM),
+                rate: None,
                 enforce: true,
                 realtime: None,
                 backend: None,
@@ -268,6 +385,7 @@ mod tests {
             GraphConfig::decode(&stored(payload)),
             Some(GraphConfig {
                 quantum: Some(GraphConfig::MIN_QUANTUM),
+                rate: None,
                 enforce: false,
                 realtime: None,
                 backend: None,

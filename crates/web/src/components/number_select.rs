@@ -13,7 +13,7 @@
 
 use yew::prelude::*;
 
-use crate::components::{Choice, NumberField, Select};
+use crate::components::{Choice, NumberField, Select, include_current};
 use crate::l10n::L10n;
 
 #[derive(Properties, PartialEq)]
@@ -42,11 +42,20 @@ pub(crate) struct Props {
 pub(crate) fn NumberSelect(props: &Props) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
 
-    let options = props
+    let mut options = props
         .options
         .iter()
         .map(|&value| Choice::new(value, value.to_string()).key(value.to_string()))
         .collect::<Vec<_>>();
+
+    // Or a typed count leaves the button naming nothing, which reads as the
+    // setting having been lost. See `include_current`.
+    include_current(
+        &mut options,
+        props.current,
+        props.current.to_string(),
+        props.current.to_string(),
+    );
 
     // The field carries the number whatever it is, offered or not: this is one
     // setting, and a field that emptied itself the moment the answer was on the

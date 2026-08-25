@@ -1070,14 +1070,15 @@ impl<'a> SharedState<'a> {
         *self.inner.graph_clock.lock()
     }
 
-    /// Ask the audio backend to write the graph's forced quantum once, now.
+    /// Ask the audio backend to write the graph's forced quantum and rate once,
+    /// now.
     ///
     /// A command rather than a setting: nothing about it is stored, and it is
     /// answered even when enforcement is off, which is the whole point of the
-    /// button behind it. `None` releases the graph.
+    /// button behind it. `None` releases the graph, per field.
     #[inline]
-    pub(crate) fn force_quantum(&self, quantum: Option<u32>) {
-        self.notify(ClientEvent::ForceQuantum(quantum));
+    pub(crate) fn force_clock(&self, quantum: Option<u32>, rate: Option<u32>) {
+        self.notify(ClientEvent::ForceQuantum { quantum, rate });
     }
 
     /// Set the volume for a port.

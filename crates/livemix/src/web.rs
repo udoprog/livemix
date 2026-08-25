@@ -905,7 +905,7 @@ async fn handler(
                 | ClientEvent::AnalyzerViewRemoved { .. }
                 | ClientEvent::PluginOutViewChanged { .. }
                 | ClientEvent::PluginOutViewRemoved { .. }
-                | ClientEvent::ForceQuantum(_) => {
+                | ClientEvent::ForceQuantum { .. } => {
                     // Originated here and addressed to the audio backend, which
                     // is the only client holding a PipeWire connection to act on
                     // it. What came of it arrives as a graph clock update.
@@ -2312,7 +2312,15 @@ impl ws::Handler for MyHandler {
                     quantum.clamp(api::GraphConfig::MIN_QUANTUM, api::GraphConfig::MAX_QUANTUM)
                 });
 
-                shared.force_quantum(quantum);
+                // And the rate to what is worth asking any machine for, which is
+                // the same bound `GraphConfig` holds a stored one to. Clamped
+                // here as well because a request is not a stored setting: nothing
+                // it carries has been through `GraphConfig::decode`.
+                let rate = request
+                    .rate
+                    .map(|rate| rate.clamp(api::GraphConfig::MIN_RATE, api::GraphConfig::MAX_RATE));
+
+                shared.force_clock(quantum, rate);
                 outgoing.write(api::Empty);
             }
             api::Request::SetAutostart => {

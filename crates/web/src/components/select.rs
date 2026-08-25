@@ -225,6 +225,35 @@ where
 /// which opens where the pointer is rather than under a button — calls this
 /// instead and gets the same rows. Two drawings of one list is how a tap point
 /// in a form and a tap point in a lane's menu come to be two controls.
+/// Put the answer in force on the list, where it is not already one of the
+/// choices.
+///
+/// **A nearly closed set is one whose answer need not be among its choices** —
+/// that is precisely what the field under them is for — and [`Select`] names its
+/// answer by *looking it up*, so a typed one leaves the button blank. Which is
+/// what it did: the surface's column count and the clock's buffer size both went
+/// nameless the moment somebody typed one, and the control then read as having
+/// lost the setting rather than as holding an answer it could not spell.
+///
+/// Inserted in order rather than appended, because a list of numbers is read as a
+/// scale and a typed 300 belongs between 256 and 512. Callers therefore hand this
+/// a sorted list, which every one of them is building anyway.
+pub(crate) fn include_current<T>(
+    options: &mut Vec<Choice<T>>,
+    current: T,
+    label: impl Into<AttrValue>,
+    key: impl Into<AttrValue>,
+) where
+    T: Ord + Clone,
+{
+    if options.iter().any(|choice| choice.value == current) {
+        return;
+    }
+
+    let at = options.partition_point(|choice| choice.value < current);
+    options.insert(at, Choice::new(current, label).key(key));
+}
+
 pub(crate) fn choices<T>(current: &T, options: &[Choice<T>], on_change: Callback<T>) -> Html
 where
     T: PartialEq + Clone + 'static,
@@ -255,5 +284,69 @@ where
 
     html! {
         <div class="segmented-column">{ for options.iter().map(row) }</div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Choice, include_current};
+
+    fn sizes(values: &[u32]) -> Vec<Choice<u32>> {
+        values
+            .iter()
+            .map(|&value| Choice::new(value, value.to_string()))
+            .collect()
+    }
+
+    /// **A typed answer goes on the list, in the place a reader would look for
+    /// it.** The button names its answer by looking it up, so this is what stands
+    /// between a typed value and a control that has apparently forgotten its
+    /// setting.
+    #[test]
+    fn an_answer_that_is_not_offered_is_added_in_order() {
+        let mut options = sizes(&[16, 128, 256, 512]);
+        include_current(&mut options, 300, "300", "300");
+
+        let values = options.iter().map(|c| c.value).collect::<Vec<_>>();
+        assert_eq!(values, [16, 128, 256, 300, 512]);
+    }
+
+    /// And one that *is* offered is left exactly where it was, rather than drawn
+    /// twice.
+    #[test]
+    fn an_answer_already_on_the_list_is_not_added_again() {
+        let mut options = sizes(&[16, 128, 256]);
+        include_current(&mut options, 128, "128", "128");
+
+        let values = options.iter().map(|c| c.value).collect::<Vec<_>>();
+        assert_eq!(values, [16, 128, 256]);
+    }
+
+    /// The ends, which is where an off-by-one in the insertion point would show.
+    #[test]
+    fn an_answer_past_either_end_lands_at_that_end() {
+        let mut options = sizes(&[16, 128]);
+        include_current(&mut options, 8, "8", "8");
+        include_current(&mut options, 8192, "8192", "8192");
+
+        let values = options.iter().map(|c| c.value).collect::<Vec<_>>();
+        assert_eq!(values, [8, 16, 128, 8192]);
+    }
+
+    /// **`None` sorts first**, which is what puts a rate of `Auto` above every
+    /// number rather than between two of them. The clock page relies on it: Auto
+    /// is drawn as the first answer and a typed rate has to land below it.
+    #[test]
+    fn nothing_chosen_sorts_above_every_choice() {
+        let mut options = vec![
+            Choice::new(None, "auto"),
+            Choice::new(Some(44_100), "44100"),
+            Choice::new(Some(48_000), "48000"),
+        ];
+
+        include_current(&mut options, Some(37_800), "37800", "37800");
+
+        let values = options.iter().map(|c| c.value).collect::<Vec<_>>();
+        assert_eq!(values, [None, Some(37_800), Some(44_100), Some(48_000)]);
     }
 }

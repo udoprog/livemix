@@ -954,6 +954,36 @@ impl Stream {
         Ok(true)
     }
 
+    /// Ask the daemon to force every driver to `rate` Hz, or `None` to stop
+    /// forcing one.
+    ///
+    /// [`Stream::force_graph_quantum`]'s other half, and the same setting in
+    /// every respect that matters: the graph's rather than livemix's, written
+    /// through the same metadata object, read back through the same property
+    /// event whether it was us or `pw-metadata` that changed it, and spelled with
+    /// a zero rather than a missing key so a client reading the settings sees the
+    /// shape `pw-metadata` leaves behind.
+    ///
+    /// Returns `false` if there is no settings object to write to yet.
+    pub fn force_graph_rate(&mut self, rate: Option<u32>) -> Result<bool> {
+        let Some(id) = self.settings_metadata else {
+            return Ok(false);
+        };
+
+        let value = rate.unwrap_or(0).to_string();
+
+        self.c.metadata_set_property(
+            id,
+            settings::GRAPH,
+            settings::CLOCK_FORCE_RATE,
+            None,
+            Some(&value),
+        )?;
+
+        tracing::debug!(?rate, "Forcing graph rate");
+        Ok(true)
+    }
+
     /// Create a PipeWire link between two ports identified by their global ids.
     ///
     /// The link flows from the output side (`out_node`/`out_port`) to the input

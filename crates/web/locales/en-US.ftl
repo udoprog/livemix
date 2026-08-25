@@ -501,6 +501,12 @@ clock-hz = { $rate } Hz
 clock-wanted = Buffer size
 clock-wanted-hint = { $frames } frames is { $ms } ms of latency at the current rate, each way through the graph.
 clock-wanted-hint-no-rate = Applied once the graph reports the rate it is running at.
+clock-wanted-rate = Sample rate
+clock-wanted-rate-hint = The rate livemix asks the machine to run at. Both families are offered because they are not interchangeable: 44100 and its multiples are what most music is, 48000 and its multiples are what video and every desktop audio system default to, and a machine running one while its content is the other resamples everything. Auto takes whatever is already settled on, which is almost always what you want unless you know your material is the other family.
+clock-rate-refused = Running at { $running } Hz rather than { $rate }. The graph settles its own rate and something else on the machine may be holding it; the setting is kept, and applying it again once whatever wants { $running } has finished will take.
+# The same under a backend that opens its own devices, where the refusal has a
+# specific and common cause worth naming.
+clock-rate-refused-device = Running at { $running } Hz rather than { $rate }. Windows only lets the shared audio engine be moved while no other application is using it, so a rate asked for while something else is playing is refused and the engine converts instead. The setting is kept: close whatever else is playing and it will take.
 clock-auto = Auto
 clock-auto-hint = Take whatever quantum the graph negotiates. Applying this releases the graph, and enforcing it keeps the graph released.
 # The same choice under a backend that opens its own devices, where it is not

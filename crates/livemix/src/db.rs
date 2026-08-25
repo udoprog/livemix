@@ -899,7 +899,7 @@ impl Pending {
                 | ClientEvent::SessionPresenceChanged
                 | ClientEvent::JoinSession(_)
                 | ClientEvent::TransportChanged
-                | ClientEvent::ForceQuantum(_) => {
+                | ClientEvent::ForceQuantum { .. } => {
                     // Live-only graph state, who is looking at what, where the
                     // playhead is, and the command that writes the graph's
                     // quantum. What livemix *wants* of the clock is persisted as

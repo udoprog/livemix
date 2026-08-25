@@ -127,7 +127,7 @@ mod switch;
 pub(crate) use self::switch::Switch;
 
 mod select;
-pub(crate) use self::select::{Choice, Face, Select, choices};
+pub(crate) use self::select::{Choice, Face, Select, choices, include_current};
 
 mod number_field;
 pub(crate) use self::number_field::NumberField;

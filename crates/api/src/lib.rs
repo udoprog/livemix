@@ -5967,17 +5967,30 @@ pub struct JoinSessionRequest {
     pub session_id: SessionId,
 }
 
-/// Write the graph's forced quantum now, once.
+/// Write the graph's forced quantum and rate now, once.
 ///
 /// Deliberately not a configuration value: what is stored is what livemix
 /// *wants* (see [`GraphConfig`]), while this is the act of imposing it. A
 /// client that has enforcement switched off still needs a way to say "now", and
 /// one that has it on needs a way to hand the graph back.
+///
+/// **Both in one request because they are one gesture.** Apply means "make the
+/// clock match what is selected", and each write re-drives every driver in the
+/// graph — so two requests would be two re-drives for one press, with a moment in
+/// between where half of what was asked for is in force. The endpoint is still
+/// named for the quantum, which is the field it started with.
 #[derive(Debug, Encode, Decode)]
 pub struct ForceQuantumRequest {
     /// The quantum to force, or `None` to release the graph so it negotiates
     /// its own again.
     pub quantum: Option<u32>,
+    /// The rate to force, or `None` to release it likewise.
+    ///
+    /// `default` so that a client built before the rate could be asked for goes
+    /// on being understood — its request says nothing here, which is exactly what
+    /// "leave the rate alone" is spelled as.
+    #[musli(default)]
+    pub rate: Option<u32>,
 }
 
 /// Stop this server and start it again from the executable on disk.

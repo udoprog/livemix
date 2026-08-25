@@ -4705,15 +4705,20 @@ impl Global {
         );
     }
 
-    /// Write the graph's forced quantum now, or release it with `None`.
+    /// Write the graph's forced quantum and rate now, or release either with
+    /// `None`.
     ///
     /// Not a setting: this moves the graph for every application sharing it, and
     /// nothing about it is stored.
+    ///
+    /// **Both together, because Apply is one press.** Each write re-drives every
+    /// driver in the graph, so sending them apart would be two re-drives with a
+    /// moment in between where half of what was asked for is in force.
     #[inline]
-    pub(crate) fn force_quantum(&self, quantum: Option<u32>) {
+    pub(crate) fn force_clock(&self, quantum: Option<u32>, rate: Option<u32>) {
         self.send(
             Message::ForcingQuantum,
-            api::ForceQuantumRequest { quantum },
+            api::ForceQuantumRequest { quantum, rate },
         );
     }
 

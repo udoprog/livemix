@@ -661,11 +661,24 @@ impl Bridge {
                 ClientEvent::ConfigChanged(_)
                 | ClientEvent::ConfigRemoved(_)
                 | ClientEvent::SessionSettingRemoved(..) => { /* not interested */ }
-                ClientEvent::ForceQuantum(quantum) => {
-                    if !stream.force_graph_quantum(quantum)? {
+                // **Both in the same pass, quantum first.** Each write re-drives
+                // every driver in the graph, so doing them a pass apart would be
+                // two re-drives for one press with a moment in between where half
+                // of what was asked for is in force. Quantum first because it is
+                // the one a listener notices — a rate change re-negotiates
+                // formats anyway.
+                ClientEvent::ForceQuantum { quantum, rate } => {
+                    // Not `&&`: both have to be attempted, and short-circuiting
+                    // would make the rate depend on the quantum's answer for no
+                    // reason. They refuse for the same one cause anyway.
+                    let wrote_quantum = stream.force_graph_quantum(quantum)?;
+                    let wrote_rate = stream.force_graph_rate(rate)?;
+
+                    if !wrote_quantum || !wrote_rate {
                         tracing::warn!(
                             ?quantum,
-                            "Cannot write the graph quantum: no graph settings bound"
+                            ?rate,
+                            "Cannot write the graph clock: no graph settings bound"
                         );
                     }
                 }

@@ -139,15 +139,21 @@ pub(super) fn publish_graph_clock(client: &SharedClient, stream: &Stream) {
     });
 }
 
-/// Bring the graph to the quantum livemix wants, if it is set to insist on it.
+/// Bring the graph to the quantum and rate livemix wants, if it is set to insist
+/// on them.
 ///
 /// Wanting no particular quantum is an opinion too: what it asks for is a graph
 /// that is not forced at all, so enforcing it releases a force somebody else
-/// has put on rather than leaving it standing.
+/// has put on rather than leaving it standing. The same for the rate.
 ///
 /// The comparison is against what the daemon holds rather than against what was
 /// written last, because the case worth handling is precisely the one where
 /// something else has changed it since.
+///
+/// **One switch covers both**, since `enforce` is a question about the graph
+/// drifting off what livemix asked for and a rate drifts the same way a quantum
+/// does. Each is compared and written on its own, so a graph already at the
+/// wanted rate is not re-driven for the sake of a quantum that moved.
 pub(super) fn enforce_quantum(client: &SharedClient, stream: &mut Stream) -> Result<()> {
     let config = client.shared().graph_config();
 
@@ -155,16 +161,23 @@ pub(super) fn enforce_quantum(client: &SharedClient, stream: &mut Stream) -> Res
         return Ok(());
     }
 
-    if stream.graph_settings().forced_quantum() == config.quantum {
-        return Ok(());
-    }
-
-    if !stream.force_graph_quantum(config.quantum)? {
+    if stream.graph_settings().forced_quantum() != config.quantum
+        && !stream.force_graph_quantum(config.quantum)?
+    {
         // Nothing to write to yet. The settings object arrives shortly after
         // connecting and brings its own event, which comes back through here.
         tracing::debug!(
             wanted = ?config.quantum,
             "Graph settings not available to enforce a quantum"
+        );
+    }
+
+    if stream.graph_settings().forced_rate() != config.rate
+        && !stream.force_graph_rate(config.rate)?
+    {
+        tracing::debug!(
+            wanted = ?config.rate,
+            "Graph settings not available to enforce a rate"
         );
     }
 

@@ -131,6 +131,12 @@ pub(crate) struct AudioBackend<'a> {
     /// particular is wanted, which is the same answer either way: whatever the
     /// devices themselves want.
     quantum: Option<u32>,
+    /// As [`AudioBackend::quantum`], for the rate.
+    ///
+    /// A stream negotiates its format when it is opened and carries it for as
+    /// long as it is open, so a rate that has been asked for since is one only a
+    /// reopen can reach.
+    rate: Option<u32>,
     /// Unused here, and it is not clear it ever will be: an icon is something a
     /// device published to a desktop's device list, and livemix does not publish
     /// devices on Windows. Kept so the platform contract is one signature rather
@@ -183,8 +189,10 @@ impl<'a> AudioBackend<'a> {
             shutdown,
             notify,
             client,
-            // Nothing has been opened, so nothing has been opened at a size.
+            // Nothing has been opened, so nothing has been opened at a size or a
+            // rate.
             quantum: None,
+            rate: None,
             icon,
         })
     }
@@ -423,7 +431,18 @@ impl<'a> AudioBackend<'a> {
         // is no shared graph here: livemix opens its own endpoints, and the size
         // it opens them at is nobody else's. So a quantum that has been set is a
         // quantum that is used.
-        let quantum = self.client.shared().graph_config().quantum;
+        let config = self.client.shared().graph_config();
+        let quantum = config.quantum;
+
+        // **What the clock endpoint is asked to run the engine at.** Not a
+        // conversion: `MATCH_FORMAT` moves the shared-mode engine itself, so
+        // there is no resampler in front of livemix at all — and it is refused
+        // outright (`AUDCLNT_E_ENGINE_FORMAT_LOCKED`) while another application
+        // has the engine somewhere else, which is an ordinary answer rather than
+        // a fault. Every *other* endpoint is asked for the rate the clock
+        // actually settled at, which is what `rate` below is, so the desk stays
+        // one rate whether or not the ask was taken.
+        let wanted_rate = config.rate;
 
         // What the last pass left running, to be taken back below wherever the
         // desk still asks for the same endpoint. Whatever is not taken is
@@ -436,15 +455,20 @@ impl<'a> AudioBackend<'a> {
         // known, because the render endpoint is the one that decides the clock:
         // carried over, it would go on reporting the period it was opened at and
         // the new quantum would never be reached.
-        if self.quantum != quantum {
+        //
+        // The same for the rate, and for the same reason one square along: a
+        // stream negotiates its format when it is opened and carries it, so a
+        // rate asked for since is one only a reopen can reach.
+        if self.quantum != quantum || self.rate != wanted_rate {
             tracing::debug!(
-                was = ?self.quantum,
-                now = ?quantum,
-                "The wanted quantum moved; reopening everything"
+                was = ?(self.quantum, self.rate),
+                now = ?(quantum, wanted_rate),
+                "The wanted clock moved; reopening everything"
             );
 
             spare.clear();
             self.quantum = quantum;
+            self.rate = wanted_rate;
         }
 
         // The render endpoint owns the clock, so one has to be picked before
@@ -462,7 +486,7 @@ impl<'a> AudioBackend<'a> {
             Some(endpoint) => {
                 let carried = match spare.remove(&(endpoint.id.clone(), api::Direction::Output)) {
                     Some(carried) => carried,
-                    None => Carried::opened(Stream::open(&endpoint, None, quantum, false)?),
+                    None => Carried::opened(Stream::open(&endpoint, wanted_rate, quantum, false)?),
                 };
 
                 // **The clock endpoint answers for the whole desk.** It is the

@@ -24,6 +24,12 @@ const CLOCK_SIZE_CUSTOM: &str = "[data-test='clock-size-custom']";
 const CLOCK_OPTIONS: &str = ".clock-options .menu-option";
 const CLOCK_ENFORCE: &str = "[data-test='clock-enforce']";
 
+/// The sample rate, which is the same shape one row down: the answer, the list
+/// behind it, and a field for one the list does not have.
+const CLOCK_RATE: &str = "[data-test='clock-wanted-rate']";
+const CLOCK_RATE_CUSTOM: &str = "[data-test='clock-rate-custom']";
+const SELECT_OPTION: &str = "[data-test='select-option']";
+
 /// Two of the settings that used to be a pair of buttons apiece.
 const EXCLUSIVE: &str = "[data-test='solo-exclusive']";
 const RETURN: &str = "[data-test='tracks-return']";
@@ -161,6 +167,52 @@ pub async fn a_buffer_size_that_is_not_offered_is_typed(
     Ok(())
 }
 
+/// The sample rate is **a setting**, offering both rate families and a field for
+/// a rate that is neither.
+///
+/// `clock.force-rate` was read and drawn as "Forced rate" for as long as this
+/// page has existed, and nothing anywhere could write it: the page reported a
+/// setting it had no way to produce. Both families are on the list because they
+/// are not interchangeable — a machine running one while its material is the
+/// other resamples everything, which is what choosing deliberately is for — so
+/// the test asserts a member of each rather than a count.
+#[tracing::instrument(skip_all)]
+pub async fn the_sample_rate_is_a_setting(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(GRAPH_TAB).await?.click().await?;
+
+    driver.wait_count(CLOCK_RATE, 1).await?;
+    driver.find_one_by(CLOCK_RATE).await?.click().await?;
+
+    let offered = driver.find_all_texts(By::Css(SELECT_OPTION)).await?;
+    let said = offered.join(" ");
+
+    for rate in ["44100", "48000"] {
+        ensure!(
+            said.contains(rate),
+            "the rate menu offers {said:?}, which is missing the {rate} family"
+        );
+    }
+
+    // A rate no listed one reaches, and a real one: 37800 is what a CD-ROM XA
+    // disc runs at, so it is neither family and not an absurd number either.
+    let field = driver.find_one_by(CLOCK_RATE_CUSTOM).await?;
+    field.clear().await?;
+    field.send_keys("37800\u{e007}").await?;
+
+    driver.wait_count(CLOCK_RATE_CUSTOM, 0).await?;
+
+    let showing = driver.find_one_by(CLOCK_RATE).await?.text().await?;
+
+    ensure!(
+        showing.contains("37800"),
+        "the rate button shows {showing:?} after 37800 was typed into the field"
+    );
+
+    Ok(())
+}
+
 /// The clock page **says which backend it is describing**, and the audio backend
 /// is a page of its own.
 ///
@@ -188,7 +240,11 @@ pub async fn the_clock_page_says_what_it_is_describing(
     driver.find_one_by(GRAPH_TAB).await?.click().await?;
     driver.wait_count(CLOCK_SIZE, 1).await?;
 
-    let said = driver.find_one_by(".form > .form-hint").await?.text().await?;
+    let said = driver
+        .find_one_by(".form > .form-hint")
+        .await?
+        .text()
+        .await?;
 
     ensure!(
         !said.is_empty() && said.contains("backend"),

@@ -308,7 +308,11 @@ impl Component for ClockStatus {
 
                 if clock.writable && shared {
                     drop(clock);
-                    self.global.force_quantum(quantum);
+                    // The rate as stored: the toolbar picks a size and has no
+                    // opinion about the rate, and passing what is already wanted
+                    // is what leaves it where it is. Passing `None` would release
+                    // a forced rate somebody set on the settings page.
+                    self.global.force_clock(quantum, config.rate);
                 }
 
                 true
