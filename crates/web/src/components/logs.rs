@@ -435,7 +435,13 @@ impl Logs {
                 type="button"
                 class="form-toggle"
                 data-test="logs-folder"
-                title={path}
+                // What the press does, and then where. The path alone was the
+                // whole title, which answers the second question and leaves the
+                // first — *whose* file browser — to be found out by pressing it
+                // from another machine and watching nothing happen. That is
+                // exactly what `logs-folder-hint` says, and it was written and
+                // then never shown.
+                title={format!("{}\n{path}", self.l10n.text("logs-folder-hint"))}
                 onclick={ctx.link().callback(|_: MouseEvent| Msg::OpenFolder)}
             >
                 <span class="icon folder-open" aria-hidden="true" />

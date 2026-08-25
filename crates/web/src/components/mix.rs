@@ -842,7 +842,7 @@ impl Mix {
 
         let sizes = PAGE_SIZES.iter().map(|&size| {
             let label = if size == PAGE_ALL {
-                self.l10n.text("mixer-page-all")
+                self.l10n.text("mix-page-all")
             } else {
                 AttrValue::from(size.to_string())
             };
@@ -942,7 +942,7 @@ impl Mix {
                     })}
                 </span>
 
-                <span class="segmented" title={self.l10n.text("mixer-page-size-hint")}>
+                <span class="segmented" title={self.l10n.text("mix-page-size-hint")}>
                     { for sizes }
                 </span>
             </mix-edit-bar>

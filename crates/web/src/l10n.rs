@@ -368,6 +368,92 @@ mod tests {
         asked
     }
 
+    /// Every `.rs` under `src`, as one string.
+    ///
+    /// The other direction from [`asked_for`], which reads *calls*: what is
+    /// wanted below is whether a key is written down anywhere at all, and by the
+    /// time a key is being reached for it may be a `match` arm or a `&'static
+    /// str` on a struct rather than an argument to anything.
+    fn sources() -> String {
+        fn read(dir: &std::path::Path, into: &mut String) {
+            let entries = std::fs::read_dir(dir).expect("the crate's own sources");
+
+            for entry in entries.flatten() {
+                let path = entry.path();
+
+                if path.is_dir() {
+                    read(&path, into);
+                    continue;
+                }
+
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+
+                into.push_str(&std::fs::read_to_string(&path).expect("a source file"));
+                into.push('\n');
+            }
+        }
+
+        let mut all = String::new();
+        read(std::path::Path::new("src"), &mut all);
+        all
+    }
+
+    /// **And every key in the file is one something asks for.**
+    ///
+    /// The two tests above walk the file and the code from one end each and both
+    /// pass on a key nothing wants: it resolves, and no call site names it. So
+    /// twelve keys outlived the *Mixer settings page* — a page that has not
+    /// existed for some time — plus `rta-range`, replaced by `analyzer-range`,
+    /// and `fx-empty`, replaced by nothing. Dead prose is worse here than dead
+    /// code, because it is *translated*: somebody is paid to put twelve
+    /// sentences into another language that nobody will ever read.
+    ///
+    /// Three ways of asking count, and they are the three the frontend has:
+    ///
+    /// - the key written down as a literal, wherever and however;
+    /// - a literal with one of `SUFFIXES` appended, which is how a `Help` mark
+    ///   beside a named thing finds its sentence (`format!("{name}-hint")`) and
+    ///   how a `components::Note` finds the rest of its line;
+    /// - a `FAMILIES` prefix, for a key named after a value rather than after a
+    ///   place in the code — the backends, whose keys are `kind.name()`.
+    ///
+    /// The suffix rule is the loose one: a dead `x-hint` beside a live `"x"` is
+    /// reachable by this test and is not reachable by anything else. That is one
+    /// of the fourteen it would have caught thirteen of, and tightening it means
+    /// listing the append sites, which is a second place to forget one.
+    #[test]
+    fn every_key_is_one_something_asks_for() {
+        const SUFFIXES: [&str; 3] = ["-hint", "-detail", "-device"];
+        const FAMILIES: [&str; 1] = ["clock-backend-"];
+
+        let sources = sources();
+        let names = keys(EN);
+
+        assert!(
+            names.len() > 100,
+            "the scan found {} keys, which means it stopped working rather than \
+             that the application stopped having any",
+            names.len(),
+        );
+
+        let asked = |key: &str| sources.contains(&format!("\"{key}\""));
+
+        for key in &names {
+            if asked(key) || FAMILIES.iter().any(|family| key.starts_with(family)) {
+                continue;
+            }
+
+            let reached = SUFFIXES.iter().any(|suffix| {
+                key.strip_suffix(suffix)
+                    .is_some_and(|stem| asked(stem) || asked(&format!("{stem}-hint")))
+            });
+
+            assert!(reached, "nothing asks for {key}");
+        }
+    }
+
     /// **One question is asked in one vocabulary.**
     ///
     /// Where a strip is wired is asked both ways round — what feeds it, and what

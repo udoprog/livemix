@@ -200,6 +200,11 @@ mix-page-hint = Show strips { $from } to { $to }
 # Appended to the above, like strip-name-drag: a strip can be dragged into place
 # whether or not the surface is unlocked.
 mix-page-drop = { " " }(drop a strip here to put it last on this page)
+# How many strips a group shows, on the edit bar. It was `mixer-page-size-*`,
+# named after the Mixer settings *page*, which is gone: what a mixer shows is the
+# mixer's own and is set on its bar.
+mix-page-size-hint = How many strips a group shows at a time. Turning to another page leaves every other group where it is.
+mix-page-all = All
 mix-group-inputs = Inputs
 mix-group-outputs = Outputs
 mix-group-buses = Buses
@@ -726,21 +731,6 @@ server-follow-command-line = livemix will restart on whatever address it was sta
 server-restarting = Waiting for livemix at { $url }...
 server-restarting-lost = livemix is restarting. Open it again from the tray icon, or by running livemix.
 
-## Mixer settings (settings.rs)
-
-mixer-hint = Which groups of strips are on the surface, and how many of each it shows at a time. Every group is independent, so the mixer can be narrowed to exactly what is being worked on. This belongs to the session rather than to the machine: two people on one mixer are expected to be looking at different parts of it.
-mixer-hidden = Hidden
-mixer-shown = Shown
-mixer-inputs = Input ports
-mixer-inputs-hint = The strips for ports carrying audio into livemix
-mixer-buses = Buses
-mixer-buses-hint = The strips for the mixes livemix makes
-mixer-outputs = Output ports
-mixer-outputs-hint = The strips for ports carrying audio out of livemix
-mixer-page-size = Per page
-mixer-page-size-hint = How many strips a group shows at a time. Turning to another page leaves every other group where it is.
-mixer-page-all = All
-
 ## Solo (settings.rs)
 
 solo-title = Solo
@@ -819,7 +809,6 @@ rta-view-only = The plot has to show one of the two
 rta-settings = Analyzer settings
 rta-settings-hint = How every analyzer on the desk is read. They are set here so the effect is visible on the plot while it is being made, and they are the same settings the Analyzer page holds: one answer, wherever it is set from.
 rta-settings-summary = { $range }, { $scheme }
-rta-range = Range
 rta-split = Drag to divide the plot; double-click to even it up
 rta-now = now
 
@@ -895,7 +884,6 @@ fx-add-cancel-hint = Stop showing where an effect can go
 fx-add-here = Add an effect here
 fx-add-title = Add an effect: { $side }
 fx-fader = Fader
-fx-empty = No plugins on this channel yet.
 fx-gone = This effect has been removed.
 fx-slot-hint = Drag to reorder or move across the fader
 fx-bypass = Bypass
@@ -975,7 +963,6 @@ tracks-mute = Silence this track's playback
 tracks-solo = Listen to this track alone, silencing the other tracks
 tracks-take-mute = Silence this take, so the lane plays what is under it
 tracks-add = Add a track
-tracks-add-label = Track
 tracks-gain = Playback level
 tracks-gain-label = LVL
 tracks-tap = Where this track taps
