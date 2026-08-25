@@ -1332,6 +1332,7 @@ async fn handler(
             min_quantum: settings.min_quantum,
             max_quantum: settings.max_quantum,
             quantum_limit: settings.quantum_limit,
+            fundamental: settings.fundamental,
             writable: clock.writable,
             realtime_supported: realtime::SUPPORTED,
             realtime_wanted: clock.realtime_wanted,

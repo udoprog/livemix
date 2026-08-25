@@ -1043,9 +1043,12 @@ impl Settings {
                     {sizes}
                 </div>
 
-                // Beside the picker rather than in its help, because it is about
-                // the size that *is* set rather than about what the control does.
+                // Beside the picker rather than in its help, because both are
+                // about the size that *is* set rather than about what the control
+                // does. Out of range first: a size the machine will not run is a
+                // bigger fact than one it rounded.
                 {self.out_of_range(wanted, &clock)}
+                {self.rounded(wanted, &clock)}
 
                 // **Nothing to hold it against where the size is livemix`s alone.**
                 // Enforcing is a remedy for a graph that other clients can move,
@@ -2163,6 +2166,38 @@ impl Settings {
 
         Some(html! {
             <span class="form-hint">{self.l10n.msg("clock-out-of-range", &args)}</span>
+        })
+    }
+
+    /// Said when what is running is not what was asked for.
+    ///
+    /// **The one thing about a per-device backend that nothing accounted for.** A
+    /// device counts in multiples of a fundamental that is very often 480, so a
+    /// picker offering powers of two has every answer rounded on the way in — and
+    /// the page showed the size that was asked for beside the size in force with
+    /// nothing anywhere saying they are the same setting. The fundamental is what
+    /// explains it, and is published for no other reason.
+    ///
+    /// Only against a backend that reports one: a graph takes any number inside
+    /// its window, so a difference there is a size that has not been applied, and
+    /// that is what the readings above already say.
+    fn rounded(&self, wanted: Option<u32>, clock: &api::GraphClockEvent) -> Option<Html> {
+        let wanted = wanted?;
+        let running = clock.forced_quantum?;
+        let fundamental = clock.fundamental?;
+
+        if running == wanted {
+            return None;
+        }
+
+        let args = args([
+            ("frames", wanted.to_string()),
+            ("running", running.to_string()),
+            ("fundamental", fundamental.to_string()),
+        ]);
+
+        Some(html! {
+            <span class="form-hint">{self.l10n.msg("clock-rounded", &args)}</span>
         })
     }
 

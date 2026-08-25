@@ -6165,6 +6165,15 @@ pub struct GraphClockEvent {
     pub max_quantum: Option<u32>,
     /// `clock.quantum-limit`, the largest quantum the daemon will run at all.
     pub quantum_limit: Option<u32>,
+    /// What every size asked for has to be a multiple of, where the stack counts
+    /// in units at all.
+    ///
+    /// **A graph has none and a device has one.** A PipeWire quantum is any
+    /// number inside the window above; a WASAPI endpoint counts in units of its
+    /// own — very often 480, which is ten milliseconds at 48 kHz — so every power
+    /// of two a picker offers is rounded on the way in, and nothing but this says
+    /// why the size in force is not the size that was asked for.
+    pub fundamental: Option<u32>,
     /// Whether the daemon's settings can be written: false until its `settings`
     /// object has been bound, and while it cannot be, nothing can be enforced.
     pub writable: bool,

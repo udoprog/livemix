@@ -7349,6 +7349,15 @@ pub(crate) struct ClockSettings {
     /// The largest quantum the driver will run at all, forced or not. Buffers
     /// everywhere are sized against this.
     pub(crate) quantum_limit: Option<u32>,
+    /// What every size asked for has to be a multiple of.
+    ///
+    /// **A backend that opens its own devices has one and a graph does not.** A
+    /// PipeWire quantum is any number inside the window above; a WASAPI endpoint
+    /// counts in units of its own, very often 480 — ten milliseconds at 48 kHz —
+    /// so every power of two a picker offers is rounded on the way in. `None`
+    /// where the stack has no such notion, which is the same thing an absent
+    /// value means for every field here.
+    pub(crate) fundamental: Option<u32>,
 }
 
 impl ClockSettings {

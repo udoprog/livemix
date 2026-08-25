@@ -157,6 +157,17 @@ impl Periods {
         })
     }
 
+    /// What every period asked for has to be a multiple of.
+    ///
+    /// Published so a client can say *why* the size in force is not the size that
+    /// was asked for, which is otherwise the one thing about this backend nothing
+    /// accounts for: a picker offering powers of two against an endpoint counting
+    /// in 480s is a picker every one of whose answers is rounded.
+    #[inline]
+    pub(super) fn fundamental(self) -> u32 {
+        self.fundamental
+    }
+
     /// The period this endpoint will actually take, given the one that was
     /// wanted.
     ///

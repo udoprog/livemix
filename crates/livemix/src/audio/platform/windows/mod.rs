@@ -774,6 +774,10 @@ fn publish_clock(
             // The largest it will run at all, which for one endpoint is the same
             // number as the ceiling a request is clamped to.
             quantum_limit: periods.map(|p| p.max),
+            // **What a graph has no answer for.** It is what makes a request for
+            // a power of two come back as something else, so it is the whole of
+            // why a size in force can differ from the one asked for.
+            fundamental: periods.map(stream::Periods::fundamental),
         };
     });
 }

@@ -507,6 +507,7 @@ clock-auto-hint = Take whatever quantum the graph negotiates. Applying this rele
 # "leave it alone" at all: livemix asks each device for the smallest period it
 # will take that is still a few milliseconds long.
 clock-auto-hint-device = Let livemix pick, which is the shortest period each device will take that is still long enough to be safe on a general-purpose machine. This is not the same as leaving the device at its own default, which is usually much longer — set a size below if you want that instead.
+clock-rounded = Running at { $running } frames rather than { $frames }: this device counts in multiples of { $fundamental }, so a size that is not one is rounded down to the multiple below it. Set a multiple of { $fundamental } to get exactly what you ask for.
 clock-out-of-range = { $frames } frames is outside what this machine reports it will run — { $min } to { $max }. The setting is kept as it is: whatever is running will use the nearest size it takes, and if this size becomes reachable again — another device, another daemon — livemix will use it.
 clock-custom = A size that is not on the list, in frames. Powers of two are what the list offers because that is what most devices and applications think in, but a device may count in multiples of something else, and a graph will take anything inside its limits.
 clock-enforce = Enforce while running
