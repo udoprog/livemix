@@ -95,8 +95,10 @@ dsp-unknown = Not known yet
 dsp-percent = { $percent }%
 dsp-headroom = Headroom
 dsp-headroom-hint = What is left of a graph cycle once the DSP has run, taken from the slowest cycle recently measured. The graph waits for nobody: work that has not finished when the next cycle begins is audio that never arrives.
-dsp-headroom-over = The slowest recent cycle used { $percent }% of the { $budget } it had, so it did not finish before the graph moved on. Raise the buffer size to give each cycle more time, or take load off by removing plugins or turning off analyzers.
-dsp-headroom-unknown = Waiting for the graph to report its buffer size and sample rate, and for the DSP to time a cycle. Until both are known, a cycle time is not a share of anything.
+dsp-headroom-over = The slowest recent cycle used { $percent }% of the { $budget } it had, so it did not finish in time.
+dsp-headroom-over-detail = Raise the buffer size to give each cycle more time, or take load off by removing plugins or turning off analyzers.
+dsp-headroom-unknown = Waiting for the graph to report its size and rate, and for a cycle to be timed.
+dsp-headroom-unknown-detail = Until the buffer size, the sample rate and one timed cycle are all known, a cycle time is not a share of anything.
 dsp-budget = Cycle budget
 dsp-budget-value = { $time }: { $frames } frames at { $rate } Hz
 dsp-min = Fastest cycle
@@ -553,10 +555,12 @@ clock-wanted-hint = { $frames } frames is { $ms } ms of latency each way, at the
 clock-wanted-hint-no-rate = Applied once the graph reports the rate it is running at.
 clock-wanted-rate = Sample rate
 clock-wanted-rate-hint = The rate livemix asks the machine to run at. The two families are not interchangeable: 44100 and its multiples are what most music is, 48000 and its multiples are what video and desktop audio default to, and running one while your material is the other resamples everything. Auto takes whatever the machine has already settled on, which is what you want unless you know your material is the other family.
-clock-rate-refused = Running at { $running } Hz rather than { $rate }. The graph settles its own rate and something else on the machine may be holding it; the setting is kept, and applying it again once whatever wants { $running } has finished will take.
+clock-rate-refused = Running at { $running } Hz rather than { $rate }.
+clock-rate-refused-detail = The graph settles its own rate and something else on the machine may be holding it. The setting is kept, and applying it again once whatever wants { $running } has finished will take.
 # The same under a backend that opens its own devices, where the refusal has a
 # specific and common cause worth naming.
-clock-rate-refused-device = Running at { $running } Hz rather than { $rate }. Windows only lets the shared audio engine move while no other application is using it, so the ask was refused and the engine is converting instead. The setting is kept: close whatever else is playing and it will take.
+clock-rate-refused-device = Running at { $running } Hz rather than { $rate }: another application holds the engine.
+clock-rate-refused-device-detail = Windows only lets the shared audio engine move while no other application is using it, so the ask was refused and the engine is converting instead. The setting is kept: close whatever else is playing and it will take.
 clock-auto = Auto
 clock-auto-hint = Take whatever quantum the graph negotiates. Applying this releases the graph, and enforcing it keeps the graph released.
 # The same choice under a backend that opens its own devices, where it is not
@@ -567,12 +571,15 @@ clock-auto-hint-device = Let livemix pick: the shortest period each device will 
 # the device counts past rather than lands on. A size that is a multiple of the
 # unit and still not running is clock-device-refused below, which is a different
 # thing to have gone wrong.
-clock-rounded = Running at { $running } frames rather than { $frames }: this device counts in multiples of { $fundamental } and rounds down to the one below. Ask for a multiple of { $fundamental } to get exactly what you set.
+clock-rounded = Running at { $running } frames rather than { $frames }: rounded to a multiple of { $fundamental }.
+clock-rounded-detail = This device counts in multiples of { $fundamental } and rounds down to the one below. Ask for a multiple of { $fundamental } to get exactly what you set.
 # The other way a device ends up somewhere it was not asked for: the size is one
 # it takes, and it is not the one in force. The engine's period belongs to
 # whoever opened the device first, exactly as its rate does above.
-clock-device-refused = Running at { $running } frames rather than { $frames }, which is a size this device takes. Windows only lets a device's period move while no other application is using it, so the ask was refused and it stayed where it was. The setting is kept: close whatever else is playing through it and livemix will take the size next time it opens the device.
-clock-out-of-range = { $frames } frames is outside what this machine will run, which is { $min } to { $max }. The setting is kept: the nearest size that works is used meanwhile, and this one takes over if it ever becomes reachable.
+clock-device-refused = Running at { $running } frames rather than { $frames }: another application holds the device.
+clock-device-refused-detail = { $frames } is a size this device takes, but Windows only lets a device's period move while no other application is using it, so the ask was refused and it stayed where it was. The setting is kept: close whatever else is playing through it and livemix will take the size next time it opens the device.
+clock-out-of-range = { $frames } frames is outside what this machine will run ({ $min } to { $max }).
+clock-out-of-range-detail = The setting is kept: the nearest size that works is used meanwhile, and this one takes over if it ever becomes reachable.
 clock-custom = A size that is not on the list, in frames. The list is powers of two because that is what most devices and applications think in; a device that counts in something else will run at the nearest size it takes.
 # The devices, under everything that is the desk's, on a backend that opens its
 # own. A picker rather than a row per device: a machine has as many endpoints as
@@ -598,7 +605,8 @@ clock-device-rate = Sample rate
 clock-device-channels = Channels
 clock-device-channels-value = { $channels }
 clock-device-default = Device default
-clock-device-out-of-range = { $frames } frames is outside what this device will run, which is { $min } to { $max }. The setting is kept: it is opened at the nearest size it takes, and this one takes over if the device ever reports that it will.
+clock-device-out-of-range = { $frames } frames is outside what this device will run ({ $min } to { $max }).
+clock-device-out-of-range-detail = The setting is kept: it is opened at the nearest size it takes, and this one takes over if the device ever reports that it will.
 # Which way audio goes through a device, in the picker. A sound card is
 # published twice — once to play into and once to read from — and Windows gives
 # both the same friendly name, so the list has the same row twice without this.
@@ -626,9 +634,12 @@ clock-own-hint = How many frames the desk mixes at a time. Every meter, plugin a
 # meanwhile, which is what livemix ships expecting, so it says so rather than
 # letting the reader take it for an answer.
 clock-backend-pending-hint = No audio backend has reported yet, so this page is drawn as a graph's until one does. What these settings mean depends on which one runs. Pick it above, or wait for this line to say which started.
-clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it. The size above is still stored, and enforcing it will impose it if the daemon ever allows it.
-clock-enforce-unavailable = Nothing to hold the size against: { $backend } opens its own devices and no other application can move them off the size livemix asked for. The size above is the whole of the setting.
-clock-apply-unavailable = Nothing to apply it to: { $backend } takes the size when it opens a device, so changing the size above reopens them at it. There is no separate step.
+clock-unavailable = The graph's settings cannot be written from here, so no size can be applied.
+clock-unavailable-detail = Either the daemon exposes no settings metadata, or this client is not permitted to change it. The size above is still stored, and enforcing it will impose it if the daemon ever allows it.
+clock-enforce-unavailable = Nothing to hold the size against.
+clock-enforce-unavailable-detail = { $backend } opens its own devices and no other application can move them off the size livemix asked for. The size above is the whole of the setting.
+clock-apply-unavailable = Nothing to apply it to.
+clock-apply-unavailable-detail = { $backend } takes the size when it opens a device, so changing the size above reopens them at it. There is no separate step.
 clock-realtime = Realtime audio thread
 clock-realtime-hint = Ask the system to let livemix's audio thread interrupt other work so that a cycle meets its deadline even while the machine is busy. Turn it off to give up that guarantee in exchange for staying out of everything else's way, which is worth doing where the audio matters less than what the machine is otherwise doing. Whether it can be granted at all depends on how the system is set up.
 clock-realtime-state = Scheduling
@@ -640,14 +651,17 @@ clock-realtime-rtkit = Realtime priority, granted by rtkit
 # it at the front of a queue.
 clock-realtime-pro-audio = Scheduled as Pro Audio by MMCSS
 clock-realtime-denied = Ordinary priority: realtime was refused
-clock-realtime-denied-hint = Nothing on this system would grant realtime scheduling, so cycles may be late while the machine is busy. On Linux this usually means the account has no realtime priority limit and rtkit is not running: installing PipeWire's own limits configuration, or joining a group that has one, is what grants it.
+clock-realtime-denied = Nothing on this system would grant realtime scheduling, so cycles may be late while the machine is busy.
+clock-realtime-denied-detail = On Linux this usually means the account has no realtime priority limit and rtkit is not running: installing PipeWire's own limits configuration, or joining a group that has one, is what grants it.
 
 clock-backend = Audio backend
 clock-backend-hint = Which audio system livemix runs on. Every backend livemix knows is listed, including any this copy was not built with, so a choice made on one machine still says what it meant on another. Changing this restarts the audio thread; the desk, its routing and anything recording are all kept across the gap.
 clock-backend-state = Running
 clock-backend-none = Nothing is running
-clock-backend-absent = This copy of livemix was not built with the { $backend } backend, so it cannot be started here. The setting is kept as it is: run a build that has it, or choose one of the others.
-clock-backend-unavailable = The { $backend } backend is not running. The setting is kept as it is, so if whatever it needs comes back, whether a daemon being started or a device being plugged in, livemix will use it again.
+clock-backend-absent = This copy of livemix was not built with the { $backend } backend.
+clock-backend-absent-detail = It cannot be started here. The setting is kept as it is: run a build that has it, or choose one of the others.
+clock-backend-unavailable = The { $backend } backend is not running.
+clock-backend-unavailable-detail = The setting is kept as it is, so if whatever it needs comes back, whether a daemon being started or a device being plugged in, livemix will use it again.
 clock-backend-null = None
 clock-backend-pipewire = PipeWire
 clock-backend-wasapi = WASAPI
@@ -660,7 +674,8 @@ clock-backend-wasapi = WASAPI
 
 audio-title = Audio
 backend-hint = Which audio system livemix runs on, and what this machine can do with each. It is the setting everything below depends on: how the block size is arrived at, whether there are devices to set one on, and whether a strip can be published as a device of its own, are the chosen backend's answers rather than livemix's.
-backend-unknown = livemix has not said yet which audio backends this machine has. It arrives with the rest of the state; if this does not clear, the server is not answering.
+backend-unknown = livemix has not said yet which audio backends this machine has.
+backend-unknown-detail = It arrives with the rest of the state. If this does not clear, the server is not answering.
 
 ## Startup (settings.rs)
 
@@ -668,7 +683,8 @@ startup-title = Startup
 startup-enabled = Start when you log in
 startup-enabled-hint = Installs livemix into your desktop's startup applications, launching it with the same address and database this server is using. Turning it off removes the entry again.
 startup-hint = This setting belongs to your desktop rather than to livemix, so your session's own startup settings can change it too; whichever of the two you use, this shows what is actually installed.
-startup-unsupported = livemix cannot install itself to start with the session on this system, so this can only be set up by hand.
+startup-unsupported = livemix cannot install itself to start with the session here.
+startup-unsupported-detail = This system has no mechanism livemix knows how to write to, so starting with the session can only be set up by hand.
 
 ## Server address (settings.rs)
 
@@ -683,9 +699,11 @@ server-port = Port
 server-port-hint = Chosen automatically means the system picks a free port each time livemix starts, so nothing else on the machine can collide with it; and nothing can be bookmarked either, since the number is different every run. Set a fixed port to have an address that stays put.
 server-port-auto = Chosen automatically
 server-port-fixed = Fixed
-server-remote-warning = livemix has no password and no authentication of any kind. On this address, anything that can reach this machine can mix, mute and reconfigure your audio. Only do this on a network you trust.
+server-remote-warning = livemix has no authentication. Only use this address on a network you trust.
+server-remote-warning-detail = There is no password of any kind. On this address, anything that can reach this machine can mix, mute and reconfigure your audio.
 server-bound = Listening on
-server-unset-hint = Nothing is stored, so livemix is listening wherever it was started. Changing anything above stores an address of livemix's own.
+server-unset = Nothing is stored, so livemix is listening wherever it was started.
+server-unset-detail = Changing anything above stores an address of livemix's own, which it uses from then on.
 server-logs = Log folder
 server-logs-hint = Where livemix writes an account of each run. The run in progress is livemix.log and the previous few are kept beside it, so the run that just went wrong is still there after a restart. Opening it opens it on the machine livemix is running on, which is not this one unless you are sitting at it.
 server-logs-open = Open
@@ -735,7 +753,8 @@ solo-mute = Solo ignores mute
 solo-mute-hint = Whether soloing a strip you have muted still lets you hear it. Muting a channel and then soloing it to find out what is on it is the ordinary way to identify one, so the cue ignores the mute by default. Following it instead is the reading that a muted channel should be inaudible everywhere. Only a post-fader tap is affected either way: mute rides in the fader a pre-fader cue sits ahead of.
 solo-monitors = Monitors
 solo-monitors-hint = The output ports the cue is heard on. Set on the port itself, from its own strip: press the cog and turn on Monitor.
-solo-no-monitors = No output port is a monitor. Press the cog on an output strip and turn on Monitor, or leave solo working in place.
+solo-no-monitors = No output port is a monitor, so cue has nowhere to go.
+solo-no-monitors-detail = Press the cog on an output strip and turn Monitor on, or leave solo working in place.
 
 ## Layout (settings.rs)
 
@@ -950,7 +969,7 @@ tracks-tap-prompt = Record and play back at
 tracks-move-up = Move this track up
 tracks-move-down = Move this track down
 tracks-source-missing = Channel unavailable
-tracks-take-detail = { $track } at { $at }, { $len } long
+tracks-take-title = { $track } at { $at }, { $len } long
 
 
 # The sections of a track's own menu, and of a take's.

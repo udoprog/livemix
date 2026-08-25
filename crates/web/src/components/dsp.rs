@@ -23,7 +23,7 @@ use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Expander, clock};
+use crate::components::{Expander, Note, clock};
 use crate::l10n::{L10n, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
 use crate::stored::is_default;
@@ -1165,17 +1165,26 @@ impl Component for Dsp {
                 // reported a fault without naming it. This is the one state
                 // worth spending a sentence on what to do about.
                 let state = matches!(band, Band::Over).then(|| {
-                    AttrValue::from(l10n.msg(
-                        "dsp-headroom-over",
-                        &args([("percent", load.percent()), ("budget", load.budget())]),
-                    ))
+                    let args = args([("percent", load.percent()), ("budget", load.budget())]);
+
+                    (
+                        AttrValue::from(l10n.msg("dsp-headroom-over", &args)),
+                        AttrValue::from(l10n.msg("dsp-headroom-over-detail", &args)),
+                    )
                 });
 
                 (Some(band), Some(load.worst_share()), state)
             }
             // Without a budget there is no share of anything to report, so the
             // bar stays empty and says why instead.
-            None => (None, None, Some(l10n.text("dsp-headroom-unknown"))),
+            None => (
+                None,
+                None,
+                Some((
+                    l10n.text("dsp-headroom-unknown"),
+                    l10n.text("dsp-headroom-unknown-detail"),
+                )),
+            ),
         };
 
         // The bar fills with the load rather than draining with the headroom: a
@@ -1235,8 +1244,8 @@ impl Component for Dsp {
                     />
                 </div>
 
-                if let Some(state) = state {
-                    <span class="form-hint">{state}</span>
+                if let Some((state, detail)) = state {
+                    <Note text={state} {detail} />
                 }
 
                 <div class="form-rule" />

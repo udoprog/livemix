@@ -68,6 +68,52 @@ const MIX_EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIP: &str = "strip[data-target-type='port']";
 
+/// The note about there being no monitor, which `e2e::run` produces by
+/// construction: livemix is started `without_audio`, so no output port is one.
+const NO_MONITORS: &str = "[data-test='solo-no-monitors']";
+const NO_MONITORS_MARK: &str = "[data-test='solo-no-monitors'] .form-help";
+
+/// **A note says what happened; the paragraph is behind the mark.**
+///
+/// These lines are read by somebody who has just found out that a control did
+/// not do what they asked, and what they want first is which of the things went
+/// wrong. The why they want once. Stated in the page, every one of them was a
+/// paragraph standing above the controls it is about whether or not anybody was
+/// in trouble — the longest ran to three hundred and forty-seven characters.
+///
+/// What is asserted is the split rather than the wording: that the line is a
+/// line, and that the rest of it is reachable and is not in the page.
+#[tracing::instrument(skip_all)]
+pub async fn a_note_keeps_its_paragraph_behind_the_mark(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    /// Roughly a line at the width a settings page is read at. Not a rule about
+    /// prose: it is the difference between the sentence this says and the four
+    /// it used to.
+    const LINE: usize = 90;
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(SOLO_TAB).await?.click().await?;
+
+    driver.wait_count(NO_MONITORS, 1).await?;
+
+    let text = driver.find_one_by(NO_MONITORS).await?.text().await?;
+
+    ensure!(
+        text.len() <= LINE,
+        "the note runs to {} characters in the page: {text}",
+        text.len()
+    );
+
+    // And the half that was taken out of the page is still somewhere: the mark
+    // is what a reader who wants it reaches for.
+    driver.wait_count(NO_MONITORS_MARK, 1).await?;
+
+    Ok(())
+}
+
 /// A setting that is on or off is **one** control, not a run of two agreeing to
 /// disagree, and the one control says which state it is in.
 ///

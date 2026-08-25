@@ -4966,7 +4966,7 @@ impl Tracks {
         });
 
         let mut title = self.l10n.msg(
-            "tracks-take-detail",
+            "tracks-take-title",
             &args([
                 ("track", track.name.clone()),
                 ("at", timecode(at as f64 / self.rate())),

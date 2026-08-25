@@ -410,6 +410,46 @@ mod tests {
         }
     }
 
+    /// **A `-detail` is the rest of a line, and the line has to be there.**
+    ///
+    /// `components::Note` draws a message and hangs the paragraph behind it off
+    /// the mark beside it, and the paragraph is the line's own key with
+    /// `-detail` on the end. Four call sites build that name with `format!`
+    /// (`Settings::why`, the backend mismatch, `rate_refused`,
+    /// `device_running_hint`), so the pair is invisible to
+    /// [`every_key_the_code_asks_for_exists`] from both ends: renaming the line
+    /// leaves a detail nothing can reach, and nothing renders wrong until
+    /// somebody is already in the trouble the note is about.
+    ///
+    /// Which direction this catches is the *orphan*. A line that grows a new
+    /// arm and forgets its detail is the one case still uncovered — say both
+    /// halves when adding one.
+    #[test]
+    fn every_detail_has_the_line_it_explains() {
+        let l10n = L10n::new(Locale::EN_US);
+        let details = keys(EN)
+            .into_iter()
+            .filter(|key| key.ends_with("-detail"))
+            .collect::<Vec<_>>();
+
+        assert!(
+            details.len() > 15,
+            "the scan found {} details, which means the naming changed rather \
+             than that the application stopped explaining anything",
+            details.len(),
+        );
+
+        for detail in details {
+            let line = detail.trim_end_matches("-detail");
+
+            assert_ne!(
+                l10n.text(line),
+                line,
+                "{detail} explains {line}, which is missing"
+            );
+        }
+    }
+
     #[test]
     fn placeables_are_interpolated() {
         let l10n = L10n::new(Locale::EN_US);

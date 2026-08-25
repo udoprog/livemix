@@ -311,6 +311,14 @@ input[type='range']::-moz-range-thumb {
 .form-hint {
     font-size: $font-size-detail;
     color: $hint-color;
+
+    // The mark carrying the rest of what the line is saying (`components::Note`).
+    // A gap before it, because the line it follows ends in a full stop and the
+    // mark is a thing to reach for rather than punctuation on the end of a
+    // sentence.
+    > .form-help {
+        margin-left: $text-gap-sm;
+    }
 }
 
 // The mark that holds a field's explanation. Dimmed until it is wanted: one

@@ -160,6 +160,9 @@ pub(crate) use self::format::Format;
 mod confirm;
 pub(crate) use self::confirm::Confirm;
 
+mod note;
+pub(crate) use self::note::Note;
+
 mod help;
 pub(crate) use self::help::Help;
 

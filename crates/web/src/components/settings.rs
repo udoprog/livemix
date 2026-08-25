@@ -34,8 +34,8 @@ use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Choice, NumberField, Select,
-    Switch, TapSelect, TextInput, form, include_current,
+    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Choice, Note, NumberField,
+    Select, Switch, TapSelect, TextInput, form, include_current,
 };
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
@@ -1011,7 +1011,10 @@ impl Settings {
         if clock.backends.is_empty() {
             return html! {
                 <div class="form">
-                    <span class="form-hint">{self.l10n.text("backend-unknown")}</span>
+                    <Note
+                        text={self.l10n.text("backend-unknown")}
+                        detail={self.l10n.text("backend-unknown-detail")}
+                    />
                 </div>
             };
         }
@@ -1055,7 +1058,10 @@ impl Settings {
                 let args = crate::l10n::args([("backend", kind.title())]);
 
                 html! {
-                    <span class="form-hint">{self.l10n.msg(key, &args)}</span>
+                    <Note
+                        text={self.l10n.msg(key, &args)}
+                        detail={self.l10n.msg(&format!("{key}-detail"), &args)}
+                    />
                 }
             });
 
@@ -1216,10 +1222,18 @@ impl Settings {
             .unwrap_or_default()
             .to_owned();
 
+        // The line, and the paragraph behind the mark. The detail key is the
+        // line's own with `-detail` on the end, which is what every split note
+        // in this window is named by; see `components::Note`.
         let why = |key: &str| {
             let args = args([("backend", backend.clone())]);
 
-            html! { <span class="form-hint">{self.l10n.msg(key, &args)}</span> }
+            html! {
+                <Note
+                    text={self.l10n.msg(key, &args)}
+                    detail={self.l10n.msg(&format!("{key}-detail"), &args)}
+                />
+            }
         };
 
         // One rule, said once and checked without a browser. See `remedies`.
@@ -1233,7 +1247,10 @@ impl Settings {
             // The daemon's settings object is not bound, which is the machine's
             // answer rather than the backend's and may come back on its own.
             (true, false) => Some(html! {
-                <span class="form-hint">{self.l10n.text("clock-unavailable-hint")}</span>
+                <Note
+                    text={self.l10n.text("clock-unavailable")}
+                    detail={self.l10n.text("clock-unavailable-detail")}
+                />
             }),
             (true, true) => None,
         };
@@ -1413,7 +1430,10 @@ impl Settings {
                 // Said only when it is the answer, and it is the one state here
                 // nobody can do anything about from inside livemix.
                 {(clock.realtime == api::Realtime::Denied).then(|| html! {
-                    <span class="form-hint">{self.l10n.text("clock-realtime-denied-hint")}</span>
+                    <Note
+                        text={self.l10n.text("clock-realtime-denied")}
+                        detail={self.l10n.text("clock-realtime-denied-detail")}
+                    />
                 })}
             </>
         }
@@ -1429,7 +1449,10 @@ impl Settings {
         // question this answers.
         if !autostart.supported {
             return html! {
-                <div class="banner">{self.l10n.text("startup-unsupported")}</div>
+                <div class="banner">
+                    {self.l10n.text("startup-unsupported")}
+                    <Help text={self.l10n.text("startup-unsupported-detail")} />
+                </div>
             };
         }
 
@@ -1587,6 +1610,7 @@ impl Settings {
             html! {
                 <div class="banner banner-warning form-wide" data-test="server-remote-warning">
                     {self.l10n.text("server-remote-warning")}
+                    <Help text={self.l10n.text("server-remote-warning-detail")} />
                 </div>
             }
         });
@@ -1596,9 +1620,12 @@ impl Settings {
         // default and moves if that default ever does, the other is a decision.
         let unset = stored.is_none().then(|| {
             html! {
-                <span class="form-hint form-wide" data-test="server-unset">
-                    {self.l10n.text("server-unset-hint")}
-                </span>
+                <Note
+                    class="form-wide"
+                    test="server-unset"
+                    text={self.l10n.text("server-unset")}
+                    detail={self.l10n.text("server-unset-detail")}
+                />
             }
         });
 
@@ -1805,9 +1832,11 @@ impl Settings {
 
         let monitors = if monitors.is_empty() {
             html! {
-                <span class="form-hint" data-test="solo-no-monitors">
-                    {self.l10n.text("solo-no-monitors")}
-                </span>
+                <Note
+                    test="solo-no-monitors"
+                    text={self.l10n.text("solo-no-monitors")}
+                    detail={self.l10n.text("solo-no-monitors-detail")}
+                />
             }
         } else {
             html! {
@@ -2337,7 +2366,10 @@ impl Settings {
         ]);
 
         Some(html! {
-            <span class="form-hint">{self.l10n.msg("clock-out-of-range", &args)}</span>
+            <Note
+                text={self.l10n.msg("clock-out-of-range", &args)}
+                detail={self.l10n.msg("clock-out-of-range-detail", &args)}
+            />
         })
     }
 
@@ -2439,7 +2471,10 @@ impl Settings {
         };
 
         Some(html! {
-            <span class="form-hint">{self.l10n.msg(key, &args)}</span>
+            <Note
+                text={self.l10n.msg(key, &args)}
+                detail={self.l10n.msg(&format!("{key}-detail"), &args)}
+            />
         })
     }
 
@@ -2858,7 +2893,10 @@ impl Settings {
         ]);
 
         Some(html! {
-            <span class="form-hint">{self.l10n.msg("clock-device-out-of-range", &args)}</span>
+            <Note
+                text={self.l10n.msg("clock-device-out-of-range", &args)}
+                detail={self.l10n.msg("clock-device-out-of-range-detail", &args)}
+            />
         })
     }
 
@@ -2898,7 +2936,10 @@ impl Settings {
         ]);
 
         Some(html! {
-            <span class="form-hint">{self.l10n.msg(hint, &args)}</span>
+            <Note
+                text={self.l10n.msg(hint, &args)}
+                detail={self.l10n.msg(&format!("{hint}-detail"), &args)}
+            />
         })
     }
 
