@@ -646,7 +646,7 @@ impl TransportBar {
 
         if !ctx.props().ready {
             return html! {
-                <readout class="transport-clock" data-test="transport-clock">{"—"}</readout>
+                <readout class="transport-clock" data-test="transport-clock">{"-"}</readout>
             };
         }
 

@@ -97,7 +97,7 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
         Unit::Choice(names) => names
             .get(value.round().max(0.0) as usize)
             .copied()
-            .unwrap_or("—")
+            .unwrap_or("-")
             .to_owned(),
         Unit::Hz if value >= 1000.0 => format!("{:.2} kHz", value / 1000.0),
         Unit::Hz => format!("{value:.0} Hz"),

@@ -40,7 +40,7 @@ pub(crate) fn Format(props: &Props) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
 
     let rate = if props.rate == 0 {
-        "—".to_string()
+        "-".to_string()
     } else {
         l10n.msg(
             "format-rate-value",

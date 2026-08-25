@@ -420,7 +420,7 @@ impl Inspector {
             .collect::<Vec<_>>();
 
         if shown.is_empty() {
-            return html! { <span class="data-empty">{"—"}</span> };
+            return html! { <span class="data-empty">{"-"}</span> };
         }
 
         shown

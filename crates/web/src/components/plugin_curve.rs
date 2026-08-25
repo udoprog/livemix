@@ -769,7 +769,7 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     let value = if props.active {
         fmt_db(props.value_db)
     } else {
-        "—".to_owned()
+        "-".to_owned()
     };
 
     html! {
@@ -819,7 +819,7 @@ fn reduction_fraction(db: f32) -> f64 {
 /// meters says everything else about itself.
 fn fmt_db(db: f32) -> String {
     if !db.is_finite() || db <= dsp::SILENCE_DB {
-        return "—".to_owned();
+        return "-".to_owned();
     }
 
     format!("{db:.1}")

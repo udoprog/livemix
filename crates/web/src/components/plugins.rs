@@ -1717,7 +1717,7 @@ impl Plugins {
 
                 html! {
                     <button type="button" class="cycle" {onclick}>
-                        {names.get(selected).copied().unwrap_or("—")}
+                        {names.get(selected).copied().unwrap_or("-")}
                     </button>
                 }
             }
