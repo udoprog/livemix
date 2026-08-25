@@ -172,7 +172,9 @@ impl ProAudio {
     /// — the two are the same to a caller, which has nothing to do differently.
     #[cfg(target_os = "windows")]
     pub fn join() -> Option<Self> {
-        use windows_sys::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
+        use windows_sys::Win32::System::Threading::{
+            AVRT_PRIORITY_CRITICAL, AvSetMmThreadCharacteristicsW, AvSetMmThreadPriority,
+        };
 
         // `Pro Audio` rather than `Audio`: the latter is for playback, and it is
         // the former that a machine's MMCSS configuration gives the largest
@@ -203,6 +205,29 @@ impl ProAudio {
             );
 
             return None;
+        }
+
+        // **Joining the task is not the whole of the request.** A thread that has
+        // only registered sits at `AVRT_PRIORITY_NORMAL` *within* `Pro Audio`,
+        // which is the band a task's ordinary workers run in; the mixer is the
+        // one thread in this process with a deadline, and critical is the band
+        // for a thread that must finish before the next period. Every pro-audio
+        // client asks for it, and livemix was leaving it on the table.
+        //
+        // Asked here rather than beside `promote`, and for the reason the join
+        // itself is: this is the mechanism that only works on the calling thread.
+        //
+        // SAFETY: A handle `AvSetMmThreadCharacteristicsW` just returned, on the
+        // thread it was returned to.
+        if unsafe { AvSetMmThreadPriority(handle, AVRT_PRIORITY_CRITICAL) } == 0 {
+            // Refused is an outcome, not an error — as everywhere else here. The
+            // registration stands, so what is lost is the band and not the
+            // guaranteed share, and there is nothing a caller would do
+            // differently.
+            tracing::debug!(
+                "MMCSS would not raise this thread to critical: {}",
+                std::io::Error::last_os_error()
+            );
         }
 
         tracing::debug!(index, "Registered with MMCSS as Pro Audio");
