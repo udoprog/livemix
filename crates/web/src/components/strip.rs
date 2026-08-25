@@ -3071,8 +3071,8 @@ impl Component for Strip {
                 }
 
                 <controls>
-                    // **Every meter to the right of the fader, in channel
-                    // order.** A stereo strip used to put one either side, which
+                    // **Every meter together on one side of the fader, in
+                    // channel order.** A stereo strip used to put one either side, which
                     // made the pair a frame around the fader rather than a
                     // reading: two channels are read *against each other* — is
                     // the left louder, is one of them dead — and two bars with a

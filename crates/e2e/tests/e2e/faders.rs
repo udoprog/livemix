@@ -173,19 +173,20 @@ const BUS_BARS: &str = "strip[data-target-type='bus'] meters .meter";
 /// A mono run anywhere on the desk, which is what a narrowed strip draws.
 const ANY_MONO: &str = "strip meters.mono";
 
-/// **Every meter stands to the right of the fader, in one run.**
+/// **Every meter stands together on one side of the fader, in one run.**
 ///
 /// A stereo strip put one either side, which made the pair a frame around the
 /// fader rather than a reading: two channels are read *against each other* — is
 /// the left louder, has one of them died — and two bars with a fader between
-/// them cannot be compared at a glance.
+/// them cannot be compared at a glance. Which side the run takes is a layout
+/// decision and has moved once; that they are *together* is the rule.
 ///
 /// Asserted as document order rather than as pixels, because that is what the
-/// claim actually is: the fader comes first and the meters follow it. Positions
+/// claim actually is: the run comes first and the fader follows it. Positions
 /// would be the same claim measured through a layout engine, which is a slower
 /// way to be told the same thing and a flakier one.
 #[tracing::instrument(skip_all)]
-pub async fn a_strips_meters_stand_together_right_of_its_fader(
+pub async fn a_strips_meters_stand_together_left_of_its_fader(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -196,10 +197,10 @@ pub async fn a_strips_meters_stand_together_right_of_its_fader(
     driver.wait_count(BUS_METERS, 1).await?;
     driver.wait_count(BUS_BARS, 2).await?;
 
-    // And the fader is before them. `~` is the sibling combinator, so this
-    // matches only where the run follows a fader inside the same group.
+    // And the fader is after them. `~` is the sibling combinator, so this
+    // matches only where a fader follows the run inside the same group.
     driver
-        .wait_count("strip[data-target-type='bus'] controls fader ~ meters", 1)
+        .wait_count("strip[data-target-type='bus'] controls meters ~ fader", 1)
         .await?;
 
     Ok(())

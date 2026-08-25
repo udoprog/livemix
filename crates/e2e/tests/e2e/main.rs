@@ -79,7 +79,7 @@ e2e::harness! {
     faders::{
         solo_does_not_move_the_fader,
         a_fader_is_drawn_to_the_room_it_is_given(desk),
-        a_strips_meters_stand_together_right_of_its_fader,
+        a_strips_meters_stand_together_left_of_its_fader,
         a_mono_strip_meter_is_as_wide_as_a_stereo_pair,
     },
     format::{

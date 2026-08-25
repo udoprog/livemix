@@ -484,10 +484,12 @@ controls {
     }
 }
 
-// **Every meter a strip has, side by side and always to the right of the
-// fader.** A stereo strip put one either side, which made the pair a frame
-// around the fader rather than a reading — two channels are read against each
-// other, and two bars with a fader between them cannot be.
+// **Every meter a strip has, side by side and all on one side of the fader.**
+// A stereo strip put one either side, which made the pair a frame around the
+// fader rather than a reading: two channels are read against each other, and
+// two bars with a fader between them cannot be. Which side the run takes is the
+// markup's (`components/strip.rs`), and has moved once; that they stand
+// together is what this box is for.
 //
 // `position: relative` so the inset above is measured from this box: the meters
 // are placed inside it now rather than directly in the row, and an offset from
