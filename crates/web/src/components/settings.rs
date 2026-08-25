@@ -911,6 +911,22 @@ impl Settings {
         // `SettingsTab::label`, which names the page itself the same way.
         let readings = html! {
             <>
+                // **First, because everything under it is this device's
+                // answer.** A backend that opens its own devices takes the
+                // desk's clock off one endpoint and squares every other stream
+                // against its period — so the block size, the range and the
+                // rounding below are all one device's, and a page that listed
+                // them without naming it was reporting a machine's numbers when
+                // they were a device's. A graph has nothing to put here: its
+                // quantum belongs to the daemon and every device on the machine
+                // runs to it, so the row is absent rather than empty.
+                if !shared_graph {
+                    {self.reading("clock-endpoint", match &clock.device {
+                        Some(device) => AttrValue::from(device.clone()),
+                        None => self.l10n.text("clock-endpoint-none"),
+                    })}
+                }
+
                 {self.named_reading(self.word("clock-quantum", shared_graph),
                     frames(&self.l10n, clock.quantum, clock.rate))}
                 {self.reading("clock-rate", hz(&self.l10n, clock.rate))}

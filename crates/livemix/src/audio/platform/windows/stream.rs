@@ -144,7 +144,12 @@ impl Periods {
     ///
     /// Checked here so that a `Periods` in hand is one [`Periods::fit`] can
     /// answer against without a second opinion.
-    fn new(default: u32, fundamental: u32, min: u32, max: u32) -> Option<Self> {
+    ///
+    /// `pub(super)` to match the rest of the type, whose fields are already
+    /// reachable from the backend: everything but `fundamental` could be written
+    /// by hand there, so a private constructor was narrowing nothing except what
+    /// a test can say a device answered.
+    pub(super) fn new(default: u32, fundamental: u32, min: u32, max: u32) -> Option<Self> {
         if fundamental == 0 || min == 0 || max < min {
             return None;
         }

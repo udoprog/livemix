@@ -6226,6 +6226,21 @@ pub struct GraphClockEvent {
     /// down, or a backend this build does not have — and the setting is kept
     /// rather than corrected, so the page has to say so.
     pub backend: Option<AudioBackendKind>,
+    /// The device every reading above is about, where they are about one.
+    ///
+    /// **A backend that opens its own devices takes the desk's clock off
+    /// exactly one of them**, and that choice is made without anybody being
+    /// asked: whichever endpoint a strip is patched out to, failing that the
+    /// machine's default. Every other stream is then opened against its period,
+    /// so its answers are the block size, the range, and the rounding this page
+    /// reports — and until now nothing said which device had given them.
+    ///
+    /// `None` under [`QuantumControl::Negotiated`], where it would be a category
+    /// error: a graph quantum is the daemon's and every device on the machine
+    /// runs to it. Also `None` where a backend that would have one has nothing
+    /// open — no playback device at all — which is a desk running on a clock of
+    /// its own, and the readings beside it are unset for the same reason.
+    pub device: Option<String>,
 }
 
 /// A plugin has been added, moved, or otherwise changed structurally.

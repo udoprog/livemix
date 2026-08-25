@@ -476,6 +476,14 @@ clock-title-device = Device buffer
 clock-title-fixed = Audio clock
 clock-fixed-hint = This backend runs the desk on a clock of its own and throws the result away, so there is no device whose buffer size could be set and nothing to report about one. The mixer still runs: strips meter, plugins process and tracks record. Choose another backend on the Audio backend page to send the sound somewhere.
 clock-unknown = Not known yet
+# Which device the readings under it came from, on a backend that opens its own.
+# Only there: a graph's quantum is the daemon's and every device runs to it, so
+# there is no one device the numbers belong to.
+clock-endpoint = Clock device
+# A backend that would name one and has nothing open — no playback device on the
+# machine at all. The desk still runs, on a clock of its own; there is simply no
+# device for the rest of the page to be about.
+clock-endpoint-none = No playback device
 clock-quantum = Quantum
 clock-quantum-device = Block size
 clock-rate = Sample rate

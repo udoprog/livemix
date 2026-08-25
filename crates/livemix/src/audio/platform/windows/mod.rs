@@ -501,13 +501,29 @@ impl<'a> AudioBackend<'a> {
                     .period()
                     .context("asking the render period")? as usize;
 
-                publish_clock(self.client, rate, carried.stream.chosen(), periods);
+                publish_clock(
+                    self.client,
+                    rate,
+                    carried.stream.chosen(),
+                    periods,
+                    Some(endpoint.name.as_str()),
+                );
 
                 (rate, duration, Some((endpoint.id.clone(), carried)))
             }
             // No render endpoint at all. The desk still runs, for the same reason
             // the null backend does; it simply has nowhere to play.
-            None => (FALLBACK_RATE, FALLBACK_DURATION, None),
+            //
+            // **Published all the same, and that is the point of publishing it
+            // here.** What was reported last was one device's answers; with that
+            // device unplugged they are not about anything, and a page still
+            // naming it would be naming hardware that has left the machine. So
+            // the readings go back to unset, which is what "not known yet" is
+            // for.
+            None => {
+                publish_clock(self.client, FALLBACK_RATE, None, None, None);
+                (FALLBACK_RATE, FALLBACK_DURATION, None)
+            }
         };
 
         // **What every other endpoint is asked for, which is the clock's answer
@@ -768,40 +784,166 @@ fn publish_clock(
     rate: u32,
     chosen: Option<u32>,
     periods: Option<stream::Periods>,
+    device: Option<&str>,
 ) {
-    tracing::debug!(rate, ?chosen, ?periods, "Endpoint clock");
+    tracing::debug!(rate, ?chosen, ?periods, ?device, "Endpoint clock");
+
+    let reading = Reading::of(rate, chosen, periods, device);
 
     client.shared().update_graph_clock(|clock| {
-        clock.writable = periods.is_some();
-
-        // **Always, and it is not a guess.** Shared mode *is* 32-bit float: the
-        // engine mixes in it and converts at the edges, and a stream that
-        // negotiated anything else was refused back in `read_layout`.
-        clock.format = Some("F32");
-
-        clock.settings = ClockSettings {
-            rate: Some(rate),
-            // Nothing forces a rate here. livemix asks the engine to convert to
-            // the render endpoint's rate and the engine obliges, which is a
-            // conversion rather than the machine being pinned.
-            force_rate: None,
-            quantum: periods.map(|p| p.default),
-            // **What livemix actually opened the endpoints at**, and `None` where
-            // it took whatever they wanted — which is what "forced" means on a
-            // backend that owns its own streams rather than sharing a graph with
-            // everybody else. Not the size that was *asked* for: a request the
-            // endpoint would not take falls back to its own period, and reporting
-            // the ask there would be reporting something that is not happening.
-            force_quantum: chosen,
-            min_quantum: periods.map(|p| p.min),
-            max_quantum: periods.map(|p| p.max),
-            // The largest it will run at all, which for one endpoint is the same
-            // number as the ceiling a request is clamped to.
-            quantum_limit: periods.map(|p| p.max),
-            // **What a graph has no answer for.** It is what makes a request for
-            // a power of two come back as something else, so it is the whole of
-            // why a size in force can differ from the one asked for.
-            fundamental: periods.map(stream::Periods::fundamental),
-        };
+        clock.device = reading.device;
+        clock.format = reading.format;
+        clock.writable = reading.writable;
+        clock.settings = reading.settings;
     });
+}
+
+/// The four fields of [`GraphClock`](crate::shared::GraphClock) this backend
+/// owns, worked out apart from the state they are written into.
+///
+/// Split off so the rule that ties them together can be checked without a desk:
+/// **they are one device's answers and they arrive and leave together.** The
+/// clock is taken off a single endpoint, so with no endpoint there is nothing
+/// for any of them to describe, and a page still holding the last device's
+/// numbers would be reporting hardware that has left the machine.
+///
+/// The realtime and backend fields beside them are deliberately not here. They
+/// are written by the control plane and by the audio thread's own scheduling,
+/// which is why `publish_clock` assigns rather than replaces.
+struct Reading {
+    device: Option<Box<str>>,
+    format: Option<&'static str>,
+    writable: bool,
+    settings: ClockSettings,
+}
+
+impl Reading {
+    /// What to say about a clock taken off `device`, or about none.
+    ///
+    /// A machine older than [`IAudioClient3`](com::IAudioClient3) has no periods
+    /// to report and cannot be told one either, which is the same answer to both
+    /// questions and why `writable` is read off the same value.
+    fn of(
+        rate: u32,
+        chosen: Option<u32>,
+        periods: Option<stream::Periods>,
+        device: Option<&str>,
+    ) -> Self {
+        Self {
+            // **Which device every other reading came from**, which is a
+            // question this backend has an answer to and a graph does not: the
+            // clock is one endpoint's, picked without anybody being asked, and
+            // until it was said out loud the page reported a block size and a
+            // range with nothing naming what they belonged to.
+            device: device.map(Box::from),
+
+            // **Not a guess wherever there is a stream at all.** Shared mode
+            // *is* 32-bit float: the engine mixes in it and converts at the
+            // edges, and a stream that negotiated anything else was refused back
+            // in `read_layout`.
+            format: device.is_some().then_some("F32"),
+
+            writable: periods.is_some(),
+
+            settings: ClockSettings {
+                // The endpoint's own rate, so it goes with the endpoint. A desk
+                // with nowhere to play still runs cycles at `FALLBACK_RATE`, but
+                // that is livemix's number rather than a device's, and this row
+                // is drawn as one device's default.
+                rate: device.is_some().then_some(rate),
+                // Nothing forces a rate here. livemix asks the engine to convert
+                // to the render endpoint's rate and the engine obliges, which is
+                // a conversion rather than the machine being pinned.
+                force_rate: None,
+                quantum: periods.map(|p| p.default),
+                // **What livemix actually opened the endpoints at**, and `None`
+                // where it took whatever they wanted — which is what "forced"
+                // means on a backend that owns its own streams rather than
+                // sharing a graph with everybody else. Not the size that was
+                // *asked* for: a request the endpoint would not take falls back
+                // to its own period, and reporting the ask there would be
+                // reporting something that is not happening.
+                force_quantum: chosen,
+                min_quantum: periods.map(|p| p.min),
+                max_quantum: periods.map(|p| p.max),
+                // The largest it will run at all, which for one endpoint is the
+                // same number as the ceiling a request is clamped to.
+                quantum_limit: periods.map(|p| p.max),
+                // **What a graph has no answer for.** It is what makes a request
+                // for a power of two come back as something else, so it is the
+                // whole of why a size in force can differ from the one asked
+                // for.
+                fundamental: periods.map(stream::Periods::fundamental),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stream::Periods;
+    use super::{FALLBACK_RATE, Reading};
+
+    /// **A clock taken off a device says which one, and so do its numbers.**
+    /// The readings on the settings page are one endpoint's — its default, its
+    /// range, what it counts in — and a page that listed them without naming it
+    /// was reporting a machine's numbers when they were a device's.
+    #[test]
+    fn a_clock_off_a_device_names_it() {
+        let periods = Periods::new(480, 480, 480, 1440).expect("a device that answered");
+        let reading = Reading::of(48_000, Some(480), Some(periods), Some("Speakers"));
+
+        assert_eq!(reading.device.as_deref(), Some("Speakers"));
+        assert_eq!(reading.format, Some("F32"));
+        assert!(reading.writable);
+
+        assert_eq!(reading.settings.rate, Some(48_000));
+        assert_eq!(reading.settings.quantum, Some(480));
+        assert_eq!(reading.settings.force_quantum, Some(480));
+        assert_eq!(reading.settings.min_quantum, Some(480));
+        assert_eq!(reading.settings.max_quantum, Some(1440));
+        assert_eq!(reading.settings.fundamental, Some(480));
+    }
+
+    /// **With no device, every reading goes with it.** A desk whose last
+    /// playback device was unplugged still runs cycles — at `FALLBACK_RATE`,
+    /// on a clock of livemix's own — and if any of these survived that, the
+    /// page would go on describing hardware that has left the machine. Which is
+    /// worse than saying nothing, because there is no way to tell it from a
+    /// device that is still there.
+    #[test]
+    fn no_device_leaves_nothing_of_the_last_one() {
+        let reading = Reading::of(FALLBACK_RATE, None, None, None);
+
+        assert_eq!(reading.device, None);
+        assert_eq!(reading.format, None);
+        assert!(!reading.writable);
+
+        // The rate especially: the desk really is running at it, but it is
+        // livemix's answer rather than a device's, and this row is drawn as a
+        // device's default.
+        assert_eq!(reading.settings.rate, None);
+        assert_eq!(reading.settings.quantum, None);
+        assert_eq!(reading.settings.force_quantum, None);
+        assert_eq!(reading.settings.min_quantum, None);
+        assert_eq!(reading.settings.max_quantum, None);
+        assert_eq!(reading.settings.fundamental, None);
+    }
+
+    /// **A machine too old to be asked is a device that cannot be told, either.**
+    /// No `IAudioClient3` means no periods to report, and the same absence is
+    /// what makes the buffer size unsettable — so the device is still named and
+    /// still has a rate, and everything that would have come from a period is
+    /// unset.
+    #[test]
+    fn a_device_that_reported_no_periods_is_still_a_device() {
+        let reading = Reading::of(44_100, None, None, Some("Line In"));
+
+        assert_eq!(reading.device.as_deref(), Some("Line In"));
+        assert_eq!(reading.settings.rate, Some(44_100));
+        assert!(!reading.writable);
+
+        assert_eq!(reading.settings.quantum, None);
+        assert_eq!(reading.settings.fundamental, None);
+    }
 }

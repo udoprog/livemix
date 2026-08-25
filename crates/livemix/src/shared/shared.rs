@@ -1067,7 +1067,7 @@ impl<'a> SharedState<'a> {
     /// What is known about the graph clock.
     #[inline]
     pub(crate) fn graph_clock(&self) -> GraphClock {
-        *self.inner.graph_clock.lock()
+        self.inner.graph_clock.lock().clone()
     }
 
     /// Ask the audio backend to write the graph's forced quantum and rate once,
@@ -7385,10 +7385,22 @@ impl ClockSettings {
 /// The live quantum and rate are not here: they are read from every cycle and so
 /// live in their own atomics (see [`SharedState::graph_quantum`]). These are the
 /// things the daemon or a negotiation told us once, and which no cycle revisits.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct GraphClock {
     /// The daemon's own clock settings, as last reported.
     pub(crate) settings: ClockSettings,
+    /// The device [`GraphClock::settings`] are about, where they are about one.
+    ///
+    /// Written by a backend that opens its own devices and left unset by one
+    /// that shares a graph, which is the whole of the difference: see
+    /// [`api::GraphClockEvent::device`]. A name rather than an endpoint id
+    /// because it is only ever read out to a person — the id is a GUID, and
+    /// nothing here has to find the device again by it.
+    ///
+    /// The one field of this struct that is not `Copy`, which is why the struct
+    /// is not either. It moves when a device does and is read once per client
+    /// update, so a clone at each of those is nothing.
+    pub(crate) device: Option<Box<str>>,
     /// Whether those settings can be written: that is, whether a quantum can be
     /// enforced at all. False until the daemon's `settings` object is bound.
     pub(crate) writable: bool,
