@@ -49,24 +49,13 @@ const COLUMNS: u64 = 32;
 const SLOT: f64 = 10.0;
 const PLOT_HEIGHT: f64 = 100.0;
 
-/// How much of the plot's height is given over to the glitch gutter.
+/// How tall the shortest bar on the health chart is drawn, as a share of the
+/// lane it stands in.
 ///
-/// A glitch count is not a cycle time and does not belong on the same axis, so
-/// it gets a lane of its own along the bottom rather than a bar drawn against a
-/// scale of nanoseconds.
-///
-/// Reserved whether or not anything has gone wrong. A lane that appeared only
-/// once something did would resize the plot above it at the exact moment there
-/// was something in it worth looking at, which is the one moment the eye cannot
-/// afford to go looking for its place again.
-const GUTTER: f64 = 0.2;
-
-/// How tall the shortest glitch bar is drawn, as a share of the gutter.
-///
-/// The lane is scaled to the worst column on the chart, so beside a window that
-/// dropped forty cycles a window that dropped one would round to nothing,
-/// which is the wrong way round: that one is still a fault, and the chart is
-/// read to find *where* the faults were.
+/// A lane is scaled to the worst column on the chart, so beside a window that
+/// dropped forty cycles a window that dropped one would round to nothing, which
+/// is the wrong way round: that one is still a fault, and the chart is read to
+/// find *where* the faults were.
 const MIN_GLITCH: f64 = 0.3;
 
 /// How tall the health chart is, in the same units [`PLOT_HEIGHT`] is.
@@ -1774,10 +1763,12 @@ impl Dsp {
     /// ones, are not the same machine to mix on, and it is the second that is
     /// about to glitch.
     ///
-    /// Along the bottom, in a lane of its own, each column also carries what
-    /// went *wrong* under it; see [`GUTTER`]. A cycle time and a dropped cycle
-    /// are two different things and share no axis, but they share a moment, and
-    /// the whole reason to look at this chart is to find the moment.
+    /// What went *wrong* under each column is the chart underneath, on the same
+    /// columns; see [`Dsp::health`]. A cycle time and a dropped cycle are two
+    /// different things and share no axis, but they share a moment, and the
+    /// whole reason to look at either chart is to find the moment — which is
+    /// what one shared x-axis buys and what a lane squeezed into the foot of
+    /// this plot used to.
     ///
     /// Dragging across it zooms into what was dragged over; hovering a column
     /// puts every figure below the chart onto that column alone. The two
@@ -1868,52 +1859,19 @@ impl Dsp {
         let ceiling = hi as f64 + pad;
         let range = (ceiling - floor).max(1.0);
 
-        // Where the cycle-time plot stops and the glitch gutter begins. Every
-        // height above is measured against the first, not against the whole, so
-        // that reserving the lane does not silently rescale the readings drawn
-        // over it.
-        let base = PLOT_HEIGHT * (1.0 - GUTTER);
-        let gutter = PLOT_HEIGHT - base;
-
-        // Nanoseconds to a distance up the plot. Clamped, because a column is
-        // only readable while it is inside the box that holds it.
+        // **The whole height is cycle times now.** A fifth of it used to be a
+        // gutter counting the glitches under each column, which was the right
+        // shape while this was the only chart there was — and became the same
+        // number drawn twice the moment the health chart went in underneath, on
+        // the very same columns and at a scale that says which *kind* of trouble
+        // it was as well as how much. What the gutter bought was reading a slow
+        // column and its glitches in one glance; the two plots share an x-axis,
+        // so reading straight down a column buys it back, and the cycle times
+        // get the fifth of their own plot back to be read in.
         let y_of = |nanos: u64| {
-            let y = base - ((nanos as f64 - floor) / range) * base;
-            y.clamp(0.0, base)
+            let y = PLOT_HEIGHT - ((nanos as f64 - floor) / range) * PLOT_HEIGHT;
+            y.clamp(0.0, PLOT_HEIGHT)
         };
-
-        // The lane is scaled to the worst column on the chart rather than to a
-        // fixed number of glitches: what is being read here is which moment was
-        // the bad one, and against a fixed scale a healthy machine's single
-        // dropped cycle and a failing one's forty would both be a red smear at
-        // the bottom.
-        let worst = samples
-            .iter()
-            .map(|s| s.health.total())
-            .max()
-            .unwrap_or(0)
-            .max(1);
-
-        let glitches = samples.iter().enumerate().filter_map(|(index, sample)| {
-            let total = sample.health.total();
-
-            if total == 0 {
-                return None;
-            }
-
-            let height = (gutter * (total as f64 / worst as f64)).max(gutter * MIN_GLITCH);
-            let centre = index as f64 * SLOT + SLOT / 2.0;
-
-            Some(html! {
-                <rect
-                    class="dsp-chart-glitch"
-                    x={(centre - SLOT * 0.3).to_string()}
-                    y={(PLOT_HEIGHT - height).to_string()}
-                    width={(SLOT * 0.6).to_string()}
-                    height={height.to_string()}
-                />
-            })
-        });
 
         // Every column keeps its place, and one standing for a stretch nothing
         // was measured in is simply not drawn. Packing what there is to one end
@@ -2040,14 +1998,7 @@ impl Dsp {
                 // these a column standing twice as tall as its neighbour could be
                 // twice the work or a fifth of a percent more of it.
                 //
-                // How deep the glitch lane is goes out as a custom property
-                // rather than being restated in the stylesheet: the lower label
-                // marks the foot of the *cycle-time* scale, which is the top of
-                // that lane and not the bottom of the box.
-                <div
-                    class="dsp-chart-wrap form-wide"
-                    style={format!("--dsp-gutter: {}%", GUTTER * 100.0)}
-                >
+                <div class="dsp-chart-wrap form-wide">
                     <svg
                         ref={self.plot.clone()}
                         class={classes!("dsp-chart", self.drag.is_some().then_some("dragging"))}
@@ -2066,21 +2017,8 @@ impl Dsp {
                         })}
                     >
                         {marked}
-
-                        // Where the cycle times stop and the glitch lane begins.
-                        // Drawn whether or not the lane holds anything, because
-                        // an empty lane is a reading too: nothing went wrong.
-                        <line
-                            class="dsp-chart-floor"
-                            x1="0"
-                            y1={base.to_string()}
-                            x2={width.to_string()}
-                            y2={base.to_string()}
-                        />
-
                         {deadline}
                         {for bars}
-                        {for glitches}
                         {selection}
                     </svg>
 

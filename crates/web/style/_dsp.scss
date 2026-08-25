@@ -109,12 +109,11 @@
     top: $padding-xs;
 }
 
-// The foot of the cycle-time scale, which is the top of the glitch lane rather
-// than the bottom of the box. `--dsp-gutter` is set by the component from the
-// same constant the drawing uses, so the label and the rule it marks cannot
-// drift apart.
+// The foot of the cycle-time scale, which is the bottom of the box: the whole
+// height is cycle times now that the glitches are a chart of their own
+// underneath rather than a lane squeezed into this one.
 .dsp-chart-label-bottom {
-    bottom: calc(var(--dsp-gutter, 0%) + #{$padding-xs});
+    bottom: $padding-xs;
 }
 
 // The last windows measured, one column each and the newest at the right.
@@ -212,24 +211,6 @@
     stroke-width: 1;
     stroke-dasharray: 3 3;
     vector-effect: non-scaling-stroke;
-}
-
-// Where the cycle times stand, and under it the lane the glitches are counted
-// in. Quiet, because it is a division of the plot rather than a reading: what
-// is drawn either side of it is what is read.
-.dsp-chart-floor {
-    stroke: $plot-grid-color;
-    stroke-width: 1;
-    vector-effect: non-scaling-stroke;
-}
-
-// A column's dropped cycles, in the lane along the bottom. Red and solid, with
-// nothing else in the lane to be confused with: a bar here at all means audio
-// that never arrived, and that is a different kind of fact from every other
-// mark on this plot, which is exactly why it has a lane and not a height on
-// the cycle-time scale.
-.dsp-chart-glitch {
-    fill: $plot-danger-color;
 }
 
 // **The health chart**, drawn on the same columns the cycle plot is and standing
