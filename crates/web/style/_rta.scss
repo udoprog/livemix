@@ -41,6 +41,26 @@
     @include control-height($property: min-height);
 }
 
+// Every analyzer setting, folded away under the plot they are about; see
+// `components::AnalyzerSettings`.
+//
+// **A form's grid, so the rows in it are the rows a settings page draws.** The
+// section is a member of the panel's column and the two columns inside it are
+// its own — a settings row places its label and its control by grid column, so
+// without this each would land in whatever box happened to be nearest.
+//
+// It does not grow: a plot is what this panel is for, and a form that took the
+// slack when the section was opened would push the picture out of the window
+// somebody opened it to look at.
+.rta-settings {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: $padding $padding-lg;
+    min-width: 0;
+}
+
 .rta-ballistics {
     display: inline-flex;
     align-items: center;

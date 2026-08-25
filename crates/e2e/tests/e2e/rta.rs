@@ -353,10 +353,14 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
 /// are — a label is read off the page in whatever language the surface is in,
 /// and these happen to be numbers only because a decibel is a number in every
 /// language.
-const RANGE_36: &str = "[data-window='rta'] [data-test='rta-range-36']";
-const RANGE_54: &str = "[data-window='rta'] [data-test='rta-range-54']";
-const RANGE_72: &str = "[data-window='rta'] [data-test='rta-range-72']";
-const RANGE_120: &str = "[data-window='rta'] [data-test='rta-range-120']";
+/// The settings section under the plot, the press that opens it, and the range
+/// row inside it — which is the very row the settings page draws, since it is
+/// the same component.
+const SETTINGS_TOGGLE: &str = "[data-window='rta'] [data-test='rta-settings-toggle']";
+const RANGE_ROW: &str = "[data-window='rta'] [data-test='setting-analyzer-range']";
+
+/// And the same row on the page, which has to agree with it.
+const PAGE_RANGE: &str = "[data-window='settings'] [data-test='setting-analyzer-range']";
 
 /// The settings window, its analyzer page, and the two tabs this test takes
 /// turns between: both windows dock right, so only one of them is drawn at a
@@ -366,18 +370,21 @@ const ANALYZER_TAB: &str = "[data-test='settings-tab-analyzer']";
 const RTA_TITLE: &str = "RTA";
 const SETTINGS_TITLE: &str = "Settings";
 
-/// **How far a plot reads is a setting, and one window may say otherwise.**
+/// **The analyzer's settings are set from the analyzer, and they are the same
+/// settings the page holds.**
 ///
-/// The two halves are the point, and neither is much use alone: a range that
-/// were only a setting would mean going to a page and back to look at the quiet
-/// end of one signal, and one that were only a window's would be a decision
-/// re-made on every analyzer opened. So the run beside the plot is lit by the
-/// range *in force* — the setting's own answer until this window asks for
-/// another — and pressing the one the setting is already at is how a window
-/// goes back to following it, which is the only way back and is what makes the
-/// run five chips rather than six.
+/// The one thing a settings page cannot show you is the effect of the setting,
+/// and every answer here is a decision about a *picture* — so choosing how far
+/// down a plot reads from a page that is not showing the plot is choosing by
+/// memory. The section under the plot is that page's rows, drawn where the
+/// result of pressing them is visible.
+///
+/// So the two have to be one answer and not two. This window used to hold a
+/// range of its *own* over the setting, for exactly the reason above; that is
+/// gone with the reason for it, and what this asserts is the consequence — a
+/// range set from either surface is the range on both.
 #[tracing::instrument(skip_all)]
-pub async fn one_analyzer_reads_further_down_than_the_setting(
+pub async fn the_analyzer_is_configured_from_the_analyzer(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -391,66 +398,65 @@ pub async fn one_analyzer_reads_further_down_than_the_setting(
     driver.find_one_by(PORT_ANALYZE).await?.click().await?;
     driver.wait_count(RTA_WINDOW, 1).await?;
 
+    // Folded away, which is what the plot is for: the section says its headline
+    // and opens on a press. See `components::Expander`.
+    driver.wait_count(RANGE_ROW, 0).await?;
+    driver.find_one_by(SETTINGS_TOGGLE).await?.click().await?;
+    driver.wait_count(RANGE_ROW, 1).await?;
+
+    // The layout this item is about: the settings of the analyzer, beside the
+    // analyzer. `E2E_SHOTS=… cargo test -p e2e -- rta::` is how it is looked at.
+    driver.snapshot("rta-settings").await?;
+
     // What livemix comes up with, which is what the plot has always been drawn
     // over: a setting that moved the picture before anybody touched it would be
     // a redesign wearing a setting's clothes.
-    assert!(driver.find_one_by(RANGE_54).await?.pressed().await?);
-    assert!(!driver.find_one_by(RANGE_120).await?.pressed().await?);
+    driver
+        .wait_until("the plot to be read at the shipped range", async || {
+            let said = driver.find_all_texts(RANGE_ROW).await?.join(" ");
+            Ok(said.contains("54"))
+        })
+        .await?;
 
-    driver.find_one_by(RANGE_120).await?.click().await?;
+    driver.choose("analyzer-range", "120").await?;
 
     driver
         .wait_until("the plot to be read down to -120 dB", async || {
-            Ok(driver.find_one_by(RANGE_120).await?.pressed().await?
-                && !driver.find_one_by(RANGE_54).await?.pressed().await?)
+            let said = driver.find_all_texts(RANGE_ROW).await?.join(" ");
+            Ok(said.contains("120"))
         })
         .await?;
 
-    // It is the window's, so it is stored with the window; everything on screen
-    // before a reload is the browser's own copy.
-    driver.reload().await?;
-    driver.wait_page("page-mix").await?;
-
-    driver
-        .wait_until("the range to have survived the reload", async || {
-            Ok(driver.find_one_by(RANGE_120).await?.pressed().await?)
-        })
-        .await?;
-
-    // And now the setting, which this window has stopped following. Moving it
-    // must leave this plot where it was put: a window holding a range of its
-    // own is one somebody went looking further down in.
+    // **The same answer on the page**, because it is the same setting: it is
+    // stored globally so that one plot can be read against another, and a panel
+    // that had moved its own copy would be the one plot that no longer agreed
+    // with what it was drawn from.
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(ANALYZER_TAB).await?.click().await?;
+
+    driver
+        .wait_until("the page to hold what the analyzer set", async || {
+            let said = driver.find_all_texts(PAGE_RANGE).await?.join(" ");
+            Ok(said.contains("120"))
+        })
+        .await?;
+
+    // And back the other way, which is the half that already worked and has to
+    // go on working now that the window no longer keeps a range of its own.
     driver.choose("analyzer-range", "36").await?;
-
     driver.raise_tab(RTA_TITLE).await?;
 
-    driver
-        .wait_until("the window to have kept its own range", async || {
-            Ok(driver.find_one_by(RANGE_120).await?.pressed().await?
-                && !driver.find_one_by(RANGE_36).await?.pressed().await?)
-        })
-        .await?;
-
-    // Pressing the answer the setting is already at is not pinning it there: it
-    // is this window following the setting again, which is the way back.
-    driver.find_one_by(RANGE_36).await?.click().await?;
+    // **Opened again, because it was never stored.** Both windows dock right,
+    // so only one of them is drawn at a time and the analyzer's component went
+    // with its turn — taking the fold with it, which is what "the panel's own
+    // and stored nowhere" means. What is *set* survived, which is the half this
+    // test is about.
+    driver.find_one_by(SETTINGS_TOGGLE).await?.click().await?;
 
     driver
-        .wait_until("the window to be reading at the setting", async || {
-            Ok(driver.find_one_by(RANGE_36).await?.pressed().await?)
-        })
-        .await?;
-
-    driver.raise_tab(SETTINGS_TITLE).await?;
-    driver.choose("analyzer-range", "72").await?;
-    driver.raise_tab(RTA_TITLE).await?;
-
-    driver
-        .wait_until("the window to follow the setting again", async || {
-            Ok(driver.find_one_by(RANGE_72).await?.pressed().await?
-                && !driver.find_one_by(RANGE_36).await?.pressed().await?)
+        .wait_until("the analyzer to follow the page", async || {
+            let said = driver.find_all_texts(RANGE_ROW).await?.join(" ");
+            Ok(said.contains("36"))
         })
         .await?;
 

@@ -27,7 +27,7 @@ use yew::prelude::*;
 use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
 use crate::components::seam::{Seam, Seamed};
-use crate::components::{Headroom, MeterConfig};
+use crate::components::{AnalyzerSettings, Expander, Headroom, MeterConfig};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::stored::is_default;
@@ -752,14 +752,20 @@ pub(crate) enum Msg {
     SetAnalyzer(AnalyzerConfig),
     SetAttack(Attack),
     SetRelease(Release),
-    /// Read this plot down to here.
+    /// Read every plot down to here, and colour every plot on this.
     ///
-    /// The range pressed, never the override: **picking the answer the setting
-    /// is already at is following the setting again**, which is the way back
-    /// from a window pinned to a range, and the only one — a chip run saying
-    /// "the setting" beside five decibel figures would be one answer standing
-    /// for whichever of the other five is stored.
+    /// **The setting itself, written from the panel it is about.** This window
+    /// used to hold a range of its own over the setting, because the setting
+    /// lived on a page that was not showing a plot and picking a depth there was
+    /// picking by memory. It is edited here now, so the override is gone with
+    /// the reason for it: two ways to set one range inside one window is two
+    /// answers to one question, and every analyzer on the surface goes on being
+    /// comparable with every other — which is what made this setting global in
+    /// the first place.
     SetRange(AnalyzerRange),
+    SetScheme(AnalyzerScheme),
+    /// Open the settings section, or put it away.
+    ToggleSettings(bool),
     Resize(f64),
     /// Drop one source from the analyzer, by turning its own toggle off.
     RemoveSource(SampleTarget),
@@ -844,20 +850,6 @@ pub(crate) struct Props {
     /// Reports a release selection to the layout-owning window manager.
     #[prop_or_default]
     pub(crate) onrelease: Callback<Release>,
-    /// How far down this plot reaches, when this window has said otherwise.
-    ///
-    /// **Unset is the setting, and stays the setting.** Not a value copied out
-    /// of it at first sight: a window holding one of these is a window somebody
-    /// went looking further down in, and every other analyzer on the surface
-    /// goes on following [`AnalyzerConfig::range`] — including this one, if it
-    /// is put back. Which is what pressing the chip the setting is already at
-    /// does; see [`Msg::SetRange`].
-    #[prop_or_default]
-    pub(crate) range: Option<AnalyzerRange>,
-    /// Reports the range this window is asking for, or `None` to follow the
-    /// setting again.
-    #[prop_or_default]
-    pub(crate) onrange: Callback<Option<AnalyzerRange>>,
     /// The sources this panel is *not* drawing.
     ///
     /// Wholly the owner's, with no local fallback — unlike the two ballistics
@@ -918,9 +910,14 @@ pub(crate) struct Rta {
     canvas_ref: NodeRef,
     attack: Attack,
     release: Release,
-    /// This window's own range, if it has asked for one. Held here as well as
-    /// stored, exactly as `mode` is.
-    range: Option<AnalyzerRange>,
+    /// Whether the settings section under the plot is open.
+    ///
+    /// **The panel's own and stored nowhere**, like the DSP window's sections
+    /// and unlike everything the section *contains*: what is set travels with
+    /// the surface, and how much of the form somebody has unfolded to set it is
+    /// a mode they turned on for a minute. A panel that remembered it would come
+    /// up with a form over the plot it exists to show.
+    settings_open: bool,
     mode: RtaView,
     /// Where the seam between the two readings stands.
     ///
@@ -1003,7 +1000,7 @@ impl Component for Rta {
             canvas_ref: NodeRef::default(),
             attack: ctx.props().attack.unwrap_or_default(),
             release: ctx.props().release.unwrap_or_default(),
-            range: ctx.props().range,
+            settings_open: false,
             mode: ctx.props().mode.unwrap_or_default(),
             split: ctx.props().split,
             displayed: RefCell::new(BallisticsDisplay::default()),
@@ -1063,20 +1060,23 @@ impl Component for Rta {
                 ctx.props().onrelease.emit(release);
             }
             Msg::SetRange(range) => {
-                // The setting's own answer is not an override, it is following
-                // the setting — which is the way back from a window pinned to a
-                // range.
-                let next = (range != self.analyzer.range).then_some(range);
-
-                if self.range == next {
+                return self.store(AnalyzerConfig {
+                    range,
+                    ..self.analyzer
+                });
+            }
+            Msg::SetScheme(scheme) => {
+                return self.store(AnalyzerConfig {
+                    scheme,
+                    ..self.analyzer
+                });
+            }
+            Msg::ToggleSettings(open) => {
+                if self.settings_open == open {
                     return false;
                 }
 
-                self.range = next;
-                // The waterfall's ramp is measured from the floor; see
-                // `Msg::SetAnalyzer`.
-                self.painted = None;
-                ctx.props().onrange.emit(next);
+                self.settings_open = open;
             }
             Msg::Resize(width) => {
                 let bands = bands_for_width(width);
@@ -1194,14 +1194,6 @@ impl Component for Rta {
             self.split = ctx.props().split;
         }
 
-        // The same rule, and for the same reason: unset is *following the
-        // setting* rather than the absence of an answer, so a window put back
-        // to it elsewhere has to arrive here as unset.
-        if ctx.props().range != old.range {
-            self.range = ctx.props().range;
-            self.painted = None;
-        }
-
         if ctx.props().target != old.target {
             self.registered = false;
             let width = self
@@ -1265,12 +1257,9 @@ impl Component for Rta {
         let hover = self.hover;
 
         // How far down this plot reads, which everything measured against full
-        // scale on it is placed by: this window's own answer if it has asked
-        // for one, and the setting otherwise. The *labelled* scale is a
-        // different question and is `Props::floor_db`, which only an equalizer
-        // editor answers.
-        let range = self.range.unwrap_or(self.analyzer.range);
-        let floor = f64::from(range);
+        // scale on it is placed by. The *labelled* scale is a different question
+        // and is `Props::floor_db`, which only an equalizer editor answers.
+        let floor = f64::from(self.analyzer.range);
         let labelled = ctx.props().floor_db.unwrap_or(floor);
 
         // Collect the analyzed targets, in a stable order, with a display name
@@ -1892,95 +1881,51 @@ impl Component for Rta {
             }
         };
 
-        // How far down this plot reads. **A run of the ranges themselves, with
-        // no chip standing for the setting**: what is lit is the range in
-        // force, which is the setting's own answer until somebody presses
-        // another, and pressing the lit one back is how a window goes back to
-        // following it (see `Msg::SetRange`). A sixth chip would be a second
-        // way of saying whichever of the five that is.
+        // **Every analyzer setting there is, beside the thing it configures.**
+        //
+        // It was three runs of chips across the toolbar — the range, and the two
+        // ballistics — which is a form row several controls wide of which all
+        // but one are always wrong, and which had no room at all for a range
+        // that is not one of the offered five. They are ordinary settings rows
+        // now, and they are the *same* rows the settings window draws: see
+        // `components::AnalyzerSettings`, which is the one place they are
+        // written.
+        //
+        // Folded away, because what this panel is for is the plot. Under it
+        // rather than over it, so opening the section pushes nothing: the plot
+        // stays exactly where it was while the setting that changes it is being
+        // set, which is the whole reason these are here rather than only on a
+        // page.
         //
         // The window's alone, like the run of readings beside it: an embedded
-        // analyzer is one strip's picture inside somebody else's editor, and
-        // the range it is read over is the surface's answer rather than that
+        // analyzer is one strip's picture inside somebody else's editor, and the
+        // settings it is read under are the surface's answer rather than that
         // editor's.
-        let range_controls = ctx.props().target.is_none().then(|| {
-            // The offered five, plus whatever this window is actually at when
-            // that is none of them: a range can be typed now, and a run of chips
-            // with none of them lit reads as the setting having been lost. The
-            // chip-run spelling of `select::include_current`, and the reason
-            // this run is on its way out — see `TODO.md`.
-            let mut offered = RANGE_CHOICES.to_vec();
-
-            if !offered.contains(&range) {
-                let at = offered.partition_point(|&value| value < range);
-                offered.insert(at, range);
-            }
-
-            let chips = offered
-                .into_iter()
-                .map(|next| {
-                    let selected = range == next;
-                    let onclick = ctx
-                        .link()
-                        .callback(move |_: MouseEvent| Msg::SetRange(next));
-
-                    html! {
-                        <button
-                            type="button"
-                            class={classes!("chip", selected.then_some("selected"))}
-                            data-test={format!("rta-range-{next}")}
-                            aria-pressed={selected.to_string()}
-                            {onclick}
-                        >
-                            {range_label(next)}
-                        </button>
-                    }
-                })
-                .collect::<Html>();
+        let settings = ctx.props().target.is_none().then(|| {
+            let open = self.settings_open;
+            let ontoggle = ctx.link().callback(Msg::ToggleSettings);
 
             html! {
-                <div class="rta-ballistics">
-                    <span class="rta-ballistics-label">{self.l10n.text("rta-range")}</span>
-                    <div class="chips" role="group" aria-label="RTA range">
-                        { chips }
-                    </div>
+                <div class="rta-settings">
+                    <Expander
+                        title={self.l10n.text("rta-settings")}
+                        help={self.l10n.text("rta-settings-hint")}
+                        summary={self.settings_summary()}
+                        {open}
+                        {ontoggle}
+                        test="rta-settings"
+                    >
+                        <AnalyzerSettings
+                            analyzer={self.analyzer}
+                            onrange={ctx.link().callback(Msg::SetRange)}
+                            onscheme={ctx.link().callback(Msg::SetScheme)}
+                            attack={self.attack}
+                            release={self.release}
+                            onattack={ctx.link().callback(Msg::SetAttack)}
+                            onrelease={ctx.link().callback(Msg::SetRelease)}
+                        />
+                    </Expander>
                 </div>
-            }
-        });
-
-        let attack_controls = Attack::ALL.into_iter().map(|next| {
-            let selected = self.attack == next;
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::SetAttack(next));
-
-            html! {
-                <button
-                    type="button"
-                    class={classes!("chip", selected.then_some("selected"))}
-                    aria-pressed={selected.to_string()}
-                    {onclick}
-                >
-                    {self.l10n.text(next.label())}
-                </button>
-            }
-        });
-
-        let release_controls = Release::ALL.into_iter().map(|next| {
-            let selected = self.release == next;
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::SetRelease(next));
-
-            html! {
-                <button
-                    type="button"
-                    class={classes!("chip", selected.then_some("selected"))}
-                    aria-pressed={selected.to_string()}
-                    {onclick}
-                >
-                    {self.l10n.text(next.label())}
-                </button>
             }
         });
 
@@ -2125,23 +2070,15 @@ impl Component for Rta {
 
         html! {
             <div class={classes!("rta", ctx.props().target.is_some().then_some("rta-embedded"))}>
+                // What is left on the bar is which readings are on screen, which
+                // is what this panel is *showing* rather than how it is read —
+                // the same kind of answer the routing matrix's own filters are,
+                // and not a setting.
                 <div class="rta-toolbar">
                     { view_controls }
-                    <div class="rta-ballistics">
-                        <span class="rta-ballistics-label">{self.l10n.text("meters-attack")}</span>
-                        <div class="chips" role="group" aria-label="RTA bar attack time">
-                            { for attack_controls }
-                        </div>
-                    </div>
-                    <div class="rta-ballistics">
-                        <span class="rta-ballistics-label">{self.l10n.text("meters-release")}</span>
-                        <div class="chips" role="group" aria-label="RTA bar release time">
-                            { for release_controls }
-                        </div>
-                    </div>
-                    { range_controls }
                 </div>
                 {plot}
+                {settings}
                 {sources}
             </div>
         }
@@ -2149,6 +2086,43 @@ impl Component for Rta {
 }
 
 impl Rta {
+    /// What the settings section says while it is shut: how far the plot reads,
+    /// and what its levels are coloured on.
+    ///
+    /// The two that are *about the picture* rather than about how quickly it
+    /// moves — which is what somebody glancing at a shut section wants to know,
+    /// and is also what the plot beside it cannot tell them on its own.
+    fn settings_summary(&self) -> Html {
+        html! {
+            {self.l10n.msg("rta-settings-summary", &args([
+                ("range", range_label(self.analyzer.range).to_string()),
+                ("scheme", self.l10n.text(self.analyzer.scheme.label()).to_string()),
+            ]))}
+        }
+    }
+
+    /// Write the analyzer settings, from the panel they are about.
+    ///
+    /// **Nothing is applied locally.** These are stored globally and arrive back
+    /// through `AnalyzerConfig` context, which is what keeps every plot on the
+    /// surface reading the same way — an analyzer that moved its own copy would
+    /// be the one plot that no longer agreed with the setting it is drawn from.
+    /// So this answers `false`: what redraws it is the setting coming back.
+    fn store(&mut self, next: AnalyzerConfig) -> bool {
+        if next == self.analyzer {
+            return false;
+        }
+
+        let Some(payload) = next.encode() else {
+            return false;
+        };
+
+        self.global
+            .set_config(AnalyzerConfig::KEY, payload, AnalyzerConfig::SCOPE);
+
+        false
+    }
+
     /// Paint the waterfall, and only when there is something new to paint.
     ///
     /// **Imperative, and it has to be.** A row is a few hundred pixels and
@@ -2206,7 +2180,7 @@ impl Rta {
         // The ramp this window is painted from — the same one the key under the
         // plot is drawn off, and built once for the whole bitmap rather than
         // once per pixel.
-        let floor = f64::from(self.range.unwrap_or(self.analyzer.range));
+        let floor = f64::from(self.analyzer.range);
         let stops = self.analyzer.scheme.field(self.meters.headroom, floor);
 
         for (y, row) in history.rows.iter().enumerate().take(height) {

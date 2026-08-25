@@ -38,6 +38,17 @@ impl Release {
         }
     }
 
+    /// What a browser test picks this speed by. The speed rather than the label,
+    /// for the reason a settings tab's is: a label is read off the page in
+    /// whatever language the surface is in.
+    pub(crate) fn test_name(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Medium => "medium",
+            Self::Slow => "slow",
+        }
+    }
+
     fn duration_seconds(self) -> f32 {
         match self {
             Self::Fast => 0.15,
@@ -77,6 +88,15 @@ impl Attack {
             Self::Fast => "ballistics-fast",
             Self::Medium => "ballistics-medium",
             Self::Slow => "ballistics-slow",
+        }
+    }
+
+    /// See [`Release::test_name`]: the speed, not the label.
+    pub(crate) fn test_name(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Medium => "medium",
+            Self::Slow => "slow",
         }
     }
 

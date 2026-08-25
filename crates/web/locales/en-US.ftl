@@ -504,6 +504,10 @@ analyzer-scheme-hint = What the levels on a plot are coloured on. Every scheme t
 analyzer-scheme-level = Level
 analyzer-scheme-heat = Heat
 analyzer-scheme-mono = Mono
+analyzer-attack = Attack
+analyzer-attack-hint = How quickly a band rises to a louder signal. Fast shows the peak as it arrives; slower averages transients away. Measured as time to cross the whole plot, so it means the same thing whatever range the plot is read over.
+analyzer-release = Release
+analyzer-release-hint = How long a band takes to fall the length of the plot once the signal drops. Slower is easier to read a shape from; faster follows what is happening now.
 
 ## Buffers (clock.rs, settings.rs)
 #
@@ -779,6 +783,9 @@ rta-view = Reading
 rta-view-bars = Bars
 rta-view-spectrogram = Spectrogram
 rta-view-only = The plot has to show one of the two
+rta-settings = Analyzer settings
+rta-settings-hint = How every analyzer on the desk is read. They are set here so the effect is visible on the plot while it is being made, and they are the same settings the Analyzer page holds — one answer, wherever it is set from.
+rta-settings-summary = { $range } · { $scheme }
 rta-range = Range
 rta-split = Drag to divide the plot; double-click to even it up
 rta-now = now

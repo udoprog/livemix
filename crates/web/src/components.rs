@@ -114,6 +114,13 @@ pub(crate) use self::logs::Logs;
 mod expander;
 pub(crate) use self::expander::Expander;
 
+// No re-export of the row helpers themselves: they are reached by their module,
+// so a call site reads `form::chooser` and says which vocabulary it is speaking.
+pub(crate) mod form;
+
+mod analyzer_settings;
+pub(crate) use self::analyzer_settings::AnalyzerSettings;
+
 mod kind_select;
 pub(crate) use self::kind_select::KindSelect;
 

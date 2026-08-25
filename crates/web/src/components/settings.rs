@@ -34,8 +34,8 @@ use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Choice, MAX_RANGE, MIN_RANGE, NumberField,
-    RANGE_CHOICES, Select, Switch, TapSelect, TextInput, include_current, range_label,
+    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Choice, NumberField, Select,
+    Switch, TapSelect, TextInput, form, include_current,
 };
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
@@ -910,77 +910,25 @@ impl Settings {
     fn analyzer_page(&self, ctx: &Context<Self>) -> Html {
         let config = ctx.props().analyzer;
         let link = ctx.link();
-        let fresh = AnalyzerConfig::default();
 
-        // **The answers on this page carry a name as well as a label**, so a
-        // browser test reaches them without knowing the language the page is
-        // read in — and the scheme's own label is a word that is translated
-        // where the range's is a number with a unit and is not.
-        let mut ranges = RANGE_CHOICES
-            .into_iter()
-            .map(|value| Choice::new(value, range_label(value)).key(value.to_string()))
-            .collect::<Vec<_>>();
-
-        // Or a typed range leaves the button naming nothing, which reads as the
-        // setting having been lost. See `include_current`.
-        include_current(
-            &mut ranges,
-            config.range,
-            range_label(config.range),
-            config.range.to_string(),
-        );
-
-        let schemes = AnalyzerScheme::ALL
-            .into_iter()
-            .map(|value| Choice::new(value, self.l10n.text(value.label())).key(value.test_name()))
-            .collect();
-
-        // **A nearly closed set, so its menu carries a field**: the five offered
-        // are the ranges a spectrum is usually read over, and a range is a
-        // number with nothing to choose between, so the one time none of them is
-        // right the answer is typed. The same shape the buffer size and the
-        // sample rate already take; see `Settings::chooser_with`.
-        let range_field = {
-            let onchange = link.callback(Msg::SetAnalyzerRange);
-            let current = config.range;
-
-            Callback::from(move |close: Callback<()>| {
-                let onchange = onchange.clone();
-
-                let on_commit = Callback::from(move |range: AnalyzerRange| {
-                    close.emit(());
-                    onchange.emit(range);
-                });
-
-                html! {
-                    <NumberField<AnalyzerRange>
-                        value={Some(current)}
-                        min={MIN_RANGE}
-                        max={MAX_RANGE}
-                        {on_commit}
-                        title={AttrValue::from("dB")}
-                        test="analyzer-range-custom"
-                    />
-                }
-            })
-        };
-
+        // **The same component the analyzer itself draws**, so the page and the
+        // panel cannot come to say one setting in two vocabularies. What differs
+        // between the two is only where the ballistics come from: this page has
+        // no plot of its own, so it edits the defaults a fresh analyzer opens
+        // at, where the panel edits the window it is in.
         html! {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("analyzer-global-hint")}</span>
 
-                {self.chooser_with("analyzer-range", "analyzer-range-hint",
-                    ranges,
-                    config.range,
-                    link.callback(Msg::SetAnalyzerRange),
-                    link.callback(move |()| Msg::SetAnalyzerRange(fresh.range)),
-                    Some(range_field))}
-
-                {self.chooser("analyzer-scheme", "analyzer-scheme-hint",
-                    schemes,
-                    config.scheme,
-                    link.callback(Msg::SetAnalyzerScheme),
-                    link.callback(move |()| Msg::SetAnalyzerScheme(fresh.scheme)))}
+                <AnalyzerSettings
+                    analyzer={config}
+                    onrange={link.callback(Msg::SetAnalyzerRange)}
+                    onscheme={link.callback(Msg::SetAnalyzerScheme)}
+                    attack={ctx.props().meters.attack}
+                    release={ctx.props().meters.release}
+                    onattack={link.callback(Msg::SetAttack)}
+                    onrelease={link.callback(Msg::SetRelease)}
+                />
             </div>
         }
     }
@@ -2137,42 +2085,13 @@ impl Settings {
 
     /// One named setting, restored to `reset` by a double-click anywhere in it.
     ///
-    /// The same gesture a rotary knob and a plugin parameter already answer to
-    /// (`components/rotary.rs`, `components/plugins.rs`), which is the whole
-    /// reason it is here: a setting that could not be put back the way every
-    /// other control in the application is put back is the odd one out, not a
-    /// deliberate exception.
-    ///
-    /// It is safe on the toggle groups these pages are mostly made of because
-    /// picking an option is *stating* it rather than cycling: the two clicks on
-    /// the way to the double-click set the same option twice, and the reset then
-    /// lands on top. A control that cycled would be two steps along before the
-    /// reset arrived, which is why the plugin rows that cycle deliberately do
-    /// not have this.
+    /// **The shape itself lives in [`form`]**, because these rows are no longer
+    /// this window's alone: an analyzer draws the same settings beside the plot
+    /// they are about. These four methods are what keep the page reading as it
+    /// did — the `self.l10n` a page already holds, threaded through — rather
+    /// than a vocabulary the two surfaces each have their own copy of.
     fn setting(&self, label: &str, hint: &str, control: Html, reset: Option<Callback<()>>) -> Html {
-        let (title, ondblclick) = match reset {
-            Some(reset) => (
-                Some(self.l10n.text("settings-reset-hint")),
-                Some(reset.reform(|event: MouseEvent| event.prevent_default())),
-            ),
-            None => (None, None),
-        };
-
-        html! {
-            // Named by its own message key, which is what the row *is* — the
-            // same naming `settings-tab-{name}` already uses, and the only thing
-            // on a settings row that does not change with the language it is
-            // read in. Prefixed, because a row and the one control in it are two
-            // elements: several controls already carry their setting's name, and
-            // a row answering to it as well is one selector matching both.
-            <div class="form-field" data-test={format!("setting-{label}")} {title} {ondblclick}>
-                <label class="form-label">
-                    {self.l10n.text(label)}
-                    <Help text={self.l10n.text(hint)} />
-                </label>
-                {control}
-            </div>
-        }
+        form::setting(&self.l10n, label, hint, control, reset)
     }
 
     /// One reported value, named. A field of the page's own form rather than a
@@ -2294,7 +2213,7 @@ impl Settings {
     where
         T: Copy + PartialEq + 'static,
     {
-        self.chooser_with(key, hint, options, current, on_change, reset, None)
+        form::chooser(&self.l10n, key, hint, options, current, on_change, reset)
     }
 
     /// [`Self::chooser`] for a set that is only *nearly* closed, which gets a
@@ -2317,19 +2236,9 @@ impl Settings {
     where
         T: Copy + PartialEq + 'static,
     {
-        let control = html! {
-            <Select<T>
-                {current}
-                {options}
-                prompt={self.l10n.text(key)}
-                help={self.l10n.text(hint)}
-                test={key}
-                onchange={on_change}
-                {extra}
-            />
-        };
-
-        self.setting(key, hint, control, Some(reset))
+        form::chooser_with(
+            &self.l10n, key, hint, options, current, on_change, reset, extra,
+        )
     }
 
     fn choice_field(
