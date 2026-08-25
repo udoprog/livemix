@@ -39,9 +39,14 @@ pub(crate) const BINS: usize = api::MAX_SPECTRUM_BANDS;
 /// At 48 kHz this is about 21 ms, comfortably faster than the 30 fps UI stream.
 const HOP: usize = 1024;
 
-/// The magnitude below which a band is indistinguishable from silence.
-/// Matches the floor the UI clamps at before converting to dB (-120 dB).
-const SILENCE: f32 = 1e-6;
+/// The magnitude below which a band is indistinguishable from silence:
+/// [`dsp::SILENCE_DB`], as a gain.
+///
+/// **The same floor everything else calls silence**, in the unit the filters
+/// report. It was `1e-6` beside a comment naming -120 dB, which is how it stayed
+/// at -120 once that floor moved. See `crate::meter::SILENCE`, which is the same
+/// conversion of the same number and is held to it by the same kind of test.
+const SILENCE: f32 = 6.309_573e-8;
 
 /// [`SILENCE`] expressed in the mean-square domain the filters accumulate.
 ///
@@ -1122,10 +1127,26 @@ mod tests {
 
     use api::{Insertion, Value};
 
-    use super::{FilterState, HOP, SpectrumEngine, SpectrumRing, normalize_setting};
+    use super::{FilterState, HOP, SILENCE, SpectrumEngine, SpectrumRing, normalize_setting};
     use crate::plugins::ConfigKey;
 
     const RATE: u32 = 48_000;
+
+    /// The same guard `meter::tests::silence_is_the_floor_everything_else_uses`
+    /// keeps, over the second copy of that conversion. Two copies because the
+    /// two are read on different threads in different units and neither wants
+    /// the other's header; one test each, because a copy nothing checks is how
+    /// the first of them came to be twenty-four decibels adrift.
+    #[test]
+    fn silence_is_the_floor_everything_else_uses() {
+        let want = 10f32.powf(dsp::SILENCE_DB / 20.0);
+
+        assert!(
+            (SILENCE - want).abs() <= want * 1e-3,
+            "a band reads as silent at {SILENCE}, where {} dB is {want}",
+            dsp::SILENCE_DB
+        );
+    }
 
     fn tone(frequency: f32, samples: usize) -> Vec<f32> {
         (0..samples)

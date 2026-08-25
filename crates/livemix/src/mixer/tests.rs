@@ -18,10 +18,14 @@ use super::testing::{Availability, Rig, Target};
 /// Cycles to run for a meter to release all the way to its silence floor.
 ///
 /// The release is exponential with a 300 ms time constant and a floor at
-/// -120 dB, so falling from half scale needs `ln(0.5 / 1e-6) ~= 13.1` time
-/// constants. At the 64-frame quantum these tests use, one cycle is 1.33 ms, so
-/// that is ~2950 cycles, far more than a gain smoother needs, which is why it
-/// has its own count rather than reusing `SETTLE`.
+/// `dsp::SILENCE_DB`, so falling from half scale needs
+/// `ln(0.5 / 6.31e-8) ~= 15.9` time constants. At the 64-frame quantum these
+/// tests use, one cycle is 1.33 ms, so that is ~3580 cycles, far more than a
+/// gain smoother needs, which is why it has its own count rather than reusing
+/// `SETTLE`.
+///
+/// It was ~2950 when the floor was -120 dB. The margin here is what absorbed
+/// that; a floor much deeper than this one would need the count raised with it.
 const RELEASE: usize = 4000;
 
 /// Cycles to run for a gain change to settle.

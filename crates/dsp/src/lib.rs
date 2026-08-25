@@ -47,16 +47,28 @@ pub const MAX_OUTPUTS: usize = 3;
 /// Amplitudes are converted to decibels all over this crate, and the conversion
 /// has no answer at zero. Clamping there keeps a detector's output finite and
 /// keeps a curve drawable at its left edge.
-pub const SILENCE_DB: f32 = -120.0;
+///
+/// **The same floor the fader bottoms out at** (`api::fader::FADER_SILENCE_DB`),
+/// and it has to be: a fader whose travel reached below the level this treats as
+/// zero would be a fader with a stretch at the bottom that sets one gain and
+/// reports another. It is written as a literal because `api` is what this crate
+/// is built on and cannot be read the other way round; the assert below is what
+/// makes the pair one number rather than two that agree today.
+pub const SILENCE_DB: f32 = -144.0;
 
-// The solo dim reaches "all the way down" by naming this floor, and has to name
-// it as a literal: `api` is what this crate is built on, so it cannot name
-// anything here. Asserted rather than commented, so moving the floor is a
-// compile error rather than a dim that leaves an inaudible trickle where it
-// promised silence.
+// The solo dim reaches "all the way down" by naming this floor, and the fader
+// reaches it by being drawn to it. Both live in `api`, which this crate is built
+// on and so cannot name from there. Asserted rather than commented, so moving
+// either is a compile error rather than a dim that leaves an inaudible trickle
+// where it promised silence — or a fader whose bottom inch is already zero.
 const _: () = assert!(
     api::SoloConfig::MIN_DIM_DB == SILENCE_DB,
     "api::SoloConfig::MIN_DIM_DB must be the level from_db yields exactly zero at"
+);
+
+const _: () = assert!(
+    api::fader::FADER_SILENCE_DB == SILENCE_DB,
+    "api::fader::FADER_SILENCE_DB must be the level from_db yields exactly zero at"
 );
 
 /// The level below which a gain is no longer being adjusted but switched off.

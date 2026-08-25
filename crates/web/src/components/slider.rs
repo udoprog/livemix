@@ -186,7 +186,13 @@ const MINORS: &[(f32, f32, f32)] = &[
     (-10.0, 10.0, 1.0),
     (-30.0, -10.0, 2.0),
     (-60.0, -30.0, 2.5),
-    (api::fader::FADER_SILENCE_DB, -60.0, 10.0),
+    // **Twelve, so the marks land on round numbers.** The step is walked *up*
+    // from the floor, so a stretch whose span is not a whole number of steps
+    // puts every mark in it at an odd figure: at ten, -144 marks -134, -124 and
+    // so on down the bottom of every fader on the desk. Eighty-four decibels is
+    // seven twelves exactly, and twelve is two bits a mark — which is the same
+    // thing the floor itself is measured in. See `api::fader::FADER_SILENCE_DB`.
+    (api::fader::FADER_SILENCE_DB, -60.0, 12.0),
 ];
 
 /// The rank every unnumbered mark carries: last to be drawn, first to go.

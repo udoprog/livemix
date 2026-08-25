@@ -21,8 +21,18 @@
 /// The meter falls by `1 - 1/e` (~63%) of its level over this span, giving a
 /// snappy-but-readable decay similar to a digital peak meter.
 pub(crate) const RELEASE_NANOS: u64 = 300_000_000;
-/// The UI and DSP level conversions clamp at -120 dBFS.
-const SILENCE: f32 = 1.0e-6;
+/// The amplitude a meter has finished falling at: [`dsp::SILENCE_DB`], as a
+/// gain.
+///
+/// **The same floor everything else calls silence**, written here in the unit a
+/// meter holds its level in. It was `1.0e-6` with a comment saying it matched
+/// -120 dBFS, which is how it went on meaning -120 after the floor moved — a
+/// meter that stopped falling twenty-four decibels above the level the fader,
+/// the solo dim and every dB conversion had agreed was nothing.
+///
+/// A literal because this is a `const` and `dsp::from_db` is not; the test below
+/// is what holds it to the floor it is a conversion of.
+const SILENCE: f32 = 6.309_573e-8;
 
 /// A peak level with fast-attack / slow-release ballistics.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -84,7 +94,30 @@ impl PeakMeter {
 
 #[cfg(test)]
 mod tests {
-    use super::{PeakMeter, RELEASE_NANOS};
+    use super::{PeakMeter, RELEASE_NANOS, SILENCE};
+
+    /// **The floor is one number, and this is it in another unit.**
+    ///
+    /// `SILENCE` is a gain and `dsp::SILENCE_DB` is decibels, so the two cannot
+    /// be tied together by a `const` assert the way the decibel copies are —
+    /// `from_db` is not const. This is that assert, run instead of compiled.
+    ///
+    /// It is worth having because the failure is silent and the drift already
+    /// happened once: the constant was written as `1.0e-6` with a comment saying
+    /// it matched -120 dBFS, and it went on meaning -120 after the floor moved.
+    #[test]
+    fn silence_is_the_floor_everything_else_uses() {
+        // Not `dsp::from_db`, which answers a flat zero at the floor by
+        // definition: what is being checked is that this gain *is* that many
+        // decibels, so the conversion has to be the unclamped one.
+        let want = 10f32.powf(dsp::SILENCE_DB / 20.0);
+
+        assert!(
+            (SILENCE - want).abs() <= want * 1e-3,
+            "a meter stops falling at {SILENCE}, where {} dB is {want}",
+            dsp::SILENCE_DB
+        );
+    }
 
     #[test]
     fn default_is_silent() {

@@ -596,6 +596,18 @@ pub(crate) enum Silence {
     Db72,
     Db84,
     Db96,
+    /// The whole of the fader's travel, which bottoms out at
+    /// `api::fader::FADER_SILENCE_DB` — so this reads `-144 dB`, and the ladder
+    /// is five values rather than four and a word.
+    ///
+    /// **The label is the number, not the idea.** It read `Full`, which is what
+    /// this *is* — the whole travel — and which is exactly why nobody could tell
+    /// what it came to without pressing it. A word among four values is a word
+    /// that has to be tried. The variant keeps the name because the name is
+    /// still true, and because it is the spelling this setting is stored under.
+    ///
+    /// Where the number itself comes from, and why it is the format's floor
+    /// rather than a converter's, is `api::fader::FADER_SILENCE_DB`.
     #[default]
     Full,
 }
@@ -626,13 +638,21 @@ impl Silence {
     }
 
     /// What the button reads; see [`Headroom::label`].
+    ///
+    /// **Every answer is a value, this one included**, which it was not: the
+    /// deepest read `Full`, and a word among four numbers is one that has to be
+    /// pressed to find out what it means. See [`Silence::Full`].
+    ///
+    /// These are written out rather than formatted from [`Silence::db`] because
+    /// they are `&'static str` and a label is a fixed string everywhere else
+    /// here. `a_floor_reads_as_the_level_it_is` is what holds the two together.
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Db60 => "-60 dB",
             Self::Db72 => "-72 dB",
             Self::Db84 => "-84 dB",
             Self::Db96 => "-96 dB",
-            Self::Full => "Full",
+            Self::Full => "-144 dB",
         }
     }
 }
@@ -835,6 +855,35 @@ impl Component for PeakReadout {
 mod tests {
     use super::{Headroom, PEAK_OVER_DB, SPAN, Silence, above, meter_stops, peak_band};
     use crate::gain;
+
+    /// **A row of values has to be worth reading**, which means each label
+    /// saying the level it actually sets. The deepest one is the one that can
+    /// drift: its level is `api::fader::FADER_SILENCE_DB` rather than a number
+    /// written here, so moving the fader's floor without moving the label would
+    /// leave the setting quietly lying about itself — which is the state this
+    /// row was in, with a label that said `Full` and a level of -120.
+    ///
+    /// Asked of every answer rather than that one, because a test naming the
+    /// awkward case is a test that stops covering the others the moment one of
+    /// them is edited.
+    #[test]
+    fn a_floor_reads_as_the_level_it_is() {
+        for floor in Silence::ALL {
+            let said = floor
+                .label()
+                .trim_end_matches(" dB")
+                .parse::<f32>()
+                .unwrap_or_else(|_| panic!("{} is not a level", floor.label()));
+
+            assert_eq!(
+                said,
+                floor.db(),
+                "{floor:?} is labelled {} and sets {}",
+                floor.label(),
+                floor.db()
+            );
+        }
+    }
 
     /// **Where the bands meet is the whole of what a coloured reading says**, so
     /// each threshold is asked from both sides. The browser suite runs livemix

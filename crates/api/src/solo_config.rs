@@ -240,11 +240,13 @@ impl SoloConfig {
     /// The quietest the un-soloed material can be dimmed to: all the way down,
     /// which is what a bare solo has always done.
     ///
-    /// The same floor `dsp::from_db` yields exactly zero at, restated here
-    /// because `dsp` is built on top of this crate and cannot be named from it.
-    /// `dsp` asserts the two agree at compile time, so this cannot drift into a
-    /// dim that leaves an inaudible trickle behind instead of silence.
-    pub const MIN_DIM_DB: f32 = -120.0;
+    /// **The fader's floor, named rather than restated.** It is the same
+    /// question — where a level stops being one — and it was written out here as
+    /// its own `-120.0`, which is how it came to disagree with the fader's own
+    /// bottom the moment that moved. `dsp::from_db` yields exactly zero here and
+    /// `dsp` asserts as much at compile time, so a dim that promised silence
+    /// cannot come to leave an inaudible trickle behind.
+    pub const MIN_DIM_DB: f32 = crate::fader::FADER_SILENCE_DB;
 
     /// The loudest the un-soloed material can be left at, which is not dimming
     /// it at all: a solo that only adds the cue on top.

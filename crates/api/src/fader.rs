@@ -23,12 +23,27 @@ use core::ops::Range;
 /// the travel was four decibels and then a cliff. What a hand found there was a
 /// fader that did nothing until it hit the end and went quiet.
 ///
-/// A hundred and twenty decibels below full scale is far below the noise floor
-/// of anything that could have produced the signal — twenty bits of dynamic
-/// range — so it is silence for every purpose a mixer has, and the bottom of the
-/// travel is a real sixty decibels of fade rather than a cliff with a taper
-/// drawn on it.
-pub const FADER_SILENCE_DB: f32 = -120.0;
+/// **Twenty-four bits down, because that is where the numbers run out rather
+/// than where a converter does.** It was -120, on the argument that no
+/// analogue-to-digital hardware reaches further, so nothing could have
+/// *produced* a quieter signal. That is true of a recording and beside the point
+/// in a mixer: what a fader pulls down is not a converter's output but a mix,
+/// and everything past the first gain stage lives in `f32` with far more range
+/// than the thing that fed it. A digital path is not bounded by the noise floor
+/// of the hardware at its edge.
+///
+/// So it is the format's own floor — 6.02 dB a bit — which is also the one
+/// number here that explains itself: -144 is recognisably twenty-four bits,
+/// where -120 was a figure that had to be looked up to be understood, and duly
+/// was.
+///
+/// It costs a little resolution and nothing else. The taper spends knob `0..70`
+/// on this segment either way, so a step down here is 1.2 dB rather than 0.86 —
+/// in the stretch nobody rides a fader in. Nothing stored moves: a gain is
+/// written down as a linear gain and not as a position, so the same fader
+/// carries the same level across the change and only sits a hair differently on
+/// its own scale.
+pub const FADER_SILENCE_DB: f32 = -144.0;
 
 /// One stretch of a fader's travel, and the decibels it spans.
 pub struct Step {
