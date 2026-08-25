@@ -6119,6 +6119,16 @@ pub enum Realtime {
     /// whole of what a client draws here.
     #[musli(Text, name = "denied")]
     Denied,
+    /// MMCSS took the audio thread into its `Pro Audio` task at the critical
+    /// band, which is the Windows answer and is not a priority number.
+    ///
+    /// **Its own reading because it is a different promise.** The two grants
+    /// above say the kernel put the thread at the front of a queue; this says the
+    /// scheduler has undertaken to *serve* that queue — a guaranteed share of
+    /// each period rather than a place in line for it. Which of the two livemix
+    /// has is the first thing worth knowing when a cycle is late.
+    #[musli(Text, name = "pro-audio")]
+    ProAudio,
 }
 
 /// What the graph clock is doing, and what the daemon's settings say it may do.

@@ -531,6 +531,10 @@ clock-realtime-state = Scheduling
 clock-realtime-normal = Ordinary priority
 clock-realtime-direct = Realtime priority
 clock-realtime-rtkit = Realtime priority, granted by rtkit
+# Windows, where the answer is not a priority number at all: MMCSS undertakes to
+# serve the thread a share of each scheduling period rather than merely putting
+# it at the front of a queue.
+clock-realtime-pro-audio = Scheduled as Pro Audio by MMCSS
 clock-realtime-denied = Ordinary priority: realtime was refused
 clock-realtime-denied-hint = Nothing on this system would grant realtime scheduling, so cycles may be late while the machine is busy. On Linux this usually means the account has no realtime priority limit and rtkit is not running: installing PipeWire's own limits configuration, or joining a group that has one, is what grants it.
 

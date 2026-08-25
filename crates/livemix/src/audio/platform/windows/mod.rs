@@ -198,12 +198,11 @@ impl<'a> AudioBackend<'a> {
     /// different wait. The outer loop opens what the desk currently asks for; the
     /// inner one runs cycles until that answer changes.
     pub(crate) fn run(&mut self) -> Result<()> {
-        // **On this thread, and only this thread can ask.** MMCSS is what buys a
-        // guaranteed share of each scheduling period rather than merely a high
-        // priority, and it is registered against whoever calls it — so it cannot
-        // come through `realtime::promote`, which the control plane calls about a
-        // thread it is not. Held for the whole run and given back on the way out.
-        let _pro_audio = realtime::ProAudio::join();
+        // **On this thread, and only this thread can ask.** See [`Scheduling`],
+        // which is what follows the setting; held across the patching loop so a
+        // repatch does not hand the registration back and take it again.
+        let mut scheduling = Scheduling::new();
+        scheduling.sync(self.client);
 
         // Registered before anything is opened, so a device that arrives during
         // startup is not one nobody was listening for.
@@ -381,6 +380,15 @@ impl<'a> AudioBackend<'a> {
                 if (dropped, starved) != said_drift {
                     tracing::warn!(dropped, starved, "Endpoint clocks have drifted");
                     said_drift = (dropped, starved);
+                }
+
+                // On the same one-second tick, and read before the line below
+                // consumes the flag. Polled rather than woken because a doorbell
+                // would be one more thing that has to be rung from every place
+                // the setting can move, and a second is far quicker than anybody
+                // can read the reading it changes.
+                if self.inner.publish_timings {
+                    scheduling.sync(self.client);
                 }
 
                 shared_control::publish_timings(&mut self.inner, self.client);
@@ -633,6 +641,89 @@ impl<'a> AudioBackend<'a> {
         }
 
         Ok((endpoints, bound))
+    }
+}
+
+/// The audio thread's own scheduling, kept in step with the stored setting.
+///
+/// **Only this thread can ask.** MMCSS registers whoever calls it and reverts on
+/// whoever holds the handle, so neither half can be done to a thread from
+/// somewhere else — which is why `realtime::promote`, a thing the control plane
+/// does *to* a thread by id, is the wrong shape here. Worse than wrong:
+/// `SetThreadPriority` on a thread MMCSS is managing overrides the band MMCSS
+/// assigned, which is a way to hold the whole registration and get less out of it
+/// than it was worth.
+///
+/// So the two sides split along what each actually knows. The control plane
+/// resolves the *setting* — only it knows how the process was launched, which is
+/// what an unset value defers to — and publishes it as `realtime_wanted`
+/// (`realtime::SELF_MANAGED` is what tells it to stop there). This follows that
+/// answer and reports what came of it.
+///
+/// It used to do neither: the join was unconditional and held for the whole run,
+/// so a mixer started `--no-realtime`, or with the switch turned off in front of
+/// somebody, went on running as `Pro Audio` regardless. The switch said one thing
+/// and the scheduler did another.
+struct Scheduling {
+    /// The registration, where one is held. **Dropping it reverts**, on this
+    /// thread, which is the whole reason it is a guard.
+    joined: Option<realtime::ProAudio>,
+    /// What was last acted on, so an ordinary tick is one comparison and the log
+    /// says something only when the answer moves.
+    applied: Option<bool>,
+}
+
+impl Scheduling {
+    const fn new() -> Self {
+        Self {
+            joined: None,
+            applied: None,
+        }
+    }
+
+    /// Join or revert so that the registration matches what is wanted, and
+    /// publish what was actually granted.
+    fn sync(&mut self, client: &SharedClient) {
+        let wanted = client.shared().graph_clock().realtime_wanted;
+
+        if self.applied == Some(wanted) {
+            return;
+        }
+
+        self.applied = Some(wanted);
+
+        let report = if wanted {
+            self.joined = realtime::ProAudio::join();
+
+            match self.joined.is_some() {
+                true => {
+                    tracing::info!("Audio thread is running as MMCSS Pro Audio");
+                    api::Realtime::ProAudio
+                }
+                // Refused, which is an outcome rather than an error — the same
+                // trade the rest of the `realtime` crate makes. Warned about
+                // because it is the one state nobody can do anything about from
+                // inside livemix.
+                false => {
+                    tracing::warn!(
+                        "Audio thread could not be registered with MMCSS and is running at \
+                         ordinary priority; cycles may be late under load. Run with \
+                         RUST_LOG=debug to see what refused it"
+                    );
+
+                    api::Realtime::Denied
+                }
+            }
+        } else {
+            // Reverted here, on the thread that joined it.
+            self.joined = None;
+            tracing::info!("Audio thread is running at ordinary priority");
+            api::Realtime::Normal
+        };
+
+        client
+            .shared()
+            .update_graph_clock(|clock| clock.realtime = report);
     }
 }
 

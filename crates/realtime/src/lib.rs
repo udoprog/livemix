@@ -42,6 +42,23 @@ mod platform;
 /// nobody should have to ask.
 pub const SUPPORTED: bool = platform::SUPPORTED;
 
+/// Whether the audio thread arranges its own scheduling rather than having it
+/// arranged for it.
+///
+/// **True where the mechanism only works on the calling thread.** On Windows the
+/// answer for an audio thread is MMCSS, which is registered by whoever calls it
+/// and cannot be done to somebody else — so [`promote`] and [`demote`], which are
+/// things the control plane does *to* a thread by id, are the wrong shape there
+/// and would be a second scheduler fighting the first. `SetThreadPriority` on an
+/// MMCSS-managed thread overrides the band MMCSS assigned it, which is a way to
+/// hold the whole registration and get less out of it than it was worth.
+///
+/// So on such a platform the control plane resolves the *setting* — which is its
+/// business, since only it knows how the process was launched — publishes it as
+/// `realtime_wanted`, and leaves the doing to the backend. See
+/// [`ProAudio::join`], and `AudioBackend::run`, which follows it.
+pub const SELF_MANAGED: bool = cfg!(target_os = "windows");
+
 /// The priority livemix asks for.
 ///
 /// PipeWire runs its own graph driver above this and its clients at about it, and
@@ -107,6 +124,14 @@ pub enum Granted {
     /// Deliberately not [`Normal`][Self::Normal]: the two look identical from
     /// the outside and are opposite answers to "is this how it was meant to be".
     Denied,
+    /// MMCSS took the thread into its `Pro Audio` task at the critical band.
+    ///
+    /// **Not a priority number, which is why it is its own answer.** The other
+    /// two grants say the kernel put a thread at the front of a queue; this says
+    /// the scheduler has undertaken to *serve* that queue — a guaranteed share of
+    /// each period rather than a place in line for it. Reported apart because the
+    /// question a late cycle raises is which of those livemix actually has.
+    ProAudio,
 }
 
 impl Granted {
@@ -114,7 +139,7 @@ impl Granted {
     /// came to be.
     #[inline]
     pub fn is_realtime(self) -> bool {
-        matches!(self, Self::Direct | Self::Rtkit)
+        matches!(self, Self::Direct | Self::Rtkit | Self::ProAudio)
     }
 }
 

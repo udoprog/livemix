@@ -1142,6 +1142,21 @@ async fn sync_realtime(
 
     *applied = Some(wanted);
 
+    // **Where the audio thread arranges its own, this publishes the question and
+    // not the answer.** MMCSS registers whoever calls it, so it cannot be done to
+    // a thread from here — and `SetThreadPriority` on a thread MMCSS is already
+    // managing overrides the band it assigned, which is a way to hold the whole
+    // registration and get less out of it than it was worth. So the resolving
+    // stays here, because only this side knows how the process was launched, and
+    // the doing is the backend's. It answers `clock.realtime` itself.
+    if realtime::SELF_MANAGED {
+        client.shared().update_graph_clock(|clock| {
+            clock.realtime_wanted = wanted;
+        });
+
+        return;
+    }
+
     let granted = if wanted {
         realtime::promote(thread).await
     } else {
@@ -1177,6 +1192,11 @@ async fn sync_realtime(
             );
             api::Realtime::Denied
         }
+        // Not reachable from here: it is what a thread that arranges its own
+        // scheduling reports, and that path returned above. Named rather than
+        // caught by a wildcard so the exhaustiveness above goes on being the
+        // thing that makes a new route say its name on the wire.
+        realtime::Granted::ProAudio => api::Realtime::ProAudio,
     };
 
     client.shared().update_graph_clock(|clock| {

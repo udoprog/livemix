@@ -1136,6 +1136,7 @@ impl Settings {
                     api::Realtime::Normal => "clock-realtime-normal",
                     api::Realtime::Direct => "clock-realtime-direct",
                     api::Realtime::Rtkit => "clock-realtime-rtkit",
+                    api::Realtime::ProAudio => "clock-realtime-pro-audio",
                     api::Realtime::Denied => "clock-realtime-denied",
                 }))}
 
