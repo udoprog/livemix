@@ -129,6 +129,9 @@ pub(crate) use self::switch::Switch;
 mod select;
 pub(crate) use self::select::{Choice, Face, Select, choices};
 
+mod number_field;
+pub(crate) use self::number_field::NumberField;
+
 mod number_select;
 pub(crate) use self::number_select::NumberSelect;
 

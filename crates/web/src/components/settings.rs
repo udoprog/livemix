@@ -951,39 +951,62 @@ impl Settings {
 
         let wanted = config.quantum;
 
-        // Two ways for the same controls to be dead, said once each, beside the
-        // controls rather than on each of them. Held apart because they are
-        // genuinely different answers: one is "not yet", the other is "not here".
-        let unavailable = if !shared_graph {
-            let backend = clock.backend.map(|kind| kind.title()).unwrap_or_default();
+        // **Every dead control says why it is dead, next to itself.** These were
+        // one paragraph under the Apply button that also silently accounted for
+        // the switch above it, so the switch read as broken rather than as
+        // answered. Held apart because they are genuinely different answers: one
+        // is "not yet" and the other is "not here", and only the first is worth
+        // waiting on.
+        let backend = clock
+            .backend
+            .map(|kind| kind.title())
+            .unwrap_or_default()
+            .to_owned();
 
-            Some(html! {
-                <span class="form-hint">
-                    {self.l10n.msg("clock-not-shared-hint", &args([("backend", backend)]))}
-                </span>
-            })
-        } else {
-            (!clock.writable).then(|| {
-                html! {
-                    <span class="form-hint">{self.l10n.text("clock-unavailable-hint")}</span>
-                }
-            })
+        let why = |key: &str| {
+            let args = args([("backend", backend.clone())]);
+
+            html! { <span class="form-hint">{self.l10n.msg(key, &args)}</span> }
+        };
+
+        // One rule, said once and checked without a browser. See `remedies`.
+        let (can_enforce, can_apply) =
+            remedies(control, clock.writable, clock.forced_quantum == wanted);
+
+        let enforce_why = (!can_enforce).then(|| why("clock-enforce-unavailable"));
+
+        let apply_why = match (shared_graph, clock.writable) {
+            (false, _) => Some(why("clock-apply-unavailable")),
+            // The daemon's settings object is not bound, which is the machine's
+            // answer rather than the backend's and may come back on its own.
+            (true, false) => Some(html! {
+                <span class="form-hint">{self.l10n.text("clock-unavailable-hint")}</span>
+            }),
+            (true, true) => None,
         };
 
         let realtime = self.realtime_setting(ctx, &clock);
 
         html! {
             <div class="form">
-                // What the size *is* depends on whether anything else shares it,
-                // and the two answers have nothing in common: one warns that a
-                // force outlives livemix, the other that only livemix is affected
-                // at all.
+                // **Which backend is running, and what that makes this page.**
+                // What the size *is* depends on it and the two answers have
+                // nothing in common: one warns that a force outlives livemix, the
+                // other that only livemix is affected at all. Named rather than
+                // implied, because a reader who has not just come from the
+                // backend page has no way to tell which of the two they are
+                // looking at — the page changed its own words underneath them.
                 <span class="form-hint">
-                    {self.l10n.text(if shared_graph {
-                        "clock-global-hint"
-                    } else {
-                        "clock-own-hint"
-                    })}
+                    {match clock.backend {
+                        // Nothing running yet. Said plainly rather than dressed
+                        // as the graph's answer, which is what the page is
+                        // *drawn* as while it waits.
+                        None => self.l10n.text("clock-backend-pending-hint"),
+                        Some(kind) => AttrValue::from(self.l10n.msg(
+                            if shared_graph { "clock-global-hint" } else { "clock-own-hint" },
+                            &args([("backend", kind.title())]),
+                        )),
+                    }}
                 </span>
 
                 {readings}
@@ -1003,7 +1026,7 @@ impl Settings {
                 >
                     <label class="form-label">
                         {self.l10n.text("clock-wanted")}
-                        <Help text={self.wanted_hint(wanted, clock.rate)} />
+                        <Help text={self.wanted_hint(wanted, clock.rate, shared_graph)} />
                     </label>
                     <button
                         ref={self.sizes_anchor.clone()}
@@ -1011,6 +1034,7 @@ impl Settings {
                         class="btn value-select fill"
                         aria-haspopup="menu"
                         aria-expanded={sizes_open.to_string()}
+                        data-test="clock-size"
                         onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!sizes_open))}
                     >
                         <span class="fill">{size_label}</span>
@@ -1018,6 +1042,10 @@ impl Settings {
                     </button>
                     {sizes}
                 </div>
+
+                // Beside the picker rather than in its help, because it is about
+                // the size that *is* set rather than about what the control does.
+                {self.out_of_range(wanted, &clock)}
 
                 // **Nothing to hold it against where the size is livemix`s alone.**
                 // Enforcing is a remedy for a graph that other clients can move,
@@ -1031,11 +1059,13 @@ impl Settings {
                             on={config.enforce}
                             onchange={link.callback(Msg::SetEnforce)}
                             test="clock-enforce"
-                            disabled={!shared_graph}
+                            disabled={!can_enforce}
                         />
                     },
                     Some(link.callback(|()| Msg::SetEnforce(GraphConfig::default().enforce))),
                 )}
+
+                {enforce_why}
 
                 <div class="form-field">
                     // One action, whose meaning is always "make the graph match
@@ -1047,14 +1077,14 @@ impl Settings {
                     <button
                         type="button"
                         class="btn"
-                        disabled={clock.forced_quantum == wanted || !clock.writable || !shared_graph}
+                        disabled={!can_apply}
                         title={self.l10n.text("clock-apply-hint")}
                         onclick={link.callback(move |_: MouseEvent| Msg::Force(wanted))}
                     >
                         {self.l10n.text("clock-apply")}
                     </button>
 
-                    {unavailable}
+                    {apply_why}
                 </div>
 
                 {realtime}
@@ -2081,11 +2111,21 @@ impl Settings {
         }
     }
 
-    /// What the wanted quantum would mean, said in the units the choice is
-    /// actually made in.
-    fn wanted_hint(&self, wanted: Option<u32>, rate: Option<u32>) -> AttrValue {
+    /// What the wanted size would mean, said in the units the choice is actually
+    /// made in.
+    ///
+    /// See [`remedies`] for the two controls beside it.
+    ///
+    /// **`Auto` is two different answers and used to read as one.** On a graph it
+    /// means leaving the negotiation alone; on a backend that opens its own
+    /// devices it is livemix asking each of them for the shortest period they
+    /// will take that is still safe on a general-purpose machine — which is not
+    /// "leave it alone" at all, and is usually far shorter than the device's own
+    /// default. Somebody reading the graph's sentence on Windows was being told
+    /// the opposite of what happens.
+    fn wanted_hint(&self, wanted: Option<u32>, rate: Option<u32>, shared: bool) -> AttrValue {
         let Some(wanted) = wanted else {
-            return self.l10n.text("clock-auto-hint");
+            return self.word("clock-auto-hint", shared);
         };
 
         match latency_ms(wanted, rate) {
@@ -2095,6 +2135,34 @@ impl Settings {
             )),
             None => self.l10n.text("clock-wanted-hint-no-rate"),
         }
+    }
+
+    /// Said when the wanted size is outside what the running clock reports it
+    /// will take.
+    ///
+    /// **A warning and not a correction.** Whether a size is reachable is a fact
+    /// about the machine this minute — a device that is not plugged in comes
+    /// back, a daemon restarts with different limits — so the stored value is
+    /// kept exactly as the chosen backend is when it will not start. What livemix
+    /// does instead is say so. The hard bounds livemix itself cannot mix past are
+    /// a different question and *are* clamped, in `GraphConfig`.
+    fn out_of_range(&self, wanted: Option<u32>, clock: &api::GraphClockEvent) -> Option<Html> {
+        let wanted = wanted?;
+        let (min, max) = (clock.min_quantum?, clock.max_quantum?);
+
+        if (min..=max).contains(&wanted) {
+            return None;
+        }
+
+        let args = args([
+            ("frames", wanted.to_string()),
+            ("min", min.to_string()),
+            ("max", max.to_string()),
+        ]);
+
+        Some(html! {
+            <span class="form-hint">{self.l10n.msg("clock-out-of-range", &args)}</span>
+        })
     }
 
     /// Store the meter settings. Nothing is drawn from this: the page is
@@ -2361,5 +2429,100 @@ fn routing_label(routing: SoloRouting) -> &'static str {
     match routing {
         SoloRouting::Cue => "solo-mode-cue",
         SoloRouting::InPlace => "solo-mode-in-place",
+    }
+}
+
+/// Whether the clock page's two remedies are live: holding the size against
+/// whatever else moves it, and writing it to the clock now.
+///
+/// **A rule about answers rather than about a page**, so it can be checked
+/// without a browser — which matters more here than anywhere else on this page:
+/// the browser suite runs with no audio thread at all, so no test it could
+/// contain would ever see a backend report itself, and this is the only place
+/// the PipeWire answer is actually asserted.
+///
+/// Both remedies exist for one problem — a size every client on the machine
+/// shares, which any of them can move — so both are dead where livemix opens its
+/// own devices and the size it opened them at is the size. That is not the same
+/// as the size being unsettable: it is still stored, still picked, and still what
+/// the devices are reopened at. See [`api::QuantumControl`].
+///
+/// `at_wanted` is the clock already being where it is wanted, which is nothing to
+/// write rather than something refused.
+fn remedies(control: api::QuantumControl, writable: bool, at_wanted: bool) -> (bool, bool) {
+    let shared = control.is_shared();
+
+    (shared, shared && writable && !at_wanted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SettingsTab, remedies};
+
+    /// **What livemix ships expecting still works.** Every control on the clock
+    /// page is there for a graph whose size other clients can move, and the
+    /// capability rewrite that taught the page about backends which have no such
+    /// graph is exactly the change that could have turned them all off for the
+    /// one that does.
+    #[test]
+    fn a_graph_keeps_both_of_its_remedies() {
+        let graph = api::AudioBackendKind::PipeWire.capabilities().quantum;
+
+        assert_eq!(remedies(graph, true, false), (true, true));
+
+        // Nothing to write is not a refusal: the switch stands, and the button
+        // has no work to do until the wanted size moves off the one in force.
+        assert_eq!(remedies(graph, true, true), (true, false));
+
+        // The daemon's settings object is not bound. Worth waiting on, so the
+        // switch stays: enforcement imposes the size if it ever becomes
+        // writable.
+        assert_eq!(remedies(graph, false, false), (true, false));
+    }
+
+    /// And a backend that opens its own devices has neither the problem nor the
+    /// remedy, however writable the machine claims to be.
+    #[test]
+    fn a_backend_that_owns_its_devices_has_nothing_to_hold_or_apply() {
+        for kind in [api::AudioBackendKind::Wasapi, api::AudioBackendKind::Null] {
+            let control = kind.capabilities().quantum;
+
+            for writable in [true, false] {
+                assert_eq!(
+                    remedies(control, writable, false),
+                    (false, false),
+                    "{kind} has no shared size to hold or apply"
+                );
+            }
+        }
+    }
+
+    /// **The clock is the one page named after what is running**, and all three
+    /// namings have to be different or the enum buys nothing.
+    #[test]
+    fn the_clock_page_is_named_by_its_backend() {
+        let named = |control| SettingsTab::Graph.label(control);
+
+        let graph = named(api::QuantumControl::Negotiated);
+        let device = named(api::QuantumControl::PerStream);
+        let fixed = named(api::QuantumControl::Fixed);
+
+        assert_ne!(graph, device);
+        assert_ne!(device, fixed);
+        assert_ne!(graph, fixed);
+
+        // Every other page reads the same wherever it is read, so the parameter
+        // has to be ignored by all of them.
+        for tab in SettingsTab::ALL {
+            if tab == SettingsTab::Graph {
+                continue;
+            }
+
+            assert_eq!(
+                tab.label(api::QuantumControl::Negotiated),
+                tab.label(api::QuantumControl::PerStream),
+                "{tab:?} is named after the backend and should not be"
+            );
+        }
     }
 }

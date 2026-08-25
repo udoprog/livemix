@@ -36,3 +36,19 @@
     font-variant-numeric: tabular-nums;
     opacity: 0.7;
 }
+
+// The field for a size the list does not offer. A `.menu-list` is a flex column
+// and a menu has a `max-height`, so a lone field in one is a flex item that gets
+// squashed on the way to scrolling — the same rule a block standing alone in a
+// menu already states. The rule above it is what says it answers a different
+// question from the rows: those are choices, this is anything else.
+.clock-option-custom {
+    flex: 0 0 auto;
+    border-top: $ring-width solid $border-color;
+    margin-top: $padding-sm;
+    padding-top: $padding-sm;
+
+    .input-text {
+        width: 100%;
+    }
+}

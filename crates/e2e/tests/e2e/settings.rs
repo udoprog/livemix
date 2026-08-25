@@ -14,6 +14,15 @@ const SETTINGS_ENTRY: &str = "toolbar-settings";
 const SOLO_TAB: &str = "[data-test='settings-tab-solo']";
 const LAYOUT_TAB: &str = "[data-test='settings-tab-layout']";
 const TRACKS_TAB: &str = "[data-test='settings-tab-tracks']";
+const GRAPH_TAB: &str = "[data-test='settings-tab-graph']";
+const BACKEND_TAB: &str = "[data-test='settings-tab-backend']";
+
+/// The buffer size as a form row: the button showing what is wanted, the sizes
+/// behind it, and the field for one that is not among them.
+const CLOCK_SIZE: &str = "[data-test='clock-size']";
+const CLOCK_SIZE_CUSTOM: &str = "[data-test='clock-size-custom']";
+const CLOCK_OPTIONS: &str = ".clock-options .menu-option";
+const CLOCK_ENFORCE: &str = "[data-test='clock-enforce']";
 
 /// Two of the settings that used to be a pair of buttons apiece.
 const EXCLUSIVE: &str = "[data-test='solo-exclusive']";
@@ -95,6 +104,112 @@ pub async fn every_page_draws_the_same_switch(
         class.split_whitespace().any(|name| name == "form-switch"),
         "the tracks page draws a control of its own rather than the shared \
              switch: {class:?}"
+    );
+
+    Ok(())
+}
+
+/// A buffer size that is not one of the offered ones is **typed**, and typing it
+/// both sets it and puts the menu away.
+///
+/// The list is powers of two because that is what most devices and applications
+/// think in, and a real buffer size need not be one: a WASAPI endpoint counts in
+/// multiples of a fundamental that is very often 480, and a graph will take
+/// anything inside its limits. So the set is nearly closed, and a nearly closed
+/// set gets a field under its answers.
+///
+/// Worth a browser test rather than a unit one because the whole claim is about
+/// a gesture: the field is *in* the menu, and committing it has to do what
+/// picking a row does. A field that set the size and left the menu standing would
+/// read as the press not having landed.
+#[tracing::instrument(skip_all)]
+pub async fn a_buffer_size_that_is_not_offered_is_typed(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(GRAPH_TAB).await?.click().await?;
+
+    // The size is one button showing the answer, not a run of ten.
+    driver.wait_count(CLOCK_SIZE, 1).await?;
+    driver.find_one_by(CLOCK_SIZE).await?.click().await?;
+
+    // Auto and the offered sizes, all behind the one button.
+    let offered = driver.find_all(By::Css(CLOCK_OPTIONS)).await?.len();
+
+    ensure!(
+        offered > 1,
+        "the size menu offers {offered} rows, so it is not a menu of sizes"
+    );
+
+    // A size no power of two reaches, so nothing here can pass by coincidence.
+    let field = driver.find_one_by(CLOCK_SIZE_CUSTOM).await?;
+    field.clear().await?;
+    field.send_keys("300\u{e007}").await?;
+
+    // Committing is picking: the menu goes down with it.
+    driver.wait_count(CLOCK_SIZE_CUSTOM, 0).await?;
+
+    let showing = driver.find_one_by(CLOCK_SIZE).await?.text().await?;
+
+    ensure!(
+        showing.contains("300"),
+        "the button shows {showing:?} after 300 was typed into the field"
+    );
+
+    Ok(())
+}
+
+/// The clock page **says which backend it is describing**, and the audio backend
+/// is a page of its own.
+///
+/// It used to be a row at the foot of this page — the setting that decides what
+/// every control above it means, filed under the name of one of its own answers.
+/// And the page names itself after whichever backend runs, so a reader who has
+/// not just come from that choice has no way to tell which of two vocabularies
+/// they are looking at unless the page says.
+///
+/// The suite runs with no audio thread, which is the third of the three states
+/// and the one worth holding here: nothing has reported, so the page is drawn in
+/// the graph's words and has to admit that rather than let them be taken for an
+/// answer.
+#[tracing::instrument(skip_all)]
+pub async fn the_clock_page_says_what_it_is_describing(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+
+    // The backend is its own tab, ahead of the clock it reframes.
+    driver.wait_count(BACKEND_TAB, 1).await?;
+
+    driver.find_one_by(GRAPH_TAB).await?.click().await?;
+    driver.wait_count(CLOCK_SIZE, 1).await?;
+
+    let said = driver.find_one_by(".form > .form-hint").await?.text().await?;
+
+    ensure!(
+        !said.is_empty() && said.contains("backend"),
+        "the clock page opens with {said:?}, which does not say what it is \
+         describing"
+    );
+
+    // **The size is settable whether or not anything is running.** It is a
+    // setting being stored for whatever runs next, and greying it out because
+    // nothing has reported would be answering a question nobody has asked.
+    ensure!(
+        driver.find_one_by(CLOCK_SIZE).await?.enabled().await?,
+        "the buffer size is dead while no backend has reported"
+    );
+
+    // And so is the switch that holds it: a graph is what livemix ships
+    // expecting, and enforcement is what imposes the size once a daemon allows
+    // it.
+    ensure!(
+        driver.find_one_by(CLOCK_ENFORCE).await?.enabled().await?,
+        "the enforce switch is dead on the page livemix ships expecting"
     );
 
     Ok(())

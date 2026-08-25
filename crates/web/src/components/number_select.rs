@@ -13,7 +13,7 @@
 
 use yew::prelude::*;
 
-use crate::components::{Choice, Select};
+use crate::components::{Choice, NumberField, Select};
 use crate::l10n::L10n;
 
 #[derive(Properties, PartialEq)]
@@ -61,36 +61,21 @@ pub(crate) fn NumberSelect(props: &Props) -> Html {
         Callback::from(move |close: Callback<()>| {
             let onchange = onchange.clone();
 
-            // `onchange` rather than `oninput`: a number is only a number once
-            // it is finished, and every keystroke of `16` is a grid of one
-            // column on the way past. Out of range or not a number at all
-            // leaves the setting where it was — the field not having changed is
-            // the whole of what there is to say about it.
-            let commit = Callback::from(move |e: Event| {
-                let input: web_sys::HtmlInputElement = e.target_unchecked_into();
-
-                let Ok(value) = input.value().trim().parse::<usize>() else {
-                    return;
-                };
-
-                if !(min..=max).contains(&value) {
-                    return;
-                }
-
+            // Committing what was typed puts the menu away exactly as picking a
+            // row does: one gesture, one answer, one menu going down.
+            let on_commit = Callback::from(move |value| {
                 close.emit(());
                 onchange.emit(value);
             });
 
             html! {
-                <input
-                    class="input-text"
-                    type="number"
-                    min={min.to_string()}
-                    max={max.to_string()}
-                    value={current.to_string()}
-                    data-test={test.clone().map(|test| format!("{test}-custom"))}
+                <NumberField<usize>
+                    value={Some(current)}
+                    {min}
+                    {max}
+                    {on_commit}
                     title={l10n.text("number-custom")}
-                    onchange={commit}
+                    test={test.clone().map(|test| AttrValue::from(format!("{test}-custom")))}
                 />
             }
         })

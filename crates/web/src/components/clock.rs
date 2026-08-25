@@ -21,6 +21,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::NumberField;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
 use crate::ui::ContextMenu;
@@ -98,12 +99,20 @@ pub(crate) struct SizesProps {
     pub(crate) on_close: Callback<()>,
 }
 
-/// The buffer sizes on offer.
+/// The buffer sizes on offer, and a field for one that is not among them.
 ///
 /// Ten sizes will not fit across a panel as a row of buttons, and a row that
 /// has to shrink to fit is a row of numbers too small to aim at. The one in use
 /// is shown by whatever opens this, and the rest are a click away, where there
 /// is room to say what each of them costs in latency.
+///
+/// **The offered sizes are powers of two and a real buffer size need not be
+/// one.** Every device and every other client thinks in powers of two, so they
+/// are what the list is; but a WASAPI endpoint counts in multiples of a
+/// fundamental that is very often 480 — ten milliseconds at 48 kHz — and a graph
+/// can be told to run at anything inside its limits. So the set is *nearly*
+/// closed, which is [`crate::components::Select`]'s own argument for a field
+/// under the answers, and [`NumberField`] is that field.
 ///
 /// Shared by the toolbar and the settings page so that the sizes, and what
 /// each is worth, are described in exactly one place.
@@ -146,11 +155,41 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
         )
     });
 
+    // Committing what was typed puts the menu away exactly as picking a row
+    // does, which is `NumberSelect`'s rule and for the same reason: one gesture,
+    // one answer, one menu going down.
+    let on_commit = {
+        let on_pick = props.on_pick.clone();
+        let on_close = props.on_close.clone();
+
+        Callback::from(move |quantum: u32| {
+            on_close.emit(());
+            on_pick.emit(Some(quantum));
+        })
+    };
+
     html! {
         <ContextMenu anchor={props.anchor.clone()} on_close={props.on_close.clone()}>
             <div class="menu-list clock-options">
                 {auto}
                 { for offered }
+
+                // Under the answers rather than among them: it is the way to say
+                // something the list cannot, not one more thing the list says.
+                // Blank while the size is `Auto`, which is the honest reading —
+                // there is no number set, and showing the one the graph happens
+                // to be running would be the field claiming an answer nobody
+                // gave.
+                <div class="clock-option-custom">
+                    <NumberField<u32>
+                        value={props.quantum}
+                        min={GraphConfig::MIN_QUANTUM}
+                        max={GraphConfig::MAX_QUANTUM}
+                        {on_commit}
+                        title={l10n.text("clock-custom")}
+                        test="clock-size-custom"
+                    />
+                </div>
             </div>
         </ContextMenu>
     }
@@ -253,7 +292,22 @@ impl Component for ClockStatus {
                 // to write when the graph's settings cannot be written: the
                 // setting still stands, and enforcement will impose it if the
                 // daemon ever allows it.
-                if self.global.clock().borrow().writable {
+                //
+                // **And nothing to write where there is no graph.** `ForceQuantum`
+                // is answered by the PipeWire bridge and by nothing else, so on a
+                // backend that opens its own devices this was a request that went
+                // nowhere — harmless, since storing the size is what reopens them,
+                // but it left the toolbar and the settings page's Apply button
+                // disagreeing about one gesture. Asked the same way in both
+                // places now.
+                let clock = self.global.clock().borrow();
+
+                let shared = clock
+                    .backend
+                    .is_none_or(|kind| kind.capabilities().quantum.is_shared());
+
+                if clock.writable && shared {
+                    drop(clock);
                     self.global.force_quantum(quantum);
                 }
 

@@ -503,16 +503,28 @@ clock-wanted-hint = { $frames } frames is { $ms } ms of latency at the current r
 clock-wanted-hint-no-rate = Applied once the graph reports the rate it is running at.
 clock-auto = Auto
 clock-auto-hint = Take whatever quantum the graph negotiates. Applying this releases the graph, and enforcing it keeps the graph released.
+# The same choice under a backend that opens its own devices, where it is not
+# "leave it alone" at all: livemix asks each device for the smallest period it
+# will take that is still a few milliseconds long.
+clock-auto-hint-device = Let livemix pick, which is the shortest period each device will take that is still long enough to be safe on a general-purpose machine. This is not the same as leaving the device at its own default, which is usually much longer — set a size below if you want that instead.
+clock-out-of-range = { $frames } frames is outside what this machine reports it will run — { $min } to { $max }. The setting is kept as it is: whatever is running will use the nearest size it takes, and if this size becomes reachable again — another device, another daemon — livemix will use it.
+clock-custom = A size that is not on the list, in frames. Powers of two are what the list offers because that is what most devices and applications think in, but a device may count in multiples of something else, and a graph will take anything inside its limits.
 clock-enforce = Enforce while running
 clock-enforce-hint = Apply the buffer size on startup, and again whenever anything else moves the graph off it, including releasing the graph again if the size is Auto. With this off, the size is only applied when you ask for it: with Apply once below, or by picking a size from the toolbar.
 clock-apply = Apply once
 clock-apply-hint = Set the graph to this buffer size now, and leave whatever changes it afterwards alone. With Auto this releases the graph, so it negotiates its own size again.
-clock-global-hint = The quantum belongs to the whole graph: every application sharing it runs the same number of frames per cycle. Forcing one is not undone when livemix exits: pick Auto and apply to hand the graph back.
+clock-global-hint = livemix is running on { $backend }, where the buffer size belongs to the whole graph: every application sharing it runs the same number of frames per cycle. That is why there is a switch to hold it and a button to apply it — anything else on the machine can move it. Forcing one is not undone when livemix exits: pick Auto and apply to hand the graph back.
 # The same page under a backend that opens its own devices. There is no graph to
-# share, so none of what the line above warns about can happen.
-clock-own-hint = The buffer size is livemix's own: it opens its devices at this and nothing else on the machine is affected. Smaller means less latency and less time for each cycle to finish in; a device that will not run at the size asked for runs at the nearest it will.
-clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it.
-clock-not-shared-hint = { $backend } opens its own devices, so the buffer size is livemix's alone: what it was opened at is what it runs at, and nothing else on the machine can move it. There is nothing to hold it against and nothing to apply it to, so both are off here — the size above is the whole of the setting, and changing it reopens the devices.
+# share, so none of what the line above warns about can happen — and the two
+# controls it justifies are off, each saying so beside itself.
+clock-own-hint = livemix is running on { $backend }, which opens its own devices: the buffer size is livemix's alone, nothing else on the machine is affected by it, and nothing else can move it. Setting a size reopens the devices at it. Smaller means less latency and less time for each cycle to finish in; a device that will not run at the size asked for runs at the nearest it will.
+# Before any backend has reported. The page is drawn in the graph's vocabulary
+# meanwhile, which is what livemix ships expecting, so it says so rather than
+# letting the reader take it for an answer.
+clock-backend-pending-hint = No audio backend has reported yet, so this page is showing what livemix asks of a graph. What these settings mean depends on which backend runs — pick one on the Audio backend page, or wait for this to say which started.
+clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it. The size above is still stored, and enforcing it will impose it if the daemon ever allows it.
+clock-enforce-unavailable = Nothing to hold the size against: { $backend } opens its own devices and no other application can move them off the size livemix asked for. The size above is the whole of the setting.
+clock-apply-unavailable = Nothing to apply it to: { $backend } takes the size when it opens a device, so changing the size above reopens them at it. There is no separate step.
 clock-realtime = Realtime audio thread
 clock-realtime-hint = Ask the system to let livemix's audio thread interrupt other work so that a cycle meets its deadline even while the machine is busy. Turn it off to give up that guarantee in exchange for staying out of everything else's way, which is worth doing where the audio matters less than what the machine is otherwise doing. Whether it can be granted at all depends on how the system is set up.
 clock-realtime-state = Scheduling
