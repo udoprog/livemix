@@ -1203,18 +1203,29 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
     }
 }
 
-/// One meter beside a borrowed control.
+/// The meters beside a borrowed control, in one run to its right.
 ///
-/// The meter is the *strip's*, not the control's: what is being read is the
-/// signal the control sits on. A strip nothing passes through keeps it and dims
-/// it, for the reason the mixer does — a fader is read by how far up its own
-/// meter the bar is, and the scale goes with the meter.
-fn meter(target: StripTarget, channel: usize) -> Html {
+/// The meters are the *strip's*, not the control's: what is being read is the
+/// signal the control sits on. A strip nothing passes through keeps them and
+/// dims them, for the reason the mixer does — a fader is read by how far up its
+/// own meter the bar is, and the scale goes with the meter.
+///
+/// **The same run the mixer draws**, down to the mono strip's single wide bar;
+/// see `components::Strip` for why they are all on one side. A surface cell and
+/// a strip are two drawings of one control, and a meter that stood somewhere
+/// else on one of them would be the pair disagreeing about what a channel is.
+fn meters(target: StripTarget, channels: usize) -> Html {
+    let dim = classes!((!target.signal()).then_some("unavailable"));
+
     html! {
-        <Meter
-            sample_source={target.sample()}
-            {channel}
-            class={classes!((!target.signal()).then_some("unavailable"))} />
+        <meters class={classes!((channels < 2).then_some("mono"))}>
+            { for (0..channels.max(1)).map(|channel| html! {
+                <Meter
+                    sample_source={target.sample()}
+                    {channel}
+                    class={dim.clone()} />
+            }) }
+        </meters>
     }
 }
 
@@ -1468,11 +1479,8 @@ impl Component for Control {
                 match address.strip() {
                     Some(target) => html! {
                         <controls class="control-fader">
-                            {meter(target, 0)}
                             {slider}
-                            if look.channels > 1 {
-                                {meter(target, 1)}
-                            }
+                            {meters(target, look.channels)}
                         </controls>
                     },
                     // A plugin's parameter is inside a chain rather than on a
@@ -1551,10 +1559,7 @@ impl Component for Control {
             Widget::Meter => match address.strip() {
                 Some(target) => html! {
                     <controls class="control-fader">
-                        {meter(target, 0)}
-                        if look.channels > 1 {
-                            {meter(target, 1)}
-                        }
+                        {meters(target, look.channels)}
                     </controls>
                 },
                 None => Html::default(),

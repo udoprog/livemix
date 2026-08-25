@@ -166,6 +166,98 @@ pub async fn a_fader_is_drawn_to_the_room_it_is_given(
     Ok(())
 }
 
+/// The run of meters on the one bus strip, and the bars in it.
+const BUS_METERS: &str = "strip[data-target-type='bus'] meters";
+const BUS_BARS: &str = "strip[data-target-type='bus'] meters .meter";
+
+/// A mono run anywhere on the desk, which is what a narrowed strip draws.
+const ANY_MONO: &str = "strip meters.mono";
+
+/// **Every meter stands to the right of the fader, in one run.**
+///
+/// A stereo strip put one either side, which made the pair a frame around the
+/// fader rather than a reading: two channels are read *against each other* — is
+/// the left louder, has one of them died — and two bars with a fader between
+/// them cannot be compared at a glance.
+///
+/// Asserted as document order rather than as pixels, because that is what the
+/// claim actually is: the fader comes first and the meters follow it. Positions
+/// would be the same claim measured through a layout engine, which is a slower
+/// way to be told the same thing and a flakier one.
+#[tracing::instrument(skip_all)]
+pub async fn a_strips_meters_stand_together_right_of_its_fader(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // One run, holding every bar the strip has. The shipped bus is stereo, so
+    // that is two.
+    driver.wait_count(BUS_METERS, 1).await?;
+    driver.wait_count(BUS_BARS, 2).await?;
+
+    // And the fader is before them. `~` is the sibling combinator, so this
+    // matches only where the run follows a fader inside the same group.
+    driver
+        .wait_count("strip[data-target-type='bus'] controls fader ~ meters", 1)
+        .await?;
+
+    Ok(())
+}
+
+/// **A mono strip's one bar is as wide as a stereo strip's two.**
+///
+/// With every meter on one side, a mono strip would otherwise leave the room its
+/// second bar would have taken — which reads as a channel that is *missing*
+/// rather than as a strip that has one. One wide bar says mono at a glance, and
+/// a run of strips keeps one width whatever each of them is, so the faders
+/// beside them still line up.
+///
+/// Measured rather than read off a class, because the width is the claim: the
+/// class is how it is done and could be there while the rule that acts on it was
+/// not.
+#[tracing::instrument(skip_all)]
+pub async fn a_mono_strip_meter_is_as_wide_as_a_stereo_pair(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // A mono port beside the shipped stereo bus, so both widths are on screen at
+    // once and the comparison is between two strips of one desk.
+    driver
+        .find_one_by("[data-test='mix-edit']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='add-input']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(ANY_MONO, 1).await?;
+    driver
+        .find_one_by("[data-test='mix-edit']")
+        .await?
+        .click()
+        .await?;
+
+    let mono = driver.find_one_by(ANY_MONO).await?;
+    let wide = px(&mono.css("width").await?);
+
+    // The stereo run beside it: two bars and the gutter between them, which is
+    // exactly what the wide one replaces.
+    let stereo = px(&driver.find_one_by(BUS_METERS).await?.css("width").await?);
+
+    ensure!(
+        (wide - stereo).abs() < 1.0,
+        "a mono run is {wide}px where a stereo run is {stereo}px; they have to \
+         be one width or a desk of strips is ragged"
+    );
+
+    Ok(())
+}
+
 /// What one fader is drawn at.
 #[derive(Debug)]
 struct Drawn {

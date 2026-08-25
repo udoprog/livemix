@@ -3071,15 +3071,6 @@ impl Component for Strip {
                 }
 
                 <controls>
-                    // The meter stays even on a strip with nothing passing
-                    // through it, dimmed. It is a reading rather than a control:
-                    // removing it would take the fader's own scale with it, and
-                    // a fader is read against its meter.
-                    <Meter
-                        sample_source={target.sample()}
-                        channel={0}
-                        class={classes!((!signal).then_some("unavailable"))} />
-
                     // The one fader, drawn to whatever room the group has;
                     // see [`Slider`]. What a strip says about it is only which
                     // travel it is on — the drag, the wheel, the modifier snaps
@@ -3099,9 +3090,26 @@ impl Component for Strip {
                             onchange={presses.set_gain.clone()} />
                     }
 
-                    if look.channels > 1 {
-                        <Meter sample_source={target.sample()} channel={1} />
-                    }
+                    // **Every meter to the right of the fader, in channel
+                    // order.** A stereo strip used to put one either side, which
+                    // made the pair a frame around the fader rather than a
+                    // reading: two channels are read *against each other* — is
+                    // the left louder, is one of them dead — and two bars with a
+                    // fader between them cannot be compared at a glance. Side by
+                    // side they can.
+                    //
+                    // They stay whatever is passing through the strip, dimmed. A
+                    // meter is a reading rather than a control: removing it would
+                    // take the fader's own scale with it, and a fader is read
+                    // against its meter.
+                    <meters class={classes!((look.channels < 2).then_some("mono"))}>
+                        { for (0..look.channels.max(1)).map(|channel| html! {
+                            <Meter
+                                sample_source={target.sample()}
+                                channel={channel}
+                                class={classes!((!signal).then_some("unavailable"))} />
+                        }) }
+                    </meters>
                 </controls>
 
                 // The bottom row: what is analyzed. Where a strip that is not a

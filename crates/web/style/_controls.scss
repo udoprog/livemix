@@ -477,10 +477,49 @@ controls {
     // One number, `$fader-inset`, said here and in `components/slider.rs`, where
     // the marks and the thumb are placed by it. It was a `6%` here and a
     // hard-coded thumb height there, which agreed at exactly one size.
-    > .meter {
+    > .meter,
+    > meters > .meter {
         top: $fader-inset;
         height: 100% - $fader-inset * 2;
     }
+}
+
+// **Every meter a strip has, side by side and always to the right of the
+// fader.** A stereo strip put one either side, which made the pair a frame
+// around the fader rather than a reading — two channels are read against each
+// other, and two bars with a fader between them cannot be.
+//
+// `position: relative` so the inset above is measured from this box: the meters
+// are placed inside it now rather than directly in the row, and an offset from
+// the row would put them a fader's worth of padding out.
+meters {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    flex: 0 0 auto;
+    gap: $text-gap-xs;
+}
+
+// **A mono strip's one bar is as wide as a stereo strip's two.**
+//
+// With the meters all on one side, a mono strip would otherwise leave the room
+// its second bar would have taken — which reads as a channel that is *missing*
+// rather than as a strip that has one. A single wide bar says mono at a glance,
+// and a run of strips keeps one width whatever each of them is, so the faders
+// beside them still line up.
+//
+// The width is stated as the two it replaces and the gutter between them, so it
+// follows `$meter-width` rather than being a third number that has to be kept in
+// step with it.
+//
+// `calc`, because the two are not the same kind of length and cannot be added
+// here: a bar is `4px` and the gutter between two of them is `0.125em`, which is
+// a share of whatever the strip is set in and is not known until the browser has
+// it. Sass adding them is a compile error, which is the correct answer — the sum
+// is genuinely a runtime one.
+meters.mono > .meter {
+    width: calc(#{$meter-width} * 2 + #{$text-gap-xs});
 }
 
 // The fader itself: a box with a scale drawn in it and a thumb standing on the
