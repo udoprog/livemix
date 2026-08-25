@@ -55,7 +55,15 @@ pub(crate) enum SettingsTab {
     Meters,
     /// How far every analyzer reads, and what its levels are coloured on.
     Analyzer,
-    /// What livemix asks of the PipeWire graph clock.
+    /// Which audio stack livemix runs on.
+    ///
+    /// **Its own page rather than the foot of the clock's**, because it is the
+    /// setting that decides what every control on that page means — and what
+    /// they are called. A choice that reframes the page after it cannot be a row
+    /// buried at the bottom of it.
+    Backend,
+    /// What livemix asks of the clock it is running on: the block size, and
+    /// whether its own thread is raised to hold it.
     Graph,
     /// How soloing listens, and which outputs it is heard on.
     Solo,
@@ -77,12 +85,16 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Meters,
         // Beside the meters: both are about how a level is *read*, and the one
         // answer they share — the headroom — is on the page above.
         Self::Analyzer,
         Self::Solo,
+        // Ahead of the clock, because it decides what the clock page is about:
+        // which controls are live, and which of two vocabularies the readings
+        // are named in.
+        Self::Backend,
         Self::Graph,
         // Beside the graph: both are about what livemix does with the machine
         // it is running on rather than with the mix.
@@ -97,12 +109,23 @@ impl SettingsTab {
 
     /// The message this page is named by. A key rather than the name itself:
     /// it is read off a tab in whatever language the surface is in.
-    fn label(self) -> &'static str {
+    ///
+    /// **The clock's name is the running backend's**, which is why this takes
+    /// one: a quantum is PipeWire's word for a size the whole graph negotiates,
+    /// and a machine opening its own devices has a period per device and no
+    /// graph to have limits on. Every other page is named the same wherever it
+    /// is read.
+    fn label(self, control: api::QuantumControl) -> &'static str {
         match self {
             Self::Meters => "meters-title",
             Self::Analyzer => "analyzer-title",
             Self::Solo => "solo-title",
-            Self::Graph => "clock-title",
+            Self::Backend => "backend-title",
+            Self::Graph => match control {
+                api::QuantumControl::Negotiated => "clock-title",
+                api::QuantumControl::PerStream => "clock-title-device",
+                api::QuantumControl::Fixed => "clock-title-fixed",
+            },
             Self::Startup => "startup-title",
             Self::Server => "server-title",
             Self::Tracks => "tracks-title",
@@ -120,6 +143,7 @@ impl SettingsTab {
             Self::Meters => "meters",
             Self::Analyzer => "analyzer",
             Self::Solo => "solo",
+            Self::Backend => "backend",
             Self::Graph => "graph",
             Self::Startup => "startup",
             Self::Server => "server",
@@ -137,6 +161,9 @@ impl SettingsTab {
             // the plot it is about.
             Self::Analyzer => "chart-bar",
             Self::Solo => "speaker-wave",
+            // The stack livemix runs on, which is the machine rather than the
+            // mix: the same picture the DSP panel's own subject wears.
+            Self::Backend => "cpu-chip",
             Self::Graph => "clock",
             Self::Startup => "power",
             Self::Server => "globe-alt",
@@ -641,7 +668,11 @@ impl Component for Settings {
         let current = ctx.props().tab;
         let link = ctx.link();
 
-        let tabs = SettingsTab::ALL.into_iter().map(|tab| {
+        // Read once for the whole rail rather than per tab: it is one answer, and
+        // only the clock's name depends on it. See `SettingsTab::label`.
+        let control = self.quantum_control();
+
+        let tabs = SettingsTab::ALL.into_iter().map(move |tab| {
             let active = tab == current;
             let onclick = link.callback(move |_: MouseEvent| Msg::Pick(tab));
 
@@ -655,7 +686,7 @@ impl Component for Settings {
                         {onclick}
                     >
                         <span class={classes!("icon", tab.icon())} aria-hidden="true" />
-                        <span class="tab-text">{self.l10n.text(tab.label())}</span>
+                        <span class="tab-text">{self.l10n.text(tab.label(control))}</span>
                     </button>
                 </li>
             }
@@ -664,6 +695,7 @@ impl Component for Settings {
         let page = match current {
             SettingsTab::Meters => self.meters_page(ctx),
             SettingsTab::Analyzer => self.analyzer_page(ctx),
+            SettingsTab::Backend => self.backend_page(ctx),
             SettingsTab::Graph => self.graph_page(ctx),
             SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
@@ -782,41 +814,114 @@ impl Settings {
         }
     }
 
-    /// What the graph is running, and what livemix asks of it. The two halves
-    /// are ruled apart because the difference matters: a wanted quantum that
-    /// has not been applied must never read as the one in force.
+    /// How the running backend arrives at its block size.
+    ///
+    /// **What the running backend can do**, which is a different question from
+    /// what this machine can do. Whether the daemon's settings object is bound is
+    /// the machine's answer and moves under a running mixer; how the size is
+    /// arrived at *at all* is the backend's, and is true before livemix starts.
+    ///
+    /// Nothing running reads as the graph's answer — that is what livemix ships
+    /// expecting, and it is what every reading on the clock page is named after.
+    /// Greying the controls out because the answer is not known yet would be
+    /// answering it: a setting is being stored for whatever runs next.
+    fn quantum_control(&self) -> api::QuantumControl {
+        self.global
+            .clock()
+            .borrow()
+            .backend
+            .map_or(api::QuantumControl::Negotiated, |kind| {
+                kind.capabilities().quantum
+            })
+    }
+
+    /// One word from the running backend's vocabulary.
+    ///
+    /// **The graph's names are the keys as they stand**, because that is what
+    /// livemix ships expecting and what the rest of this file already spells; a
+    /// backend that opens its own devices asks for the same key with `-device` on
+    /// the end. Resolved here rather than at each reading so that the two
+    /// vocabularies cannot come apart one string at a time — a key added to one
+    /// and forgotten in the other is a page that says "quantum" in the middle of
+    /// a column of periods.
+    fn word(&self, key: &str, shared: bool) -> AttrValue {
+        match shared {
+            true => self.l10n.text(key),
+            false => self.l10n.text(&format!("{key}-device")),
+        }
+    }
+
+    /// What the clock is running, and what livemix asks of it. The two halves
+    /// are ruled apart because the difference matters: a wanted size that has
+    /// not been applied must never read as the one in force.
     fn graph_page(&self, ctx: &Context<Self>) -> Html {
         let config = ctx.props().graph;
         let clock = self.global.clock().borrow();
         let link = ctx.link();
 
-        // What the graph is doing. The rate is read beside the quantum because
+        let control = clock
+            .backend
+            .map_or(api::QuantumControl::Negotiated, |kind| {
+                kind.capabilities().quantum
+            });
+
+        let shared_graph = control.is_shared();
+
+        // **A backend with no device to ask has no page here, only an
+        // explanation.** Every reading below is something a clock reported and
+        // every control asks something of one; drawn against the null backend
+        // they would each say "not known yet" for ever, which reads as livemix
+        // having failed rather than as there being nothing to know. The realtime
+        // switch stays: the audio thread is still a thread, and still runs.
+        if !control.is_settable() {
+            return html! {
+                <div class="form">
+                    <span class="form-hint">{self.l10n.text("clock-fixed-hint")}</span>
+                    {self.realtime_setting(ctx, &clock)}
+                </div>
+            };
+        }
+
+        // What the clock is doing. The rate is read beside the size because
         // neither says anything about latency on its own.
         // Straight into the page's form, not a block set into it: a fragment
         // adds no element, so each reading below is a field of that form and
         // lines up with the controls under the rule.
+        //
+        // Named in the running backend's words — see `Self::word`, and
+        // `SettingsTab::label`, which names the page itself the same way.
         let readings = html! {
             <>
-                {self.reading("clock-quantum", frames(&self.l10n, clock.quantum, clock.rate))}
+                {self.named_reading(self.word("clock-quantum", shared_graph),
+                    frames(&self.l10n, clock.quantum, clock.rate))}
                 {self.reading("clock-rate", hz(&self.l10n, clock.rate))}
                 {self.reading("clock-format", clock.format.clone().map_or_else(
                     || self.l10n.text("clock-unknown"),
                     AttrValue::from,
                 ))}
-                {self.reading("clock-forced", match clock.forced_quantum {
+                {self.named_reading(self.word("clock-forced", shared_graph), match clock.forced_quantum {
                     Some(quantum) => frames(&self.l10n, Some(quantum), clock.rate),
-                    None => self.l10n.text("clock-not-forced"),
+                    None => self.word("clock-not-forced", shared_graph),
                 })}
-                {self.reading("clock-forced-rate", match clock.forced_rate {
-                    Some(rate) => hz(&self.l10n, Some(rate)),
-                    None => self.l10n.text("clock-not-forced"),
-                })}
-                {self.reading("clock-default-quantum", frames(&self.l10n, clock.default_quantum, clock.rate))}
-                {self.reading("clock-default-rate", hz(&self.l10n, clock.default_rate))}
-                {self.reading("clock-limits", limits(&self.l10n, &clock))}
 
-                // What the graph reports, closed off from what livemix asks of
-                // it below: a wanted quantum that has not been applied must not
+                // Only where something can force one. A backend opening its own
+                // streams asks for a rate and is told yes or no; there is no
+                // third party holding the machine at one, so a row saying "not
+                // forced" for ever is a question nobody asked.
+                if shared_graph {
+                    {self.reading("clock-forced-rate", match clock.forced_rate {
+                        Some(rate) => hz(&self.l10n, Some(rate)),
+                        None => self.l10n.text("clock-not-forced"),
+                    })}
+                }
+
+                {self.named_reading(self.word("clock-default-quantum", shared_graph),
+                    frames(&self.l10n, clock.default_quantum, clock.rate))}
+                {self.reading("clock-default-rate", hz(&self.l10n, clock.default_rate))}
+                {self.named_reading(self.word("clock-limits", shared_graph), limits(&self.l10n, &clock))}
+
+                // What the clock reports, closed off from what livemix asks of
+                // it below: a wanted size that has not been applied must not
                 // read as the one in force.
                 <div class="form-rule" />
             </>
@@ -846,26 +951,6 @@ impl Settings {
 
         let wanted = config.quantum;
 
-        // **What the running backend can do**, which is a different question from
-        // what this machine can do. Whether the daemon's settings object is bound
-        // is the machine's answer and moves under a running mixer; whether the
-        // block size is shared with everything else on the machine at all is the
-        // backend's, and is true before livemix starts.
-        //
-        // Nothing running is not a reason to disable anything: a setting is being
-        // stored for whatever runs next, and greying it out because the answer is
-        // not known yet would be answering it.
-        //
-        // **Nothing running reads as the graph's answer**, which is what livemix
-        // ships expecting and what every reading on this page is named after.
-        let control = clock
-            .backend
-            .map_or(api::QuantumControl::Negotiated, |kind| {
-                kind.capabilities().quantum
-            });
-
-        let shared_graph = control.is_shared();
-
         // Two ways for the same controls to be dead, said once each, beside the
         // controls rather than on each of them. Held apart because they are
         // genuinely different answers: one is "not yet", the other is "not here".
@@ -885,122 +970,7 @@ impl Settings {
             })
         };
 
-        // Livemix's own thread rather than the graph, and ruled off from it for
-        // that reason: the buffer size is the whole machine's, this is ours.
-        //
-        // The switch is drawn from what the server says it is asking for rather
-        // than from the stored setting, because the stored setting has a third
-        // state meaning "however livemix was launched" and only the server knows
-        // what that was. Exactly how autostart is drawn, and for the same reason.
-        // A platform with no mechanism gets no switch at all.
-        let realtime = clock.realtime_supported.then(|| {
-            // Not the `wanted` above, which is the quantum.
-            let asking = clock.realtime_wanted;
-
-            html! {
-                <>
-                    <div class="form-rule" />
-
-                    {self.setting(
-                        "clock-realtime",
-                        "clock-realtime-hint",
-                        self.switch(
-                            "clock-realtime",
-                            asking,
-                            link.callback(|on| Msg::SetRealtime(Some(on))),
-                        ),
-                        Some(link.callback(|()| Msg::SetRealtime(GraphConfig::default().realtime))),
-                    )}
-
-                    // What was actually granted, which is not what was asked for
-                    // on a machine with no realtime to give. Below the switch
-                    // rather than up among the graph's readings: it is the answer
-                    // to the control directly above it.
-                    {self.reading("clock-realtime-state", self.l10n.text(match clock.realtime {
-                        api::Realtime::Normal => "clock-realtime-normal",
-                        api::Realtime::Direct => "clock-realtime-direct",
-                        api::Realtime::Rtkit => "clock-realtime-rtkit",
-                        api::Realtime::Denied => "clock-realtime-denied",
-                    }))}
-
-                    // Said only when it is the answer, and it is the one state
-                    // here nobody can do anything about from inside livemix.
-                    {(clock.realtime == api::Realtime::Denied).then(|| html! {
-                        <span class="form-hint">{self.l10n.text("clock-realtime-denied-hint")}</span>
-                    })}
-                </>
-            }
-        });
-
-        // **Every backend livemix knows, including the ones this build has no
-        // code for.** Hiding those would make the list mean something different
-        // on every machine, and would turn "not built with it" into a row that is
-        // simply missing — which reads as livemix having forgotten, not as an
-        // answer. What they cannot do is *run*, and that is said underneath.
-        let backend = (!clock.backends.is_empty()).then(|| {
-            let wanted = clock.backend_wanted;
-
-            let choices = clock
-                .backends
-                .iter()
-                .map(|status| {
-                    let kind = status.kind;
-
-                    self.choice(
-                        self.l10n.text(&format!("clock-backend-{}", kind.name())),
-                        wanted == Some(kind),
-                        link.callback(move |()| Msg::SetBackend(Some(kind))),
-                    )
-                })
-                .collect::<Html>();
-
-            // Said only when it is the answer. Wanted and running agreeing is
-            // the ordinary case and needs no explanation; the two disagreeing is
-            // the whole reason the stored value is never rewritten, so it is
-            // what the page has to account for.
-            let mismatch = wanted
-                .filter(|&kind| clock.backend != Some(kind))
-                .map(|kind| {
-                    let availability = clock
-                        .backends
-                        .iter()
-                        .find(|status| status.kind == kind)
-                        .map(|status| &status.availability);
-
-                    // Absent and merely-not-running read differently on purpose:
-                    // one is worth waiting for and the other is not.
-                    let key = match availability {
-                        Some(api::Availability::Absent) => "clock-backend-absent",
-                        _ => "clock-backend-unavailable",
-                    };
-
-                    let args = crate::l10n::args([("backend", kind.title())]);
-
-                    html! {
-                        <span class="form-hint">{self.l10n.msg(key, &args)}</span>
-                    }
-                });
-
-            html! {
-                <>
-                    <div class="form-rule" />
-
-                    {self.setting(
-                        "clock-backend",
-                        "clock-backend-hint",
-                        html! { <div class="segmented-table">{choices}</div> },
-                        Some(link.callback(|()| Msg::SetBackend(GraphConfig::default().backend))),
-                    )}
-
-                    {self.reading("clock-backend-state", match clock.backend {
-                        Some(kind) => self.l10n.text(&format!("clock-backend-{}", kind.name())),
-                        None => self.l10n.text("clock-backend-none"),
-                    })}
-
-                    {mismatch}
-                </>
-            }
-        });
+        let realtime = self.realtime_setting(ctx, &clock);
 
         html! {
             <div class="form">
@@ -1087,8 +1057,149 @@ impl Settings {
                     {unavailable}
                 </div>
 
-                {backend}
                 {realtime}
+            </div>
+        }
+    }
+
+    /// Whether livemix's own audio thread asks to preempt the rest of the
+    /// machine.
+    ///
+    /// **Livemix's own thread rather than the clock's, and ruled off from it for
+    /// that reason**: the block size is the machine's or the device's, this is
+    /// ours. Drawn by every clock page including the one that has nothing else on
+    /// it, which is why it is a method rather than a block inside one.
+    ///
+    /// The switch is drawn from what the server says it is asking for rather than
+    /// from the stored setting, because the stored setting has a third state
+    /// meaning "however livemix was launched" and only the server knows what that
+    /// was. Exactly how autostart is drawn, and for the same reason. A platform
+    /// with no mechanism gets no switch at all.
+    fn realtime_setting(&self, ctx: &Context<Self>, clock: &api::GraphClockEvent) -> Html {
+        if !clock.realtime_supported {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+        let asking = clock.realtime_wanted;
+
+        html! {
+            <>
+                <div class="form-rule" />
+
+                {self.setting(
+                    "clock-realtime",
+                    "clock-realtime-hint",
+                    self.switch(
+                        "clock-realtime",
+                        asking,
+                        link.callback(|on| Msg::SetRealtime(Some(on))),
+                    ),
+                    Some(link.callback(|()| Msg::SetRealtime(GraphConfig::default().realtime))),
+                )}
+
+                // What was actually granted, which is not what was asked for on a
+                // machine with no realtime to give. Below the switch rather than
+                // up among the clock's readings: it is the answer to the control
+                // directly above it.
+                {self.reading("clock-realtime-state", self.l10n.text(match clock.realtime {
+                    api::Realtime::Normal => "clock-realtime-normal",
+                    api::Realtime::Direct => "clock-realtime-direct",
+                    api::Realtime::Rtkit => "clock-realtime-rtkit",
+                    api::Realtime::Denied => "clock-realtime-denied",
+                }))}
+
+                // Said only when it is the answer, and it is the one state here
+                // nobody can do anything about from inside livemix.
+                {(clock.realtime == api::Realtime::Denied).then(|| html! {
+                    <span class="form-hint">{self.l10n.text("clock-realtime-denied-hint")}</span>
+                })}
+            </>
+        }
+    }
+
+    /// Which audio stack livemix runs on.
+    ///
+    /// **Every backend livemix knows, including the ones this build has no code
+    /// for.** Hiding those would make the list mean something different on every
+    /// machine, and would turn "not built with it" into a row that is simply
+    /// missing — which reads as livemix having forgotten, not as an answer. What
+    /// they cannot do is *run*, and that is said underneath.
+    fn backend_page(&self, ctx: &Context<Self>) -> Html {
+        let clock = self.global.clock().borrow();
+        let link = ctx.link();
+
+        // Nothing has said yet which backends there are, which is a not-yet
+        // rather than a machine with none: the burst that carries them is the
+        // same one that carries the clock.
+        if clock.backends.is_empty() {
+            return html! {
+                <div class="form">
+                    <span class="form-hint">{self.l10n.text("backend-unknown")}</span>
+                </div>
+            };
+        }
+
+        let wanted = clock.backend_wanted;
+
+        let choices = clock
+            .backends
+            .iter()
+            .map(|status| {
+                let kind = status.kind;
+
+                self.choice(
+                    self.l10n.text(&format!("clock-backend-{}", kind.name())),
+                    wanted == Some(kind),
+                    link.callback(move |()| Msg::SetBackend(Some(kind))),
+                )
+            })
+            .collect::<Html>();
+
+        // Said only when it is the answer. Wanted and running agreeing is the
+        // ordinary case and needs no explanation; the two disagreeing is the
+        // whole reason the stored value is never rewritten, so it is what the
+        // page has to account for.
+        let mismatch = wanted
+            .filter(|&kind| clock.backend != Some(kind))
+            .map(|kind| {
+                let availability = clock
+                    .backends
+                    .iter()
+                    .find(|status| status.kind == kind)
+                    .map(|status| &status.availability);
+
+                // Absent and merely-not-running read differently on purpose: one
+                // is worth waiting for and the other is not.
+                let key = match availability {
+                    Some(api::Availability::Absent) => "clock-backend-absent",
+                    _ => "clock-backend-unavailable",
+                };
+
+                let args = crate::l10n::args([("backend", kind.title())]);
+
+                html! {
+                    <span class="form-hint">{self.l10n.msg(key, &args)}</span>
+                }
+            });
+
+        html! {
+            <div class="form">
+                <span class="form-hint">{self.l10n.text("backend-hint")}</span>
+
+                {self.setting(
+                    "clock-backend",
+                    "clock-backend-hint",
+                    html! { <div class="segmented-table">{choices}</div> },
+                    Some(link.callback(|()| Msg::SetBackend(GraphConfig::default().backend))),
+                )}
+
+                {self.reading("clock-backend-state", match clock.backend {
+                    Some(kind) => self.l10n.text(&format!("clock-backend-{}", kind.name())),
+                    None => self.l10n.text("clock-backend-none"),
+                })}
+
+                {mismatch}
             </div>
         }
     }
@@ -1801,11 +1912,18 @@ impl Settings {
     /// row of a block set into it: what the graph reports and what livemix asks
     /// of it are the same shape, so they line up in the same two columns.
     fn reading(&self, label: &str, value: impl Into<AttrValue>) -> Html {
+        self.named_reading(self.l10n.text(label), value)
+    }
+
+    /// [`Self::reading`] with the label already resolved, for a row whose name
+    /// is not one fixed key — the clock page, which reads in the running
+    /// backend's vocabulary. See [`Self::word`].
+    fn named_reading(&self, label: AttrValue, value: impl Into<AttrValue>) -> Html {
         let value = value.into();
 
         html! {
             <div class="form-field">
-                <span class="form-label">{self.l10n.text(label)}</span>
+                <span class="form-label">{label}</span>
                 <span class="form-value">{value}</span>
             </div>
         }

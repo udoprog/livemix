@@ -467,16 +467,32 @@ analyzer-scheme-mono = Mono
 ## Graph clock (clock.rs, settings.rs)
 
 clock-title = Graph clock
+# The same page under a backend that opens its own devices. There is no graph,
+# and "quantum" is the graph's word for a size negotiated across one; what such a
+# backend has is a period per device that livemix asks for when it opens them.
+clock-title-device = Device buffer
+# And under a backend with no device at all, where there is a clock but nothing
+# whose buffer could be set.
+clock-title-fixed = Audio clock
+clock-fixed-hint = This backend runs the desk on a clock of its own and throws the result away, so there is no device whose buffer size could be set and nothing to report about one. The mixer still runs: strips meter, plugins process and tracks record. Choose another backend on the Audio backend page to send the sound somewhere.
 clock-unknown = Not known yet
 clock-quantum = Quantum
+clock-quantum-device = Block size
 clock-rate = Sample rate
 clock-format = Format
 clock-forced = Forced quantum
+# Nothing is *forced* on a backend that opens its own streams: there is no other
+# client to hold the size against, so what this reports is the period livemix
+# asked its devices for and got.
+clock-forced-device = Opened at
 clock-not-forced = Not forced
+clock-not-forced-device = The device's own period
 clock-forced-rate = Forced rate
 clock-default-quantum = Default quantum
+clock-default-quantum-device = Device default
 clock-default-rate = Default rate
 clock-limits = Quantum limits
+clock-limits-device = Period range
 clock-limits-value = { $min } – { $max } frames, hard limit { $limit }
 clock-frames = { $frames } frames
 clock-frames-latency = { $frames } frames ({ $ms } ms)
@@ -515,6 +531,12 @@ clock-backend-unavailable = The { $backend } backend is not running. The setting
 clock-backend-null = None
 clock-backend-pipewire = PipeWire
 clock-backend-wasapi = WASAPI
+
+## Audio backend (settings.rs)
+
+backend-title = Audio backend
+backend-hint = Which audio system livemix runs on, and what this machine can do with each. This is the setting the clock page depends on: how the block size is arrived at, and whether a strip can be published as a device of its own, are the chosen backend's answers rather than livemix's.
+backend-unknown = livemix has not said yet which audio backends this machine has. It arrives with the rest of the state; if this does not clear, the server is not answering.
 
 ## Startup (settings.rs)
 

@@ -271,41 +271,8 @@ mod tests {
     /// files to embed that would not itself go stale.
     #[test]
     fn every_key_the_code_asks_for_exists() {
-        fn used(dir: &std::path::Path, into: &mut Vec<(String, String)>) {
-            let entries = std::fs::read_dir(dir).expect("the crate's own sources");
-
-            for entry in entries.flatten() {
-                let path = entry.path();
-
-                if path.is_dir() {
-                    used(&path, into);
-                    continue;
-                }
-
-                if path.extension().is_none_or(|e| e != "rs") {
-                    continue;
-                }
-
-                let source = std::fs::read_to_string(&path).expect("a source file");
-                let where_ = path.display().to_string();
-
-                for call in ["l10n.text(\"", "l10n.msg(\""] {
-                    for (at, _) in source.match_indices(call) {
-                        let rest = &source[at + call.len()..];
-
-                        let Some(end) = rest.find('"') else {
-                            continue;
-                        };
-
-                        into.push((rest[..end].to_owned(), where_.clone()));
-                    }
-                }
-            }
-        }
-
         let l10n = L10n::new(Locale::EN_US);
-        let mut asked = Vec::new();
-        used(std::path::Path::new("src"), &mut asked);
+        let asked = asked_for(&["l10n.text(\"", "l10n.msg(\""]);
 
         assert!(
             asked.len() > 100,
@@ -321,6 +288,84 @@ mod tests {
                 "{at} asks for {key}, which is missing"
             );
         }
+    }
+
+    /// **Both halves of the clock page's vocabulary exist.**
+    ///
+    /// The settings page names its clock readings in the running backend's
+    /// words: the keys as they stand are the graph's, and `Settings::word`
+    /// appends `-device` for a backend that opens its own devices. Appending is
+    /// invisible to the scan above — it only ever sees the first spelling — so
+    /// without this a key added to the page and to the locale file in its graph
+    /// form alone would draw its own name on Windows and pass every test on
+    /// Linux, which is the one place nobody would look.
+    ///
+    /// Scanned rather than listed for the reason the test above is: a list of
+    /// the readings would be a second place to forget one.
+    #[test]
+    fn both_clock_vocabularies_are_complete() {
+        let l10n = L10n::new(Locale::EN_US);
+        let asked = asked_for(&["self.word(\""]);
+
+        assert!(
+            !asked.is_empty(),
+            "the scan found no backend-named readings, which means it stopped \
+             working rather than that the clock page stopped having any",
+        );
+
+        for (key, at) in asked {
+            for key in [key.clone(), format!("{key}-device")] {
+                assert_ne!(
+                    l10n.text(&key),
+                    key,
+                    "{at} asks for {key}, which is missing"
+                );
+            }
+        }
+    }
+
+    /// Every key passed as a literal to one of `calls`, with the file it was
+    /// asked in.
+    ///
+    /// Reading the sources at test time rather than embedding them, because what
+    /// is being checked is *every* call site and there is no list of the files to
+    /// embed that would not itself go stale.
+    fn asked_for(calls: &[&str]) -> Vec<(String, String)> {
+        fn used(dir: &std::path::Path, calls: &[&str], into: &mut Vec<(String, String)>) {
+            let entries = std::fs::read_dir(dir).expect("the crate's own sources");
+
+            for entry in entries.flatten() {
+                let path = entry.path();
+
+                if path.is_dir() {
+                    used(&path, calls, into);
+                    continue;
+                }
+
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+
+                let source = std::fs::read_to_string(&path).expect("a source file");
+                let where_ = path.display().to_string();
+
+                for call in calls {
+                    for (at, _) in source.match_indices(call) {
+                        let rest = &source[at + call.len()..];
+
+                        let Some(end) = rest.find('"') else {
+                            continue;
+                        };
+
+                        into.push((rest[..end].to_owned(), where_.clone()));
+                    }
+                }
+            }
+        }
+
+        let mut asked = Vec::new();
+        used(std::path::Path::new("src"), calls, &mut asked);
+        asked
     }
 
     /// **One question is asked in one vocabulary.**
