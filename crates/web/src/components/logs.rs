@@ -27,8 +27,7 @@
 
 use std::collections::VecDeque;
 
-use wasm_bindgen::closure::Closure;
-use wasm_bindgen::{JsCast, JsValue, UnwrapThrowExt};
+use wasm_bindgen::{JsValue, UnwrapThrowExt};
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
@@ -36,6 +35,7 @@ use crate::Global;
 use crate::components::{Choice, Select, TextInput};
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
+use crate::ui::Ticker;
 
 /// How often the tail is asked for, in milliseconds.
 ///
@@ -102,9 +102,6 @@ pub(crate) struct Logs {
     after: u64,
     /// How many lines before the oldest one here the server no longer keeps.
     missed: u64,
-    /// Whether a request is out. One at a time: the ask carries a sequence, and
-    /// two in flight would both carry the one from before either answered.
-    asking: bool,
     level: api::LogLevel,
     search: String,
     /// Whether the foot of the log is where the window stays.
@@ -113,10 +110,9 @@ pub(crate) struct Logs {
     list: NodeRef,
     /// Whether a scroll to the foot is owed, having drawn something new.
     scroll: bool,
-    /// The clock. Held because dropping the closure is how it stops.
-    _tick: Closure<dyn FnMut()>,
-    /// What to tell the browser to stop.
-    interval: Option<(web_sys::Window, i32)>,
+    /// The clock this window asks on, and the one-at-a-time guard that goes
+    /// with asking; see [`Ticker`].
+    ticker: Ticker,
 }
 
 impl Component for Logs {
@@ -137,18 +133,7 @@ impl Component for Logs {
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
         let _server = global.on_server(ctx.link().callback(|()| Msg::ServerChanged));
 
-        let link = ctx.link().clone();
-        let _tick = Closure::<dyn FnMut()>::new(move || link.send_message(Msg::Poll));
-
-        let interval = web_sys::window().and_then(|window| {
-            window
-                .set_interval_with_callback_and_timeout_and_arguments_0(
-                    _tick.as_ref().unchecked_ref(),
-                    POLL_MS,
-                )
-                .ok()
-                .map(|id| (window, id))
-        });
+        let ticker = Ticker::every(ctx, POLL_MS, || Msg::Poll);
 
         // Opened rather than waited a second for: what a reader wants first is
         // whatever has already happened.
@@ -164,21 +149,17 @@ impl Component for Logs {
             lines: VecDeque::new(),
             after: 0,
             missed: 0,
-            asking: false,
             level: api::LogLevel::Info,
             search: String::new(),
             follow: true,
             list: NodeRef::default(),
             scroll: false,
-            _tick,
-            interval,
+            ticker,
         }
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
-        if let Some((window, id)) = self.interval.take() {
-            window.clear_interval_with_handle(id);
-        }
+        self.ticker.stop();
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
@@ -188,27 +169,26 @@ impl Component for Logs {
                 true
             }
             Msg::Poll => {
-                if self.asking {
+                if !self.ticker.claim() {
                     return false;
                 }
 
-                self.asking = true;
                 self.global
                     .logs(self.after, ctx.link().callback(Msg::Arrived));
                 false
             }
             Msg::Arrived(response) => {
-                self.asking = false;
+                self.ticker.release();
                 self.take(response)
             }
             Msg::Reconnected => {
                 // Whatever was asked for over the connection that has gone is
                 // never answered — the queue it was in is dropped with it — so
-                // the flag has to be given back here or this window would go
+                // the turn has to be given back here or this window would go
                 // quiet for the life of the page. What it holds is *not* thrown
                 // away: a reconnection to the same run continues the same log,
                 // and one to a restarted run is caught by `take`.
-                self.asking = false;
+                self.ticker.release();
                 ctx.link().send_message(Msg::Poll);
                 false
             }

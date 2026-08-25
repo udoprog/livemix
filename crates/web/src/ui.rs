@@ -32,6 +32,9 @@ pub(crate) use self::session_selector::SessionSelector;
 mod size;
 pub(crate) use self::size::SizeWatch;
 
+mod ticker;
+pub(crate) use self::ticker::Ticker;
+
 mod relocate;
 pub(crate) use self::relocate::{current_host, current_scheme, follow};
 
