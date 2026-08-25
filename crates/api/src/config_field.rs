@@ -254,6 +254,21 @@ fields! {
     // means whether the mixer is measuring it at all.
     Analyzer = "analyzer",
     Graph = "graph",
+    // What one device is asked to run at, keyed by the name it is published
+    // under: a whole `DevicePeriods` in one row.
+    //
+    // Beside `graph` rather than inside it, because it is a different setting
+    // about a different thing. `graph` is one envelope for the *desk* — the
+    // cycle length, the rate, whether to hold them — and there is exactly one
+    // of each however many devices are open. This is a map as long as the
+    // machine's device count, and every entry is optional, so packing it into
+    // the desk's envelope would mean rewriting the desk's settings to change
+    // one device's.
+    //
+    // Global for the reason `server` and `tracks` are: a device belongs to the
+    // machine, and two people looking at one livemix are looking at one set of
+    // sound cards.
+    Periods = "periods",
     Solo = "solo",
     Layout = "layout",
     // Whether the desk is read in daylight. Session-scoped like the layout

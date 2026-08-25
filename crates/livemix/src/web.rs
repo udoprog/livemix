@@ -1340,7 +1340,7 @@ async fn handler(
             backends: crate::audio_backend_statuses(),
             backend_wanted: clock.backend_wanted,
             backend: clock.backend,
-            device: clock.device.map(Into::into),
+            device: clock.device,
         }
     }
 

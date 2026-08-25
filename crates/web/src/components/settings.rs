@@ -922,7 +922,7 @@ impl Settings {
                 // runs to it, so the row is absent rather than empty.
                 if !shared_graph {
                     {self.reading("clock-endpoint", match &clock.device {
-                        Some(device) => AttrValue::from(device.clone()),
+                        Some(device) => AttrValue::from(device.name.clone()),
                         None => self.l10n.text("clock-endpoint-none"),
                     })}
                 }

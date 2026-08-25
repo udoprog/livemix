@@ -137,6 +137,15 @@ pub(crate) struct AudioBackend<'a> {
     /// long as it is open, so a rate that has been asked for since is one only a
     /// reopen can reach.
     rate: Option<u32>,
+    /// As [`AudioBackend::quantum`], for what each device was asked for in its
+    /// own right.
+    ///
+    /// **Per endpoint rather than one flag, because that is what changing one
+    /// buys.** A desk-level size that moves invalidates every open stream at
+    /// once; one device's own size moving invalidates that device's stream and
+    /// nothing else, and reopening the rest would take every other device from
+    /// whatever is sharing it for no reason at all.
+    periods: api::DevicePeriods,
     /// Unused here, and it is not clear it ever will be: an icon is something a
     /// device published to a desktop's device list, and livemix does not publish
     /// devices on Windows. Kept so the platform contract is one signature rather
@@ -193,6 +202,7 @@ impl<'a> AudioBackend<'a> {
             // rate.
             quantum: None,
             rate: None,
+            periods: api::DevicePeriods::default(),
             icon,
         })
     }
@@ -434,6 +444,19 @@ impl<'a> AudioBackend<'a> {
         let config = self.client.shared().graph_config();
         let quantum = config.quantum;
 
+        // **And what each device has been asked for in its own right**, which
+        // the desk's size is the fallback for rather than the whole of. Swapped
+        // in now, so `was` below is the map these streams were actually opened
+        // against and a device whose answer has not moved keeps the stream it
+        // has.
+        //
+        // The clock endpoint is deliberately not asked: its period *is* the
+        // desk's block size — the cycle is that many frames and every other
+        // stream is squared against it — so there is one setting for it and it
+        // is the one above. See `api::DevicePeriods`.
+        let periods = self.client.shared().device_periods();
+        let was = std::mem::replace(&mut self.periods, periods.clone());
+
         // **What the clock endpoint is asked to run the engine at.** Not a
         // conversion: `MATCH_FORMAT` moves the shared-mode engine itself, so
         // there is no resampler in front of livemix at all — and it is refused
@@ -501,12 +524,18 @@ impl<'a> AudioBackend<'a> {
                     .period()
                     .context("asking the render period")? as usize;
 
+                // The clock is always a render endpoint opened the ordinary way
+                // round, so the name it is published under is its own id — no
+                // loopback suffix to account for. See `publish::describe`.
                 publish_clock(
                     self.client,
                     rate,
                     carried.stream.chosen(),
                     periods,
-                    Some(endpoint.name.as_str()),
+                    Some(api::ClockDevice {
+                        id: endpoint.id.clone(),
+                        name: endpoint.name.clone(),
+                    }),
                 );
 
                 (rate, duration, Some((endpoint.id.clone(), carried)))
@@ -606,12 +635,44 @@ impl<'a> AudioBackend<'a> {
                 continue;
             };
 
+            // **What this endpoint is asked for: its own answer where somebody
+            // has given it one, and the desk's otherwise.** Its own is the
+            // point of the setting — a microphone that will not go below 480
+            // and an interface that will take 144 are the ordinary shape of a
+            // laptop, and asking them both for one number leaves one of them
+            // rounding — and the desk's is what every device without an answer
+            // of its own goes on getting, which is what livemix did throughout.
+            let ask = Ask::of(&binding.endpoint, &periods, &was, wanted);
+
+            let spared = spare.remove(&(binding.endpoint.clone(), binding.direction));
+
+            // **A device whose own answer moved is one the stream in hand is the
+            // wrong size for.** A stream carries the period it was opened at for
+            // as long as it is open, so the carried one is dropped — which closes
+            // it — and the open below is against the size wanted now. Only this
+            // endpoint's: the desk-level move above is what clears the rest.
+            let spared = match ask.keep {
+                true => spared,
+                false => {
+                    tracing::debug!(
+                        endpoint = %endpoint.name,
+                        was = ?was.get(&binding.endpoint),
+                        now = ?periods.get(&binding.endpoint),
+                        asked = ?ask.period,
+                        "This device's own period moved; reopening it"
+                    );
+                    None
+                }
+            };
+
+            let asked = ask.period;
+
             // Carried over where it is already running, and asked for the render
             // rate otherwise so the engine converts rather than livemix having
             // to; see `Stream::open`.
-            let carried = match spare.remove(&(binding.endpoint.clone(), binding.direction)) {
+            let carried = match spared {
                 Some(carried) => carried,
-                None => match Stream::open(&endpoint, Some(rate), wanted, loopback.is_some()) {
+                None => match Stream::open(&endpoint, Some(rate), asked, loopback.is_some()) {
                     Ok(stream) => Carried::opened(stream),
                     Err(error) => {
                         tracing::warn!(
@@ -784,7 +845,7 @@ fn publish_clock(
     rate: u32,
     chosen: Option<u32>,
     periods: Option<stream::Periods>,
-    device: Option<&str>,
+    device: Option<api::ClockDevice>,
 ) {
     tracing::debug!(rate, ?chosen, ?periods, ?device, "Endpoint clock");
 
@@ -796,6 +857,56 @@ fn publish_clock(
         clock.writable = reading.writable;
         clock.settings = reading.settings;
     });
+}
+
+/// What one endpoint is opened at, and whether the stream already open on it is
+/// still the right size.
+///
+/// **Two answers to one question, which is why they are worked out together.**
+/// A stream carries the period it was opened at for as long as it is open, so
+/// "what should this be" and "is what I am holding still that" are the same
+/// comparison read twice — and getting them out of step is a device that is
+/// asked for one size and left running at another, with nothing anywhere saying
+/// so.
+struct Ask {
+    /// What to open at, or `None` for livemix picking; see
+    /// [`stream::LOW_LATENCY_MS`].
+    period: Option<u32>,
+    /// Whether a stream already open on this endpoint may be carried over.
+    keep: bool,
+}
+
+impl Ask {
+    /// What `device` is asked for, given what is stored for it now (`periods`),
+    /// what was stored when the open streams were opened (`was`), and what the
+    /// desk is asking of everything without an answer of its own (`desk`).
+    fn of(
+        device: &str,
+        periods: &api::DevicePeriods,
+        was: &api::DevicePeriods,
+        desk: Option<u32>,
+    ) -> Self {
+        let own = periods.get(device);
+
+        Self {
+            // **Its own answer where somebody has given it one, and the desk's
+            // otherwise.** Its own is the point of the setting — a microphone
+            // that will not go below 480 beside an interface that will take 144
+            // is the ordinary shape of a laptop, and asking them both for one
+            // number leaves one of them rounding. The desk's is what every
+            // device without an answer of its own goes on getting, which is what
+            // livemix did throughout.
+            period: own.or(desk),
+
+            // **Only this device's own answer, and not the desk's.** A desk-level
+            // move invalidates every open stream at once and is dealt with where
+            // it is read, by clearing the lot; if it were also read here, a
+            // device carrying an override would be reopened for a change that
+            // cannot reach it — its own answer is what it is opened at either
+            // way.
+            keep: own == was.get(device),
+        }
+    }
 }
 
 /// The four fields of [`GraphClock`](crate::shared::GraphClock) this backend
@@ -811,7 +922,7 @@ fn publish_clock(
 /// are written by the control plane and by the audio thread's own scheduling,
 /// which is why `publish_clock` assigns rather than replaces.
 struct Reading {
-    device: Option<Box<str>>,
+    device: Option<api::ClockDevice>,
     format: Option<&'static str>,
     writable: bool,
     settings: ClockSettings,
@@ -827,21 +938,25 @@ impl Reading {
         rate: u32,
         chosen: Option<u32>,
         periods: Option<stream::Periods>,
-        device: Option<&str>,
+        device: Option<api::ClockDevice>,
     ) -> Self {
+        // Whether there is a device at all, which is what every reading below
+        // hangs on. Read before the name is moved into place.
+        let open = device.is_some();
+
         Self {
             // **Which device every other reading came from**, which is a
             // question this backend has an answer to and a graph does not: the
             // clock is one endpoint's, picked without anybody being asked, and
             // until it was said out loud the page reported a block size and a
             // range with nothing naming what they belonged to.
-            device: device.map(Box::from),
+            device,
 
             // **Not a guess wherever there is a stream at all.** Shared mode
             // *is* 32-bit float: the engine mixes in it and converts at the
             // edges, and a stream that negotiated anything else was refused back
             // in `read_layout`.
-            format: device.is_some().then_some("F32"),
+            format: open.then_some("F32"),
 
             writable: periods.is_some(),
 
@@ -850,7 +965,7 @@ impl Reading {
                 // with nowhere to play still runs cycles at `FALLBACK_RATE`, but
                 // that is livemix's number rather than a device's, and this row
                 // is drawn as one device's default.
-                rate: device.is_some().then_some(rate),
+                rate: open.then_some(rate),
                 // Nothing forces a rate here. livemix asks the engine to convert
                 // to the render endpoint's rate and the engine obliges, which is
                 // a conversion rather than the machine being pinned.
@@ -882,7 +997,113 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::stream::Periods;
-    use super::{FALLBACK_RATE, Reading};
+    use super::{Ask, FALLBACK_RATE, Reading};
+
+    /// A stored map, as the configuration row holds it.
+    fn periods(entries: impl IntoIterator<Item = (&'static str, u32)>) -> api::DevicePeriods {
+        let mut periods = api::DevicePeriods::default();
+
+        for (device, period) in entries {
+            periods.set(device, Some(period));
+        }
+
+        periods
+    }
+
+    /// **A device nobody has said anything about is asked for the desk's size**,
+    /// which is what livemix did for every device before any of this and is
+    /// still what all but a handful of them get.
+    #[test]
+    fn a_device_with_no_answer_of_its_own_takes_the_desks() {
+        let none = api::DevicePeriods::default();
+
+        let ask = Ask::of("mic", &none, &none, Some(480));
+        assert_eq!(ask.period, Some(480));
+        assert!(ask.keep);
+
+        // And where the desk has no opinion either, neither has livemix: the
+        // endpoint is left to `LOW_LATENCY_MS` exactly as it was.
+        assert_eq!(Ask::of("mic", &none, &none, None).period, None);
+    }
+
+    /// **Its own answer beats the desk's, which is the whole of the setting.**
+    /// An interface that will take 144 beside a microphone that will not go
+    /// below 480 is the ordinary shape of a laptop, and one number for both
+    /// leaves one of them rounding.
+    #[test]
+    fn a_device_with_an_answer_of_its_own_is_asked_for_it() {
+        let stored = periods([("mic", 480)]);
+
+        assert_eq!(Ask::of("mic", &stored, &stored, Some(144)).period, Some(480));
+
+        // And it reaches no further than the device it names.
+        assert_eq!(
+            Ask::of("interface", &stored, &stored, Some(144)).period,
+            Some(144)
+        );
+    }
+
+    /// **An answer that has not moved keeps the stream it has.** Reopening is
+    /// taking a device away from whatever else is sharing it and giving it back,
+    /// so it has to be something a change actually asked for — and a write about
+    /// one device arrives as a change to the whole map.
+    #[test]
+    fn only_the_device_whose_answer_moved_is_reopened() {
+        let was = periods([("mic", 480), ("interface", 144)]);
+        let now = periods([("mic", 256), ("interface", 144)]);
+
+        let moved = Ask::of("mic", &now, &was, Some(1024));
+        assert_eq!(moved.period, Some(256));
+        assert!(!moved.keep, "the device whose answer moved was not reopened");
+
+        let still = Ask::of("interface", &now, &was, Some(1024));
+        assert_eq!(still.period, Some(144));
+        assert!(still.keep, "a device nobody touched was reopened anyway");
+
+        // Including one that was never in either map, which is every other
+        // device on the machine.
+        assert!(Ask::of("speakers", &now, &was, Some(1024)).keep);
+    }
+
+    /// **Taking an answer back is a move like any other.** It puts the device on
+    /// the desk's size, and that is a different size from the one it is running
+    /// at — so the stream in hand is as wrong as it would be for a change.
+    #[test]
+    fn taking_an_answer_back_reopens_the_device() {
+        let was = periods([("mic", 480)]);
+        let now = api::DevicePeriods::default();
+
+        let ask = Ask::of("mic", &now, &was, Some(144));
+
+        assert_eq!(ask.period, Some(144));
+        assert!(!ask.keep);
+    }
+
+    /// **The desk's own size is not read here**, and that is deliberate: a
+    /// desk-level move invalidates every open stream at once and is answered
+    /// where it is read, by clearing the lot. Read here as well, a device
+    /// carrying an answer of its own would be reopened for a change that cannot
+    /// reach what it is opened at.
+    #[test]
+    fn the_desks_size_moving_does_not_reopen_a_device_that_has_its_own() {
+        let stored = periods([("mic", 480)]);
+
+        for desk in [None, Some(144), Some(4096)] {
+            let ask = Ask::of("mic", &stored, &stored, desk);
+
+            assert_eq!(ask.period, Some(480), "the desk moved what it cannot reach");
+            assert!(ask.keep);
+        }
+    }
+
+    /// A device as the enumerator would have answered with it: the stable
+    /// string Windows knows it by, and what a person calls it.
+    fn device(id: &str, name: &str) -> Option<api::ClockDevice> {
+        Some(api::ClockDevice {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        })
+    }
 
     /// **A clock taken off a device says which one, and so do its numbers.**
     /// The readings on the settings page are one endpoint's — its default, its
@@ -891,9 +1112,21 @@ mod tests {
     #[test]
     fn a_clock_off_a_device_names_it() {
         let periods = Periods::new(480, 480, 480, 1440).expect("a device that answered");
-        let reading = Reading::of(48_000, Some(480), Some(periods), Some("Speakers"));
 
-        assert_eq!(reading.device.as_deref(), Some("Speakers"));
+        let reading = Reading::of(
+            48_000,
+            Some(480),
+            Some(periods),
+            device("{0.0.0.00000000}.{abcd}", "Speakers"),
+        );
+
+        // **Both names, because they are read two ways.** The page prints the
+        // friendly one; the patchbay has to recognise the row whose period is
+        // already the desk's block size, and recognising is by identifier.
+        let named = reading.device.as_ref().expect("a device");
+        assert_eq!(named.id, "{0.0.0.00000000}.{abcd}");
+        assert_eq!(named.name, "Speakers");
+
         assert_eq!(reading.format, Some("F32"));
         assert!(reading.writable);
 
@@ -937,9 +1170,12 @@ mod tests {
     /// unset.
     #[test]
     fn a_device_that_reported_no_periods_is_still_a_device() {
-        let reading = Reading::of(44_100, None, None, Some("Line In"));
+        let reading = Reading::of(44_100, None, None, device("{0.0.1.00000000}.{ef01}", "Line In"));
 
-        assert_eq!(reading.device.as_deref(), Some("Line In"));
+        assert_eq!(
+            reading.device.as_ref().map(|d| d.name.as_str()),
+            Some("Line In")
+        );
         assert_eq!(reading.settings.rate, Some(44_100));
         assert!(!reading.writable);
 

@@ -370,6 +370,13 @@ impl Control {
                 ClientEvent::ConfigChanged(key) if key == api::GraphConfig::KEY => {
                     moved = true;
                 }
+                // And the same for one device's own period, which is the same
+                // property of the same streams asked about one endpoint rather
+                // than about the desk. `bind` reopens only what the answer moved
+                // for; a device nobody touched keeps the stream it has.
+                ClientEvent::ConfigChanged(key) if key == api::DevicePeriods::KEY => {
+                    moved = true;
+                }
                 // **A DCA is a fader that rides other faders, so moving one has
                 // to reach every strip under it.** A strip adopts the DCAs riding
                 // it as it is attached, and nothing re-adopts them afterwards —

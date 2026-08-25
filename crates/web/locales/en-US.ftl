@@ -995,6 +995,12 @@ graph-filter-port = Show only this port
 graph-no-ports = No ports available
 graph-backend-unknown = Unknown backend
 graph-carried = This channel carries { $count } links
+# On a backend that opens its own devices, the head of a device's run of rows is
+# a press that sets what livemix opens *that* device at. Not on the device the
+# clock is taken from — its period is the desk's block size, which the clock page
+# sets — and not on a backend that shares one graph quantum.
+graph-period-pick = Buffer size for { $device }. livemix opens this device at whatever size is set here, which decides how much latency it adds and how much of a late wake it can absorb. Auto is whatever the desk is asking for, which is the size the clock device is running at.
+graph-period = Opened at { $frames } frames
 
 ## Link rules (rules.rs)
 

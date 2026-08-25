@@ -219,6 +219,13 @@ impl Shared {
                         .and_then(GraphConfig::decode)
                         .unwrap_or_default(),
                 ),
+                device_periods: Mutex::new(
+                    config
+                        .config
+                        .get(&api::DevicePeriods::KEY)
+                        .and_then(api::DevicePeriods::decode)
+                        .unwrap_or_default(),
+                ),
                 graph_clock: Mutex::new(GraphClock::default()),
                 config: Mutex::new(config.config.clone()),
                 sessions: Mutex::new(
@@ -594,14 +601,20 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
-            // The two keys the server acts on rather than merely stores are
-            // decoded here, where they are written, so that everything
-            // downstream, including the audio backend's control plane, reads a
-            // typed value. A payload this build cannot read falls back to the
-            // default, which for the graph means wanting nothing and leaving it
-            // alone, and for solo means the tap it ships with.
+            // The keys the server acts on rather than merely stores are decoded
+            // here, where they are written, so that everything downstream,
+            // including the audio backend's control plane, reads a typed value.
+            // A payload this build cannot read falls back to the default, which
+            // for the graph means wanting nothing and leaving it alone, for the
+            // device periods means asking every device for the same size, and
+            // for solo means the tap it ships with.
             if key == GraphConfig::KEY {
                 *self.inner.graph_config.lock() = GraphConfig::decode(&value).unwrap_or_default();
+            }
+
+            if key == api::DevicePeriods::KEY {
+                *self.inner.device_periods.lock() =
+                    api::DevicePeriods::decode(&value).unwrap_or_default();
             }
 
             if key == api::SoloConfig::KEY {
@@ -1052,6 +1065,17 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn graph_config(&self) -> GraphConfig {
         *self.inner.graph_config.lock()
+    }
+
+    /// And what it wants of each device it opens, keyed by the name the device
+    /// is published under.
+    ///
+    /// Cloned rather than borrowed: `bind` asks it once per endpoint while
+    /// opening them, and holding the lock across that would be holding it across
+    /// COM calls. It is a handful of short strings.
+    #[inline]
+    pub(crate) fn device_periods(&self) -> api::DevicePeriods {
+        self.inner.device_periods.lock().clone()
     }
 
     /// Publish something the audio backend has learned about the graph clock.
@@ -5025,6 +5049,10 @@ pub(super) struct Inner {
     // stored as. Decoded once where it is written so the audio backend never has
     // to parse anything to find out what it is enforcing.
     graph_config: Mutex<GraphConfig>,
+    // And what it wants of each device it opens, where a backend opens its own.
+    // Kept typed beside `graph_config` for the same reason and read in the same
+    // breath: `bind` asks both while working out what to open every endpoint at.
+    device_periods: Mutex<api::DevicePeriods>,
     // What the daemon says about the graph clock, and what livemix negotiated
     // within it. Written by the audio backend from the control plane only, so a
     // plain mutex is no risk to a cycle.
@@ -7393,14 +7421,12 @@ pub(crate) struct GraphClock {
     ///
     /// Written by a backend that opens its own devices and left unset by one
     /// that shares a graph, which is the whole of the difference: see
-    /// [`api::GraphClockEvent::device`]. A name rather than an endpoint id
-    /// because it is only ever read out to a person — the id is a GUID, and
-    /// nothing here has to find the device again by it.
+    /// [`api::GraphClockEvent::device`].
     ///
     /// The one field of this struct that is not `Copy`, which is why the struct
     /// is not either. It moves when a device does and is read once per client
     /// update, so a clone at each of those is nothing.
-    pub(crate) device: Option<Box<str>>,
+    pub(crate) device: Option<api::ClockDevice>,
     /// Whether those settings can be written: that is, whether a quantum can be
     /// enforced at all. False until the daemon's `settings` object is bound.
     pub(crate) writable: bool,

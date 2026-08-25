@@ -30,6 +30,9 @@ pub use self::stored::is_default;
 mod graph_config;
 pub use self::graph_config::GraphConfig;
 
+mod device_periods;
+pub use self::device_periods::DevicePeriods;
+
 mod server_config;
 pub use self::server_config::{Bind, ParseBindError, ServerConfig};
 
@@ -6240,7 +6243,25 @@ pub struct GraphClockEvent {
     /// runs to it. Also `None` where a backend that would have one has nothing
     /// open — no playback device at all — which is a desk running on a clock of
     /// its own, and the readings beside it are unset for the same reason.
-    pub device: Option<String>,
+    pub device: Option<ClockDevice>,
+}
+
+/// The one device a desk's clock is taken off.
+///
+/// **Two names because it is read two ways.** A settings page prints it, and
+/// wants what a person calls the device; the patchbay has to *recognise* it
+/// among the nodes it is already drawing, so that the row whose period is the
+/// desk's block size is not also offered a period of its own — and recognising
+/// is by identifier, because two sound cards may perfectly well be called the
+/// same thing.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct ClockDevice {
+    /// The name the device is published under, which is `node.name` in the graph
+    /// model and, on WASAPI, the endpoint's own stable Windows identifier. The
+    /// same string [`DevicePeriods`] is keyed by.
+    pub id: String,
+    /// What a person calls it.
+    pub name: String,
 }
 
 /// A plugin has been added, moved, or otherwise changed structurally.
