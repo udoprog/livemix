@@ -560,8 +560,12 @@ struct Output {
     /// As [`Input::endpoint`].
     endpoint: String,
     channels: usize,
-    /// As [`Input::packet`]. The cycle's own size for the clock endpoint, since
-    /// that endpoint's period is what the cycle *is*.
+    /// As [`Input::packet`], **and not the cycle's own size even here.** It was,
+    /// for as long as the clock endpoint's period was what the cycle *was*; once
+    /// the block size became a setting of its own the two came apart on this
+    /// endpoint like every other, and this is what [`has_room`] measures the lead
+    /// in. Read as the cycle, a deck set below its playback device gates the
+    /// mixer at a fraction of that device's period — see [`pacing::lead`].
     packet: usize,
     fifo: Fifo,
     /// The loop holding this endpoint's FIFO steady, and `None` on the one the
@@ -1085,7 +1089,7 @@ impl Endpoints {
             self.outputs
                 .iter()
                 .filter(|o| o.drift.is_none())
-                .map(|o| o.fifo.frames()),
+                .map(|o| (o.fifo.frames(), o.packet)),
         )
     }
 
@@ -1178,46 +1182,27 @@ fn packet_of(stream: &Stream, duration: usize) -> usize {
         .map_or(duration, |frames| (frames as usize).max(1))
 }
 
-/// How many blocks of mixed audio may be waiting in front of a render endpoint
-/// before the mixer stops running cycles.
-///
-/// **Not [`Fifo::LIMIT`], which is where frames start being thrown away.** Those
-/// are two different questions and they used to have one answer: a cycle ran
-/// while the render FIFO was under the *drop* bound, so the mixer worked up to
-/// four blocks ahead of the device and every one of them was latency.
-///
-/// It is worst on a desk with **no capture endpoint** — playing tracks out to
-/// speakers, which is an ordinary way to use livemix. [`ready_for`]'s input half
-/// is vacuously true when there is nothing to wait for, so cycles run flat out
-/// until the FIFO reaches the bound and then stay there; at the 3 ms period
-/// [`Stream::open`] asks for, four blocks is about twelve milliseconds given
-/// away for nothing.
-///
-/// Two: one block on its way to the device and one of slack for a wake that came
-/// late. Below that a wake which arrives a little early finds nothing to hand
-/// over; above it, the extra is only ever delay. The real cushion against a
-/// missed wake is the engine buffer behind the endpoint, not this.
-const RENDER_LEAD: usize = 2;
-
-// Working ahead as far as the guard turns the guard into latency, which is the
-// state this was in. Stated here rather than in a test because it is a fact
-// about two constants and there is no run of livemix that could make it true
-// again.
-const _: () = assert!(RENDER_LEAD < Fifo::LIMIT);
-
 /// Whether a cycle has both something to consume and somewhere to put what it
 /// produces, given how many frames each side is holding.
 ///
 /// Separated from [`Endpoints::ready`] because it is a rule about numbers rather
 /// than about devices, and the case that matters most — a desk with no capture
 /// endpoint at all — is one no machine can be relied on to reproduce.
+///
+/// **An output is a pair because the lead is per endpoint**, exactly as the
+/// bound in front of a capture endpoint is: how far ahead the mixer may work is
+/// measured in what the device takes at a time and not in what the desk produces
+/// at a time. See [`pacing::lead`], and [`Output::packet`] for where the second
+/// half of the pair comes from.
 fn ready_for(
     duration: usize,
     inputs: impl Iterator<Item = usize>,
-    outputs: impl Iterator<Item = usize>,
+    outputs: impl Iterator<Item = (usize, usize)>,
 ) -> bool {
     inputs.into_iter().all(|frames| frames >= duration)
-        && outputs.into_iter().all(|frames| has_room(frames, duration))
+        && outputs
+            .into_iter()
+            .all(|(frames, packet)| has_room(frames, duration, packet))
 }
 
 /// Whether a render FIFO already holding `frames` has room for another block.
@@ -1229,8 +1214,8 @@ fn ready_for(
 /// at, and since `e98ea3b` gated the cycle here instead a render FIFO could
 /// never be anywhere near it by the time `acquire` was asked: the refusal was
 /// unreachable and the panel could never show it on Windows.
-fn has_room(frames: usize, duration: usize) -> bool {
-    frames + duration <= duration * RENDER_LEAD
+fn has_room(frames: usize, duration: usize, packet: usize) -> bool {
+    frames + duration <= pacing::lead(duration, packet)
 }
 
 /// Whether buffering carried over from the last pass still fits the endpoint it
@@ -1444,7 +1429,7 @@ impl Transport for Endpoints {
         // dropped at.
         let free = match output.drift {
             Some(_) => output.fifo.frames() < pacing::bound(self.duration, output.packet),
-            None => has_room(output.fifo.frames(), self.duration),
+            None => has_room(output.fifo.frames(), self.duration, output.packet),
         };
 
         if !free {
@@ -1484,9 +1469,10 @@ mod tests {
     use std::iter::empty;
 
     use super::{
-        Carried, Drift, Endpoints, Fifo, Pace, Ports, RENDER_LEAD, Stream, Transport, fits,
-        has_room, hermite, interleave, mix_into, pacing, ready_for, tap,
+        Carried, Drift, Endpoints, Fifo, Pace, Ports, Stream, Transport, fits, has_room, hermite,
+        interleave, mix_into, pacing, ready_for, tap,
     };
+    use crate::audio::pacing::RENDER_LEAD;
 
     /// **A desk with nothing to pace it runs on the wall clock, not flat out.**
     ///
@@ -1592,12 +1578,16 @@ mod tests {
         assert!(!ready_for(
             duration,
             [duration, 0].into_iter(),
-            [0].into_iter()
+            [(0, duration)].into_iter()
         ));
 
         // And with it left out, which is what `ready` actually asks, the cycle
         // runs on what the other endpoint brought.
-        assert!(ready_for(duration, [duration].into_iter(), [0].into_iter()));
+        assert!(ready_for(
+            duration,
+            [duration].into_iter(),
+            [(0, duration)].into_iter()
+        ));
     }
 
     /// **A silent packet is a run of zeroes, and the same run either way.**
@@ -1645,11 +1635,15 @@ mod tests {
         let held = pacing::target(duration, duration);
         assert!(held + duration > lead);
 
-        assert!(!ready_for(duration, empty(), [0, held].into_iter()));
+        assert!(!ready_for(
+            duration,
+            empty(),
+            [(0, duration), (held, duration)].into_iter()
+        ));
 
         // With it left out, which is what `ready` actually asks, the cycle runs
         // on the endpoint the clock came from.
-        assert!(ready_for(duration, empty(), [0].into_iter()));
+        assert!(ready_for(duration, empty(), [(0, duration)].into_iter()));
     }
 
     /// **The way out of a second render endpoint is the way in from a capture
@@ -2191,18 +2185,63 @@ mod tests {
         let lead = duration * RENDER_LEAD;
 
         // Empty input side, output side holding nothing: a cycle should run.
-        assert!(ready_for(duration, empty(), [0].into_iter()));
+        assert!(ready_for(duration, empty(), [(0, duration)].into_iter()));
 
         // Output side as far ahead as it is allowed to get: it should not.
-        assert!(!ready_for(duration, empty(), [lead].into_iter()));
-
-        // The boundary either side of the last block that fits.
-        assert!(ready_for(duration, empty(), [lead - duration].into_iter()));
         assert!(!ready_for(
             duration,
             empty(),
-            [lead - duration + 1].into_iter()
+            [(lead, duration)].into_iter()
         ));
+
+        // The boundary either side of the last block that fits.
+        assert!(ready_for(
+            duration,
+            empty(),
+            [(lead - duration, duration)].into_iter()
+        ));
+        assert!(!ready_for(
+            duration,
+            empty(),
+            [(lead - duration + 1, duration)].into_iter()
+        ));
+    }
+
+    /// **A deck smaller than the device it plays through must not throttle the
+    /// desk.**
+    ///
+    /// The reported fault, and the one this pair of periods exists for. With the
+    /// lead measured in the cycle alone, a deck of 32 in front of a device asking
+    /// for 512 could work 64 frames ahead — so each wake of that device was
+    /// answered with an eighth of the block it asked for, and the capture FIFOs
+    /// behind the throttled cycle filled until [`pacing::bound`] trimmed them.
+    /// The frames that trim threw away were counted as clock drift, so the panel
+    /// read "Clock ahead" on a desk whose clocks were keeping perfect time.
+    #[test]
+    fn a_deck_under_its_playback_device_still_fills_a_whole_period() {
+        let (duration, packet) = (32, 512);
+
+        // Every cycle that fits in one of the device's periods runs before the
+        // FIFO is full, which is the whole of what makes the wake answerable.
+        for cycle in 0..packet / duration {
+            assert!(
+                ready_for(duration, empty(), [(cycle * duration, packet)].into_iter()),
+                "the desk stopped after {cycle} cycles of {duration}, which is \
+                 {} frames of the {packet} the device asked for",
+                cycle * duration
+            );
+        }
+
+        // And what is then waiting covers a whole packet, so `pump_out` hands
+        // the device what it asked for rather than a fraction of it.
+        assert!(pacing::lead(duration, packet) >= packet);
+
+        // The old rule, stated so the regression cannot come back quietly.
+        assert!(
+            duration * RENDER_LEAD < packet,
+            "a lead of {} would not fill one {packet}-frame period",
+            duration * RENDER_LEAD
+        );
     }
 
     /// **How far ahead the mixer may work is not the same question as when
@@ -2223,13 +2262,17 @@ mod tests {
             // already too far ahead to run another cycle, which is what says the
             // mixer never fills it up to that bound in the first place.
             assert!(
-                !ready_for(duration, empty(), [dropping - duration].into_iter()),
+                !ready_for(
+                    duration,
+                    empty(),
+                    [(dropping - duration, duration)].into_iter()
+                ),
                 "at {duration} the mixer would still work its way up to the drop bound"
             );
 
             // And it does not stall on an empty one either, which is the other
             // way to get this wrong.
-            assert!(ready_for(duration, empty(), [0].into_iter()));
+            assert!(ready_for(duration, empty(), [(0, duration)].into_iter()));
         }
     }
 
@@ -2243,18 +2286,26 @@ mod tests {
     #[test]
     fn a_buffer_is_refused_on_the_same_bound_the_cycle_is() {
         for duration in [32, 48, 128, 480, 1024] {
-            for held in [0, duration, duration * RENDER_LEAD, duration * Fifo::LIMIT] {
-                assert_eq!(
-                    has_room(held, duration),
-                    ready_for(duration, empty(), [held].into_iter()),
-                    "at {duration} a FIFO holding {held} answered two ways"
-                );
-            }
+            // Both the matched case and a device asking in lumps several cycles
+            // long, since the lead is measured in the packet on both sides of
+            // this and the two answers have to move together.
+            for packet in [duration, duration * 3] {
+                let lead = pacing::lead(duration, packet);
 
-            // And the refusal is reachable, which is the whole complaint: the
-            // last block that fits is taken and the one after it is not.
-            assert!(has_room(duration * RENDER_LEAD - duration, duration));
-            assert!(!has_room(duration * RENDER_LEAD - duration + 1, duration));
+                for held in [0, duration, lead, packet * Fifo::LIMIT] {
+                    assert_eq!(
+                        has_room(held, duration, packet),
+                        ready_for(duration, empty(), [(held, packet)].into_iter()),
+                        "at {duration} with a packet of {packet} a FIFO holding \
+                         {held} answered two ways"
+                    );
+                }
+
+                // And the refusal is reachable, which is the whole complaint: the
+                // last block that fits is taken and the one after it is not.
+                assert!(has_room(lead - duration, duration, packet));
+                assert!(!has_room(lead - duration + 1, duration, packet));
+            }
         }
     }
 
@@ -2266,11 +2317,23 @@ mod tests {
     fn a_half_filled_input_holds_the_cycle_back() {
         let duration = 480;
 
-        assert!(!ready_for(duration, [479].into_iter(), [0].into_iter()));
-        assert!(ready_for(duration, [480].into_iter(), [0].into_iter()));
+        assert!(!ready_for(
+            duration,
+            [479].into_iter(),
+            [(0, duration)].into_iter()
+        ));
+        assert!(ready_for(
+            duration,
+            [480].into_iter(),
+            [(0, duration)].into_iter()
+        ));
 
         // And every input has to have one, not just some of them.
-        assert!(!ready_for(duration, [480, 12].into_iter(), [0].into_iter()));
+        assert!(!ready_for(
+            duration,
+            [480, 12].into_iter(),
+            [(0, duration)].into_iter()
+        ));
     }
 
     /// **The whole loop, against whatever hardware is actually here.**

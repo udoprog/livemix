@@ -575,13 +575,21 @@ impl<'a> AudioBackend<'a> {
                 // also meant a device that rounds a request put the whole mixer
                 // on a size nobody chose.
                 //
-                // Nothing else had to change for this: the transport already
-                // runs a cycle only when every input holds a whole block and the
-                // clock's output has room for one (`ready_for`), already runs
-                // several cycles for one wakeup that brought several blocks'
-                // worth, and `pump_out` already gives a device however much it
-                // asked for rather than a block. The two sizes were *allowed* to
-                // disagree for every endpoint but this one.
+                // Almost nothing else had to change for this: the transport
+                // already runs a cycle only when every input holds a whole block,
+                // already runs several cycles for one wakeup that brought several
+                // blocks' worth, and `pump_out` already gives a device however
+                // much it asked for rather than a block. The two sizes were
+                // *allowed* to disagree for every endpoint but this one.
+                //
+                // **The exception was how far ahead of the clock endpoint the
+                // mixer may work**, which `ready_for` measured in cycles because
+                // the cycle used to be that endpoint's period. Left that way, a
+                // deck set below its playback device gated the desk at a fraction
+                // of that device's period — 64 frames of the 512 a wake asked
+                // for — so the endpoint was starved every period and the capture
+                // FIFOs behind the throttled cycle overflowed and reported it as
+                // clock drift. `pacing::lead` is where that is now answered.
                 //
                 // `Auto` still takes the clock endpoint's own period, and that
                 // is not the old coupling coming back: `Auto` is livemix picking
@@ -956,10 +964,7 @@ fn publish_clock(
 /// there: below it the cycle is shorter than the wakeup jitter of a
 /// general-purpose kernel, and the only thing that grows is the xrun count.
 fn clamp_cycle(frames: u32) -> usize {
-    frames.clamp(
-        api::GraphConfig::MIN_QUANTUM,
-        api::GraphConfig::MAX_QUANTUM,
-    ) as usize
+    frames.clamp(api::GraphConfig::MIN_QUANTUM, api::GraphConfig::MAX_QUANTUM) as usize
 }
 
 /// What one endpoint is opened at, and whether the stream already open on it is

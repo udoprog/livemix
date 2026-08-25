@@ -29,12 +29,51 @@
 //! separately for the shortest period it will take: an interface answering 144
 //! frames beside a microphone answering 480 is the ordinary shape of a laptop
 //! with something plugged into it.
+//!
+//! # The cycle is a setting, so the render endpoint disagrees too
+//!
+//! The endpoint the clock is taken from used to be the one place the two periods
+//! could not differ, because the cycle simply *was* its period. Once the block
+//! size became a setting of its own, it could — and [`lead`], the one rule here
+//! about the way out, was the last one still counting in cycles. A ceiling of two
+//! cycles in front of a device that asks for sixteen of them at a time is a
+//! device answered with an eighth of what it asked for, on a desk where nothing
+//! is drifting and nothing is late.
 
 /// How many blocks either side may fall behind before frames are dropped.
 ///
 /// Four is enough to absorb a scheduler that missed a wake, and small enough that
 /// the latency it can hide stays inaudible.
 pub(crate) const FIFO_LIMIT: usize = 4;
+
+/// How many blocks ahead of a render endpoint the mixer may work.
+///
+/// **Not [`FIFO_LIMIT`], which is where frames start being thrown away.** Those
+/// are two different questions and they used to have one answer: a cycle ran
+/// while the render FIFO was under the *drop* bound, so the mixer worked up to
+/// four blocks ahead of the device and every one of them was latency.
+///
+/// It is worst on a desk with **no capture endpoint** — playing tracks out to
+/// speakers, which is an ordinary way to use livemix. The input half of the rule
+/// a cycle starts on is vacuously true when there is nothing to wait for, so
+/// cycles run flat out until the FIFO reaches the bound and then stay there;
+/// at a 3 ms period, four blocks is about twelve milliseconds given away for
+/// nothing.
+///
+/// Two: one block on its way to the device and one of slack for a wake that came
+/// late. Below that a wake which arrives a little early finds nothing to hand
+/// over; above it, the extra is only ever delay. The real cushion against a
+/// missed wake is the engine buffer behind the endpoint, not this.
+///
+/// **In blocks of what is [`lead`]'s question**, not this one's — as with
+/// [`FIFO_LIMIT`] and [`bound`], and for the same reason.
+pub(crate) const RENDER_LEAD: usize = 2;
+
+// Working ahead as far as the guard turns the guard into latency, which is the
+// state this was in. Stated here rather than in a test because it is a fact
+// about two constants and there is no run of livemix that could make it true
+// again.
+const _: () = assert!(RENDER_LEAD < FIFO_LIMIT);
 
 /// The fill a drifting FIFO is held at, and so what it costs in latency.
 ///
@@ -68,16 +107,43 @@ pub(crate) fn target(duration: usize, packet: usize) -> usize {
 /// but less than one wake to an endpoint whose period is longer than the cycle.
 /// A bound below one packet is a bound the very first delivery trips.
 ///
-/// Reduces to `duration * FIFO_LIMIT` when the two agree, which is every render
-/// endpoint the clock was taken from and every capture endpoint on a machine
-/// whose devices all answered alike.
+/// Reduces to `duration * FIFO_LIMIT` when the two agree, which is every
+/// endpoint on a machine whose devices all answered alike and whose deck is set
+/// to what they answered. The render endpoint the clock was taken from used to be
+/// exempt by construction; it is not any more, since the cycle is a setting of
+/// its own. See [`lead`].
 pub(crate) fn bound(duration: usize, packet: usize) -> usize {
     duration.max(packet) * FIFO_LIMIT
 }
 
+/// How many frames a render FIFO may already hold before the mixer stops running
+/// cycles into it.
+///
+/// **The one rule here where two periods disagreeing is a ceiling rather than a
+/// cushion.** The others say how much a FIFO is allowed to *hold*; this one is
+/// back-pressure, and measured in the cycle alone it does not merely buffer badly
+/// — it caps how fast the desk can run. A deck of 32 in front of a device asking
+/// for 512 may work two cycles ahead, so a wake of that device is answered with
+/// 64 frames of the 512 it asked for: the endpoint is starved every period, the
+/// capture FIFOs behind the throttled cycle fill until [`bound`] trims them, and
+/// what that trim throws away is counted as clock drift on a desk whose clocks
+/// are keeping perfect time.
+///
+/// So: whichever is larger of [`RENDER_LEAD`] cycles and **one whole packet plus
+/// a block of slack**. A device is owed a packet at a time, and one block above
+/// that is the same cushion the constant already means — where two whole packets
+/// would be a second device period of latency bought for nothing.
+///
+/// Reduces to `duration * RENDER_LEAD` wherever the packet is the shorter of the
+/// two, which is every matched machine and every deck set larger than the device
+/// it plays through.
+pub(crate) fn lead(duration: usize, packet: usize) -> usize {
+    (duration * RENDER_LEAD).max(packet + duration)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{FIFO_LIMIT, bound, target};
+    use super::{FIFO_LIMIT, RENDER_LEAD, bound, lead, target};
 
     /// **What the two functions did before, for the case they were written
     /// for.** An endpoint running at the cycle's own period is the whole of what
@@ -88,6 +154,76 @@ mod tests {
         for duration in [16, 48, 128, 480, 1024, 8192] {
             assert_eq!(target(duration, duration), duration + duration / 2);
             assert_eq!(bound(duration, duration), duration * FIFO_LIMIT);
+            assert_eq!(lead(duration, duration), duration * RENDER_LEAD);
+        }
+    }
+
+    /// **A deck smaller than the device it plays through is a ceiling, not a
+    /// cushion.** The reported case: a deck set to 32 while the playback device
+    /// went on running at 512, which dropped samples on the *capture* side —
+    /// because the only thing wrong was that the mixer was never allowed to work
+    /// far enough ahead to fill one of the device's periods.
+    #[test]
+    fn a_render_packet_longer_than_the_cycle_is_led_by_its_own_length() {
+        let (duration, packet) = (32, 512);
+
+        // The old answer, which is what the cycle used to be gated at.
+        let was = duration * RENDER_LEAD;
+
+        assert!(
+            was < packet,
+            "the old lead was {was}, which is less than the {packet} frames one \
+             wake of that device asks for — which is the fault being fixed"
+        );
+
+        assert!(
+            lead(duration, packet) >= packet + duration,
+            "a lead that cannot cover a whole packet is a device answered with \
+             part of what it asked for, every period"
+        );
+    }
+
+    /// **A lead nothing pays for twice.** One packet plus a block is the cushion;
+    /// two packets would be a second device period of latency on every desk whose
+    /// deck is set below its device.
+    #[test]
+    fn the_lead_is_one_packet_and_not_two() {
+        for (duration, packet) in [(32, 512), (48, 480), (64, 1024), (128, 144)] {
+            assert!(
+                lead(duration, packet) <= duration.max(packet) * RENDER_LEAD,
+                "at a cycle of {duration} and a packet of {packet} the lead is \
+                 {}, which is past two of whichever period is longer",
+                lead(duration, packet)
+            );
+        }
+    }
+
+    /// **The mixer stops well short of the bound frames are dropped at**, which
+    /// is the invariant that keeps back-pressure and the drop guard two separate
+    /// questions — restated for two periods, since `RENDER_LEAD < FIFO_LIMIT`
+    /// only answers for the case where they agree.
+    #[test]
+    fn the_lead_always_sits_below_the_bound() {
+        let sizes = [1, 16, 32, 48, 64, 128, 144, 240, 441, 480, 1024, 4096, 8192];
+
+        for duration in sizes {
+            for packet in sizes {
+                let (lead, bound) = (lead(duration, packet), bound(duration, packet));
+
+                assert!(
+                    lead < bound,
+                    "at a cycle of {duration} and a packet of {packet} the lead \
+                     is {lead}, which is at or past the bound of {bound}"
+                );
+
+                // And a cycle can always run into an empty one, or the desk
+                // stalls with nowhere to put a block it is owed.
+                assert!(
+                    lead >= duration,
+                    "at a cycle of {duration} and a packet of {packet} the lead \
+                     is {lead}, which is under one block"
+                );
+            }
         }
     }
 
