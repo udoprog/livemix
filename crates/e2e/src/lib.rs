@@ -1,5 +1,5 @@
 use std::fmt::Write;
-use std::panic::{self, AssertUnwindSafe};
+use std::panic::AssertUnwindSafe;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -167,9 +167,9 @@ pub(crate) async fn run_one(
 /// The test itself, against a deadline and with the driver's output being read
 /// the whole time.
 ///
-/// A panic is caught and re-raised on the other side of the teardown: a test
-/// that panics must still give its server back, or the run leaks one livemix per
-/// failure and the next test's port is the only thing that stops them colliding.
+/// **A panic is caught and answered as a failure**, never re-raised: a test that
+/// panics must still give its server and its browser back, and an unwind out of
+/// here skips both. See the `Ok(Err(..))` arm below for what that cost.
 async fn drive_one(
     browser: &mut Browser,
     session: &mut Session,
@@ -236,9 +236,39 @@ async fn drive_one(
             None => Ok(()),
         },
         Ok(Ok(result)) => result,
-        Ok(Err(panicked)) => panic::resume_unwind(panicked),
+        // **Reported, not re-raised.** This used to `resume_unwind` here, which
+        // is *before* the teardown rather than after it whatever the comment
+        // above said: the unwind leaves `run_one` without giving the session
+        // back and leaves `harness::worker` without calling `Browser::close`,
+        // so thirtyfour drops a live `WebDriver` and falls back to a
+        // synchronous teardown that blocks the whole run until the driver times
+        // the session out — two minutes, for one `assert!`. The livemix that
+        // test was running against leaks with it.
+        //
+        // Nothing is lost by answering instead: the default hook has already
+        // printed the panic and its location to stderr by the time the payload
+        // gets here, and a panicked test is a failed test, which the report
+        // knows how to say.
+        Ok(Err(panicked)) => bail!("the test panicked: {}", panic_message(&panicked)),
         Err(error) => bail!(error),
     }
+}
+
+/// What a caught panic said, for the one line the report has room for.
+///
+/// The two shapes `panic!` produces and nothing else: a literal is a `&str` and
+/// a formatted message is a `String`. Anything else is a payload livemix did not
+/// write.
+fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> &str {
+    if let Some(message) = payload.downcast_ref::<&'static str>() {
+        return message;
+    }
+
+    if let Some(message) = payload.downcast_ref::<String>() {
+        return message;
+    }
+
+    "a payload that is neither a string nor a &str"
 }
 
 /// How often a pending observation is repeated.

@@ -3040,7 +3040,10 @@ pub async fn a_menu_carrying_a_sentence_is_not_as_wide_as_the_sentence(
     let menu = driver.find_one_by_xpath(COST_MENU).await?;
     let rect = menu.rect().await?;
 
-    assert!(
+    // `ensure!` rather than `assert!`: a test that panics unwinds past
+    // `harness::worker`, so the browser is dropped without `quit()` and
+    // thirtyfour's synchronous fallback blocks the run for two minutes.
+    ensure!(
         rect.width <= CAP,
         "the confirmation menu is {} wide, past the {CAP} it is capped at",
         rect.width
