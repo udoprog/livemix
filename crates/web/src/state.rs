@@ -1800,6 +1800,10 @@ impl GlobalTimings {
             min: self.min,
             max: self.max,
             health: api::HealthEvent::default(),
+            // And the devices for the same reason: what each of them has done
+            // *under one window* is the server's difference to take, and the
+            // live reading is a set of running totals.
+            devices: Vec::new(),
         }
     }
 }

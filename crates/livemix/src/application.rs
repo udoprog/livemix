@@ -241,6 +241,10 @@ pub struct Application<F = Pending<Exit>> {
     db: Db,
     listener: TcpListener,
     without_audio: bool,
+    /// What the backend would have said each open device is doing, where there
+    /// is no backend to say it. Empty in every run but the browser suite's; see
+    /// [`Application::with_device_health`].
+    device_health: Vec<api::DeviceHealth>,
     realtime: bool,
     /// Which audio backend the process was launched with, or `None` for no
     /// opinion — which defers to whatever this build prefers. Only the default:
@@ -273,6 +277,7 @@ impl Application {
             // this is only what livemix does before anybody has said.
             realtime: true,
             without_audio: false,
+            device_health: Vec::new(),
             audio_backend: None,
             systray: None,
             autostart: None,
@@ -380,6 +385,25 @@ impl Application {
         self
     }
 
+    /// Say what devices the backend has open, for a run that has no backend.
+    ///
+    /// **The browser suite's, and the only way the DSP panel's device sections
+    /// can be reached on a machine that is not running WASAPI.** Those readings
+    /// exist only for a backend that opens its own endpoints, and every one of
+    /// them is written by the audio thread — so a suite that runs
+    /// [`Self::without_audio`] has no way to draw the half of that panel which
+    /// is about devices at all.
+    ///
+    /// Seeded beside a timing history rather than instead of one: on a real desk
+    /// both are written on the same one-second tick, and a fixture that had the
+    /// history without the live list would be a panel whose charts describe
+    /// endpoints it does not list. See `e2e::Session::timings`.
+    #[inline]
+    pub fn with_device_health(mut self, devices: Vec<api::DeviceHealth>) -> Self {
+        self.device_health = devices;
+        self
+    }
+
     /// Run the audio thread at ordinary priority rather than asking to preempt
     /// the rest of the machine.
     ///
@@ -430,6 +454,7 @@ where
             db: self.db,
             listener: self.listener,
             without_audio: self.without_audio,
+            device_health: self.device_health,
             realtime: self.realtime,
             audio_backend: self.audio_backend,
             systray: self.systray,
@@ -480,6 +505,16 @@ where
                 },
                 Ok(None) => {}
                 Err(error) => tracing::warn!("Failed to read cached timing history: {error}"),
+            }
+
+            // Beside the history and for the same reason: on a real desk the
+            // audio thread writes both on one tick, and the browser suite has
+            // no audio thread. Empty in every other run, which is what
+            // `set_device_health` would have been left holding anyway.
+            if !self.device_health.is_empty() {
+                shared
+                    .shared()
+                    .set_device_health(self.device_health.clone());
             }
 
             // The edit history, on the same terms and for the same reasons. A

@@ -1411,10 +1411,23 @@ impl Session {
             db = db.without_tutorial();
         }
 
+        // Before the application is built, because the history is restored once
+        // at startup and never asked for again. See `Session::timings`.
+        if setup.timings {
+            db.store_cache(api::ConfigField::Timings, Self::timings()?)
+                .await
+                .context("seeding a timing history")?;
+        }
+
         // Opened here and handed over, so a test asking what was written down is
         // looking at the same pool livemix is writing through.
         let app = livemix::Application::new(listener, db.clone())
             .without_audio()
+            .with_device_health(if setup.timings {
+                Self::devices()
+            } else {
+                Vec::new()
+            })
             .with_tracks_dir(TRACKS)
             .with_storage(livemix::storage::Memory::new())
             // Built once for the whole run, so what is under test is the
@@ -1437,6 +1450,117 @@ impl Session {
             db,
             fixtures: std::sync::OnceLock::new(),
         })
+    }
+
+    /// A run of DSP windows with something in it worth charting.
+    ///
+    /// **Written the way a run of livemix writes one**, which is what makes this
+    /// a fixture rather than a mock: the same `TimingsHistoryEvent`, encoded by
+    /// the same `to_storage`, into the same cache row the last run's history
+    /// goes into. Anything the restore, the wire or the chart does to it is
+    /// therefore done to it here too.
+    ///
+    /// Every window is a **delta**, as the server writes them: what happened
+    /// under that second and not since livemix started. The shape is chosen so
+    /// each thing the panel claims to tell apart is actually in it —
+    ///
+    /// - a stretch where nothing went wrong, so a chart with nothing on it is
+    ///   distinguishable from one nobody has looked at;
+    /// - one desk-wide fault in the *mix* family and one in the *disk* family,
+    ///   in different windows, so the stack has two colours in it and the
+    ///   expanded lanes have two different rows to put them on;
+    /// - two devices, one each way round, one of which has faults and one of
+    ///   which has none — which is the reading the device sections are condensed
+    ///   for.
+    fn timings() -> Result<Vec<u8>> {
+        const WINDOWS: u64 = 120;
+
+        // **Both faults inside the stretch the chart opens on**, which is the
+        // newest `SPANS[0]` windows and not the whole history. A fault seeded
+        // outside it is one the panel is right not to draw, and a test asserting
+        // on it would be asserting that the zoom does not work.
+        const FAULT_AT: u64 = WINDOWS - 20;
+        const DISK_FAULT_AT: u64 = WINDOWS - 10;
+
+        let device = |name: &str, direction, at: u64| api::DeviceWindow {
+            device: name.to_owned(),
+            direction,
+            period: 480,
+            buffer: 960,
+            // Ratchets down over the run, which is what a minimum since the last
+            // service does.
+            slack: Some(320 - (at.min(200) as u32)),
+            short: u64::from(direction == api::Direction::Input && at == FAULT_AT),
+            late: 0,
+            discontinuities: 0,
+            missed: 0,
+            dropped: 0,
+            starved: 0,
+        };
+
+        let samples = (0..WINDOWS)
+            .map(|at| api::TimingSample {
+                // A cycle time that wanders, so the plot has a shape rather than
+                // a flat line: a chart every column of which is identical would
+                // pass a test that had drawn nothing at all.
+                sum: 400_000 + at * 1_000,
+                sum_squares: (400_000 + at * 1_000) * (400_000 + at * 1_000),
+                count: 1,
+                min: 400_000 + at * 1_000,
+                max: 400_000 + at * 1_000,
+                health: api::HealthEvent {
+                    output_xruns: u64::from(at == FAULT_AT),
+                    track_overruns: u64::from(at == DISK_FAULT_AT),
+                    ..api::HealthEvent::default()
+                },
+                devices: vec![
+                    device(Self::PLAYBACK, api::Direction::Input, at),
+                    device(Self::CAPTURE, api::Direction::Output, at),
+                ],
+            })
+            .collect::<Vec<_>>();
+
+        api::TimingsHistoryEvent { first: 0, samples }
+            .to_storage()
+            .context("encoding the seeded timing history")
+    }
+
+    /// The two endpoints the seeded history is about, named the way a real one
+    /// is: what a *link* calls it, which on Windows is a GUID and here is a
+    /// string nobody would mistake for a label a person chose.
+    pub const PLAYBACK: &'static str = "e2e-playback";
+    pub const CAPTURE: &'static str = "e2e-capture";
+
+    /// What the backend would say those two are doing, as totals since they were
+    /// opened.
+    ///
+    /// **Seeded beside the history rather than instead of it**: on a real desk
+    /// both are written on the same one-second tick, and the panel reads them
+    /// for two different questions — the sections and their summaries come from
+    /// these, the charts inside them from the history. A fixture with only one
+    /// half would be a panel whose charts describe endpoints it does not list.
+    fn devices() -> Vec<api::DeviceHealth> {
+        let device = |device: &str, direction| api::DeviceHealth {
+            device: device.to_owned(),
+            direction,
+            period: 480,
+            buffer: 960,
+            // The one that has anything wrong with it, so that a device with
+            // faults and a device without are both on the panel: telling those
+            // apart at a glance is what the summaries are condensed for.
+            short: u64::from(direction == api::Direction::Input),
+            late: 0,
+            discontinuities: 0,
+            missed: 0,
+            dropped: 0,
+            starved: 0,
+            slack: Some(120),
+        };
+
+        vec![
+            device(Self::PLAYBACK, api::Direction::Input),
+            device(Self::CAPTURE, api::Direction::Output),
+        ]
     }
 
     /// Where the browser is pointed for this session.

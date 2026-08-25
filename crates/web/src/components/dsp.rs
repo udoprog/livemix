@@ -14,7 +14,7 @@
 //! something the surface that opened it knows, and nothing about it depends on
 //! where it is docked.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
 
 use musli::{Decode, Encode};
@@ -23,11 +23,11 @@ use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::clock;
+use crate::components::{Expander, clock};
 use crate::l10n::{L10n, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
 use crate::stored::is_default;
-use crate::ui::Help;
+use crate::ui::{Help, OpenWindows, WindowKind};
 
 /// How many columns the chart draws, whatever it is looking at.
 ///
@@ -68,6 +68,19 @@ const GUTTER: f64 = 0.2;
 /// which is the wrong way round: that one is still a fault, and the chart is
 /// read to find *where* the faults were.
 const MIN_GLITCH: f64 = 0.3;
+
+/// How tall the health chart is, in the same units [`PLOT_HEIGHT`] is.
+///
+/// Shorter than the cycle plot, and deliberately: that one is read for a
+/// *shape* — a range, a spread and an average per column — where this is read
+/// for where the bars are and how tall relative to each other. A run of counts
+/// needs far less height to answer that, and the panel has other things to say.
+const HEALTH_HEIGHT: f64 = 34.0;
+
+/// And how tall one counter's own lane is, when the chart has been expanded into
+/// a row per counter. Shorter again: a lane holds one series and is read beside
+/// the name and the figure on the same line.
+const LANE_HEIGHT: f64 = 14.0;
 
 /// How far the pointer must travel before a press counts as a zoom rather than
 /// as a press that wobbled, as a fraction of the plot's width: about a column.
@@ -221,7 +234,7 @@ impl Frame {
 
         let (focus, focused) = match hover {
             Some(column) => (
-                columns.get(column as usize).copied().unwrap_or_default(),
+                columns.get(column as usize).cloned().unwrap_or_default(),
                 span_of(&view, column),
             ),
             None => {
@@ -447,37 +460,56 @@ fn counters(health: &api::HealthEvent) -> [Counter; 12] {
         drift_starved,
     } = *health;
 
-    let fault = |name, value| Counter {
+    // The family is what the chart bands a counter by and what says whether a
+    // non-zero reading is a fault; see `Family`. The groups below are the ones
+    // the comments here already named in prose.
+    let mix = |name, value| Counter {
         name,
         value,
-        fault: true,
+        family: Family::Mix,
     };
 
     [
-        fault("dsp-health-input-xruns", input_xruns),
-        fault("dsp-health-output-xruns", output_xruns),
-        fault("dsp-health-input-size", input_size_mismatch),
-        fault("dsp-health-output-size", output_size_mismatch),
-        fault("dsp-health-output-stalled", output_stalled),
-        // The one counter here that is *expected* to move. See `Counter::fault`.
+        mix("dsp-health-input-xruns", input_xruns),
+        mix("dsp-health-output-xruns", output_xruns),
+        mix("dsp-health-input-size", input_size_mismatch),
+        mix("dsp-health-output-size", output_size_mismatch),
+        mix("dsp-health-output-stalled", output_stalled),
+        // The one counter here that is *expected* to move. See `Family::Transient`.
         Counter {
             name: "dsp-health-input-inactive",
             value: input_inactive,
-            fault: false,
+            family: Family::Transient,
         },
-        fault("dsp-health-output-inactive", output_inactive),
-        fault("dsp-health-cycles-skipped", cycles_skipped),
+        mix("dsp-health-output-inactive", output_inactive),
+        mix("dsp-health-cycles-skipped", cycles_skipped),
         // The two the disk can cause. Last, because they are the only ones here
         // that say nothing about whether the *mix* is running: a recording that
         // lost a block is a hole in a file, not a gap in what was heard.
-        fault("dsp-health-track-overruns", track_overruns),
-        fault("dsp-health-track-underruns", track_underruns),
+        Counter {
+            name: "dsp-health-track-overruns",
+            value: track_overruns,
+            family: Family::Disk,
+        },
+        Counter {
+            name: "dsp-health-track-underruns",
+            value: track_underruns,
+            family: Family::Disk,
+        },
         // And the two that only a backend opening its own devices can report: a
         // capture clock and a render clock that are not the same clock. A graph
         // server hides this by being the one clock everything runs on, so on
         // PipeWire these stay at zero.
-        fault("dsp-health-drift-dropped", drift_dropped),
-        fault("dsp-health-drift-starved", drift_starved),
+        Counter {
+            name: "dsp-health-drift-dropped",
+            value: drift_dropped,
+            family: Family::Clock,
+        },
+        Counter {
+            name: "dsp-health-drift-starved",
+            value: drift_starved,
+            family: Family::Clock,
+        },
     ]
 }
 
@@ -493,48 +525,190 @@ fn counters(health: &api::HealthEvent) -> [Counter; 12] {
 /// An **exhaustive destructure** with no `..`, for the reason [`counters`] is
 /// one: a counter added to [`api::DeviceHealth`] fails to compile here until it
 /// has been given a name and a side.
-fn device_counters(health: &api::DeviceHealth) -> Vec<Counter> {
-    let api::DeviceHealth {
-        device: _,
-        direction,
-        period: _,
-        buffer: _,
+fn device_counters(direction: api::Direction, counts: DeviceCounts) -> Vec<Counter> {
+    let DeviceCounts {
         short,
         late,
         discontinuities,
         missed,
         dropped,
         starved,
-        // Not a counter and not a fault: it is what the device had left rather
-        // than what it lost, and it is drawn above these with the sizes it is a
-        // margin against.
-        slack: _,
-    } = *health;
+    } = counts;
 
-    let fault = |name, value| Counter {
+    // Audio that did not change hands in time, whichever way it was going: the
+    // desk was late to the device, or the device to the desk.
+    let mix = |name, value| Counter {
         name,
         value,
-        fault: true,
+        family: Family::Mix,
     };
 
     // A sink is played into, so `Input` is the playback side. The inversion is
     // the graph's; see `api::graph::GraphNode::direction`.
     let mut counters = match direction {
-        api::Direction::Input => vec![
-            fault("dsp-device-short", short),
-            fault("dsp-device-late", late),
-        ],
+        api::Direction::Input => vec![mix("dsp-device-short", short), mix("dsp-device-late", late)],
         api::Direction::Output => vec![
-            fault("dsp-device-discontinuities", discontinuities),
-            fault("dsp-device-missed", missed),
+            mix("dsp-device-discontinuities", discontinuities),
+            mix("dsp-device-missed", missed),
         ],
     };
 
     // Both sides have buffering in front of them, and both can overrun and
-    // underrun it, so these are asked of every device.
-    counters.push(fault("dsp-device-dropped", dropped));
-    counters.push(fault("dsp-device-starved", starved));
+    // underrun it, so these are asked of every device. The drift loop is what
+    // fills and empties it, which is why they band with the desk's own clock
+    // counters rather than with the two above.
+    counters.push(Counter {
+        name: "dsp-device-dropped",
+        value: dropped,
+        family: Family::Clock,
+    });
+
+    counters.push(Counter {
+        name: "dsp-device-starved",
+        value: starved,
+        family: Family::Clock,
+    });
+
     counters
+}
+
+/// The six counters a device keeps, lifted out of whichever reading they came
+/// from.
+///
+/// [`api::DeviceHealth`] is the totals since the endpoint was opened and
+/// [`api::DeviceWindow`] is one window's worth of them; the panel draws the same
+/// six either way, and the summary row and the chart would otherwise each need a
+/// copy of [`device_counters`] with one type filled in.
+///
+/// Both readers are **exhaustive destructures** with no `..`, for the reason
+/// [`counters`] is one: a counter added to either type fails to compile here
+/// until it has been given a name and a family.
+#[derive(Clone, Copy, Default)]
+struct DeviceCounts {
+    short: u64,
+    late: u64,
+    discontinuities: u64,
+    missed: u64,
+    dropped: u64,
+    starved: u64,
+}
+
+impl DeviceCounts {
+    /// The totals since the device was opened.
+    fn of_health(health: &api::DeviceHealth) -> Self {
+        let api::DeviceHealth {
+            device: _,
+            direction: _,
+            period: _,
+            buffer: _,
+            short,
+            late,
+            discontinuities,
+            missed,
+            dropped,
+            starved,
+            // Not a counter and not a fault: it is what the device had left
+            // rather than what it lost, and it is drawn above these with the
+            // sizes it is a margin against.
+            slack: _,
+        } = *health;
+
+        Self {
+            short,
+            late,
+            discontinuities,
+            missed,
+            dropped,
+            starved,
+        }
+    }
+
+    /// And the same six over one published window, which is what a column of the
+    /// chart is drawn from.
+    fn of_window(window: &api::DeviceWindow) -> Self {
+        // By reference rather than by value: a window carries the name it is
+        // matched by, so it is not `Copy`.
+        let api::DeviceWindow {
+            device: _,
+            direction: _,
+            period: _,
+            buffer: _,
+            slack: _,
+            short,
+            late,
+            discontinuities,
+            missed,
+            dropped,
+            starved,
+        } = window;
+
+        Self {
+            short: *short,
+            late: *late,
+            discontinuities: *discontinuities,
+            missed: *missed,
+            dropped: *dropped,
+            starved: *starved,
+        }
+    }
+}
+
+/// One counter drawn across every column of the chart.
+///
+/// **The same columns the cycle plot uses**, folded from the same windows by the
+/// same [`columns`] call — so the two charts stand one above the other with a
+/// shared x-axis, and reading straight down a column is reading one stretch of
+/// time. Two folds would be two charts that can disagree about which second is
+/// which, which is the whole thing [`Frame`] exists to prevent.
+struct Series {
+    /// The l10n key naming the counter; its hint is the same key with `-hint`.
+    name: &'static str,
+    family: Family,
+    /// One count per column, oldest first, and always exactly as many as there
+    /// are columns: a stretch nothing was measured in is a zero rather than a
+    /// gap, because a gap would shift every later column sideways.
+    values: Vec<u64>,
+    /// Everything in view, which is what the row beside the lane reads and what
+    /// decides whether a counter is worth drawing at all.
+    total: u64,
+}
+
+impl Series {
+    /// Fold a run of columns into one series per counter.
+    ///
+    /// `of` is asked for each column's counters in a fixed order — every
+    /// implementation walks an exhaustive destructure, so the order is the same
+    /// for every column by construction and a series cannot come to hold two
+    /// different counters' values.
+    fn fold<C>(columns: usize, of: impl Fn(usize) -> C) -> Vec<Series>
+    where
+        C: IntoIterator<Item = Counter>,
+    {
+        let mut series: Vec<Series> = Vec::new();
+
+        for column in 0..columns {
+            for (index, counter) in of(column).into_iter().enumerate() {
+                let entry = match series.get_mut(index) {
+                    Some(entry) => entry,
+                    None => {
+                        series.push(Series {
+                            name: counter.name,
+                            family: counter.family,
+                            values: vec![0; columns],
+                            total: 0,
+                        });
+
+                        &mut series[index]
+                    }
+                };
+
+                entry.values[column] = counter.value;
+                entry.total = entry.total.saturating_add(counter.value);
+            }
+        }
+
+        series
+    }
 }
 
 /// One counter of a window, as the panel reports it.
@@ -542,21 +716,119 @@ struct Counter {
     /// The l10n key naming it. Its hint is the same key with `-hint`.
     name: &'static str,
     value: u64,
-    /// Whether a non-zero value here is something that went *wrong*.
+    /// Which kind of trouble it names, which decides both the colour it is drawn
+    /// in on the chart and whether a non-zero reading is painted as a fault.
     ///
-    /// Every counter but one: `input_inactive` reads non-zero for a few cycles
-    /// every time anything starts playing, because a link is silent by
-    /// construction until both ends of it have run a cycle. Painted red it would
-    /// be a warning that has to be ignored to be used, which is the thing this
-    /// panel already refuses to be — and it is left out of
-    /// [`api::HealthEvent::total`] for the same reason, so the tray and the
-    /// toolbar badge agree with what is shown here.
-    fault: bool,
+    /// One answer where there were two: `fault` was a `bool` written out beside
+    /// every counter, which is a thing to get wrong once per counter and says
+    /// nothing about *which* kind of wrong. See [`Family`].
+    family: Family,
+}
+
+impl Counter {
+    /// Whether a non-zero value here is something that went wrong.
+    const fn fault(&self) -> bool {
+        self.family.fault()
+    }
+}
+
+/// What *kind* of trouble a counter names, which is what the chart is banded by.
+///
+/// **A colour that says which family is a colour that teaches something**, where
+/// twelve hues would only be a legend to look things up in. The three that are
+/// faults are three different remedies — the mix is too slow, the clocks
+/// disagree, the disk cannot keep up — so a stack that is mostly one colour has
+/// already answered which part of the machine to go and look at.
+///
+/// There are exactly four, which is exactly how many inks a plot may use (see
+/// `$plot-*-color`). That is a budget this had to fit rather than a coincidence
+/// to lean on, and it fits because the counters really do fall into these
+/// groups: the comments in [`counters`] were already saying so in prose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Family {
+    /// Audio that did not change hands in time: the desk was late, or something
+    /// it was waiting on was. The remedy is a bigger block or less work in one.
+    Mix,
+    /// Two clocks that are not the same clock. Only a backend that opens its own
+    /// devices can see this, and the remedy is that device's own buffer.
+    Clock,
+    /// The disk, which can only ever cost a hole in a file: the audio thread
+    /// never waits on one, so nothing here says the *mix* stopped.
+    Disk,
+    /// **Expected to move, and so not a fault.** `input_inactive` reads non-zero
+    /// for a few cycles every time anything starts playing, because a link is
+    /// silent by construction until both of its ends have run a cycle. It is
+    /// left out of [`api::HealthEvent::total`] for that reason — so the tray,
+    /// the badge and this panel agree — and it is left out of the condensed
+    /// stack for the same one: a chart that grew a band every time somebody
+    /// pressed play would be a chart that has to be ignored to be used.
+    Transient,
+}
+
+impl Family {
+    /// The three that are faults, in the order a stack is built from the foot
+    /// up: the mix lowest, because it is the one that means the audio stopped.
+    const STACKED: [Family; 3] = [Family::Mix, Family::Clock, Family::Disk];
+
+    /// Whether a non-zero value in this family is something that went *wrong*.
+    const fn fault(self) -> bool {
+        !matches!(self, Family::Transient)
+    }
+
+    /// What the stylesheet bands it by, and what the legend calls it. A name
+    /// rather than a colour, so the two desks answer it themselves.
+    const fn key(self) -> &'static str {
+        match self {
+            Family::Mix => "dsp-family-mix",
+            Family::Clock => "dsp-family-clock",
+            Family::Disk => "dsp-family-disk",
+            Family::Transient => "dsp-family-transient",
+        }
+    }
+}
+
+/// One foldable group of the panel; see [`Dsp::open`].
+///
+/// A key rather than a field per section, so that a device — of which there are
+/// as many as the machine has endpoints — is a section like any other rather
+/// than a list this has to grow a parallel list for.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Section {
+    /// The four figures the cycle chart was drawn from.
+    Cycles,
+    /// The desk's own counters, broken out of the condensed stack into a lane
+    /// and a figure apiece.
+    Health,
+    /// One device, by the name it is published under. The name rather than an
+    /// index, for the reason a device window is matched by one: an endpoint that
+    /// comes or goes moves every entry after it, and a section keyed by position
+    /// would then be open on whichever device inherited the row.
+    Device(String),
+}
+
+impl Section {
+    /// What a browser test finds this section by.
+    ///
+    /// A device answers to the name it is published under, which is the one
+    /// thing about it that does not depend on the reader's language or on how
+    /// many endpoints happen to be open.
+    fn test(&self) -> String {
+        match self {
+            Section::Cycles => "cycles".to_owned(),
+            Section::Health => "health".to_owned(),
+            Section::Device(device) => format!("device-{device}"),
+        }
+    }
 }
 
 pub(crate) enum Msg {
     Changed,
     SetL10n(L10n),
+    /// Open one section of the panel, or put it away.
+    Toggle(Section, bool),
+    /// Go to the page that can change what one device is running at.
+    Configure(String),
+    SetOpenWindows(OpenWindows),
     /// Show more time at less detail, or less at more, without moving where the
     /// chart is looking. One of [`SPANS`], in published windows.
     SetSpan(u64),
@@ -611,6 +883,20 @@ pub(crate) struct Dsp {
     /// unreliable, so this is the only handle that answers the same way whichever
     /// bar the event bubbled out of.
     plot: NodeRef,
+    /// How a press beside a device reaches the page that configures it.
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
+    /// Which sections are open.
+    ///
+    /// **Not in the layout**, unlike the view the chart is pointed at, and the
+    /// difference is what the two are *for*: where the chart is looking is the
+    /// subject two people are reading together and travels with the session,
+    /// where this is how much of a group one of them has unfolded to answer one
+    /// question. The same rule the inspector's bookkeeping switch follows, and
+    /// it is what makes "condensed by default" mean anything — a panel that
+    /// remembered every section somebody ever opened would come back as verbose
+    /// as the one this replaced.
+    open: BTreeSet<Section>,
 }
 
 impl Component for Dsp {
@@ -631,6 +917,11 @@ impl Component for Dsp {
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
+        let (open_windows, _open_windows_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetOpenWindows))
+            .expect_throw("missing open windows");
+
         Self {
             global,
             _global_handle,
@@ -641,6 +932,12 @@ impl Component for Dsp {
             drag: None,
             hover: None,
             plot: NodeRef::default(),
+            open_windows,
+            _open_windows_handle,
+            // Everything folded away, which is what "condensed by default"
+            // means: what a panel of diagnostics opens showing is the handful of
+            // figures that decide whether anything else is worth reading.
+            open: BTreeSet::new(),
         }
     }
 
@@ -649,6 +946,23 @@ impl Component for Dsp {
 
         match msg {
             Msg::Changed => true,
+            Msg::Toggle(section, open) => {
+                let moved = if open {
+                    self.open.insert(section)
+                } else {
+                    self.open.remove(&section)
+                };
+
+                moved
+            }
+            Msg::Configure(device) => {
+                self.open_windows.configure_device(&device);
+                false
+            }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
+            }
             Msg::SetSpan(span) => {
                 if view.span == span {
                     return false;
@@ -789,7 +1103,9 @@ impl Component for Dsp {
         // been published there is no chart and no region, so they report the
         // live second, which is also all the panel ever had before the chart
         // could be pointed at a stretch of the past.
-        let focus = frame.as_ref().map_or_else(|| timings.sample(), |f| f.focus);
+        let focus = frame
+            .as_ref()
+            .map_or_else(|| timings.sample(), |f| f.focus.clone());
 
         // The glitches counted over the last minute, which is the server's
         // reading and so also the tray's. Deliberately *not* the region's: this
@@ -808,8 +1124,8 @@ impl Component for Dsp {
         // A counter is read by whether it is zero; the paragraph saying why it
         // might not be is only wanted once it isn't.
         let row = |counter: Counter| {
-            let Counter { name, value, fault } = counter;
-            let value_color = (fault && value > 0).then_some("text-danger");
+            let value_color = (counter.fault() && counter.value > 0).then_some("text-danger");
+            let Counter { name, value, .. } = counter;
 
             html! {
                 <div class="form-field">
@@ -946,7 +1262,7 @@ impl Component for Dsp {
                 // of *now*: what the machine is doing this minute, which is the
                 // question the toolbar's badge and the tray icon are both
                 // answering with this very number.
-                {row(Counter { name: "dsp-recent", value: recent, fault: true })}
+                {row(Counter { name: "dsp-recent", value: recent, family: Family::Mix })}
 
                 {self.chart(ctx, load, frame.as_ref())}
 
@@ -969,28 +1285,41 @@ impl Component for Dsp {
                     <span class="form-hint">{l10n.text("dsp-region-empty")}</span>
                 } else {
                     <>
-                        <div class="form-field">
-                            <span class="form-label">{l10n.text("dsp-cycles")}</span>
-                            <span class="form-value">{focus.count.to_string()}</span>
-                        </div>
+                        // **What the cycles under this stretch came to, as one
+                        // line until it is asked about.** The chart above has
+                        // already drawn the shape of them; these four are the
+                        // figures behind it, and a panel that printed all four
+                        // whether or not anybody was reading them is what put
+                        // the device sections below the fold.
+                        {self.section(
+                            ctx,
+                            Section::Cycles,
+                            l10n.text("dsp-cycles-section"),
+                            Some(l10n.text("dsp-cycles-section-hint")),
+                            html! { {l10n.msg("dsp-cycles-summary", &args([
+                                ("min", timing(focus.min)),
+                                ("max", timing(focus.max)),
+                                ("count", focus.count.to_string()),
+                            ]))} },
+                            Html::default(),
+                            html! {
+                                <>
+                                    <div class="form-field">
+                                        <span class="form-label">{l10n.text("dsp-cycles")}</span>
+                                        <span class="form-value">{focus.count.to_string()}</span>
+                                    </div>
 
-                        {reading("dsp-min", focus.min)}
-                        {reading("dsp-avg", focus.average())}
-                        {reading("dsp-max", focus.max)}
-                        {reading("dsp-deviation", focus.deviation())}
+                                    {reading("dsp-min", focus.min)}
+                                    {reading("dsp-avg", focus.average())}
+                                    {reading("dsp-max", focus.max)}
+                                    {reading("dsp-deviation", focus.deviation())}
+                                </>
+                            },
+                        )}
 
-                        <div class="form-rule" />
-
-                        <span class="form-heading">{l10n.text("dsp-health")}</span>
-
-                        // The glitches counted *under this stretch*, which is
-                        // what a column of the chart is pointed at to find out.
-                        // Walked rather than spelled out, so that a counter added
-                        // to `api::HealthEvent` cannot be reported here and
-                        // nowhere else. See `counters`.
-                        {for counters(&focus.health).into_iter().map(row)}
-
-                        <div class="form-rule" />
+                        // And the same stretch's health, as a chart on the very
+                        // columns the one above is drawn on.
+                        {self.health(ctx, frame.as_ref(), &focus)}
                     </>
                 }
 
@@ -999,23 +1328,135 @@ impl Component for Dsp {
                 // endpoint and which way round, which is the difference between
                 // a reading and a diagnosis on a backend that opens several
                 // devices with a buffer size each.
-                //
-                // Below the region rather than in it: these are totals since
-                // each device was opened, so they do not answer to the stretch
-                // the chart is pointed at and must not sit among readings that
-                // do.
-                {self.devices(&row)}
-
-                // The running total the tray is also showing, and the button
-                // that clears both. Kept beside each other because they are one
-                // fact and its undo, and kept apart from the counters above,
-                // which are a stretch of history and are not what is cleared.
+                {self.devices(ctx, frame.as_ref())}
             </div>
         }
     }
 }
 
 impl Dsp {
+    /// One foldable group, wired to this panel's own record of what is open.
+    ///
+    /// Every section on the panel goes through here rather than writing an
+    /// `Expander` out, so that a group added later cannot arrive with its own
+    /// idea of what a summary is or forget to be closable.
+    fn section(
+        &self,
+        ctx: &Context<Self>,
+        section: Section,
+        title: AttrValue,
+        help: Option<AttrValue>,
+        summary: Html,
+        actions: Html,
+        children: Html,
+    ) -> Html {
+        let open = self.open.contains(&section);
+        let test = format!("dsp-section-{}", section.test());
+
+        let ontoggle = ctx
+            .link()
+            .callback(move |open: bool| Msg::Toggle(section.clone(), open));
+
+        html! {
+            <Expander {title} {help} {summary} {actions} {open} {ontoggle} {test}>
+                {children}
+            </Expander>
+        }
+    }
+
+    /// The desk's own health, as a chart on the columns the cycle plot is drawn
+    /// on and a run of counters behind a press.
+    ///
+    /// **The chart is there whether or not the section is open**, which is the
+    /// whole of what condensing this bought: the stack says when the trouble was
+    /// and which part of the machine it belonged to, and that is the reading
+    /// somebody came for. What opening adds is *which counter* — a lane and a
+    /// figure apiece — which is the question only asked once the stack is not
+    /// empty.
+    fn health(
+        &self,
+        ctx: &Context<Self>,
+        frame: Option<&Frame>,
+        focus: &api::TimingSample,
+    ) -> Html {
+        let l10n = &self.l10n;
+
+        let columns = frame.map_or(0, |frame| frame.columns.len());
+
+        // One series per counter, in `counters`' own order and folded from the
+        // very columns the plot above was drawn from.
+        let series = Series::fold(columns, |column| {
+            let window = frame.map(|frame| &frame.columns[column]);
+            counters(&window.map(|w| w.health).unwrap_or_default())
+        });
+
+        let worst = worst_column(&series, columns);
+
+        // A lane and a figure per counter, every one of them, including the ones
+        // that never moved: what opening this is *for* is completeness, and a
+        // list that quietly left out its zeroes would be one where a counter
+        // reading zero and a counter that is not reported look the same.
+        let lanes = series.iter().map(|s| {
+            let value_color = (s.family.fault() && s.total > 0).then_some("text-danger");
+
+            html! {
+                <div class="form-field">
+                    <span class="form-label">
+                        {l10n.text(s.name)}
+                        <Help text={l10n.text(&format!("{}-hint", s.name))} />
+                    </span>
+                    <span class="dsp-health-row">
+                        {lane(s, worst, columns)}
+                        <span class={classes!("form-value", value_color)}>
+                            {s.total.to_string()}
+                        </span>
+                    </span>
+                </div>
+            }
+        });
+
+        // What each colour on the stack is. Only the families actually on the
+        // chart: a key naming a band nobody can see is a key that has to be read
+        // to discover it says nothing.
+        let legend = Family::STACKED
+            .into_iter()
+            .filter(|family| series.iter().any(|s| s.family == *family && s.total > 0))
+            .map(|family| {
+                html! {
+                    <span class="dsp-legend-item">
+                        <span class={classes!("dsp-legend-swatch", family.key())} />
+                        {l10n.text(family.key())}
+                    </span>
+                }
+            })
+            .collect::<Vec<_>>();
+
+        let total = focus.health.total();
+
+        html! {
+            <>
+                // The chart first and the fold under it: what is drawn is the
+                // subject, and the press is an offer to say more about it.
+                <div class="dsp-health form-wide">
+                    {stacked(&series, columns)}
+                    if !legend.is_empty() {
+                        <div class="dsp-legend">{for legend}</div>
+                    }
+                </div>
+
+                {self.section(
+                    ctx,
+                    Section::Health,
+                    l10n.text("dsp-health"),
+                    Some(l10n.text("dsp-health-hint")),
+                    html! { {l10n.msg("dsp-health-summary", &args([("total", total.to_string())]))} },
+                    Html::default(),
+                    html! { <>{for lanes}</> },
+                )}
+            </>
+        }
+    }
+
     /// What each device the backend has open is running at, and what has gone
     /// wrong on it since it was opened.
     ///
@@ -1030,7 +1471,7 @@ impl Dsp {
     /// those. Falling back to the raw name where the node is not there, which is
     /// a device that has just gone: a row that says less is better than a row
     /// that disappears while it is being read.
-    fn devices(&self, row: &impl Fn(Counter) -> Html) -> Html {
+    fn devices(&self, ctx: &Context<Self>, frame: Option<&Frame>) -> Html {
         let l10n = &self.l10n;
         let devices = self.global.device_health().borrow();
 
@@ -1039,6 +1480,7 @@ impl Dsp {
         }
 
         let nodes = self.global.graph_nodes().borrow();
+        let columns = frame.map_or(0, |frame| frame.columns.len());
 
         let node = |device: &str| {
             nodes
@@ -1075,52 +1517,139 @@ impl Dsp {
             let rate = node.as_ref().and_then(api::GraphNode::rate);
             let frames = |value: u32| clock::frames(l10n, Some(value), rate);
 
-            html! {
-                <>
-                    <span class="form-heading">{title}</span>
+            // **This device's own history, on the desk's own columns.** Matched
+            // out of each window by name, and a window in which the endpoint was
+            // not open at all contributes zeroes rather than shifting the run —
+            // which is what makes a device that was plugged in half way along
+            // draw its bars under the minutes it was actually there for.
+            let series = Series::fold(columns, |column| {
+                let window = frame.and_then(|frame| {
+                    frame.columns[column]
+                        .devices
+                        .iter()
+                        .find(|window| window.device == health.device)
+                });
 
-                    // What it is running at, beside what that cost: a fault
-                    // count means nothing without the size it was counted at,
-                    // and the size is the thing somebody came here to change.
-                    <div class="form-field">
-                        <span class="form-label">{l10n.text("clock-device-running")}</span>
-                        <span class="form-value">{frames(health.period)}</span>
-                    </div>
+                device_counters(
+                    health.direction,
+                    window.map(DeviceCounts::of_window).unwrap_or_default(),
+                )
+            });
 
-                    <div class="form-field">
-                        <span class="form-label">{l10n.text("clock-device-buffer")}</span>
-                        <span class="form-value">{frames(health.buffer)}</span>
-                    </div>
+            let worst = worst_column(&series, columns);
 
-                    // **The one reading here that answers before anything has
-                    // gone wrong.** Everything under it is a fault that was
-                    // already audible; this is how close the device came to one,
-                    // which is what somebody choosing a buffer size is actually
-                    // asking. Above the counters for that reason: it is the
-                    // reading that is still useful when they are all zero.
+            let lanes = series.iter().map(|s| {
+                let value_color = (s.family.fault() && s.total > 0).then_some("text-danger");
+
+                html! {
                     <div class="form-field">
                         <span class="form-label">
-                            {l10n.text("dsp-device-slack")}
-                            <Help text={l10n.text("dsp-device-slack-hint")} />
+                            {l10n.text(s.name)}
+                            <Help text={l10n.text(&format!("{}-hint", s.name))} />
                         </span>
-                        <span class="form-value">
-                            {match health.slack {
-                                Some(slack) => frames(slack),
-                                // Nothing has been through it yet, which is a
-                                // device with no reading rather than one with no
-                                // room.
-                                None => l10n.text("dsp-unknown"),
-                            }}
+                        <span class="dsp-health-row">
+                            {lane(s, worst, columns)}
+                            <span class={classes!("form-value", value_color)}>
+                                {s.total.to_string()}
+                            </span>
                         </span>
                     </div>
+                }
+            });
 
-                    {for device_counters(health).into_iter().map(row)}
+            // **The two figures that decide whether to open it**, and they are
+            // deliberately not the same kind of number: the slack is how close
+            // this endpoint has come to a fault and answers before anything has
+            // gone wrong, and the total is what has already gone wrong since it
+            // was opened. A device whose slack is comfortable and whose faults
+            // are zero needs no further reading, which is the case this is
+            // condensed for.
+            let slack = match health.slack {
+                Some(slack) => frames(slack),
+                // Nothing has been through it yet, which is a device with no
+                // reading rather than one with no room.
+                None => l10n.text("dsp-unknown"),
+            };
+
+            let counts = DeviceCounts::of_health(health);
+            let faults = device_counters(health.direction, counts)
+                .into_iter()
+                .map(|counter| counter.value)
+                .fold(0u64, u64::saturating_add);
+
+            let summary = html! {
+                {l10n.msg("dsp-device-summary", &args([
+                    ("running", frames(health.period).to_string()),
+                    ("slack", slack.to_string()),
+                    ("faults", faults.to_string()),
+                ]))}
+            };
+
+            html! {
+                <>
+                    {self.section(
+                        ctx,
+                        Section::Device(health.device.clone()),
+                        AttrValue::from(title),
+                        None,
+                        summary,
+                        self.configure(ctx, &health.device),
+                        html! {
+                            <>
+                                // What it is running at, beside what that cost:
+                                // a fault count means nothing without the size
+                                // it was counted at, and the size is the thing
+                                // somebody came here to change.
+                                <div class="form-field">
+                                    <span class="form-label">
+                                        {l10n.text("clock-device-running")}
+                                    </span>
+                                    <span class="form-value">{frames(health.period)}</span>
+                                </div>
+
+                                <div class="form-field">
+                                    <span class="form-label">
+                                        {l10n.text("clock-device-buffer")}
+                                    </span>
+                                    <span class="form-value">{frames(health.buffer)}</span>
+                                </div>
+
+                                // **The one reading here that answers before
+                                // anything has gone wrong.** Everything under it
+                                // is a fault that was already audible; this is
+                                // how close the device came to one, which is
+                                // what somebody choosing a buffer size is
+                                // actually asking. Above the counters for that
+                                // reason: it is the reading that is still useful
+                                // when they are all zero.
+                                <div class="form-field">
+                                    <span class="form-label">
+                                        {l10n.text("dsp-device-slack")}
+                                        <Help text={l10n.text("dsp-device-slack-hint")} />
+                                    </span>
+                                    <span class="form-value">{slack.clone()}</span>
+                                </div>
+
+                                {for lanes}
+                            </>
+                        },
+                    )}
                 </>
             }
         });
 
+        // The desk's counters are drawn against the stretch the chart is pointed
+        // at; a device's totals are since it was opened. That is why the run
+        // stands under its own heading rather than among the readings above:
+        // they answer to the pointer and these do not.
+        //
+        // Its *chart*, though, is on the same columns as everything else — a
+        // device window is a delta like any other, which is exactly what the
+        // per-device buckets were added for.
         html! {
             <>
+                <div class="form-rule" />
+
                 <span class="form-heading">
                     {l10n.text("dsp-devices")}
                     <Help text={l10n.text("dsp-devices-hint")} />
@@ -1128,6 +1657,38 @@ impl Dsp {
 
                 {for rows}
             </>
+        }
+    }
+
+    /// The way through to the page that can actually change what this device is
+    /// running at.
+    ///
+    /// **A reading that names a fault and no way to act on it is half an
+    /// answer.** Every counter under a device says the same thing in the end —
+    /// this endpoint's buffer is the wrong size — and until this the reader had
+    /// to go and find the settings window, pick the audio page, and pick the
+    /// device out of a list by a name the panel was already showing them.
+    ///
+    /// It aims the settings window rather than opening a page of its own, for
+    /// the reason the strip's routing button aims the routing window: the buffer
+    /// size is a *setting* and there is one place settings live.
+    fn configure(&self, ctx: &Context<Self>, device: &str) -> Html {
+        let device = device.to_owned();
+
+        let onclick = ctx
+            .link()
+            .callback(move |_: MouseEvent| Msg::Configure(device.clone()));
+
+        html! {
+            <button
+                type="button"
+                class="btn expander-action"
+                data-test="dsp-device-configure"
+                title={self.l10n.text("dsp-device-configure")}
+                {onclick}
+            >
+                <span class={classes!("icon", WindowKind::Settings.icon())} />
+            </button>
         }
     }
 
@@ -1542,6 +2103,143 @@ impl Dsp {
     }
 }
 
+/// The tallest column any of these series reaches, counting only the families
+/// that are faults.
+///
+/// What every health drawing is scaled against, and floored at one so that a
+/// chart with nothing on it divides by something. Faults only, for the reason
+/// [`Family::Transient`] gives: a chart scaled to include the cycles a source is
+/// silent for while it starts up is a chart whose real faults are a smear along
+/// the bottom.
+fn worst_column(series: &[Series], columns: usize) -> u64 {
+    (0..columns)
+        .map(|column| {
+            series
+                .iter()
+                .filter(|s| s.family.fault())
+                .map(|s| s.values.get(column).copied().unwrap_or_default())
+                .fold(0u64, u64::saturating_add)
+        })
+        .max()
+        .unwrap_or(0)
+        .max(1)
+}
+
+/// A bar's height in a lane of `height`, given what it is scaled against.
+///
+/// **A count that is not zero is never drawn as nothing.** Beside a column that
+/// dropped four hundred, a column that dropped one would round below a pixel —
+/// and that one is still a fault, and finding *where* the faults were is what
+/// the chart is read for. The same rule, and the same floor, the cycle plot's
+/// own gutter follows.
+fn bar_height(value: u64, worst: u64, height: f64) -> f64 {
+    if value == 0 {
+        return 0.0;
+    }
+
+    (height * (value as f64 / worst as f64)).max(height * MIN_GLITCH)
+}
+
+/// The condensed health chart: one stacked bar per column, banded by family.
+///
+/// Read as *when* and *which kind*: the height says how much trouble a stretch
+/// held and the colours say which part of the machine it belonged to, which is
+/// the question that decides where to go and look. Which *counter* it was is one
+/// press further in, and that press is what expanding is.
+fn stacked(series: &[Series], columns: usize) -> Html {
+    let worst = worst_column(series, columns);
+
+    let bars = (0..columns).flat_map(|column| {
+        // Stacked from the foot up in one fixed order, so a column with two
+        // families in it puts them in the same order as every other column: a
+        // stack whose bands changed places would be one where a colour has to
+        // be looked up rather than recognised.
+        let mut y = HEALTH_HEIGHT;
+
+        Family::STACKED
+            .into_iter()
+            .filter_map(|family| {
+                let value = series
+                    .iter()
+                    .filter(|s| s.family == family)
+                    .map(|s| s.values.get(column).copied().unwrap_or_default())
+                    .fold(0u64, u64::saturating_add);
+
+                let height = bar_height(value, worst, HEALTH_HEIGHT);
+
+                if height <= 0.0 {
+                    return None;
+                }
+
+                y -= height;
+
+                let centre = column as f64 * SLOT + SLOT / 2.0;
+
+                Some(html! {
+                    <rect
+                        class={classes!("dsp-health-bar", family.key())}
+                        x={(centre - SLOT * 0.3).to_string()}
+                        y={y.to_string()}
+                        width={(SLOT * 0.6).to_string()}
+                        height={height.to_string()}
+                    />
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+
+    html! {
+        <svg
+            class="dsp-health-plot"
+            viewBox={format!("0 0 {} {HEALTH_HEIGHT}", columns as f64 * SLOT)}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+        >
+            {for bars}
+        </svg>
+    }
+}
+
+/// One counter's own lane, drawn against the same scale as every other lane.
+///
+/// **The same scale, so the lanes can be compared**, which is the whole reason
+/// to break the stack out: a reader wants to know whether the drift counter or
+/// the mix counter is the one that moved, and lanes each scaled to themselves
+/// would draw one event and four hundred at the same height.
+fn lane(series: &Series, worst: u64, columns: usize) -> Html {
+    let bars = (0..columns).filter_map(|column| {
+        let value = series.values.get(column).copied().unwrap_or_default();
+        let height = bar_height(value, worst, LANE_HEIGHT);
+
+        if height <= 0.0 {
+            return None;
+        }
+
+        let centre = column as f64 * SLOT + SLOT / 2.0;
+
+        Some(html! {
+            <rect
+                class={classes!("dsp-health-bar", series.family.key())}
+                x={(centre - SLOT * 0.3).to_string()}
+                y={(LANE_HEIGHT - height).to_string()}
+                width={(SLOT * 0.6).to_string()}
+                height={height.to_string()}
+            />
+        })
+    });
+
+    html! {
+        <svg
+            class="dsp-health-lane"
+            viewBox={format!("0 0 {} {LANE_HEIGHT}", columns as f64 * SLOT)}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+        >
+            {for bars}
+        </svg>
+    }
+}
+
 /// Which column a position across the plot falls in.
 fn column_at(across: f64) -> u64 {
     ((across * COLUMNS as f64) as u64).min(COLUMNS - 1)
@@ -1730,6 +2428,7 @@ mod tests {
                     output_xruns: u64::from(at == 2),
                     ..api::HealthEvent::default()
                 },
+                devices: Vec::new(),
             })
             .collect::<VecDeque<_>>();
 

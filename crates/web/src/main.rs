@@ -343,6 +343,11 @@ struct App {
     /// press that asked so that asking twice is two different values. Never
     /// stored: a graph id is one run of the daemon's.
     inspect: Option<(api::GlobalId, u64)>,
+    /// The device the settings window was last asked to configure, held for the
+    /// reason `config_target` is: there is one settings window. Never stored — a
+    /// device name is a fact about the machine this browser is talking to, and
+    /// the layout it would be stored in is the session's.
+    settings_device: Option<Rc<str>>,
     /// What the last press replaced with what, so the window manager can hand
     /// the replacement the box its predecessor was in. Behind a pointer for the
     /// reason `OpenWindows`'s own field is.
@@ -716,6 +721,7 @@ impl Component for App {
             config_target: None,
             session_target: None,
             inspect: None,
+            settings_device: None,
             retarget: None,
             shown: None,
             meters: MeterConfig::default(),
@@ -2028,7 +2034,7 @@ impl Component for App {
             Msg::PressWindow((id, press)) => {
                 let mut open = (*self.open_windows).clone();
 
-                match press {
+                match &press {
                     Press::Toggle => {
                         if !open.remove(&id) {
                             open.insert(id);
@@ -2039,6 +2045,7 @@ impl Component for App {
                     Press::Show
                     | Press::ShowConfig(_)
                     | Press::ShowSession(_)
+                    | Press::ShowDevice(_)
                     | Press::Inspect(_) => {
                         open.insert(id);
                     }
@@ -2049,20 +2056,20 @@ impl Component for App {
                     // The pair is remembered below so the manager can move it.
                     Press::Retarget(to) => {
                         open.remove(&id);
-                        open.insert(to);
+                        open.insert(*to);
                     }
                 }
 
-                self.retarget = match press {
-                    Press::Retarget(to) => Some(Rc::new((id, to))),
+                self.retarget = match &press {
+                    Press::Retarget(to) => Some(Rc::new((id, *to))),
                     _ => None,
                 };
 
                 // What this press asked to see, which is what gets brought
                 // forward. A press that has just put a window away asked for the
                 // opposite, so it names nothing.
-                self.shown = match press {
-                    Press::Retarget(to) => Some(to),
+                self.shown = match &press {
+                    Press::Retarget(to) => Some(*to),
                     Press::Close => None,
                     Press::Toggle if !open.contains(&id) => None,
                     _ => Some(id),
@@ -2073,14 +2080,20 @@ impl Component for App {
                 // writes the same target into the layout, and clearing this on
                 // every other press would have the two disagree for as long as
                 // the window stayed up.
-                if let Press::ShowConfig(target) = press {
-                    self.config_target = Some(target);
+                if let Press::ShowConfig(target) = &press {
+                    self.config_target = Some(*target);
                 }
 
                 // The same, for the same reason: one session window, aimed
                 // where it was last put.
-                if let Press::ShowSession(session_id) = press {
-                    self.session_target = Some(session_id);
+                if let Press::ShowSession(session_id) = &press {
+                    self.session_target = Some(*session_id);
+                }
+
+                // And one settings window, aimed at the device somebody pressed
+                // through to from its readings.
+                if let Press::ShowDevice(device) = &press {
+                    self.settings_device = Some(device.clone());
                 }
 
                 self.open_windows = Rc::new(open);
@@ -2089,8 +2102,8 @@ impl Component for App {
                 // Stamped with the revision the press bumped, so that pressing
                 // the same object twice is two different answers and the second
                 // press takes you there again.
-                if let Press::Inspect(object) = press {
-                    self.inspect = Some((object, self.open_windows_revision));
+                if let Press::Inspect(object) = &press {
+                    self.inspect = Some((*object, self.open_windows_revision));
                 }
 
                 true
@@ -2238,6 +2251,7 @@ impl Component for App {
             self.config_target,
             self.session_target,
             self.inspect,
+            self.settings_device.clone(),
             self.retarget.clone(),
             self.shown,
             self.onpresswindow.clone(),
@@ -3428,6 +3442,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
             <span
                 class={classes!("toolbar-item", "clickable", color)}
                 {title}
+                data-test="toolbar-dsp"
                 aria-pressed={windows.contains(WindowKind::Dsp).to_string()}
                 onclick={ondsp}
             >

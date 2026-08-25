@@ -1209,7 +1209,14 @@ impl Db {
     }
 
     /// Write one cached value.
-    pub(crate) async fn store_cache(&self, field: api::ConfigField, value: Vec<u8>) -> Result<()> {
+    ///
+    /// **Public for the browser suite**, which is the only caller outside this
+    /// crate and seeds a timing history with it. That is the one thing the DSP
+    /// panel cannot be driven to any other way: the windows it charts come from
+    /// the audio thread, and the suite runs livemix `without_audio` — so a
+    /// history put in through the very door the last run's history comes in
+    /// through is both the honest fixture and a test of the restore itself.
+    pub async fn store_cache(&self, field: api::ConfigField, value: Vec<u8>) -> Result<()> {
         let ops = vec![Op::UpsertCache {
             key: field.key(),
             value,

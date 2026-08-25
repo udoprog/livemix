@@ -112,6 +112,26 @@ dsp-zoom-30m = 30m
 dsp-zoom-60m = 1h
 dsp-zoom-live = Live
 dsp-zoom-live-hint = Follow the newest window again, instead of staying on the stretch that was zoomed into
+# The condensed chart under the cycle plot, on the very same columns: how much
+# trouble each stretch held, and which part of the machine it belonged to.
+dsp-health-summary = { $total ->
+    [0] Nothing went wrong over this stretch
+   *[other] { $total } counted over this stretch
+}
+dsp-family-mix = Mix
+dsp-family-clock = Clocks
+dsp-family-disk = Disk
+dsp-family-transient = Starting up
+# The four cycle figures, folded away until they are asked for. The chart above
+# has already drawn the shape of them.
+dsp-cycles-section = Cycle times
+dsp-cycles-section-hint = What the cycles under this stretch actually came to. The chart above draws them; these are the figures behind it, and the share of a cycle each one is.
+dsp-cycles-summary = { $min } – { $max } over { $count } cycles
+dsp-device-summary = { $running } · { $slack } spare · { $faults ->
+    [0] no faults
+   *[other] { $faults } faults
+}
+dsp-device-configure = Change what this device is running at
 dsp-region = Showing
 dsp-region-hint = What everything below is a reading of. With the pointer off the chart it is the whole of what the chart is showing; with the pointer on a column it is that column alone. Merging is exact, so a column standing for a minute reports the true average and the true spread of that minute, and the slowest cycle in it survives as its own.
 dsp-region-empty = Nothing was measured over this stretch: livemix was not running, or the graph was not.
@@ -122,6 +142,7 @@ dsp-cycles = Cycles measured
 dsp-recent = Glitches, last minute
 dsp-recent-hint = Cycles dropped over the last minute: the same figure the toolbar badge and the system tray are showing, worked out once by the server so that all three agree. It falls back to zero on its own once the machine settles, which is why there is nothing here to dismiss. The counters further down break the same kind of fault out by cause, but over the stretch of the chart rather than over the last minute.
 dsp-health = Health
+dsp-health-hint = What went wrong over the stretch the chart is showing, drawn on the same columns as the cycle times above so that reading straight down a column is reading one moment. The bars are banded by what kind of trouble it was — the mix, the clocks or the disk — which is the question that decides where to go and look. Open it for which counter moved, and when.
 dsp-health-input-xruns = Input xruns
 dsp-health-input-xruns-hint = A connected source that had already been delivering had no audio ready when the cycle ran, so silence was mixed in its place. Usually a source that stalled or fell behind. A source that has not started yet is counted as input inactive instead.
 dsp-health-output-xruns = Output xruns
@@ -1101,6 +1122,11 @@ inspector-port-aside = id { $id } · { $direction }
 
 inspector-bookkeeping = Identifiers
 inspector-bookkeeping-hint = The properties that say which object this is to the audio server rather than anything about what it is: object.serial, object.path, factory.id, client.id, node.id and port.id. Every one of them is on a node and on each of its ports, so they push what actually tells two ports apart down under four lines that are the same everywhere. A rule can still be written against them, which is why they are hidden rather than gone.
+
+## Expandable sections (expander.rs)
+
+expander-open = Show the detail behind this
+expander-close = Put the detail away
 
 ## Server log (logs.rs)
 

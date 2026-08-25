@@ -904,7 +904,17 @@ impl<'a> SharedState<'a> {
         // reached from the audio thread once a second, and a reader holding
         // either of them is a reason to skip a sample rather than to wait. The
         // ring is allocated to its full length at startup and never grows, so
-        // pushing into it allocates nothing; see `TIMINGS_HISTORY`.
+        // pushing into it costs the window's own device list and nothing else;
+        // see `TIMINGS_HISTORY`.
+        //
+        // Read **before** the history lock is taken, and read at all only
+        // because the backend has just written it: `set_device_health` is the
+        // line above this one on the audio thread's own tick, so what is here is
+        // this window's totals rather than the last one's. Taking the two locks
+        // the other way round is the one ordering that could deadlock against a
+        // reader holding `device_health` and asking for the history.
+        let devices = self.inner.device_health.try_lock().map(|open| open.clone());
+
         if let Some(mut history) = self.inner.timings_history.try_lock() {
             if history.samples.len() >= TIMINGS_HISTORY {
                 history.samples.pop_front();
@@ -917,6 +927,33 @@ impl<'a> SharedState<'a> {
             let health = update.health.since(&history.health);
             history.health = update.health;
 
+            // The same arithmetic per device, matched by name rather than by
+            // position: an endpoint that was opened or closed since the last
+            // window moves every entry after it, and a baseline read by position
+            // would then difference one device against another's totals — which
+            // saturates to zero one way and to a burst of invented faults the
+            // other.
+            //
+            // A device with no baseline is one opened inside this window, and
+            // its totals are already the window's own; see `DeviceWindow::since`.
+            let windows = devices
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|device| {
+                    let baseline = history
+                        .devices
+                        .iter()
+                        .find(|was| was.device == device.device);
+
+                    api::DeviceWindow::since(device, baseline)
+                })
+                .collect();
+
+            if let Some(devices) = devices {
+                history.devices = devices;
+            }
+
             history.samples.push_back(api::TimingSample {
                 sum: update.sum,
                 sum_squares: update.sum_squares,
@@ -924,6 +961,7 @@ impl<'a> SharedState<'a> {
                 min: update.min,
                 max: update.max,
                 health,
+                devices: windows,
             });
         }
     }
@@ -936,7 +974,7 @@ impl<'a> SharedState<'a> {
     /// what the sequence is for.
     pub(crate) fn timings_history(&self) -> (u64, Vec<api::TimingSample>) {
         let history = self.inner.timings_history.lock();
-        (history.first, history.samples.iter().copied().collect())
+        (history.first, history.samples.iter().cloned().collect())
     }
 
     /// The windows pushed since `seq`, and where the first of them sits.
@@ -957,7 +995,7 @@ impl<'a> SharedState<'a> {
         let first = seq.clamp(history.first, history.next());
         let skip = (first - history.first) as usize;
 
-        (first, history.samples.iter().skip(skip).copied().collect())
+        (first, history.samples.iter().skip(skip).cloned().collect())
     }
 
     /// Put back a history read out of the cache at startup, numbered as it was
@@ -7504,6 +7542,21 @@ pub(crate) struct TimingsHistory {
     /// here to be subtracted from, so that each window can be stored as what
     /// happened under it alone.
     health: Health,
+    /// The same baseline per device, as each stood at the end of the last window
+    /// pushed. Matched by name rather than by position, because an endpoint
+    /// opened or closed between two windows moves every entry after it.
+    ///
+    /// Replaced whole each window rather than updated per device, which is what
+    /// makes a device that has gone lose its baseline at once. That is the
+    /// answer wanted: one that comes back has been *reopened*, so its totals
+    /// start from zero, and a difference against what it did last time it was
+    /// open would saturate the first window of the new stream to nothing.
+    ///
+    /// A window whose read of the live list was skipped leaves this standing, so
+    /// the next window differences against the last totals actually seen rather
+    /// than against an empty list — a missed read costs a coarser window, never
+    /// an invented burst of faults.
+    devices: Vec<api::DeviceHealth>,
 }
 
 impl TimingsHistory {
@@ -7512,6 +7565,7 @@ impl TimingsHistory {
             samples: VecDeque::with_capacity(TIMINGS_HISTORY),
             first: 0,
             health: Health::default(),
+            devices: Vec::new(),
         }
     }
 

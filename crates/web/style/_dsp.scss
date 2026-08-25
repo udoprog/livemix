@@ -232,6 +232,113 @@
     fill: $plot-danger-color;
 }
 
+// **The health chart**, drawn on the same columns the cycle plot is and standing
+// directly under it, so that reading straight down a column is reading one
+// stretch of time. Stretched to the panel's width the same way, which is what
+// keeps the two aligned at every size without either knowing the other's box.
+.dsp-health {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-sm;
+    min-width: 0;
+}
+
+// A little over a third of the cycle plot's own 6rem: this is read for where the
+// bars are and how tall against each other, which needs far less height than a
+// range, a spread and an average per column do. It shares that plot's ground so
+// the two read as one picture in two panes.
+.dsp-health-plot {
+    display: block;
+    width: 100%;
+    height: 2.25rem;
+    background: $plot-background-color;
+    border-radius: $border-radius;
+}
+
+// One counter's own lane, on the row that names it. Shorter, because a lane
+// holds one series and is read beside the name and the figure on its line.
+.dsp-health-lane {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 1rem;
+}
+
+// The lane and the figure it comes to, on one line: the lane takes the slack so
+// that every figure in a run of counters ends at the same edge, which is what
+// lets the column be read down.
+.dsp-health-row {
+    display: flex;
+    align-items: center;
+    gap: $padding;
+    min-width: 0;
+}
+
+// **Banded by what kind of trouble it is**, which is the whole of what the
+// colours on this chart say; see `components::dsp::Family`. Plot inks rather
+// than the desk's accents, for the reason every other mark on a plot uses them:
+// what a plot is drawn in is the plot's answer and is the same picture on either
+// desk.
+.dsp-family-mix {
+    fill: $plot-danger-color;
+    background: $plot-danger-color;
+}
+
+.dsp-family-clock {
+    fill: $plot-warning-color;
+    background: $plot-warning-color;
+}
+
+.dsp-family-disk {
+    fill: $plot-accent-color;
+    background: $plot-accent-color;
+}
+
+// Not a fault and never in the stack; it has a colour only because the expanded
+// lane that draws it has to be drawn in something, and that something must not
+// be one of the three above.
+.dsp-family-transient {
+    fill: $plot-grid-color;
+    background: $plot-grid-color;
+}
+
+// What each colour on the stack is, and only the ones actually on it: a key
+// naming a band nobody can see is a key that has to be read to discover it says
+// nothing.
+.dsp-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $padding-sm $padding;
+    font-size: $font-size-detail;
+    color: $hint-color;
+}
+
+.dsp-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: $text-gap-sm;
+}
+
+.dsp-legend-swatch {
+    width: 0.75em;
+    height: 0.75em;
+    border-radius: $border-radius-sm;
+}
+
+// The way through to the page that can change what a device is running at,
+// drawn on the section's own head beside the button that opens it. A glyph
+// button, because it is a press *about* the row rather than one of the readings
+// in it — the same shape a titlebar's own buttons take.
+.expander-action {
+    flex: 0 0 auto;
+    padding: 0 $padding-sm;
+
+    > .icon {
+        height: 1em;
+    }
+}
+
 // The glitch count beside the toolbar's DSP icon. Present only when something
 // has actually been dropped, so it reads as an alarm rather than as a reading.
 .toolbar-count {

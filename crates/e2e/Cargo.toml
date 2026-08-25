@@ -39,10 +39,9 @@ tempfile = "3.20.0"
 reqwest = { version = "0.13.4", features = ["blocking", "json"] }
 zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 serde_json = "1.0.150"
-
-[dev-dependencies]
-# Only the persistence test needs this: it is the one test that reads what
-# livemix wrote rather than what it is showing.
+# The suite's own fixtures speak the wire types: a seeded timing history is
+# written as the very `TimingsHistoryEvent` a run of livemix writes, so that the
+# restore and the chart are tested rather than mocked. See `Session::timings`.
 api = { path = "../api" }
 
 # One binary and one entrypoint, in place of libtest's one-binary-per-file and

@@ -76,6 +76,15 @@ pub struct Setup {
     /// workspace. See `livemix::Db::without_tutorial`; every other test starts
     /// with it answered, because nothing underneath it can be pressed.
     pub tutorial: bool,
+    /// Start with an hour of DSP windows already measured, seeded through the
+    /// cache row the *last run's* history comes back in through.
+    ///
+    /// **The one fixture the suite cannot produce by pressing anything.** Every
+    /// window on the DSP chart is written by the audio thread, and a session
+    /// here runs `without_audio` — so a test about that panel is a test about a
+    /// chart with nothing on it unless the history is put there. See
+    /// `Session::timings`.
+    pub timings: bool,
 }
 
 /// Whether the browser is drawn where somebody can watch it.

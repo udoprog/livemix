@@ -108,6 +108,9 @@ pub(crate) use self::dsp::{Band, Dsp, Load, View as DspView};
 mod logs;
 pub(crate) use self::logs::Logs;
 
+mod expander;
+pub(crate) use self::expander::Expander;
+
 mod kind_select;
 pub(crate) use self::kind_select::KindSelect;
 

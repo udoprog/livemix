@@ -20,6 +20,7 @@
 //! is true are not the same thing until the platform has agreed.
 
 use std::mem;
+use std::rc::Rc;
 
 use api::{Direction, GraphConfig, Insertion, SoloConfig, SoloMode, SoloRouting};
 use musli::{Decode, Encode};
@@ -286,6 +287,18 @@ pub(crate) enum Msg {
 pub(crate) struct Props {
     /// The page on show, which is the layout's to decide.
     pub(crate) tab: SettingsTab,
+    /// A device the window has been *aimed* at, by the name it is published
+    /// under, or `None` for a window nobody pointed at one.
+    ///
+    /// **A starting point rather than a controlled value.** Which device the
+    /// audio page is showing is this page's own business once it is up — the
+    /// picker is a control like any other — so this is adopted when it changes
+    /// and never written back. What it is for is the press beside a device's
+    /// readings in the DSP window: that press names an endpoint, and a settings
+    /// window that opened on the right page with nothing picked would be a press
+    /// that got you halfway.
+    #[prop_or_default]
+    pub(crate) device: Option<Rc<str>>,
     /// The meter settings as they currently stand.
     pub(crate) meters: MeterConfig,
     /// How every analyzer is read, as stored.
@@ -433,7 +446,11 @@ impl Component for Settings {
             _view_handle,
             sizes_open: false,
             sizes_anchor: NodeRef::default(),
-            device: String::new(),
+            // Whatever the press that opened this window named, and nothing
+            // where nobody named one: a device's readings are something to go
+            // looking for, so the page starts on none of them unless it was
+            // *sent* to one. See `Props::device`.
+            device: ctx.props().device.as_deref().unwrap_or_default().to_owned(),
             device_sizes_open: false,
             device_sizes_anchor: NodeRef::default(),
             root: NodeRef::default(),
@@ -442,6 +459,27 @@ impl Component for Settings {
             custom_host: false,
             restarting: None,
         }
+    }
+
+    /// **A press that named a device is adopted; a press that named none is
+    /// not.** The aim outlives the press that made it (the window manager keeps
+    /// it so the two cannot disagree), so it arrives again on every later
+    /// render — and adopting it each time would drag the picker back to that
+    /// endpoint every time anything else on the page moved. What is compared is
+    /// therefore the *change*, exactly as the inspector compares its `reveal`.
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        if ctx.props().device != old.device
+            && let Some(device) = ctx.props().device.as_deref()
+        {
+            self.device = device.to_owned();
+
+            // A menu standing open over a row that is now about another device
+            // would be a press landing somewhere nobody aimed it; the same rule
+            // `Msg::PickDevice` keeps.
+            self.device_sizes_open = false;
+        }
+
+        true
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {

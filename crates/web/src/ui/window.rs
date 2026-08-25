@@ -729,7 +729,11 @@ const WINDOW_VERSION: u32 = 2;
 /// press that *names what to look at* (the routes for this port, this effect)
 /// has asked to see that thing, and a window already up is not an answer to
 /// close it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// **Not `Copy`**, since one of these names a device by the string it is
+/// published under. Behind an `Rc` rather than a `String` for the reason
+/// [`Press::Retarget`] is behind one: a press is cloned into a message of every
+/// component that can make one, and the name of a Windows endpoint is a GUID.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Press {
     /// Open it, or put it away if it is already up.
     Toggle,
@@ -748,6 +752,16 @@ pub(crate) enum Press {
     ShowSession(SessionId),
     /// Open the inspector on one particular graph object.
     Inspect(GlobalId),
+    /// Open the settings window on the page that configures one device, with
+    /// that device already picked.
+    ///
+    /// **The device by name, because that is what a device *is* to every layer
+    /// that has an opinion about it**: the health reading names one, the picker
+    /// on the audio page names one, and the stored per-device period is keyed by
+    /// one. An index into whatever list happened to be on screen would be a
+    /// press that lands on a different endpoint the moment something is plugged
+    /// in.
+    ShowDevice(Rc<str>),
     /// Replace the pressed window with another, in its place.
     ///
     /// What a filter names is the window's identity, so narrowing one to a port
@@ -787,6 +801,10 @@ pub(crate) struct OpenWindows {
     /// that asked. Transient like `shown` and unlike `config`: a graph id is
     /// this run of the daemon's, so there is nothing here worth storing.
     inspect: Option<(GlobalId, u64)>,
+    /// The device the settings window was last asked to configure, kept here for
+    /// exactly the reason `config` is: there is one settings window, so what it
+    /// is aimed at cannot be kept beside a window that may not exist yet.
+    device: Option<Rc<str>>,
     /// The window a press just replaced, and what replaced it, so the manager
     /// can hand the new one the box the old one was in. Read once, by the one
     /// thing that acts on it, like `config`.
@@ -820,6 +838,7 @@ impl OpenWindows {
         config: Option<ConfigTarget>,
         session: Option<SessionId>,
         inspect: Option<(GlobalId, u64)>,
+        device: Option<Rc<str>>,
         retarget: Option<Rc<(WindowKind, WindowKind)>>,
         shown: Option<WindowKind>,
         press: Callback<(WindowKind, Press)>,
@@ -831,6 +850,7 @@ impl OpenWindows {
             config,
             session,
             inspect,
+            device,
             retarget,
             shown,
             press,
@@ -994,6 +1014,24 @@ impl OpenWindows {
     #[inline]
     fn inspecting(&self) -> Option<(GlobalId, u64)> {
         self.inspect
+    }
+
+    /// Show one device's settings, opening the window if it is not up.
+    ///
+    /// Opens rather than toggles, for the reason [`OpenWindows::edit`] does: a
+    /// press beside a *different* device is asking to configure that one, and a
+    /// toggle would put the window away in front of somebody who had just asked
+    /// to see it.
+    #[inline]
+    pub(crate) fn configure_device(&self, device: &str) {
+        self.press
+            .emit((WindowKind::Settings, Press::ShowDevice(Rc::from(device))));
+    }
+
+    /// Which device the settings window was last asked to configure.
+    #[inline]
+    fn device_of(&self) -> Option<Rc<str>> {
+        self.device.clone()
     }
 
     #[inline]
@@ -1618,6 +1656,16 @@ struct WinUi {
     /// and changing it writes that window's row rather than the arrangement of
     /// all of them.
     settings_tab: SettingsTab,
+    /// The device the settings window's audio page is aimed at, by the name it
+    /// is published under.
+    ///
+    /// **Not stored**, unlike the tab beside it: a device name belongs to the
+    /// machine livemix is running on and to what was plugged into it at the
+    /// time, so a layout carrying one would put a session back showing a
+    /// picker aimed at an endpoint that may not be there — or, worse, at a
+    /// different one on a different machine looking through the same session.
+    /// See `StoredWinUi`, which leaves it out.
+    settings_device: Option<Rc<str>>,
     /// The strip the edit window is aimed at.
     config_target: Option<ConfigTarget>,
     /// The session the session window is naming.
@@ -1676,6 +1724,7 @@ impl Default for WinUi {
             section: None,
             toggled: BTreeSet::new(),
             settings_tab: SettingsTab::default(),
+            settings_device: None,
             config_target: None,
             session_target: None,
             routing_kinds: RoutingKinds::default(),
@@ -2356,6 +2405,11 @@ impl StoredWindow {
                     section: self.section.map(StoredSection::into_section),
                     toggled: self.toggled.into_iter().map(GlobalId::new).collect(),
                     settings_tab: self.settings_tab,
+                    // Deliberately not stored; see `WinUi::settings_device`. A
+                    // window read back from a layout comes up on the audio page
+                    // with nothing picked, which is where that page starts
+                    // anyway.
+                    settings_device: None,
                     config_target: self.config_target.and_then(StoredConfigTarget::into_target),
                     session_target: self.session_target.and_then(|id| id.parse().ok()),
                     routing_kinds: self.routing_kinds,
@@ -5222,6 +5276,7 @@ impl WindowManager {
             WindowKind::Settings => html! {
                 <Settings
                     tab={ui.settings_tab}
+                    device={ui.settings_device.clone()}
                     meters={ctx.props().meters}
                     analyzer={ctx.props().analyzer}
                     graph={ctx.props().graph}
@@ -6811,6 +6866,22 @@ impl Component for WindowManager {
                         && ui.session_target != Some(session_id)
                     {
                         ui.session_target = Some(session_id);
+                    }
+                }
+
+                // A press that named a device to configure aims the settings
+                // window *and* turns it to the page that can do it: a window
+                // opened on whichever page it was left on, holding an aim it is
+                // not showing, is a press that appeared to do nothing.
+                if let Some(device) = self.open_windows.device_of() {
+                    let id = self.find_or_create(WindowKind::Settings);
+
+                    if let Some(ui) = self.ui_mut(id) {
+                        if ui.settings_device.as_deref() != Some(&*device) {
+                            ui.settings_device = Some(device);
+                        }
+
+                        ui.settings_tab = SettingsTab::Audio;
                     }
                 }
 

@@ -1,6 +1,7 @@
 use core::any::TypeId;
 use std::borrow::Cow;
 use std::fmt;
+use std::mem;
 use std::str::FromStr;
 
 #[cfg(feature = "yew")]
@@ -4158,7 +4159,13 @@ pub struct BusesOrderedEvent {
 /// chart is read for: one slow cycle in an otherwise quiet minute survives a
 /// merge as the merged window's `max`, where an average of averages would bury
 /// it.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+/// **Not `Copy` since the devices joined it**, which is deliberate rather than
+/// merely a consequence: a window is a small allocation now, and every path that
+/// used to copy one has to say that it is cloning a list. The audio thread
+/// already builds a `Vec<DeviceHealth>` on the same one-second tick that pushes
+/// this, so nothing on that path acquired a new *kind* of work — see
+/// `SharedState::update_timings`.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct TimingSample {
     /// The sum of every cycle measured in the window.
     pub sum: u64,
@@ -4186,6 +4193,20 @@ pub struct TimingSample {
     /// could only ever difference two readings that had already been differenced
     /// for it.
     pub health: HealthEvent,
+    /// The same window seen per device, for a backend that opens its own.
+    ///
+    /// **In the window rather than in a ring of its own**, so that one sequence
+    /// numbers both and a column of the chart cannot be showing the desk at one
+    /// moment and a device at another. It also means the zoom is free: merging a
+    /// column merges its devices by the same rule, and a device is matched by
+    /// name so an endpoint that came or went inside a merged stretch still has
+    /// exactly its own troubles under it.
+    ///
+    /// Empty for a graph backend, which has one clock for the whole of itself
+    /// and nothing per device to say — so on PipeWire this costs a window
+    /// nothing at all.
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    pub devices: Vec<DeviceWindow>,
 }
 
 impl TimingSample {
@@ -4199,14 +4220,15 @@ impl TimingSample {
     /// Fold another window into this one, giving the window that spans both.
     ///
     /// Exact, not approximate, which is the property the whole chart rests on.
-    #[inline]
     pub fn merge(&mut self, other: &TimingSample) {
         // Ahead of the tests below, and outside both of the early returns: a
         // glitch counted in a window whose cycles were never timed is still a
         // glitch, and dropping it because the timings beside it were empty is
         // the one way a merged column could report fewer faults than the
-        // windows under it.
+        // windows under it. The devices are folded here for the same reason —
+        // an endpoint's trouble outlives a second in which nothing was timed.
         self.health.merge(&other.health);
+        self.merge_devices(&other.devices);
 
         if other.is_empty() {
             return;
@@ -4216,8 +4238,12 @@ impl TimingSample {
         // and report a fastest cycle that was never measured.
         if self.is_empty() {
             let health = self.health;
-            *self = *other;
+            let devices = mem::take(&mut self.devices);
+
+            self.clone_from(other);
+
             self.health = health;
+            self.devices = devices;
             return;
         }
 
@@ -4226,6 +4252,29 @@ impl TimingSample {
         self.count = self.count.saturating_add(other.count);
         self.min = self.min.min(other.min);
         self.max = self.max.max(other.max);
+    }
+
+    /// Fold another window's devices into these, **matched by name**.
+    ///
+    /// A device livemix opened part-way through a merged stretch appears in only
+    /// some of the windows under it, and one it closed in the rest — so a merge
+    /// that walked the two lists in step would put one endpoint's troubles under
+    /// another's name the moment the lists differed by a single entry.
+    ///
+    /// Linear against a list that is as long as the machine has endpoints, which
+    /// is a handful; a map keyed by a `String` per column would allocate far more
+    /// than the scan costs.
+    fn merge_devices(&mut self, others: &[DeviceWindow]) {
+        for other in others {
+            match self
+                .devices
+                .iter_mut()
+                .find(|device| device.device == other.device)
+            {
+                Some(device) => device.merge(other),
+                None => self.devices.push(other.clone()),
+            }
+        }
     }
 
     /// The mean cycle across the window.
@@ -4420,6 +4469,158 @@ pub struct DeviceHealth {
     ///
     /// `None` until it has been served once.
     pub slack: Option<u32>,
+}
+
+/// One device's troubles **over one published window**, which is what puts it
+/// on the same chart as everything else.
+///
+/// [`DeviceHealth`] is a total since the endpoint was opened, and a total is the
+/// one form that cannot be drawn against time: every column of a chart made from
+/// one would be at least as tall as the column before it, so a device that
+/// glitched once an hour ago would read as glitching still. This is the same
+/// counters differenced window by window ([`DeviceWindow::since`]), which is the
+/// only form that **merges** — and merging exactly is what lets the chart zoom
+/// without losing the moment somebody zoomed in to find. Same argument, same
+/// shape, as [`TimingSample::health`].
+///
+/// The sizes ride along because a count of frames means nothing without them: a
+/// device that dropped forty frames out of a buffer of nine hundred and sixty
+/// and one that dropped forty out of a hundred and twenty are not the same
+/// report.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct DeviceWindow {
+    /// The name it is published under; see [`DeviceHealth::device`]. What ties a
+    /// column here to the device it is about, across a merge and across windows
+    /// in which the endpoint was not open at all.
+    pub device: String,
+    /// Which way audio goes through it. A sink is played *into*, so it is the
+    /// `Input`; the inversion is the graph's own.
+    pub direction: Direction,
+    /// What it was open at over this window, in frames, and how much the buffer
+    /// audio moves through holds. Carried rather than differenced: a size is a
+    /// state and not a count, so a merge takes the **later** of two rather than
+    /// adding them.
+    pub period: u32,
+    pub buffer: u32,
+    /// The least it had in hand at any service in this window, in frames.
+    ///
+    /// A minimum rather than a sum, so a merge takes the smaller of two — the
+    /// worst moment in a stretch is the worst moment in one of its halves.
+    /// `None` is a window in which it was never served, which is not the same as
+    /// one in which it had no room.
+    pub slack: Option<u32>,
+    /// The six counters, each a delta over this window. See [`DeviceHealth`] for
+    /// what every one of them means; they are the same counters and this is the
+    /// same reading, differenced.
+    pub short: u64,
+    pub late: u64,
+    pub discontinuities: u64,
+    pub missed: u64,
+    pub dropped: u64,
+    pub starved: u64,
+}
+
+impl DeviceWindow {
+    /// Every counter added up, which is what a bar's height is drawn from.
+    ///
+    /// All six are faults here, unlike [`HealthEvent::total`], which has one
+    /// counter to leave out: a device has nothing that reads non-zero in the
+    /// ordinary course of starting up.
+    #[inline]
+    pub fn total(&self) -> u64 {
+        let DeviceWindow {
+            device: _,
+            direction: _,
+            period: _,
+            buffer: _,
+            slack: _,
+            short,
+            late,
+            discontinuities,
+            missed,
+            dropped,
+            starved,
+        } = *self;
+
+        short
+            .saturating_add(late)
+            .saturating_add(discontinuities)
+            .saturating_add(missed)
+            .saturating_add(dropped)
+            .saturating_add(starved)
+    }
+
+    /// This device's totals relative to where they stood at the end of the last
+    /// window, which is what one window's worth of trouble *is*.
+    ///
+    /// The sizes and the slack are carried rather than differenced; see the
+    /// fields.
+    pub fn since(health: &DeviceHealth, baseline: Option<&DeviceHealth>) -> DeviceWindow {
+        // A device opened during this window has no baseline, and its totals are
+        // then already the window's own: it counted nothing before it existed.
+        let zero = DeviceHealth {
+            device: health.device.clone(),
+            direction: health.direction,
+            period: health.period,
+            buffer: health.buffer,
+            short: 0,
+            late: 0,
+            discontinuities: 0,
+            missed: 0,
+            dropped: 0,
+            starved: 0,
+            slack: None,
+        };
+
+        let baseline = baseline.unwrap_or(&zero);
+
+        DeviceWindow {
+            device: health.device.clone(),
+            direction: health.direction,
+            period: health.period,
+            buffer: health.buffer,
+            slack: health.slack,
+            short: health.short.saturating_sub(baseline.short),
+            late: health.late.saturating_sub(baseline.late),
+            discontinuities: health
+                .discontinuities
+                .saturating_sub(baseline.discontinuities),
+            missed: health.missed.saturating_sub(baseline.missed),
+            dropped: health.dropped.saturating_sub(baseline.dropped),
+            starved: health.starved.saturating_sub(baseline.starved),
+        }
+    }
+
+    /// Fold another window of the **same device** into this one.
+    ///
+    /// Counts add, sizes take the later, and the slack takes the smaller. The
+    /// caller matches by [`DeviceWindow::device`]; merging two devices would be
+    /// a column that says one endpoint did what two of them did.
+    #[inline]
+    pub fn merge(&mut self, other: &DeviceWindow) {
+        self.short = self.short.saturating_add(other.short);
+        self.late = self.late.saturating_add(other.late);
+        self.discontinuities = self.discontinuities.saturating_add(other.discontinuities);
+        self.missed = self.missed.saturating_add(other.missed);
+        self.dropped = self.dropped.saturating_add(other.dropped);
+        self.starved = self.starved.saturating_add(other.starved);
+
+        // Later wins, and `other` is always the later of the two: a merge walks
+        // the history forwards. A size that changed under a merged column is a
+        // device that was reopened inside it, and what it is running at *now* is
+        // the honest answer to a reading labelled with its size.
+        self.period = other.period;
+        self.buffer = other.buffer;
+        self.direction = other.direction;
+
+        // The worst moment in a stretch is the worst moment in one of its
+        // halves; a window in which it was never served has no worst moment and
+        // must not win over one that has.
+        self.slack = match (self.slack, other.slack) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
 }
 
 /// What every device livemix has open is doing, published together because they

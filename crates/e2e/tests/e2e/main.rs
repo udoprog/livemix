@@ -34,6 +34,7 @@
 
 mod buses;
 mod defaults;
+mod dsp;
 mod eq;
 mod faders;
 mod format;
@@ -60,6 +61,13 @@ e2e::harness! {
     },
     defaults::{
         a_fresh_livemix_comes_up_as_a_desk(desk),
+    },
+    dsp::{
+        the_health_counters_are_a_chart_beside_the_cycle_times(timings),
+        the_health_chart_opens_into_a_lane_per_counter(timings),
+        every_section_starts_shut(timings),
+        each_device_is_a_section_with_a_chart_of_its_own(timings),
+        a_device_leads_to_the_page_that_configures_it(timings),
     },
     eq::{
         a_band_is_sharpened_by_scrolling_its_handle,
