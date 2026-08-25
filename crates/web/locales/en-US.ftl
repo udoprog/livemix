@@ -55,7 +55,7 @@ send-help = A mixer and a surface belong to the session they were made in, so th
 send-copy = Copy it into { $session }, and keep it here
 send-copied = Copied into { $session }
 send-move = Move it into { $session }, so it is no longer here
-send-none = This is the only session there is. Another is made from the picker at the far end of the toolbar.
+send-none = The only session there is. Make another from the toolbar's picker.
 # The one row in this menu that is not a window: the introduction is drawn over
 # the workspace, so there is nothing to toggle and nothing to mark as open.
 windows-help = Help
@@ -134,7 +134,7 @@ dsp-device-summary = { $running }, { $slack } spare, { $faults ->
 dsp-device-configure = Change what this device is running at
 dsp-region = Showing
 dsp-region-hint = What everything below is a reading of. With the pointer off the chart it is the whole of what the chart is showing; with the pointer on a column it is that column alone. Merging is exact, so a column standing for a minute reports the true average and the true spread of that minute, and the slowest cycle in it survives as its own.
-dsp-region-empty = Nothing was measured over this stretch: livemix was not running, or the graph was not.
+dsp-region-empty = Nothing was measured here. livemix or the graph was not running.
 dsp-span = { $from } to { $to }
 dsp-span-now = now
 dsp-span-ago = { $time } ago
@@ -229,7 +229,7 @@ mix-color = What colour this mixer is drawn in wherever it is named
 # so this is where a closed one is opened again and where one is unmade for good.
 mixers-title = Mixers
 mixers-hint = Every mixer in this session. Closing the window one is drawn in leaves the mixer itself alone, so this is where it is found again.
-mixers-none = No mixers yet. Make one here: it starts showing every strip there is, and is narrowed down from its own edit bar.
+mixers-none = No mixers yet. Make one here.
 mixers-open-hint = Show this mixer
 mixers-send-hint = Put this mixer in another session
 mixers-send-title = Send: { $name }
@@ -278,7 +278,7 @@ surface-rows = How many rows the surface reads in, which is how tall one square 
 # than one in a menu and one behind a settings tab.
 surfaces-title = Surfaces
 surfaces-hint = Every control surface in this session. Closing the window one is drawn in leaves the surface itself alone, so this is where it is found again.
-surfaces-none = No surfaces yet. Make one here, or right-click any control and put it on a new one.
+surfaces-none = No surfaces yet. Make one here, or right-click any control.
 surfaces-open-hint = Show this surface
 surfaces-send-hint = Put this surface in another session
 surfaces-send-title = Send: { $name }
@@ -448,8 +448,8 @@ strip-unlink-hint = Stop feeding this into the bus
 
 ## DCAs (dcas.rs)
 
-dca-none = No DCAs yet. Unlock the mixer and add one from the slot at the end of the DCA group.
-dca-rides-none = This DCA is riding nothing yet. Open a port or a bus and add it there.
+dca-none = No DCAs yet. Unlock the mixer to add one.
+dca-rides-none = Riding nothing yet. Add this DCA from a port or a bus.
 dca-unassign = Stop riding { $name }
 
 ## Rotary knobs (rotary.rs)
@@ -582,7 +582,7 @@ clock-devices-hint = What one device is running at, and what it can be asked for
 clock-device = Device
 clock-device-hint = Which device the rows below are about. Sizes are per device because devices differ: a microphone that will not go below 480 frames beside an interface that will take 144 is an ordinary laptop. One you have not given a size of its own runs at the desk's.
 clock-device-pick = Choose a device
-clock-device-none = No devices yet. Either the audio thread has not started, or there is no sound card here that livemix can see.
+clock-device-none = No devices yet. The audio thread has not started, or there is no sound card here.
 # What this device was actually granted when livemix opened it, which is not
 # necessarily what it was asked for: see clock-rounded.
 clock-device-running = Running at
@@ -901,7 +901,7 @@ toolbar-clear-solo = Clear solo
 toolbar-clear-solo-hint = Something is soloed, so this is not the whole mix. Press to take everything out of solo.
 
 # The tracks window: the transport across the top, then a lane per track.
-tracks-empty = Nothing is being recorded. Arm a channel on the mixer and a track appears here.
+tracks-empty = Nothing is being recorded. Arm a channel on the mixer.
 tracks-play = Play
 tracks-stop = Stop
 tracks-record = Record
@@ -1100,8 +1100,8 @@ rules-hint = A link says what to connect to as a rule over the properties a port
 rules-add = Add rule
 rules-add-hint = Add a rule to this channel. It starts matching nothing until you write one.
 rules-none = Nothing is wired to this channel.
-rules-channel-absent = This channel is not on the port right now. These rules are kept, and take effect again if it comes back.
-rules-no-port = This port is no longer here. Open a links window and press the rules button to pick another.
+rules-channel-absent = Not on the port right now. These rules are kept for when it comes back.
+rules-no-port = This port is gone. Pick another from a links window.
 rules-empty = Write a rule, for example: node.name = "Scarlett 2i2" and port.name ~ "^capture_"
 rules-enabled-hint = Whether this rule is wired. Turned off, the rule is kept but nothing is connected.
 rules-disabled = Turned off, so nothing here is connected.
@@ -1138,7 +1138,7 @@ expander-close = Put the detail away
 ## Server log (logs.rs)
 
 logs-hint = What the server has been saying about itself, as it says it. The last few hundred lines of the run in progress; the whole of it, and the runs before it, are in the files.
-logs-empty = Nothing here. Either the server has logged nothing since it started, or nothing it has logged is at this level or holds what is being searched for.
+logs-empty = Nothing at this level, and nothing matching the search.
 logs-count = Showing { $shown } of { $kept } lines
 logs-missed = { $missed } earlier lines are no longer kept here. They are in the files.
 logs-level = Level
