@@ -3071,25 +3071,6 @@ impl Component for Strip {
                 }
 
                 <controls>
-                    // The one fader, drawn to whatever room the group has;
-                    // see [`Slider`]. What a strip says about it is only which
-                    // travel it is on — the drag, the wheel, the modifier snaps
-                    // and the scale are the control's own, so a fader here and
-                    // the same fader on a control surface are one control and
-                    // not two drawings of one number.
-                    if look.fader.is_some() {
-                        <Slider
-                            value={self.gain.get() as i32}
-                            min={0}
-                            max={MAX as i32}
-                            detent={gain::UNARY as i32}
-                            scale={Scale::Fader}
-                            notch={NOTCH}
-                            disabled={ctx.props().disabled}
-                            address={Some(ControlAddress::Strip(target, StripControl::Gain))}
-                            onchange={presses.set_gain.clone()} />
-                    }
-
                     // **Every meter to the right of the fader, in channel
                     // order.** A stereo strip used to put one either side, which
                     // made the pair a frame around the fader rather than a
@@ -3110,6 +3091,25 @@ impl Component for Strip {
                                 class={classes!((!signal).then_some("unavailable"))} />
                         }) }
                     </meters>
+
+                    // The one fader, drawn to whatever room the group has;
+                    // see [`Slider`]. What a strip says about it is only which
+                    // travel it is on — the drag, the wheel, the modifier snaps
+                    // and the scale are the control's own, so a fader here and
+                    // the same fader on a control surface are one control and
+                    // not two drawings of one number.
+                    if look.fader.is_some() {
+                        <Slider
+                            value={self.gain.get() as i32}
+                            min={0}
+                            max={MAX as i32}
+                            detent={gain::UNARY as i32}
+                            scale={Scale::Fader}
+                            notch={NOTCH}
+                            disabled={ctx.props().disabled}
+                            address={Some(ControlAddress::Strip(target, StripControl::Gain))}
+                            onchange={presses.set_gain.clone()} />
+                    }
                 </controls>
 
                 // The bottom row: what is analyzed. Where a strip that is not a
