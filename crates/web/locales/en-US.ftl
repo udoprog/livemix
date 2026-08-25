@@ -988,6 +988,7 @@ tracks-return = Return on stop
 tracks-return-hint = Where the playhead goes when you stop. Back to where the pass began is what you want when rehearsing the same passage; leaving it where it stopped is what you want when you are stopping in order to find a moment.
 toolbar-inspector = Show what the graph publishes: every node, its ports, and their properties
 toolbar-raw = Show what livemix has actually stored, key by key
+toolbar-logs = Show what the server has been logging, as it logs it
 # One question asked both ways round, so it is worded both ways round: the same
 # verb every route in livemix is described with, ends swapped.
 window-routing-port = Routing · { $direction } · { $name }
@@ -1014,6 +1015,7 @@ window-raw-plugin = { $kind } on { $host }
 window-raw-take = take { $id }
 window-raw-recording = recording { $id }
 window-raw-open = Show what is actually stored
+window-logs = Log
 window-session = Session
 window-session-target = Session · { $name }
 window-fx-port = { $direction } · { $name }
@@ -1100,6 +1102,26 @@ inspector-port-aside = id { $id } · { $direction }
 inspector-bookkeeping = Identifiers
 inspector-bookkeeping-hint = The properties that say which object this is to the audio server rather than anything about what it is: object.serial, object.path, factory.id, client.id, node.id and port.id. Every one of them is on a node and on each of its ports, so they push what actually tells two ports apart down under four lines that are the same everywhere. A rule can still be written against them, which is why they are hidden rather than gone.
 
+## Server log (logs.rs)
+
+logs-hint = What the server has been saying about itself, as it says it. The last few hundred lines of the run in progress; the whole of it, and the runs before it, are in the files.
+logs-empty = Nothing here. Either the server has logged nothing since it started, or nothing it has logged is at this level or holds what is being searched for.
+logs-count = Showing { $shown } of { $kept } lines
+logs-missed = { $missed } earlier lines are no longer kept here. They are in the files.
+logs-level = Level
+logs-level-hint = How much is shown. Each level also shows everything more serious than itself, so Error is only what went wrong and Trace is everything the server was asked to write down. What the server writes at all is RUST_LOG's answer, so a level with nothing at it may be one nothing was written at.
+logs-level-error = Error
+logs-level-warn = Warning
+logs-level-info = Info
+logs-level-debug = Debug
+logs-level-trace = Trace
+logs-search = Search
+logs-search-hint = Only the lines holding this, in the message or in the part of livemix that wrote it
+logs-follow = Follow
+logs-follow-hint = Stay at the foot of the log as lines arrive. Scrolling away stops it; scrolling back to the bottom starts it again.
+logs-folder = Open folder
+logs-folder-hint = Show the log files in a file browser, on the machine the server is running on
+
 ## Patchbay toggles (toggle.rs)
 
 toggle-by-rule = Connected by a rule that names other ports too. Open the rules to change it.
@@ -1151,6 +1173,7 @@ err-saving-layout = Saving mixer layout
 err-updating-session = Updating session
 err-forcing-quantum = Setting the graph quantum
 err-importing = Importing a take
+err-reading-logs = Reading the log
 tracks-snap = Land on the playhead, on takes, and on the grid
 tracks-grid = Grid
 tracks-grid-none-hint = Nothing to land on but the playhead and other takes

@@ -19,17 +19,37 @@
 //! directory nobody ever cleans out. So the current run is always
 //! [`CURRENT`], and starting a run pushes the previous one down to `livemix.1.log`
 //! and so on, dropping whatever falls off the end. See [`rotate`].
+//!
+//! # And the tail of it, without a filesystem
+//!
+//! A file is only readable by somebody who can reach the machine's filesystem,
+//! which on Windows means going and finding it, and over the network means not
+//! at all. So the last [`KEEP_LINES`] lines are also kept in memory
+//! ([`RECENT`]), where the websocket can hand them to a page — see
+//! [`api::LogsRequest`] for why they are asked for rather than pushed.
+//!
+//! **The ring is the file's tail and not a second log.** It is filled from the
+//! same events, past the same filter, so a line that is not in the file is not
+//! here either; what it cannot do is go back further than the run's last few
+//! hundred lines, which is exactly what [`api::LogsResponse::missed`] says out
+//! loud.
 
+use std::collections::VecDeque;
 use std::env;
+use std::fmt::{self, Write};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use parking_lot::Mutex as SyncMutex;
+use tracing::field::{Field, Visit};
+use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Context as LayerContext, Layer, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
 /// The file the run in progress writes to.
@@ -47,6 +67,26 @@ const DEFAULT: LevelFilter = LevelFilter::INFO;
 /// few enough that the directory stays something a person can look at. A run's
 /// log is a few tens of kilobytes at the default level.
 const KEEP: usize = 5;
+
+/// How many lines of the run in progress are kept in memory for a page to read.
+///
+/// Bounded because everything livemix holds is; see the root `CLAUDE.md`. A line
+/// is a couple of hundred bytes with its target and its message, so this is
+/// about half a megabyte at worst and rather less in practice — the price of a
+/// mixer that can be asked what it has been saying without anybody finding a
+/// filesystem.
+///
+/// Enough to cover a start-up and whatever went wrong after it. A reader who
+/// needs further back than this has the file, and the page says so.
+const KEEP_LINES: usize = 2000;
+
+/// The tail of this run, as the pages read it.
+///
+/// One ring for the process because there is one subscriber for the process:
+/// this is the subscriber's storage, not a mixer's, and a `livemix` linked into
+/// something that runs several (the browser suite does) still logs through one
+/// `tracing` install.
+static RECENT: Recent = Recent::new();
 
 /// Where livemix writes its logs, or `None` where this user has no data
 /// directory to write them in.
@@ -100,11 +140,16 @@ pub fn init() -> Option<PathBuf> {
     // filter lets through is what gets written; left at its default the
     // formatter clamps at `INFO` first and `RUST_LOG` can only ever make a run
     // quieter.
+    //
+    // The ring goes *under* the filter and beside the formatter, so the tail a
+    // page reads is the tail of the file rather than a second answer: one
+    // `RUST_LOG`, one set of events, two places they land.
     let installed = tracing_subscriber::fmt()
         .with_ansi(false)
         .with_writer(writer)
         .with_max_level(LevelFilter::TRACE)
         .finish()
+        .with(Collector)
         .with(filter())
         .try_init()
         .is_ok();
@@ -120,6 +165,211 @@ pub fn init() -> Option<PathBuf> {
     }
 
     dir
+}
+
+/// The layer that keeps the tail, for a subscriber somebody else is building.
+///
+/// The browser suite is the caller: it installs a subscriber of its own, and
+/// without this the pages it drives would be looking at a log nothing had
+/// written to. Handed out rather than installed here because there is one
+/// subscriber per process and the suite already owns it.
+pub fn collector<S>() -> impl Layer<S>
+where
+    S: Subscriber,
+{
+    Collector
+}
+
+/// Every kept line after `after`, and what is no longer there to be kept.
+///
+/// `after` is a sequence rather than a time; see [`api::LogEntry::seq`].
+pub fn since(after: u64) -> api::LogsResponse {
+    RECENT.since(after)
+}
+
+/// See [`RECENT`]. A ring of the last [`KEEP_LINES`] lines, and the count that
+/// numbers them.
+struct Recent {
+    inner: SyncMutex<Ring>,
+}
+
+struct Ring {
+    lines: VecDeque<api::LogEntry>,
+    /// The sequence the next line will take, counting from one — so `0` is a
+    /// sequence no line has and what "everything you have" is asked with.
+    next: u64,
+}
+
+impl Recent {
+    const fn new() -> Self {
+        Self {
+            inner: SyncMutex::new(Ring {
+                lines: VecDeque::new(),
+                next: 1,
+            }),
+        }
+    }
+
+    fn push(&self, at: u64, level: api::LogLevel, target: &str, message: String) {
+        let mut ring = self.inner.lock();
+
+        let seq = ring.next;
+        ring.next = seq.wrapping_add(1);
+
+        // Before the push rather than after, so the deque never holds more than
+        // it is allowed to and never grows past the capacity it settles at.
+        while ring.lines.len() >= KEEP_LINES {
+            ring.lines.pop_front();
+        }
+
+        ring.lines.push_back(api::LogEntry {
+            seq,
+            at,
+            level,
+            target: target.to_owned(),
+            message,
+        });
+    }
+
+    fn since(&self, after: u64) -> api::LogsResponse {
+        let ring = self.inner.lock();
+
+        // The oldest line still kept. `next` counts from one and `lines` is a
+        // contiguous run ending just before it, so this is arithmetic rather
+        // than a look.
+        let oldest = ring.next.saturating_sub(ring.lines.len() as u64);
+
+        api::LogsResponse {
+            entries: ring
+                .lines
+                .iter()
+                .filter(|entry| entry.seq > after)
+                .cloned()
+                .collect(),
+            // Every sequence after the one asked about that is older than the
+            // oldest line left — which for `after = 0` is everything this run
+            // has already rotated out.
+            missed: oldest.saturating_sub(after.saturating_add(1)),
+            next: ring.next,
+        }
+    }
+}
+
+/// The [`Layer`] that puts an event in [`RECENT`].
+///
+/// It allocates and takes a lock, which is everything the audio thread may not
+/// do — and the audio thread does log, at `debug`, when a cycle goes wrong. That
+/// is safe for the reason it was already safe before this existed: `debug` is
+/// below [`DEFAULT`], so the filter above this layer refuses the event before
+/// either of us is reached, and a run that has turned `RUST_LOG` up far enough
+/// to reach it was already writing those lines to a file through a `Mutex`.
+#[derive(Clone, Copy)]
+struct Collector;
+
+impl<S> Layer<S> for Collector
+where
+    S: Subscriber,
+{
+    fn on_event(&self, event: &Event<'_>, _: LayerContext<'_, S>) {
+        let metadata = event.metadata();
+
+        let mut line = Line::default();
+        event.record(&mut line);
+
+        RECENT.push(
+            now_ms(),
+            level_of(*metadata.level()),
+            metadata.target(),
+            line.finish(),
+        );
+    }
+}
+
+/// What one event *said*, gathered the way the formatter writes it: the message
+/// first, and whatever fields came with it after.
+///
+/// Fields rather than the message alone because half of what livemix logs
+/// carries its subject in one — a port, an endpoint, a period — and a tail
+/// showing "Refused" with no field is a line that answers nothing.
+#[derive(Default)]
+struct Line {
+    message: String,
+    fields: String,
+}
+
+impl Line {
+    /// One field, however it arrived. The two `Visit` methods below differ only
+    /// in how they render a value, so the rule about *where it goes* is written
+    /// once — which is also what makes it something a test can call.
+    ///
+    /// `message` is the field a `tracing::info!("…")` writes its text into, and
+    /// it is the only one not written as `name=value`.
+    fn record(&mut self, name: &str, value: fmt::Arguments<'_>) {
+        if name == "message" {
+            _ = write!(self.message, "{value}");
+            return;
+        }
+
+        if !self.fields.is_empty() {
+            self.fields.push(' ');
+        }
+
+        _ = write!(self.fields, "{name}={value}");
+    }
+
+    /// The message with its fields behind it, which is what a row shows.
+    fn finish(self) -> String {
+        let Line {
+            mut message,
+            fields,
+        } = self;
+
+        if !fields.is_empty() {
+            if !message.is_empty() {
+                message.push(' ');
+            }
+
+            message.push_str(&fields);
+        }
+
+        message
+    }
+}
+
+impl Visit for Line {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        self.record(field.name(), format_args!("{value:?}"));
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.record(field.name(), format_args!("{value}"));
+    }
+}
+
+/// A `tracing` level as the wire says it.
+///
+/// The two sets are the same five words; what differs is that
+/// [`api::LogLevel`] orders them by severity. See it for why.
+fn level_of(level: Level) -> api::LogLevel {
+    match level {
+        Level::ERROR => api::LogLevel::Error,
+        Level::WARN => api::LogLevel::Warn,
+        Level::INFO => api::LogLevel::Info,
+        Level::DEBUG => api::LogLevel::Debug,
+        _ => api::LogLevel::Trace,
+    }
+}
+
+/// Now, in milliseconds since the Unix epoch.
+///
+/// A clock that reports itself as before the epoch answers zero rather than
+/// refusing the line: the line is the point, and a timestamp is what is beside
+/// it.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_millis() as u64)
+        .unwrap_or_default()
 }
 
 /// What this run logs, from [`FILTER`] where it says and [`DEFAULT`] otherwise.
@@ -222,7 +472,7 @@ mod tests {
 
     use tracing::Level;
 
-    use super::{CURRENT, KEEP, parse, previous, rotate};
+    use super::{CURRENT, KEEP, KEEP_LINES, Line, Recent, parse, previous, rotate};
 
     /// **Nothing said means what livemix has always logged.** The variable is
     /// new; the level a plain run writes at is not, and every existing log has
@@ -332,5 +582,99 @@ mod tests {
         rotate(dir.path());
 
         assert_eq!(fs::read_dir(dir.path()).expect("reading it").count(), 0);
+    }
+
+    /// Write `count` lines into a ring of its own, so that a test is not reading
+    /// whatever the rest of the suite happened to log.
+    fn ring(count: u64) -> Recent {
+        let recent = Recent::new();
+
+        for line in 1..=count {
+            recent.push(
+                line,
+                api::LogLevel::Info,
+                "livemix::tests",
+                line.to_string(),
+            );
+        }
+
+        recent
+    }
+
+    /// **A page asks after what it already holds**, and is answered with the
+    /// rest in the order they were written. This is the whole of how a tail
+    /// follows a running mixer: one request per second carrying one number, and
+    /// a quiet second costs an empty list.
+    #[test]
+    fn the_tail_answers_whatever_is_newer_than_the_sequence_asked_after() {
+        let recent = ring(3);
+
+        let all = recent.since(0);
+
+        assert_eq!(
+            all.entries.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            [1, 2, 3],
+            "asking from nothing must answer with everything kept, oldest first"
+        );
+        assert_eq!(all.missed, 0);
+        assert_eq!(all.next, 4, "the run has reached one past its newest line");
+
+        let rest = recent.since(2);
+        assert_eq!(rest.entries.iter().map(|e| e.seq).collect::<Vec<_>>(), [3]);
+
+        // A second in which nothing was logged, which is most of them.
+        assert!(recent.since(3).entries.is_empty());
+        assert_eq!(recent.since(3).next, 4);
+    }
+
+    /// **What rolled out of the ring is counted, not silently skipped.** The
+    /// ring is the file's tail; a page that began mid-sentence without saying so
+    /// would read as a run that started there.
+    #[test]
+    fn a_ring_that_has_rolled_says_how_many_lines_went_with_it() {
+        let over = 5;
+        let recent = ring(KEEP_LINES as u64 + over);
+
+        let all = recent.since(0);
+
+        assert_eq!(all.entries.len(), KEEP_LINES);
+        assert_eq!(
+            all.missed, over,
+            "asking from nothing must count everything this run has already rotated out"
+        );
+        assert_eq!(
+            all.entries.first().map(|e| e.seq),
+            Some(over + 1),
+            "the oldest line kept must be the first one that did not roll out"
+        );
+
+        // A client that fell behind is told how far, rather than being handed a
+        // run of lines that does not continue the one it holds.
+        assert_eq!(recent.since(1).missed, over - 1);
+
+        // And one that did not is told nothing was lost, even though the ring
+        // has rolled plenty.
+        assert_eq!(recent.since(KEEP_LINES as u64).missed, 0);
+    }
+
+    /// **A line is its message *and* what it carried.** Half of what livemix
+    /// logs names its subject in a field, and a tail showing the sentence
+    /// without it is a line that answers nothing.
+    #[test]
+    fn a_line_keeps_the_fields_that_came_with_it() {
+        let mut line = Line::default();
+
+        line.record("message", format_args!("Refused a period"));
+        line.record("frames", format_args!("{}", 480));
+
+        assert_eq!(line.finish(), "Refused a period frames=480");
+
+        // An event with no message at all is its fields, rather than an empty
+        // row with a timestamp on it.
+        let mut bare = Line::default();
+        bare.record("port", format_args!("{}", 7));
+        bare.record("channel", format_args!("{}", 1));
+
+        assert_eq!(bare.finish(), "port=7 channel=1");
     }
 }

@@ -38,6 +38,7 @@ mod eq;
 mod faders;
 mod format;
 mod help;
+mod logs;
 mod mixer;
 mod persistence;
 mod raw_settings;
@@ -236,5 +237,10 @@ e2e::harness! {
         a_rule_can_be_written_in_the_manual(tutorial),
         the_patchbay_offers_to_adopt_a_link_somebody_else_made(tutorial),
         a_demo_has_something_going_through_it(tutorial),
+    },
+    logs::{
+        a_line_logged_while_the_window_is_open_arrives_in_it,
+        a_level_shows_everything_at_least_that_serious,
+        a_search_is_taken_back_by_the_button_beside_it,
     },
 }

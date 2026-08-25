@@ -609,6 +609,12 @@ api::define! {
         impl Request for OpenLogsRequest;
         type Response<'de> = Empty;
     }
+
+    pub type Logs;
+    impl Endpoint for Logs {
+        impl Request for LogsRequest;
+        type Response<'de> = LogsResponse;
+    }
 }
 
 macro_rules! id {
@@ -6117,6 +6123,130 @@ pub struct RestartRequest;
 /// it.
 #[derive(Debug, Encode, Decode)]
 pub struct OpenLogsRequest;
+
+/// How serious one line of the log is.
+///
+/// **Ordered by severity, most severe first**, so "at least this serious" is one
+/// comparison (`entry.level <= chosen`) rather than a table. That is the
+/// opposite of `tracing::Level`'s own ordering, which puts `TRACE` lowest
+/// because it orders by *verbosity*; the filter a reader sets is about severity,
+/// and the type it is compared with should say so.
+///
+/// No `Unknown` sentinel, unlike the enums stored in a column: nothing writes
+/// one of these down. A level is read off a `tracing` event and put straight on
+/// the wire, so there is no row that could come back holding a level this build
+/// has never heard of.
+#[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LogLevel {
+    #[musli(Text, name = "error")]
+    Error,
+    #[musli(Text, name = "warn")]
+    Warn,
+    #[musli(Text, name = "info")]
+    #[default]
+    Info,
+    #[musli(Text, name = "debug")]
+    Debug,
+    #[musli(Text, name = "trace")]
+    Trace,
+}
+
+impl LogLevel {
+    /// Every level, most serious first, which is the order a filter offers them
+    /// in: the answers below one are the ones it also lets through.
+    pub const ALL: [LogLevel; 5] = [
+        LogLevel::Error,
+        LogLevel::Warn,
+        LogLevel::Info,
+        LogLevel::Debug,
+        LogLevel::Trace,
+    ];
+
+    /// What this level is called where a name is wanted rather than a
+    /// translation: the `data-level` a browser test reads, and the word the
+    /// stylesheet colours a row by.
+    ///
+    /// The same spelling as the wire name, and deliberately not a translated
+    /// one — `WARN` is what the log file says and what everything that reads a
+    /// log expects.
+    pub const fn key(self) -> &'static str {
+        match self {
+            LogLevel::Error => "error",
+            LogLevel::Warn => "warn",
+            LogLevel::Info => "info",
+            LogLevel::Debug => "debug",
+            LogLevel::Trace => "trace",
+        }
+    }
+}
+
+/// One line the running server has logged.
+///
+/// The same four things a line in the log file carries — when, how serious,
+/// which part of livemix said it, and what it said — because a page showing
+/// anything else would be a second, disagreeing account of the same run.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct LogEntry {
+    /// Where this line falls in the run, counted from one.
+    ///
+    /// **What a client asks *after*.** Not the timestamp: two lines can share a
+    /// millisecond, and a clock that steps backwards would then hide whatever it
+    /// stepped over.
+    pub seq: u64,
+    /// When it was logged, in milliseconds since the Unix epoch.
+    ///
+    /// The server's clock, since it is the server's log. Rendered in the
+    /// reader's own zone by the browser, which is the one end that knows what
+    /// that is.
+    pub at: u64,
+    pub level: LogLevel,
+    /// Which part of livemix said it: `livemix::audio`, `livemix::web`. The
+    /// `tracing` target, which is also what `RUST_LOG` names.
+    pub target: String,
+    /// The line itself, with any fields the event carried appended to it.
+    pub message: String,
+}
+
+/// Ask for whatever the running server has logged since [`LogsRequest::after`].
+///
+/// **Asked for rather than broadcast**, like a take's waveform and unlike
+/// everything that makes up the model. Two reasons, and the second is the one
+/// that settles it:
+///
+/// - Nobody is reading the log most of the time, and a line pushed to every
+///   connected browser to be dropped is the wire carrying a diagnostic nothing
+///   asked about.
+/// - **A broadcast log can feed itself.** Sending to a socket is something that
+///   can fail, and a failure is something livemix logs; a log line that causes a
+///   send would then cause a line. Polling breaks that: what a poll writes lands
+///   in the ring for the *next* poll, and the next poll happens because a timer
+///   said so rather than because a line was written.
+#[derive(Debug, Encode, Decode)]
+pub struct LogsRequest {
+    /// The last sequence the asker already holds; `0` for everything kept.
+    pub after: u64,
+}
+
+/// The tail of the log, and what is no longer in it.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct LogsResponse {
+    /// Every kept line after the sequence asked for, oldest first.
+    pub entries: Vec<LogEntry>,
+    /// How many lines after that sequence the server no longer keeps.
+    ///
+    /// The ring is a tail; the file is the whole run. This is the difference,
+    /// and it is what lets a page say so rather than quietly beginning
+    /// mid-sentence. Asking from `0` answers with everything this run has
+    /// already rotated out.
+    pub missed: u64,
+    /// The sequence this run has reached — one past its newest line.
+    ///
+    /// Reported even when nothing is being sent, because it is what tells a
+    /// **restarted server** from a quiet one: a client whose `after` is beyond
+    /// this is holding another process's log and starts over. Nothing else
+    /// says so — a reconnect looks the same either way.
+    pub next: u64,
+}
 
 /// Where this server is listening, and what it could listen on instead.
 ///

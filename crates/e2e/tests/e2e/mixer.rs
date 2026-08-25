@@ -1554,6 +1554,9 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
     // a row saying "New mixer" is a row with no way back to the mixer built
     // yesterday.
     //
+    // The last section is three answers about livemix itself, in that order:
+    // what it knows, what it stored, and what it has been saying.
+    //
     // Help is last and is the one row here that is not a window: there is no
     // panel to open, so nothing marks it and pressing it puts the manual over
     // the workspace. See `help.rs`.
@@ -1570,6 +1573,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
                 "Inspector",
                 "Settings",
                 "Stored settings",
+                "Log",
                 "Help",
             ],
         )

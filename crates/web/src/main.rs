@@ -3323,6 +3323,14 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                             "toolbar-raw",
                         )}
 
+                        // What livemix has been *saying*, which is the third of
+                        // the same offer and the one that answers "why did it
+                        // do that" rather than "what is it holding". Here
+                        // because on a desktop launch — and on Windows always —
+                        // the file it is the tail of is somewhere nobody would
+                        // find without being told the path.
+                        {window_entry(WindowKind::Logs, "window-logs", "toolbar-logs")}
+
                         // **The one row here that is not a window.** Help is
                         // drawn over the workspace rather than docked in it, so
                         // there is nothing to toggle and nothing to mark as

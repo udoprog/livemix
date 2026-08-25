@@ -56,7 +56,7 @@ use yew::prelude::*;
 
 use crate::components::{
     AnalyzerConfig, AnalyzerRange, Attack, Config, ConfigTarget, Confirm, Dsp, DspView, FIRST_VIEW,
-    Feeding, Flow, GraphLinks, Inspector, MeterConfig, Mix, MixView, MixViewId, Plugins,
+    Feeding, Flow, GraphLinks, Inspector, Logs, MeterConfig, Mix, MixView, MixViewId, Plugins,
     PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section, SessionConfig, Settings,
     SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks,
 };
@@ -174,6 +174,12 @@ pub(crate) enum WindowKind {
     /// thing that cannot be. Watching the load while adding the plugin that
     /// causes it meant closing the load to reach the plugin.
     Dsp,
+    /// What the server has been saying about itself: the tail of the run's log.
+    ///
+    /// One of it, and unaimed. There is one log, and the filter over it is a
+    /// mode rather than a subject — which is what tells this from the windows
+    /// that carry what they are showing in their identity.
+    Logs,
     /// What one session *is*: its name, the colours the picker draws it in, who
     /// is in it, and the button that unmakes it.
     ///
@@ -1047,6 +1053,11 @@ impl WindowKind {
             // Taller than it is wide: it is a list read down, and a property
             // value is a line of text that would rather wrap than be cut.
             WindowKind::Inspector => (560.0, 720.0),
+            // Wide, because a line of a log is a line: a stamp, a level, a
+            // target and then a sentence, and one that wraps is one whose
+            // columns stop lining up. Deep enough that a fault and what led to
+            // it are on screen together.
+            WindowKind::Logs => (896.0, 560.0),
             // The same shape, and for the same reason: a key against a payload,
             // read down. Wider, because a payload is JSON on one line.
             WindowKind::Raw(_) => (672.0, 720.0),
@@ -1101,6 +1112,7 @@ impl WindowKind {
                 AttrValue::from(format!("rules:link:{link}"))
             }
             WindowKind::Inspector => AttrValue::Static("inspector"),
+            WindowKind::Logs => AttrValue::Static("logs"),
             WindowKind::Raw(target) => AttrValue::from(format!("raw:{}", raw_token(target))),
             WindowKind::Dsp => AttrValue::Static("dsp"),
             WindowKind::Graph(graph) => AttrValue::from(format!(
@@ -1227,6 +1239,10 @@ impl WindowKind {
             // A ruler is only readable if the whole of it is on screen at once,
             // which is the same reason the matrices are here.
             | WindowKind::Tracks
+            // And a log line is a line: a stamp, a level, a target and a
+            // sentence, which in a panel a strip wide is four wrapped rows
+            // whose columns no longer line up with the ones above them.
+            | WindowKind::Logs
             => DockSide::Center,
             _ => DockSide::Right,
         }
@@ -1258,6 +1274,11 @@ impl WindowKind {
             // What this is *for* is reading a graph object's properties, and a
             // list is what it draws.
             WindowKind::Inspector => "list-bullet",
+            // A page of writing, which is what a log is and what the file it is
+            // the tail of holds. Not the inspector's list: both are read down,
+            // and which of the two a button opens is exactly what an icon
+            // answers.
+            WindowKind::Logs => "document-text",
             // What is in the database, which is what a stack of discs has meant
             // for as long as there have been databases. Not the inspector's
             // list: both show a name against a value, and the question of which
@@ -1303,6 +1324,7 @@ impl WindowKind {
             WindowKind::Dsp => l10n.text("window-dsp"),
             WindowKind::Session => l10n.text("window-session"),
             WindowKind::Inspector => l10n.text("window-inspector"),
+            WindowKind::Logs => l10n.text("window-logs"),
             // Named after the row it is showing, the way the links window is
             // named after the port: that is what tells two of them apart, and it
             // is the one window whose subject can be anything on the desk.
@@ -1875,6 +1897,10 @@ enum StoredWindowKind {
     /// the reason `Surface` gives: rows are per window, and no *existing* row is
     /// read wrongly by the variant existing.
     Raw,
+    /// The tail of the server's log. Unaimed, and holding no filter: what it is
+    /// showing is a mode somebody turned on to answer one question. No version
+    /// bump for the reason `Surface` gives.
+    Logs,
 }
 
 /// A routing window's filter, as stored.
@@ -2124,6 +2150,7 @@ impl StoredWindow {
             WindowKind::Dsp => (StoredWindowKind::Dsp, None),
             WindowKind::Session => (StoredWindowKind::Session, None),
             WindowKind::Inspector => (StoredWindowKind::Inspector, None),
+            WindowKind::Logs => (StoredWindowKind::Logs, None),
             WindowKind::Raw(target) => {
                 raw = Some(target);
                 (StoredWindowKind::Raw, None)
@@ -2240,6 +2267,7 @@ impl StoredWindow {
             StoredWindowKind::Dsp => WindowKind::Dsp,
             StoredWindowKind::Session => WindowKind::Session,
             StoredWindowKind::Inspector => WindowKind::Inspector,
+            StoredWindowKind::Logs => WindowKind::Logs,
             // A row with no aim in it is the machine's own settings, which is
             // where this window started and where it opens from the windows
             // menu.
@@ -5253,6 +5281,7 @@ impl WindowManager {
             WindowKind::Dsp => html! {
                 <Dsp view={ui.dsp_view} onview={self.on_dsp_view.clone()} />
             },
+            WindowKind::Logs => html! { <Logs /> },
             WindowKind::Rules(rules) => html! { <Rules filter={rules} /> },
             WindowKind::Raw(target) => html! { <Raw {target} /> },
             WindowKind::Inspector => {

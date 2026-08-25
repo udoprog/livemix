@@ -105,6 +105,9 @@ pub(crate) use self::raw::Raw;
 mod dsp;
 pub(crate) use self::dsp::{Band, Dsp, Load, View as DspView};
 
+mod logs;
+pub(crate) use self::logs::Logs;
+
 mod kind_select;
 pub(crate) use self::kind_select::KindSelect;
 

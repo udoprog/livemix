@@ -39,6 +39,8 @@ use std::time::Instant;
 use anyhow::Result;
 use clap::Parser;
 use futures_util::stream::{FuturesUnordered, StreamExt};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::driver::Engine;
 
@@ -221,7 +223,15 @@ impl Suite {
 
         _ = HEADED.set(options.headed);
         _ = ENGINE.set(engine);
-        _ = tracing_subscriber::fmt::try_init();
+        // The suite's own subscriber, plus the ring the log window reads. A
+        // livemix started in-process logs through whatever this process
+        // installed, so without the layer the window under test would be
+        // looking at a log nothing had written to — and a test that asserted
+        // "there are no lines" would pass for the wrong reason.
+        _ = tracing_subscriber::fmt()
+            .finish()
+            .with(livemix::logging::collector())
+            .try_init();
 
         // And the driver itself once, for the reason the frontend is built once:
         // a download the first test tripped over would look like that test being

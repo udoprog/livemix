@@ -2398,6 +2398,16 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
+            api::Request::Logs => {
+                let Some(request) = incoming.read::<api::LogsRequest>() else {
+                    return Ok(());
+                };
+
+                // Straight out of the subscriber's own ring: nothing about the
+                // log is part of the model, so this is the one request answered
+                // without shared state being touched at all.
+                outgoing.write(crate::logging::since(request.after));
+            }
             api::Request::AddGraphLink => {
                 let Some(request) = incoming.read::<api::AddGraphLinkRequest>() else {
                     return Ok(());

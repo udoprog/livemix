@@ -4995,6 +4995,48 @@ impl Global {
         self.send(Message::UpdatingConfig, api::OpenLogsRequest);
     }
 
+    /// Ask for whatever the server has logged since `after`.
+    ///
+    /// Asked for rather than broadcast, and polled by the one window showing it;
+    /// see [`api::LogsRequest`] for why a log that pushed itself could feed
+    /// itself. Nothing here is kept in the model: the tail belongs to the window
+    /// reading it, so closing the window is the whole of forgetting it.
+    pub(crate) fn logs(&self, after: u64, on_logs: Callback<api::LogsResponse>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::LogsRequest { after })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::LogsResponse>()) {
+                            Ok(response) => on_logs.emit(response),
+                            Err(error) => {
+                                state.errors.emit(Error::new(Message::ReadingLogs, error))
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Store one of an effect's parameters, applying it here as it goes.
     ///
     /// The local write is the point. A gesture is often several edits computed
