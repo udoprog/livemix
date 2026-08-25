@@ -1,23 +1,25 @@
 use std::fmt::Write;
-use std::net::SocketAddr;
 use std::panic::{self, AssertUnwindSafe};
 use std::pin::pin;
-use std::process::{ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures_util::FutureExt;
 use thirtyfour::common::types::ElementRect;
 use thirtyfour::prelude::*;
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{self, Duration};
 
 mod dist;
+mod driver;
+mod fetch;
 pub mod harness;
+
+pub use self::driver::Engine;
+
+use self::driver::Driver;
 
 pub mod prelude {
     pub use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -30,12 +32,12 @@ pub mod prelude {
 
 /// One browser, kept for as long as there are tests to run in it.
 ///
-/// **The expensive thing here is Firefox starting**, and nothing in a test's
+/// **The expensive thing here is the browser starting**, and nothing in a test's
 /// setup requires a fresh one: each test is served by a livemix of its own on a
 /// port of its own, and a port is a *different origin*, so the page, its state
 /// and even its local storage are new the moment the browser is pointed at it.
 /// Starting one per test was three quarters of the suite's wall clock spent
-/// proving that Firefox can start.
+/// proving that a browser can start.
 ///
 /// What does have to be undone between tests is what the last one did to the
 /// window, which is [`Self::reset`]. A test that leaves the browser in a state
@@ -43,36 +45,39 @@ pub mod prelude {
 /// browser away on a failure rather than handing the next test something it
 /// cannot describe.
 pub(crate) struct Browser {
-    geckodriver: GeckoDriver,
+    webdriver: Driver,
     driver: TestDriver,
-    /// Whatever geckodriver has said since it was last read, kept here so the
-    /// buffers are not reallocated per test.
+    /// Whatever the WebDriver server has said since it was last read, kept here
+    /// so the buffers are not reallocated per test.
     stdout: String,
     stderr: String,
 }
 
 impl Browser {
-    /// Start a geckodriver and the one browser it drives.
+    /// Start a WebDriver server and the one browser it drives.
+    ///
+    /// **Which browser is the run's to decide and not any test's**; see
+    /// [`crate::driver`]. The same is true of whether it is drawn where somebody
+    /// can watch it, which is why both are asked here rather than carried
+    /// through every test body to reach the one line that wants them.
     pub(crate) async fn open() -> Result<Self> {
+        let engine = crate::harness::engine();
+
         let mut stdout = String::new();
-        let geckodriver = GeckoDriver::new(&mut stdout).await?;
+        let webdriver = Driver::new(engine, &mut stdout).await?;
 
-        tracing::info!("Geckodriver address: {:?}", geckodriver.address);
+        tracing::info!(
+            "{} address: {:?}",
+            webdriver.engine().driver(),
+            webdriver.address
+        );
 
-        let mut caps = DesiredCapabilities::firefox();
+        let caps = engine.capabilities(crate::harness::headed())?;
 
-        // Headless unless the run asked to watch it; see `harness::headed`.
-        // Which is a fact about the *run* and not about any session, so it is
-        // asked here rather than carried through every test body to reach the
-        // one line that wants it.
-        if !crate::harness::headed() {
-            caps.add_arg("--headless")?;
-        }
-
-        let driver = WebDriver::new(&format!("http://{}", geckodriver.address), caps).await?;
+        let driver = WebDriver::new(&format!("http://{}", webdriver.address), caps).await?;
 
         Ok(Self {
-            geckodriver,
+            webdriver,
             driver: TestDriver {
                 inner: driver,
                 wait_timeout: WAIT_TIMEOUT,
@@ -98,8 +103,8 @@ impl Browser {
     /// Take the browser and its driver down.
     pub(crate) async fn close(mut self) -> Result<()> {
         let result = self.driver.inner.quit().await;
-        self.geckodriver.kill().await?;
-        _ = self.geckodriver.wait().await?;
+        self.webdriver.kill().await?;
+        _ = self.webdriver.wait().await?;
         result?;
         Ok(())
     }
@@ -159,7 +164,7 @@ pub(crate) async fn run_one(
     Ok(())
 }
 
-/// The test itself, against a deadline and with geckodriver's output being read
+/// The test itself, against a deadline and with the driver's output being read
 /// the whole time.
 ///
 /// A panic is caught and re-raised on the other side of the teardown: a test
@@ -173,14 +178,18 @@ async fn drive_one(
     let mut timeout = pin!(time::sleep(TEST_TIMEOUT));
 
     // Taken apart rather than borrowed whole: the test holds the driver for as
-    // long as it runs, and geckodriver's pipes have to be read the whole time or
-    // they fill up and stop the process writing into them.
+    // long as it runs, and the WebDriver server's pipes have to be read the
+    // whole time or they fill up and stop the process writing into them.
     let Browser {
-        geckodriver,
+        webdriver,
         driver,
         stdout,
         stderr,
     } = browser;
+
+    // What to call it in the log, which is the one place the engine is worth
+    // naming: two runs of the suite on one machine differ in exactly this.
+    let name = webdriver.engine().driver();
 
     let outcome = {
         let task = AssertUnwindSafe(start(driver, session)).catch_unwind();
@@ -194,19 +203,19 @@ async fn drive_one(
                 result = task.as_mut() => {
                     break Ok(result);
                 }
-                result = geckodriver.io(stdout, stderr) => {
+                result = webdriver.io(stdout, stderr) => {
                     let (a, b) = result?;
 
                     if a == 0 && b == 0 {
-                        break Err("geckodriver output ended");
+                        break Err("the WebDriver server's output ended");
                     }
 
                     if !stdout.is_empty() {
-                        tracing::trace!("geckodriver stdout: {}", stdout.trim());
+                        tracing::trace!("{name} stdout: {}", stdout.trim());
                     }
 
                     if !stderr.is_empty() {
-                        tracing::warn!("geckodriver stderr: {}", stderr.trim());
+                        tracing::warn!("{name} stderr: {}", stderr.trim());
                     }
                 }
             }
@@ -1512,73 +1521,6 @@ impl Session {
         let path = dir.path().join(name);
         std::fs::write(&path, &wav)?;
         Ok(path)
-    }
-}
-
-const GECKODRIVER: &str = "geckodriver";
-
-struct GeckoDriver {
-    process: Child,
-    stdout: BufReader<ChildStdout>,
-    stderr: BufReader<ChildStderr>,
-    address: SocketAddr,
-}
-
-impl GeckoDriver {
-    async fn new(buf: &mut String) -> Result<Self> {
-        let mut process = Command::new(GECKODRIVER)
-            .args(["--port", "0"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .stdin(Stdio::null())
-            .spawn()
-            .with_context(|| anyhow!("Failed to spawn {GECKODRIVER}"))?;
-
-        let mut stdout = BufReader::new(process.stdout.take().context("missing stdout")?);
-        let stderr = BufReader::new(process.stderr.take().context("missing stderr")?);
-
-        stdout.read_line(buf).await?;
-
-        let Some(n) = buf.find("Listening on ") else {
-            bail!("Failed to receive address from {GECKODRIVER}");
-        };
-
-        let address = str::parse::<SocketAddr>(buf[n..]["Listening on ".len()..].trim())?;
-
-        Ok(Self {
-            process,
-            stdout,
-            stderr,
-            address,
-        })
-    }
-
-    #[inline]
-    async fn io(&mut self, stdout: &mut String, stderr: &mut String) -> Result<(usize, usize)> {
-        stdout.clear();
-        stderr.clear();
-
-        tokio::select! {
-            n = self.stdout.read_line(stdout) => {
-                let n = n?;
-                Ok((n, 0))
-            }
-            n = self.stderr.read_line(stderr) => {
-                let n = n?;
-                Ok((0, n))
-            }
-        }
-    }
-
-    #[inline]
-    async fn kill(&mut self) -> Result<()> {
-        self.process.kill().await?;
-        Ok(())
-    }
-
-    #[inline]
-    async fn wait(&mut self) -> Result<ExitStatus> {
-        Ok(self.process.wait().await?)
     }
 }
 

@@ -32,6 +32,13 @@ clap = { version = "4.5", features = ["derive"] }
 # The one file this suite puts on a disk, and it is not livemix's: an import goes
 # through a file input, which the browser opens itself. See `Session::write_wav`.
 tempfile = "3.20.0"
+# Fetching a chromedriver matched to the Chrome that is installed; see `fetch.rs`.
+# Blocking, and deliberately: it happens once, before the runtime is built, with
+# nothing else to get on with in the meantime. `thirtyfour` already brings
+# `reqwest` and `crates/tools` already brings `zip`, so neither is a new tree.
+reqwest = { version = "0.13.4", features = ["blocking", "json"] }
+zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
+serde_json = "1.0.150"
 
 [dev-dependencies]
 # Only the persistence test needs this: it is the one test that reads what

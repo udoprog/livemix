@@ -7,8 +7,8 @@
 //! three things this suite cannot afford to have decided for it:
 //!
 //! - **How many browsers are alive at once.** Every test here starts a
-//!   geckodriver, a Firefox and a livemix server, so libtest's "one thread per
-//!   core" is "sixteen browsers" on a workstation. The suite's timeouts had
+//!   WebDriver server, a browser and a livemix server, so libtest's "one thread
+//!   per core" is "sixteen browsers" on a workstation. The suite's timeouts had
 //!   already been stretched twice to cover a machine loaded by its own test
 //!   run, and the failures that remained were the ones that happen to whichever
 //!   test was unlucky. Here it is one number, [`Options::parallel`].
@@ -39,6 +39,8 @@ use std::time::Instant;
 use anyhow::Result;
 use clap::Parser;
 use futures_util::stream::{FuturesUnordered, StreamExt};
+
+use crate::driver::Engine;
 
 /// One test's own future, borrowing the browser and the server it was handed.
 ///
@@ -82,6 +84,12 @@ pub struct Setup {
 /// `Session::new`.
 static HEADED: OnceLock<bool> = OnceLock::new();
 
+/// Which browser this run drives, decided once for the same reason.
+///
+/// Set by [`Suite::try_run`] before anything is started, so that a machine with
+/// neither driver is told so once rather than per test.
+static ENGINE: OnceLock<Engine> = OnceLock::new();
+
 /// Whether this run shows the browser.
 ///
 /// `E2E_HEADED` is the same switch for somebody who is running the binary
@@ -93,6 +101,49 @@ pub(crate) fn headed() -> bool {
     }
 
     std::env::var_os("E2E_HEADED").is_some_and(|value| value != "0" && value != "false")
+}
+
+/// Which browser this run drives.
+///
+/// Falls back to detection for a caller that reached here without going through
+/// [`Suite::run`], which is nothing today and is one line rather than a panic.
+pub(crate) fn engine() -> Engine {
+    match ENGINE.get() {
+        Some(&engine) => engine,
+        None => Engine::detect().unwrap_or(Engine::Firefox),
+    }
+}
+
+/// What `--browser` and `E2E_BROWSER` between them say, or detection where
+/// neither does.
+///
+/// **A named engine is taken at its word, and a missing driver for it is an
+/// error rather than a fallback.** Somebody who says `--browser chrome` on a
+/// machine with only geckodriver has asked a question, and quietly answering it
+/// with the other browser is how a suite comes to report a pass for an engine it
+/// never ran.
+fn choose(named: Option<Engine>) -> Result<Engine> {
+    let named = match named {
+        Some(engine) => Some(engine),
+        None => match std::env::var("E2E_BROWSER") {
+            Ok(value) => Some(value.parse::<Engine>()?),
+            Err(_) => None,
+        },
+    };
+
+    let Some(engine) = named else {
+        return Engine::require();
+    };
+
+    if !engine.available() && !engine.browser_present() {
+        anyhow::bail!(
+            "--browser {engine} needs {driver}, and neither it nor a {engine} to \
+             fetch one for is on this machine.",
+            driver = engine.driver()
+        );
+    }
+
+    Ok(engine)
 }
 
 /// The tests this run may choose from, in the order they were declared.
@@ -163,8 +214,21 @@ impl Suite {
             return Ok(true);
         }
 
+        // Before anything is started, so a machine with no driver at all is told
+        // what to install once — rather than every test in the run failing on a
+        // spawn error naming one binary.
+        let engine = choose(options.browser)?;
+
         _ = HEADED.set(options.headed);
+        _ = ENGINE.set(engine);
         _ = tracing_subscriber::fmt::try_init();
+
+        // And the driver itself once, for the reason the frontend is built once:
+        // a download the first test tripped over would look like that test being
+        // slow, and every other test would trip over it concurrently. After the
+        // subscriber, so that it can say what it is doing.
+        let driver = engine.provision()?;
+        tracing::info!("Driving {engine} with {}", driver.display());
 
         // One thread, because nothing here computes: every test is a browser
         // being driven over a socket. See this module's own documentation.
@@ -351,9 +415,9 @@ const DEFAULT_PARALLEL: u16 = 2;
     name = "e2e",
     about = "The livemix browser suite.",
     long_about = "The livemix browser suite.\n\n\
-        Also read: E2E_HEADED, which --headed overrides, E2E_DIST to serve a \
-        frontend that is already built rather than building one, and the usual \
-        RUST_LOG.",
+        Also read: E2E_HEADED, which --headed overrides, E2E_BROWSER, which \
+        --browser overrides, E2E_DIST to serve a frontend that is already built \
+        rather than building one, and the usual RUST_LOG.",
     disable_version_flag = true
 )]
 struct Options {
@@ -378,6 +442,14 @@ struct Options {
     /// Draw the browser rather than running it headless.
     #[arg(long)]
     headed: bool,
+
+    /// Which browser to drive. With none, whichever driver is on PATH.
+    ///
+    /// The suite speaks WebDriver rather than any one engine, so this is about
+    /// which server it talks to and which browser that server starts. A named
+    /// engine whose driver is missing is refused rather than substituted.
+    #[arg(long, value_name = "BROWSER")]
+    browser: Option<Engine>,
 
     /// Take each FILTER as a whole name rather than a substring.
     #[arg(long)]
