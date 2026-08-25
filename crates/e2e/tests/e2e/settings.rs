@@ -6,6 +6,7 @@
 //! setting with several named answers is one button saying which of *them* it
 //! is, with the rest in the menu it opens.
 
+use api::GraphConfig;
 use e2e::prelude::*;
 
 /// The settings row of the toolbar's windows menu, and the tabs that open
@@ -141,13 +142,12 @@ pub async fn a_buffer_size_that_is_not_offered_is_typed(
     driver.wait_count(CLOCK_SIZE, 1).await?;
     driver.find_one_by(CLOCK_SIZE).await?.click().await?;
 
-    // Auto and the offered sizes, all behind the one button.
-    let offered = driver.find_all(By::Css(CLOCK_OPTIONS)).await?.len();
-
-    ensure!(
-        offered > 1,
-        "the size menu offers {offered} rows, so it is not a menu of sizes"
-    );
+    // Auto and the offered sizes, all behind the one button. Waited for rather
+    // than counted: a menu that has not rendered yet counts zero, and a count is
+    // a snapshot of a page that is still moving.
+    driver
+        .wait_count(CLOCK_OPTIONS, 1 + GraphConfig::CHOICES.len())
+        .await?;
 
     // A size no power of two reaches, so nothing here can pass by coincidence.
     let field = driver.find_one_by(CLOCK_SIZE_CUSTOM).await?;
@@ -185,8 +185,16 @@ pub async fn the_sample_rate_is_a_setting(driver: &mut TestDriver, _: &mut Sessi
     driver.wait_count(CLOCK_RATE, 1).await?;
     driver.find_one_by(CLOCK_RATE).await?.click().await?;
 
-    let offered = driver.find_all_texts(By::Css(SELECT_OPTION)).await?;
-    let said = offered.join(" ");
+    // Auto and every offered rate. Waited for, so what is read below is a menu
+    // that has finished rendering rather than one that is part way there.
+    driver
+        .wait_count(SELECT_OPTION, 1 + GraphConfig::RATES.len())
+        .await?;
+
+    let said = driver
+        .find_all_texts(By::Css(SELECT_OPTION))
+        .await?
+        .join(" ");
 
     for rate in ["44100", "48000"] {
         ensure!(
