@@ -373,7 +373,7 @@ input[type='range']::-moz-range-thumb {
     visibility: hidden;
 
     width: max-content;
-    max-width: min(28rem, calc(100vw - #{$padding-xl}));
+    max-width: min(#{$popover-max-width}, calc(100vw - #{$padding-xl}));
     padding: $padding $padding-lg;
 
     // The label it hangs off is bold and set in the heading colour; the

@@ -111,6 +111,7 @@ e2e::harness! {
         the_status_bar_opens_another_mixer,
         the_status_bar_opens_every_window_from_one_menu,
         a_closed_mixer_is_kept_and_reopened_from_the_windows_menu,
+        a_menu_carrying_a_sentence_is_not_as_wide_as_the_sentence,
         a_mixer_is_named_and_coloured_and_the_menu_says_so,
         the_last_mixer_can_be_closed,
         a_run_of_buttons_carries_one_edge_around_it,

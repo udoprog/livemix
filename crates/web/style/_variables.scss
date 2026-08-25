@@ -405,6 +405,14 @@ $field-width: 10em;
 $field-width-sm: 6em;
 $field-width-xs: 3em;
 
+// **How wide a popover of prose is allowed to get.** A popover is sized by what
+// is in it and has nowhere to wrap to, so a sentence inside one is a box as wide
+// as the sentence unless something says otherwise. Said once because the help
+// bubble and the context menu are the same box at two heights: a menu carrying a
+// `Confirm`'s cost line and a bubble carrying a field's help are one shape, and
+// two numbers for it is two shapes.
+$popover-max-width: 28rem;
+
 // **The widest a node's name is allowed to make the patchbay's name column.**
 //
 // A node is named by whatever published it, and what the graph publishes is a

@@ -24,7 +24,12 @@
     display: flex;
     flex-direction: column;
     width: fit-content;
-    max-width: calc(100vw - #{$padding-xl});
+    // A menu is sized by what is in it, and some of what is in it is prose: a
+    // `Confirm`'s cost line, a `ContextMenu`'s `help`. Uncapped, one sentence is
+    // a menu as wide as the sentence, with the rows it is about strung across
+    // it. The same ceiling `.form-help-bubble` puts on a popover of prose, for
+    // the same reason and so that the two are one answer.
+    max-width: min(#{$popover-max-width}, calc(100vw - #{$padding-xl}));
     max-height: calc(100vh - #{$padding-xl});
     overflow-y: auto;
 
@@ -253,9 +258,8 @@ bullet {
     gap: $text-gap-sm;
 }
 
-// The error detail body inside a popover. The paragraphs in it are spaced by the
-// column holding them rather than by a margin under each, which was that spacing
-// stated twice and collapsed nowhere.
-.error-box {
-    max-width: 32rem;
-}
+// The error detail body has no rule of its own: the paragraphs in it are spaced
+// by the `.columns` holding them rather than by a margin under each, and how
+// wide it gets is the menu's answer above rather than a second number here —
+// which is what it was, and the wider of the two, so the cap it stated never
+// came into force.

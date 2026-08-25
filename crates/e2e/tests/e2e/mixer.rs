@@ -3002,6 +3002,53 @@ pub async fn a_closed_mixer_is_kept_and_reopened_from_the_windows_menu(
     Ok(())
 }
 
+/// **A menu carrying a sentence is not as wide as the sentence.**
+///
+/// A popover is sized by what is in it and has nowhere to wrap to, so
+/// `.context-menu` being `width: fit-content` with only the viewport above it
+/// meant a `Confirm`'s cost line — a couple of hundred characters saying what an
+/// unmaking takes with it — was drawn as one long line across the desk, with the
+/// two buttons it is about strung out along the bottom of it.
+///
+/// Measured rather than read off the stylesheet: what is being asked is whether
+/// the cap the cascade arrived at actually bounds the box, and a rule agreeing
+/// with itself answers nothing. The number is `$popover-max-width` (28rem) at
+/// the browser's own root size, with room for the border and a sub-pixel.
+#[tracing::instrument(skip_all)]
+pub async fn a_menu_carrying_a_sentence_is_not_as_wide_as_the_sentence(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const RUN: &str = "toolbar-mixers";
+    const FORGET: &str = "[data-test='mixers-forget']";
+
+    /// The menu holding the cost line, which is the confirmation's own and not
+    /// the run it was armed from: the two are siblings, since a question opened
+    /// over the row it is about cannot be laid out by it.
+    const COST_MENU: &str =
+        "//*[contains(concat(' ', @class, ' '), ' context-menu ')][.//*[@data-test='confirm-cost']]";
+
+    /// 28rem at a 16px root, and a couple of pixels for the ring around it.
+    const CAP: f64 = 28.0 * 16.0 + 4.0;
+
+    driver.wait_page("page-mix").await?;
+
+    driver.open_windows_run(RUN).await?;
+    driver.press_nth(FORGET, 0).await?;
+    driver.wait_count("[data-test='confirm-cost']", 1).await?;
+
+    let menu = driver.find_one_by_xpath(COST_MENU).await?;
+    let rect = menu.rect().await?;
+
+    assert!(
+        rect.width <= CAP,
+        "the confirmation menu is {} wide, past the {CAP} it is capped at",
+        rect.width
+    );
+
+    Ok(())
+}
+
 /// **What tells two mixers apart in a menu that lists both.**
 ///
 /// Every unnamed mixer is called *Mixer*, so a run of three offered the same row
