@@ -110,22 +110,84 @@ impl AudioBackendKind {
     pub const fn capabilities(self) -> BackendCapabilities {
         match self {
             Self::PipeWire => BackendCapabilities {
-                shared_graph: true,
+                quantum: QuantumControl::Negotiated,
                 publishes_devices: true,
             },
             // Endpoints livemix opens itself, and nothing else on the machine
             // takes part in any of it.
             Self::Wasapi => BackendCapabilities {
-                shared_graph: false,
+                quantum: QuantumControl::PerStream,
                 publishes_devices: false,
             },
             // Nowhere for the sound to go is nowhere for any of this to happen
             // either.
             Self::Null => BackendCapabilities {
-                shared_graph: false,
+                quantum: QuantumControl::Fixed,
                 publishes_devices: false,
             },
         }
+    }
+}
+
+/// How a backend arrives at the number of frames it runs per cycle.
+///
+/// **Three answers, not two, and the third is why this is not a `bool`.** What
+/// the old `shared_graph` flag said was whether the size belongs to the whole
+/// machine, which is the question the Enforce switch and the Apply button are
+/// about. But it is asked again — differently — by the *words* the page uses: a
+/// quantum is PipeWire's name for a graph-wide negotiation, and a machine with no
+/// graph has no quantum to report the limits of. A second flag saying that would
+/// be one difference spelled twice and two ways for the pair to come apart.
+///
+/// A fact about the stack rather than the machine, so it says nothing about
+/// whether the size can be written *today* — that is `GraphClockEvent::writable`,
+/// which moves under a running mixer where this does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum QuantumControl {
+    /// One size the whole machine shares, settled by negotiation between every
+    /// client in the graph.
+    ///
+    /// So it can be moved out from under livemix, and there has to be a way to
+    /// hold it (`enforce`) or shove it back (Apply). PipeWire, and the only
+    /// answer for which the graph's own `min`/`max`/limit readings mean anything.
+    Negotiated,
+    /// A size livemix asks for when it opens each of its own devices.
+    ///
+    /// Nothing else on the machine takes part and nothing can move it afterwards,
+    /// so there is neither the problem `enforce` solves nor anything for Apply to
+    /// do — but the size is livemix's to pick, and changing it reopens the
+    /// devices. What is reported about the range is one device's answer, not a
+    /// graph's.
+    PerStream,
+    /// Not livemix's to choose at all.
+    ///
+    /// The null backend, which runs the desk on a clock of its own. There is no
+    /// device whose period could be asked for, so the whole control is dead
+    /// rather than merely unenforceable.
+    Fixed,
+}
+
+impl QuantumControl {
+    /// Whether the size belongs to the whole machine rather than to livemix
+    /// alone.
+    ///
+    /// The question `enforce` and Apply are about, kept as one reading so that
+    /// call sites asking it do not each have to know which variants answer yes.
+    #[inline]
+    pub const fn is_shared(self) -> bool {
+        matches!(self, Self::Negotiated)
+    }
+
+    /// Whether a size can be asked for at all, however it is then arrived at.
+    ///
+    /// False only for [`QuantumControl::Fixed`], and the difference from
+    /// [`QuantumControl::is_shared`] is the whole reason this is not a `bool`: a
+    /// per-stream size is livemix's to pick and nobody else's to move, which is
+    /// two different answers to two different questions.
+    #[inline]
+    pub const fn is_settable(self) -> bool {
+        !matches!(self, Self::Fixed)
     }
 }
 
@@ -143,16 +205,9 @@ impl AudioBackendKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct BackendCapabilities {
-    /// Whether the block size belongs to the whole machine rather than to
-    /// livemix alone.
-    ///
-    /// PipeWire's quantum is one setting every client shares, so it can be moved
-    /// out from under livemix and there has to be a way to hold it or shove it
-    /// back — which is what `enforce` and the Apply button are for. A backend
-    /// that opens its own devices has neither problem nor remedy: the size it
-    /// opened them at is the size, and the stored setting is the only thing that
-    /// decides it.
-    pub shared_graph: bool,
+    /// How the block size is arrived at, which decides both which controls mean
+    /// anything and what the page calls them. See [`QuantumControl`].
+    pub quantum: QuantumControl,
     /// Whether a strip can be offered to the rest of the machine as a device of
     /// its own, so applications can pick it by name.
     ///
@@ -272,15 +327,41 @@ mod tests {
     fn only_a_graph_shares_anything() {
         let pipewire = AudioBackendKind::PipeWire.capabilities();
 
-        assert!(pipewire.shared_graph);
+        assert!(pipewire.quantum.is_shared());
         assert!(pipewire.publishes_devices);
 
         for kind in [AudioBackendKind::Wasapi, AudioBackendKind::Null] {
             let can = kind.capabilities();
 
-            assert!(!can.shared_graph, "{kind} has no graph to share a quantum");
+            assert!(
+                !can.quantum.is_shared(),
+                "{kind} has no graph to share a quantum"
+            );
             assert!(!can.publishes_devices, "{kind} publishes no devices");
         }
+    }
+
+    /// **Shared and settable are two questions, and WASAPI is what separates
+    /// them.** It shares nothing and is still livemix's to pick, which a single
+    /// flag could not say — the whole reason [`QuantumControl`] is an enum. A
+    /// backend with no device to ask is the only one where the control is dead.
+    #[test]
+    fn a_size_nobody_shares_is_still_a_size_to_pick() {
+        use super::QuantumControl;
+
+        for (kind, expected) in [
+            (AudioBackendKind::PipeWire, QuantumControl::Negotiated),
+            (AudioBackendKind::Wasapi, QuantumControl::PerStream),
+            (AudioBackendKind::Null, QuantumControl::Fixed),
+        ] {
+            assert_eq!(kind.capabilities().quantum, expected, "{kind}");
+        }
+
+        assert!(QuantumControl::PerStream.is_settable());
+        assert!(!QuantumControl::PerStream.is_shared());
+
+        assert!(QuantumControl::Negotiated.is_settable());
+        assert!(!QuantumControl::Fixed.is_settable());
     }
 
     /// **The names are a compatibility surface.** They go into a stored config

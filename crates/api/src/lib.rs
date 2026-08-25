@@ -61,7 +61,8 @@ pub use self::rule::{
 
 mod audio_backend_kind;
 pub use self::audio_backend_kind::{
-    AudioBackendKind, AudioBackendStatus, Availability, BackendCapabilities, UnknownAudioBackend,
+    AudioBackendKind, AudioBackendStatus, Availability, BackendCapabilities, QuantumControl,
+    UnknownAudioBackend,
 };
 
 pub mod graph;

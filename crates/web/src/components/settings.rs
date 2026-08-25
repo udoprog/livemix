@@ -855,8 +855,16 @@ impl Settings {
         // Nothing running is not a reason to disable anything: a setting is being
         // stored for whatever runs next, and greying it out because the answer is
         // not known yet would be answering it.
-        let can = clock.backend.map(api::AudioBackendKind::capabilities);
-        let shared_graph = can.is_none_or(|can| can.shared_graph);
+        //
+        // **Nothing running reads as the graph's answer**, which is what livemix
+        // ships expecting and what every reading on this page is named after.
+        let control = clock
+            .backend
+            .map_or(api::QuantumControl::Negotiated, |kind| {
+                kind.capabilities().quantum
+            });
+
+        let shared_graph = control.is_shared();
 
         // Two ways for the same controls to be dead, said once each, beside the
         // controls rather than on each of them. Held apart because they are
