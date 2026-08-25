@@ -32,6 +32,7 @@ use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::Note;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Conflict, Mistake};
@@ -357,7 +358,18 @@ impl Component for Raw {
 
         html! {
             <div class="form">
-                <span class="form-hint">{self.l10n.text(hint_of(target))}</span>
+                {{
+                    // Which of the two the page is about; the detail is that
+                    // key's own, as everywhere `Note` splits one.
+                    let hint = hint_of(target);
+
+                    html! {
+                        <Note
+                            text={self.l10n.text(hint)}
+                            detail={self.l10n.text(&format!("{hint}-detail"))}
+                        />
+                    }
+                }}
 
                 <div class="data-table actionable form-wide" data-test="raw-table">
                     if self.asked && self.entries.is_empty() {

@@ -13,7 +13,7 @@ use api::{Color, ConfigField, SessionId};
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
-use crate::components::{ColorInput, Confirm, TextInput};
+use crate::components::{ColorInput, Confirm, Note, TextInput};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::state::Listener;
@@ -211,7 +211,10 @@ impl Component for SessionConfig {
                 // field. Inside the form and spanning it, where every other
                 // form-wide note in the application sits: the titlebar the
                 // dialog's title became has nowhere to hang one.
-                <span class="form-hint">{self.l10n.text("session-hint")}</span>
+                <Note
+                    text={self.l10n.text("session-hint")}
+                    detail={self.l10n.text("session-hint-detail")}
+                />
 
                 {self.remove_field(ctx, session_id)}
 

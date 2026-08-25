@@ -918,7 +918,10 @@ impl Settings {
         // at, where the panel edits the window it is in.
         html! {
             <div class="form">
-                <span class="form-hint">{self.l10n.text("analyzer-global-hint")}</span>
+                <Note
+                    text={self.l10n.text("analyzer-global-hint")}
+                    detail={self.l10n.text("analyzer-global-hint-detail")}
+                />
 
                 <AnalyzerSettings
                     analyzer={config}
@@ -1067,7 +1070,10 @@ impl Settings {
 
         html! {
             <div class="form">
-                <span class="form-hint">{self.l10n.text("backend-hint")}</span>
+                <Note
+                    text={self.l10n.text("backend-hint")}
+                    detail={self.l10n.text("backend-hint-detail")}
+                />
 
                 {self.setting(
                     "clock-backend",
@@ -1126,7 +1132,10 @@ impl Settings {
             return html! {
                 <>
                     {heading}
-                    <span class="form-hint">{self.l10n.text("clock-fixed-hint")}</span>
+                    <Note
+                        text={self.l10n.text("clock-fixed-hint")}
+                        detail={self.l10n.text("clock-fixed-hint-detail")}
+                    />
                 </>
             };
         }
@@ -1263,18 +1272,28 @@ impl Settings {
                 // What the size *is* depends on it and the two answers have
                 // nothing in common: one warns that a force outlives livemix, the
                 // other that only livemix is affected at all.
-                <span class="form-hint" data-test="clock-said">
-                    {match clock.backend {
+                {{
+                    let (key, args) = match clock.backend {
                         // Nothing running yet. Said plainly rather than dressed
                         // as the graph's answer, which is what the section is
                         // *drawn* as while it waits.
-                        None => self.l10n.text("clock-backend-pending-hint"),
-                        Some(kind) => AttrValue::from(self.l10n.msg(
+                        // The pending line names no backend, since naming one is
+                        // the whole of what it is waiting for.
+                        None => ("clock-backend-pending-hint", args([("backend", "")])),
+                        Some(kind) => (
                             if shared_graph { "clock-global-hint" } else { "clock-own-hint" },
-                            &args([("backend", kind.title())]),
-                        )),
-                    }}
-                </span>
+                            args([("backend", kind.title())]),
+                        ),
+                    };
+
+                    html! {
+                        <Note
+                            test="clock-said"
+                            text={self.l10n.msg(key, &args)}
+                            detail={self.l10n.msg(&format!("{key}-detail"), &args)}
+                        />
+                    }
+                }}
 
                 {readings}
 
@@ -1458,7 +1477,10 @@ impl Settings {
 
         html! {
             <div class="form">
-                <span class="form-hint">{self.l10n.text("startup-hint")}</span>
+                <Note
+                    text={self.l10n.text("startup-hint")}
+                    detail={self.l10n.text("startup-hint-detail")}
+                />
 
                 {self.field(
                     "startup-enabled",
@@ -1696,7 +1718,10 @@ impl Settings {
 
         html! {
             <div class="form">
-                <span class="form-hint">{self.l10n.text("server-hint")}</span>
+                <Note
+                    text={self.l10n.text("server-hint")}
+                    detail={self.l10n.text("server-hint-detail")}
+                />
 
                 {self.setting("server-address", "server-address-hint", html! {
                     <div class="segmented-column segmented-table" data-test="server-host">
@@ -1893,7 +1918,10 @@ impl Settings {
 
         html! {
             <div class="form">
-                <span class="form-hint">{self.l10n.text("solo-hint")}</span>
+                <Note
+                    text={self.l10n.text("solo-hint")}
+                    detail={self.l10n.text("solo-hint-detail")}
+                />
 
                 // The same control every other closed choice on these pages is,
                 // and the reading under it is what `Auto` resolved to; see
@@ -1996,7 +2024,10 @@ impl Settings {
 
         html! {
             <div class="form">
-                <span class="form-hint">{self.l10n.text("tracks-directory-hint")}</span>
+                <Note
+                    text={self.l10n.text("tracks-directory-hint")}
+                    detail={self.l10n.text("tracks-directory-hint-detail")}
+                />
 
                 {self.setting(
                     "tracks-directory",
@@ -2074,7 +2105,10 @@ impl Settings {
 
         html! {
             <div class="form">
-                <span class="form-hint">{self.l10n.text("layout-hint")}</span>
+                <Note
+                    text={self.l10n.text("layout-hint")}
+                    detail={self.l10n.text("layout-hint-detail")}
+                />
 
                 // Which desk this is read on, beside the arrangement rather
                 // than on a page of its own: both are what the *workspace*

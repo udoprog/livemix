@@ -2044,7 +2044,10 @@ impl Dsp {
                     {follow}
                 </div>
 
-                <span class="form-hint">{self.l10n.text("dsp-chart-hint")}</span>
+                <Note
+                    text={self.l10n.text("dsp-chart-hint")}
+                    detail={self.l10n.text("dsp-chart-hint-detail")}
+                />
             </>
         }
     }

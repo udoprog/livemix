@@ -79,7 +79,8 @@ session-add = New session
 session-add-hint = Make a session and join it. It starts on an empty surface.
 session-configure-hint = Settings for { $name }
 session-empty = Press the button beside a session in the picker to name it here.
-session-hint = A session remembers which windows are open and which strips are on show. Nothing here changes the mix: everyone is working on the same one.
+session-hint = A session remembers which windows are open and which strips are on show.
+session-hint-detail = Nothing here changes the mix: everyone is working on the same one.
 session-colour-hint = How this session is picked out in the session menu. Cleared, it is drawn without a swatch.
 session-colour-title = The colour this session is picked out in
 session-text-colour-hint = What colour this session's name is written in. Cleared, it keeps the colour it would otherwise have had.
@@ -106,7 +107,8 @@ dsp-avg = Average cycle
 dsp-max = Slowest cycle
 dsp-deviation = Cycle spread
 dsp-chart = Cycle times over time, newest at the right. Each column spans its fastest cycle to its slowest, the box is one standard deviation either side of the average, and the line across it is the average. The dashed rule is the deadline. Along the bottom, below the solid rule, a red bar counts the cycles dropped under that column. Zooming merges columns exactly, so a single slow cycle stays visible as the top of the column that holds it, and the glitches counted under it are still counted.
-dsp-chart-hint = Drag across the chart to zoom into a stretch of it. Everything below reads whichever column the pointer is on, or the whole chart when it is on none. Double-click to go back to the last minute.
+dsp-chart-hint = Drag across the chart to zoom into a stretch of it.
+dsp-chart-hint-detail = Everything below reads whichever column the pointer is on, or the whole chart when it is on none. Double-click to go back to the last minute.
 dsp-zoom-1m = 1m
 dsp-zoom-5m = 5m
 dsp-zoom-15m = 15m
@@ -498,7 +500,8 @@ meters-global-hint = These settings apply to every meter in the mixer, so meters
 ## Analyzer settings (rta.rs, settings.rs)
 
 analyzer-title = Analyzer
-analyzer-global-hint = These settings apply to every analyzer in the mixer, so one plot can be read against another. A single analyzer window can be expanded on its own from the range beside its plot.
+analyzer-global-hint = These settings apply to every analyzer in the mixer, so one plot can be read against another.
+analyzer-global-hint-detail = A single analyzer window can be expanded on its own from the range beside its plot.
 analyzer-range = Range
 analyzer-range-hint = How far below full scale a plot reads. Expanding it brings up the quiet end of the picture, at the cost of spending less of the height on the levels a mix is worked at. The offered ranges are the ones a spectrum is usually read over; any depth between 30 and 144 dB can be typed.
 analyzer-scheme = Colours
@@ -524,7 +527,8 @@ clock-title-device = Device buffer
 # And under a backend with no device at all, where there is a clock but nothing
 # whose buffer could be set.
 clock-title-fixed = Audio clock
-clock-fixed-hint = This backend runs the desk on a clock of its own and throws the audio away, so there is no device to set a size on. The mixer still runs: strips meter, plugins process, tracks record. Choose another backend above to send the sound somewhere.
+clock-fixed-hint = This backend runs the desk on a clock of its own and throws the audio away, so there is no size to set.
+clock-fixed-hint-detail = The mixer still runs: strips meter, plugins process, tracks record. Choose another backend above to send the sound somewhere.
 clock-unknown = Not known yet
 clock-quantum = Quantum
 # The same reading where there is no graph: the number of frames the desk mixes
@@ -625,15 +629,18 @@ clock-enforce = Enforce while running
 clock-enforce-hint = Put the size back whenever anything else moves the graph off it, and on every startup. With this off it is applied only when you ask, with Apply once below or by picking a size from the toolbar.
 clock-apply = Apply once
 clock-apply-hint = Set the graph to this buffer size now, and leave whatever changes it afterwards alone. With Auto this releases the graph, so it negotiates its own size again.
-clock-global-hint = How many frames the desk mixes at a time. On { $backend } it is not livemix's to keep: the whole graph runs at one size, so everything else sharing it moves when this moves, and any of them can move it back, which is what the switch to hold it and the button to apply it are for. A size forced here outlives livemix; pick Auto and apply to hand the graph back.
+clock-global-hint = How many frames the desk mixes at a time. On { $backend } it is not livemix's to keep.
+clock-global-hint-detail = The whole graph runs at one size, so everything else sharing it moves when this moves, and any of them can move it back, which is what the switch to hold it and the button to apply it are for. A size forced here outlives livemix; pick Auto and apply to hand the graph back.
 # The same page under a backend that opens its own devices. There is no graph to
 # share, so none of what the line above warns about can happen — and the two
 # controls it justifies are off, each saying so beside itself.
-clock-own-hint = How many frames the desk mixes at a time. Every meter, plugin and recording works a block at a time, and the mixer has one block's worth of time to finish each one, so a smaller size is less delay from input to output, and less room for the machine to be late before you hear it. Larger is the reverse. Changing it reopens every device livemix has open. On { $backend } the size is livemix's own: nothing else on the machine runs at it, and nothing else can move it.
+clock-own-hint = How many frames the desk mixes at a time. On { $backend } the size is livemix's own.
+clock-own-hint-detail = Every meter, plugin and recording works a block at a time, and the mixer has one block's worth of time to finish each one, so a smaller size is less delay from input to output, and less room for the machine to be late before you hear it. Larger is the reverse. Changing it reopens every device livemix has open. Nothing else on the machine runs at this size, and nothing else can move it.
 # Before any backend has reported. The page is drawn in the graph's vocabulary
 # meanwhile, which is what livemix ships expecting, so it says so rather than
 # letting the reader take it for an answer.
-clock-backend-pending-hint = No audio backend has reported yet, so this page is drawn as a graph's until one does. What these settings mean depends on which one runs. Pick it above, or wait for this line to say which started.
+clock-backend-pending-hint = No audio backend has reported yet, so this page is drawn as a graph's until one does.
+clock-backend-pending-hint-detail = What these settings mean depends on which one runs. Pick it above, or wait for this line to say which started.
 clock-unavailable = The graph's settings cannot be written from here, so no size can be applied.
 clock-unavailable-detail = Either the daemon exposes no settings metadata, or this client is not permitted to change it. The size above is still stored, and enforcing it will impose it if the daemon ever allows it.
 clock-enforce-unavailable = Nothing to hold the size against.
@@ -673,7 +680,8 @@ clock-backend-wasapi = WASAPI
 # they are read together rather than a tab apart.
 
 audio-title = Audio
-backend-hint = Which audio system livemix runs on, and what this machine can do with each. It is the setting everything below depends on: how the block size is arrived at, whether there are devices to set one on, and whether a strip can be published as a device of its own, are the chosen backend's answers rather than livemix's.
+backend-hint = Which audio system livemix runs on, and what this machine can do with each.
+backend-hint-detail = It is the setting everything below depends on: how the block size is arrived at, whether there are devices to set one on, and whether a strip can be published as a device of its own, are the chosen backend's answers rather than livemix's.
 backend-unknown = livemix has not said yet which audio backends this machine has.
 backend-unknown-detail = It arrives with the rest of the state. If this does not clear, the server is not answering.
 
@@ -682,14 +690,16 @@ backend-unknown-detail = It arrives with the rest of the state. If this does not
 startup-title = Startup
 startup-enabled = Start when you log in
 startup-enabled-hint = Installs livemix into your desktop's startup applications, launching it with the same address and database this server is using. Turning it off removes the entry again.
-startup-hint = This setting belongs to your desktop rather than to livemix, so your session's own startup settings can change it too; whichever of the two you use, this shows what is actually installed.
+startup-hint = This setting belongs to your desktop rather than to livemix.
+startup-hint-detail = Your session's own startup settings can change it too; whichever of the two you use, this shows what is actually installed.
 startup-unsupported = livemix cannot install itself to start with the session here.
 startup-unsupported-detail = This system has no mechanism livemix knows how to write to, so starting with the session can only be set up by hand.
 
 ## Server address (settings.rs)
 
 server-title = Address
-server-hint = Where livemix listens for browsers. This is the one setting livemix cannot change while it is running, because the address is what this page is connected through, so what you set here is stored now and takes effect the next time livemix starts.
+server-hint = Where livemix listens for browsers. Stored now, in force the next time livemix starts.
+server-hint-detail = It is the one setting livemix cannot change while it is running, because the address is what this page is connected through.
 server-address = Listen on
 server-address-hint = Which of this machine's interfaces livemix accepts connections on. Only this machine keeps it off the network entirely; all interfaces makes it reachable from anywhere that can route here. Double-click to store nothing at all, which leaves whatever address livemix was started with.
 server-host-local = Only this machine
@@ -734,7 +744,8 @@ mixer-page-all = All
 ## Solo (settings.rs)
 
 solo-title = Solo
-solo-hint = Solo answers one question (where do I hear it) in one of two ways. As a cue, a soloed strip goes on feeding everything it normally feeds and a copy is heard on every output marked as a monitor; nothing else moves, which is what makes it safe to press on a running mixer. In place, everything that was not soloed drops away in the mix itself, which is the answer for a desk with one pair of speakers and nowhere to put a monitor.
+solo-hint = Solo answers one question, where do I hear it, in one of two ways.
+solo-hint-detail = As a cue, a soloed strip goes on feeding everything it normally feeds and a copy is heard on every output marked as a monitor; nothing else moves, which is what makes it safe to press on a running mixer. In place, everything that was not soloed drops away in the mix itself, which is the answer for a desk with one pair of speakers and nowhere to put a monitor.
 solo-mode = Heard on
 solo-mode-hint = Where the result of a solo comes out. Automatic uses the cue when some output is a monitor and works in place otherwise, so solo does something whichever way the machine is set up. Never both at once: a cue that also silenced the mix would leave nowhere to hear the mix from.
 solo-mode-auto = Automatic
@@ -759,7 +770,8 @@ solo-no-monitors-detail = Press the cog on an output strip and turn Monitor on, 
 ## Layout (settings.rs)
 
 layout-title = Layout
-layout-hint = How the surface is arranged (which windows are open, where they are docked and how big they are) is set by moving the windows themselves, and is remembered per session. The one thing that cannot be done by moving them is to give the whole arrangement up at once.
+layout-hint = How the surface is arranged is set by moving the windows themselves, and is remembered per session.
+layout-hint-detail = Which windows are open, where they are docked and how big they are all follow the windows. The one thing that cannot be done by moving them is to give the whole arrangement up at once.
 layout-reset = Reset the layout
 layout-reset-hint = Closes every window, puts the docks back to their share of the screen and gives every panel its own height again. This window goes with the rest of them.
 layout-reset-action = Reset
@@ -774,8 +786,10 @@ theme-light = Light
 ## Stored settings (raw.rs)
 
 raw-global-hint = Settings for this machine, exactly as they are stored: the key each one is keyed by, and the payload kept against it. Shared by everyone connected, whichever session they are in.
-raw-session-hint = Settings for the session this browser is looking through, exactly as they are stored. Everyone else in it sees these; everyone in another session has their own.
-raw-thing-hint = What livemix has written down about this, key by key. A setting is stored here and read from here, so this is what to look at when what is on the surface and what livemix is doing appear to disagree. What is typed is sent the same way the control that owns it sends it, and the row then shows what came of it.
+raw-session-hint = Settings for the session this browser is looking through, exactly as they are stored.
+raw-session-hint-detail = Everyone else in it sees these; everyone in another session has their own.
+raw-thing-hint = What livemix has written down about this, key by key.
+raw-thing-hint-detail = A setting is stored here and read from here, so this is what to look at when what is on the surface and what livemix is doing appear to disagree. What is typed is sent the same way the control that owns it sends it, and the row then shows what came of it.
 raw-empty = Nothing stored.
 raw-gone = That is no longer there.
 raw-save-hint = Store { $key }
@@ -1010,7 +1024,8 @@ tracks-fold-up-label = Spread across
 
 # The settings page: where recordings are written.
 tracks-title = Tracks
-tracks-directory-hint = Where recordings are written. Takes are raw 32-bit float WAV at whatever rate the graph is running, one file each, named after the moment they started.
+tracks-directory-hint = Where recordings are written.
+tracks-directory-hint-detail = Takes are raw 32-bit float WAV at whatever rate the graph is running, one file each, named after the moment they started.
 tracks-directory = Directory
 tracks-directory-detail = Leave empty to let livemix pick. The button beside the field gives a chosen directory up.
 tracks-directory-default = Chosen by livemix
@@ -1115,7 +1130,8 @@ graph-carried = This channel carries { $count } links
 
 ## Link rules (rules.rs)
 
-rules-hint = A link says what to connect to as a rule over the properties a port and the node that owns it publish, so it goes on meaning the same thing after a device is unplugged and plugged back in. What each rule matches right now is listed under it.
+rules-hint = A link says what to connect to as a rule over what a port and its node publish.
+rules-hint-detail = So it goes on meaning the same thing after a device is unplugged and plugged back in. What each rule matches right now is listed under it.
 rules-add = Add rule
 rules-add-hint = Add a rule to this channel. It starts matching nothing until you write one.
 rules-none = Nothing is wired to this channel.
@@ -1135,7 +1151,8 @@ rules-filter-port = Show only this port's rules
 
 ## Graph inspector (inspector.rs)
 
-inspector-hint = Every node livemix can see, the ports on it, and what each of them says about itself. These are the properties a rule can name.
+inspector-hint = Every node livemix can see, the ports on it, and what each says about itself.
+inspector-hint-detail = These are the properties a rule can name.
 inspector-empty = Nothing is in the graph yet.
 inspector-open-hint = Open to see what this publishes
 inspector-properties = Properties
@@ -1156,7 +1173,8 @@ expander-close = Put the detail away
 
 ## Server log (logs.rs)
 
-logs-hint = What the server has been saying about itself, as it says it. The last few hundred lines of the run in progress; the whole of it, and the runs before it, are in the files.
+logs-hint = What the server has been saying about itself, as it says it.
+logs-hint-detail = The last few hundred lines of the run in progress; the whole of it, and the runs before it, are in the files.
 logs-empty = Nothing at this level, and nothing matching the search.
 logs-count = Showing { $shown } of { $kept } lines
 logs-missed = { $missed } earlier lines are no longer kept here. They are in the files.

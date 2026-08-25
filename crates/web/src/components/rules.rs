@@ -25,7 +25,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Channel, Inspector, SampleSource};
+use crate::components::{Channel, Inspector, Note, SampleSource};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
 use crate::ui::{GraphFilter, Help, OpenWindows, RulesFilter, WindowKind};
@@ -346,7 +346,10 @@ impl Component for Rules {
 
         html! {
             <div class="rows rules-page">
-                <span class="form-hint">{self.l10n.text("rules-hint")}</span>
+                <Note
+                    text={self.l10n.text("rules-hint")}
+                    detail={self.l10n.text("rules-hint-detail")}
+                />
                 {for sections}
             </div>
         }

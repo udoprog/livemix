@@ -29,7 +29,7 @@ use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::Switch;
+use crate::components::{Note, Switch};
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
 use crate::ui::{Help, OpenWindows, WindowKind};
@@ -334,7 +334,10 @@ impl Component for Inspector {
 
         html! {
             <div class="rows inspector-page">
-                <span class="form-hint">{self.l10n.text("inspector-hint")}</span>
+                <Note
+                    text={self.l10n.text("inspector-hint")}
+                    detail={self.l10n.text("inspector-hint-detail")}
+                />
 
                 <div class="form-field">
                     <label class="form-label">

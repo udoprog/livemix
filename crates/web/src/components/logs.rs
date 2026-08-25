@@ -32,7 +32,7 @@ use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, Select, TextInput};
+use crate::components::{Choice, Note, Select, TextInput};
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
 use crate::ui::Ticker;
@@ -341,7 +341,11 @@ impl Component for Logs {
                     {self.folder(ctx)}
                 </div>
 
-                <span class="form-hint" data-test="logs-hint">{self.l10n.text("logs-hint")}</span>
+                <Note
+                    test="logs-hint"
+                    text={self.l10n.text("logs-hint")}
+                    detail={self.l10n.text("logs-hint-detail")}
+                />
                 {missed}
                 <span class="form-hint" data-test="logs-count">{count}</span>
 
