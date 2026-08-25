@@ -1547,10 +1547,12 @@ async fn handler(
 
                     // What each device is doing, on the same terms as the clock
                     // below: polled here, and sent only when it differs from
-                    // what this socket last said. A desk that is not glitching
-                    // publishes this once, when the counters first appear, and
-                    // then never again — the whole reading is a list of numbers
-                    // that do not move until something goes wrong.
+                    // what this socket last said. Every counter in it either
+                    // stands still or settles — the faults do not move on a desk
+                    // that is not glitching, and the slack is a minimum since
+                    // the device opened, so it ratchets down over the first
+                    // seconds and then holds. A desk running cleanly stops
+                    // sending this rather than restating it every second.
                     let devices = api::DevicesHealthEvent {
                         devices: client.shared().device_health(),
                     };
