@@ -22,8 +22,9 @@ const DSP_WINDOW: &str = "[data-window='dsp']";
 const CYCLE_CHART: &str = ".dsp-chart";
 const HEALTH_CHART: &str = ".dsp-health-plot";
 
-/// One band of the condensed stack, and one lane of the expanded chart.
-const HEALTH_BAR: &str = ".dsp-health-bar";
+/// One lane of the expanded chart. A bar is always named by its family below:
+/// what a test can say about the condensed stack without knowing the language is
+/// which kind of trouble each band is.
 const HEALTH_LANE: &str = ".dsp-health-lane";
 
 /// The two families the seeded history puts on the chart, as the stylesheet

@@ -1130,6 +1130,16 @@ impl<'a> SharedState<'a> {
     /// Cloned rather than borrowed: `bind` asks it once per endpoint while
     /// opening them, and holding the lock across that would be holding it across
     /// COM calls. It is a handful of short strings.
+    ///
+    /// **Dead on every platform but one, by construction.** The only reader is
+    /// the WASAPI backend, and a backend that opens its own devices is the only
+    /// kind that has a period to ask per device — so the `expect` says which
+    /// platform this is for rather than leaving a warning that is always there
+    /// and therefore never read.
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "read by the WASAPI backend alone")
+    )]
     #[inline]
     pub(crate) fn device_periods(&self) -> api::DevicePeriods {
         self.inner.device_periods.lock().clone()

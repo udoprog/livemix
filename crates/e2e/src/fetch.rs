@@ -325,6 +325,14 @@ fn is_version(word: &str) -> bool {
 ///
 /// Not a string comparison, which would put `151.0.7922.99` after
 /// `151.0.7922.138`.
+///
+/// Called by `windows_chrome_version` and by nothing else, since it is only
+/// where Chrome cannot be asked its own version that the directories have to be
+/// compared; so it is dead everywhere else by construction.
+#[cfg_attr(
+    all(not(windows), not(test)),
+    expect(dead_code, reason = "used where Chrome will not say its own version")
+)]
 fn older(a: &str, b: &str) -> bool {
     let numbers = |v: &str| {
         v.split('.')

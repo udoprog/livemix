@@ -296,9 +296,15 @@ impl Chain {
 
     /// What one output of the first slot in this chain last published.
     ///
-    /// For the rig only: the audio path publishes into the shared cells, and a
-    /// test asserting on those would be asserting on the sampler's clock as much
-    /// as on the DSP.
+    /// For the rig only (`mixer::testing`, itself `cfg(any(test, feature =
+    /// "bench"))`): the audio path publishes into the shared cells, and a test
+    /// asserting on those would be asserting on the sampler's clock as much as
+    /// on the DSP. So it is dead in an ordinary build by construction, which the
+    /// `expect` says rather than leaving a warning that is always there.
+    #[cfg_attr(
+        not(any(test, feature = "bench")),
+        expect(dead_code, reason = "read by the mixer's test rig alone")
+    )]
     pub(crate) fn plugin_meter(&self, output: u8) -> api::MeterLevels {
         let Some(slot) = self.slots.first() else {
             return api::MeterLevels::default();

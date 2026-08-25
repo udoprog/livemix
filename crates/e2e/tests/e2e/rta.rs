@@ -368,7 +368,6 @@ const PAGE_RANGE: &str = "[data-window='settings'] [data-test='setting-analyzer-
 const SETTINGS_ENTRY: &str = "toolbar-settings";
 const ANALYZER_TAB: &str = "[data-test='settings-tab-analyzer']";
 const RTA_TITLE: &str = "RTA";
-const SETTINGS_TITLE: &str = "Settings";
 
 /// **The analyzer's settings are set from the analyzer, and they are the same
 /// settings the page holds.**
