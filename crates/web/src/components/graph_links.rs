@@ -1125,11 +1125,22 @@ impl GraphLinks {
             // asking for.
             let quantum = periods.get(device);
 
+            // **And what this device will actually take**, which is the whole
+            // point of the menu hanging off a device's own row: a list of powers
+            // of two is a list about nothing in particular, and this one is
+            // about the endpoint whose name is on the button.
+            let reports = rows
+                .iter()
+                .map(|row| row.node)
+                .find(|node| node.name() == Some(device))
+                .and_then(api::GraphNode::periods);
+
             html! {
                 <BufferSizes
                     anchor={self.sizes_anchor.clone()}
                     {quantum}
                     {rate}
+                    periods={reports}
                     on_pick={link.callback(Msg::Pick)}
                     on_close={link.callback(|()| Msg::Sizes(None))}
                 />

@@ -69,7 +69,7 @@ pub use self::audio_backend_kind::{
 };
 
 pub mod graph;
-pub use self::graph::{GlobalId, GraphNode, GraphPort, Props};
+pub use self::graph::{GlobalId, GraphNode, GraphPort, Periods, Props};
 
 pub mod fader;
 
@@ -6244,6 +6244,26 @@ pub struct GraphClockEvent {
     /// open — no playback device at all — which is a desk running on a clock of
     /// its own, and the readings beside it are unset for the same reason.
     pub device: Option<ClockDevice>,
+}
+
+impl GraphClockEvent {
+    /// What the clock device will actually run at, where it is a device that
+    /// said.
+    ///
+    /// **All four or none, and `None` is a graph.** A graph reports a window and
+    /// no unit, because any size inside it is one the daemon takes; a device
+    /// reports both, and a menu that ignored the unit would offer sizes it does
+    /// not take. The four readings are already here for the page to *print* —
+    /// this is the same four in the shape that decides what a picker offers, so
+    /// the printed range and the offered list cannot disagree.
+    pub fn periods(&self) -> Option<Periods> {
+        Some(Periods {
+            default: self.default_quantum?,
+            fundamental: self.fundamental?,
+            min: self.min_quantum?,
+            max: self.max_quantum?,
+        })
+    }
 }
 
 /// The one device a desk's clock is taken off.

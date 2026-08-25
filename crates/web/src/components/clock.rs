@@ -70,12 +70,29 @@ pub(crate) fn limits(l10n: &L10n, clock: &GraphClockEvent) -> AttrValue {
         return unknown();
     };
 
+    // **A range with a unit is a list, and reading it as an interval is what
+    // makes it look wrong.** "128 to 480" on a device counting in 32s is twelve
+    // sizes, not three hundred and fifty-three, and a ceiling that is not a
+    // multiple of the unit is not even reachable. Said here because this is the
+    // row somebody reads when the menu does not offer what they expected.
+    //
+    // A graph has no unit — any size inside its window is one the daemon takes
+    // — so it keeps the reading it always had.
+    let key = match clock.fundamental {
+        Some(_) => "clock-limits-value-step",
+        None => "clock-limits-value",
+    };
+
     AttrValue::from(
         l10n.msg(
-            "clock-limits-value",
+            key,
             &args([
                 ("min", min.to_string()),
                 ("max", max.to_string()),
+                (
+                    "step",
+                    clock.fundamental.unwrap_or(1).to_string(),
+                ),
                 (
                     "limit",
                     clock
@@ -95,6 +112,16 @@ pub(crate) struct SizesProps {
     pub(crate) quantum: Option<u32>,
     /// The rate the graph reports, which is what turns a size into a latency.
     pub(crate) rate: Option<u32>,
+    /// What the device this is about will actually run at, where it said.
+    ///
+    /// **`None` is a graph**, which has no unit and takes any size inside its
+    /// window — so the list is the powers of two everything thinks in, which is
+    /// what it always was. A device is different in a way the list has to
+    /// answer for: it counts in multiples of a fundamental, so most of those
+    /// powers are rounded on the way in and the device's own sizes are not on
+    /// the menu at all. See [`api::graph::Periods::offered`].
+    #[prop_or_default]
+    pub(crate) periods: Option<api::graph::Periods>,
     pub(crate) on_pick: Callback<Option<u32>>,
     pub(crate) on_close: Callback<()>,
 }
@@ -146,7 +173,17 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
     let auto = option(l10n.text("clock-auto"), None, props.quantum.is_none(), None);
 
-    let offered = GraphConfig::CHOICES.into_iter().map(|quantum| {
+    // **What this device will take, where it said, and the powers of two
+    // otherwise.** A graph has no unit and no range worth narrowing to; a device
+    // has both, and offering it 16 when its floor is 128 — or 480 when it counts
+    // in 128s and would give back 384 — is a menu whose every answer is put
+    // right somewhere the person who picked it cannot see.
+    let sizes = match props.periods {
+        Some(periods) => periods.offered(&GraphConfig::CHOICES),
+        None => GraphConfig::CHOICES.to_vec(),
+    };
+
+    let offered = sizes.into_iter().map(|quantum| {
         option(
             AttrValue::from(l10n.msg("clock-frames", &args([("frames", quantum.to_string())]))),
             latency_ms(quantum, props.rate),
@@ -331,6 +368,7 @@ impl Component for ClockStatus {
                     anchor={self.anchor.clone()}
                     quantum={ctx.props().config.quantum}
                     rate={clock.rate}
+                    periods={clock.periods()}
                     on_pick={link.callback(Msg::Pick)}
                     on_close={link.callback(|()| Msg::ToggleSizes(false))}
                 />

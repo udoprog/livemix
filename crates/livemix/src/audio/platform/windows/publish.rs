@@ -45,7 +45,7 @@ use windows_sys::Win32::Media::KernelStreaming::{
 use crate::SharedClient;
 
 use super::device::{Devices, Endpoint, Flow};
-use super::stream::Stream;
+use super::stream::{Periods, Stream};
 
 /// What a loopback node's name has appended to the endpoint's own.
 ///
@@ -136,6 +136,7 @@ pub(super) fn channels(channels: u16, mask: u32) -> Vec<String> {
 fn describe(
     endpoint: &Endpoint,
     layout: Layout,
+    periods: Option<Periods>,
     loopback: bool,
     ids: &mut Ids,
 ) -> (api::GraphNode, Vec<api::GraphPort>) {
@@ -175,6 +176,26 @@ fn describe(
     props.insert("audio.rate", layout.rate.to_string());
     props.insert("audio.channels", layout.channels.to_string());
     props.insert(api::graph::BACKEND, AudioBackendKind::Wasapi.name());
+
+    // **What this device will run at, so a menu about it can offer sizes it
+    // takes.** All four or none: three of them are not a set anything can be
+    // worked out from, since a range with no unit is an interval that may hold
+    // no reachable size at all. See `api::graph::period`.
+    //
+    // On the node rather than in a message of its own, because it is a property
+    // of the device in exactly the sense `audio.rate` beside it is, and the
+    // inspector then shows it without being taught anything.
+    if let Some(periods) = periods {
+        let periods = periods.published();
+
+        props.insert(api::graph::period::DEFAULT, periods.default.to_string());
+        props.insert(
+            api::graph::period::FUNDAMENTAL,
+            periods.fundamental.to_string(),
+        );
+        props.insert(api::graph::period::MIN, periods.min.to_string());
+        props.insert(api::graph::period::MAX, periods.max.to_string());
+    }
 
     let node = api::GraphNode { id: node_id, props };
 
@@ -312,12 +333,15 @@ impl Publisher {
 
         for flow in [Flow::Render, Flow::Capture] {
             for endpoint in devices.endpoints(flow)? {
-                let layout = match Stream::layout_of(&endpoint) {
-                    Ok(layout) => Layout {
-                        rate: layout.rate,
-                        channels: layout.channels,
-                        mask: layout.mask,
-                    },
+                let (layout, periods) = match Stream::describe(&endpoint) {
+                    Ok((layout, periods)) => (
+                        Layout {
+                            rate: layout.rate,
+                            channels: layout.channels,
+                            mask: layout.mask,
+                        },
+                        periods,
+                    ),
                     Err(error) => {
                         tracing::warn!(
                             endpoint = %endpoint.name,
@@ -326,6 +350,14 @@ impl Publisher {
                         continue;
                     }
                 };
+
+                tracing::debug!(
+                    endpoint = %endpoint.name,
+                    rate = layout.rate,
+                    channels = layout.channels,
+                    ?periods,
+                    "Publishing an endpoint"
+                );
 
                 // A render endpoint is published twice: as the sink audio is
                 // played into, and as a source carrying what was played into it.
@@ -341,7 +373,7 @@ impl Publisher {
                 };
 
                 for &loopback in published {
-                    let (node, described) = describe(&endpoint, layout, loopback, &mut self.ids);
+                    let (node, described) = describe(&endpoint, layout, periods, loopback, &mut self.ids);
 
                     nodes.insert(node.id, node.clone());
 
@@ -507,7 +539,7 @@ mod tests {
 
         for flow in [Flow::Render, Flow::Capture] {
             for endpoint in devices.endpoints(flow).expect("endpoints of one flow") {
-                let Ok(layout) = Stream::layout_of(&endpoint) else {
+                let Ok((layout, periods)) = Stream::describe(&endpoint) else {
                     continue;
                 };
 
@@ -517,13 +549,29 @@ mod tests {
                     mask: layout.mask,
                 };
 
-                let (node, ports) = describe(&endpoint, layout, false, &mut ids);
+                let (node, ports) = describe(&endpoint, layout, periods, false, &mut ids);
 
                 // A link is written against `node.name`, so it must be the stable
                 // identifier and never the renameable friendly name.
                 assert_eq!(node.name(), Some(endpoint.id.as_str()));
                 assert_eq!(node.description(), Some(endpoint.name.as_str()));
                 assert_eq!(node.backend_kind(), Some(AudioBackendKind::Wasapi));
+
+                // **All four or none**, which is what makes a menu able to trust
+                // them: a range with no unit is an interval that may hold no
+                // reachable size at all. This is the assertion that says the
+                // four keys travel together, on whatever devices this machine
+                // has.
+                assert_eq!(
+                    node.periods().is_some(),
+                    periods.is_some(),
+                    "{} published a partial period report",
+                    endpoint.name
+                );
+
+                if let (Some(published), Some(read)) = (periods, node.periods()) {
+                    assert_eq!(published.published(), read);
+                }
 
                 let (class, direction) = match flow {
                     Flow::Render => ("Audio/Sink", api::Direction::Input),

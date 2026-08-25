@@ -184,18 +184,24 @@ impl Periods {
     ///
     /// **Rounded down, not to nearest**, so a quantum is never quietly turned
     /// into more latency than was asked for.
+    /// **Answered by `api`, and that is the point.** These four numbers are
+    /// published to every client (see [`Periods::published`]) so that a buffer
+    /// size menu can offer sizes the device will take — which is only true if
+    /// the menu and the stream round the same way. One implementation is what
+    /// makes that so; two would be a menu offering 384 and a device opening at
+    /// 256 the week after somebody edited one of them.
     fn fit(self, quantum: u32) -> u32 {
-        let period = quantum.clamp(self.min, self.max);
+        self.published().fit(quantum)
+    }
 
-        // Down to the multiple below, then back up if that fell under the
-        // minimum — which it can, since the minimum is not necessarily a
-        // multiple of the fundamental itself.
-        let period = period - period % self.fundamental;
-
-        if period < self.min {
-            period.saturating_add(self.fundamental).min(self.max)
-        } else {
-            period
+    /// The same four numbers in the shape every client reads them in.
+    #[inline]
+    pub(super) fn published(self) -> api::graph::Periods {
+        api::graph::Periods {
+            default: self.default,
+            fundamental: self.fundamental,
+            min: self.min,
+            max: self.max,
         }
     }
 
@@ -280,14 +286,22 @@ impl Stream {
     /// Nothing is started here. A stream that is running is one the device is
     /// signalling, and the backend's wait has to be built before that begins or
     /// the first few events are ones nobody is listening for.
-    /// What the engine is mixing an endpoint at, without opening it.
+    /// What the engine is mixing an endpoint at and what periods it will take,
+    /// without opening it.
     ///
     /// **Activating is not initializing.** This takes an `IAudioClient` and asks
-    /// it one question; it never calls `Initialize`, so nothing is reserved,
+    /// it two questions; it never calls `Initialize`, so nothing is reserved,
     /// nothing is started, and an endpoint another process holds exclusively
     /// still answers. That is what makes it safe to call for every endpoint on
     /// the machine just to find out how many channels to publish.
-    pub(super) fn layout_of(endpoint: &Endpoint) -> Result<Layout> {
+    ///
+    /// **The periods ride along rather than being asked for separately**,
+    /// because the call that answers them wants the mix format that was just
+    /// read and the client it was read from. Asked apart, this would be a second
+    /// activation per endpoint per pass to re-derive both. `None` is a machine
+    /// older than `IAudioClient3` or a device that answered with nothing usable
+    /// — the same answer for the same reason as everywhere else.
+    pub(super) fn describe(endpoint: &Endpoint) -> Result<(Layout, Option<Periods>)> {
         let client = com::activate::<IAudioClient>(&endpoint.device, CLSCTX_ALL)
             .with_context(|| format!("activating an audio client on {}", endpoint.name))?;
 
@@ -303,17 +317,29 @@ impl Stream {
         // SAFETY: `get_mix_format` succeeded, so this points at a live header.
         let layout = unsafe { read_layout(format) };
 
+        // While the format is still ours to point at, which is the whole reason
+        // this is answered here. `Ask::Low` because `shared_period` insists on
+        // being asked for something and this asks for nothing: what is wanted is
+        // the range, and the period it works out alongside is dropped on the
+        // floor.
+        //
+        // SAFETY: The same live client and the same live header, neither of them
+        // freed until below.
+        let (periods, _) = unsafe { shared_period(&client, format, Ask::Low, endpoint) };
+
         // SAFETY: Ours since `get_mix_format` returned, and read out above.
         unsafe {
             CoTaskMemFree(format.cast::<c_void>());
         }
 
-        layout.with_context(|| {
+        let layout = layout.with_context(|| {
             format!(
                 "{} is mixing at something other than 32-bit float",
                 endpoint.name
             )
-        })
+        })?;
+
+        Ok((layout, periods))
     }
 
     /// Open `endpoint`, asking for `wanted` Hz if it is not what the engine is

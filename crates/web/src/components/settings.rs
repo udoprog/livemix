@@ -970,6 +970,9 @@ impl Settings {
                     anchor={self.sizes_anchor.clone()}
                     quantum={config.quantum}
                     rate={clock.rate}
+                    // The clock device's own, so the list offers what it takes
+                    // rather than what the page happens to print above it.
+                    periods={clock.periods()}
                     on_pick={link.callback(Msg::SetQuantum)}
                     on_close={link.callback(|()| Msg::ToggleSizes(false))}
                 />

@@ -57,6 +57,164 @@ const AUDIO_CHANNEL: &str = "audio.channel";
 /// is a rule that silently widens the day a third backend arrives.
 pub const BACKEND: &str = "livemix.backend";
 
+/// The `livemix.period.*` properties: what one device says it will run at.
+///
+/// **livemix's own, like [`BACKEND`], and for a related reason.** A graph
+/// announces one quantum for the whole of itself, and a client that wants to
+/// know what sizes are on offer asks the daemon. A backend that opens its own
+/// devices has no such thing to ask: every endpoint answers separately, with a
+/// range and a unit of its own, and until this the only endpoint's answer that
+/// reached a client was the one the clock happened to be taken from.
+///
+/// Which made every buffer-size menu in the application a list of powers of two
+/// that had nothing to do with the device it was about — offering 16 to a device
+/// whose floor is 128, offering 512 above a ceiling of 480, and unable to offer
+/// 480 at all. `Periods::fit` then silently put each of them right on the way
+/// in, so the size in force was one that was never on the menu.
+///
+/// Absent is the ordinary case and means nobody has said: a graph, a machine too
+/// old to be asked, or a device that answered with nothing usable. A menu with
+/// no numbers falls back to what it always offered.
+pub mod period {
+    /// What the device runs at when nobody asks otherwise.
+    pub const DEFAULT: &str = "livemix.period.default";
+    /// What every size asked for has to be a multiple of.
+    ///
+    /// **The one that makes a range a list rather than an interval.** A ceiling
+    /// of 480 with a fundamental of 128 does not mean 480 can be asked for; it
+    /// means 384 is the largest that can.
+    pub const FUNDAMENTAL: &str = "livemix.period.fundamental";
+    /// The shortest period the device will take.
+    pub const MIN: &str = "livemix.period.min";
+    /// The longest.
+    pub const MAX: &str = "livemix.period.max";
+}
+
+/// What one device says it will run at: a range, and the unit it counts in.
+///
+/// **The unit is what turns a range into a list.** A device answering "128 to
+/// 480" in multiples of 128 will take 128, 256 and 384 — and *not* 480, even
+/// though 480 is what it named as its ceiling. So neither end of the range is
+/// necessarily an answer, and a menu built from the ends alone offers two sizes
+/// the device would round away.
+///
+/// Here rather than in the backend that reads it because it is what a *client*
+/// has to reason about: the whole point of publishing it is that a menu can
+/// offer sizes the device will actually take. The backend's own copy fits a
+/// wanted size through [`Periods::fit`] so the two can never answer differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Periods {
+    /// What the device runs at when nobody asks otherwise.
+    pub default: u32,
+    /// What every size asked for has to be a multiple of.
+    pub fundamental: u32,
+    /// The shortest period it will take.
+    pub min: u32,
+    /// The longest.
+    pub max: u32,
+}
+
+impl Periods {
+    /// What a device would actually run at if asked for `wanted`.
+    ///
+    /// **The terms of the call, not a preference.** A period outside the range
+    /// or off the unit is `AUDCLNT_E_INVALID_DEVICE_PERIOD` and a stream that
+    /// does not open, so the size is clamped and then rounded *down* to the
+    /// multiple below — down rather than to nearest, so a size is never quietly
+    /// turned into more latency than was asked for.
+    ///
+    /// The one exception is a rounding that would fall under the floor, which
+    /// can happen because a minimum need not itself be a multiple of the unit.
+    pub fn fit(self, wanted: u32) -> u32 {
+        let period = wanted.clamp(self.min, self.max);
+        let period = period - period % self.fundamental;
+
+        if period < self.min {
+            return period.saturating_add(self.fundamental).min(self.max);
+        }
+
+        period
+    }
+
+    /// Whether a size is one this device would run at exactly.
+    ///
+    /// Which is the question a menu is really asking, and it is not "is it
+    /// inside the range": 480 is inside `128..=480` and is not reachable in
+    /// multiples of 128.
+    #[inline]
+    pub fn reaches(self, wanted: u32) -> bool {
+        self.fit(wanted) == wanted
+    }
+
+    /// Every size this device will run at, shortest first.
+    ///
+    /// **Bounded at one past [`Periods::LISTED`], because a device counting in
+    /// ones over a wide range has thousands.** One past, so a caller can tell a
+    /// list that fits from one that does not without walking the whole of it;
+    /// see [`Periods::offered`].
+    pub fn all(self) -> impl Iterator<Item = u32> {
+        let first = self.fit(self.min);
+
+        core::iter::successors(Some(first), move |&period| {
+            let next = period.checked_add(self.fundamental)?;
+            (next <= self.max).then_some(next)
+        })
+        .take(Self::LISTED + 1)
+    }
+
+    /// How many sizes are worth putting in a menu before it stops being one.
+    ///
+    /// Sixteen because that is about what a menu can hold and still be read at a
+    /// glance, and because it covers the shape a real sound card turns out to
+    /// have: `min 128, max 480, fundamental 32` — a laptop's built-in output —
+    /// is twelve sizes, every one of them a real choice. A tighter bound made
+    /// exactly that device fall through to the selection below and offered three
+    /// of its twelve.
+    pub const LISTED: usize = 16;
+
+    /// The sizes a menu offers for this device, shortest first.
+    ///
+    /// **Every reachable size where there are few, and a readable selection
+    /// where there are many.** A device counting in 480s has three answers and
+    /// all three belong on the list; one counting in ones has hundreds, and what
+    /// somebody wants from those is the powers of two they already think in —
+    /// snapped to what the device will take, so every row on the list is a size
+    /// that will be granted exactly.
+    ///
+    /// The ends are always there, and so is the device's own default: the
+    /// shortest it will go and the longest are the two answers somebody looks
+    /// for by name, and the default is the one size the machine is certainly
+    /// happy at.
+    pub fn offered(self, powers: &[u32]) -> Vec<u32> {
+        let mut offered: Vec<u32> = self.all().collect();
+
+        if offered.len() <= Self::LISTED {
+            return offered;
+        }
+
+        offered.clear();
+
+        // Snapped rather than filtered: a power of two inside the range is
+        // usually *not* reachable, and dropping those would leave a device
+        // counting in 441s with an empty list.
+        for &power in powers {
+            if power < self.min || power > self.max {
+                continue;
+            }
+
+            offered.push(self.fit(power));
+        }
+
+        offered.push(self.fit(self.min));
+        offered.push(self.fit(self.max));
+        offered.push(self.fit(self.default));
+
+        offered.sort_unstable();
+        offered.dedup();
+        offered
+    }
+}
+
 /// The id PipeWire gave an object in its graph.
 ///
 /// Scoped to one run of the daemon and never stored: an interface that is
@@ -267,6 +425,24 @@ impl GraphNode {
         self.backend()?.parse().ok()
     }
 
+    /// What periods this node's device will run at, where it said. See
+    /// [`period`].
+    ///
+    /// **All four or none.** They are read from one call and written together,
+    /// and three of them are not a set anything can be worked out from: a range
+    /// with no unit is an interval that may hold no reachable size at all.
+    #[inline]
+    pub fn periods(&self) -> Option<Periods> {
+        let number = |key| self.props.get(key)?.parse::<u32>().ok();
+
+        Some(Periods {
+            default: number(period::DEFAULT)?,
+            fundamental: number(period::FUNDAMENTAL)?,
+            min: number(period::MIN)?,
+            max: number(period::MAX)?,
+        })
+    }
+
     /// What to put on screen for this node: its description where it has one,
     /// its name otherwise, and its id if it has neither: an unnamed row is
     /// still a row somebody has to be able to point at.
@@ -344,7 +520,7 @@ impl GraphPort {
 
 #[cfg(test)]
 mod tests {
-    use super::BACKEND;
+    use super::{BACKEND, Periods, period};
     use crate::{AudioBackendKind, Direction, GlobalId, GraphNode, GraphPort, Props, Rule};
 
     fn node() -> GraphNode {
@@ -448,5 +624,201 @@ mod tests {
 
         assert_eq!(future.backend(), Some("coreaudio"));
         assert_eq!(future.backend_kind(), None);
+    }
+
+    /// **A range is not a list, and this is the case that says so.** A device
+    /// reporting 128 to 480 in multiples of 128 will not take 480 — the number
+    /// it named as its own ceiling — and a menu built from the ends alone offers
+    /// exactly one size it would round away.
+    ///
+    /// The reported case, and the reason any of this exists.
+    #[test]
+    fn a_ceiling_is_not_necessarily_a_size_the_device_takes() {
+        let periods = Periods {
+            default: 480,
+            fundamental: 128,
+            min: 128,
+            max: 480,
+        };
+
+        assert_eq!(periods.all().collect::<Vec<_>>(), [128, 256, 384]);
+
+        assert!(periods.reaches(128));
+        assert!(periods.reaches(384));
+
+        assert!(!periods.reaches(480), "the ceiling is not a multiple of 128");
+        assert_eq!(periods.fit(480), 384);
+
+        // And the menu says the same, rather than offering 480 because the
+        // device mentioned it.
+        assert_eq!(periods.offered(&[16, 32, 64, 128, 256, 512]), [128, 256, 384]);
+    }
+
+    /// **A real sound card, read off the machine this was written on.** The
+    /// built-in output of a laptop: `min 128, max 480, fundamental 32`, which is
+    /// twelve sizes and the reported case — the menu would not offer 480, the
+    /// device's own default and the one size it is certainly happy at.
+    ///
+    /// It is also what set [`Periods::LISTED`]. A tighter bound put this device
+    /// one over it and offered three of its twelve, which is worse than the
+    /// fault being fixed.
+    #[test]
+    fn a_built_in_output_is_offered_every_size_it_takes() {
+        let periods = Periods {
+            default: 480,
+            fundamental: 32,
+            min: 128,
+            max: 480,
+        };
+
+        let offered = periods.offered(&[16, 32, 64, 128, 256, 512, 1024, 2048, 4096]);
+
+        assert_eq!(
+            offered,
+            [128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 480]
+        );
+
+        // The two the old menu had, and the ten it did not — 480 among them.
+        assert!(offered.contains(&128));
+        assert!(offered.contains(&256));
+        assert!(offered.contains(&480));
+    }
+
+    /// **A device that counts in ones takes anything inside its range**, so
+    /// every power of two in it is reachable exactly and the menu is the list it
+    /// always was — narrowed to what the device will take, which is the other
+    /// half of the same fault: 16 was being offered to a device whose floor is
+    /// 128.
+    #[test]
+    fn a_unit_of_one_offers_the_powers_of_two_inside_the_range() {
+        let periods = Periods {
+            default: 480,
+            fundamental: 1,
+            min: 128,
+            max: 480,
+        };
+
+        let offered = periods.offered(&[16, 32, 64, 128, 256, 512, 1024]);
+
+        assert!(offered.contains(&128));
+        assert!(offered.contains(&256));
+
+        // Nothing under the floor or over the ceiling, which is what was being
+        // offered and silently corrected.
+        assert!(!offered.contains(&16));
+        assert!(!offered.contains(&512));
+
+        // The ends and the device's own default, which the powers of two miss
+        // entirely — and 480 is reachable here, unlike above.
+        assert!(offered.contains(&480));
+        assert!(offered.iter().all(|&size| periods.reaches(size)));
+    }
+
+    /// **Short lists are given whole.** A device counting in 480s has three
+    /// answers, and all three belong on the menu — a selection of three is not a
+    /// selection.
+    #[test]
+    fn a_device_with_few_answers_offers_all_of_them() {
+        let periods = Periods {
+            default: 480,
+            fundamental: 480,
+            min: 480,
+            max: 1440,
+        };
+
+        assert_eq!(periods.all().collect::<Vec<_>>(), [480, 960, 1440]);
+        assert_eq!(periods.offered(&[128, 256, 512]), [480, 960, 1440]);
+    }
+
+    /// **And a long one is bounded rather than being a menu nobody reads.** A
+    /// device counting in ones over a wide range has thousands of answers, so
+    /// what it gets is the sizes somebody thinks in.
+    #[test]
+    fn a_device_with_many_answers_offers_a_readable_few() {
+        let periods = Periods {
+            default: 1024,
+            fundamental: 1,
+            min: 16,
+            max: 8192,
+        };
+
+        let powers = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
+        let offered = periods.offered(&powers);
+
+        assert!(offered.len() <= Periods::LISTED);
+
+        for power in powers {
+            assert!(offered.contains(&power), "{power} is reachable and not offered");
+        }
+
+        assert!(offered.contains(&8192), "the ceiling is not offered");
+    }
+
+    /// **Every size a menu offers is one the device grants exactly**, whatever
+    /// its numbers are. The whole promise of the list: what is picked is what
+    /// runs, with no rounding to explain afterwards.
+    #[test]
+    fn nothing_offered_is_rounded_away() {
+        let powers = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
+
+        for fundamental in [1, 8, 16, 128, 147, 441, 480] {
+            for (min, max) in [(16, 8192), (128, 480), (480, 480), (441, 4410), (1, 96)] {
+                let periods = Periods {
+                    default: min,
+                    fundamental,
+                    min,
+                    max,
+                };
+
+                for size in periods.offered(&powers) {
+                    assert!(
+                        periods.reaches(size),
+                        "at {periods:?} the menu offers {size}, which fits to {}",
+                        periods.fit(size)
+                    );
+
+                    assert!(
+                        (min..=max).contains(&size),
+                        "at {periods:?} the menu offers {size}, outside the range"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A node says all four numbers or none, so a client reading three of them
+    /// is a client that cannot work out what is reachable.
+    #[test]
+    fn a_node_reports_every_period_number_or_none() {
+        assert_eq!(node().periods(), None);
+
+        let mut props = node().props;
+        props.insert(period::DEFAULT, "480");
+        props.insert(period::FUNDAMENTAL, "128");
+        props.insert(period::MIN, "128");
+
+        let partial = GraphNode {
+            id: GlobalId::new(41),
+            props: props.clone(),
+        };
+
+        assert_eq!(partial.periods(), None, "three numbers are not an answer");
+
+        props.insert(period::MAX, "480");
+
+        let whole = GraphNode {
+            id: GlobalId::new(41),
+            props,
+        };
+
+        assert_eq!(
+            whole.periods(),
+            Some(Periods {
+                default: 480,
+                fundamental: 128,
+                min: 128,
+                max: 480,
+            })
+        );
     }
 }
