@@ -1332,7 +1332,6 @@ async fn handler(
             min_quantum: settings.min_quantum,
             max_quantum: settings.max_quantum,
             quantum_limit: settings.quantum_limit,
-            fundamental: settings.fundamental,
             writable: clock.writable,
             realtime_supported: realtime::SUPPORTED,
             realtime_wanted: clock.realtime_wanted,
@@ -1340,7 +1339,6 @@ async fn handler(
             backends: crate::audio_backend_statuses(),
             backend_wanted: clock.backend_wanted,
             backend: clock.backend,
-            device: clock.device,
         }
     }
 

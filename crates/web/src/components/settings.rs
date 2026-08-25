@@ -56,16 +56,20 @@ pub(crate) enum SettingsTab {
     Meters,
     /// How far every analyzer reads, and what its levels are coloured on.
     Analyzer,
-    /// Which audio stack livemix runs on.
+    /// Which audio stack livemix runs on, and what its buffers are doing.
     ///
-    /// **Its own page rather than the foot of the clock's**, because it is the
-    /// setting that decides what every control on that page means — and what
-    /// they are called. A choice that reframes the page after it cannot be a row
-    /// buried at the bottom of it.
-    Backend,
-    /// What livemix asks of the clock it is running on: the block size, and
-    /// whether its own thread is raised to hold it.
-    Graph,
+    /// **One page, because the backend decides what the rest of it means.** They
+    /// were two, on the argument that a choice which reframes a page cannot be a
+    /// row buried at the bottom of it — which is true, and is an argument for
+    /// reading them together rather than for putting a tab between them. Which
+    /// stack is running and what that makes the block size are one thing to know,
+    /// and a reader who arrived at the second without the first found a page that
+    /// had changed its own words underneath them.
+    ///
+    /// So the buffers are a *section* of this page, headed in the running
+    /// backend's vocabulary and drawn only where that backend has buffers to
+    /// speak of. See [`Settings::buffers`].
+    Audio,
     /// How soloing listens, and which outputs it is heard on.
     Solo,
     /// Whether livemix starts with the desktop session.
@@ -86,19 +90,15 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 8] = [
         Self::Meters,
         // Beside the meters: both are about how a level is *read*, and the one
         // answer they share — the headroom — is on the page above.
         Self::Analyzer,
         Self::Solo,
-        // Ahead of the clock, because it decides what the clock page is about:
-        // which controls are live, and which of two vocabularies the readings
-        // are named in.
-        Self::Backend,
-        Self::Graph,
-        // Beside the graph: both are about what livemix does with the machine
-        // it is running on rather than with the mix.
+        Self::Audio,
+        // Beside the audio page: both are about what livemix does with the
+        // machine it is running on rather than with the mix.
         Self::Tracks,
         // Beside startup rather than beside the clock: both are about how this
         // server is reached and run rather than about what it does to audio,
@@ -111,22 +111,18 @@ impl SettingsTab {
     /// The message this page is named by. A key rather than the name itself:
     /// it is read off a tab in whatever language the surface is in.
     ///
-    /// **The clock's name is the running backend's**, which is why this takes
-    /// one: a quantum is PipeWire's word for a size the whole graph negotiates,
-    /// and a machine opening its own devices has a period per device and no
-    /// graph to have limits on. Every other page is named the same wherever it
-    /// is read.
-    fn label(self, control: api::QuantumControl) -> &'static str {
+    /// **Every page is named the same wherever it is read.** This used to take
+    /// the running backend, so that the clock tab could rename itself between
+    /// "Graph clock" and "Device buffer" — a tab that moves under the pointer as
+    /// a daemon comes up. It is the *section* that is named in the backend's
+    /// words now, which is where the vocabulary was always about something; see
+    /// [`Settings::section_title`].
+    fn label(self) -> &'static str {
         match self {
             Self::Meters => "meters-title",
             Self::Analyzer => "analyzer-title",
             Self::Solo => "solo-title",
-            Self::Backend => "backend-title",
-            Self::Graph => match control {
-                api::QuantumControl::Negotiated => "clock-title",
-                api::QuantumControl::PerStream => "clock-title-device",
-                api::QuantumControl::Fixed => "clock-title-fixed",
-            },
+            Self::Audio => "audio-title",
             Self::Startup => "startup-title",
             Self::Server => "server-title",
             Self::Tracks => "tracks-title",
@@ -144,8 +140,7 @@ impl SettingsTab {
             Self::Meters => "meters",
             Self::Analyzer => "analyzer",
             Self::Solo => "solo",
-            Self::Backend => "backend",
-            Self::Graph => "graph",
+            Self::Audio => "audio",
             Self::Startup => "startup",
             Self::Server => "server",
             Self::Tracks => "tracks",
@@ -163,9 +158,10 @@ impl SettingsTab {
             Self::Analyzer => "chart-bar",
             Self::Solo => "speaker-wave",
             // The stack livemix runs on, which is the machine rather than the
-            // mix: the same picture the DSP panel's own subject wears.
-            Self::Backend => "cpu-chip",
-            Self::Graph => "clock",
+            // mix: the same picture the DSP panel's own subject wears. It leads
+            // the page, and the buffers under it are what it decides, so the tab
+            // wears the stack's picture rather than the clock's.
+            Self::Audio => "cpu-chip",
             Self::Startup => "power",
             Self::Server => "globe-alt",
             // The same picture the tracks window wears, so a tab is
@@ -756,10 +752,6 @@ impl Component for Settings {
         let current = ctx.props().tab;
         let link = ctx.link();
 
-        // Read once for the whole rail rather than per tab: it is one answer, and
-        // only the clock's name depends on it. See `SettingsTab::label`.
-        let control = self.quantum_control();
-
         let tabs = SettingsTab::ALL.into_iter().map(move |tab| {
             let active = tab == current;
             let onclick = link.callback(move |_: MouseEvent| Msg::Pick(tab));
@@ -774,7 +766,7 @@ impl Component for Settings {
                         {onclick}
                     >
                         <span class={classes!("icon", tab.icon())} aria-hidden="true" />
-                        <span class="tab-text">{self.l10n.text(tab.label(control))}</span>
+                        <span class="tab-text">{self.l10n.text(tab.label())}</span>
                     </button>
                 </li>
             }
@@ -783,8 +775,7 @@ impl Component for Settings {
         let page = match current {
             SettingsTab::Meters => self.meters_page(ctx),
             SettingsTab::Analyzer => self.analyzer_page(ctx),
-            SettingsTab::Backend => self.backend_page(ctx),
-            SettingsTab::Graph => self.graph_page(ctx),
+            SettingsTab::Audio => self.audio_page(ctx),
             SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
             SettingsTab::Server => self.server_page(ctx),
@@ -910,13 +901,14 @@ impl Settings {
     /// arrived at *at all* is the backend's, and is true before livemix starts.
     ///
     /// Nothing running reads as the graph's answer — that is what livemix ships
-    /// expecting, and it is what every reading on the clock page is named after.
-    /// Greying the controls out because the answer is not known yet would be
-    /// answering it: a setting is being stored for whatever runs next.
-    fn quantum_control(&self) -> api::QuantumControl {
-        self.global
-            .clock()
-            .borrow()
+    /// expecting, and it is what every reading in the buffer section is named
+    /// after. Greying the controls out because the answer is not known yet would
+    /// be answering it: a setting is being stored for whatever runs next.
+    ///
+    /// Takes the clock rather than reading it, because its one caller is already
+    /// holding the borrow — the section is drawn from that same read.
+    fn quantum_control(clock: &api::GraphClockEvent) -> api::QuantumControl {
+        clock
             .backend
             .map_or(api::QuantumControl::Negotiated, |kind| {
                 kind.capabilities().quantum
@@ -939,350 +931,37 @@ impl Settings {
         }
     }
 
-    /// What the clock is running, and what livemix asks of it. The two halves
-    /// are ruled apart because the difference matters: a wanted size that has
-    /// not been applied must never read as the one in force.
-    fn graph_page(&self, ctx: &Context<Self>) -> Html {
-        let config = ctx.props().graph;
-        let clock = self.global.clock().borrow();
-        let link = ctx.link();
-
-        let control = clock
-            .backend
-            .map_or(api::QuantumControl::Negotiated, |kind| {
-                kind.capabilities().quantum
-            });
-
-        let shared_graph = control.is_shared();
-
-        // **A backend with no device to ask has no page here, only an
-        // explanation.** Every reading below is something a clock reported and
-        // every control asks something of one; drawn against the null backend
-        // they would each say "not known yet" for ever, which reads as livemix
-        // having failed rather than as there being nothing to know. The realtime
-        // switch stays: the audio thread is still a thread, and still runs.
-        if !control.is_settable() {
-            return html! {
-                <div class="form">
-                    <span class="form-hint">{self.l10n.text("clock-fixed-hint")}</span>
-                    {self.realtime_setting(ctx, &clock)}
-                </div>
-            };
-        }
-
-        // What the clock is doing. The rate is read beside the size because
-        // neither says anything about latency on its own.
-        // Straight into the page's form, not a block set into it: a fragment
-        // adds no element, so each reading below is a field of that form and
-        // lines up with the controls under the rule.
-        //
-        // Named in the running backend's words — see `Self::word`, and
-        // `SettingsTab::label`, which names the page itself the same way.
-        let readings = html! {
-            <>
-                // **First, because everything under it is this device's
-                // answer.** A backend that opens its own devices takes the
-                // desk's clock off one endpoint and squares every other stream
-                // against its period — so the block size, the range and the
-                // rounding below are all one device's, and a page that listed
-                // them without naming it was reporting a machine's numbers when
-                // they were a device's. A graph has nothing to put here: its
-                // quantum belongs to the daemon and every device on the machine
-                // runs to it, so the row is absent rather than empty.
-                if !shared_graph {
-                    {self.reading("clock-endpoint", match &clock.device {
-                        Some(device) => AttrValue::from(device.name.clone()),
-                        None => self.l10n.text("clock-endpoint-none"),
-                    })}
-                }
-
-                {self.named_reading(self.word("clock-quantum", shared_graph),
-                    frames(&self.l10n, clock.quantum, clock.rate))}
-                {self.reading("clock-rate", hz(&self.l10n, clock.rate))}
-                {self.reading("clock-format", clock.format.clone().map_or_else(
-                    || self.l10n.text("clock-unknown"),
-                    AttrValue::from,
-                ))}
-                {self.named_reading(self.word("clock-forced", shared_graph), match clock.forced_quantum {
-                    Some(quantum) => frames(&self.l10n, Some(quantum), clock.rate),
-                    None => self.word("clock-not-forced", shared_graph),
-                })}
-
-                // Only where something can force one. A backend opening its own
-                // streams asks for a rate and is told yes or no; there is no
-                // third party holding the machine at one, so a row saying "not
-                // forced" for ever is a question nobody asked.
-                if shared_graph {
-                    {self.reading("clock-forced-rate", match clock.forced_rate {
-                        Some(rate) => hz(&self.l10n, Some(rate)),
-                        None => self.l10n.text("clock-not-forced"),
-                    })}
-                }
-
-                {self.named_reading(self.word("clock-default-quantum", shared_graph),
-                    frames(&self.l10n, clock.default_quantum, clock.rate))}
-                {self.reading("clock-default-rate", hz(&self.l10n, clock.default_rate))}
-                {self.named_reading(self.word("clock-limits", shared_graph), limits(&self.l10n, &clock))}
-
-                // What the clock reports, closed off from what livemix asks of
-                // it below: a wanted size that has not been applied must not
-                // read as the one in force.
-                <div class="form-rule" />
-            </>
-        };
-
-        let sizes_open = self.sizes_open;
-
-        let sizes = sizes_open.then(|| {
-            html! {
-                <BufferSizes
-                    anchor={self.sizes_anchor.clone()}
-                    quantum={config.quantum}
-                    rate={clock.rate}
-                    // The clock device's own, so the list offers what it takes
-                    // rather than what the page happens to print above it.
-                    periods={clock.periods()}
-                    on_pick={link.callback(Msg::SetQuantum)}
-                    on_close={link.callback(|()| Msg::ToggleSizes(false))}
-                />
-            }
-        });
-
-        let size_label = match config.quantum {
-            Some(quantum) => AttrValue::from(
-                self.l10n
-                    .msg("clock-frames", &args([("frames", quantum.to_string())])),
-            ),
-            None => self.l10n.text("clock-auto"),
-        };
-
-        let wanted = config.quantum;
-
-        // **Every dead control says why it is dead, next to itself.** These were
-        // one paragraph under the Apply button that also silently accounted for
-        // the switch above it, so the switch read as broken rather than as
-        // answered. Held apart because they are genuinely different answers: one
-        // is "not yet" and the other is "not here", and only the first is worth
-        // waiting on.
-        let backend = clock
-            .backend
-            .map(|kind| kind.title())
-            .unwrap_or_default()
-            .to_owned();
-
-        let why = |key: &str| {
-            let args = args([("backend", backend.clone())]);
-
-            html! { <span class="form-hint">{self.l10n.msg(key, &args)}</span> }
-        };
-
-        // One rule, said once and checked without a browser. See `remedies`.
-        let (can_enforce, can_apply) =
-            remedies(control, clock.writable, clock.forced_quantum == wanted);
-
-        let enforce_why = (!can_enforce).then(|| why("clock-enforce-unavailable"));
-
-        let apply_why = match (shared_graph, clock.writable) {
-            (false, _) => Some(why("clock-apply-unavailable")),
-            // The daemon's settings object is not bound, which is the machine's
-            // answer rather than the backend's and may come back on its own.
-            (true, false) => Some(html! {
-                <span class="form-hint">{self.l10n.text("clock-unavailable-hint")}</span>
-            }),
-            (true, true) => None,
-        };
-
-        let realtime = self.realtime_setting(ctx, &clock);
-
-        html! {
-            <div class="form">
-                // **Which backend is running, and what that makes this page.**
-                // What the size *is* depends on it and the two answers have
-                // nothing in common: one warns that a force outlives livemix, the
-                // other that only livemix is affected at all. Named rather than
-                // implied, because a reader who has not just come from the
-                // backend page has no way to tell which of the two they are
-                // looking at — the page changed its own words underneath them.
-                <span class="form-hint">
-                    {match clock.backend {
-                        // Nothing running yet. Said plainly rather than dressed
-                        // as the graph's answer, which is what the page is
-                        // *drawn* as while it waits.
-                        None => self.l10n.text("clock-backend-pending-hint"),
-                        Some(kind) => AttrValue::from(self.l10n.msg(
-                            if shared_graph { "clock-global-hint" } else { "clock-own-hint" },
-                            &args([("backend", kind.title())]),
-                        )),
-                    }}
-                </span>
-
-                {readings}
-
-                // Hand-rolled rather than going through `setting`, because the
-                // hint here is computed from the wanted quantum rather than
-                // being one fixed string. The reset is the same gesture all the
-                // same: back to no opinion, which is what livemix ships asking
-                // of the graph.
-                <div
-                    class="form-field"
-                    title={self.l10n.text("settings-reset-hint")}
-                    ondblclick={link.callback(|event: MouseEvent| {
-                        event.prevent_default();
-                        Msg::SetQuantum(GraphConfig::default().quantum)
-                    })}
-                >
-                    <label class="form-label">
-                        {self.l10n.text("clock-wanted")}
-                        <Help text={self.wanted_hint(wanted, clock.rate, shared_graph)} />
-                    </label>
-                    <button
-                        ref={self.sizes_anchor.clone()}
-                        type="button"
-                        class="btn value-select fill"
-                        aria-haspopup="menu"
-                        aria-expanded={sizes_open.to_string()}
-                        data-test="clock-size"
-                        onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!sizes_open))}
-                    >
-                        <span class="fill">{size_label}</span>
-                        <span class="icon chevron-down" />
-                    </button>
-                    {sizes}
-                </div>
-
-                // Beside the picker rather than in its help, because both are
-                // about the size that *is* set rather than about what the control
-                // does. Out of range first: a size the machine will not run is a
-                // bigger fact than one it rounded.
-                {self.out_of_range(wanted, &clock)}
-                {self.rounded(wanted, &clock)}
-
-                // **Directly under the size it is the exception to.** The row
-                // above is what a device with no answer of its own is asked for;
-                // this is where one is given an answer. Only on a backend that
-                // opens its own devices — a graph has one quantum and every
-                // device runs to it, so there is no second answer to give.
-                if !shared_graph {
-                    {self.device_setting(ctx, &clock)}
-                }
-
-                // **Beside the size, because they are one question asked twice.**
-                // Neither says anything about latency alone — a size is a number
-                // of frames and only a rate turns it into a time — which is why
-                // the readings above already print them together.
-                {self.rate_setting(ctx, config.rate)}
-                {self.rate_refused(config.rate, &clock, shared_graph)}
-
-                // **Nothing to hold it against where the size is livemix`s alone.**
-                // Enforcing is a remedy for a graph that other clients can move,
-                // so on a backend that opens its own devices there is neither the
-                // problem nor anything for the switch to do.
-                {self.setting(
-                    "clock-enforce",
-                    "clock-enforce-hint",
-                    html! {
-                        <Switch
-                            on={config.enforce}
-                            onchange={link.callback(Msg::SetEnforce)}
-                            test="clock-enforce"
-                            disabled={!can_enforce}
-                        />
-                    },
-                    Some(link.callback(|()| Msg::SetEnforce(GraphConfig::default().enforce))),
-                )}
-
-                {enforce_why}
-
-                <div class="form-field">
-                    // One action, whose meaning is always "make the graph match
-                    // what is selected", including handing it back when what is
-                    // selected is `Auto`. A separate release would be the same
-                    // button for `Auto`, and with enforcement on it would lose a
-                    // fight with the setting that put the force there. Nothing
-                    // to write when the graph is already where it is wanted.
-                    <button
-                        type="button"
-                        class="btn"
-                        disabled={!can_apply}
-                        title={self.l10n.text("clock-apply-hint")}
-                        onclick={link.callback(|_: MouseEvent| Msg::Force)}
-                    >
-                        {self.l10n.text("clock-apply")}
-                    </button>
-
-                    {apply_why}
-                </div>
-
-                {realtime}
-            </div>
+    /// The name the buffer section goes by, which is the running backend's word
+    /// for what a size *is*.
+    ///
+    /// A quantum is PipeWire's word for one number the whole graph negotiates; a
+    /// backend that opens its own devices has a period per device and no graph
+    /// for anything to be a limit on; and one with no device at all has a clock
+    /// and nothing whose buffer could be set. Three different things, so three
+    /// names — and the tab above stays "Audio" in all three, because a tab that
+    /// renames itself as a daemon comes up is one that moves under the pointer.
+    fn section_title(control: api::QuantumControl) -> &'static str {
+        match control {
+            api::QuantumControl::Negotiated => "clock-title",
+            api::QuantumControl::PerStream => "clock-title-device",
+            api::QuantumControl::Fixed => "clock-title-fixed",
         }
     }
 
-    /// Whether livemix's own audio thread asks to preempt the rest of the
-    /// machine.
+    /// Which stack livemix runs on, and what that stack's buffers are doing.
     ///
-    /// **Livemix's own thread rather than the clock's, and ruled off from it for
-    /// that reason**: the block size is the machine's or the device's, this is
-    /// ours. Drawn by every clock page including the one that has nothing else on
-    /// it, which is why it is a method rather than a block inside one.
+    /// **One page, because the second question is only answerable once the first
+    /// is.** What a buffer size *is* — one number the whole machine shares, or a
+    /// period livemix asks each device it opens for — is the backend's answer and
+    /// not livemix's, and it is what decides which controls below are live and
+    /// which of two vocabularies the readings are named in.
     ///
-    /// The switch is drawn from what the server says it is asking for rather than
-    /// from the stored setting, because the stored setting has a third state
-    /// meaning "however livemix was launched" and only the server knows what that
-    /// was. Exactly how autostart is drawn, and for the same reason. A platform
-    /// with no mechanism gets no switch at all.
-    fn realtime_setting(&self, ctx: &Context<Self>, clock: &api::GraphClockEvent) -> Html {
-        if !clock.realtime_supported {
-            return Html::default();
-        }
-
-        let link = ctx.link();
-        let asking = clock.realtime_wanted;
-
-        html! {
-            <>
-                <div class="form-rule" />
-
-                {self.setting(
-                    "clock-realtime",
-                    "clock-realtime-hint",
-                    self.switch(
-                        "clock-realtime",
-                        asking,
-                        link.callback(|on| Msg::SetRealtime(Some(on))),
-                    ),
-                    Some(link.callback(|()| Msg::SetRealtime(GraphConfig::default().realtime))),
-                )}
-
-                // What was actually granted, which is not what was asked for on a
-                // machine with no realtime to give. Below the switch rather than
-                // up among the clock's readings: it is the answer to the control
-                // directly above it.
-                {self.reading("clock-realtime-state", self.l10n.text(match clock.realtime {
-                    api::Realtime::Normal => "clock-realtime-normal",
-                    api::Realtime::Direct => "clock-realtime-direct",
-                    api::Realtime::Rtkit => "clock-realtime-rtkit",
-                    api::Realtime::ProAudio => "clock-realtime-pro-audio",
-                    api::Realtime::Denied => "clock-realtime-denied",
-                }))}
-
-                // Said only when it is the answer, and it is the one state here
-                // nobody can do anything about from inside livemix.
-                {(clock.realtime == api::Realtime::Denied).then(|| html! {
-                    <span class="form-hint">{self.l10n.text("clock-realtime-denied-hint")}</span>
-                })}
-            </>
-        }
-    }
-
-    /// Which audio stack livemix runs on.
-    ///
-    /// **Every backend livemix knows, including the ones this build has no code
-    /// for.** Hiding those would make the list mean something different on every
-    /// machine, and would turn "not built with it" into a row that is simply
-    /// missing — which reads as livemix having forgotten, not as an answer. What
-    /// they cannot do is *run*, and that is said underneath.
-    fn backend_page(&self, ctx: &Context<Self>) -> Html {
+    /// **Every backend livemix knows is listed, including the ones this build has
+    /// no code for.** Hiding those would make the list mean something different
+    /// on every machine, and would turn "not built with it" into a row that is
+    /// simply missing — which reads as livemix having forgotten, not as an
+    /// answer. What they cannot do is *run*, and that is said underneath.
+    fn audio_page(&self, ctx: &Context<Self>) -> Html {
         let clock = self.global.clock().borrow();
         let link = ctx.link();
 
@@ -1357,7 +1036,346 @@ impl Settings {
                 })}
 
                 {mismatch}
+
+                {self.buffers(ctx, &clock)}
+
+                // **livemix's own thread rather than the stack's, and last on the
+                // page for that reason.** Everything above is about what the
+                // machine will do; this is about what livemix asks of it, and it
+                // is asked whichever backend is running — including the one with
+                // no device at all, whose audio thread is still a thread and still
+                // runs.
+                {self.realtime_setting(ctx, &clock)}
             </div>
+        }
+    }
+
+    /// What the running backend's buffers are doing, and what livemix asks of
+    /// them.
+    ///
+    /// The two halves are ruled apart because the difference matters: a wanted
+    /// size that has not been applied must never read as the one in force.
+    fn buffers(&self, ctx: &Context<Self>, clock: &api::GraphClockEvent) -> Html {
+        let config = ctx.props().graph;
+        let link = ctx.link();
+
+        let control = Self::quantum_control(clock);
+        let shared_graph = control.is_shared();
+
+        let heading = html! {
+            <>
+                <div class="form-rule" />
+                <span class="form-heading">
+                    {self.l10n.text(Self::section_title(control))}
+                </span>
+            </>
+        };
+
+        // **A backend with no device to ask has no section here, only an
+        // explanation.** Every reading below is something a clock reported and
+        // every control asks something of one; drawn against the null backend
+        // they would each say "not known yet" for ever, which reads as livemix
+        // having failed rather than as there being nothing to know.
+        if !control.is_settable() {
+            return html! {
+                <>
+                    {heading}
+                    <span class="form-hint">{self.l10n.text("clock-fixed-hint")}</span>
+                </>
+            };
+        }
+
+        // **What the desk is running, which is the desk's under either backend.**
+        // The cycle every strip is mixed in, the rate it is mixed at, and the
+        // format its ports negotiated — all three read off what the last cycle
+        // actually saw, rather than off any one device.
+        //
+        // The rows under them are a graph's and only a graph's. A forced quantum,
+        // a default and a limit are answers a daemon gives about a size the whole
+        // machine shares; a backend that opens its own devices has each of them
+        // *per endpoint*, with a different range, a different unit and a different
+        // default on every one. So they are read on the device below, off that
+        // device's own row. Printed here they were one endpoint's numbers —
+        // whichever the cycle happened to be paced by, chosen without anybody
+        // being asked — standing in for every device's.
+        let readings = html! {
+            <>
+                {self.named_reading(self.word("clock-quantum", shared_graph),
+                    frames(&self.l10n, clock.quantum, clock.rate))}
+                {self.reading("clock-rate", hz(&self.l10n, clock.rate))}
+                {self.reading("clock-format", clock.format.clone().map_or_else(
+                    || self.l10n.text("clock-unknown"),
+                    AttrValue::from,
+                ))}
+
+                if shared_graph {
+                    <>
+                        {self.reading("clock-forced", match clock.forced_quantum {
+                            Some(quantum) => frames(&self.l10n, Some(quantum), clock.rate),
+                            None => self.l10n.text("clock-not-forced"),
+                        })}
+                        {self.reading("clock-forced-rate", match clock.forced_rate {
+                            Some(rate) => hz(&self.l10n, Some(rate)),
+                            None => self.l10n.text("clock-not-forced"),
+                        })}
+                        {self.reading("clock-default-quantum",
+                            frames(&self.l10n, clock.default_quantum, clock.rate))}
+                        {self.reading("clock-default-rate", hz(&self.l10n, clock.default_rate))}
+                        {self.reading("clock-limits", limits(&self.l10n, clock))}
+                    </>
+                }
+
+                // What the clock reports, closed off from what livemix asks of
+                // it below: a wanted size that has not been applied must not
+                // read as the one in force.
+                <div class="form-rule" />
+            </>
+        };
+
+        let sizes_open = self.sizes_open;
+
+        let sizes = sizes_open.then(|| {
+            html! {
+                <BufferSizes
+                    anchor={self.sizes_anchor.clone()}
+                    quantum={config.quantum}
+                    rate={clock.rate}
+                    // **No periods, because the desk's size is nobody's
+                    // device's.** On a graph any number inside the window is one
+                    // the daemon takes; under a backend that opens its own
+                    // devices the cycle is livemix's block size, held to
+                    // livemix's own bounds and to no endpoint's unit — each
+                    // device separately fits it. A *device's* list is narrowed to
+                    // what that device takes, and is opened from its own row
+                    // below.
+                    on_pick={link.callback(Msg::SetQuantum)}
+                    on_close={link.callback(|()| Msg::ToggleSizes(false))}
+                />
+            }
+        });
+
+        let size_label = match config.quantum {
+            Some(quantum) => AttrValue::from(
+                self.l10n
+                    .msg("clock-frames", &args([("frames", quantum.to_string())])),
+            ),
+            None => self.l10n.text("clock-auto"),
+        };
+
+        let wanted = config.quantum;
+
+        // **Every dead control says why it is dead, next to itself.** These were
+        // one paragraph under the Apply button that also silently accounted for
+        // the switch above it, so the switch read as broken rather than as
+        // answered. Held apart because they are genuinely different answers: one
+        // is "not yet" and the other is "not here", and only the first is worth
+        // waiting on.
+        let backend = clock
+            .backend
+            .map(|kind| kind.title())
+            .unwrap_or_default()
+            .to_owned();
+
+        let why = |key: &str| {
+            let args = args([("backend", backend.clone())]);
+
+            html! { <span class="form-hint">{self.l10n.msg(key, &args)}</span> }
+        };
+
+        // One rule, said once and checked without a browser. See `remedies`.
+        let (can_enforce, can_apply) =
+            remedies(control, clock.writable, clock.forced_quantum == wanted);
+
+        let enforce_why = (!can_enforce).then(|| why("clock-enforce-unavailable"));
+
+        let apply_why = match (shared_graph, clock.writable) {
+            (false, _) => Some(why("clock-apply-unavailable")),
+            // The daemon's settings object is not bound, which is the machine's
+            // answer rather than the backend's and may come back on its own.
+            (true, false) => Some(html! {
+                <span class="form-hint">{self.l10n.text("clock-unavailable-hint")}</span>
+            }),
+            (true, true) => None,
+        };
+
+        html! {
+            <>
+                {heading}
+
+                // **Which backend is running, and what that makes this section.**
+                // What the size *is* depends on it and the two answers have
+                // nothing in common: one warns that a force outlives livemix, the
+                // other that only livemix is affected at all.
+                <span class="form-hint" data-test="clock-said">
+                    {match clock.backend {
+                        // Nothing running yet. Said plainly rather than dressed
+                        // as the graph's answer, which is what the section is
+                        // *drawn* as while it waits.
+                        None => self.l10n.text("clock-backend-pending-hint"),
+                        Some(kind) => AttrValue::from(self.l10n.msg(
+                            if shared_graph { "clock-global-hint" } else { "clock-own-hint" },
+                            &args([("backend", kind.title())]),
+                        )),
+                    }}
+                </span>
+
+                {readings}
+
+                // Hand-rolled rather than going through `setting`, because the
+                // hint here is computed from the wanted quantum rather than
+                // being one fixed string. The reset is the same gesture all the
+                // same: back to no opinion, which is what livemix ships asking
+                // of the graph.
+                <div
+                    class="form-field"
+                    title={self.l10n.text("settings-reset-hint")}
+                    ondblclick={link.callback(|event: MouseEvent| {
+                        event.prevent_default();
+                        Msg::SetQuantum(GraphConfig::default().quantum)
+                    })}
+                >
+                    <label class="form-label">
+                        {self.l10n.text("clock-wanted")}
+                        <Help text={self.wanted_hint(wanted, clock.rate, shared_graph)} />
+                    </label>
+                    <button
+                        ref={self.sizes_anchor.clone()}
+                        type="button"
+                        class="btn value-select fill"
+                        aria-haspopup="menu"
+                        aria-expanded={sizes_open.to_string()}
+                        data-test="clock-size"
+                        onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!sizes_open))}
+                    >
+                        <span class="fill">{size_label}</span>
+                        <span class="icon chevron-down" />
+                    </button>
+                    {sizes}
+                </div>
+
+                // **Only where the size is one thing the machine agrees on.**
+                // Whether a size is reachable, and whether it was rounded on the
+                // way in, are a *device's* answers under a backend that opens its
+                // own devices — a different answer per endpoint — so they are
+                // said beside the device they are about rather than beside a desk
+                // cycle that no device decides. See `device_out_of_range` and
+                // `device_rounded`.
+                if shared_graph {
+                    {self.out_of_range(wanted, clock)}
+                }
+
+                // **Beside the size, because they are one question asked twice.**
+                // Neither says anything about latency alone — a size is a number
+                // of frames and only a rate turns it into a time — which is why
+                // the readings above already print them together.
+                {self.rate_setting(ctx, config.rate)}
+                {self.rate_refused(config.rate, clock, shared_graph)}
+
+                // **Nothing to hold it against where the size is livemix`s alone.**
+                // Enforcing is a remedy for a graph that other clients can move,
+                // so on a backend that opens its own devices there is neither the
+                // problem nor anything for the switch to do.
+                {self.setting(
+                    "clock-enforce",
+                    "clock-enforce-hint",
+                    html! {
+                        <Switch
+                            on={config.enforce}
+                            onchange={link.callback(Msg::SetEnforce)}
+                            test="clock-enforce"
+                            disabled={!can_enforce}
+                        />
+                    },
+                    Some(link.callback(|()| Msg::SetEnforce(GraphConfig::default().enforce))),
+                )}
+
+                {enforce_why}
+
+                <div class="form-field">
+                    // One action, whose meaning is always "make the graph match
+                    // what is selected", including handing it back when what is
+                    // selected is `Auto`. A separate release would be the same
+                    // button for `Auto`, and with enforcement on it would lose a
+                    // fight with the setting that put the force there. Nothing
+                    // to write when the graph is already where it is wanted.
+                    <button
+                        type="button"
+                        class="btn"
+                        disabled={!can_apply}
+                        title={self.l10n.text("clock-apply-hint")}
+                        onclick={link.callback(|_: MouseEvent| Msg::Force)}
+                    >
+                        {self.l10n.text("clock-apply")}
+                    </button>
+
+                    {apply_why}
+                </div>
+
+                // **The devices, under everything that is the desk's.** Only on a
+                // backend that opens its own: a graph has one quantum and every
+                // device on the machine runs to it, so there is no second answer
+                // to give and nothing to pick between.
+                if !shared_graph {
+                    {self.device_setting(ctx, clock)}
+                }
+            </>
+        }
+    }
+
+    /// Whether livemix's own audio thread asks to preempt the rest of the
+    /// machine.
+    ///
+    /// **Livemix's own thread rather than the clock's, and ruled off from it for
+    /// that reason**: the block size is the machine's or the device's, this is
+    /// ours. Drawn by every clock page including the one that has nothing else on
+    /// it, which is why it is a method rather than a block inside one.
+    ///
+    /// The switch is drawn from what the server says it is asking for rather than
+    /// from the stored setting, because the stored setting has a third state
+    /// meaning "however livemix was launched" and only the server knows what that
+    /// was. Exactly how autostart is drawn, and for the same reason. A platform
+    /// with no mechanism gets no switch at all.
+    fn realtime_setting(&self, ctx: &Context<Self>, clock: &api::GraphClockEvent) -> Html {
+        if !clock.realtime_supported {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+        let asking = clock.realtime_wanted;
+
+        html! {
+            <>
+                <div class="form-rule" />
+
+                {self.setting(
+                    "clock-realtime",
+                    "clock-realtime-hint",
+                    self.switch(
+                        "clock-realtime",
+                        asking,
+                        link.callback(|on| Msg::SetRealtime(Some(on))),
+                    ),
+                    Some(link.callback(|()| Msg::SetRealtime(GraphConfig::default().realtime))),
+                )}
+
+                // What was actually granted, which is not what was asked for on a
+                // machine with no realtime to give. Below the switch rather than
+                // up among the clock's readings: it is the answer to the control
+                // directly above it.
+                {self.reading("clock-realtime-state", self.l10n.text(match clock.realtime {
+                    api::Realtime::Normal => "clock-realtime-normal",
+                    api::Realtime::Direct => "clock-realtime-direct",
+                    api::Realtime::Rtkit => "clock-realtime-rtkit",
+                    api::Realtime::ProAudio => "clock-realtime-pro-audio",
+                    api::Realtime::Denied => "clock-realtime-denied",
+                }))}
+
+                // Said only when it is the answer, and it is the one state here
+                // nobody can do anything about from inside livemix.
+                {(clock.realtime == api::Realtime::Denied).then(|| html! {
+                    <span class="form-hint">{self.l10n.text("clock-realtime-denied-hint")}</span>
+                })}
+            </>
         }
     }
 
@@ -2288,15 +2306,21 @@ impl Settings {
         }
     }
 
-    /// Said when the wanted size is outside what the running clock reports it
-    /// will take.
+    /// Said when the wanted size is outside the window the graph reports it will
+    /// negotiate.
+    ///
+    /// **A graph's, and only a graph's.** These limits are the daemon's answer
+    /// about a size the whole machine shares; a backend that opens its own
+    /// devices has a range per endpoint and no answer for the machine, so what
+    /// stands in for this there is [`Settings::device_out_of_range`], said beside
+    /// the device it is about.
     ///
     /// **A warning and not a correction.** Whether a size is reachable is a fact
-    /// about the machine this minute — a device that is not plugged in comes
-    /// back, a daemon restarts with different limits — so the stored value is
-    /// kept exactly as the chosen backend is when it will not start. What livemix
-    /// does instead is say so. The hard bounds livemix itself cannot mix past are
-    /// a different question and *are* clamped, in `GraphConfig`.
+    /// about the machine this minute — a daemon restarts with different limits —
+    /// so the stored value is kept exactly as the chosen backend is when it will
+    /// not start. What livemix does instead is say so. The hard bounds livemix
+    /// itself cannot mix past are a different question and *are* clamped, in
+    /// `GraphConfig`.
     fn out_of_range(&self, wanted: Option<u32>, clock: &api::GraphClockEvent) -> Option<Html> {
         let wanted = wanted?;
         let (min, max) = (clock.min_quantum?, clock.max_quantum?);
@@ -2415,38 +2439,6 @@ impl Settings {
 
         Some(html! {
             <span class="form-hint">{self.l10n.msg(key, &args)}</span>
-        })
-    }
-
-    /// Said when what is running is not what was asked for.
-    ///
-    /// **The one thing about a per-device backend that nothing accounted for.** A
-    /// device counts in multiples of a fundamental that is very often 480, so a
-    /// picker offering powers of two has every answer rounded on the way in — and
-    /// the page showed the size that was asked for beside the size in force with
-    /// nothing anywhere saying they are the same setting. The fundamental is what
-    /// explains it, and is published for no other reason.
-    ///
-    /// Only against a backend that reports one: a graph takes any number inside
-    /// its window, so a difference there is a size that has not been applied, and
-    /// that is what the readings above already say.
-    fn rounded(&self, wanted: Option<u32>, clock: &api::GraphClockEvent) -> Option<Html> {
-        let wanted = wanted?;
-        let running = clock.forced_quantum?;
-        let fundamental = clock.fundamental?;
-
-        if running == wanted {
-            return None;
-        }
-
-        let args = args([
-            ("frames", wanted.to_string()),
-            ("running", running.to_string()),
-            ("fundamental", fundamental.to_string()),
-        ]);
-
-        Some(html! {
-            <span class="form-hint">{self.l10n.msg("clock-rounded", &args)}</span>
         })
     }
 
@@ -2569,33 +2561,59 @@ impl Settings {
             .set_config(api::ServerConfig::KEY, payload, api::ServerConfig::SCOPE);
     }
 
-    /// The device picker, and the buffer size of whichever device it names.
+    /// The device picker, and everything about whichever device it names.
     ///
-    /// **Only where livemix opens its own devices.** A graph has one quantum
-    /// that every device on the machine runs to, so there is no second answer to
-    /// put here and a picker would be offering to set something that does not
-    /// exist.
+    /// **The page has no preferred device, so it names none.** livemix is an N:N
+    /// router: it opens every endpoint the desk is patched to, each with a range,
+    /// a unit, a default and a rate of its own, and no one of them answers for
+    /// the machine. What this section replaced was a row called "Clock device"
+    /// naming the endpoint the cycle happens to be paced by — picked without
+    /// anybody being asked — with that endpoint's default, range and rounding
+    /// printed above it as though they were the machine's. Patching the main
+    /// output somewhere else silently changed every one of those numbers.
     ///
-    /// It sits under the desk's own size because that is the relationship: the
-    /// size above is what a device with no answer of its own is asked for, and
-    /// this is where one is given an answer. Two rows rather than a list as long
-    /// as the machine's device count — the form is one control per row, and a
-    /// picker is what turns a list into one.
+    /// Every reading here is read off the named device's own graph node, where
+    /// the backend publishes what *that* endpoint answered (see
+    /// [`api::graph::period`]) — asked of every endpoint on the machine rather
+    /// than of the one that happens to be carrying the cycle.
+    ///
+    /// **Only where livemix opens its own devices.** A graph has one quantum that
+    /// every device on the machine runs to, so there is no second answer to put
+    /// here and a picker would be offering to set something that does not exist.
+    ///
+    /// Two rows rather than a list as long as the machine's device count — the
+    /// form is one control per row, and a picker is what turns a list into one.
     fn device_setting(&self, ctx: &Context<Self>, clock: &api::GraphClockEvent) -> Html {
         let link = ctx.link();
         let devices = self.devices(clock.backend);
 
+        let heading = html! {
+            <>
+                <div class="form-rule" />
+                <span class="form-heading">
+                    {self.l10n.text("clock-devices")}
+                    <Help text={self.l10n.text("clock-devices-hint")} />
+                </span>
+            </>
+        };
+
         if devices.is_empty() {
             return html! {
-                <span class="form-hint">{self.l10n.text("clock-device-none")}</span>
+                <>
+                    {heading}
+                    <span class="form-hint">{self.l10n.text("clock-device-none")}</span>
+                </>
             };
         }
 
-        // The row that stands for none of them, and where the page starts: a
-        // device's buffer size is something to go looking for, and naming one
+        // The row that stands for none of them, and where the section starts: a
+        // device's readings are something to go looking for, and naming one
         // before it has been asked for would be the page picking an endpoint out
-        // of a hat.
-        let mut options = vec![Choice::new(String::new(), self.l10n.text("clock-device-pick"))];
+        // of a hat — which is the whole of what this section replaced.
+        let mut options = vec![Choice::new(
+            String::new(),
+            self.l10n.text("clock-device-pick"),
+        )];
 
         let stored = self.device_periods();
 
@@ -2627,7 +2645,10 @@ impl Settings {
             let label = match stored.get(&device.name) {
                 Some(period) => AttrValue::from(self.l10n.msg(
                     "clock-device-at",
-                    &args([("device", label.to_string()), ("frames", period.to_string())]),
+                    &args([
+                        ("device", label.to_string()),
+                        ("frames", period.to_string()),
+                    ]),
                 )),
                 None => label,
             };
@@ -2646,25 +2667,31 @@ impl Settings {
             />
         };
 
-        let Some(chosen) = devices.iter().find(|device| device.name == self.device) else {
-            return html! {
-                <>{self.setting("clock-device", "clock-device-hint", picker, None)}</>
-            };
+        let picker = html! {
+            <>
+                {heading}
+                {self.setting("clock-device", "clock-device-hint", picker, None)}
+            </>
         };
 
-        let (name, label) = (&chosen.name, &chosen.label);
+        let Some(chosen) = devices.iter().find(|device| device.name == self.device) else {
+            return picker;
+        };
+
+        let label = &chosen.label;
+
+        // **This device's own rate, not the desk's.** Every period below is a
+        // number of frames, and only a rate turns one into a time — and it is
+        // this endpoint's engine rate that turns *these* frames into one. A
+        // microphone at 44.1k beside speakers at 48k is the ordinary shape of a
+        // laptop, and livemix asks the engine to convert between them.
+        let rate = chosen.rate;
 
         // What this device says it will take, so its menu offers sizes it takes
         // rather than the powers of two everything else thinks in.
-        let reports = self
-            .global
-            .graph_nodes()
-            .borrow()
-            .values()
-            .find(|node| node.name() == Some(name.as_str()))
-            .and_then(api::GraphNode::periods);
+        let reports = chosen.periods;
 
-        let wanted = stored.get(name);
+        let wanted = stored.get(&chosen.name);
         let open = self.device_sizes_open;
 
         let menu = open.then(|| {
@@ -2672,7 +2699,7 @@ impl Settings {
                 <BufferSizes
                     anchor={self.device_sizes_anchor.clone()}
                     quantum={wanted}
-                    rate={clock.rate}
+                    {rate}
                     periods={reports}
                     on_pick={link.callback(Msg::SetDevicePeriod)}
                     on_close={link.callback(|()| Msg::ToggleDeviceSizes(false))}
@@ -2692,26 +2719,59 @@ impl Settings {
             None => self.l10n.text("clock-device-desk"),
         };
 
-        // The range it reports, said where the size is picked. A device is the
-        // one place these numbers are a *list* rather than a window, so the row
-        // that says so belongs beside the menu they decide the contents of.
-        let range = reports.map(|periods| {
-            self.reading(
-                "clock-device-range",
-                AttrValue::from(self.l10n.msg(
-                    "clock-limits-value-step",
-                    &args([
-                        ("min", periods.min.to_string()),
-                        ("max", periods.max.to_string()),
-                        ("step", periods.fundamental.to_string()),
-                    ]),
-                )),
-            )
-        });
+        // **What this device is doing, and then what it will do.** The order the
+        // desk's own rows are in, for the reason they are: a size that has been
+        // asked for and a size that is running are two facts, and the first must
+        // never be read as the second.
+        //
+        // Every one of them is `clock-unknown` where the device did not say,
+        // rather than the row being absent — a machine older than
+        // `IAudioClient3` answers none of the period questions, and a section
+        // whose rows come and go is one nobody can tell "not asked" from "not
+        // answered" in.
+        let readings = html! {
+            <>
+                {self.reading("clock-device-running", match chosen.running {
+                    Some(period) => frames(&self.l10n, Some(period), rate),
+                    // Nothing is patched through it. It is still a device with a
+                    // size to set — the size is what it will be opened at — so
+                    // the row says why it is blank rather than saying nothing.
+                    None => self.l10n.text("clock-device-closed"),
+                })}
+                {self.reading("clock-device-rate", hz(&self.l10n, rate))}
+                {self.reading("clock-device-channels", match chosen.channels {
+                    Some(channels) => AttrValue::from(self.l10n.msg(
+                        "clock-device-channels-value",
+                        &args([("channels", channels.to_string())]),
+                    )),
+                    None => self.l10n.text("clock-unknown"),
+                })}
+                {self.reading("clock-device-default",
+                    frames(&self.l10n, reports.map(|p| p.default), rate))}
+
+                // **The range this device reports, and the unit that makes it a
+                // list.** "128 to 480" on a device counting in 128s is three
+                // sizes and not three hundred and fifty-three, which is what
+                // somebody reads this row to find out when the menu does not
+                // offer what they expected.
+                {self.reading("clock-device-range", match reports {
+                    Some(periods) => AttrValue::from(self.l10n.msg(
+                        "clock-limits-value-step",
+                        &args([
+                            ("min", periods.min.to_string()),
+                            ("max", periods.max.to_string()),
+                            ("step", periods.fundamental.to_string()),
+                        ]),
+                    )),
+                    None => self.l10n.text("clock-unknown"),
+                })}
+            </>
+        };
 
         html! {
             <>
-                {self.setting("clock-device", "clock-device-hint", picker, None)}
+                {picker}
+                {readings}
 
                 <div
                     class="form-field"
@@ -2743,9 +2803,82 @@ impl Settings {
                     {menu}
                 </div>
 
-                {range}
+                // **Beside the size they are about, which is this device's.**
+                // They were said beside the desk's cycle, computed from whichever
+                // endpoint the clock was taken off — so a warning about one
+                // device's rounding stood over a number that device does not
+                // decide. Out of range first: a size the device will not run is a
+                // bigger fact than one it rounded.
+                {self.device_out_of_range(wanted, reports)}
+                {self.device_rounded(wanted, chosen.running, reports)}
             </>
         }
+    }
+
+    /// Said when the size asked of a device is outside what that device reports
+    /// it will take.
+    ///
+    /// **A warning and not a correction.** Whether a size is reachable is a fact
+    /// about this minute — a device that is not plugged in comes back — so the
+    /// stored value is kept exactly as the chosen backend is when it will not
+    /// start. What livemix does instead is say so. The hard bounds livemix itself
+    /// cannot mix past are a different question and *are* clamped, in
+    /// [`api::DevicePeriods`].
+    fn device_out_of_range(
+        &self,
+        wanted: Option<u32>,
+        reports: Option<api::graph::Periods>,
+    ) -> Option<Html> {
+        let wanted = wanted?;
+        let periods = reports?;
+
+        if (periods.min..=periods.max).contains(&wanted) {
+            return None;
+        }
+
+        let args = args([
+            ("frames", wanted.to_string()),
+            ("min", periods.min.to_string()),
+            ("max", periods.max.to_string()),
+        ]);
+
+        Some(html! {
+            <span class="form-hint">{self.l10n.msg("clock-device-out-of-range", &args)}</span>
+        })
+    }
+
+    /// Said when a device is running at something other than the size asked of
+    /// it, which is the unit it counts in rounding the ask down.
+    ///
+    /// **Read off what it is actually running, not off what it would run.** The
+    /// backend publishes the period each open stream was granted, so this is a
+    /// fact rather than a prediction — and where nothing is open there is no
+    /// claim to make, which is why an unopened device says nothing here however
+    /// odd the size asked of it. `clock-device-running` above is the row that
+    /// answers for that case.
+    fn device_rounded(
+        &self,
+        wanted: Option<u32>,
+        running: Option<u32>,
+        reports: Option<api::graph::Periods>,
+    ) -> Option<Html> {
+        let wanted = wanted?;
+        let running = running?;
+        let fundamental = reports?.fundamental;
+
+        if running == wanted {
+            return None;
+        }
+
+        let args = args([
+            ("frames", wanted.to_string()),
+            ("running", running.to_string()),
+            ("fundamental", fundamental.to_string()),
+        ]);
+
+        Some(html! {
+            <span class="form-hint">{self.l10n.msg("clock-rounded", &args)}</span>
+        })
     }
 
     /// What each device has been asked to run at, as stored.
@@ -2941,6 +3074,10 @@ fn devices_of<'a>(
                 name: node.name()?.to_owned(),
                 label: node.label(),
                 direction: node.direction(),
+                periods: node.periods(),
+                running: node.running_period(),
+                rate: node.rate(),
+                channels: node.channels(),
             })
         })
         .collect::<Vec<_>>();
@@ -2957,6 +3094,12 @@ fn devices_of<'a>(
 /// from descriptions has `Line 1 (Virtual Audio Cable)` twice, and nothing on
 /// screen says which of them a size would be set on. Found by looking, on a
 /// machine with four virtual cables on it.
+///
+/// **Everything the page says about a device is carried here**, rather than the
+/// picker taking the name and each reading going back to the graph for the rest.
+/// One walk of the nodes is what makes the row in the list and the rows under it
+/// the same device's answers — and the list is built on every render anyway, so
+/// the readings ride along for nothing.
 struct Device {
     /// The name it is published under, which is what a stored size is keyed by.
     name: String,
@@ -2964,6 +3107,26 @@ struct Device {
     label: String,
     /// Which way audio goes through it, or `None` for a node that did not say.
     direction: Option<api::Direction>,
+    /// What it says it will run at: its default, its range and the unit it
+    /// counts in. **This device's own**, asked of it by name — the range on
+    /// screen used to be whichever endpoint the cycle was paced by, printed
+    /// against every device in the list.
+    ///
+    /// `None` for a machine too old to be asked ([`IAudioClient3`] arrived in
+    /// Windows 10 1703) or a device that answered with nothing usable, which is
+    /// also what makes its size unsettable: there is nothing to ask it for.
+    ///
+    /// [`IAudioClient3`]: https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iaudioclient3
+    periods: Option<api::graph::Periods>,
+    /// What livemix actually opened it at, where it has it open. Absent means
+    /// nothing is patched through it — see [`api::graph::period::RUNNING`].
+    running: Option<u32>,
+    /// The rate its own engine is mixing at, which is not the desk's: a
+    /// microphone at 44.1k beside speakers at 48k is the ordinary shape of a
+    /// laptop, and livemix asks the engine to convert between them.
+    rate: Option<u32>,
+    /// How many channels it carries.
+    channels: Option<u32>,
 }
 
 /// Whether the clock page's two remedies are live: holding the size against
@@ -2991,7 +3154,7 @@ fn remedies(control: api::QuantumControl, writable: bool, at_wanted: bool) -> (b
 
 #[cfg(test)]
 mod tests {
-    use super::{SettingsTab, devices_of, remedies};
+    use super::{Settings, SettingsTab, devices_of, remedies};
 
     /// A node as a backend publishes one: the name a link is written against,
     /// what a person reads, which way audio goes through it, and which backend
@@ -3016,6 +3179,136 @@ mod tests {
         }
     }
 
+    /// The same node with what the endpoint answered when it was asked: its
+    /// engine rate, the periods it will take, and what livemix has it open at.
+    fn reporting(
+        mut node: api::GraphNode,
+        rate: u32,
+        periods: api::graph::Periods,
+        running: Option<u32>,
+    ) -> api::GraphNode {
+        node.props.insert("audio.rate", rate.to_string());
+        node.props.insert("audio.channels", "2");
+        node.props
+            .insert(api::graph::period::DEFAULT, periods.default.to_string());
+        node.props.insert(
+            api::graph::period::FUNDAMENTAL,
+            periods.fundamental.to_string(),
+        );
+        node.props
+            .insert(api::graph::period::MIN, periods.min.to_string());
+        node.props
+            .insert(api::graph::period::MAX, periods.max.to_string());
+
+        if let Some(running) = running {
+            node.props
+                .insert(api::graph::period::RUNNING, running.to_string());
+        }
+
+        node
+    }
+
+    /// **Every device answers for itself, and the page reads each device's own
+    /// answer.**
+    ///
+    /// This is the whole of what the section replaced. The range, the default and
+    /// the unit used to be published off *one* endpoint — whichever the cycle
+    /// happened to be paced by, picked without anybody being asked — and printed
+    /// as the machine's, so a laptop's built-in microphone and the interface
+    /// plugged into it were shown the same numbers and only one of them was
+    /// telling the truth. Two devices that genuinely differ is the ordinary case,
+    /// not the exotic one.
+    #[test]
+    fn each_devices_range_is_the_range_that_device_reported() {
+        let mic = api::graph::Periods {
+            default: 480,
+            fundamental: 480,
+            min: 480,
+            max: 1440,
+        };
+
+        let interface = api::graph::Periods {
+            default: 480,
+            fundamental: 16,
+            min: 144,
+            max: 2048,
+        };
+
+        let nodes = [
+            reporting(
+                node(
+                    1,
+                    "{mic-guid}",
+                    "Microphone",
+                    "Audio/Source",
+                    api::AudioBackendKind::Wasapi,
+                ),
+                44_100,
+                mic,
+                None,
+            ),
+            reporting(
+                node(
+                    2,
+                    "{interface-guid}",
+                    "Scarlett 2i2",
+                    "Audio/Sink",
+                    api::AudioBackendKind::Wasapi,
+                ),
+                48_000,
+                interface,
+                Some(144),
+            ),
+        ];
+
+        let listed = devices_of(nodes.iter(), Some(api::AudioBackendKind::Wasapi));
+
+        let read = |name: &str| {
+            listed
+                .iter()
+                .find(|device| device.name == name)
+                .expect("a device the picker listed")
+        };
+
+        let (mic_row, interface_row) = (read("{mic-guid}"), read("{interface-guid}"));
+
+        assert_eq!(mic_row.periods, Some(mic));
+        assert_eq!(interface_row.periods, Some(interface));
+
+        // The rate too, which is the desk's on neither of them: livemix asks the
+        // engine to convert, so a device's own rate is a fact about the device.
+        assert_eq!(mic_row.rate, Some(44_100));
+        assert_eq!(interface_row.rate, Some(48_000));
+
+        // **And what is open is not what is merely reported.** The interface has
+        // a stream on it and the microphone has not, which is a different row on
+        // the page and must not be answered with the device's default.
+        assert_eq!(interface_row.running, Some(144));
+        assert_eq!(mic_row.running, None);
+    }
+
+    /// **A device that will not say is a device with no answer, not a device
+    /// with somebody else's.** A machine older than `IAudioClient3` reports no
+    /// periods at all, and the readings then have to come out blank rather than
+    /// falling back to whatever the last device that *did* answer said.
+    #[test]
+    fn a_device_that_reported_nothing_reports_nothing() {
+        let nodes = [node(
+            1,
+            "{guid}",
+            "Line In",
+            "Audio/Source",
+            api::AudioBackendKind::Wasapi,
+        )];
+
+        let listed = devices_of(nodes.iter(), Some(api::AudioBackendKind::Wasapi));
+
+        assert_eq!(listed[0].periods, None);
+        assert_eq!(listed[0].running, None);
+        assert_eq!(listed[0].rate, None);
+        assert_eq!(listed[0].channels, None);
+    }
+
     /// **The picker lists the devices livemix opens, and nothing else.** The
     /// graph model holds every node livemix can see — under PipeWire that is
     /// every application on the machine with a port — and a buffer size is only
@@ -3023,7 +3316,13 @@ mod tests {
     #[test]
     fn only_the_running_backends_devices_can_be_configured() {
         let nodes = [
-            node(1, "{guid-b}", "Speakers", "Audio/Sink", api::AudioBackendKind::Wasapi),
+            node(
+                1,
+                "{guid-b}",
+                "Speakers",
+                "Audio/Sink",
+                api::AudioBackendKind::Wasapi,
+            ),
             node(
                 2,
                 "alsa_output.x",
@@ -3031,7 +3330,13 @@ mod tests {
                 "Audio/Sink",
                 api::AudioBackendKind::PipeWire,
             ),
-            node(3, "{guid-a}", "Line In", "Audio/Source", api::AudioBackendKind::Wasapi),
+            node(
+                3,
+                "{guid-a}",
+                "Line In",
+                "Audio/Source",
+                api::AudioBackendKind::Wasapi,
+            ),
         ];
 
         let listed = devices_of(nodes.iter(), Some(api::AudioBackendKind::Wasapi));
@@ -3096,8 +3401,20 @@ mod tests {
     #[test]
     fn devices_sharing_a_name_are_still_ordered() {
         let nodes = [
-            node(1, "{guid-b}", "Scarlett 2i2", "Audio/Sink", api::AudioBackendKind::Wasapi),
-            node(2, "{guid-a}", "Scarlett 2i2", "Audio/Sink", api::AudioBackendKind::Wasapi),
+            node(
+                1,
+                "{guid-b}",
+                "Scarlett 2i2",
+                "Audio/Sink",
+                api::AudioBackendKind::Wasapi,
+            ),
+            node(
+                2,
+                "{guid-a}",
+                "Scarlett 2i2",
+                "Audio/Sink",
+                api::AudioBackendKind::Wasapi,
+            ),
         ];
 
         let listed = devices_of(nodes.iter(), Some(api::AudioBackendKind::Wasapi));
@@ -3144,31 +3461,49 @@ mod tests {
         }
     }
 
-    /// **The clock is the one page named after what is running**, and all three
-    /// namings have to be different or the enum buys nothing.
+    /// **The buffer section is named after what is running**, and all three
+    /// namings have to be different or the enum buys nothing: a quantum the whole
+    /// graph negotiates, a period per device livemix opens, and a clock with no
+    /// device behind it are three different things to be reading about.
     #[test]
-    fn the_clock_page_is_named_by_its_backend() {
-        let named = |control| SettingsTab::Graph.label(control);
-
-        let graph = named(api::QuantumControl::Negotiated);
-        let device = named(api::QuantumControl::PerStream);
-        let fixed = named(api::QuantumControl::Fixed);
+    fn the_buffer_section_is_named_by_its_backend() {
+        let graph = Settings::section_title(api::QuantumControl::Negotiated);
+        let device = Settings::section_title(api::QuantumControl::PerStream);
+        let fixed = Settings::section_title(api::QuantumControl::Fixed);
 
         assert_ne!(graph, device);
         assert_ne!(device, fixed);
         assert_ne!(graph, fixed);
+    }
 
-        // Every other page reads the same wherever it is read, so the parameter
-        // has to be ignored by all of them.
-        for tab in SettingsTab::ALL {
-            if tab == SettingsTab::Graph {
-                continue;
-            }
+    /// **And the tabs are not.** Naming the section is what the vocabulary is
+    /// for; naming the *tab* after it made a rail that reshuffled its own words
+    /// as a daemon came up, which is a page moving under the pointer of somebody
+    /// on the way to it.
+    #[test]
+    fn every_tab_reads_the_same_whatever_is_running() {
+        let labels = SettingsTab::ALL.map(SettingsTab::label);
 
-            assert_eq!(
-                tab.label(api::QuantumControl::Negotiated),
-                tab.label(api::QuantumControl::PerStream),
-                "{tab:?} is named after the backend and should not be"
+        for (at, label) in labels.iter().enumerate() {
+            assert!(
+                !labels[at + 1..].contains(label),
+                "{label} names two tabs, so one of them cannot be told from the other"
+            );
+        }
+
+        // And the buffer section's own names are not among them: the section is
+        // headed inside the page, and a heading that repeated the tab above it
+        // would be the same word twice with a rule between.
+        for control in [
+            api::QuantumControl::Negotiated,
+            api::QuantumControl::PerStream,
+            api::QuantumControl::Fixed,
+        ] {
+            let section = Settings::section_title(control);
+
+            assert!(
+                !labels.contains(&section),
+                "the {section} section is also a tab"
             );
         }
     }

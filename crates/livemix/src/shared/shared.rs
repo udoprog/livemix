@@ -7378,15 +7378,6 @@ pub(crate) struct ClockSettings {
     /// The largest quantum the driver will run at all, forced or not. Buffers
     /// everywhere are sized against this.
     pub(crate) quantum_limit: Option<u32>,
-    /// What every size asked for has to be a multiple of.
-    ///
-    /// **A backend that opens its own devices has one and a graph does not.** A
-    /// PipeWire quantum is any number inside the window above; a WASAPI endpoint
-    /// counts in units of its own, very often 480 — ten milliseconds at 48 kHz —
-    /// so every power of two a picker offers is rounded on the way in. `None`
-    /// where the stack has no such notion, which is the same thing an absent
-    /// value means for every field here.
-    pub(crate) fundamental: Option<u32>,
 }
 
 impl ClockSettings {
@@ -7413,20 +7404,10 @@ impl ClockSettings {
 /// The live quantum and rate are not here: they are read from every cycle and so
 /// live in their own atomics (see [`SharedState::graph_quantum`]). These are the
 /// things the daemon or a negotiation told us once, and which no cycle revisits.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct GraphClock {
     /// The daemon's own clock settings, as last reported.
     pub(crate) settings: ClockSettings,
-    /// The device [`GraphClock::settings`] are about, where they are about one.
-    ///
-    /// Written by a backend that opens its own devices and left unset by one
-    /// that shares a graph, which is the whole of the difference: see
-    /// [`api::GraphClockEvent::device`].
-    ///
-    /// The one field of this struct that is not `Copy`, which is why the struct
-    /// is not either. It moves when a device does and is read once per client
-    /// update, so a clone at each of those is nothing.
-    pub(crate) device: Option<api::ClockDevice>,
     /// Whether those settings can be written: that is, whether a quantum can be
     /// enforced at all. False until the daemon's `settings` object is bound.
     pub(crate) writable: bool,

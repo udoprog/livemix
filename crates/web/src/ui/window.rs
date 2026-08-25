@@ -8370,7 +8370,7 @@ mod tests {
         let stored = roundtrip(&Window {
             kind: WindowKind::Settings,
             ui: WinUi {
-                settings_tab: SettingsTab::Graph,
+                settings_tab: SettingsTab::Audio,
                 config_target: Some(ConfigTarget::BusInput(BusId::new(3), PortId::new(9))),
                 session_target: Some(SessionId::new(7)),
                 dsp_view: DspView {
@@ -8387,7 +8387,7 @@ mod tests {
             open: true,
         });
 
-        assert_eq!(stored.ui.settings_tab, SettingsTab::Graph);
+        assert_eq!(stored.ui.settings_tab, SettingsTab::Audio);
         assert_eq!(
             stored.ui.config_target,
             Some(ConfigTarget::BusInput(BusId::new(3), PortId::new(9)))
@@ -8652,7 +8652,7 @@ mod tests {
         let payload = encode_window(&Window {
             kind: WindowKind::Settings,
             ui: WinUi {
-                settings_tab: SettingsTab::Graph,
+                settings_tab: SettingsTab::Audio,
                 dock_order: 2,
                 rta_attack: Attack::Medium,
                 rta_release: Release::Medium,

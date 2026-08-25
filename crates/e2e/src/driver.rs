@@ -213,7 +213,9 @@ impl FromStr for Engine {
             "chromium" => Ok(Engine::Chrome),
             _ => {
                 let names = Engine::ALL.map(Engine::name).join(", ");
-                Err(anyhow!("{input:?} is not a browser this suite drives: {names}"))
+                Err(anyhow!(
+                    "{input:?} is not a browser this suite drives: {names}"
+                ))
             }
         }
     }
@@ -360,7 +362,11 @@ impl Driver {
     }
 
     #[inline]
-    pub(crate) async fn io(&mut self, stdout: &mut String, stderr: &mut String) -> Result<(usize, usize)> {
+    pub(crate) async fn io(
+        &mut self,
+        stdout: &mut String,
+        stderr: &mut String,
+    ) -> Result<(usize, usize)> {
         use tokio::io::AsyncBufReadExt;
 
         stdout.clear();
@@ -487,7 +493,10 @@ mod tests {
         let error = "safari".parse::<Engine>().unwrap_err().to_string();
 
         for engine in Engine::ALL {
-            assert!(error.contains(engine.name()), "{error} does not offer {engine}");
+            assert!(
+                error.contains(engine.name()),
+                "{error} does not offer {engine}"
+            );
         }
     }
 
@@ -568,7 +577,10 @@ mod tests {
         let error = Engine::require().unwrap_err().to_string();
 
         for engine in Engine::ALL {
-            assert!(error.contains(engine.driver()), "{error} does not name a driver");
+            assert!(
+                error.contains(engine.driver()),
+                "{error} does not name a driver"
+            );
         }
     }
 }

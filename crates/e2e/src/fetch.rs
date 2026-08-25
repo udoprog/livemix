@@ -44,8 +44,7 @@ const CACHE: &str = "target/e2e";
 /// URLs follow a scheme that has been stable for years, and constructing them
 /// from a version would still be guessing at somebody else's scheme. Four
 /// megabytes, read once on a machine that has no driver yet.
-const INDEX: &str =
-    "https://googlechromelabs.github.io/chrome-for-testing/latest-patch-versions-per-build-with-downloads.json";
+const INDEX: &str = "https://googlechromelabs.github.io/chrome-for-testing/latest-patch-versions-per-build-with-downloads.json";
 
 /// What Chrome for Testing calls the platform this is being built for.
 ///

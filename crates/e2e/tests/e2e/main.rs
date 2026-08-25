@@ -166,7 +166,7 @@ e2e::harness! {
         every_page_draws_the_same_switch,
         a_buffer_size_that_is_not_offered_is_typed,
         the_sample_rate_is_a_setting,
-        the_clock_page_says_what_it_is_describing,
+        the_backend_and_its_buffers_are_one_page,
         a_tap_point_is_one_button_with_the_points_behind_it,
         the_edit_window_draws_the_same_tap_button,
         the_levels_a_meter_is_read_against_are_settings,

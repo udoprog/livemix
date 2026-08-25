@@ -63,6 +63,12 @@ pub(crate) fn hz(l10n: &L10n, rate: Option<u32>) -> AttrValue {
 
 /// The window a negotiated quantum is held to, and the ceiling nothing may
 /// pass. Reported as one line because no one of these means much alone.
+///
+/// **A graph's, and an interval rather than a list.** Any size inside the window
+/// is one the daemon takes, so there is no unit to count in and nothing to round
+/// to. A device is the other case — it counts in multiples of its own, which
+/// turns its range into a handful of reachable sizes — and that range is read off
+/// the device, on the row that names it. See `clock-limits-value-step`.
 pub(crate) fn limits(l10n: &L10n, clock: &GraphClockEvent) -> AttrValue {
     let unknown = || l10n.text("clock-unknown");
 
@@ -70,29 +76,12 @@ pub(crate) fn limits(l10n: &L10n, clock: &GraphClockEvent) -> AttrValue {
         return unknown();
     };
 
-    // **A range with a unit is a list, and reading it as an interval is what
-    // makes it look wrong.** "128 to 480" on a device counting in 32s is twelve
-    // sizes, not three hundred and fifty-three, and a ceiling that is not a
-    // multiple of the unit is not even reachable. Said here because this is the
-    // row somebody reads when the menu does not offer what they expected.
-    //
-    // A graph has no unit — any size inside its window is one the daemon takes
-    // — so it keeps the reading it always had.
-    let key = match clock.fundamental {
-        Some(_) => "clock-limits-value-step",
-        None => "clock-limits-value",
-    };
-
     AttrValue::from(
         l10n.msg(
-            key,
+            "clock-limits-value",
             &args([
                 ("min", min.to_string()),
                 ("max", max.to_string()),
-                (
-                    "step",
-                    clock.fundamental.unwrap_or(1).to_string(),
-                ),
                 (
                     "limit",
                     clock
@@ -114,12 +103,14 @@ pub(crate) struct SizesProps {
     pub(crate) rate: Option<u32>,
     /// What the device this is about will actually run at, where it said.
     ///
-    /// **`None` is a graph**, which has no unit and takes any size inside its
-    /// window — so the list is the powers of two everything thinks in, which is
-    /// what it always was. A device is different in a way the list has to
-    /// answer for: it counts in multiples of a fundamental, so most of those
-    /// powers are rounded on the way in and the device's own sizes are not on
-    /// the menu at all. See [`api::graph::Periods::offered`].
+    /// **`None` is a size that is nobody's device's.** A graph quantum is one
+    /// the daemon takes anywhere inside its window, and the *desk's* own block
+    /// size is livemix's, held to livemix's bounds and squared against no
+    /// endpoint — so both get the powers of two everything thinks in. A device
+    /// is the case the list has to answer for: it counts in multiples of a
+    /// fundamental, so most of those powers are rounded on the way in and the
+    /// device's own sizes are not on the menu at all. See
+    /// [`api::graph::Periods::offered`].
     #[prop_or_default]
     pub(crate) periods: Option<api::graph::Periods>,
     pub(crate) on_pick: Callback<Option<u32>>,
@@ -364,11 +355,16 @@ impl Component for ClockStatus {
 
         let menu = open.then(|| {
             html! {
+                // No periods: this is the desk's size, and the desk's size is
+                // nobody's device's. On a graph any number inside the window is
+                // taken; on a backend that opens its own devices the cycle is
+                // livemix's block size and each endpoint separately fits it. A
+                // *device's* menu is narrowed to what that device takes, and it
+                // is opened from the device's own row on the settings page.
                 <BufferSizes
                     anchor={self.anchor.clone()}
                     quantum={ctx.props().config.quantum}
                     rate={clock.rate}
-                    periods={clock.periods()}
                     on_pick={link.callback(Msg::Pick)}
                     on_close={link.callback(|()| Msg::ToggleSizes(false))}
                 />

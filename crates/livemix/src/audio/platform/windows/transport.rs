@@ -716,6 +716,30 @@ impl Endpoints {
         self.rate
     }
 
+    /// What each endpoint here was actually granted, keyed by the name it is
+    /// published under.
+    ///
+    /// **Granted rather than asked for**, which is the whole reason anything
+    /// reads this: a size off the endpoint's unit is rounded down on the way in,
+    /// and an endpoint too old to be asked runs at its own period whatever was
+    /// wanted. See [`Stream::period`].
+    ///
+    /// An endpoint that has been lost is left out. It answers every call with
+    /// `AUDCLNT_E_DEVICE_INVALIDATED` and is about to be dropped, so a period
+    /// read off it is a number about hardware that has gone.
+    pub(super) fn running(&self) -> impl Iterator<Item = (&str, u32)> {
+        let inputs = self.inputs.iter().map(|i| (&i.endpoint, &i.stream, i.lost));
+        let outputs = self
+            .outputs
+            .iter()
+            .map(|o| (&o.endpoint, &o.stream, o.lost));
+
+        inputs
+            .chain(outputs)
+            .filter(|&(_, _, lost)| !lost)
+            .filter_map(|(endpoint, stream, _)| Some((endpoint.as_str(), stream.period().ok()?)))
+    }
+
     /// Take on a capture endpoint, answering where it sits.
     ///
     /// No port comes with it: a port is what a *binding* gets, so an endpoint

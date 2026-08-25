@@ -90,6 +90,21 @@ pub mod period {
     pub const MIN: &str = "livemix.period.min";
     /// The longest.
     pub const MAX: &str = "livemix.period.max";
+    /// What livemix actually opened this device at, where it has one open.
+    ///
+    /// **The one property here that is not the device answering a question.**
+    /// The four above are what the endpoint says it *will* take, asked of every
+    /// endpoint on the machine whether or not livemix is using it; this is what
+    /// one of them was granted, and so it is present only while a stream is open
+    /// on it and absent the moment that stream is closed.
+    ///
+    /// Published rather than worked out, and that is the whole point. What was
+    /// asked for is not what is running — a size off the unit is rounded down by
+    /// [`Periods::fit`](super::Periods::fit), and an endpoint that cannot be
+    /// asked at all runs at its own period regardless — so a page recomputing it
+    /// would be a second implementation of the rounding that `Periods::fit`'s own
+    /// documentation says must have exactly one.
+    pub const RUNNING: &str = "livemix.period.running";
 }
 
 /// What one device says it will run at: a range, and the unit it counts in.
@@ -336,6 +351,17 @@ impl Props {
     pub fn insert(&mut self, key: impl Into<String>, value: impl Into<String>) {
         self.0.insert(key.into(), value.into());
     }
+
+    /// Take one back off again.
+    ///
+    /// For the properties that say what a node is *doing* rather than what it
+    /// is: [`period::RUNNING`] is there while livemix has the device open and
+    /// has to go when it closes it, and an empty string would be a second
+    /// spelling of absent that every reader would then have to know about.
+    #[inline]
+    pub fn remove(&mut self, key: &str) {
+        self.0.remove(key);
+    }
 }
 
 impl Properties for Props {
@@ -461,6 +487,35 @@ impl GraphNode {
             min: number(period::MIN)?,
             max: number(period::MAX)?,
         })
+    }
+
+    /// What livemix opened this node's device at, where it has it open. See
+    /// [`period::RUNNING`].
+    ///
+    /// Separate from [`GraphNode::periods`] rather than a fifth field of it,
+    /// because it answers a different question and comes and goes on its own: an
+    /// endpoint nothing is patched to still says what it will take.
+    #[inline]
+    pub fn running_period(&self) -> Option<u32> {
+        self.props.get(period::RUNNING)?.parse::<u32>().ok()
+    }
+
+    /// What sample rate this node's device is running at, where it said.
+    ///
+    /// The endpoint's own engine rate, asked of every endpoint on the machine
+    /// rather than of the one the desk plays through — which is why it is worth
+    /// reading per device: a microphone at 44.1k beside speakers at 48k is the
+    /// ordinary shape of a laptop, and the desk's own rate says nothing about
+    /// either.
+    #[inline]
+    pub fn rate(&self) -> Option<u32> {
+        self.props.get("audio.rate")?.parse::<u32>().ok()
+    }
+
+    /// How many channels it carries, where it said.
+    #[inline]
+    pub fn channels(&self) -> Option<u32> {
+        self.props.get("audio.channels")?.parse::<u32>().ok()
     }
 
     /// What to put on screen for this node: its description where it has one,
@@ -666,12 +721,18 @@ mod tests {
         assert!(periods.reaches(128));
         assert!(periods.reaches(384));
 
-        assert!(!periods.reaches(480), "the ceiling is not a multiple of 128");
+        assert!(
+            !periods.reaches(480),
+            "the ceiling is not a multiple of 128"
+        );
         assert_eq!(periods.fit(480), 384);
 
         // And the menu says the same, rather than offering 480 because the
         // device mentioned it.
-        assert_eq!(periods.offered(&[16, 32, 64, 128, 256, 512]), [128, 256, 384]);
+        assert_eq!(
+            periods.offered(&[16, 32, 64, 128, 256, 512]),
+            [128, 256, 384]
+        );
     }
 
     /// **A real sound card, read off the machine this was written on.** The
@@ -768,7 +829,10 @@ mod tests {
         assert!(offered.len() <= Periods::LISTED);
 
         for power in powers {
-            assert!(offered.contains(&power), "{power} is reachable and not offered");
+            assert!(
+                offered.contains(&power),
+                "{power} is reachable and not offered"
+            );
         }
 
         assert!(offered.contains(&8192), "the ceiling is not offered");

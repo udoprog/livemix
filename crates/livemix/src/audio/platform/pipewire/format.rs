@@ -129,11 +129,6 @@ pub(super) fn publish_graph_clock(client: &SharedClient, stream: &Stream) {
             min_quantum: settings.min_quantum,
             max_quantum: settings.max_quantum,
             quantum_limit: settings.quantum_limit,
-            // **A graph counts in nothing.** Any quantum inside the window above
-            // is one the daemon will take, so there is no multiple to round to
-            // and nothing to explain away — which is the whole of why this is
-            // optional rather than a number every backend has to invent.
-            fundamental: None,
         };
         clock.writable = writable;
     });

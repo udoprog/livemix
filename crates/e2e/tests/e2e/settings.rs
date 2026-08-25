@@ -15,8 +15,14 @@ const SETTINGS_ENTRY: &str = "toolbar-settings";
 const SOLO_TAB: &str = "[data-test='settings-tab-solo']";
 const LAYOUT_TAB: &str = "[data-test='settings-tab-layout']";
 const TRACKS_TAB: &str = "[data-test='settings-tab-tracks']";
-const GRAPH_TAB: &str = "[data-test='settings-tab-graph']";
-const BACKEND_TAB: &str = "[data-test='settings-tab-backend']";
+/// Which stack livemix runs on and what its buffers are doing, which is one tab
+/// because the second is only answerable once the first is. It was two.
+const AUDIO_TAB: &str = "[data-test='settings-tab-audio']";
+
+/// The backend chooser, and the line under the buffer section's heading which
+/// says which backend that section is describing.
+const CLOCK_BACKEND: &str = "[data-test='setting-clock-backend']";
+const CLOCK_SAID: &str = "[data-test='clock-said']";
 
 /// The buffer size as a form row: the button showing what is wanted, the sizes
 /// behind it, and the field for one that is not among them.
@@ -136,7 +142,7 @@ pub async fn a_buffer_size_that_is_not_offered_is_typed(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(GRAPH_TAB).await?.click().await?;
+    driver.find_one_by(AUDIO_TAB).await?.click().await?;
 
     // The size is one button showing the answer, not a run of ten.
     driver.wait_count(CLOCK_SIZE, 1).await?;
@@ -180,7 +186,7 @@ pub async fn a_buffer_size_that_is_not_offered_is_typed(
 pub async fn the_sample_rate_is_a_setting(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(GRAPH_TAB).await?.click().await?;
+    driver.find_one_by(AUDIO_TAB).await?.click().await?;
 
     driver.wait_count(CLOCK_RATE, 1).await?;
     driver.find_one_by(CLOCK_RATE).await?.click().await?;
@@ -221,42 +227,51 @@ pub async fn the_sample_rate_is_a_setting(driver: &mut TestDriver, _: &mut Sessi
     Ok(())
 }
 
-/// The clock page **says which backend it is describing**, and the audio backend
-/// is a page of its own.
+/// The backend and the buffers it decides are **one page**, and the buffer
+/// section says which backend it is describing.
 ///
-/// It used to be a row at the foot of this page — the setting that decides what
-/// every control above it means, filed under the name of one of its own answers.
-/// And the page names itself after whichever backend runs, so a reader who has
-/// not just come from that choice has no way to tell which of two vocabularies
-/// they are looking at unless the page says.
+/// They were two tabs, on the argument that a choice which reframes a page
+/// cannot be a row buried at the bottom of it. It cannot — and the answer is to
+/// read the two together, because what a buffer size *is* depends entirely on
+/// which stack is running, and a reader who arrived at the buffers without the
+/// choice had a page that had changed its own words underneath them.
 ///
 /// The suite runs with no audio thread, which is the third of the three states
-/// and the one worth holding here: nothing has reported, so the page is drawn in
-/// the graph's words and has to admit that rather than let them be taken for an
-/// answer.
+/// and the one worth holding here: nothing has reported, so the section is drawn
+/// in the graph's words and has to admit that rather than let them be taken for
+/// an answer.
 #[tracing::instrument(skip_all)]
-pub async fn the_clock_page_says_what_it_is_describing(
+pub async fn the_backend_and_its_buffers_are_one_page(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
 
-    // The backend is its own tab, ahead of the clock it reframes.
-    driver.wait_count(BACKEND_TAB, 1).await?;
+    // One tab, and the two it replaced are gone rather than left as aliases for
+    // it: a rail with a page on it twice is one nobody can navigate.
+    driver.wait_count(AUDIO_TAB, 1).await?;
 
-    driver.find_one_by(GRAPH_TAB).await?.click().await?;
+    for gone in [
+        "[data-test='settings-tab-backend']",
+        "[data-test='settings-tab-graph']",
+    ] {
+        driver.wait_count(gone, 0).await?;
+    }
+
+    driver.find_one_by(AUDIO_TAB).await?.click().await?;
+
+    // Which stack runs, and — under it, on the same page — what its buffers are
+    // doing. The size is the section's first control, so finding it is finding
+    // that the section is there at all.
+    driver.wait_count(CLOCK_BACKEND, 1).await?;
     driver.wait_count(CLOCK_SIZE, 1).await?;
 
-    let said = driver
-        .find_one_by(".form > .form-hint")
-        .await?
-        .text()
-        .await?;
+    let said = driver.find_one_by(CLOCK_SAID).await?.text().await?;
 
     ensure!(
         !said.is_empty() && said.contains("backend"),
-        "the clock page opens with {said:?}, which does not say what it is \
+        "the buffer section opens with {said:?}, which does not say what it is \
          describing"
     );
 

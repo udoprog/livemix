@@ -307,6 +307,68 @@ impl Publisher {
     ) {
         (&self.nodes, &self.ports)
     }
+
+    /// Say what each endpoint livemix has open was actually granted, and take
+    /// the reading off every endpoint it has not.
+    ///
+    /// **A device's own row is where this belongs**, beside the four numbers
+    /// saying what it *will* take. The settings page reads both off the node it
+    /// is drawing, which is what lets it answer "what is this device doing"
+    /// about any device rather than only about the one the cycle is paced by.
+    ///
+    /// Called from the binding pass rather than from [`Publisher::publish`],
+    /// because it is the only moment the answer exists: `publish` walks the
+    /// machine and asks every endpoint what it would do, while this is what
+    /// happened when some of them were opened.
+    ///
+    /// Absent means nothing is open on it, which is why the ones not named here
+    /// have the property removed rather than left standing: a period held over
+    /// from the last binding is a page saying a device is running when it was
+    /// closed.
+    pub(super) fn set_running<'a>(
+        &mut self,
+        client: &SharedClient,
+        running: impl IntoIterator<Item = (&'a str, u32)>,
+    ) {
+        let running: BTreeMap<&str, u32> = running.into_iter().collect();
+        let shared = client.shared();
+
+        for node in self.nodes.values_mut() {
+            let period = node.name().and_then(|name| running.get(name)).copied();
+
+            // Upserting is not free — it takes a lock and notifies every client
+            // watching the patchbay — and a binding pass that reopened nothing
+            // leaves every one of these exactly where it was.
+            if !stamp_running(node, period) {
+                continue;
+            }
+
+            shared.upsert_graph_node(node.clone());
+        }
+    }
+}
+
+/// Put `period` on `node`, or take the reading off it, answering whether that
+/// changed anything.
+///
+/// Split out so the rule can be checked without a desk, which is the only way it
+/// *can* be checked: everything around it wants a live audio thread and a machine
+/// with endpoints on it.
+fn stamp_running(node: &mut api::GraphNode, period: Option<u32>) -> bool {
+    let was = node.running_period();
+
+    if was == period {
+        return false;
+    }
+
+    match period {
+        Some(period) => node
+            .props
+            .insert(api::graph::period::RUNNING, period.to_string()),
+        None => node.props.remove(api::graph::period::RUNNING),
+    }
+
+    true
 }
 
 /// Publish every active endpoint into shared state, so the patchbay can see them.
@@ -373,7 +435,8 @@ impl Publisher {
                 };
 
                 for &loopback in published {
-                    let (node, described) = describe(&endpoint, layout, periods, loopback, &mut self.ids);
+                    let (node, described) =
+                        describe(&endpoint, layout, periods, loopback, &mut self.ids);
 
                     nodes.insert(node.id, node.clone());
 
@@ -414,7 +477,56 @@ impl Publisher {
 mod tests {
     use api::AudioBackendKind;
 
-    use super::{LOOPBACK_SUFFIX, channels, loopback_of};
+    use super::{LOOPBACK_SUFFIX, channels, loopback_of, stamp_running};
+
+    /// **What a device is running goes on and comes off with the stream.** The
+    /// four periods beside it are what the endpoint says it *will* take, asked of
+    /// every endpoint on the machine; this one is what a stream was granted, so an
+    /// endpoint nothing is open on must not keep the number from the last time
+    /// something was — a page reading that would say a closed device is running.
+    #[test]
+    fn what_a_device_is_running_goes_when_the_stream_does() {
+        let mut node = api::GraphNode {
+            id: api::GlobalId::new(1),
+            props: [("node.name", "{0.0.0.00000000}.{abcd}")]
+                .into_iter()
+                .collect(),
+        };
+
+        assert!(stamp_running(&mut node, Some(480)));
+        assert_eq!(node.running_period(), Some(480));
+
+        assert!(stamp_running(&mut node, None));
+        assert_eq!(node.running_period(), None);
+    }
+
+    /// **A pass that changed nothing says so**, because saying otherwise costs a
+    /// lock and a notification to every client watching the patchbay — and a
+    /// rebind that reopened none of the endpoints is the ordinary case.
+    #[test]
+    fn a_period_that_did_not_move_is_not_a_change() {
+        let mut node = api::GraphNode {
+            id: api::GlobalId::new(1),
+            props: [("node.name", "{0.0.0.00000000}.{abcd}")]
+                .into_iter()
+                .collect(),
+        };
+
+        assert!(stamp_running(&mut node, Some(480)));
+        assert!(!stamp_running(&mut node, Some(480)));
+        assert!(stamp_running(&mut node, Some(960)));
+
+        // And an endpoint nothing was ever open on stays untouched rather than
+        // being written with an absence it already has.
+        let mut idle = api::GraphNode {
+            id: api::GlobalId::new(2),
+            props: [("node.name", "{0.0.1.00000000}.{ef01}")]
+                .into_iter()
+                .collect(),
+        };
+
+        assert!(!stamp_running(&mut idle, None));
+    }
 
     /// **The decoration has to come off again exactly.** What arrives back from
     /// the control plane is a `node.name` out of a stored rule, and it has to

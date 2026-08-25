@@ -162,17 +162,6 @@ impl Periods {
         })
     }
 
-    /// What every period asked for has to be a multiple of.
-    ///
-    /// Published so a client can say *why* the size in force is not the size that
-    /// was asked for, which is otherwise the one thing about this backend nothing
-    /// accounts for: a picker offering powers of two against an endpoint counting
-    /// in 480s is a picker every one of whose answers is rounded.
-    #[inline]
-    pub(super) fn fundamental(self) -> u32 {
-        self.fundamental
-    }
-
     /// The period this endpoint will actually take, given the one that was
     /// wanted.
     ///
@@ -260,14 +249,6 @@ pub(super) struct Stream {
     /// a quantum could be asked for and what a machine too old for
     /// [`IAudioClient3`] still has. See [`Stream::period`].
     period: Option<u32>,
-    /// What periods this endpoint says it will take, where it could be asked at
-    /// all.
-    ///
-    /// Asked even where no quantum was wanted, because the settings page has to
-    /// say what the choices *are* before anybody has made one — and because
-    /// whether it can be asked is the same question as whether the size controls
-    /// mean anything. See [`Stream::periods`].
-    periods: Option<Periods>,
     /// Whether this is a render endpoint being read rather than played into.
     ///
     /// Kept because two things downstream have to know: such a stream signals
@@ -426,11 +407,8 @@ impl Stream {
             CoTaskMemFree(format.cast::<c_void>());
         }
 
-        let Opened {
-            client,
-            periods,
-            period,
-        } = opened.with_context(|| format!("opening a shared stream on {}", endpoint.name))?;
+        let Opened { client, period } =
+            opened.with_context(|| format!("opening a shared stream on {}", endpoint.name))?;
 
         let layout = layout.with_context(|| {
             format!(
@@ -506,7 +484,6 @@ impl Stream {
             layout,
             frames,
             period,
-            periods,
             loopback,
             running: false,
         })
@@ -526,29 +503,6 @@ impl Stream {
     #[inline]
     pub(super) fn loopback(&self) -> bool {
         self.loopback
-    }
-
-    /// What periods this endpoint can be opened at, and so whether it can be
-    /// opened at one of livemix`s choosing at all.
-    ///
-    /// What the settings page needs in order to say whether the size controls
-    /// mean anything — the same question `clock.writable` answers on PipeWire,
-    /// where it is whether the daemon's settings object is there to write to.
-    /// See [`Stream::open`].
-    #[inline]
-    pub(super) fn periods(&self) -> Option<Periods> {
-        self.periods
-    }
-
-    /// The period livemix asked for and got, or `None` where it took whatever
-    /// the endpoint wanted.
-    ///
-    /// Not the same as [`Stream::period`], which always answers with the size a
-    /// cycle is measured in: a request the endpoint would not take falls back to
-    /// its own period, and this is what says which of the two happened.
-    #[inline]
-    pub(super) fn chosen(&self) -> Option<u32> {
-        self.period
     }
 
     #[inline]
@@ -947,9 +901,13 @@ impl Attempt {
 }
 
 /// A stream that opened, and what it took.
+///
+/// What the endpoint said it *would* take is not carried back: it is asked of
+/// every endpoint on the machine by [`Stream::describe`] and published on each
+/// one's own node, so a stream that has opened has nothing to add to it. See
+/// [`api::graph::period`].
 struct Opened {
     client: Ptr<IAudioClient>,
-    periods: Option<Periods>,
     period: Option<u32>,
 }
 
@@ -1009,12 +967,12 @@ unsafe fn try_open(
     // has — so asking afterwards would be measuring against the wrong mode.
     set_client_properties(&client, attempt.options, endpoint);
 
-    // What periods this endpoint will take, and the one settled on where a
-    // quantum was wanted. `None` for the second leaves the engine's own period,
-    // which is what `init` below takes and the only thing it takes.
+    // The period settled on, where a quantum was wanted. `None` leaves the
+    // engine's own period, which is what `init` below takes and the only thing
+    // it takes.
     //
     // SAFETY: The caller's promise.
-    let (periods, chosen) = match attempt.periods {
+    let (_, chosen) = match attempt.periods {
         true => unsafe { shared_period(&client, format, attempt.quantum, endpoint) },
         false => (None, None),
     };
@@ -1086,7 +1044,6 @@ unsafe fn try_open(
 
     Ok(Opened {
         client,
-        periods,
         period: chosen.map(|(_, period)| period),
     })
 }

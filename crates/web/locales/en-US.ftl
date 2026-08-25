@@ -464,43 +464,34 @@ analyzer-scheme-level = Level
 analyzer-scheme-heat = Heat
 analyzer-scheme-mono = Mono
 
-## Graph clock (clock.rs, settings.rs)
+## Buffers (clock.rs, settings.rs)
+#
+# A section of the Audio page rather than a page of its own, headed in the words
+# of whichever backend is running.
 
 clock-title = Graph clock
-# The same page under a backend that opens its own devices. There is no graph,
+# The same section under a backend that opens its own devices. There is no graph,
 # and "quantum" is the graph's word for a size negotiated across one; what such a
 # backend has is a period per device that livemix asks for when it opens them.
 clock-title-device = Device buffer
 # And under a backend with no device at all, where there is a clock but nothing
 # whose buffer could be set.
 clock-title-fixed = Audio clock
-clock-fixed-hint = This backend runs the desk on a clock of its own and throws the result away, so there is no device whose buffer size could be set and nothing to report about one. The mixer still runs: strips meter, plugins process and tracks record. Choose another backend on the Audio backend page to send the sound somewhere.
+clock-fixed-hint = This backend runs the desk on a clock of its own and throws the result away, so there is no device whose buffer size could be set and nothing to report about one. The mixer still runs: strips meter, plugins process and tracks record. Choose another backend above to send the sound somewhere.
 clock-unknown = Not known yet
-# Which device the readings under it came from, on a backend that opens its own.
-# Only there: a graph's quantum is the daemon's and every device runs to it, so
-# there is no one device the numbers belong to.
-clock-endpoint = Clock device
-# A backend that would name one and has nothing open — no playback device on the
-# machine at all. The desk still runs, on a clock of its own; there is simply no
-# device for the rest of the page to be about.
-clock-endpoint-none = No playback device
 clock-quantum = Quantum
+# The same reading where there is no graph: the number of frames the desk mixes
+# per cycle. Livemix's own, and no device's — each device is opened at a period
+# of its own and the block is squared against none of them.
 clock-quantum-device = Block size
 clock-rate = Sample rate
 clock-format = Format
 clock-forced = Forced quantum
-# Nothing is *forced* on a backend that opens its own streams: there is no other
-# client to hold the size against, so what this reports is the period livemix
-# asked its devices for and got.
-clock-forced-device = Opened at
 clock-not-forced = Not forced
-clock-not-forced-device = The device's own period
 clock-forced-rate = Forced rate
 clock-default-quantum = Default quantum
-clock-default-quantum-device = Device default
 clock-default-rate = Default rate
 clock-limits = Quantum limits
-clock-limits-device = Period range
 clock-limits-value = { $min } – { $max } frames, hard limit { $limit }
 # The same range where the device counts in units of its own, which turns it
 # from an interval into a list. Without the step, "128 to 480" reads as though
@@ -528,13 +519,26 @@ clock-auto-hint-device = Let livemix pick, which is the shortest period each dev
 clock-rounded = Running at { $running } frames rather than { $frames }: this device counts in multiples of { $fundamental }, so a size that is not one is rounded down to the multiple below it. Set a multiple of { $fundamental } to get exactly what you ask for.
 clock-out-of-range = { $frames } frames is outside what this machine reports it will run — { $min } to { $max }. The setting is kept as it is: whatever is running will use the nearest size it takes, and if this size becomes reachable again — another device, another daemon — livemix will use it.
 clock-custom = A size that is not on the list, in frames. Powers of two are what the list offers because that is what most devices and applications think in, but a device may count in multiples of something else, and a graph will take anything inside its limits.
-# The per-device buffer size, under the desk's own on a backend that opens its
-# own devices. A picker rather than a row per device: a machine has as many
-# endpoints as it has, and the form is one control per row.
+# The devices, under everything that is the desk's, on a backend that opens its
+# own. A picker rather than a row per device: a machine has as many endpoints as
+# it has, and the form is one control per row.
+clock-devices = Devices
+clock-devices-hint = What each device livemix opens is doing, and what it can be asked for. livemix routes any number of devices to any number of others, so none of them is the one the machine runs on: each has a rate, a range of periods and a unit of its own, and everything below is the answer of whichever device is named above it.
 clock-device = Device
-clock-device-hint = Which device to set a buffer size for. livemix opens every device the desk is patched to, and each one takes a size of its own — so a microphone that will not go below 480 frames and an interface that will take 144 need not be asked for the same number. A device with no size of its own uses the buffer size above.
+clock-device-hint = Which device to read and set. livemix opens every device the desk is patched to, and each one takes a size of its own — so a microphone that will not go below 480 frames and an interface that will take 144 need not be asked for the same number. A device with no size of its own uses the desk's buffer size.
 clock-device-pick = Choose a device
 clock-device-none = No devices to configure yet. This backend opens the machine's own devices, and none has been reported — either the audio thread has not started, or the machine has no sound card livemix can see.
+# What this device was actually granted when livemix opened it, which is not
+# necessarily what it was asked for: see clock-rounded.
+clock-device-running = Running at
+# Nothing is patched through it. It is still a device with a size to set — that
+# size is what it will be opened at — so the row says why it is blank.
+clock-device-closed = Not open
+clock-device-rate = Sample rate
+clock-device-channels = Channels
+clock-device-channels-value = { $channels }
+clock-device-default = Device default
+clock-device-out-of-range = { $frames } frames is outside what this device reports it will run — { $min } to { $max }. The setting is kept as it is: the device will be opened at the nearest size it takes, and if this size becomes reachable again — the device is replaced, or reports differently — livemix will use it.
 # Which way audio goes through a device, in the picker. A sound card is
 # published twice — once to play into and once to read from — and Windows gives
 # both the same friendly name, so the list has the same row twice without this.
@@ -542,10 +546,13 @@ clock-device-playback = { $device } — playback
 clock-device-capture = { $device } — capture
 # The size shown on a device's row in the picker, where it has one of its own.
 clock-device-at = { $device } — { $frames } frames
-clock-device-size = Device buffer size
+clock-device-size = Buffer size
 clock-device-size-hint = What livemix opens { $device } at. Smaller means less latency through this device and less time for each of its wakeups to be served in; larger means the opposite. Only the sizes this device will actually run at are offered — it counts in units of its own, so most round numbers are not among them. Leave it on the desk's size unless this device needs something different from the rest.
 clock-device-desk = The desk's buffer size
-clock-device-range = Device period range
+# The range this device reports it will run, in the unit it counts in. This
+# device's own answer, asked of it by name — every device on the machine has one
+# and they routinely differ.
+clock-device-range = Period range
 clock-enforce = Enforce while running
 clock-enforce-hint = Apply the buffer size on startup, and again whenever anything else moves the graph off it, including releasing the graph again if the size is Auto. With this off, the size is only applied when you ask for it: with Apply once below, or by picking a size from the toolbar.
 clock-apply = Apply once
@@ -558,7 +565,7 @@ clock-own-hint = livemix is running on { $backend }, which opens its own devices
 # Before any backend has reported. The page is drawn in the graph's vocabulary
 # meanwhile, which is what livemix ships expecting, so it says so rather than
 # letting the reader take it for an answer.
-clock-backend-pending-hint = No audio backend has reported yet, so this page is showing what livemix asks of a graph. What these settings mean depends on which backend runs — pick one on the Audio backend page, or wait for this to say which started.
+clock-backend-pending-hint = No audio backend has reported yet, so this is showing what livemix asks of a graph. What these settings mean depends on which backend runs — pick one above, or wait for this to say which started.
 clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it. The size above is still stored, and enforcing it will impose it if the daemon ever allows it.
 clock-enforce-unavailable = Nothing to hold the size against: { $backend } opens its own devices and no other application can move them off the size livemix asked for. The size above is the whole of the setting.
 clock-apply-unavailable = Nothing to apply it to: { $backend } takes the size when it opens a device, so changing the size above reopens them at it. There is no separate step.
@@ -585,10 +592,14 @@ clock-backend-null = None
 clock-backend-pipewire = PipeWire
 clock-backend-wasapi = WASAPI
 
-## Audio backend (settings.rs)
+## Audio (settings.rs)
+#
+# One page: which stack livemix runs on, and then what that stack's buffers are
+# doing. The second question is only answerable once the first is, which is why
+# they are read together rather than a tab apart.
 
-backend-title = Audio backend
-backend-hint = Which audio system livemix runs on, and what this machine can do with each. This is the setting the clock page depends on: how the block size is arrived at, and whether a strip can be published as a device of its own, are the chosen backend's answers rather than livemix's.
+audio-title = Audio
+backend-hint = Which audio system livemix runs on, and what this machine can do with each. It is the setting everything below depends on: how the block size is arrived at, whether there are devices to set one on, and whether a strip can be published as a device of its own, are the chosen backend's answers rather than livemix's.
 backend-unknown = livemix has not said yet which audio backends this machine has. It arrives with the rest of the state; if this does not clear, the server is not answering.
 
 ## Startup (settings.rs)

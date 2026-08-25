@@ -471,6 +471,23 @@ input[type='range']::-moz-range-thumb {
     @include pressable;
 }
 
+// **A column of them is read down, so every name starts where the one above it
+// does.**
+//
+// A `.form-toggle` is a `<button>`, and a button centres its label. That is right
+// in a `.segmented` run, where the options stand side by side and each is read
+// whole; it is wrong the moment they are stacked. A `Select`'s menu is exactly
+// that stack, and its answers came out each floating in the middle of a row of
+// its own — ragged down both edges, and beside a `.menu-option` in the very same
+// menu, which starts at the margin.
+//
+// Said here rather than by the one column that had already noticed: the settings
+// table stated it for itself, which left every menu with no rule at all and the
+// two free to disagree about where a name begins.
+.segmented-column > .form-toggle {
+    text-align: start;
+}
+
 // **A choice's control, which is the choice**: it names the current option and
 // moves to the next one when clicked, so nothing has to be opened to see or to
 // change what it is set to. For a handful of options a menu is more work than
@@ -632,9 +649,6 @@ input[type='range']::-moz-range-thumb {
         grid-column: 1 / -1;
         grid-template-columns: subgrid;
         align-items: center;
-        // A column is read down it, so every name starts where the one above it
-        // does instead of being centred in a button of its own.
-        text-align: start;
         // The one place a toggle has vertical padding: it is what holds a field
         // inside its row rather than hard against the seams above and below.
         padding-block: $padding-sm;

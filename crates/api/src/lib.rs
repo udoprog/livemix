@@ -6180,16 +6180,15 @@ pub struct GraphClockEvent {
     /// `clock.max-quantum`, the ceiling it is held to.
     pub max_quantum: Option<u32>,
     /// `clock.quantum-limit`, the largest quantum the daemon will run at all.
-    pub quantum_limit: Option<u32>,
-    /// What every size asked for has to be a multiple of, where the stack counts
-    /// in units at all.
     ///
-    /// **A graph has none and a device has one.** A PipeWire quantum is any
-    /// number inside the window above; a WASAPI endpoint counts in units of its
-    /// own — very often 480, which is ten milliseconds at 48 kHz — so every power
-    /// of two a picker offers is rounded on the way in, and nothing but this says
-    /// why the size in force is not the size that was asked for.
-    pub fundamental: Option<u32>,
+    /// **Every reading above this one is a graph's**, which is to say a daemon's
+    /// answer about a size the whole machine shares. A backend that opens its own
+    /// devices leaves them unset and answers per endpoint instead, on that
+    /// endpoint's own node — see [`graph::period`], and [`GraphNode::periods`],
+    /// which is the shape a picker reads them in. It used to fill them from
+    /// whichever endpoint the cycle happened to be paced by, so a client was told
+    /// one device's range and default as though they were the machine's.
+    pub quantum_limit: Option<u32>,
     /// Whether the daemon's settings can be written: false until its `settings`
     /// object has been bound, and while it cannot be, nothing can be enforced.
     pub writable: bool,
@@ -6229,59 +6228,6 @@ pub struct GraphClockEvent {
     /// down, or a backend this build does not have — and the setting is kept
     /// rather than corrected, so the page has to say so.
     pub backend: Option<AudioBackendKind>,
-    /// The device every reading above is about, where they are about one.
-    ///
-    /// **A backend that opens its own devices takes the desk's clock off
-    /// exactly one of them**, and that choice is made without anybody being
-    /// asked: whichever endpoint a strip is patched out to, failing that the
-    /// machine's default. Every other stream is then opened against its period,
-    /// so its answers are the block size, the range, and the rounding this page
-    /// reports — and until now nothing said which device had given them.
-    ///
-    /// `None` under [`QuantumControl::Negotiated`], where it would be a category
-    /// error: a graph quantum is the daemon's and every device on the machine
-    /// runs to it. Also `None` where a backend that would have one has nothing
-    /// open — no playback device at all — which is a desk running on a clock of
-    /// its own, and the readings beside it are unset for the same reason.
-    pub device: Option<ClockDevice>,
-}
-
-impl GraphClockEvent {
-    /// What the clock device will actually run at, where it is a device that
-    /// said.
-    ///
-    /// **All four or none, and `None` is a graph.** A graph reports a window and
-    /// no unit, because any size inside it is one the daemon takes; a device
-    /// reports both, and a menu that ignored the unit would offer sizes it does
-    /// not take. The four readings are already here for the page to *print* —
-    /// this is the same four in the shape that decides what a picker offers, so
-    /// the printed range and the offered list cannot disagree.
-    pub fn periods(&self) -> Option<Periods> {
-        Some(Periods {
-            default: self.default_quantum?,
-            fundamental: self.fundamental?,
-            min: self.min_quantum?,
-            max: self.max_quantum?,
-        })
-    }
-}
-
-/// The one device a desk's clock is taken off.
-///
-/// **Two names because it is read two ways.** A settings page prints it, and
-/// wants what a person calls the device; the patchbay has to *recognise* it
-/// among the nodes it is already drawing, so that the row whose period is the
-/// desk's block size is not also offered a period of its own — and recognising
-/// is by identifier, because two sound cards may perfectly well be called the
-/// same thing.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
-pub struct ClockDevice {
-    /// The name the device is published under, which is `node.name` in the graph
-    /// model and, on WASAPI, the endpoint's own stable Windows identifier. The
-    /// same string [`DevicePeriods`] is keyed by.
-    pub id: String,
-    /// What a person calls it.
-    pub name: String,
 }
 
 /// A plugin has been added, moved, or otherwise changed structurally.
