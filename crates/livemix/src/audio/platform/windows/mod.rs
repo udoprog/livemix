@@ -434,8 +434,10 @@ impl<'a> AudioBackend<'a> {
                 // overwrote because livemix did not read them in time. Windows
                 // is the only thing that can see this, and it says so on the
                 // packet that follows the gap.
-                self.inner.window.input_xruns +=
-                    climbed(drift.input_discontinuities, said_drift.input_discontinuities);
+                self.inner.window.input_xruns += climbed(
+                    drift.input_discontinuities,
+                    said_drift.input_discontinuities,
+                );
 
                 if drift != said_drift {
                     tracing::warn!(?drift, "Endpoint clocks have drifted");

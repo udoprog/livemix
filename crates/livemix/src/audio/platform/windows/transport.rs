@@ -1890,17 +1890,21 @@ mod tests {
     /// FIFO behind it is.
     #[test]
     fn an_endpoint_that_has_run_out_says_so() {
-        assert!(Room {
-            space: 480,
-            padding: 0
-        }
-        .dry());
+        assert!(
+            Room {
+                space: 480,
+                padding: 0
+            }
+            .dry()
+        );
 
-        assert!(!Room {
-            space: 479,
-            padding: 1
-        }
-        .dry());
+        assert!(
+            !Room {
+                space: 479,
+                padding: 1
+            }
+            .dry()
+        );
     }
 
     /// **A desk with nothing to pace it runs on the wall clock, not flat out.**
