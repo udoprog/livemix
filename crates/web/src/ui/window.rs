@@ -56,9 +56,9 @@ use yew::prelude::*;
 
 use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Dsp, DspView, FIRST_VIEW, Feeding, Flow,
-    GraphLinks, Inspector, Logs, MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Raw,
-    Release, Routing, Rta, RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey,
-    Surface, SurfaceId, SurfaceView, Tracks,
+    GraphLinks, Inspector, Logs, MeterConfig, MidiMappings, Mix, MixView, MixViewId, Plugins,
+    PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section, SessionConfig, Settings,
+    SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -180,6 +180,15 @@ pub(crate) enum WindowKind {
     /// mode rather than a subject — which is what tells this from the windows
     /// that carry what they are showing in their identity.
     Logs,
+    /// Every MIDI mapping there is: the control it drives, the device it
+    /// listens to, the message it answers, and the press that clears it.
+    ///
+    /// One of it, and unaimed, in the family the inspector and the logs are in:
+    /// it is a list to look things up in. **It is also the only place a mapping
+    /// made by learning can be understood** — learning says "this knob, that
+    /// control" and never says which controller number it picked, which is fine
+    /// until two knobs send the same one.
+    Midi,
     /// What one session *is*: its name, the colours the picker draws it in, who
     /// is in it, and the button that unmakes it.
     ///
@@ -1243,6 +1252,10 @@ impl WindowKind {
             // columns stop lining up. Deep enough that a fault and what led to
             // it are on screen together.
             WindowKind::Logs => (896.0, 560.0),
+            // As wide as the inspector: a row is a control's name, a device, a
+            // message and a mode, and a column of those wrapped is a table that
+            // can no longer be read down.
+            WindowKind::Midi => (896.0, 480.0),
             // The same shape, and for the same reason: a key against a payload,
             // read down. Wider, because a payload is JSON on one line.
             WindowKind::Raw(_) => (672.0, 720.0),
@@ -1298,6 +1311,7 @@ impl WindowKind {
             }
             WindowKind::Inspector => AttrValue::Static("inspector"),
             WindowKind::Logs => AttrValue::Static("logs"),
+            WindowKind::Midi => AttrValue::Static("midi"),
             WindowKind::Raw(target) => AttrValue::from(format!("raw:{}", raw_token(target))),
             WindowKind::Dsp => AttrValue::Static("dsp"),
             WindowKind::Graph(graph) => AttrValue::from(format!(
@@ -1428,6 +1442,8 @@ impl WindowKind {
             // sentence, which in a panel a strip wide is four wrapped rows
             // whose columns no longer line up with the ones above them.
             | WindowKind::Logs
+            // And a mapping is a row of four columns, for the same reason.
+            | WindowKind::Midi
             => DockSide::Center,
             _ => DockSide::Right,
         }
@@ -1464,6 +1480,7 @@ impl WindowKind {
             // and which of the two a button opens is exactly what an icon
             // answers.
             WindowKind::Logs => "document-text",
+            WindowKind::Midi => "musical-note",
             // What is in the database, which is what a stack of discs has meant
             // for as long as there have been databases. Not the inspector's
             // list: both show a name against a value, and the question of which
@@ -1510,6 +1527,7 @@ impl WindowKind {
             WindowKind::Session => l10n.text("window-session"),
             WindowKind::Inspector => l10n.text("window-inspector"),
             WindowKind::Logs => l10n.text("window-logs"),
+            WindowKind::Midi => l10n.text("window-midi"),
             // Named after the row it is showing, the way the links window is
             // named after the port: that is what tells two of them apart, and it
             // is the one window whose subject can be anything on the desk.
@@ -2099,6 +2117,9 @@ enum StoredWindowKind {
     Session,
     Rules,
     Inspector,
+    /// Every MIDI mapping. Unaimed, so it stores nothing beyond being open and
+    /// where it sits. No version bump for the reason `Surface` gives.
+    Midi,
     /// What one keyed row holds, named in `raw`. No version bump is owed for
     /// the reason `Surface` gives: rows are per window, and no *existing* row is
     /// read wrongly by the variant existing.
@@ -2360,6 +2381,7 @@ impl StoredWindow {
             WindowKind::Session => (StoredWindowKind::Session, None),
             WindowKind::Inspector => (StoredWindowKind::Inspector, None),
             WindowKind::Logs => (StoredWindowKind::Logs, None),
+            WindowKind::Midi => (StoredWindowKind::Midi, None),
             WindowKind::Raw(target) => {
                 raw = Some(target);
                 (StoredWindowKind::Raw, None)
@@ -2477,6 +2499,7 @@ impl StoredWindow {
             StoredWindowKind::Session => WindowKind::Session,
             StoredWindowKind::Inspector => WindowKind::Inspector,
             StoredWindowKind::Logs => WindowKind::Logs,
+            StoredWindowKind::Midi => WindowKind::Midi,
             // A row with no aim in it is the machine's own settings, which is
             // where this window started and where it opens from the windows
             // menu.
@@ -5519,6 +5542,7 @@ impl WindowManager {
                 <Dsp view={ui.dsp_view} onview={self.on_dsp_view.clone()} />
             },
             WindowKind::Logs => html! { <Logs /> },
+            WindowKind::Midi => html! { <MidiMappings /> },
             WindowKind::Rules(rules) => html! { <Rules filter={rules} /> },
             WindowKind::Raw(target) => html! { <Raw {target} /> },
             WindowKind::Inspector => {

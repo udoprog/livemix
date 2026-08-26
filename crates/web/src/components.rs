@@ -12,6 +12,9 @@ mod control;
 pub(crate) use self::control::{Control, ControlAddressExt, Widget, channel_name, named};
 pub(crate) use api::{ControlAddress, StripControl};
 
+mod midi_mappings;
+pub(crate) use self::midi_mappings::MidiMappings;
+
 mod block;
 pub(crate) use self::block::{Block, row};
 

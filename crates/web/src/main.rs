@@ -3364,6 +3364,12 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                         // find without being told the path.
                         {window_entry(WindowKind::Logs, "window-logs", "toolbar-logs")}
 
+                        // Which knob moves which control, which is the one
+                        // question about a control surface that nothing else on
+                        // the desk can answer: learning binds a message nobody
+                        // chose and no cell shows.
+                        {window_entry(WindowKind::Midi, "window-midi", "toolbar-midi")}
+
                         // **The one row here that is not a window.** Help is
                         // drawn over the workspace rather than docked in it, so
                         // there is nothing to toggle and nothing to mark as

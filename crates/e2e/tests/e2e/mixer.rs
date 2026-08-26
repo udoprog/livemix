@@ -1574,6 +1574,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
                 "Settings",
                 "Stored settings",
                 "Log",
+                "MIDI mappings",
                 "Help",
             ],
         )

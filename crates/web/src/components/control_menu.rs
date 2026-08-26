@@ -63,6 +63,8 @@ pub(crate) enum Msg {
     /// Wait for a control surface to move, and bind whatever it sends here —
     /// or stop waiting, when this control is already the one armed.
     Learn(bool),
+    /// Open the window where the mappings onto this control can be read.
+    Mappings,
     SetView(SurfaceView),
     SetL10n(L10n),
 }
@@ -303,6 +305,15 @@ impl ControlMenu {
                 self.aim = None;
                 true
             }
+            // Unaimed, like the inspector and the logs: it is a list, and one
+            // filtered to the control that opened it would answer a different
+            // question from the one somebody asks it — which is *what else*
+            // answers to this knob.
+            Msg::Mappings => {
+                self.windows.show(WindowKind::Midi);
+                self.aim = None;
+                true
+            }
             // The menu closes either way: what happens next is a hand on a
             // knob, and a menu standing over the mixer while somebody reaches
             // for the desk is in the way of the only thing left to do.
@@ -335,6 +346,21 @@ impl ControlMenu {
         // what it draws is only ever a moment old, and it closes on the press
         // that would change this.
         let armed = *self.global.midi_learn().borrow() == Some(address);
+
+        // How many mappings already move this control. Counted rather than
+        // asked as a yes-or-no, because two is the interesting answer: it is
+        // what somebody opens the window to find.
+        let mapped = self
+            .global
+            .configs()
+            .borrow()
+            .iter()
+            .filter_map(|(key, payload)| {
+                api::MidiMapping::id_of(key)?;
+                api::MidiMapping::decode(payload)
+            })
+            .filter(|mapping| mapping.control == address)
+            .count();
 
         // **What the control is, then which strip it is on** — in that order,
         // because the menu is about the control and the strip is which one of
@@ -504,6 +530,25 @@ impl ControlMenu {
                                 "control-midi-learn"
                             })}
                         </button>
+
+                        // Only where this control already answers to something,
+                        // because the window is where a mapping is read and
+                        // there is nothing to read otherwise. It is the count
+                        // that makes the row worth offering at all: two knobs
+                        // bound to one fader is the case somebody opens this to
+                        // find, and the row says so before it is pressed.
+                        if mapped > 0 {
+                            <button
+                                class="btn"
+                                data-test="control-midi-mappings"
+                                onclick={link.callback(|_: MouseEvent| Msg::Mappings)}
+                            >
+                                {self.l10n.msg(
+                                    "control-midi-mappings",
+                                    &args([("count", mapped.to_string())]),
+                                )}
+                            </button>
+                        }
                     </div>
                 }
 

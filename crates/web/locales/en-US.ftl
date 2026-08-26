@@ -350,6 +350,12 @@ control-copy-address = Copy address
 # The panic, as the control menu heads it. The bar's own hint says the same
 # thing at length; this is the one line a menu has room for.
 control-midi-panic-hint = Tells every MIDI destination to stop. It is a control like any other, so it can go on a surface or under a button on a desk, which is where a panic is most use.
+# On a control that already answers to something. The count is the point of the
+# row: two knobs bound to one fader is what somebody opens the window to find.
+control-midi-mappings = { $count ->
+    [one] MIDI mapping
+   *[other] { $count } MIDI mappings
+}
 control-midi-learn = MIDI learn
 control-midi-learn-cancel = Stop MIDI learn
 # What a cell draws the control as. "Default" is not a seventh kind: it clears
@@ -1068,6 +1074,31 @@ tracks-return-hint = Where the playhead goes when you stop. Back to where the pa
 toolbar-inspector = Show what the graph publishes: every node, its ports, and their properties
 toolbar-raw = Show what livemix has actually stored, key by key
 toolbar-logs = Show what the server has been logging, as it logs it
+toolbar-midi = Show every MIDI mapping: which knob moves which control
+# The mapping window. What a row says, and the two fields it lets you correct.
+midi-mappings-hint = Every MIDI mapping this desk holds.
+midi-mappings-hint-detail = Learning binds a control to whatever a surface sends next, and never says which message it picked. This is where that can be read, and where a mapping that answers to the wrong knob can be cleared.
+midi-mappings-empty = Nothing is mapped yet. Right-click a control and choose MIDI learn, then move the knob you want it on.
+# A person's channel numbers start at one. Livemix's start at zero, because that
+# is what is on the wire; this is the one place the two are reconciled, and it is
+# reconciled towards the manual on somebody's desk.
+midi-listens-controller = { $device }, controller { $number } on channel { $channel }
+midi-listens-note = { $device }, note { $number } on channel { $channel }
+midi-mode = How the message is read
+midi-mode-absolute = Position
+midi-mode-relative-twos = Encoder (two's complement)
+midi-mode-relative-signed = Encoder (sign and magnitude)
+midi-mode-relative-offset = Encoder (offset by 64)
+midi-mode-toggle = Toggle
+midi-mode-momentary = Momentary
+# Only offered where the control has a travel to catch up across. Both of these
+# are answers to the same question: the surface and the mix disagree about where
+# the control is, and something has to give.
+midi-takeover = When the two disagree
+midi-takeover-pickup = Wait to catch up
+midi-takeover-scale = Close the gap
+midi-clear = Clear
+midi-clear-hint = Forget this mapping. The control stays where it is; nothing on the surface moves it any more.
 # One question asked both ways round, so it is worded both ways round: the same
 # verb every route in livemix is described with, ends swapped.
 window-routing-port = Routing: { $direction } { $name }
@@ -1095,6 +1126,7 @@ window-raw-take = take { $id }
 window-raw-recording = recording { $id }
 window-raw-open = Show what is actually stored
 window-logs = Log
+window-midi = MIDI mappings
 window-session = Session
 window-session-target = Session: { $name }
 window-fx-port = { $direction }: { $name }
