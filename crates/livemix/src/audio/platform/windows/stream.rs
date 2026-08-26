@@ -1042,6 +1042,30 @@ struct Attempt {
 }
 
 impl Attempt {
+    /// What `next` no longer asks for that this attempt did, in words for the
+    /// log.
+    fn gives_up(&self, next: &Attempt) -> Vec<&'static str> {
+        let mut lost = Vec::new();
+
+        let lost_option = |option: AUDCLNT_STREAMOPTIONS| {
+            self.options & option != 0 && next.options & option == 0
+        };
+
+        if lost_option(AUDCLNT_STREAMOPTIONS_MATCH_FORMAT) {
+            lost.push("the engine at livemix's rate");
+        }
+
+        if self.quantum != Ask::Engine && next.quantum == Ask::Engine {
+            lost.push("a period of livemix's choosing");
+        }
+
+        if lost_option(AUDCLNT_STREAMOPTIONS_RAW) {
+            lost.push("the raw signal path");
+        }
+
+        lost
+    }
+
     /// Every way livemix will try to open one endpoint, in the order they are
     /// worth having.
     ///
@@ -1215,11 +1239,18 @@ unsafe fn open_somehow(
             Err(error) => {
                 // Only worth a line while there is somewhere else to go. The
                 // last refusal is the answer and is reported as one.
-                if index + 1 < attempts.len() {
-                    tracing::debug!(
+                //
+                // **At `info`, and saying what the next rung gives up**, because
+                // losing a preference is precisely what the log is for: a
+                // microphone that will not take the period the desk asked for
+                // runs at the engine's ten milliseconds from here on, and
+                // nothing else says so.
+                if let Some(next) = attempts.get(index + 1) {
+                    tracing::info!(
                         endpoint = %endpoint.name,
                         ?attempt,
-                        "Endpoint would not open this way, trying the next: {error}"
+                        gave_up = ?attempt.gives_up(next),
+                        "Endpoint would not open this way; trying without: {error}"
                     );
                 }
 
