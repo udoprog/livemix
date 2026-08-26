@@ -617,6 +617,92 @@ pub async fn the_inspector_is_narrowed_by_a_rule(
     Ok(())
 }
 
+/// **A rule tried out in the inspector is given to a channel from there.**
+///
+/// Which is the whole reason the field is in this window: a rule tried against
+/// every node on the machine at once and found to catch the right ones is one
+/// somebody wants to keep, and keeping a rule means putting it on a channel. It
+/// used to mean opening the rules window, aiming it at a port picked before the
+/// rule was written, and typing the rule out again.
+///
+/// The menu is two faces because the desk is: a strip, and then which side of
+/// it, only where there is a side to ask about.
+#[tracing::instrument(skip_all)]
+pub async fn a_rule_tried_in_the_inspector_is_given_to_a_channel(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    let field = format!("{GRAPH_DEMO} [data-test='inspector-filter']");
+    let wire = format!("{GRAPH_DEMO} [data-test='inspector-wire']");
+    let strips = "[data-test='inspector-wire-strip']";
+    let sides = "[data-test='inspector-wire-side']";
+    let back = "[data-test='inspector-wire-back']";
+    let wired = "[data-test='inspector-wire-side'] .icon.check";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='port-matching']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["Port matching"]).await?;
+    driver.wait_count(&wire, 1).await?;
+
+    // **Inert until there is a rule, not absent.** A control that comes and goes
+    // as a field is typed into is a row that reflows under the pointer, which is
+    // the rule `ColorInput` follows about its own clear button.
+    ensure!(
+        !driver.find_one_by(&wire).await?.enabled().await?,
+        "the press that gives a rule to a channel is live with no rule to give"
+    );
+
+    let input = driver.find_one_by(&field).await?;
+    input.clear().await?;
+    input.send_keys("application.name = \"Firefox\"").await?;
+
+    driver
+        .wait_until("the wiring press to come alive", async || {
+            driver.find_one_by(&wire).await?.enabled().await
+        })
+        .await?;
+
+    // The demo desk: three inputs and two outputs, both runs on the one face,
+    // since which of them a rule belongs on is the rule's own answer.
+    driver.find_one_by(&wire).await?.click().await?;
+    driver.wait_count(strips, 5).await?;
+
+    driver.snapshot("inspector-wire").await?;
+
+    // A stereo strip has a side to ask about, so its row opens the second face
+    // rather than writing.
+    driver.press_nth(strips, 2).await?;
+    driver.wait_count(sides, 2).await?;
+    driver.wait_count(wired, 0).await?;
+
+    // And that press writes. What it wrote is a rule on a channel, which shows
+    // up in the rules window and on the patchbay and nowhere in here — so the
+    // row it was pressed on says so, the way the windows menu's does for a mixer
+    // handed to another session.
+    driver.press_nth(sides, 0).await?;
+    driver.wait_count(wired, 1).await?;
+
+    // The menu stays up, and the way back to the strips is the row at the head
+    // of the face.
+    driver.press_nth(back, 0).await?;
+    driver.wait_count(strips, 5).await?;
+
+    Ok(())
+}
+
 /// The patchbay demo, and the two states of a cell this test is about.
 const PATCHBAY_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay']";
 

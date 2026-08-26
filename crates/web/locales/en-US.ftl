@@ -1167,6 +1167,14 @@ inspector-filter = Matching
 inspector-filter-hint = Write a rule and the list narrows to what it catches, worked out here exactly as the server works it out. It is the same rule a link is made of, so what you try out is what would be stored.
 inspector-filter-placeholder = node.name = "Scarlett 2i2"
 inspector-filter-none = Nothing in the graph matches this rule.
+# Giving that rule to a channel, which is what keeping one means: the rule is
+# tried out here and lives on a channel, so the press that moves it there is
+# joined to the field it was written in.
+inspector-wire = Wire this rule to a channel
+inspector-wire-prompt = Which channel this rule wires into
+inspector-wire-hint = The channel picked here gets this rule, exactly as if it had been written in the rules window. Whatever the rule catches is connected to that channel, and stays connected as devices come and go.
+inspector-wire-side = Which side of { $name }
+inspector-wire-back = Back to the channels
 
 inspector-bookkeeping = Identifiers
 inspector-bookkeeping-hint = The properties that say which object this is to the audio server rather than anything about what it is: object.serial, object.path, factory.id, client.id, node.id and port.id. Every one of them is on a node and on each of its ports, so they push what actually tells two ports apart down under four lines that are the same everywhere. A rule can still be written against them, which is why they are hidden rather than gone.

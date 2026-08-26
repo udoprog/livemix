@@ -23,16 +23,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use api::{GlobalId, GraphNode, GraphPort, Rule};
+use api::{Color, Direction, GlobalId, GraphNode, GraphPort, PortId, Rule};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::{Element, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Note, Switch};
+use crate::components::{Note, Swatch, Switch};
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
-use crate::ui::{Help, OpenWindows, WindowKind};
+use crate::ui::{ContextMenu, Help, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
@@ -46,10 +46,30 @@ pub(crate) enum Msg {
     SetBookkeeping(bool),
     /// A keystroke in the field that narrows the list to what a rule catches.
     Filter(String),
+    /// Which face of the menu that gives that rule to a channel is up, if any.
+    Pick(Option<Picking>),
+    /// Write the rule in the field onto one channel of one strip.
+    Attach(PortId, u32),
     /// Show one object in the inspector *window*, with everything around it
     /// that a narrowed list is leaving out.
     Whole(GlobalId),
     SetOpenWindows(OpenWindows),
+}
+
+/// Which face of the menu that gives a rule to a channel is up.
+///
+/// **Two faces and not one flat list**, which is the same answer the matrix
+/// gives about the same desk: a run of channels is read as the things it is
+/// made of, and a list naming every side of every strip is twice as long and
+/// says *Ch 1* four times. The windows menu's `Pane` is the shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Picking {
+    /// Which strip, which is where it opens.
+    Strip,
+    /// Which side of the one that was pressed. Only ever reached for a stereo
+    /// port: a mono one is a single channel, and a face offering the one answer
+    /// already given is a press that can only say what is true.
+    Side(PortId),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -151,6 +171,20 @@ pub(crate) struct Inspector {
     /// it is a question somebody asked once.
     filter: String,
     rule: Option<Rule>,
+    /// Which face of the menu that gives that rule to a channel is up.
+    picking: Option<Picking>,
+    /// The button that menu is anchored to.
+    wire: NodeRef,
+    /// The channel the rule was last written onto, so the row it was pressed on
+    /// can say so.
+    ///
+    /// **A press whose whole result is elsewhere has to answer where it was
+    /// pressed.** What this writes is a rule on a channel, which shows up in the
+    /// rules window and on the patchbay and nowhere in here — so the row wears a
+    /// tick, exactly as the windows menu's does for a mixer handed to another
+    /// session. Forgotten when the menu goes away or the rule moves, since after
+    /// either of those it would be a tick about something else.
+    wired: Option<(PortId, u32)>,
 }
 
 /// The properties that say *which* object this is to PipeWire, rather than
@@ -218,6 +252,9 @@ impl Component for Inspector {
             bookkeeping: false,
             filter: String::new(),
             rule: None,
+            picking: None,
+            wire: NodeRef::default(),
+            wired: None,
         };
 
         // A window opened *by* a press that named something starts with it
@@ -298,6 +335,35 @@ impl Component for Inspector {
                 }
 
                 self.filter = text;
+
+                // A tick beside a channel says *that rule went there*, so it is
+                // gone the moment the rule is not that rule any more.
+                self.wired = None;
+                true
+            }
+            Msg::Pick(picking) => {
+                if self.picking == picking {
+                    return false;
+                }
+
+                self.picking = picking;
+
+                if picking.is_none() {
+                    self.wired = None;
+                }
+
+                true
+            }
+            Msg::Attach(port, channel) => {
+                let Some(rule) = self.rule.clone() else {
+                    return false;
+                };
+
+                // The very request the patchbay's own press sends, so a rule
+                // written here and a link adopted there are one row on the
+                // server and one reconciler settles both.
+                self.global.add_graph_link(port, channel, rule);
+                self.wired = Some((port, channel));
                 true
             }
             Msg::Whole(id) => {
@@ -438,24 +504,247 @@ impl Inspector {
         // of a window nobody is narrowing.
         let invalid = !self.filter.is_empty() && Rule::parse(&self.filter).is_err();
 
-        html! {
-            <div class="form-field">
-                <label class="form-label">
-                    {self.l10n.text("inspector-filter")}
-                    <Help text={self.l10n.text("inspector-filter-hint")} />
-                </label>
+        // **Joined to the field, because it is about what is in it.** A rule
+        // tried against every node on the machine at once and found to catch the
+        // right ones is a rule somebody wants to keep, and what keeping one
+        // means is putting it on a channel — so the press is here rather than
+        // in a rules window aimed at a port chosen before the rule was written.
+        //
+        // Inert rather than absent while there is no rule, which is
+        // `ColorInput`'s rule and the lane menu's: a control that comes and goes
+        // as a field is typed into is a row that reflows under the pointer. What
+        // counts as no rule is an *empty* field — text that does not parse
+        // leaves the last rule that did standing, which is what the list is
+        // showing.
+        let armed = self.rule.is_some();
 
-                <input
-                    class={classes!("input-text", "input-rule", invalid.then_some("invalid"))}
-                    type="text"
-                    spellcheck="false"
-                    autocapitalize="off"
-                    autocomplete="off"
-                    value={self.filter.clone()}
-                    placeholder={self.l10n.text("inspector-filter-placeholder")}
-                    data-test="inspector-filter"
-                    {oninput} />
-            </div>
+        let onwire = ctx
+            .link()
+            .callback(|_: MouseEvent| Msg::Pick(Some(Picking::Strip)));
+
+        html! {
+            <>
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("inspector-filter")}
+                        <Help text={self.l10n.text("inspector-filter-hint")} />
+                    </label>
+
+                    <div class="segmented">
+                        <input
+                            class={classes!("input-text", "input-rule", invalid.then_some("invalid"))}
+                            type="text"
+                            spellcheck="false"
+                            autocapitalize="off"
+                            autocomplete="off"
+                            value={self.filter.clone()}
+                            placeholder={self.l10n.text("inspector-filter-placeholder")}
+                            data-test="inspector-filter"
+                            {oninput} />
+
+                        <button
+                            ref={self.wire.clone()}
+                            type="button"
+                            class="btn"
+                            disabled={!armed}
+                            title={self.l10n.text("inspector-wire")}
+                            data-test="inspector-wire"
+                            onclick={onwire}
+                        >
+                            <span class="icon link" />
+                        </button>
+                    </div>
+                </div>
+
+                {self.wire_menu(ctx)}
+            </>
+        }
+    }
+
+    /// The menu that gives the rule in the field to a channel.
+    ///
+    /// **Two faces in one popover**, swapped in place: one backdrop, one Escape
+    /// and one arrow walk, which is what `ui::ContextMenu` already keeps and
+    /// what the windows menu's `Pane` is built out of. A strip first, then which
+    /// side of it — and only where there is a side to ask about, since a mono
+    /// port is one channel and a face offering it alone is a press that can only
+    /// say what is already true.
+    fn wire_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some(picking) = self.picking else {
+            return Html::default();
+        };
+
+        // Nothing to hand over is nothing to ask about. It cannot normally
+        // happen — the press that opens this is inert without a rule — but the
+        // field is still live behind the menu, and emptying it while one is up
+        // would otherwise leave a menu whose every row does nothing.
+        if self.rule.is_none() {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+        let ports = self.global.ports().borrow();
+
+        let body = match picking {
+            Picking::Strip => {
+                // Both directions, each under its own heading. Which of them a
+                // rule belongs on is the rule's own answer — a livemix input is
+                // wired from the graph's outputs — and a list that guessed would
+                // be hiding half the desk on the strength of a rule naming
+                // something that is not plugged in, which is the case a rule is
+                // *for*.
+                //
+                // Headed in the mixer's own words: a second key spelling
+                // *Inputs* is a second key that can be translated differently.
+                let side = |direction: Direction, heading: &'static str| -> Html {
+                    let rows = ports
+                        .values()
+                        .filter(|port| port.direction == direction)
+                        .map(|port| {
+                            let (id, channels) = (port.id, port.kind.channels());
+
+                            // A mono port is the whole of itself, so its row
+                            // writes rather than opening a face.
+                            let onclick = link.callback(move |_: MouseEvent| {
+                                if channels > 1 {
+                                    Msg::Pick(Some(Picking::Side(id)))
+                                } else {
+                                    Msg::Attach(id, 0)
+                                }
+                            });
+
+                            let swatch = (port.style.color != Color::EMPTY).then(|| {
+                                html! {
+                                    <Swatch
+                                        color={port.style.color}
+                                        label={port.name.clone()} />
+                                }
+                            });
+
+                            // A tick where this is where the rule went, and a
+                            // chevron where there is a side still to pick.
+                            let mark = if self.wired == Some((id, 0)) {
+                                html! { <span class="icon check" /> }
+                            } else if channels > 1 {
+                                html! { <span class="icon chevron-right" /> }
+                            } else {
+                                Html::default()
+                            };
+
+                            html! {
+                                <button
+                                    key={id.to_string()}
+                                    type="button"
+                                    class="menu-option"
+                                    data-test="inspector-wire-strip"
+                                    {onclick}
+                                >
+                                    {swatch}
+                                    <span class="fill">{port.name.clone()}</span>
+                                    {mark}
+                                </button>
+                            }
+                        })
+                        .collect::<Html>();
+
+                    html! {
+                        <>
+                            <span class="form-hint">{self.l10n.text(heading)}</span>
+                            <div class="menu-list">{rows}</div>
+                        </>
+                    }
+                };
+
+                html! {
+                    <>
+                        {side(Direction::Input, "mix-group-inputs")}
+                        {side(Direction::Output, "mix-group-outputs")}
+                    </>
+                }
+            }
+            Picking::Side(id) => {
+                let Some(port) = ports.get(&id) else {
+                    return Html::default();
+                };
+
+                let sides = port
+                    .channels()
+                    .map(|channel| {
+                        let channel = channel as u32;
+
+                        let onclick = link
+                            .callback(move |_: MouseEvent| Msg::Attach(id, channel));
+
+                        let mark = (self.wired == Some((id, channel)))
+                            .then(|| html! { <span class="icon check" /> });
+
+                        html! {
+                            <button
+                                key={channel}
+                                type="button"
+                                class="menu-option"
+                                data-test="inspector-wire-side"
+                                {onclick}
+                            >
+                                <span class="fill">
+                                    {port.channel_side(channel as usize)}
+                                </span>
+                                {mark}
+                            </button>
+                        }
+                    })
+                    .collect::<Html>();
+
+                html! {
+                    <>
+                        <div class="menu-list">
+                            <button
+                                type="button"
+                                class="menu-option"
+                                title={self.l10n.text("inspector-wire-back")}
+                                data-test="inspector-wire-back"
+                                onclick={link.callback(|_: MouseEvent| {
+                                    Msg::Pick(Some(Picking::Strip))
+                                })}
+                            >
+                                <span class="icon arrow-left" />
+                                <span class="fill">{self.l10n.text("windows-back")}</span>
+                            </button>
+                        </div>
+
+                        <div class="menu-list">{sides}</div>
+                    </>
+                }
+            }
+        };
+
+        // A noun phrase naming the question, which is how every other picker
+        // here is headed ("Which channel this track records"). Deliberately no
+        // `label`: that draws a *subject* with a question mark after it, and the
+        // subject of this one is the rule, which would then read as the thing
+        // being wired *to*. It is in the field this menu was opened from, a
+        // finger's width away.
+        let prompt = match picking {
+            Picking::Strip => self.l10n.text("inspector-wire-prompt"),
+            Picking::Side(id) => AttrValue::from(self.l10n.msg(
+                "inspector-wire-side",
+                &args([(
+                    "name",
+                    ports.get(&id).map(|p| p.name.clone()).unwrap_or_default(),
+                )]),
+            )),
+        };
+
+        html! {
+            <ContextMenu
+                icon="link"
+                {prompt}
+                help={self.l10n.text("inspector-wire-hint")}
+                anchor={self.wire.clone()}
+                on_close={link.callback(|()| Msg::Pick(None))}
+            >
+                {body}
+            </ContextMenu>
         }
     }
 
