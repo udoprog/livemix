@@ -17,7 +17,10 @@
 //!
 //! [`Transport`]: crate::mixer::Transport
 
-mod control;
+// `pub(crate)` so the mixer's own tests can drive a strip being taken apart,
+// which is a control-plane act with a consequence the cycle has to carry out;
+// see `Processor::midi_pending`.
+pub(crate) mod control;
 
 // Compiled everywhere though only one backend asks for it: what is in it is
 // arithmetic about two clocks, and the whole reason it is not inside that

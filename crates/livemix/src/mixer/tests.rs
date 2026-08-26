@@ -3574,6 +3574,83 @@ fn a_midi_output_that_cannot_take_everything_carries_the_rest() {
     );
 }
 
+/// **Unticking a MIDI route stops it, and finishes what it was holding.**
+///
+/// Unrouting a direct out is a channel map that assigns nothing rather than a
+/// row that goes — which the audio path resolves per cycle, and which a MIDI
+/// path that ignored the map would sail straight past. Both ends are one
+/// channel, so the whole of that map is its one bit; reading it is what makes
+/// the tick in the matrix mean anything.
+#[test]
+fn unticking_a_midi_route_stops_it_and_finishes_the_note() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.transport.published_events(0).len(), 1);
+
+    // Unticked: the row stays, assigning nothing.
+    rig.mixer.inputs[0].outputs[0].channels = api::ChannelMap::NONE;
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 64, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x80, 60, 0])],
+        "the new note went through an unticked route, or the old one was left sounding"
+    );
+
+    // And it stays stopped.
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 67, 100])]);
+    rig.cycle().expect("cycle");
+    assert!(rig.transport.published_events(0).is_empty());
+}
+
+/// **A source that is removed finishes what it left sounding**, on the cycle
+/// after.
+///
+/// The one case the cycle cannot see for itself: removing the port takes its
+/// routes and their trackers with it, so by the time the next cycle runs there
+/// is nothing left to walk. It cannot be said from the control plane either —
+/// what a cycle publishes is cleared at the top of it — so the tracker is handed
+/// over and drained on the way in. See `Processor::midi_pending`.
+#[test]
+fn removing_a_midi_source_finishes_the_notes_it_left() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.transport
+        .feed_events(0, 0, &[(0, &[0x90, 60, 100]), (8, &[0x90, 64, 100])]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.transport.published_events(0).len(), 2);
+
+    // The channel is deleted, which is what the control plane does to it.
+    crate::audio::control::remove_port(&mut rig.mixer, 0, api::Direction::Input);
+
+    rig.transport.feed_events(0, 0, &[]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x80, 60, 0]), (0, vec![0x80, 64, 0])],
+        "deleting the channel left both notes sounding on the far synth"
+    );
+
+    // Said once: the queue is drained, not re-read.
+    rig.cycle().expect("cycle");
+    assert!(rig.transport.published_events(0).is_empty());
+}
+
 /// **A MIDI meter is a light with ballistics on it.** A cycle carrying anything
 /// pins it full; a cycle carrying nothing lets it fall at the rate the desk
 /// releases everything else.

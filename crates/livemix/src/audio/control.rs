@@ -631,6 +631,21 @@ pub(crate) fn remove_bus(mixer: &mut Processor, bus_id: ApiBusId) {
         return;
     }
 
+    // What this bus left each of its destinations holding, before it goes. Same
+    // case as an input port being removed: the bus takes its trackers with it,
+    // and every synth on the far end is still holding whatever it was last sent.
+    // See `Processor::midi_pending`.
+    let mut deferred = Vec::new();
+
+    if let Some(bus) = mixer.buses.get_mut(bus_id.index()) {
+        for (slot, notes) in bus.notes.iter_mut().enumerate() {
+            if !notes.is_empty() {
+                deferred.push((slot, core::mem::take(notes)));
+            }
+        }
+    }
+
+    mixer.midi_pending.extend(deferred);
     mixer.buses.swap_remove(bus_id.index());
 
     // Map the moved bus to the correct id.
@@ -1112,6 +1127,23 @@ pub(crate) fn summarize_timings(mixer: &Processor) -> crate::shared::Timings {
 pub(crate) fn remove_port(mixer: &mut Processor, slot: usize, direction: Direction) {
     match direction {
         Direction::Input => {
+            // **What its routes left sounding, before the routes go.** Clearing
+            // an input takes its direct outs with it, trackers and all — and
+            // every destination on the far end of one is still holding whatever
+            // it was last sent. Handed over here so the next cycle finishes
+            // them; see `Processor::midi_pending`.
+            if let Some(d) = mixer.inputs.get_mut(slot) {
+                let mut deferred = Vec::new();
+
+                for (to, direct) in d.outputs.iter_mut().enumerate() {
+                    if direct.routed && !direct.notes.is_empty() {
+                        deferred.push((to, core::mem::take(&mut direct.notes)));
+                    }
+                }
+
+                mixer.midi_pending.extend(deferred);
+            }
+
             if let Some(d) = mixer.inputs.get_mut(slot) {
                 d.clear();
             }

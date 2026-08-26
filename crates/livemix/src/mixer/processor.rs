@@ -20,8 +20,8 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Format,
-    InputPort, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus, Taps, Transport,
-    carries_events, entry, panic_into,
+    InputPort, Notes, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus, Taps,
+    Transport, carries_events, entry, panic_into,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -140,6 +140,21 @@ pub(crate) struct Processor {
     /// Set from the control plane and cleared by the cycle that acts on it, so
     /// two presses between cycles are one panic — which is what they are.
     pub(crate) midi_panic: bool,
+    /// Trackers left behind by routes that were unmade, and the destination each
+    /// of them was sent to, waiting for a cycle to finish them.
+    ///
+    /// **The one case a cycle cannot see for itself.** Muting a route, or a
+    /// route going quiet, leaves the route there to be walked — so the cycle
+    /// finds the tracker and releases it. Removing the *source* takes the
+    /// tracker with it, and by the time the next cycle runs there is nothing
+    /// left to walk; and the release cannot be written from the control plane
+    /// either, because what a cycle publishes is cleared at the top of it. So
+    /// the tracker is moved here on the way out and drained on the way in.
+    ///
+    /// A `Vec` that allocates, on the control plane, which is where allocating
+    /// is free. Nearly always empty: it holds something only between a channel
+    /// being deleted and the next cycle.
+    pub(crate) midi_pending: Vec<(usize, Notes)>,
     pub(crate) report_diag: bool,
     // Set when the roughly one-second diagnostics window closes. Timing
     // aggregation and its shared-state write happen only then, not per block.
@@ -455,6 +470,7 @@ impl Processor {
             duration: 0,
             cycle: 0,
             midi_panic: false,
+            midi_pending: Vec::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
             buses: Vec::new(),
@@ -1654,8 +1670,27 @@ impl Processor {
             inputs,
             outputs,
             midi_panic,
+            midi_pending,
             ..
         } = self;
+
+        // **What a route that no longer exists left sounding.** Drained before
+        // anything else this cycle, for the reason a carried message leads one:
+        // it is older than everything about to happen. A destination that has
+        // gone too takes its entry with it, and there was nothing to send.
+        for (slot, mut notes) in midi_pending.drain(..) {
+            let Some(out) = outputs
+                .get_mut(slot)
+                .filter(|o| o.ready)
+                .and_then(|o| o.channels.first_mut())
+            else {
+                continue;
+            };
+
+            if carries_events(out.format) && out.active {
+                notes.release(&mut out.events);
+            }
+        }
 
         // **First, and to every destination that can hear it.** A panic is
         // reached for when something is already wrong, so it goes out ahead of
@@ -1734,11 +1769,21 @@ impl Processor {
                     continue;
                 }
 
-                // **Muted, or the source is not there.** Either is this path
+                // **Unticked in the matrix is a path closing too**, and it is
+                // not a row that goes: unrouting a direct out is a channel map
+                // that assigns nothing, which the audio path resolves per cycle
+                // for the reason `DirectOutMix::channels` gives. Both ends of a
+                // MIDI route are one channel, so the whole of that map is its
+                // one bit — but reading it is what makes unticking a MIDI route
+                // actually stop it, and the tracker is what makes the note it
+                // was holding stop with it.
+                let delivering = direct.channels.resolve(1, 1).get(0, 0);
+
+                // **Muted, gone, or no longer routed.** Each is this path
                 // closing, and what it started is finished into the destination
                 // once: releasing empties the tracker, so a strip that stays
                 // muted says nothing more after the first cycle.
-                if muted || !*active {
+                if muted || !*active || !delivering {
                     // Asked before releasing, because a strip stays muted for as
                     // long as somebody leaves it muted: without this every cycle
                     // of that walks the whole table to find nothing in it.
@@ -2009,6 +2054,17 @@ impl Processor {
 
             if !muted {
                 for &slot in bus.input_slots.iter() {
+                    let Some(link) = bus.inputs.get(slot) else {
+                        continue;
+                    };
+
+                    // Unticked in the matrix. A send carries this as a flag of
+                    // its own rather than as an empty map, which is the one
+                    // place the two sides of a bus differ.
+                    if !link.enabled {
+                        continue;
+                    }
+
                     let Some(input) = inputs.get(slot) else {
                         continue;
                     };
@@ -2051,9 +2107,16 @@ impl Processor {
                     continue;
                 }
 
+                // Unticked, said the way the output side of a bus says it; see
+                // the direct out's own note.
+                let delivering = bus
+                    .outputs
+                    .get(slot)
+                    .is_some_and(|o| o.routed && o.channels.resolve(1, 1).get(0, 0));
+
                 let notes = entry(&mut bus.notes, slot);
 
-                if muted {
+                if muted || !delivering {
                     if !notes.is_empty() {
                         notes.release(&mut out.events);
                     }
