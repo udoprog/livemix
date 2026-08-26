@@ -397,6 +397,9 @@ pub(crate) enum Msg {
     },
     /// Narrow this window to one of livemix's own ports.
     Filter(PortId),
+    /// Open the inspector on whatever a rule catches, which for a row of this
+    /// matrix is the one device it names.
+    Inspect(Rc<str>),
     /// Open one port out into its channels, or put them back.
     ///
     /// Reported up rather than kept here, like everything else a window is
@@ -674,6 +677,10 @@ impl Component for GraphLinks {
 
                 false
             }
+            Msg::Inspect(rule) => {
+                self.open_windows.inspect_rule(rule);
+                false
+            }
         }
     }
 
@@ -830,23 +837,96 @@ impl GraphLinks {
     /// axis it is on, since a test cannot tell two identical presses apart by
     /// anything else.
     fn opener(&self, ctx: &Context<Self>, what: Opened, open: bool, axis: &'static str) -> Html {
+        html! {
+            <div class="matrix-actions">{self.open_press(ctx, what, open, axis)}</div>
+        }
+    }
+
+    /// That press on its own, for the axis whose cell carries a second one
+    /// beside it; see [`GraphLinks::acts`].
+    fn open_press(
+        &self,
+        ctx: &Context<Self>,
+        what: Opened,
+        open: bool,
+        axis: &'static str,
+    ) -> Html {
         let (icon, title) = what.look(open);
 
         html! {
-            <div class="matrix-actions">
+            <button
+                type="button"
+                class="matrix-open"
+                data-test={what.test()}
+                data-axis={axis}
+                aria-pressed={open.to_string()}
+                title={self.l10n.text(title)}
+                onclick={ctx.link().callback(move |_: MouseEvent| Msg::ToggleOpen(what))}
+            >
+                <span class={classes!("icon", icon)} />
+            </button>
+        }
+    }
+
+    /// The presses a row of the matrix carries: the one that opens the device
+    /// out into its ports, and the one that goes and asks what the device
+    /// actually *says* about itself.
+    ///
+    /// **A patchbay draws conclusions and the inspector draws the reasons.** A
+    /// row here is a name and a run of ticks; what a rule has to be written
+    /// against is the properties behind that name, and reaching them meant
+    /// opening the inspector by hand and finding the same device again in a list
+    /// of everything on the machine. The press carries a rule naming it, so the
+    /// window it opens is narrowed to that device and the rule is already
+    /// written — which is the thing somebody came to write.
+    ///
+    /// **By its name, not by its id.** A rule naming `node.id` would catch this
+    /// device in this run of the daemon and nothing else ever again, and the
+    /// field it lands in has a press beside it offering to *store* it. A node
+    /// publishing no name at all gets no press: there is nothing a rule could
+    /// say about it, which is a true thing for the absence to say.
+    ///
+    /// The opener stays nearest the ticks, which is the whole rule about where
+    /// these stand, so the order in the cell turns over with the matrix.
+    fn acts(
+        &self,
+        ctx: &Context<Self>,
+        node: &GraphNode,
+        opener: Option<Html>,
+        row_header_right: bool,
+    ) -> Html {
+        let inspect = node.name().map(|name| {
+            let rule: Rc<str> = Rule::equals("node.name", name).to_string().into();
+
+            html! {
                 <button
                     type="button"
                     class="matrix-open"
-                    data-test={what.test()}
-                    data-axis={axis}
-                    aria-pressed={open.to_string()}
-                    title={self.l10n.text(title)}
-                    onclick={ctx.link().callback(move |_: MouseEvent| Msg::ToggleOpen(what))}
+                    data-test="graph-inspect"
+                    title={self.l10n.text("graph-inspect")}
+                    onclick={ctx.link().callback(move |_: MouseEvent| {
+                        Msg::Inspect(rule.clone())
+                    })}
                 >
-                    <span class={classes!("icon", icon)} />
+                    <span class={classes!("icon", WindowKind::Inspector.icon())} />
                 </button>
-            </div>
+            }
+        });
+
+        let mut presses = vec![inspect, opener]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+
+        if presses.is_empty() {
+            return Html::default();
         }
+
+        if row_header_right {
+            presses.reverse();
+        }
+
+        html! { <div class="matrix-actions">{for presses}</div> }
     }
 
     /// What to call the backend a node came out of, over the run of rows its
@@ -1232,7 +1312,7 @@ impl GraphLinks {
                 let opened = self.opened_node(group);
 
                 let opener = (group.len() > 1)
-                    .then(|| self.opener(ctx, Opened::Node { id: node.id }, opened, "node"));
+                    .then(|| self.open_press(ctx, Opened::Node { id: node.id }, opened, "node"));
 
                 // What each drawn row covers: one port where the node is opened
                 // out, the whole of it where it is not.
@@ -1274,7 +1354,7 @@ impl GraphLinks {
                         )}
                         data-test="graph-actions"
                     >
-                        {opener}
+                        {self.acts(ctx, node, opener, row_header_right)}
                     </section>
                 });
 

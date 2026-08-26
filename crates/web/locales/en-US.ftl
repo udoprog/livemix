@@ -1127,6 +1127,10 @@ graph-filter-port = Show only this port
 graph-no-ports = No ports available
 graph-backend-unknown = Unknown backend
 graph-carried = This channel carries { $count } links
+# The way from a row of the patchbay to what the device behind it actually says
+# about itself. It opens the inspector already narrowed to that device, by a
+# rule naming it, which is the rule a link to it would be made of.
+graph-inspect = What this device publishes, and a rule that names it
 
 ## Link rules (rules.rs)
 

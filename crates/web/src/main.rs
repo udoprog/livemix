@@ -339,10 +339,11 @@ struct App {
     /// The session the session window was last pointed at, held for the reason
     /// `config_target` is: there is one of that window too.
     session_target: Option<SessionId>,
-    /// The graph object the inspector was last asked to show, stamped with the
-    /// press that asked so that asking twice is two different values. Never
-    /// stored: a graph id is one run of the daemon's.
-    inspect: Option<(api::GlobalId, u64)>,
+    /// What the inspector was last asked to show, stamped with the press that
+    /// asked so that asking twice is two different values. Never stored: a graph
+    /// id is one run of the daemon's, and a rule tried out in that window is a
+    /// question somebody asked once.
+    inspect: Option<(ui::Inspecting, u64)>,
     /// The device the settings window was last asked to configure, held for the
     /// reason `config_target` is: there is one settings window. Never stored — a
     /// device name is a fact about the machine this browser is talking to, and
@@ -2102,8 +2103,8 @@ impl Component for App {
                 // Stamped with the revision the press bumped, so that pressing
                 // the same object twice is two different answers and the second
                 // press takes you there again.
-                if let Press::Inspect(object) = &press {
-                    self.inspect = Some((*object, self.open_windows_revision));
+                if let Press::Inspect(aim) = &press {
+                    self.inspect = Some((aim.clone(), self.open_windows_revision));
                 }
 
                 true
@@ -2250,7 +2251,7 @@ impl Component for App {
             self.open_windows_revision,
             self.config_target,
             self.session_target,
-            self.inspect,
+            self.inspect.clone(),
             self.settings_device.clone(),
             self.retarget.clone(),
             self.shown,

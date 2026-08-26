@@ -32,7 +32,7 @@ use crate::Global;
 use crate::components::{Note, Swatch, Switch};
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
-use crate::ui::{ContextMenu, Help, OpenWindows, WindowKind};
+use crate::ui::{ContextMenu, Help, Inspecting, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
@@ -74,15 +74,17 @@ pub(crate) enum Picking {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// An object to open and scroll to, and the press that asked for it.
+    /// What a press elsewhere asked this list to show, and the press that asked.
     ///
     /// The press is part of it because asking twice is a real gesture: a match
     /// in the rules window is pressed to *go there*, and the second press has
     /// to go there again even though the answer has not changed. Every press
     /// carries a new revision, so two of them are two different values.
     ///
+    /// One value and not two, because the two answers are exclusive: see
+    /// [`Inspecting`].
     #[prop_or_default]
-    pub(crate) reveal: Option<(GlobalId, u64)>,
+    pub(crate) aim: Option<(Inspecting, u64)>,
     /// What is open otherwise, as a set of *toggles* out of [`Self::opened`].
     ///
     /// A starting point rather than a controlled value (what is open is this
@@ -259,13 +261,13 @@ impl Component for Inspector {
 
         // A window opened *by* a press that named something starts with it
         // open, rather than one press away from it.
-        this.reveal(ctx);
+        this.aim(ctx);
         this
     }
 
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        if ctx.props().reveal != old.reveal {
-            self.reveal(ctx);
+        if ctx.props().aim != old.aim {
+            self.aim(ctx);
         }
 
         // The layout is the session's, so this moves when another screen looking
@@ -672,8 +674,7 @@ impl Inspector {
                     .map(|channel| {
                         let channel = channel as u32;
 
-                        let onclick = link
-                            .callback(move |_: MouseEvent| Msg::Attach(id, channel));
+                        let onclick = link.callback(move |_: MouseEvent| Msg::Attach(id, channel));
 
                         let mark = (self.wired == Some((id, channel)))
                             .then(|| html! { <span class="icon check" /> });
@@ -878,14 +879,44 @@ impl Inspector {
             .collect()
     }
 
-    /// Open what a press elsewhere named, and everything above it.
+    /// Which object a press elsewhere asked to be taken to, if that is what it
+    /// asked for.
+    fn revealing(&self, ctx: &Context<Self>) -> Option<GlobalId> {
+        match ctx.props().aim.as_ref()? {
+            (Inspecting::Object(id), _) => Some(*id),
+            (Inspecting::Rule(_), _) => None,
+        }
+    }
+
+    /// Do what a press elsewhere asked: open one object and everything above it,
+    /// or narrow the list to what a rule catches.
     ///
     /// A port is drawn inside its node, so revealing one means opening the node
     /// as well; otherwise the row being scrolled to is not on the page at all.
-    fn reveal(&mut self, ctx: &Context<Self>) {
-        let Some((id, _)) = ctx.props().reveal else {
+    ///
+    /// **Each answer puts the other down.** A press naming an object is asking
+    /// for everything around it, which is exactly what a filter left standing
+    /// would be hiding — and a press naming a rule is asking for everything else
+    /// gone, which is not a list to scroll somewhere in.
+    fn aim(&mut self, ctx: &Context<Self>) {
+        let Some((aim, _)) = ctx.props().aim.clone() else {
             return;
         };
+
+        let id = match aim {
+            Inspecting::Object(id) => id,
+            Inspecting::Rule(rule) => {
+                self.rule = Rule::parse(&rule).ok();
+                self.filter = rule.to_string();
+                self.wired = None;
+                self.scroll = false;
+                return;
+            }
+        };
+
+        self.filter = String::new();
+        self.rule = None;
+        self.wired = None;
 
         self.set_open(ctx, id, true);
 
@@ -1020,9 +1051,12 @@ impl Inspector {
 
         // Only the row that was asked for carries the ref, so there is one
         // element to scroll to rather than whichever was drawn last.
-        let node_ref = match ctx.props().reveal {
-            Some((revealed, _)) if revealed == id => self.revealed.clone(),
-            _ => NodeRef::default(),
+        let revealed = self.revealing(ctx) == Some(id);
+
+        let node_ref = if revealed {
+            self.revealed.clone()
+        } else {
+            NodeRef::default()
         };
 
         let icon = if open {
@@ -1034,7 +1068,7 @@ impl Inspector {
         html! {
             <button
                 ref={node_ref}
-                class={classes!("data-open", (ctx.props().reveal.map(|(id, _)| id) == Some(id)).then_some("revealed"))}
+                class={classes!("data-open", revealed.then_some("revealed"))}
                 aria-expanded={open.to_string()}
                 title={self.l10n.text("inspector-open-hint")}
                 data-test="inspector-open"

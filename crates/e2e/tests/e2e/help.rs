@@ -703,6 +703,73 @@ pub async fn a_rule_tried_in_the_inspector_is_given_to_a_channel(
     Ok(())
 }
 
+/// **A row of the patchbay reaches what the device behind it publishes.**
+///
+/// A patchbay draws conclusions — a name and a run of ticks — and the inspector
+/// draws the reasons. Getting from one to the other meant opening the inspector
+/// by hand and finding the same device again in a list of everything on the
+/// machine, then reading a property off it and writing a rule out somewhere
+/// else again. The press carries the rule: the window opens narrowed to that
+/// device, by the very rule a link to it would be made of.
+///
+/// The press is in the manual's patchbay, which is the only graph this suite
+/// has; the window it opens is the application's own, since a demo replaces the
+/// model and nothing else.
+#[tracing::instrument(skip_all)]
+pub async fn the_patchbay_reaches_the_inspector_by_a_rule(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    let inspect = format!("{PATCHBAY_DEMO} [data-test='graph-inspect']");
+    let filter = "[data-test='inspector-filter']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='port-matching']")
+        .await?
+        .click()
+        .await?;
+
+    // One press per device the demo graph publishes into this side, and the
+    // first of them is Firefox: the rows are in the order their names read in.
+    driver.wait_count(&inspect, 3).await?;
+    driver.press_nth(&inspect, 0).await?;
+
+    // The window is the application's, so it is behind the manual until the
+    // manual is put away. Reading the manual answers nothing, so it carries no
+    // Done: the way out is the close it shares with every other panel.
+    driver
+        .find_one_by("[data-test='help-close']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(HELP, 0).await?;
+
+    driver.wait_count(filter, 1).await?;
+
+    let written = driver.find_one_by(filter).await?.value().await?;
+
+    // By the device's *name*: a rule naming an id would catch it in this run of
+    // the daemon and nothing else ever again, and the press beside this field
+    // offers to store what is in it.
+    ensure!(
+        written == "node.name = \"Firefox\"",
+        "the patchbay handed the inspector {written:?} rather than a rule naming \
+         the device the press was on"
+    );
+
+    Ok(())
+}
+
 /// The patchbay demo, and the two states of a cell this test is about.
 const PATCHBAY_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay']";
 
@@ -1277,10 +1344,7 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
         let press = press.rect().await?;
         let name = name.rect().await?;
 
-        let (press, name) = (
-            press.y + press.height / 2.0,
-            name.y + name.height / 2.0,
-        );
+        let (press, name) = (press.y + press.height / 2.0, name.y + name.height / 2.0);
 
         ensure!(
             (press - name).abs() <= 1.0,

@@ -850,8 +850,8 @@ pub(crate) enum Press {
     ShowConfig(ConfigTarget),
     /// Open the session window on one particular session.
     ShowSession(SessionId),
-    /// Open the inspector on one particular graph object.
-    Inspect(GlobalId),
+    /// Open the inspector on one particular thing; see [`Inspecting`].
+    Inspect(Inspecting),
     /// Open the settings window on the page that configures one device, with
     /// that device already picked.
     ///
@@ -870,6 +870,30 @@ pub(crate) enum Press {
     /// box it was occupying, and what the eye sees is one panel that changed
     /// what it is showing.
     Retarget(WindowKind),
+}
+
+/// What the inspector was asked to show.
+///
+/// **One question with two answers, rather than two aims that can both be
+/// set.** A press naming an object wants it opened *among everything around
+/// it* — that is what the rules window's way out to this window is for — where
+/// a press naming a rule wants everything else gone. Held apart, a stale reveal
+/// would sit behind a fresh filter that had just hidden the very row it scrolls
+/// to; as one value, the last press is the aim and the other is put down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Inspecting {
+    /// One graph object, opened and scrolled to with the rest of the list
+    /// standing around it.
+    Object(GlobalId),
+    /// A rule, written into the field that narrows the list, so what is left is
+    /// what the rule catches.
+    ///
+    /// Text rather than an [`api::Rule`], because what it is put into is a
+    /// field: a rule handed over as a tree would be printed into the field by
+    /// whoever received it, and then two spellings of one rule would be the
+    /// difference between a filter somebody typed and the same filter arriving
+    /// from a press.
+    Rule(Rc<str>),
 }
 
 /// Which of the deliberately-opened windows are open, and how to open one.
@@ -897,10 +921,11 @@ pub(crate) struct OpenWindows {
     /// The session the session window was last asked to name, kept here for
     /// exactly the reason `config` is: there is one of that window too.
     session: Option<SessionId>,
-    /// The graph object the inspector was last asked to show, and the press
-    /// that asked. Transient like `shown` and unlike `config`: a graph id is
-    /// this run of the daemon's, so there is nothing here worth storing.
-    inspect: Option<(GlobalId, u64)>,
+    /// What the inspector was last asked to show, and the press that asked.
+    /// Transient like `shown` and unlike `config`: a graph id is this run of the
+    /// daemon's, and a rule tried out in that window is a question somebody
+    /// asked once, so there is nothing here worth storing.
+    inspect: Option<(Inspecting, u64)>,
     /// The device the settings window was last asked to configure, kept here for
     /// exactly the reason `config` is: there is one settings window, so what it
     /// is aimed at cannot be kept beside a window that may not exist yet.
@@ -937,7 +962,7 @@ impl OpenWindows {
         revision: u64,
         config: Option<ConfigTarget>,
         session: Option<SessionId>,
-        inspect: Option<(GlobalId, u64)>,
+        inspect: Option<(Inspecting, u64)>,
         device: Option<Rc<str>>,
         retarget: Option<Rc<(WindowKind, WindowKind)>>,
         shown: Option<WindowKind>,
@@ -1107,13 +1132,30 @@ impl OpenWindows {
     /// button standing for this one.
     #[inline]
     pub(crate) fn inspect(&self, id: GlobalId) {
-        self.press(WindowKind::Inspector, Press::Inspect(id));
+        self.press(
+            WindowKind::Inspector,
+            Press::Inspect(Inspecting::Object(id)),
+        );
+    }
+
+    /// Narrow the inspector to what one rule catches, opening it if it is not
+    /// up.
+    ///
+    /// The other half of [`OpenWindows::inspect`], and a press rather than a
+    /// setting for the same reason: something elsewhere has named what to look
+    /// at, and this is the window that answers.
+    #[inline]
+    pub(crate) fn inspect_rule(&self, rule: impl Into<Rc<str>>) {
+        self.press(
+            WindowKind::Inspector,
+            Press::Inspect(Inspecting::Rule(rule.into())),
+        );
     }
 
     /// What the inspector was last asked to show.
     #[inline]
-    fn inspecting(&self) -> Option<(GlobalId, u64)> {
-        self.inspect
+    fn inspecting(&self) -> Option<(Inspecting, u64)> {
+        self.inspect.clone()
     }
 
     /// Show one device's settings, opening the window if it is not up.
@@ -5485,7 +5527,7 @@ impl WindowManager {
 
                 html! {
                     <Inspector
-                        reveal={self.open_windows.inspecting()}
+                        aim={self.open_windows.inspecting()}
                         {toggled}
                         {ontoggle}
                     />
