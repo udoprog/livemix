@@ -740,7 +740,9 @@ impl Component for Routing {
                 // either on and disabled or off — a control that has stopped
                 // saying anything about what is on screen, which is worse than
                 // the empty grid it was guarding against.
-                ctx.props().onkinds.emit(ctx.props().kinds.toggled(axis, kind));
+                ctx.props()
+                    .onkinds
+                    .emit(ctx.props().kinds.toggled(axis, kind));
                 false
             }
             Msg::ToggleOpen(what) => {
