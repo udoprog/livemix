@@ -58,6 +58,15 @@ use super::stream::{Described, Granted};
 /// `{0.0.0.00000000}.{guid}`, so nothing real can collide with a decorated name
 /// and the decoration can be taken off again without ambiguity. See
 /// [`loopback_of`].
+///
+/// **A loopback carries livemix's own output too.** It is everything played
+/// to the device, and where the desk is one of the things playing to it, a
+/// strip fed by the loopback feeds the desk its own output a cycle later,
+/// for ever. The binding pass refuses that pairing (see `AudioBackend::bind`)
+/// rather than opening it. What would lift the refusal is subtracting what
+/// the desk wrote from what it reads — the render FIFO knows exactly what it
+/// handed the device — or per-application capture, which the module doc
+/// lists as the next answer.
 pub(super) const LOOPBACK_SUFFIX: &str = "#loopback";
 
 /// The endpoint a loopback node's name is decorating, or `None` where it is not

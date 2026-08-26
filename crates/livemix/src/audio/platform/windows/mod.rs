@@ -861,6 +861,14 @@ impl<'a> AudioBackend<'a> {
             open.insert((id, api::Direction::Output), at);
         }
 
+        // Every render endpoint the desk plays into, so a loopback of one of
+        // them can be refused below.
+        let played_into = bindings
+            .iter()
+            .filter(|b| b.direction == api::Direction::Output)
+            .map(|b| b.endpoint.as_str())
+            .collect::<HashSet<_>>();
+
         // Every other endpoint a binding names, opened once however many strips
         // are patched to it.
         for binding in &bindings {
@@ -870,6 +878,21 @@ impl<'a> AudioBackend<'a> {
 
             let (id, flow, loopback) = resolve(&binding.endpoint, binding.direction);
             let key = (binding.endpoint.clone(), binding.direction);
+
+            // **A loopback of a device the desk plays into is the desk's own
+            // output, a cycle later, for ever.** The stream carries everything
+            // played to the endpoint, livemix's contribution included, and a
+            // strip fed by it would feed it straight back. Refused rather than
+            // opened, until the desk can read what it wrote back out of what it
+            // reads — see `LOOPBACK_SUFFIX`.
+            if loopback && played_into.contains(id) {
+                tracing::warn!(
+                    endpoint = %binding.endpoint,
+                    "A strip is patched to the loopback of a device the desk plays into, \
+                     which would feed the desk its own output; leaving it unpatched"
+                );
+                continue;
+            }
 
             // **What this endpoint is asked for: its own answer where somebody
             // has given it one, and the desk's otherwise.** Its own is the
