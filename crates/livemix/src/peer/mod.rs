@@ -31,3 +31,21 @@ pub(crate) fn hostname() -> String {
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "livemix".to_owned())
 }
+
+/// **The one place the two crates' identifiers meet.**
+///
+/// `peer` shares the machinery for defining a protocol with `api` and
+/// deliberately not the protocol, so a machine has a number on the wire and a
+/// number in shared state and they are converted here rather than anywhere the
+/// two happen to be in scope. The same number either way; two names for it is
+/// the price of the boundary, and the boundary is worth it.
+#[inline]
+pub(crate) fn machine(id: api::MachineId) -> peer::MachineId {
+    peer::MachineId::new(id.get())
+}
+
+/// And the way back; see [`machine`].
+#[inline]
+pub(crate) fn machine_of(id: peer::MachineId) -> api::MachineId {
+    api::MachineId::new(id.get())
+}

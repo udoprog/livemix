@@ -158,6 +158,21 @@ pub struct Hello<'de> {
     /// an identity: nothing is keyed by it, because two desks called `mixer` on
     /// one network is the ordinary case rather than a mistake.
     pub name: &'de str,
+    /// What *is* an identity: this install, as every machine it has ever been
+    /// joined to knows it.
+    ///
+    /// **Both ends need this and only one of them has a row.** A link is
+    /// configured on one side, so the end that answered has no stored name for
+    /// the end that dialled — and anything either end has to keep *against the
+    /// far machine* has to be keyed by a name they both hold. A subscription is
+    /// exactly that, and either end may be the one holding it.
+    ///
+    /// `None` from a build that predates it, and from a machine that has not
+    /// generated one: such a machine can be joined and cannot be subscribed to,
+    /// which is the honest answer rather than inventing a name for it here that
+    /// would change on the next reconnection.
+    #[musli(default)]
+    pub machine: Option<MachineId>,
 }
 
 /// The answer, which is a link or the reason there is not one.
@@ -172,6 +187,9 @@ pub enum Greeting<'de> {
         version: Version,
         /// What the answering end calls itself.
         name: &'de str,
+        /// And what it *is*; see [`Hello::machine`].
+        #[musli(default)]
+        machine: Option<MachineId>,
     },
     /// There is no link, and there is not going to be one on this socket.
     Refused(Refusal),
@@ -207,6 +225,42 @@ impl fmt::Display for Refusal {
             Refusal::Version { speaks } => write!(f, "the far end speaks {speaks}"),
             Refusal::Credential => f.write_str("the key was refused"),
         }
+    }
+}
+
+/// One livemix install, as every machine it has ever been joined to knows it.
+///
+/// **Not the key and not the name.** The key is a credential and has no business
+/// in a row or a log; the name is a label, and two desks called `mixer` on one
+/// network is the ordinary case rather than a mistake. This is the thing either
+/// end can *store something against*, which is what a subscription needs and
+/// what neither of the other two can be.
+///
+/// A number of its own rather than `api`'s, for the reason everything else here
+/// is: this crate shares the machinery for defining a protocol with `api` and
+/// deliberately not the protocol. The two are converted where a link meets
+/// livemix's own state, which is one place.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(transparent)]
+#[repr(transparent)]
+pub struct MachineId(u64);
+
+impl MachineId {
+    #[inline]
+    pub const fn new(id: u64) -> Self {
+        Self(id)
+    }
+
+    #[inline]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for MachineId {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
     }
 }
 
@@ -444,6 +498,42 @@ mod tests {
 
         assert_eq!(old.agree(new), Some(old));
         assert_eq!(new.agree(old), Some(old));
+    }
+
+    /// **A greeting from a build that has never heard of a machine identity is
+    /// still a greeting.** The one rule this exchange cannot break: two builds
+    /// discover that they disagree *through* it, so a field added to it has to
+    /// read as absent on the end that has no name for it rather than as a
+    /// message that could not be decoded.
+    ///
+    /// Written the way the older build would have written it — without the field
+    /// at all — and read by this one, which is exactly the case the freeze is
+    /// about.
+    #[test]
+    fn a_greeting_without_a_machine_is_still_a_greeting() {
+        #[derive(Encode)]
+        #[musli(Text, name_all = "kebab-case")]
+        struct OldHello<'de> {
+            version: Version,
+            key: &'de str,
+            name: &'de str,
+        }
+
+        let old = OldHello {
+            version: VERSION,
+            key: "hunter2",
+            name: "stage left",
+        };
+
+        let value = musli::value::encode_text(&old).expect("an old greeting");
+        let hello: Hello<'_> = musli::value::decode_text(&value).expect("to read an old greeting");
+
+        assert_eq!(hello.name, "stage left");
+        assert_eq!(hello.key, "hunter2");
+        // And it says so plainly: a machine with no name is one that can be
+        // joined and cannot be subscribed to, which is the honest answer rather
+        // than a name invented here that would change on the next reconnection.
+        assert_eq!(hello.machine, None);
     }
 
     /// A version round-trips through what a person reads and types, which is

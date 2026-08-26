@@ -26,25 +26,38 @@ impl SharedState<'_> {
             .unwrap_or_default()
     }
 
-    /// Make a key if this machine has none, and answer whether one was made.
+    /// Make a key and a name for this machine if it has none, and answer whether
+    /// anything was made.
     ///
     /// **At startup rather than when the first peer is configured**, because the
     /// key is what somebody *pastes into the other machine* — so it has to exist
     /// before anybody goes looking for it, and a settings page that offered to
     /// generate one would be a step nobody could be expected to guess at.
     ///
-    /// Never replaces one. Rolling a key is a deliberate act with a consequence
-    /// — every peer already holding it stops being able to connect — and doing
-    /// it as a side effect of starting up would be a desk that quietly forgets
-    /// its links every time the machine reboots.
+    /// Never replaces either. Rolling a key is a deliberate act with a
+    /// consequence — every peer already holding it stops being able to connect —
+    /// and doing it as a side effect of starting up would be a desk that quietly
+    /// forgets its links every time the machine reboots. Rolling the
+    /// [`api::MachineId`] is worse and quieter: every subscription any other
+    /// machine holds against this one is stored against that name, so a new one
+    /// is a control surface that silently stops arriving where it was set up.
     pub(crate) fn ensure_peer_key(&self) -> bool {
         let mut config = self.peer_config();
 
-        if config.key.is_some() {
+        if config.key.is_some() && config.machine.is_some() {
             return false;
         }
 
-        config.key = Some(api::generate_key());
+        if config.key.is_none() {
+            config.key = Some(api::generate_key());
+        }
+
+        // Beside the key rather than in a row of its own, because they are made
+        // at the same moment for the same reason and a machine with one and not
+        // the other is a state nothing wants to reason about.
+        if config.machine.is_none() {
+            config.machine = Some(api::MachineId::random());
+        }
 
         let Some(payload) = config.encode() else {
             return false;

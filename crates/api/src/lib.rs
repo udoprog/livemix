@@ -946,6 +946,21 @@ id! {
     /// random rather than derived from the address, so that a desk moved to
     /// another port is the same peer.
     pub struct PeerId;
+    /// One livemix *install*, as every machine it has ever been joined to knows
+    /// it.
+    ///
+    /// **Not a [`PeerId`], and the two must not be confused.** That one is this
+    /// machine's private name for a link it configured, so the end that answered
+    /// has none — which is fine for saying where a link stands and useless for
+    /// anything that has to be *stored* against the far machine. A subscription
+    /// is exactly that, and either end may be the one holding it, so what it is
+    /// keyed by has to be a name both ends have.
+    ///
+    /// Said in the greeting, generated once beside the key, and drawn at random
+    /// rather than derived from anything: a host name is not unique on a stage,
+    /// an address changes when a desk is moved, and the key is a credential that
+    /// has no business in a row or a log.
+    pub struct MachineId;
     /// One box of the workspace that several windows take turns in.
     ///
     /// A region is *found* rather than stored (it is the set of windows naming

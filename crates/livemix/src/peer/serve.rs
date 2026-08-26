@@ -63,6 +63,7 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     // that a greeting was accepted: it is set where the welcome is written, and
     // nowhere else. See `Handler::name`.
     let name = Arc::new(parking_lot::Mutex::new(None));
+    let machine = Arc::new(parking_lot::Mutex::new(None));
 
     let mut server = axum08::server(
         socket,
@@ -71,6 +72,7 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
             engine: engine.clone(),
             link,
             name: name.clone(),
+            machine: machine.clone(),
         },
     )
     .connect()
@@ -176,6 +178,10 @@ struct Handler {
     /// a lock because the greeting and the offers are two messages on one
     /// socket, and the handler is shared between them.
     name: Arc<parking_lot::Mutex<Option<String>>>,
+    /// What the far end *is*, learned the same way and for the same reason; see
+    /// [`peer::MachineId`]. `None` for a build or a machine that has none, which
+    /// is a link that works and cannot be subscribed to.
+    machine: Arc<parking_lot::Mutex<Option<api::MachineId>>>,
 }
 
 impl ws::Handler for Handler {
@@ -215,12 +221,19 @@ impl ws::Handler for Handler {
                 // it and this is the only place it is ever said.
                 *self.name.lock() = Some(hello.name.to_owned());
 
+                // And what it *is*, which is what anything stored against the
+                // far machine is keyed by. The end that answered has no row for
+                // the end that dialled, so this greeting is the only place it
+                // can learn one. See `peer::MachineId`.
+                *self.machine.lock() = hello.machine.map(super::machine_of);
+
                 let name = config.name.unwrap_or_else(super::hostname);
                 tracing::info!(name = hello.name, %version, "A peer joined");
 
                 outgoing.write(peer::Greeting::Welcome {
                     version,
                     name: &name,
+                    machine: config.machine.map(super::machine),
                 });
 
                 Ok(())
@@ -306,6 +319,7 @@ mod tests {
         api::PeerConfig {
             key: key.map(str::to_owned),
             name: None,
+            machine: None,
         }
     }
 

@@ -23,7 +23,7 @@
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, Value, ValueExt, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, MachineId, Value, ValueExt, is_default};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized version reads
 /// as the defaults, which is a machine with no key — and therefore one that
@@ -47,6 +47,8 @@ struct Stored<'de> {
     key: Option<&'de str>,
     #[musli(default, skip_encoding_if = is_default)]
     name: Option<&'de str>,
+    #[musli(default, skip_encoding_if = is_default)]
+    machine: Option<MachineId>,
 }
 
 /// This machine, as another livemix sees it.
@@ -64,6 +66,13 @@ pub struct PeerConfig {
     /// A label and not an identity: nothing is keyed by it, because two desks
     /// called `mixer` on one network is the ordinary case rather than a mistake.
     pub name: Option<String>,
+    /// What *is* the identity; see [`MachineId`].
+    ///
+    /// `None` is a machine that has not generated one yet, which is the same
+    /// state as having no key: neither is set until livemix has run once. It is
+    /// said in the greeting and it is what a subscription is stored against, so
+    /// a machine without one can be joined and cannot be subscribed to.
+    pub machine: Option<MachineId>,
 }
 
 impl PeerConfig {
@@ -97,6 +106,7 @@ impl PeerConfig {
         Some(Self {
             key: stored.key.map(str::to_owned),
             name: stored.name.map(str::to_owned),
+            machine: stored.machine,
         })
     }
 
@@ -105,6 +115,7 @@ impl PeerConfig {
             version: VERSION,
             key: self.key.as_deref(),
             name: self.name.as_deref(),
+            machine: self.machine,
         })
     }
 }
@@ -165,6 +176,7 @@ mod tests {
         let config = PeerConfig {
             key: Some("hunter2".to_owned()),
             name: Some("stage left".to_owned()),
+            machine: Some(MachineId::new(0x1f)),
         };
 
         let value = config.encode().unwrap();
@@ -188,6 +200,7 @@ mod tests {
         let config = PeerConfig {
             key: Some("hunter2".to_owned()),
             name: None,
+            machine: None,
         };
 
         assert!(config.admits("hunter2"));

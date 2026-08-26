@@ -208,6 +208,7 @@ async fn dial(
                 version: peer::VERSION,
                 key: &peer.key,
                 name: &name,
+                machine: mine.machine.map(super::machine),
             })
             .send()
             .await;
@@ -229,11 +230,15 @@ async fn dial(
         // is drawn as. Its own name rather than the one stored in the row here:
         // the row is what *this* desk calls it, and a machine that has been
         // renamed should say so without anybody editing two places.
-        let far = match packet.decode()? {
-            peer::Greeting::Welcome { version, name } => {
+        let (far, machine) = match packet.decode()? {
+            peer::Greeting::Welcome {
+                version,
+                name,
+                machine,
+            } => {
                 tracing::info!(%version, name, "Joined a peer");
                 shared.shared().set_peer_state(id, PeerState::Connected);
-                name.to_owned()
+                (name.to_owned(), machine.map(super::machine_of))
             }
             // Permanent, and the task ends here. What starts it again is
             // somebody editing the row, which is the person a refusal is for.
@@ -259,6 +264,7 @@ async fn dial(
             engine,
             link,
             far,
+            machine,
             // What this end has to offer, which is this desk's own MIDI ports.
             offering: Offering::new(link),
             carried: handle.on_broadcast::<peer::Carried>(),
@@ -315,6 +321,11 @@ struct Live<'a> {
     /// What the far end calls itself, which is what its box in the patchbay is
     /// drawn as.
     far: String,
+    /// And what it *is*, which is what anything stored against the far machine
+    /// is keyed by; see `peer::MachineId`. `None` for a build or a machine that
+    /// has none, which is a link that works and cannot be subscribed to.
+    #[allow(dead_code, reason = "read once a subscription is stored against it")]
+    machine: Option<api::MachineId>,
     offering: Offering,
     carried: ws::Listener<peer::Carried>,
     offered: ws::Listener<peer::Offered>,
@@ -327,6 +338,7 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         engine,
         link,
         far,
+        machine: _,
         offering,
         carried,
         offered,
