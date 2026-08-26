@@ -17,7 +17,11 @@ mod link;
 mod offering;
 // What this machine hands to whoever is on a link, and what it takes back.
 mod sharing;
+// Reached by the fast path's own tests, which frame a message the way a device's
+// run is framed; see `sharing::frame`.
 pub(crate) use self::link::supervise;
+#[cfg(test)]
+pub(crate) use self::sharing::frame;
 
 mod serve;
 pub(crate) use self::serve::handler;

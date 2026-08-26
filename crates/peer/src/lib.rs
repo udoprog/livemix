@@ -555,6 +555,37 @@ pub struct Tells<'de> {
     pub messages: &'de [u8],
 }
 
+/// Where a machine takes datagrams, and what it will take them with.
+///
+/// **One exchange settles both directions.** Each end says where *it* can be
+/// reached and hands over a token for the other to use, so a link that wants the
+/// fast path both ways costs one round trip rather than two — and the end that
+/// answers a websocket cannot ask a question of its own, which is what a second
+/// exchange would need.
+///
+/// The host is not here and is not sent. Each end already knows where the other
+/// is: one dialled an address and the other took a connection from one. An
+/// address a machine states about *itself* is the one thing on a network most
+/// likely to be wrong — behind a NAT, on a second interface, or simply stale.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Fast {
+    /// The port to send to, or `None` for an end that takes none.
+    ///
+    /// `None` is the ordinary answer: this mode is off until somebody turns it
+    /// on, and it is turned on where datagrams are *received* — the end that has
+    /// to bind a socket and open a firewall. A sender cannot ask for it to be
+    /// on.
+    pub port: Option<u16>,
+    /// What to put in every datagram, so this end knows it was let in.
+    ///
+    /// Issued here because this is the socket that has already checked a key.
+    /// Worth exactly what the key is worth and no more — it travels in the clear
+    /// like everything else — and what it buys is that a stray process cannot
+    /// feed a desk by guessing a port.
+    pub token: u64,
+}
+
 api::define! {
     pub type Greet;
     impl Endpoint for Greet {
@@ -664,6 +695,19 @@ api::define! {
     pub type Told;
     impl Broadcast for Told {
         impl<'de> Event for Tells<'de>;
+    }
+
+    /// Ask for the fast path, and offer it in the same breath.
+    ///
+    /// A request and no broadcast beside it, which is the one endpoint here that
+    /// is genuinely asymmetric — and it is asymmetric because a *question* is:
+    /// the answering end of a websocket can only broadcast, and a broadcast has
+    /// nobody to answer it. So the dialling end asks, and one exchange settles
+    /// both directions; see [`Fast`].
+    pub type Datagrams;
+    impl Endpoint for Datagrams {
+        impl<'de> Request for Fast;
+        type Response<'de> = Fast;
     }
 }
 

@@ -79,6 +79,22 @@ pub(crate) struct Engine {
     /// to and nothing to be drawn as: what reads or writes it is the port it was
     /// offered for. See `peer::offering`.
     own: Mutex<HashMap<Stream, (api::PortId, bool)>>,
+    /// Which link each datagram token belongs to.
+    ///
+    /// **Issued over `/peer` and checked here**, which is the whole of what
+    /// authorises the fast path: a socket bound to a port on a network takes
+    /// whatever is sent to it, and this is what says which of that was let in
+    /// through the front door. It lives as long as the link does and goes with
+    /// it, so a token is worth nothing once the conversation it was issued in
+    /// has ended.
+    tokens: Mutex<HashMap<u64, LinkId>>,
+    /// When a datagram was last taken for each link.
+    ///
+    /// **What says the fast path is actually working.** Nothing on that path is
+    /// ever answered, so a sender cannot tell a datagram that arrived from one
+    /// that a firewall ate — the only end that knows is the one receiving, and
+    /// this is what it knows it by. See `network::fast`.
+    seen: Mutex<HashMap<LinkId, std::time::Instant>>,
 }
 
 /// One run, ready to go on the wire.
@@ -209,6 +225,8 @@ impl Engine {
         self.claimed.lock().retain(|stream, _| stream.link != link);
         self.writing.lock().retain(|stream, _| stream.link != link);
         self.own.lock().retain(|stream, _| stream.link != link);
+        self.tokens.lock().retain(|_, held| *held != link);
+        self.seen.lock().remove(&link);
     }
 
     /// Take what a link says it is sending, and open a handover for each.
@@ -435,6 +453,44 @@ impl Engine {
         self.claimed.lock().retain(|stream, _| kept(stream));
         self.writing.lock().retain(|stream, _| kept(stream));
         self.own.lock().retain(|stream, _| kept(stream));
+    }
+
+    /// Issue a token for one link, which is what lets it feed this machine's
+    /// datagram socket.
+    ///
+    /// A fresh one per link, drawn at random and never derived from the key: the
+    /// key is a credential and a token travels on an unencrypted socket in every
+    /// datagram, so one made from the other would be the key on the wire a
+    /// thousand times a second.
+    pub(crate) fn authorise(&self, link: LinkId) -> u64 {
+        let token = rand::random();
+        self.tokens.lock().insert(token, link);
+        token
+    }
+
+    /// Note that a datagram arrived for one link.
+    #[inline]
+    pub(crate) fn datagram_seen(&self, link: LinkId) {
+        self.seen.lock().insert(link, std::time::Instant::now());
+    }
+
+    /// How long ago one arrived, or `None` for a link none ever has.
+    ///
+    /// `None` and "a long time ago" are deliberately different answers: a link
+    /// that has *never* had one is one whose window has not started, and reading
+    /// the two as one would make every link fall back the instant it came up.
+    #[inline]
+    pub(crate) fn datagram_since(&self, link: LinkId) -> Option<std::time::Duration> {
+        Some(self.seen.lock().get(&link)?.elapsed())
+    }
+
+    /// Which link a datagram claiming this token belongs to, if any.
+    ///
+    /// `None` is a datagram from something that was never let in, and it is the
+    /// ordinary answer for a port on a network: what arrives is dropped without
+    /// anything else being read.
+    pub(crate) fn link_of(&self, token: u64) -> Option<LinkId> {
+        self.tokens.lock().get(&token).copied()
     }
 
     /// Which of this desk's ports each stream this end offered was offered for.

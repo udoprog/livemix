@@ -759,6 +759,9 @@ peers-hint-detail = A link is one link and it is set up from one side: type the 
 # open, and nobody leaves one open they think is locked.
 peers-trust = A key keeps the wrong mixer out. It does not make the link private.
 peers-trust-detail = It stops another livemix joining by accident and stops a stray process on the network feeding you signal. It travels in the clear, so anything that can watch the network can read what crosses the link. livemix is built for a local network you trust, such as a stage or a studio, and not for the open internet.
+# The fast path, switched on where datagrams arrive.
+peers-datagrams = Take datagrams
+peers-datagrams-hint = Let peers send signal straight to this machine instead of over the connection the browser uses. It is faster and it can lose the odd block, which is the trade: a lost one is a dropped block rather than everything behind it waiting. Open this port in the firewall on this machine. Only peers already joined with your key can send anything, and a link that finds nothing arrives goes back to the ordinary path and says so in the log.
 peers-own-key = This machine's key
 peers-own-key-hint = What another livemix has to present to join this one. Copy it and paste it into that machine's peer list, beside this machine's address.
 peers-copy-key = Copy

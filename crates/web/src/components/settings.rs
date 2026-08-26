@@ -28,6 +28,14 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+/// The port livemix takes datagrams on when somebody turns them on.
+///
+/// **The same number every time**, and next to the default web port so that the
+/// two read as one machine's pair. A port the operating system picked would be a
+/// firewall rule that stopped working at the next restart, which is the one thing
+/// this setting exists to let somebody write.
+const DATAGRAM_PORT: u16 = 8141;
+
 use crate::Global;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
@@ -239,6 +247,8 @@ pub(crate) enum Msg {
     SetMidiFeedback(api::MidiDeviceId, bool),
     /// Whether a machine on the far end of a link may listen to one device.
     SetMidiAdvertise(api::MidiDeviceId, bool),
+    /// Whether this machine takes datagrams, and so which port to open.
+    SetDatagrams(bool),
     /// Whether this desk listens to one device on another machine.
     Subscribe(api::MachineId, api::MidiDeviceId, bool),
     /// And whether it is asking to drive it as well as hear it.
@@ -968,6 +978,37 @@ impl Component for Settings {
                 s.driving = driving;
                 true
             }),
+            // Off is `None` and on is a port, so turning it on has to pick one.
+            // **The same number every time rather than one the system chose**,
+            // because a firewall rule written against a port that moves is a rule
+            // that stops working at the next restart. Somebody who needs another
+            // edits the row.
+            Msg::SetDatagrams(on) => {
+                let mut mine = self
+                    .global
+                    .configs()
+                    .borrow()
+                    .get(&api::PeerConfig::KEY)
+                    .and_then(api::PeerConfig::decode)
+                    .unwrap_or_default();
+
+                let wanted = on.then_some(DATAGRAM_PORT);
+
+                if mine.datagrams == wanted {
+                    return false;
+                }
+
+                mine.datagrams = wanted;
+
+                let Some(payload) = mine.encode() else {
+                    return false;
+                };
+
+                self.global
+                    .set_config(api::PeerConfig::KEY, payload, api::PeerConfig::SCOPE);
+
+                true
+            }
             Msg::SetMidiAdvertise(id, advertise) => self.edit_midi_device(id, |device| {
                 if device.advertise == advertise {
                     return false;
@@ -1874,6 +1915,44 @@ impl Settings {
             },
         );
 
+        // **The fast path is switched on where datagrams are *received*.** That
+        // is the end which has to bind a socket and open a firewall, so it is
+        // the end that decides; a peer cannot ask for it remotely. A port rather
+        // than a switch, because a firewall rule wants a number.
+        let datagrams = {
+            let port = mine.datagrams;
+
+            let on = port.is_some();
+            let toggle = link.callback(move |_: MouseEvent| Msg::SetDatagrams(!on));
+
+            self.field(
+                "peers-datagrams",
+                "peers-datagrams-hint",
+                html! {
+                    <div class="form-reading-row">
+                        <button
+                            type="button"
+                            class={classes!("btn", on.then_some("pressed"))}
+                            data-test="peers-datagrams"
+                            aria-pressed={on.to_string()}
+                            onclick={toggle}
+                        >
+                            {self.l10n.text("peers-datagrams")}
+                        </button>
+
+                        if let Some(port) = port {
+                            // Shown because it is what somebody opens in a
+                            // firewall, and a rule cannot be written against a
+                            // number nobody was told.
+                            <span class="form-reading" data-test="peers-datagram-port">
+                                {port.to_string()}
+                            </span>
+                        }
+                    </div>
+                },
+            )
+        };
+
         let states = self.global.peers().borrow();
 
         let rows = peers.into_iter().map(|(id, peer)| {
@@ -1969,6 +2048,7 @@ impl Settings {
                 </div>
 
                 {own_key}
+                {datagrams}
 
                 <div class="form-heading">{self.l10n.text("peers-joined")}</div>
                 {for rows}

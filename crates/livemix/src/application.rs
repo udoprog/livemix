@@ -780,6 +780,27 @@ where
             tracing::info!("Generated a key for peers to join with");
         }
 
+        // The socket datagrams arrive on, where somebody stored a port. Bound
+        // after the key exists, because what may feed it is authorised over
+        // `/peer` — and before the links, because a link that negotiated the
+        // fast path against a socket that was not up yet would be a link telling
+        // the far end to send into nothing.
+        //
+        // Aborted with the run for the reason the links are: a socket still
+        // reading after livemix has decided to stop is a process that will not
+        // exit.
+        let _fast = crate::network::bind(shared.shared().peer_config().datagrams)
+            .await
+            .map(|socket| {
+                let engine = engine.clone();
+
+                AbortOnDrop(tokio::spawn(async move {
+                    if let Err(error) = crate::network::receive(socket, engine).await {
+                        tracing::warn!(?error, "Taking datagrams stopped");
+                    }
+                }))
+            });
+
         // **A client of its own**, because it has its own queue to drain: a
         // consumer sharing this loop's would take events out from under the
         // database. See `SharedClient`.

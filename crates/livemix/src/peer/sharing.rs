@@ -434,7 +434,7 @@ pub(super) fn told(shared: &SharedState<'_>, sharing: &mut Sharing, tells: &peer
 /// same framing the handover ring uses — and a device says one message at a
 /// time. Written into a buffer the caller reuses, so a busy surface does not
 /// cost an allocation per press.
-pub(super) fn frame(out: &mut Vec<u8>, message: &[u8]) {
+pub(crate) fn frame(out: &mut Vec<u8>, message: &[u8]) {
     out.clear();
     out.extend_from_slice(&(message.len() as u16).to_le_bytes());
     out.extend_from_slice(message);

@@ -71,6 +71,11 @@ pub(crate) use self::remote::{Shown, port_of, publish};
 #[allow(dead_code, reason = "sent once a link agrees to the fast path")]
 mod datagram;
 
+// The socket they arrive on, and the one they leave from.
+#[allow(dead_code, reason = "sent once a link agrees to the fast path")]
+mod fast;
+pub(crate) use self::fast::{BEAT, Sending as FastSending, WINDOW, bind, receive};
+
 // The seam: a stream arriving from a link, as the cycle sees it.
 #[allow(dead_code, reason = "read once a link is wired to a port")]
 mod feed;

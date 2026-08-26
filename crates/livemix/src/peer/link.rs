@@ -197,6 +197,24 @@ async fn dial(
             return Ok(());
         }
 
+        // **Before the greeting, and that is not a detail.** A broadcast reaches
+        // nobody who is not already listening, and the far end restates
+        // everything it has the moment it has welcomed this one — so a listener
+        // registered after the greeting misses the first statement of what the
+        // far end offers and shares, and the next one only comes when something
+        // over there moves. Which may be never.
+        //
+        // Registered per connection rather than once, because `link` is what a
+        // stream is keyed by and a reconnection is a new one: a listener kept
+        // across the gap would file the new socket's runs under the old
+        // conversation.
+        let carried = handle.on_broadcast::<peer::Carried>();
+        let offered = handle.on_broadcast::<peer::Offered>();
+        let advertised = handle.on_broadcast::<peer::Shared>();
+        let subscribed = handle.on_broadcast::<peer::Subscribes>();
+        let said = handle.on_broadcast::<peer::Said>();
+        let told = handle.on_broadcast::<peer::Told>();
+
         // What this machine calls itself, so the far end's list can show it. Its
         // *own* name rather than what the peer calls this desk, which is the
         // peer's business and is stored over there.
@@ -255,11 +273,50 @@ async fn dial(
         // that difference is a fact about websockets rather than about links —
         // both ends hand the engine the same frame, and nothing under this point
         // can tell which of the two it came from. See `peer::Carried`.
+        // **Where each end takes datagrams, settled in one exchange.** Asked
+        // here rather than in the loop because it is a question, and the end
+        // that answers a websocket cannot ask one — so this end asks, and the
+        // answer settles both directions. See `peer::Datagrams`.
         //
-        // Registered per connection rather than once, because `link` is what a
-        // stream is keyed by and a reconnection is a new one: a listener kept
-        // across the gap would file the new socket's runs under the old
-        // conversation.
+        // A link whose far end takes none, or whose ask went nowhere, simply
+        // carries on over the control socket: this mode is an optimisation and a
+        // link that could not have it is not a link that failed.
+        let fast = {
+            let mine = shared.shared().peer_config();
+
+            let asked = handle
+                .request()
+                .body(peer::Fast {
+                    port: mine.datagrams,
+                    token: match mine.datagrams {
+                        Some(_) => engine.authorise(link),
+                        // Nothing to feed, so nothing to authorise: a token for
+                        // a port nobody is listening on is an invitation to send
+                        // into nothing.
+                        None => 0,
+                    },
+                })
+                .send()
+                .await;
+
+            match asked {
+                Ok(packet) => packet.decode().ok(),
+                Err(error) => {
+                    tracing::debug!(?error, "A peer did not answer about datagrams");
+                    None
+                }
+            }
+        };
+
+        let sending = match fast {
+            Some(fast) => crate::network::FastSending::open(&peer.address.host, fast).await,
+            None => None,
+        };
+
+        if sending.is_some() {
+            tracing::info!("Carrying to this peer over datagrams");
+        }
+
         let mut live = Live {
             shared,
             engine,
@@ -267,15 +324,14 @@ async fn dial(
             far,
             // What this end has to offer, which is this desk's own MIDI ports.
             offering: Offering::new(link),
+            sending,
             sharing: Sharing::new(machine),
-            carried: handle.on_broadcast::<peer::Carried>(),
-            // And what the far end offers, which arrives the other way round for
-            // the reason a run does.
-            offered: handle.on_broadcast::<peer::Offered>(),
-            advertised: handle.on_broadcast::<peer::Shared>(),
-            subscribed: handle.on_broadcast::<peer::Subscribes>(),
-            said: handle.on_broadcast::<peer::Said>(),
-            told: handle.on_broadcast::<peer::Told>(),
+            carried,
+            offered,
+            advertised,
+            subscribed,
+            said,
+            told,
         };
 
         // Up, and carrying. Everything below this is signal; the link is done
@@ -331,6 +387,9 @@ struct Live<'a> {
     /// drawn as.
     far: String,
     offering: Offering,
+    /// Where this link's datagrams go, or `None` for one carrying over the
+    /// control socket; see `network::fast`.
+    sending: Option<crate::network::FastSending>,
     /// What this end shares and what it wants of what the far end shares, keyed
     /// by the machine the greeting named.
     sharing: Sharing,
@@ -350,6 +409,7 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         link,
         far,
         offering,
+        sending,
         sharing,
         carried,
         offered,
@@ -362,6 +422,18 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
     let link = *link;
     let mut runs = Vec::new();
     let mut ticks = interval(SEND_INTERVAL);
+
+    // The fast path's own clock: what says nothing out loud, and what notices
+    // that nothing has been said back. Its own rather than the send clock's,
+    // because one is per run and this is per second.
+    let mut beats = interval(crate::network::BEAT);
+    beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    // When this link started expecting datagrams, so that "none yet" and "none
+    // for a while" are told apart: a link that has never had one is one whose
+    // window has not started, and reading the two as one would make every link
+    // fall back the instant it came up.
+    let opened = tokio::time::Instant::now();
 
     // What moves an offer is one of this desk's ports moving, and this is how
     // that is heard. Its own subscriber rather than the supervisor's, because
@@ -426,6 +498,45 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
 
         tokio::select! {
             _ = ticks.tick() => {}
+            // **Nothing on the fast path is ever answered**, so this is the only
+            // thing that says it works: a heartbeat out, and a look at whether
+            // anything has come back. See `network::fast`.
+            _ = beats.tick(), if sending.is_some() => {
+                let quiet = match engine.datagram_since(link) {
+                    Some(since) => since > crate::network::WINDOW,
+                    None => opened.elapsed() > crate::network::WINDOW,
+                };
+
+                if quiet {
+                    // **Said, not silent.** A link quietly not receiving
+                    // anything is the failure this whole mode is most likely to
+                    // produce, and the one a person would spend an evening on.
+                    tracing::warn!("No datagrams arrived; carrying over the control socket");
+                    *sending = None;
+
+                    // And the far end is told to stop sending them, by taking
+                    // back the port this end offered. One exchange settles both
+                    // directions, which is what makes withdrawing one message
+                    // rather than two.
+                    let asked = handle
+                        .request()
+                        .body(peer::Fast { port: None, token: 0 })
+                        .send()
+                        .await;
+
+                    if asked.is_err() {
+                        return;
+                    }
+
+                    continue;
+                }
+
+                if let Some(sending) = sending.as_mut() {
+                    sending.beat().await;
+                }
+
+                continue;
+            }
             // One of this desk's devices said something, which goes to whoever
             // asked for it — and something this desk is telling a device on the
             // far end, which goes only where it holds the claim. Both the same
@@ -594,6 +705,14 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         engine.outgoing(link, &mut runs);
 
         for run in runs.drain(..) {
+            // The fast path where there is one, and nothing is answered on it: a
+            // run that could not be sent is a block that is lost, which is what
+            // this mode is.
+            if let Some(sending) = sending.as_mut() {
+                sending.send(&run).await;
+                continue;
+            }
+
             let sent = handle
                 .request()
                 .body(peer::Frame {

@@ -21,25 +21,34 @@
 
 use anyhow::Result;
 use axum::extract::ws::WebSocket;
-use axum::extract::{State, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
 use axum::response::Response;
 use musli_web::axum08;
 use musli_web::ws;
 use tokio::time::{MissedTickBehavior, interval};
 use tracing::Instrument;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use crate::Shared;
 use crate::web::PeerState;
 
 /// Serve one peer socket.
-pub(crate) async fn handler(ws: WebSocketUpgrade, State(state): State<PeerState>) -> Response {
+pub(crate) async fn handler(
+    ws: WebSocketUpgrade,
+    State(state): State<PeerState>,
+    // **Where the caller actually is**, which is the only address this end will
+    // send datagrams to. What a machine says about itself is the one thing on a
+    // network most likely to be wrong — behind a NAT, on a second interface, or
+    // simply stale — and what it is *reaching this socket from* cannot be.
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+) -> Response {
     ws.on_upgrade(move |socket| {
-        let span = tracing::info_span!("peer");
+        let span = tracing::info_span!("peer", %from);
 
         async move {
-            if let Err(error) = run(socket, state).await {
+            if let Err(error) = run(socket, state, from).await {
                 tracing::warn!(?error, "Peer socket failed");
             }
         }
@@ -47,7 +56,7 @@ pub(crate) async fn handler(ws: WebSocketUpgrade, State(state): State<PeerState>
     })
 }
 
-async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
+async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()> {
     let PeerState {
         shared,
         engine,
@@ -64,6 +73,7 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     // nowhere else. See `Handler::name`.
     let name = Arc::new(parking_lot::Mutex::new(None));
     let sharing = Arc::new(parking_lot::Mutex::new(None));
+    let asked_fast = Arc::new(parking_lot::Mutex::new(None));
 
     let mut server = axum08::server(
         socket,
@@ -73,6 +83,7 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
             link,
             name: name.clone(),
             sharing: sharing.clone(),
+            fast: asked_fast.clone(),
         },
     )
     .connect()
@@ -89,6 +100,15 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     let mut ticks = interval(super::link::SEND_INTERVAL);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
+    // The fast path's own clock; see the dialling end for what it is for. This
+    // end cannot *ask* for the path to be withdrawn — a websocket's answering
+    // end has no question to ask — so what it does when nothing arrives is stop
+    // sending, which makes the far end's own watch fire and withdraw both.
+    let mut beats = interval(crate::network::BEAT);
+    beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let opened = tokio::time::Instant::now();
+    let mut beat = false;
+
     // What this end has to offer, which is this desk's own MIDI ports, and how
     // it hears that one of them moved. Both are per socket, because the
     // numbering is.
@@ -101,10 +121,18 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     // speaks.
     let mut welcomed = false;
     let mut restate = false;
+    // Whether the clock has come round; see the loop below for why the work it
+    // asks for is not done in the arm that sets it.
+    let mut due = true;
 
     // Everything this desk's own devices say, which is what a subscriber is
     // carried. One copy per link, filtered against what that one asked for; see
     // `SharedState::on_heard`.
+    // Where this end sends datagrams, once the caller has said it takes them.
+    // Opened here rather than where the exchange is read, because opening is
+    // async and a message handler is not the place for it.
+    let mut sending: Option<crate::network::FastSending> = None;
+
     let mut heard = shared.shared().on_heard();
     let mut telling = shared.shared().on_telling();
 
@@ -115,6 +143,106 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     // went on being told the link was up long after there was nothing at the
     // other end of it. See `web::Closing`.
     let result = loop {
+        // **Everything that may wait is done here, outside the select.** One of
+        // its arms carries a value that cannot cross a thread, so an `await`
+        // inside any of them would make this whole socket un-spawnable — and the
+        // fast path's send is an await. The clock arm sets this and the work is
+        // done at the top of the next turn, which is the shape the dialling end
+        // already has for its restatements.
+        if core::mem::take(&mut beat) {
+            let quiet = match engine.datagram_since(link) {
+                Some(since) => since > crate::network::WINDOW,
+                None => opened.elapsed() > crate::network::WINDOW,
+            };
+
+            if quiet {
+                tracing::warn!("No datagrams arrived; carrying over the control socket");
+                sending = None;
+            } else if let Some(sending) = sending.as_mut() {
+                sending.beat().await;
+            }
+        }
+
+        if due {
+            due = false;
+
+            // Opened once, when the caller has said where to send. A link that
+            // was never offered one stays on the control socket, which is what
+            // every link does until somebody turns this on.
+            //
+            // Taken out from under the lock first: a guard held across an await
+            // is a lock held for as long as a socket takes to open.
+            let asked = match sending.is_none() {
+                true => *asked_fast.lock(),
+                false => None,
+            };
+
+            if let Some(fast) = asked {
+                sending = crate::network::FastSending::open(&from.ip().to_string(), fast).await;
+            }
+
+            // Checked on the clock rather than woken on, because it happens once
+            // and immediately: the greeting is the first message a caller sends,
+            // and until it lands there is nothing here to do anyway.
+            if !welcomed && name.lock().is_some() {
+                welcomed = true;
+                restate = true;
+            }
+
+            if welcomed && core::mem::take(&mut restate) {
+                let state = shared.shared();
+
+                if let Some(made) = offering.restate(&state, &engine)
+                    && server.broadcast(super::offering::wire(made)).is_err()
+                {
+                    continue;
+                }
+
+                if let Some(sharing) = sharing.lock().as_mut() {
+                    if let Some(made) = sharing.restate_shared(&state)
+                        && server.broadcast(super::sharing::shared_wire(made)).is_err()
+                    {
+                        continue;
+                    }
+
+                    if let Some(wanted) = sharing.restate_wanted(&state)
+                        && server
+                            .broadcast(super::sharing::wanted_wire(wanted))
+                            .is_err()
+                    {
+                        continue;
+                    }
+                }
+            }
+
+            engine.outgoing(link, &mut runs);
+
+            for run in runs.drain(..) {
+                // The fast path where there is one, and nothing is answered on
+                // it: a run that could not be sent is a block that is lost,
+                // which is what this mode is.
+                if let Some(sending) = sending.as_mut() {
+                    sending.send(&run).await;
+                    continue;
+                }
+
+                // A socket that has gone is not reported here: `server.run()` is
+                // the arm that says so, and it says it once rather than once per
+                // stream.
+                if server
+                    .broadcast(peer::Frame {
+                        stream: run.stream,
+                        mine: run.mine,
+                        seq: run.seq,
+                        messages: &run.messages[..],
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }
+
         tokio::select! {
             result = server.run() => break result.map_err(anyhow::Error::from),
             _ = closed.wait_for(|closed| *closed) => break Ok(()),
@@ -186,59 +314,8 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
                     continue;
                 }
             }
-            _ = ticks.tick() => {
-                // Checked on the clock rather than woken on, because it happens
-                // once and immediately: the greeting is the first message a
-                // caller sends, and until it lands there is nothing here to do
-                // anyway.
-                if !welcomed && name.lock().is_some() {
-                    welcomed = true;
-                    restate = true;
-                }
-
-                if welcomed && core::mem::take(&mut restate) {
-                    let state = shared.shared();
-
-                    if let Some(made) = offering.restate(&state, &engine)
-                        && server.broadcast(super::offering::wire(made)).is_err()
-                    {
-                        continue;
-                    }
-
-                    if let Some(sharing) = sharing.lock().as_mut() {
-                        if let Some(made) = sharing.restate_shared(&state)
-                            && server.broadcast(super::sharing::shared_wire(made)).is_err()
-                        {
-                            continue;
-                        }
-
-                        if let Some(wanted) = sharing.restate_wanted(&state)
-                            && server.broadcast(super::sharing::wanted_wire(wanted)).is_err()
-                        {
-                            continue;
-                        }
-                    }
-                }
-
-                engine.outgoing(link, &mut runs);
-
-                for run in runs.drain(..) {
-                    // A socket that has gone is not reported here: `server.run()`
-                    // is the arm that says so, and it says it once rather than
-                    // once per stream.
-                    if server
-                        .broadcast(peer::Frame {
-                            stream: run.stream,
-                            mine: run.mine,
-                            seq: run.seq,
-                            messages: &run.messages[..],
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }
+            _ = ticks.tick() => due = true,
+            _ = beats.tick(), if sending.is_some() => beat = true,
         }
     };
 
@@ -280,6 +357,11 @@ struct Handler {
     /// nobody asked for — and so does the run counter, which says whether
     /// anything was lost.
     sharing: Arc<parking_lot::Mutex<Option<super::sharing::Sharing>>>,
+    /// Where the far end says it takes datagrams, once it has said.
+    ///
+    /// Held for the loop below to act on, because the exchange arrives as a
+    /// message and the socket is opened where the sending is done.
+    fast: Arc<parking_lot::Mutex<Option<peer::Fast>>>,
 }
 
 impl ws::Handler for Handler {
@@ -425,6 +507,39 @@ impl ws::Handler for Handler {
                 outgoing.write(peer::Sent);
                 Ok(())
             }
+            // **Where this machine takes datagrams, and what may feed it.** The
+            // one endpoint here that is genuinely asymmetric, and it is
+            // asymmetric because a question is: the end that answers a websocket
+            // cannot ask one. So the caller asks, and one exchange settles both
+            // directions.
+            peer::Request::Datagrams => {
+                let mine = self.shared.shared().peer_config();
+
+                // Issued here because this is the socket that has already
+                // checked a key, and only where there is a socket to feed: a
+                // token for a port nobody is listening on is an invitation to
+                // send into nothing.
+                let answer = match mine.datagrams {
+                    Some(port) => peer::Fast {
+                        port: Some(port),
+                        token: self.engine.authorise(self.link),
+                    },
+                    None => peer::Fast {
+                        port: None,
+                        token: 0,
+                    },
+                };
+
+                // And what the caller offered, which is where this end sends. It
+                // is opened on the caller's own address rather than on anything
+                // it said about itself; see `network::fast::Sending::open`.
+                if let Some(fast) = incoming.read::<peer::Fast>() {
+                    *self.fast.lock() = Some(fast);
+                }
+
+                outgoing.write(answer);
+                Ok(())
+            }
             // A request from a build that speaks more than this one. Ignored
             // rather than refused: the greeting is what decides whether there is
             // a link, and everything after it is additive by the minor-version
@@ -470,6 +585,7 @@ mod tests {
             key: key.map(str::to_owned),
             name: None,
             machine: None,
+            datagrams: None,
         }
     }
 

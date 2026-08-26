@@ -49,6 +49,8 @@ struct Stored<'de> {
     name: Option<&'de str>,
     #[musli(default, skip_encoding_if = is_default)]
     machine: Option<MachineId>,
+    #[musli(default, skip_encoding_if = is_default)]
+    datagrams: Option<u16>,
 }
 
 /// This machine, as another livemix sees it.
@@ -66,6 +68,22 @@ pub struct PeerConfig {
     /// A label and not an identity: nothing is keyed by it, because two desks
     /// called `mixer` on one network is the ordinary case rather than a mistake.
     pub name: Option<String>,
+    /// The port this machine takes datagrams on, or `None` for a machine that
+    /// takes none.
+    ///
+    /// **Off unless somebody says otherwise, and it is said on the end that
+    /// *receives*.** That is the end which has to bind a socket and the end
+    /// whose firewall has to be opened, so it is the end that decides; a sender
+    /// cannot turn it on remotely, which is the whole of why this is not
+    /// negotiated from the other side.
+    ///
+    /// A port rather than a flag, because a firewall wants a number: one the
+    /// operating system picked is a rule somebody would have to write again
+    /// every time livemix restarted.
+    ///
+    /// What may feed it is settled over `/peer` — the socket that has already
+    /// checked a key — and never here. See `livemix::network::datagram`.
+    pub datagrams: Option<u16>,
     /// What *is* the identity; see [`MachineId`].
     ///
     /// `None` is a machine that has not generated one yet, which is the same
@@ -107,6 +125,7 @@ impl PeerConfig {
             key: stored.key.map(str::to_owned),
             name: stored.name.map(str::to_owned),
             machine: stored.machine,
+            datagrams: stored.datagrams,
         })
     }
 
@@ -116,6 +135,7 @@ impl PeerConfig {
             key: self.key.as_deref(),
             name: self.name.as_deref(),
             machine: self.machine,
+            datagrams: self.datagrams,
         })
     }
 }
@@ -177,6 +197,7 @@ mod tests {
             key: Some("hunter2".to_owned()),
             name: Some("stage left".to_owned()),
             machine: Some(MachineId::new(0x1f)),
+            datagrams: Some(8141),
         };
 
         let value = config.encode().unwrap();
@@ -201,6 +222,7 @@ mod tests {
             key: Some("hunter2".to_owned()),
             name: None,
             machine: None,
+            datagrams: None,
         };
 
         assert!(config.admits("hunter2"));
