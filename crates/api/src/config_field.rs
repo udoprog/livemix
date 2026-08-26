@@ -308,6 +308,11 @@ fields! {
     // mixer listens to is a fact about the machine rather than about who is
     // looking at it.
     MidiDevice = "midi-device",
+    // One mapping from a message to a control, addressed by its identifier:
+    // `midi-binding[0x1f]`. A row each, global, and beside the devices for the
+    // reason they are keyed at all — both halves of what this desk does with
+    // MIDI in one place, read and written the same way.
+    MidiBinding = "midi-binding",
     // Where recorded audio is kept. Global rather than session-scoped: every
     // session is looking at the same tape, and where it is written is the
     // machine's business. Plural because it names the whole store rather than

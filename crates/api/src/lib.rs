@@ -83,6 +83,9 @@ pub use self::midi_device::{MidiDevice, MidiRole};
 pub mod midi_binding;
 pub use self::midi_binding::{Grip, MidiMode, Takeover};
 
+mod midi_mapping;
+pub use self::midi_mapping::{MidiMapping, Trigger};
+
 api::define! {
     pub type UpdateState;
     impl Endpoint for UpdateState {
@@ -916,6 +919,10 @@ id! {
     /// is the same device. An identifier derived from what the graph currently
     /// calls it would undo that on the first replug.
     pub struct MidiDeviceId;
+    /// One mapping: a message from a device, and the control it moves.
+    ///
+    /// Opaque and drawn at random for the reason a [`MidiDeviceId`] is.
+    pub struct MidiBindingId;
     /// One box of the workspace that several windows take turns in.
     ///
     /// A region is *found* rather than stored (it is the set of windows naming
