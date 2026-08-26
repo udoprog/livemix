@@ -1224,6 +1224,31 @@ impl Db {
         Ok(config)
     }
 
+    /// What this machine calls itself to another livemix, and who it lets in.
+    ///
+    /// **Public for the browser suite**, which is the only caller outside this
+    /// crate: joining two mixers means reading one's key and typing it into the
+    /// other, and a test driving both ends has to be able to do the reading.
+    /// Inside livemix the same row is read through shared state, which is where
+    /// every other setting is read from once the server is up.
+    pub async fn peer_config(&self) -> Result<Option<api::PeerConfig>> {
+        let mut r = self.pool.clone().shared().await?;
+
+        let payload = blocking::spawn("db-peer-config", move || {
+            let mut q = r.select_config_payload.bind((api::PeerConfig::KEY,))?;
+            Ok::<_, anyhow::Error>(q.next()?.map(|(payload,)| payload))
+        })
+        .await??;
+
+        let Some(payload) = payload else {
+            return Ok(None);
+        };
+
+        Ok(api::value_from_json(&payload)
+            .as_ref()
+            .and_then(api::PeerConfig::decode))
+    }
+
     /// Write one cached value.
     ///
     /// **Public for the browser suite**, which is the only caller outside this

@@ -47,6 +47,18 @@ pub(crate) struct WebState {
     /// the client that made it recognise its own work instead of every client
     /// having to tell its changes from everyone else's by comparing values.
     channels: ws::Channels,
+    /// Trips when this server is going away, so a socket the router does not own
+    /// can go with it. See [`Closing`].
+    closed: tokio::sync::watch::Receiver<bool>,
+}
+
+/// What a peer socket is served from. The mixer's state and the one signal that
+/// says this server is stopping, and deliberately nothing else this state holds:
+/// there is nothing else on it a peer has any business reaching.
+#[derive(Clone)]
+pub(crate) struct PeerState {
+    pub(crate) shared: Shared,
+    pub(crate) closed: tokio::sync::watch::Receiver<bool>,
 }
 
 pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
@@ -58,7 +70,10 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
         // `crate::peer`.
         .route(
             "/peer",
-            any(crate::peer::handler).with_state(state.shared.clone()),
+            any(crate::peer::handler).with_state(PeerState {
+                shared: state.shared.clone(),
+                closed: state.closed.clone(),
+            }),
         )
         // Export is a *response*, which is the whole reason it is not a message
         // like everything else here: a browser saves what a navigation returns,
@@ -346,6 +361,25 @@ struct Bound {
     launched: Option<api::Bind>,
 }
 
+/// Says, once it is dropped, that this server is going away.
+///
+/// **A guard rather than a signal somebody remembers to send**, because livemix
+/// stops by returning from `Application::run` and there are several ways it gets
+/// there. Dropping the `serve` future is the one thing every one of them does.
+///
+/// What it is for is the sockets the router does not own. An upgraded websocket
+/// runs in a task of its own, so a router that has been dropped does not take
+/// one with it — which is invisible for a browser, since the page goes when the
+/// server does, and is not for a *peer*: the far end went on being told the link
+/// was up long after there was nothing at the other end of it.
+struct Closing(tokio::sync::watch::Sender<bool>);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
+}
+
 /// Set up the server that interacts with livemix.
 pub async fn serve(
     shared: Shared,
@@ -364,11 +398,15 @@ pub async fn serve(
         launched,
     });
 
+    let (closing, closed) = tokio::sync::watch::channel(false);
+    let _closing = Closing(closing);
+
     let router = common_routes(
         Router::new(),
         WebState {
             shared,
             autostart,
+            closed,
             bound: bound.clone(),
             stopping,
             peaks: Arc::default(),
@@ -447,6 +485,9 @@ async fn handler(
     State(WebState {
         shared,
         autostart,
+        // The browser socket does not need it: a page goes when the server it
+        // was served from does, so there is nobody left to tell.
+        closed: _,
         bound,
         stopping,
         peaks,

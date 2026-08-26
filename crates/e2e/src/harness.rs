@@ -85,6 +85,17 @@ pub struct Setup {
     /// chart with nothing on it unless the history is put there. See
     /// `Session::timings`.
     pub timings: bool,
+    /// Start a *second* livemix beside this one, so the test can join the two.
+    ///
+    /// **A whole server rather than a stub**, because what is being tested is
+    /// two of them agreeing: a stub would be this suite's idea of what livemix
+    /// answers, which is the one thing a test of a protocol must not be written
+    /// against. See [`Session::peer`].
+    ///
+    /// Its own database, its own port and its own key, exactly as the first
+    /// one's are — two installs on one machine is the shape a link is actually
+    /// made in.
+    pub peer: bool,
 }
 
 /// Whether the browser is drawn where somebody can watch it.

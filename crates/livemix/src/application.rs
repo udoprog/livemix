@@ -484,15 +484,6 @@ where
         // config is only needed to seed the shared state.
         drop(config);
 
-        // **Before anything can arrive**, because the key is what somebody
-        // pastes into the *other* machine: it has to exist before they go
-        // looking for it, and a settings page offering to generate one would be
-        // a step nobody could be expected to guess at. Written once and never
-        // replaced; see `SharedState::ensure_peer_key`.
-        if shared.shared().ensure_peer_key() {
-            tracing::info!("Generated a key for peers to join with");
-        }
-
         // The timing history from the last run, if there is one. A diagnostic
         // that started empty on every launch would be blind to exactly the fault
         // worth catching: a graph that stumbles once every twenty minutes.
@@ -743,6 +734,21 @@ where
         }
 
         let client = shared.notify_client();
+
+        // **After the client that writes it down, and that ordering is the whole
+        // of what was wrong with doing it earlier.** A setting is announced to
+        // every client that exists when it is written, and the one that drains
+        // into the database is this one — so a key generated before it was made
+        // was a key nothing ever persisted, and every restart made another that
+        // nobody had been given.
+        //
+        // Still before anything can arrive, which is the point of generating it
+        // at startup at all: it is what somebody pastes into the *other*
+        // machine, so it has to exist before they go looking for it. Written
+        // once and never replaced; see `SharedState::ensure_peer_key`.
+        if shared.shared().ensure_peer_key() {
+            tracing::info!("Generated a key for peers to join with");
+        }
 
         // **A client of its own**, because it has its own queue to drain: a
         // consumer sharing this loop's would take events out from under the

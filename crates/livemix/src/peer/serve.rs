@@ -28,14 +28,15 @@ use musli_web::ws;
 use tracing::Instrument;
 
 use crate::Shared;
+use crate::web::PeerState;
 
 /// Serve one peer socket.
-pub(crate) async fn handler(ws: WebSocketUpgrade, State(shared): State<Shared>) -> Response {
+pub(crate) async fn handler(ws: WebSocketUpgrade, State(state): State<PeerState>) -> Response {
     ws.on_upgrade(move |socket| {
         let span = tracing::info_span!("peer");
 
         async move {
-            if let Err(error) = run(socket, shared).await {
+            if let Err(error) = run(socket, state).await {
                 tracing::warn!(?error, "Peer socket failed");
             }
         }
@@ -43,13 +44,26 @@ pub(crate) async fn handler(ws: WebSocketUpgrade, State(shared): State<Shared>) 
     })
 }
 
-async fn run(socket: WebSocket, shared: Shared) -> Result<()> {
+async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
+    let PeerState { shared, mut closed } = state;
+
     let mut server = axum08::server(socket, Handler { shared }).connect().await?;
 
-    // Nothing is broadcast on a peer socket yet, which is why this is a plain
-    // drain: a link that has said hello and been welcomed is a link with nothing
-    // to say until phase 4 gives it something.
-    server.run().await?;
+    // **Closed when this server is**, which the router cannot do for it: an
+    // upgraded socket runs in a task of its own, so a server that has stopped
+    // does not take one with it. Invisible for a browser, since the page goes
+    // when the server does — and the opposite of invisible for a peer, which
+    // went on being told the link was up long after there was nothing at the
+    // other end of it. See `web::Closing`.
+    //
+    // Nothing is broadcast on a peer socket yet, which is why the other arm is a
+    // plain drain: a link that has been welcomed has nothing to say until phase
+    // 4 gives it something.
+    tokio::select! {
+        result = server.run() => result?,
+        _ = closed.wait_for(|closed| *closed) => {}
+    }
+
     Ok(())
 }
 

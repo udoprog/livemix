@@ -221,3 +221,86 @@ pub async fn a_peer_is_joined_with_an_address_and_a_key(
 
     Ok(())
 }
+
+/// **Two mixers join, and the link says so on both counts: up, and then gone.**
+///
+/// The whole of what this phase is for. Nothing carries signal yet, and that is
+/// the point — a link that comes up, stays up, and tells the truth about which
+/// of those it is doing is worth having before anything depends on it being
+/// fast, and it is what makes every phase after this debuggable.
+///
+/// Driven from one browser against two servers, because that is how a link is
+/// actually made: somebody reads one machine's key and types it into the other.
+/// The far end is a whole livemix rather than a stub, since what is being
+/// checked is two of them agreeing — a stub would be this suite's own idea of
+/// what livemix answers, which is the one thing a test of a protocol must not
+/// be written against.
+#[tracing::instrument(skip_all)]
+pub async fn two_mixers_join_and_say_when_one_goes(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    let far = session.peer();
+
+    let key = far.peer_key().await?;
+
+    let address = format!("localhost:{}", far.port());
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(PEERS_TAB).await?.click().await?;
+
+    driver
+        .find_one_by(ADD_ADDRESS)
+        .await?
+        .send_keys(&format!("{address}\u{e007}"))
+        .await?;
+
+    driver
+        .find_one_by(ADD_KEY)
+        .await?
+        .send_keys(&format!("{key}\u{e007}"))
+        .await?;
+
+    driver.find_one_by(ADD).await?.click().await?;
+    driver.wait_count(PEER, 1).await?;
+
+    wait_peer_state(driver, "connected").await?;
+    driver.snapshot("peers-connected").await?;
+
+    // And the far end going takes the link with it — reported rather than
+    // pruned: the row stays, because what is stored is the name and not the
+    // connection.
+    session.stop_peer().await?;
+
+    wait_peer_state(driver, "down").await?;
+    driver.wait_count(PEER, 1).await?;
+
+    // **And it comes back on its own.** The same machine — the same address and
+    // the same key — and nothing here is re-configured: the row was never
+    // removed, because what is stored is the name and not the connection.
+    session.start_peer().await?;
+    wait_peer_state(driver, "connected").await?;
+
+    Ok(())
+}
+
+/// Wait until the one configured peer reports the state named.
+///
+/// By the attribute rather than the words, which are the reader's language: what
+/// is being asserted is where the link stands, not what English calls it.
+async fn wait_peer_state(driver: &TestDriver, state: &str) -> Result<()> {
+    driver
+        .wait_until(format_args!("the link to report {state}"), async || {
+            let found = driver.find_all(By::Css("[data-test='peer-state']")).await?;
+
+            let mut states = Vec::new();
+
+            for element in found {
+                states.push(element.attr("data-state").await?);
+            }
+
+            Ok(states == [state])
+        })
+        .await
+}

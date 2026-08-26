@@ -1386,6 +1386,17 @@ pub struct Session {
     /// Somewhere to put a file the *browser* has to open, made only if a test
     /// asks for one and taken away with the session; see [`Session::write_wav`].
     fixtures: std::sync::OnceLock<tempfile::TempDir>,
+    /// A second livemix, for a test about two of them; see
+    /// [`crate::harness::Setup::peer`].
+    ///
+    /// Held *inside* the first rather than handed to the test beside it, so that
+    /// every test in the suite goes on taking one session: a second parameter on
+    /// every test body for the sake of the handful that need one is a change to
+    /// two hundred signatures to say nothing about any of them.
+    peer: Option<Box<Session>>,
+    /// What a stopped peer left behind, so the same machine can come back: its
+    /// address, and the database holding the key it was joined with.
+    stopped_peer: Option<(u16, livemix::Db)>,
 }
 
 /// Where this session's takes are named.
@@ -1416,7 +1427,15 @@ impl Session {
     /// introduction is drawn over the workspace until it is answered — both for
     /// a fixture one test each is about.
     pub(crate) async fn new(setup: crate::harness::Setup) -> Result<Self> {
-        let (tx, rx) = oneshot::channel::<()>();
+        // Started first and started *bare*, whatever this one was asked for: it
+        // is the far end of a link, and a desk on the other side of one is not
+        // where a fixture about strips or timings belongs. Its own database, its
+        // own port and its own key, which is what two installs on one machine
+        // actually look like.
+        let peer = match setup.peer {
+            true => Some(Box::pin(Session::new(crate::harness::Setup::default())).await?),
+            false => None,
+        };
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
 
@@ -1449,9 +1468,37 @@ impl Session {
                 .context("seeding a timing history")?;
         }
 
+        let (tx, app) = Self::spawn(listener, db.clone(), setup);
+
+        Ok(Self {
+            tx,
+            app,
+            port,
+            db,
+            fixtures: std::sync::OnceLock::new(),
+            peer: peer.map(Box::new),
+            stopped_peer: None,
+        })
+    }
+
+    /// Start one livemix on an already-bound socket and an already-open
+    /// database.
+    ///
+    /// Split out because a session is started twice: once when a test asks for
+    /// it, and again when a test *restarts* the far end of a link. The second is
+    /// the whole of what makes reconnection provable, and it has to be the same
+    /// machine coming back — the same port, and the same database, because the
+    /// key another mixer was joined with is in it.
+    fn spawn(
+        listener: TcpListener,
+        db: livemix::Db,
+        setup: crate::harness::Setup,
+    ) -> (oneshot::Sender<()>, JoinHandle<Result<livemix::Exit>>) {
+        let (tx, rx) = oneshot::channel::<()>();
+
         // Opened here and handed over, so a test asking what was written down is
         // looking at the same pool livemix is writing through.
-        let app = livemix::Application::new(listener, db.clone())
+        let app = livemix::Application::new(listener, db)
             .without_audio()
             .with_device_health(if setup.timings {
                 Self::devices()
@@ -1463,23 +1510,16 @@ impl Session {
             // Built once for the whole run, so what is under test is the
             // frontend built from the code under test rather than whatever was
             // last left in `crates/web/dist`; see [`crate::dist`].
-            .with_serve_dir(dist::dist()?)
-            // A test only ever ends a session, never restarts one, so the sender
-            // going away is the same answer as it being used.
+            .with_serve_dir(dist::dist().expect("the frontend was built once for this run"))
+            // The sender going away is the same answer as it being used, which
+            // is what makes a session that is dropped rather than quit stop
+            // anyway.
             .with_shutdown(async move {
                 let _ = rx.await;
                 livemix::Exit::Quit
             });
 
-        let app = tokio::spawn(async move { app.run().await });
-
-        Ok(Self {
-            tx,
-            app,
-            port,
-            db,
-            fixtures: std::sync::OnceLock::new(),
-        })
+        (tx, tokio::spawn(async move { app.run().await }))
     }
 
     /// A run of DSP windows with something in it worth charting.
@@ -1598,10 +1638,110 @@ impl Session {
         format!("http://localhost:{}", self.port)
     }
 
-    /// Quit the session.
+    /// Quit the session, and the peer beside it if there is one.
     pub(crate) async fn quit(self) -> Result<()> {
         let _ = self.tx.send(());
         self.app.await??;
+
+        // Boxed because this recurses, and it recurses because a peer is a
+        // whole session: one level deep in practice, since the far end of a link
+        // is started bare and asks for no peer of its own.
+        if let Some(peer) = self.peer {
+            Box::pin(peer.quit()).await?;
+        }
+
+        Ok(())
+    }
+
+    /// Where this session is listening, which is what a *peer* is told: the far
+    /// end of a link is reached by address rather than by URL.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The second livemix, for a test that asked for one.
+    ///
+    /// Panics where the test did not ask, which is the right answer for a
+    /// fixture: a test reaching for a server it never requested is a test that
+    /// would otherwise assert against `None` and pass for the wrong reason.
+    pub fn peer(&self) -> &Session {
+        self.peer.as_deref().expect("this test asked for no peer")
+    }
+
+    /// The key another livemix has to present to join this one.
+    ///
+    /// **Waited for rather than read once.** The server makes one at startup, but
+    /// it makes it the way every other setting is written — into shared state,
+    /// and to the database on the drain that follows — so a read taken the
+    /// instant the session was handed over is a read taken before the row
+    /// exists. That is not a fault to work around: it is what "written down like
+    /// everything else" costs, and the alternative is livemix writing this one
+    /// row by a private door for the benefit of a test.
+    pub async fn peer_key(&self) -> Result<String> {
+        let deadline = time::Instant::now() + Duration::from_secs(5);
+
+        loop {
+            if let Some(key) = self.db.peer_config().await?.and_then(|config| config.key) {
+                return Ok(key);
+            }
+
+            if time::Instant::now() >= deadline {
+                bail!("the server generated no key to be joined with");
+            }
+
+            time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    /// Stop the peer, leaving this session running.
+    ///
+    /// What a link losing its far end actually is, and the only way to produce
+    /// one honestly: a mixer that is *told* the other end is gone is a mixer
+    /// being handed the answer this suite exists to check it works out.
+    ///
+    /// What it keeps is what makes it the same machine when it comes back: the
+    /// port, so the address nobody re-typed still reaches it, and the database,
+    /// so the key it was joined with is still its key. A fresh one of either
+    /// would be a *different* mixer answering, and a link that came back to one
+    /// of those would prove nothing about reconnection.
+    pub async fn stop_peer(&mut self) -> Result<()> {
+        let Some(peer) = self.peer.take() else {
+            return Ok(());
+        };
+
+        self.stopped_peer = Some((peer.port, peer.db.clone()));
+        Box::pin(peer.quit()).await
+    }
+
+    /// Start the peer again, on the address and the database it had.
+    ///
+    /// Nothing is re-configured: this end still holds the row it was given, and
+    /// what it is watching for is the link coming back on its own.
+    pub async fn start_peer(&mut self) -> Result<()> {
+        let (port, db) = self
+            .stopped_peer
+            .take()
+            .context("no peer has been stopped to start again")?;
+
+        // The port is free because the server that had it has been awaited to a
+        // stop, which is what `quit` is: the socket is closed before this runs
+        // rather than while it does.
+        let listener = TcpListener::bind(("127.0.0.1", port))
+            .await
+            .context("binding the peer's own address again")?;
+
+        let (tx, app) = Self::spawn(listener, db.clone(), crate::harness::Setup::default());
+
+        self.peer = Some(Box::new(Session {
+            tx,
+            app,
+            port,
+            db,
+            fixtures: std::sync::OnceLock::new(),
+            peer: None,
+            stopped_peer: None,
+        }));
+
         Ok(())
     }
 
