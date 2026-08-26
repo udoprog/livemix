@@ -3574,6 +3574,121 @@ fn a_midi_output_that_cannot_take_everything_carries_the_rest() {
     );
 }
 
+/// **Muting a MIDI channel mid-chord finishes what it started.**
+///
+/// The one way a mute can make a desk *louder*: cut the path and every note of
+/// the chord goes on sounding on the far synth until somebody finds it. Said
+/// once, because releasing empties the tracker — a strip left muted does not
+/// repeat itself every cycle.
+#[test]
+fn muting_a_midi_channel_finishes_the_notes_it_started() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.transport.feed_events(
+        0,
+        0,
+        &[
+            (0, &[0x90, 60, 100]),
+            (8, &[0x90, 64, 100]),
+            (16, &[0xb0, 64, 127]),
+        ],
+    );
+
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.transport.published_events(0).len(), 3);
+
+    rig.transport.feed_events(0, 0, &[]);
+    rig.set_mute(Target::Input(0), 1.0, true);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [
+            (0, vec![0x80, 60, 0]),
+            (0, vec![0x80, 64, 0]),
+            // After the notes: a note-off under a held pedal is held.
+            (0, vec![0xb0, 64, 0]),
+        ],
+        "the chord and the pedal were left sounding by the mute"
+    );
+
+    // And staying muted says nothing more.
+    rig.cycle().expect("cycle");
+    assert!(rig.transport.published_events(0).is_empty());
+}
+
+/// **A panic says stop whatever the tracker believes.**
+///
+/// It is reached for exactly when the record is wrong — a device unplugged
+/// mid-note, a message dropped on a link — so it goes out unconditionally, to
+/// every MIDI destination, including one nothing has ever routed to.
+#[test]
+fn a_panic_reaches_a_destination_nothing_has_played_through() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.mixer.arm_midi_panic();
+    rig.cycle().expect("cycle");
+
+    let sent = rig.transport.published_events(0);
+
+    assert_eq!(sent.len(), 16 * 4, "every channel, whatever is believed");
+    assert!(
+        sent.iter().all(|(offset, _)| *offset == 0),
+        "a panic is as soon as possible, which is the start of the cycle"
+    );
+    assert_eq!(sent[0].1, vec![0xb0, 64, 0], "the pedal is released first");
+    assert_eq!(
+        sent[sent.len() - 1].1,
+        vec![0xbf, 120, 0],
+        "and all-sound-off is the last word, on the last channel"
+    );
+
+    // Once, not every cycle after.
+    rig.cycle().expect("cycle");
+    assert!(rig.transport.published_events(0).is_empty());
+}
+
+/// **After a panic the tracker is forgotten rather than released.**
+///
+/// The receivers have already been told to stop, so finishing those notes later
+/// would be note-offs for notes nothing is holding — harmless on most synths and
+/// wrong on any that counts them.
+#[test]
+fn a_panic_leaves_nothing_for_a_later_mute_to_finish() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+
+    rig.transport.feed_events(0, 0, &[]);
+    rig.mixer.arm_midi_panic();
+    rig.cycle().expect("cycle");
+
+    // Muting now has nothing left to say: the panic already said it.
+    rig.set_mute(Target::Input(0), 1.0, true);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.transport.published_events(0).is_empty(),
+        "the mute re-finished notes the panic had already stopped"
+    );
+}
+
 /// **A sequence matches by existing, and audio still has to agree on a rate.**
 ///
 /// The rate check is what keeps a source that negotiated at 44100 from being

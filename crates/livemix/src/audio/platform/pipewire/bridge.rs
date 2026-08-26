@@ -561,6 +561,13 @@ impl Bridge {
                 | ClientEvent::SessionSettingChanged(..)
                 | ClientEvent::SessionPresenceChanged
                 | ClientEvent::JoinSession(..) => { /* not interested */ }
+                // **Armed here, said by the cycle.** Nothing on this thread can
+                // write into a destination's messages: what a cycle publishes is
+                // cleared at the top of it, so a panic pushed from between two
+                // cycles would be swept away before either. So it is a flag the
+                // next cycle reads and clears, which also makes two presses in
+                // one cycle one panic — which is what they are.
+                ClientEvent::MidiPanic => mixer.arm_midi_panic(),
                 ClientEvent::PortsReordered => { /* not interested */ }
                 ClientEvent::BusesReordered => { /* not interested */ }
                 ClientEvent::GraphLinkUpdated(_, id) => {

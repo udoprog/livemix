@@ -5,7 +5,7 @@ use api::{ChannelMap, Insertion, PortId as ApiPortId};
 
 use crate::plugins::Inserts;
 
-use super::{Analysis, Balance, Dynamics, Polarity, PortChannel, PortIndex, Scratch, Trim};
+use super::{Analysis, Balance, Dynamics, Notes, Polarity, PortChannel, PortIndex, Scratch, Trim};
 
 /// One direct out leaving an input port: its signal delivered straight to an
 /// output port, with no bus in between.
@@ -33,6 +33,18 @@ pub(crate) struct DirectOutMix {
     /// `api::DIRECT_OUT_INSERTION` on the way in, so the cycle reads a point
     /// rather than deciding what one means.
     pub(crate) insertion: Insertion,
+    /// What this route has left sounding, where it carries MIDI.
+    ///
+    /// **On the route rather than on either end of it**, which is where the
+    /// answer actually differs: one keyboard feeding two synths holds different
+    /// notes on each the moment one of them is muted mid-chord, and a table on
+    /// the source could not tell them apart while a table on the destination
+    /// could not tell whose they were. See [`Notes`].
+    ///
+    /// Costs a quarter of a kilobyte on every direct out, MIDI or not. Carried
+    /// unconditionally for the reason [`super::PortChannel::events`] is: what a
+    /// route carries is decided by a format that arrives after the route does.
+    pub(crate) notes: Notes,
 }
 
 /// The processing state of one livemix input port.

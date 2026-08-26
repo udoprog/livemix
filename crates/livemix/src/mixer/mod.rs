@@ -24,6 +24,7 @@ mod buffers;
 mod bus;
 mod capture;
 mod events;
+mod notes;
 mod playback;
 mod port;
 mod processor;
@@ -70,6 +71,7 @@ pub(crate) use self::capture::{Captures, WantedCapture};
     allow(unused_imports, reason = "awaiting the PipeWire sequence codec")
 )]
 pub(crate) use self::events::{Event, EventSource, Events, carries_events};
+pub(crate) use self::notes::{Notes, panic_into};
 pub(crate) use self::playback::{Playbacks, WantedPlayback};
 pub(crate) use self::port::{ChannelIndex, DirectOutMix, InputPort, OutputPort};
 pub(crate) use self::processor::Processor;

@@ -565,6 +565,11 @@ async fn handler(
                         },
                     ))?;
                 }
+                // Nothing is broadcast: a panic changes no state, so there is
+                // nothing for a browser to redraw. What it does is done by the
+                // audio thread, and the only evidence of it is a synth going
+                // quiet.
+                ClientEvent::MidiPanic => {}
                 ClientEvent::JoinSession(session_id) => {
                     join_session(server.socket(), client, session_id)?;
                 }
@@ -2347,6 +2352,12 @@ impl ws::Handler for MyHandler {
                     .map(|rate| rate.clamp(api::GraphConfig::MIN_RATE, api::GraphConfig::MAX_RATE));
 
                 shared.force_clock(quantum, rate);
+                outgoing.write(api::Empty);
+            }
+            // Nothing is read from the request, because there is nothing in it:
+            // a panic has no target and no degree. See `api::MidiPanicRequest`.
+            api::Request::MidiPanic => {
+                shared.midi_panic();
                 outgoing.write(api::Empty);
             }
             api::Request::SetAutostart => {

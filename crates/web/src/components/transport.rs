@@ -113,6 +113,8 @@ pub(crate) enum Msg {
     Key(KeyboardEvent),
     /// Turn "back to where it started" on or off.
     ToggleReturn,
+    /// Tell every MIDI destination to stop.
+    Panic,
     /// Start typing into the readout with this text, or stop.
     Edit(Option<String>),
     /// Put the grid menu up where the pointer is, or take it down. A
@@ -357,6 +359,13 @@ impl Component for TransportBar {
 
                 true
             }
+            // Nothing is redrawn: a panic changes no state anywhere, so there is
+            // nothing on the surface for it to move. What it does happens on the
+            // audio thread, and the evidence is a synth going quiet.
+            Msg::Panic => {
+                self.global.midi_panic();
+                false
+            }
             Msg::Key(event) => {
                 if is_typing(event.target()) {
                     return false;
@@ -549,6 +558,7 @@ impl Component for TransportBar {
                 {row([rewind, play, stop, record, returns])}
                 {self.clock(ctx, seconds)}
                 {self.bars(ctx, seconds)}
+                {self.panic(ctx)}
 
                 // **The grid, from the reading it is about.** Where a take
                 // lands is a question that comes up while looking at the clock,
@@ -578,6 +588,35 @@ impl TransportBar {
     /// Absent rather than dashed when the grid is not musical, for the reason
     /// the format chip in the toolbar is absent when it is the usual one: a
     /// reading with nothing to say is furniture.
+    /// The panic, and only where there is anything to panic about.
+    ///
+    /// **On the transport bar because that is where a hand already is.** What it
+    /// stops is a note somebody is hearing right now, which makes it the one
+    /// control in the application reached for in a hurry — so it stands beside
+    /// the other things pressed while the desk is running rather than behind a
+    /// window somebody has to find first.
+    ///
+    /// Absent on a desk with no MIDI on it, for the reason [`Self::bars`] is
+    /// absent without a tempo: a button that can do nothing is furniture, and
+    /// this one is furniture that looks alarming.
+    ///
+    /// Never lit. Every other block on this bar shows a state, and a panic has
+    /// none — it is over the instant it is pressed, and a light that stayed on
+    /// would be claiming a mode that does not exist.
+    fn panic(&self, ctx: &Context<Self>) -> Html {
+        if !self.global.has_midi() {
+            return Html::default();
+        }
+
+        row([Block::new(
+            "panic",
+            "midi-panic",
+            self.l10n.text("transport-panic-hint"),
+        )
+        .icon("hand-raised")
+        .onclick(ctx.link().callback(|_: MouseEvent| Msg::Panic))])
+    }
+
     fn bars(&self, ctx: &Context<Self>, seconds: f64) -> Html {
         let Some(tempo) = self.global.tracks_config().tempo else {
             return Html::default();

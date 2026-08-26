@@ -902,6 +902,11 @@ impl Pending {
                 | ClientEvent::SessionPresenceChanged
                 | ClientEvent::JoinSession(_)
                 | ClientEvent::TransportChanged
+                // A panic is an act rather than a setting: there is no state
+                // left behind to write down, and a stored one would be a desk
+                // that shouts stop at every synth it can reach the next time it
+                // starts.
+                | ClientEvent::MidiPanic
                 | ClientEvent::ForceQuantum { .. } => {
                     // Live-only graph state, who is looking at what, where the
                     // playhead is, and the command that writes the graph's

@@ -62,6 +62,13 @@ pub enum ClientEvent {
     /// moved. Carries nothing: the population is counted from the live client
     /// set rather than carried around as a tally.
     SessionPresenceChanged,
+    /// Somebody pressed panic: every MIDI destination is to be told to stop.
+    ///
+    /// Carries nothing, and is deliberately not a *setting*. What it asks for is
+    /// an act — say stop, now — with no state left behind for anything to
+    /// disagree about afterwards, which is why nothing persists it and no event
+    /// reports it back. See [`crate::mixer::panic_into`].
+    MidiPanic,
     /// Move this client into a session and state everything it is showing.
     ///
     /// Like [`ClientEvent::ForceQuantum`], a command rather than a report, and

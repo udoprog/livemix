@@ -3416,6 +3416,26 @@ impl Global {
         );
     }
 
+    /// Tell every MIDI destination to stop.
+    ///
+    /// Nothing comes back and nothing is expected to: it changes no state, so
+    /// there is no event to wait for and nothing on the surface to redraw. See
+    /// [`api::MidiPanicRequest`].
+    #[inline]
+    pub(crate) fn midi_panic(&self) {
+        self.send(Message::UpdatingMix, api::MidiPanicRequest);
+    }
+
+    /// Whether any port on this desk carries MIDI.
+    ///
+    /// What decides whether the panic button is drawn at all: a button that can
+    /// do nothing is furniture, and an audio-only desk has no use for one. The
+    /// same argument the transport bar's own bars readout is absent under.
+    #[inline]
+    pub(crate) fn has_midi(&self) -> bool {
+        self.ports().borrow().values().any(|p| p.signal.is_midi())
+    }
+
     /// Add a bus, likewise named by the server.
     #[inline]
     pub(crate) fn add_bus(&self, kind: Kind) {

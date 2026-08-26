@@ -1200,6 +1200,15 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::ForceQuantum { quantum, rate });
     }
 
+    /// Tell every MIDI destination to stop.
+    ///
+    /// Nothing is stored and nothing changes here: the event is the whole of it,
+    /// and the cycle that picks it up is what does the work. See
+    /// [`api::MidiPanicRequest`].
+    pub(crate) fn midi_panic(&self) {
+        self.notify(ClientEvent::MidiPanic);
+    }
+
     /// Set the volume for a port.
     pub(crate) fn update_state(&self, target: ControlTarget, mut f: impl FnMut(&mut State)) {
         let mut changed = false;

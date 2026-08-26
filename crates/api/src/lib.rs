@@ -447,6 +447,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type MidiPanic;
+    impl Endpoint for MidiPanic {
+        impl Request for MidiPanicRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetAutostart;
     impl Endpoint for SetAutostart {
         impl Request for SetAutostartRequest;
@@ -6441,6 +6447,19 @@ pub struct ForceQuantumRequest {
     #[musli(default)]
     pub rate: Option<u32>,
 }
+
+/// Tell every MIDI destination to stop, now.
+///
+/// **An act rather than a setting**, which is why it carries nothing, stores
+/// nothing, and is answered by no event. Livemix keeps a note of what each route
+/// has left sounding and finishes it when the path closes, and this is for every
+/// case that record cannot cover: a device unplugged mid-note, a message dropped
+/// on a link, a synth holding something livemix never sent. So it says stop
+/// unconditionally rather than releasing what it believes is playing — releasing
+/// a belief that is wrong sends nothing at all, in exactly the case somebody is
+/// pressing this.
+#[derive(Debug, Encode, Decode)]
+pub struct MidiPanicRequest;
 
 /// Stop this server and start it again from the executable on disk.
 ///

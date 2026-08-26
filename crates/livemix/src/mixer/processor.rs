@@ -21,7 +21,7 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Format,
     InputPort, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus, Taps, Transport,
-    carries_events,
+    carries_events, panic_into,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -135,6 +135,11 @@ pub(crate) struct Processor {
     // Set on cycles where the ~1s diagnostics window has elapsed, so the input
     // pass can emit a per-port line on the same cycle. Only ever acted on when
     // the `livemix::audio` debug level is enabled.
+    /// Whether the next cycle is to tell every MIDI destination to stop.
+    ///
+    /// Set from the control plane and cleared by the cycle that acts on it, so
+    /// two presses between cycles are one panic — which is what they are.
+    pub(crate) midi_panic: bool,
     pub(crate) report_diag: bool,
     // Set when the roughly one-second diagnostics window closes. Timing
     // aggregation and its shared-state write happen only then, not per block.
@@ -437,6 +442,7 @@ impl Processor {
         Self {
             duration: 0,
             cycle: 0,
+            midi_panic: false,
             inputs: Vec::new(),
             outputs: Vec::new(),
             buses: Vec::new(),
@@ -1564,27 +1570,9 @@ impl Processor {
                         continue;
                     }
 
-                    // **A MIDI route carries the messages and nothing else.**
-                    // Both ends are one channel and the map that would say which
-                    // feeds which has one bit in it, so the resolve above is a
-                    // formality here; what matters is that none of the sample
-                    // arithmetic below applies. There is no gain to ramp — a
-                    // fader over a note-on would have to mean velocity, which is
-                    // a different thing wearing the same word — and the strip
-                    // carries no fader to ramp from.
-                    //
-                    // The tap point is likewise nothing: `at` names where on a
-                    // channel strip to read, and a MIDI strip has no strip. What
-                    // arrives is what was handed over.
+                    // A MIDI route shares none of this and is delivered in a
+                    // pass of its own; see `deliver_direct_events`.
                     if carries_events(out.format) {
-                        let Some(src) = input.channels.first() else {
-                            continue;
-                        };
-
-                        for event in src.events.iter() {
-                            out.events.push(event);
-                        }
-
                         continue;
                     }
 
@@ -1595,6 +1583,149 @@ impl Processor {
 
                         math::add_ramp(&mut out.buffer, block, start, end);
                     }
+                }
+            }
+        }
+    }
+
+    /// Every MIDI direct out, carried and accounted for.
+    ///
+    /// **A pass of its own rather than an arm inside [`Self::deliver_direct`]**,
+    /// and not only because the two share no arithmetic. A MIDI route needs the
+    /// source's messages and the route's own note table at the same time, which
+    /// are two fields of one [`InputPort`] — so the loop has to destructure it
+    /// rather than call methods on it, and that is a different shape from the
+    /// one the audio path is written in. Trying to have both in one loop is a
+    /// borrow of the whole port held across a read of part of it.
+    ///
+    /// A muted source is where this earns its place: cutting a MIDI channel
+    /// mid-chord leaves every note of it sounding on the far synth, which is the
+    /// one way a mute can make a desk *louder*.
+    /// Arm a panic for the next cycle. See [`Processor::midi_panic`].
+    ///
+    /// Called by a backend that has MIDI ports to panic, which is the graph and
+    /// not WASAPI — an endpoint is a rendering or capture device and there is no
+    /// port on one to carry a sequence. The same division `Format::Midi` and
+    /// `Delivery::Events` are already marked under.
+    #[cfg_attr(
+        not(any(unix, test, feature = "bench")),
+        allow(dead_code, reason = "only a graph has a MIDI port to panic")
+    )]
+    #[inline]
+    pub(crate) fn arm_midi_panic(&mut self) {
+        self.midi_panic = true;
+    }
+
+    pub(crate) fn deliver_direct_events(&mut self) {
+        let Processor {
+            inputs,
+            outputs,
+            midi_panic,
+            ..
+        } = self;
+
+        // **First, and to every destination that can hear it.** A panic is
+        // reached for when something is already wrong, so it goes out ahead of
+        // whatever this cycle was going to carry and independently of any route:
+        // a destination whose source has been unplugged has no route left to
+        // walk, and is exactly the one holding a stuck note.
+        if core::mem::take(midi_panic) {
+            for output in outputs.iter_mut() {
+                let Some(out) = output.channels.first_mut() else {
+                    continue;
+                };
+
+                if output.ready && out.active && carries_events(out.format) {
+                    panic_into(&mut out.events);
+                }
+            }
+
+            // What every route believed is now wrong in the one direction that
+            // is safe: the receivers have been told to stop, so finishing those
+            // notes later would be offs for notes nothing is holding.
+            for input in inputs.iter_mut() {
+                for direct in input.outputs.iter_mut() {
+                    direct.notes.forget();
+                }
+            }
+        }
+
+        for input in inputs.iter_mut() {
+            if input.output_slots.is_empty() {
+                continue;
+            }
+
+            // Destructured so the source's messages and each route's tracker are
+            // separate borrows; see the note above.
+            let InputPort {
+                channels,
+                outputs: directs,
+                dynamics,
+                active,
+                ..
+            } = input;
+
+            // **The switch, not the fade.** `Dynamics::is_muted` answers once
+            // the gain has actually reached zero, which is the right question
+            // for audio — a strip still fading into a mute is still being heard,
+            // and cutting it there is the click the smoother exists to prevent.
+            // A MIDI strip has no gain to fade, so there is nothing to wait for
+            // and waiting would mean a chord going on sounding for as long as
+            // the smoother takes.
+            let muted = dynamics.mute;
+
+            for (slot, direct) in directs.iter_mut().enumerate() {
+                if !direct.routed {
+                    continue;
+                }
+
+                let Some(output) = outputs.get_mut(slot) else {
+                    continue;
+                };
+
+                // The first channel is the whole of a MIDI port; a sequence has
+                // no sides.
+                let Some(out) = output.channels.first_mut() else {
+                    continue;
+                };
+
+                if !carries_events(out.format) {
+                    continue;
+                }
+
+                // A destination taking no part in the cycle has nowhere to put
+                // anything, including a release — so the tracker is left alone
+                // and finishes when the port comes back rather than being
+                // silently emptied.
+                if !output.ready || !out.active {
+                    continue;
+                }
+
+                // **Muted, or the source is not there.** Either is this path
+                // closing, and what it started is finished into the destination
+                // once: releasing empties the tracker, so a strip that stays
+                // muted says nothing more after the first cycle.
+                if muted || !*active {
+                    // Asked before releasing, because a strip stays muted for as
+                    // long as somebody leaves it muted: without this every cycle
+                    // of that walks the whole table to find nothing in it.
+                    if !direct.notes.is_empty() {
+                        direct.notes.release(&mut out.events);
+                    }
+
+                    continue;
+                }
+
+                let Some(src) = channels.first() else {
+                    continue;
+                };
+
+                for event in src.events.iter() {
+                    // Noted as it passes, so that closing this path later knows
+                    // what it has to finish. Per route, so one keyboard feeding
+                    // two synths keeps the two apart; see `DirectOutMix::notes`.
+                    direct.notes.observe(event.kind, event.data);
+                    out.events.push(event);
                 }
             }
         }
@@ -2113,6 +2244,10 @@ impl Processor {
         )?;
         time_it!(mix_buses, self.mix_buses(&spectrum_config));
         time_it!(deliver_direct, self.deliver_direct());
+        // Timed with the audio direct outs, which is the phase it belongs to:
+        // one number for "what left a strip without going through a bus",
+        // whichever of the two it carried.
+        time_it!(deliver_direct, self.deliver_direct_events());
         time_it!(deliver_taps, self.deliver_taps());
         time_it!(
             write_outputs,
