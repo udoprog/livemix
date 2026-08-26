@@ -567,8 +567,14 @@ mod tests {
 
             let change = changed.take();
             assert!(change.any(), "slot {at} did not mark the flag");
-            assert_eq!(change.endpoints, endpoints, "slot {at} marked the wrong kind");
-            assert_eq!(change.properties, !endpoints, "slot {at} marked the wrong kind");
+            assert_eq!(
+                change.endpoints, endpoints,
+                "slot {at} marked the wrong kind"
+            );
+            assert_eq!(
+                change.properties, !endpoints,
+                "slot {at} marked the wrong kind"
+            );
 
             // Rung, and rung *without waiting*: a zero timeout is a test of the
             // state rather than a wait for it.
@@ -599,7 +605,10 @@ mod tests {
         changed.mark(Changed::PROPERTIES);
 
         let both = changed.take();
-        assert!(both.endpoints && both.properties, "both kinds should be reported together");
+        assert!(
+            both.endpoints && both.properties,
+            "both kinds should be reported together"
+        );
         assert!(!changed.take().any());
     }
 }

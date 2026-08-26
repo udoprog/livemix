@@ -436,7 +436,9 @@ impl<'a> AudioBackend<'a> {
                 // was being waited for is not coming; the rebuild opens it here
                 // instead, as it would have before there was a helper.
                 if !alive && pending.is_some() {
-                    tracing::warn!("The thread that opens endpoints has gone; opening on the audio thread");
+                    tracing::warn!(
+                        "The thread that opens endpoints has gone; opening on the audio thread"
+                    );
                     pending = Some(HashSet::new());
                 }
 

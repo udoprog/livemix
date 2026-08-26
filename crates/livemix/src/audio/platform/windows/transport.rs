@@ -717,7 +717,13 @@ impl Trouble {
     ///
     /// The one place the two vocabularies meet, so a counter added here is added
     /// to the page in the same edit or not at all.
-    fn health(self, device: &str, role: api::Role, period: usize, buffer: u32) -> api::DeviceHealth {
+    fn health(
+        self,
+        device: &str,
+        role: api::Role,
+        period: usize,
+        buffer: u32,
+    ) -> api::DeviceHealth {
         api::DeviceHealth {
             device: device.to_owned(),
             role,
@@ -1160,7 +1166,10 @@ impl Endpoints {
     /// [`Endpoints::into_carried`] will not hand it on.
     pub(super) fn has(&self, endpoint: &str, direction: api::Direction) -> bool {
         match direction {
-            api::Direction::Input => self.inputs.iter().any(|i| !i.lost && i.endpoint == endpoint),
+            api::Direction::Input => self
+                .inputs
+                .iter()
+                .any(|i| !i.lost && i.endpoint == endpoint),
             api::Direction::Output => self
                 .outputs
                 .iter()
@@ -3128,8 +3137,8 @@ mod tests {
             return;
         };
 
-        let render =
-            Stream::open(&endpoint, Rate::Engine, None, false).expect("the default render endpoint");
+        let render = Stream::open(&endpoint, Rate::Engine, None, false)
+            .expect("the default render endpoint");
         let rate = render.layout().rate;
         let duration = render.period().expect("a device period") as usize;
 

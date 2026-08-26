@@ -226,7 +226,9 @@ impl Reconcile {
             ClientEvent::PluginOutViewRemoved { client_id, view_id } => {
                 mixer.remove_plugin_out_view(client_id, view_id);
             }
-            ClientEvent::DcaUpdated(_) | ClientEvent::DcaRemoved(_) | ClientEvent::DcaAssigned(..) => {
+            ClientEvent::DcaUpdated(_)
+            | ClientEvent::DcaRemoved(_)
+            | ClientEvent::DcaAssigned(..) => {
                 self.dcas_dirty = true;
             }
             // Everything else is the backend's: a port appearing or going, a

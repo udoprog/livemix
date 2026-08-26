@@ -972,8 +972,8 @@ mod order_tests {
             // ordering below describes the very same desk.
             let links = ids.map(|id| {
                 let channel = id % 2;
-                let name = ["port.name = \"capture_FL\"", "port.name = \"capture_FR\""]
-                    [(id % 2) as usize];
+                let name =
+                    ["port.name = \"capture_FL\"", "port.name = \"capture_FR\""][(id % 2) as usize];
 
                 (
                     GraphLinkId::new(u64::from(id)),
