@@ -63,6 +63,14 @@ pub(crate) use self::remote::is_remote;
 #[cfg(all(test, unix))]
 pub(crate) use self::remote::{Shown, port_of, publish};
 
+// One cycle's worth of one stream, as a datagram: the fast path's own shape.
+// Nothing sends one yet — the socket that binds and the negotiation that
+// authorises are the items after this — and it is landed on its own because it
+// is the piece the whole mode rests on and the one worth having wrong-proof
+// before anything can be fed to it.
+#[allow(dead_code, reason = "sent once a link agrees to the fast path")]
+mod datagram;
+
 // The seam: a stream arriving from a link, as the cycle sees it.
 #[allow(dead_code, reason = "read once a link is wired to a port")]
 mod feed;
