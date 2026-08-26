@@ -3574,6 +3574,54 @@ fn a_midi_output_that_cannot_take_everything_carries_the_rest() {
     );
 }
 
+/// **A MIDI meter is a light with ballistics on it.** A cycle carrying anything
+/// pins it full; a cycle carrying nothing lets it fall at the rate the desk
+/// releases everything else.
+///
+/// That is what makes it legible beside an audio meter rather than a blinking
+/// light next to one — and it is why there is nothing to read *between* full and
+/// falling: a note's velocity is how hard it was played, not how loud anything
+/// is.
+#[test]
+fn a_midi_meter_pins_full_on_an_event_and_then_falls() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    // Nothing yet.
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.meter(Target::Input(0)).left, 0.0);
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 1])]);
+    rig.cycle().expect("cycle");
+
+    // Full on the quietest note there is: what the bar says is that something
+    // came through, and a velocity of 1 came through exactly as much as a
+    // velocity of 127.
+    assert_eq!(
+        rig.meter(Target::Input(0)).left,
+        1.0,
+        "a message did not light the meter"
+    );
+
+    // The destination's reads too, which is what makes the yellow bar useful at
+    // both ends of a route.
+    assert_eq!(rig.meter(Target::Output(0)).left, 1.0);
+
+    // And then it falls, rather than latching on or going out at once.
+    rig.transport.feed_events(0, 0, &[]);
+    rig.cycle().expect("cycle");
+
+    let fallen = rig.meter(Target::Input(0)).left;
+    assert!(
+        fallen > 0.0 && fallen < 1.0,
+        "the meter should be releasing, got {fallen}"
+    );
+}
+
 /// **A MIDI bus is a merge point**: several keyboards in, one synth out, in the
 /// order things happened.
 ///

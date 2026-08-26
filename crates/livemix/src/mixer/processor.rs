@@ -277,6 +277,18 @@ fn finish_output(
         return;
     }
 
+    // **A MIDI output is finished the moment something reached it.** Everything
+    // below is a fader, a balance, two chains, a tap and a capture, and a
+    // sequence has none of them — so the whole of what this does for one is take
+    // the reading its meter shows. See `Analysis::mark_event`.
+    if channels.first().is_some_and(|c| carries_events(c.format)) {
+        if channels.iter().any(|c| c.saw_event) {
+            analysis.mark_event();
+        }
+
+        return;
+    }
+
     let host = ChainHost::Port { id: *id };
     let track = TrackTarget::Port { id: *id };
     let count = channels.len();
@@ -828,6 +840,9 @@ impl Processor {
             // Per-port diagnostics for the ~1s line below.
             let mut mixes = 0usize;
             let mut delivered = 0usize;
+            // Whether anything at all came through on a MIDI channel, which is
+            // what its meter reads; see `Analysis::mark_event`.
+            let mut saw_event = false;
 
             while let Some(delivery) = deliveries.next() {
                 let input = match delivery {
@@ -847,6 +862,7 @@ impl Processor {
                     Delivery::Events(source) => {
                         while let Some(event) = source.next() {
                             d.events.push(event);
+                            saw_event = true;
                         }
 
                         continue;
@@ -915,6 +931,15 @@ impl Processor {
                 d.silence_from(0);
             }
 
+            // The channel's own meter, which for a MIDI port is a light saying
+            // something came through rather than a level. Set here rather than
+            // where the peak is taken, because there is no peak: the second pass
+            // below folds each channel's meter into the port's, and this is the
+            // channel half of it.
+            if saw_event {
+                d.saw_event = true;
+            }
+
             // Paced to ~1/s. One line per fed port exposes whether a source
             // delivers fewer than `duration` samples per cycle (a rate deficit)
             // and how many of its mixes are actually delivering, so a single
@@ -961,11 +986,19 @@ impl Processor {
                 balance,
                 dry_ready,
                 post_ready,
+                analysis,
                 ..
             } = d;
 
             *dry_ready = false;
             *post_ready = false;
+
+            // The MIDI meter, which is the one reading taken before anything
+            // below runs: everything that follows is trim, polarity, balance and
+            // chains, none of which a sequence has. See `Analysis::mark_event`.
+            if channels.iter().any(|c| c.saw_event) {
+                analysis.mark_event();
+            }
 
             // **A take playing into this port is a reason to walk it**, even
             // though the graph delivered nothing to it.
@@ -1726,6 +1759,7 @@ impl Processor {
                     // two synths keeps the two apart; see `DirectOutMix::notes`.
                     direct.notes.observe(event.kind, event.data);
                     out.events.push(event);
+                    out.saw_event = true;
                 }
             }
         }
@@ -1995,6 +2029,13 @@ impl Processor {
                 }
             }
 
+            // The bus's own meter reads what met at it, whether or not anything
+            // is routed onward — which is what a bus's meter means on the audio
+            // side too.
+            if !bus.events.is_empty() {
+                bus.analysis.mark_event();
+            }
+
             // **Out.** Every destination gets the whole merged run, tracked per
             // route so that closing one of them finishes what *it* was sent.
             for &slot in bus.output_slots.iter() {
@@ -2023,6 +2064,7 @@ impl Processor {
                 for event in bus.events.iter() {
                     notes.observe(event.kind, event.data);
                     out.events.push(event);
+                    out.saw_event = true;
                 }
             }
         }

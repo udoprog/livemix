@@ -668,6 +668,28 @@ impl Analysis {
 
     /// Release every channel's meter over the elapsed cycle, before this cycle's
     /// peak is folded in during processing.
+    /// Say that a message passed this cycle, which is the whole of what a MIDI
+    /// meter reads.
+    ///
+    /// **A level has no meaning here, so the bar is a light with ballistics on
+    /// it.** A note's velocity is how hard it was played rather than how loud
+    /// anything is, and a controller has no loudness at all — so what the bar
+    /// says is *something came through*, pinned full and then released at the
+    /// rate the desk releases everything else. That is what makes it legible
+    /// beside an audio meter rather than a blinking light next to one.
+    ///
+    /// [`PeakMeter::attack`] is already instantaneous, so there is no attack to
+    /// skip: an event is a moment, and easing up to full over a few
+    /// milliseconds would describe the desk's settings rather than the signal.
+    ///
+    /// One channel, because a sequence has one: a MIDI port is mono and the
+    /// second meter stays at silence, exactly as a mono audio port's does.
+    #[inline]
+    pub(crate) fn mark_event(&mut self) {
+        self.channels = 1;
+        self.meters[0].attack(1.0);
+    }
+
     #[inline]
     pub(crate) fn decay(&mut self, multiplier: f32) {
         let idle = self.taps.iter().flatten().any(|tap| tap.idle_channels != 0);

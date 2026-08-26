@@ -33,6 +33,14 @@ pub(crate) struct PortChannel {
     /// lands, on a path that must not allocate. Both are provisioned once and
     /// the empty one costs its capacity and nothing else.
     pub(crate) events: Events,
+    /// Whether any message reached this channel this cycle, which is what its
+    /// meter reads where it carries MIDI. See `Analysis::mark_event`.
+    ///
+    /// A flag rather than asking `events` afterwards, because what a meter
+    /// reads is what *arrived* — and by the time the strip is metered, a
+    /// destination's run has been published and cleared, while a run that was
+    /// carried is still sitting there having already been counted once.
+    pub(crate) saw_event: bool,
     /// Whether this channel takes part in the cycle, which for both directions
     /// is the same thing: that the block above is this cycle's and can be read
     /// or summed into.
@@ -53,6 +61,7 @@ impl Default for PortChannel {
             // out of the realtime allocator.
             buffer: Vec::with_capacity(crate::MAX_BLOCK_FRAMES),
             events: Events::default(),
+            saw_event: false,
             active: false,
         }
     }
@@ -66,6 +75,7 @@ impl PortChannel {
         self.buffer.resize(duration, 0.0);
         self.buffer.fill(0.0);
         self.events.begin();
+        self.saw_event = false;
         self.active = false;
     }
 
@@ -81,6 +91,7 @@ impl PortChannel {
         // messages, since what arrives this cycle is however many happened
         // rather than a fixed block somebody is about to fill in.
         self.events.begin();
+        self.saw_event = false;
         self.buffer.resize(duration, 0.0);
         self.active = false;
     }

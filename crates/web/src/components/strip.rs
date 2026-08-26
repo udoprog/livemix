@@ -551,6 +551,9 @@ struct Look {
     feeds: Option<Feeds>,
     /// How many channels the target has, one meter each.
     channels: usize,
+    /// Whether this strip carries MIDI rather than samples, which decides what
+    /// its meter reads and how it is drawn; see `.meter.midi`.
+    midi: bool,
     /// Gain, mute and solo, which move together and are sent together, or `None`
     /// for a strip that rides no fader at all.
     ///
@@ -755,6 +758,7 @@ impl Look {
                     style: port.style,
                     feeds: None,
                     channels: port.kind.channels(),
+                    midi: port.signal.is_midi(),
                     fader: Some(port.fader),
                     analyze: port.analyze,
                     meter: Some(port.meter),
@@ -829,6 +833,9 @@ impl Look {
                     // was tapped off the port, and the bus's width is where it
                     // is *delivered*, which the balance beside it answers for.
                     channels: from.kind.channels(),
+                    // The source's, for the reason the width is: a send carries
+                    // what was tapped off the port.
+                    midi: from.signal.is_midi(),
                     fader: Some(state.fader),
                     analyze: state.analyze,
                     meter: Some(state.meter),
@@ -872,6 +879,7 @@ impl Look {
                     style: bus.style,
                     feeds: None,
                     channels: bus.kind.channels(),
+                    midi: bus.signal.is_midi(),
                     fader: Some(bus.fader),
                     analyze: bus.analyze,
                     meter: Some(bus.meter),
@@ -910,6 +918,9 @@ impl Look {
                     style: dca.style,
                     feeds: None,
                     channels: 1,
+                    // A DCA carries no signal at all, so it is not MIDI in the
+                    // sense that would draw a yellow bar; it has no bar.
+                    midi: false,
                     fader: Some(dca.fader),
                     // Nothing passes through a DCA, so there is nothing to meter
                     // and no point to place a meter at.
@@ -963,11 +974,16 @@ impl Look {
                     Flow::Receives => (bus.name.clone(), bus.style, bus.kind.channels(), bus.fader),
                 };
 
+                // Both ends of a route carry the same thing — the matrix will
+                // not join two that do not — so either answers.
+                let midi = bus.signal.is_midi();
+
                 Look {
                     name,
                     style,
                     feeds: None,
                     channels,
+                    midi,
                     // The far end's own, which is the level that actually rides
                     // this delivery; see [`StripTarget::control`].
                     fader: Some(fader),
@@ -1021,6 +1037,8 @@ impl Look {
                     style: far.style,
                     feeds: None,
                     channels: far.kind.channels(),
+                    // Either end answers; see the bus destination above.
+                    midi: far.signal.is_midi(),
                     // The far end's own; see [`StripTarget::control`]. Read from
                     // the source's side that is the destination port's master,
                     // and from the destination's it is the source strip's fader,
@@ -3088,6 +3106,7 @@ impl Component for Strip {
                             <Meter
                                 sample_source={target.sample()}
                                 channel={channel}
+                                midi={look.midi}
                                 class={classes!((!signal).then_some("unavailable"))} />
                         }) }
                     </meters>

@@ -457,6 +457,18 @@ $meter-pitch: 10px;
 $meter-under-color: #7aff61;
 $meter-warn-color: #ffbe74;
 $meter-over-color: #ff3030;
+// And the one band a MIDI meter is read in.
+//
+// **One colour, because there are not three questions to answer.** The bands
+// above exist because a level can be too high: there is a point where headroom
+// runs out and a point where clipping starts. A MIDI event has no loudness — a
+// note's velocity is how hard it was played, and a controller has none at all —
+// so a green-to-red ladder would be three degrees of something that has one.
+//
+// Yellow because it has to be *neither* of the two readings the eye already
+// takes from a meter: not the green of a healthy level, and not the red of one
+// that is not. A channel it is safe to ignore, and unmistakably not audio.
+$meter-midi-color: #ffe14a;
 // How far a matrix header will grow to fit its longest name. A vertical header
 // is as tall as what it says, which is the point of it, but a PipeWire port
 // name runs to sixty characters and a header that honoured one of those would

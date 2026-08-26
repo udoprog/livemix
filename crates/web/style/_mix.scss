@@ -490,6 +490,24 @@ add-strip {
         transform: rotate(180deg);
     }
 
+    // **A MIDI meter is the same meter with one band.** The ladder, the rungs,
+    // the well and the dimmed scale above the bar all stay, because it has to
+    // read as a meter on the same desk as every other one — what changes is
+    // that there is nothing to be too much of. See `$meter-midi-color`.
+    //
+    // The peak marker goes with the bands: it holds the highest reading seen, and
+    // on a meter whose highest reading is *any event at all* it would stand at
+    // full from the first note and never fall again.
+    &.midi {
+        &::before {
+            background-image: linear-gradient(to top, $meter-midi-color 0 100%);
+        }
+
+        > .meter-peak {
+            display: none;
+        }
+    }
+
     // Dims the scale above the bar rather than hiding it; see
     // `$meter-unlit-color`.
     &-cover {
@@ -560,6 +578,11 @@ line-meter {
             $dark-color 0 $meter-rung,
             transparent $meter-rung $meter-pitch
         );
+    }
+
+    // `.meter.midi` said sideways; see there for why one band.
+    &.midi::before {
+        background-image: linear-gradient(to right, $meter-midi-color 0 100%);
     }
 
     // See `.meter-cover`.

@@ -400,8 +400,22 @@ pub(crate) struct MeterProps {
     /// channel of it has one bar for however many channels there are.
     #[prop_or_default]
     pub(crate) channel: Option<usize>,
+    /// Whether this reads a MIDI signal, which is drawn as one flat yellow band
+    /// with no peak marker; see `.meter.midi`.
+    ///
+    /// Passed in rather than looked up from the source. A meter renders every
+    /// frame, and what a target *carries* is fixed for its life — so asking the
+    /// model per frame would be a lookup sixty times a second, per meter, to
+    /// answer a question that cannot have changed.
+    #[prop_or_default]
+    pub(crate) midi: bool,
     #[prop_or_default]
     pub(crate) class: Classes,
+}
+
+/// What a meter is drawn with, merged once; see [`Meter::class`].
+fn meter_class(props: &MeterProps) -> Classes {
+    classes!("meter", props.midi.then_some("midi"), props.class.clone())
 }
 
 /// The vertical bar beside a fader.
@@ -430,7 +444,7 @@ impl Component for Meter {
         Self {
             stops: meter_stops(core.config.headroom, core.config.silence),
             core,
-            class: classes!("meter", ctx.props().class.clone()),
+            class: meter_class(ctx.props()),
         }
     }
 
@@ -441,8 +455,8 @@ impl Component for Meter {
     }
 
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        if ctx.props().class != old.class {
-            self.class = classes!("meter", ctx.props().class.clone());
+        if ctx.props().class != old.class || ctx.props().midi != old.midi {
+            self.class = meter_class(ctx.props());
         }
 
         true
