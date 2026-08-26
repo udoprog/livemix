@@ -327,6 +327,42 @@ impl Receiver {
         }
     }
 
+    /// Hand over at most one message, and answer whether there was one.
+    ///
+    /// **What a block of audio is read with.** A cycle plays one block, so
+    /// taking every block that is waiting would be playing all but the last of
+    /// them nowhere: what is wanted is the next one, and what is left waiting is
+    /// left waiting. A sequence of events is the opposite and uses
+    /// [`Receiver::drain`], because a cycle plays all of them.
+    pub(crate) fn drain_one(&mut self, sink: &mut dyn FnMut(&[u8])) -> bool {
+        let tail = self.inner.tail.load(Ordering::Relaxed);
+        let head = self.inner.head.load(Ordering::Acquire);
+
+        if head - tail < HEADER {
+            return false;
+        }
+
+        let mut header = [0u8; HEADER];
+        self.take(tail, &mut header);
+        let len = u16::from_le_bytes(header) as usize;
+
+        // A ring holding a header with no body behind it cannot happen; see
+        // `drain`, which answers the same question the same way.
+        if len == 0 || len > self.inner.max || head - tail < HEADER + len {
+            self.inner.tail.store(head, Ordering::Release);
+            return false;
+        }
+
+        take(&self.inner, tail + HEADER, &mut self.scratch[..len]);
+
+        self.inner
+            .tail
+            .store(tail + HEADER + len, Ordering::Release);
+
+        sink(&self.scratch[..len]);
+        true
+    }
+
     /// Copy out of the ring at an absolute position, wrapping.
     fn take(&self, at: usize, out: &mut [u8]) {
         take(&self.inner, at, out);

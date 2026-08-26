@@ -31,11 +31,65 @@ pub(crate) struct Feed {
     /// can read again. Nothing in a cycle looks at it.
     at: super::Stream,
     rx: Receiver,
+    /// Where a block of samples is read into, or empty for a stream carrying
+    /// events.
+    ///
+    /// **Read out sample by sample rather than cast.** What crosses a link is
+    /// bytes in a stated order, and two machines on a link need not agree about
+    /// which order their own memory is in — so the conversion is explicit, which
+    /// is also what makes the ring's storage need no alignment it cannot promise.
+    /// It costs one pass over a block on a path that is about to mix it.
+    ///
+    /// Allocated once, here, because the reader is the audio thread.
+    block: Vec<f32>,
 }
 
 impl Feed {
+    /// One carrying a sequence of events.
     pub(crate) fn new(at: super::Stream, rx: Receiver) -> Self {
-        Self { at, rx }
+        Self {
+            at,
+            rx,
+            block: Vec::new(),
+        }
+    }
+
+    /// One carrying blocks of `frames` samples.
+    pub(crate) fn blocks(at: super::Stream, rx: Receiver, frames: u32) -> Self {
+        Self {
+            at,
+            rx,
+            block: vec![0.0; frames as usize],
+        }
+    }
+
+    /// Whether this carries samples rather than events.
+    #[inline]
+    pub(crate) fn is_audio(&self) -> bool {
+        !self.block.is_empty()
+    }
+
+    /// Take the next block, or `None` where none has arrived.
+    ///
+    /// **One block per cycle, whatever is waiting.** A cycle plays one block, so
+    /// taking two would be playing the second one nowhere; what builds up
+    /// instead is delay, and what that delay is bounded by is the ring, which
+    /// drops the oldest when it is full. That is the drop half of this path's
+    /// stated answer to drift — see `network::drift`.
+    pub(crate) fn block(&mut self) -> Option<&[f32]> {
+        let block = &mut self.block;
+        let mut took = 0;
+
+        self.rx.drain_one(&mut |bytes| {
+            let (samples, _) = bytes.as_chunks::<4>();
+
+            for (sample, &chunk) in block.iter_mut().zip(samples) {
+                *sample = f32::from_le_bytes(chunk);
+                took += 1;
+            }
+        });
+
+        (took > 0).then(|| &self.block[..took])
     }
 
     /// Which stream it is.
@@ -75,11 +129,57 @@ impl Feed {
 pub(crate) struct Tap {
     at: super::Stream,
     tx: Sender,
+    /// Where a block of samples is written before it goes, or empty for a stream
+    /// carrying events. Converted explicitly for the reason [`Feed::block`] is.
+    block: Vec<u8>,
 }
 
 impl Tap {
+    /// One carrying a sequence of events.
     pub(crate) fn new(at: super::Stream, tx: Sender) -> Self {
-        Self { at, tx }
+        Self {
+            at,
+            tx,
+            block: Vec::new(),
+        }
+    }
+
+    /// One carrying blocks of `frames` samples.
+    pub(crate) fn blocks(at: super::Stream, tx: Sender, frames: u32) -> Self {
+        Self {
+            at,
+            tx,
+            block: vec![0; frames as usize * size_of::<f32>()],
+        }
+    }
+
+    /// Whether this carries samples rather than events.
+    #[inline]
+    pub(crate) fn is_audio(&self) -> bool {
+        !self.block.is_empty()
+    }
+
+    /// Put one block on the wire.
+    ///
+    /// A block longer than this stream was opened for is **refused**, not cut: a
+    /// short block is not quieter audio, it is a click. What changes a quantum is
+    /// the graph, and what answers a quantum that changed is the offer being
+    /// restated — until then this end says nothing rather than something wrong.
+    #[inline]
+    pub(crate) fn send_block(&mut self, samples: &[f32]) -> bool {
+        let wanted = size_of_val(samples);
+
+        if wanted > self.block.len() {
+            return false;
+        }
+
+        let (chunks, _) = self.block.as_chunks_mut::<4>();
+
+        for (chunk, &sample) in chunks.iter_mut().zip(samples) {
+            *chunk = sample.to_le_bytes();
+        }
+
+        self.tx.send(&self.block[..wanted])
     }
 
     /// Which stream it is; see [`Feed::at`].
@@ -121,6 +221,90 @@ impl EventSource for Feed {
 
 #[cfg(test)]
 mod tests {
+    use crate::network::Messages;
+
+    use super::{Feed, Tap};
+
+    /// **A block crosses whole, and comes back as the samples that went in.**
+    /// The audio seam in one assertion: what a cycle publishes on one machine is
+    /// what a cycle is handed on the other, and nothing between them knows there
+    /// was a network.
+    ///
+    /// The samples are written and read *explicitly* rather than cast, which is
+    /// what makes this true between two machines that do not agree about which
+    /// order their own memory is in — so the test is over the bytes rather than
+    /// over a pointer.
+    #[test]
+    fn a_block_crosses_whole() {
+        let stream = crate::network::Stream {
+            link: crate::network::LinkId::next(),
+            offered: crate::network::Offered::There,
+            stream: peer::StreamId::new(1),
+        };
+
+        let (tx, rx) = Messages::with_message(4 * 8 * 4, 4 * 4);
+
+        let mut tap = Tap::blocks(stream, tx, 4);
+        let mut feed = Feed::blocks(stream, rx, 4);
+
+        assert!(tap.is_audio());
+        assert!(feed.is_audio());
+
+        assert!(tap.send_block(&[0.0, 0.25, -0.5, 1.0]));
+        assert_eq!(feed.block(), Some(&[0.0, 0.25, -0.5, 1.0][..]));
+
+        // And nothing is handed over twice: a cycle plays one block, and one
+        // played again would be audio repeating for no reason anybody could see.
+        assert_eq!(feed.block(), None);
+    }
+
+    /// **One block per cycle, whatever is waiting.** A cycle plays one, so
+    /// handing over two would be playing the first nowhere — what a reader that
+    /// has fallen behind builds up is delay, and what bounds that is the ring.
+    #[test]
+    fn one_block_is_handed_over_per_cycle() {
+        let stream = crate::network::Stream {
+            link: crate::network::LinkId::next(),
+            offered: crate::network::Offered::There,
+            stream: peer::StreamId::new(1),
+        };
+
+        let (tx, rx) = Messages::with_message(4 * 8 * 4, 4 * 4);
+
+        let mut tap = Tap::blocks(stream, tx, 4);
+        let mut feed = Feed::blocks(stream, rx, 4);
+
+        assert!(tap.send_block(&[1.0, 1.0, 1.0, 1.0]));
+        assert!(tap.send_block(&[2.0, 2.0, 2.0, 2.0]));
+
+        assert_eq!(feed.block(), Some(&[1.0, 1.0, 1.0, 1.0][..]));
+        assert_eq!(feed.block(), Some(&[2.0, 2.0, 2.0, 2.0][..]));
+        assert_eq!(feed.block(), None);
+    }
+
+    /// **A block longer than the stream was opened for is refused, not cut.** A
+    /// short block is not quieter audio, it is a click — and what changes a
+    /// quantum is the graph, which answers by restating the offer.
+    #[test]
+    fn a_block_that_does_not_fit_is_refused() {
+        let stream = crate::network::Stream {
+            link: crate::network::LinkId::next(),
+            offered: crate::network::Offered::There,
+            stream: peer::StreamId::new(1),
+        };
+
+        let (tx, rx) = Messages::with_message(4 * 8 * 4, 4 * 4);
+
+        let mut tap = Tap::blocks(stream, tx, 4);
+        let mut feed = Feed::blocks(stream, rx, 4);
+
+        assert!(!tap.send_block(&[0.0; 8]));
+        assert_eq!(feed.block(), None, "half a block was played");
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
     use crate::mixer::EventSource;
     use crate::network::messages::Messages;
 

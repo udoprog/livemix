@@ -137,7 +137,7 @@ impl Offering {
                 stream: offer.stream,
             };
 
-            engine.open_own(key, offer.port, offer.accepts);
+            engine.open_own(key, offer.port, offer.accepts, offer.frames);
             keys.push(key);
         }
 

@@ -98,6 +98,12 @@ pub(crate) struct Shown {
     pub(crate) stream: peer::StreamId,
     pub(crate) name: String,
     pub(crate) midi: bool,
+    /// How many samples are in one block on it, or zero for a sequence.
+    ///
+    /// Kept because it is what the handover is sized by: a ring holding blocks
+    /// has to be built for the size of one, and that size is the far end's to
+    /// state.
+    pub(crate) frames: u32,
     pub(crate) accepts: bool,
 }
 
@@ -222,12 +228,14 @@ mod tests {
                     stream: StreamId::new(1),
                     name: "keys".to_owned(),
                     midi: true,
+                    frames: 0,
                     accepts: false,
                 },
                 Shown {
                     stream: StreamId::new(2),
                     name: "vocal".to_owned(),
                     midi: false,
+                    frames: 0,
                     accepts: false,
                 },
             ],
@@ -263,12 +271,14 @@ mod tests {
                     stream: StreamId::new(1),
                     name: "out".to_owned(),
                     midi: true,
+                    frames: 0,
                     accepts: false,
                 },
                 Shown {
                     stream: StreamId::new(2),
                     name: "in".to_owned(),
                     midi: true,
+                    frames: 0,
                     accepts: true,
                 },
             ],

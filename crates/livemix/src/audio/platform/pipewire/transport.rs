@@ -245,8 +245,8 @@ impl Transport for PipeWire<'_, '_> {
             return 0;
         };
 
-        let ob = match slot.take() {
-            Some(Taken::Node(ob, _)) => ob,
+        let (ob, port) = match slot.take() {
+            Some(Taken::Node(ob, port)) => (ob, port),
             None => return 0,
         };
 
@@ -274,6 +274,17 @@ impl Transport for PipeWire<'_, '_> {
             stride: mem::size_of::<f32>() as i32,
             flags: ChunkFlags::NONE,
         });
+
+        // **And out to whatever link this port feeds**, which is what went into
+        // the buffer and not what the mixer offered: the two differ when the
+        // buffer is shorter than the block, and a link fed the longer of them
+        // would be carrying audio this desk did not play. The sequence path
+        // above says the same thing about messages.
+        for (tapped, tap) in self.taps.iter_mut() {
+            if *tapped == port && tap.is_audio() {
+                tap.send_block(&samples[..len]);
+            }
+        }
 
         ob.have_data().stalled
     }
@@ -609,7 +620,16 @@ struct RemoteDeliveries<'a> {
 
 impl Deliveries for RemoteDeliveries<'_> {
     fn next(&mut self) -> Option<Delivery<'_>> {
-        Some(Delivery::Events(self.feed.take()?))
+        let feed = self.feed.take()?;
+
+        // **What it carries was settled when it was offered**, so this is a read
+        // rather than a decision: a stream of samples is a block like any other
+        // source hands over, and a stream of events is a sequence. Nothing below
+        // this can tell either of them from one that came off a cable.
+        match feed.is_audio() {
+            true => Some(Delivery::Block(feed.block()?)),
+            false => Some(Delivery::Events(feed)),
+        }
     }
 }
 

@@ -152,7 +152,16 @@ impl Bridge {
             };
 
             tracing::debug!(?port, ?at, "A link's stream now feeds a port");
-            self.feeds.push((port, Feed::new(at, rx)));
+
+            // What it carries was settled when it was offered, so this reads it
+            // rather than deciding it; see `Engine::frames_of`.
+            self.feeds.push((
+                port,
+                match self.engine.frames_of(at) {
+                    0 => Feed::new(at, rx),
+                    frames => Feed::blocks(at, rx, frames),
+                },
+            ));
         }
     }
 
@@ -181,7 +190,14 @@ impl Bridge {
             };
 
             tracing::debug!(?port, ?at, "A port now feeds a link's stream");
-            self.taps.push((port, Tap::new(at, tx)));
+
+            self.taps.push((
+                port,
+                match self.engine.frames_of(at) {
+                    0 => Tap::new(at, tx),
+                    frames => Tap::blocks(at, tx, frames),
+                },
+            ));
         }
     }
 }
@@ -270,6 +286,7 @@ mod tests {
             stream: peer::StreamId::new(stream),
             name: name.to_owned(),
             midi: true,
+            frames: 0,
             accepts: false,
         }
     }
@@ -279,6 +296,7 @@ mod tests {
             stream: peer::StreamId::new(stream),
             name: name.to_owned(),
             midi: true,
+            frames: 0,
             accepts: true,
         }
     }

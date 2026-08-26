@@ -33,6 +33,30 @@ use super::stream::{Arriving, LinkId, Offered, Sending, Stream};
 /// of being generous is a few kilobytes per stream on a desk with a handful.
 const STREAM_BYTES: usize = 16 * 1024;
 
+/// How many blocks of audio one stream's handover holds.
+///
+/// **Not a jitter buffer**, which is a different thing in a different place and
+/// is a setting: this is the slack between two threads that wake on different
+/// clocks, and its only job is that neither waits for the other. Eight is a few
+/// milliseconds at any quantum anybody runs.
+const STREAM_BLOCKS: usize = 8;
+
+/// The handover one stream needs, sized for what it carries.
+///
+/// A MIDI ring is sized against a *reader that missed its turn* — a cycle that
+/// overran, a task that was descheduled — and a message on it is three bytes. A
+/// ring of blocks is sized against the same thing and a message on it is a
+/// block, so the two are the same argument with a different number in it.
+fn handover(frames: u32) -> (Sender, Receiver) {
+    match frames {
+        0 => Messages::with_bytes(STREAM_BYTES),
+        frames => {
+            let block = frames as usize * size_of::<f32>();
+            Messages::with_message(block * STREAM_BLOCKS, block)
+        }
+    }
+}
+
 /// One stream arriving from a link.
 struct Inbound {
     /// What has arrived and what has not; see [`Arriving`].
@@ -107,6 +131,14 @@ pub(crate) struct Engine {
     /// How many runs out of order a stream will wait through; see
     /// [`Engine::set_jitter`].
     jitter: AtomicU32,
+    /// How many samples are in one block on each stream, or zero for a stream
+    /// carrying events.
+    ///
+    /// **What a feed and a tap are built from**, and the reason it is kept
+    /// rather than asked for again: the pass that wires them has a stream and a
+    /// port and nothing else, and what a stream carries was settled when it was
+    /// opened.
+    frames: Mutex<HashMap<Stream, u32>>,
 }
 
 /// One run, ready to go on the wire.
@@ -143,7 +175,8 @@ impl Engine {
     /// and made again is: the messages in the old handover belong to a stream
     /// that no longer exists.
     pub(crate) fn open_inbound(&self, key: Stream) -> Receiver {
-        let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
+        let (tx, rx) = handover(0);
+        self.frames.lock().insert(key, 0);
 
         self.inbound.lock().insert(
             key,
@@ -159,7 +192,8 @@ impl Engine {
 
     /// Claim a stream leaving for `peer`, answering the end to write it to.
     pub(crate) fn open_outbound(&self, key: Stream) -> Sender {
-        let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
+        let (tx, rx) = handover(0);
+        self.frames.lock().insert(key, 0);
 
         self.outbound.lock().insert(
             key,
@@ -266,6 +300,7 @@ impl Engine {
         self.claimed.lock().retain(|stream, _| stream.link != link);
         self.writing.lock().retain(|stream, _| stream.link != link);
         self.own.lock().retain(|stream, _| stream.link != link);
+        self.frames.lock().retain(|stream, _| stream.link != link);
         self.tokens.lock().retain(|_, held| *held != link);
         self.seen.lock().remove(&link);
     }
@@ -328,10 +363,12 @@ impl Engine {
             // Left alone where it is already open, because re-opening would
             // throw away whatever is waiting in it — a restatement that named
             // the same streams would drop a chord for saying nothing new.
+            self.frames.lock().insert(key, offer.frames);
+
             match offer.accepts {
                 false => {
                     inbound.entry(key).or_insert_with(|| {
-                        let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
+                        let (tx, rx) = handover(offer.frames);
                         self.claimed.lock().insert(key, rx);
 
                         Inbound {
@@ -343,7 +380,7 @@ impl Engine {
                 }
                 true => {
                     outbound.entry(key).or_insert_with(|| {
-                        let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
+                        let (tx, rx) = handover(offer.frames);
                         self.writing.lock().insert(key, tx);
 
                         Outbound {
@@ -358,6 +395,7 @@ impl Engine {
                 stream: offer.stream,
                 name: offer.name.to_owned(),
                 midi: offer.midi,
+                frames: offer.frames,
                 accepts: offer.accepts,
             });
         }
@@ -489,15 +527,16 @@ impl Engine {
     ///
     /// Left alone where it is already open, so a restatement that named the same
     /// streams does not throw away a chord for saying nothing new.
-    pub(crate) fn open_own(&self, key: Stream, port: api::PortId, accepts: bool) {
+    pub(crate) fn open_own(&self, key: Stream, port: api::PortId, accepts: bool, frames: u32) {
         self.own.lock().insert(key, (port, accepts));
+        self.frames.lock().insert(key, frames);
 
         match accepts {
             true => {
                 let mut inbound = self.inbound.lock();
 
                 inbound.entry(key).or_insert_with(|| {
-                    let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
+                    let (tx, rx) = handover(frames);
                     self.claimed.lock().insert(key, rx);
 
                     Inbound {
@@ -511,7 +550,7 @@ impl Engine {
                 let mut outbound = self.outbound.lock();
 
                 outbound.entry(key).or_insert_with(|| {
-                    let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
+                    let (tx, rx) = handover(frames);
                     self.writing.lock().insert(key, tx);
 
                     Outbound {
@@ -538,6 +577,7 @@ impl Engine {
         self.claimed.lock().retain(|stream, _| kept(stream));
         self.writing.lock().retain(|stream, _| kept(stream));
         self.own.lock().retain(|stream, _| kept(stream));
+        self.frames.lock().retain(|stream, _| kept(stream));
     }
 
     /// Issue a token for one link, which is what lets it feed this machine's
@@ -576,6 +616,13 @@ impl Engine {
     /// anything else being read.
     pub(crate) fn link_of(&self, token: u64) -> Option<LinkId> {
         self.tokens.lock().get(&token).copied()
+    }
+
+    /// How many samples are in one block on a stream, or zero for one carrying
+    /// events.
+    #[inline]
+    pub(crate) fn frames_of(&self, key: Stream) -> u32 {
+        self.frames.lock().get(&key).copied().unwrap_or(0)
     }
 
     /// Which of this desk's ports each stream this end offered was offered for.
