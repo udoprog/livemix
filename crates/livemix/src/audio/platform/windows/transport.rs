@@ -894,7 +894,7 @@ impl Ports {
     /// **A fresh port every time, even on a channel that already has one.** That
     /// is the whole of the split: the caller decides that a channel is worth
     /// another port, and this never folds two asks into one.
-    fn bind(&mut self, direction: api::Direction, at: usize, channel: usize) -> PortIndex {
+    fn allocate(&mut self, direction: api::Direction, at: usize, channel: usize) -> PortIndex {
         let ports = self.side(direction);
         let index = PortIndex::new(ports.len() as u32);
         ports.push((at, channel));
@@ -990,7 +990,7 @@ impl Endpoints {
     ///
     /// No port comes with it: a port is what a *binding* gets, so an endpoint
     /// nothing is patched to is opened, clocked and drained without ever being
-    /// visited. See [`Endpoints::bind`].
+    /// visited. See [`Endpoints::port_for`].
     pub(super) fn add_input(&mut self, endpoint: String, carried: Carried) -> usize {
         let Carried { stream, buffering } = carried;
 
@@ -1134,7 +1134,7 @@ impl Endpoints {
     ///
     /// `None` where the endpoint has no such channel, which is a rule naming a
     /// channel of a device that has since been replaced by one with fewer.
-    pub(super) fn bind(
+    pub(super) fn port_for(
         &mut self,
         direction: api::Direction,
         at: usize,
@@ -1149,7 +1149,7 @@ impl Endpoints {
             return None;
         }
 
-        Some(self.ports.bind(direction, at, channel))
+        Some(self.ports.allocate(direction, at, channel))
     }
 
     /// Whether an endpoint is open here and still answering, by what it was
@@ -2200,8 +2200,8 @@ mod tests {
     fn a_channel_may_be_bound_more_than_once() {
         let mut ports = Ports::default();
 
-        let first = ports.bind(api::Direction::Input, 0, 1);
-        let second = ports.bind(api::Direction::Input, 0, 1);
+        let first = ports.allocate(api::Direction::Input, 0, 1);
+        let second = ports.allocate(api::Direction::Input, 0, 1);
 
         assert_ne!(first, second, "the second patch took the first one's port");
 
@@ -2452,8 +2452,8 @@ mod tests {
     fn the_two_directions_count_from_zero_apiece() {
         let mut ports = Ports::default();
 
-        let capture = ports.bind(api::Direction::Input, 0, 0);
-        let render = ports.bind(api::Direction::Output, 0, 0);
+        let capture = ports.allocate(api::Direction::Input, 0, 0);
+        let render = ports.allocate(api::Direction::Output, 0, 0);
 
         assert_eq!(capture, render);
         assert_eq!(ports.inputs.len(), 1);

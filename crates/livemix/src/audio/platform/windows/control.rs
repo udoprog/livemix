@@ -394,7 +394,7 @@ impl Control {
         // every strip channel has a graph port of its own — so the second patch
         // took the first one's audio and left its cell ticked over silence. That
         // was refused and logged here; there is nothing left to refuse. See
-        // `Endpoints::bind`.
+        // `Endpoints::port_for`.
         for (binding, index) in bindings {
             let index = *index;
 

@@ -948,7 +948,7 @@ impl<'a> AudioBackend<'a> {
         // channel. That is what lets two strips share an endpoint channel: they
         // get a port each, and the mixer goes on resolving one port to one strip
         // channel — which is what it does on PipeWire, where each strip channel
-        // has a graph port of its own. See `Endpoints::bind`.
+        // has a graph port of its own. See `Endpoints::port_for`.
         let mut bound = Vec::with_capacity(bindings.len());
 
         for binding in bindings {
@@ -956,7 +956,7 @@ impl<'a> AudioBackend<'a> {
                 continue;
             };
 
-            let Some(index) = endpoints.bind(binding.direction, at, binding.endpoint_channel)
+            let Some(index) = endpoints.port_for(binding.direction, at, binding.endpoint_channel)
             else {
                 tracing::warn!(
                     endpoint = %binding.endpoint,
