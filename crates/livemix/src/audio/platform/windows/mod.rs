@@ -900,6 +900,14 @@ impl<'a> AudioBackend<'a> {
     /// One that the machine does not have is left out rather than stopping the
     /// walk: a rule naming an interface that is not plugged in today is not a
     /// reason to give the clock to nothing.
+    ///
+    /// **The system default first, where it is one of them.** The clock
+    /// endpoint is the one written 1:1 and bit-exact; every other render device
+    /// is drift-resampled into. Bindings come sorted by endpoint identifier,
+    /// which on Windows is a GUID, so with speakers and an interface both
+    /// patched the clean path went to whichever had the smaller GUID — and
+    /// swapped if the interface was replaced. What the machine is set to play
+    /// through is the best answer a desk with several outputs has.
     fn clock_candidates(&self, bindings: &[Binding]) -> Vec<Endpoint> {
         let mut candidates: Vec<Endpoint> = Vec::new();
         let mut seen = HashSet::new();
@@ -915,6 +923,13 @@ impl<'a> AudioBackend<'a> {
 
             if let Ok(endpoint) = self.devices.by_id(&binding.endpoint, Flow::Render) {
                 candidates.push(endpoint);
+            }
+        }
+
+        if let Ok(default) = self.devices.default(Flow::Render) {
+            if let Some(at) = candidates.iter().position(|e| e.id == default.id) {
+                // To the front, with the rest left in the order they came.
+                candidates[..=at].rotate_right(1);
             }
         }
 
