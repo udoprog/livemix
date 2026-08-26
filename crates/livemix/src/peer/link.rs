@@ -89,6 +89,12 @@ struct Link {
 impl Links {
     /// Start what is missing, stop what is gone, and restart what has moved.
     fn reconcile(&mut self, shared: &Shared) {
+        // **Handed to the engine rather than read by it**, because it is asked
+        // once per arriving run: reading a stored row on that path would be a
+        // lock and a decode per message. Set on every pass, which is what this
+        // pass is for — it compares rather than reacting to which row moved.
+        self.engine.set_jitter(shared.shared().peer_config().jitter);
+
         let wanted = shared
             .shared()
             .peers()

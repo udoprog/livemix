@@ -278,6 +278,11 @@ nothing but a codec.
 - One exchange settles both directions (`peer::Datagrams`), because the answering
   end of a websocket cannot ask a question. Neither end sends its own address:
   each already knows where the other is.
+- **The jitter buffer (`network::jitter`) sits in front of `Arriving`**, not
+  inside it: a run that took the long way round arrived fine, so what the
+  counters see must be the order the network would have delivered — otherwise one
+  reorder is counted as a loss *and* a late arrival. Depth is in runs, zero by
+  default, and only worth setting where datagrams are.
 - **A quiet link has nothing to notice with**, so one that has said nothing
   lately sends an empty datagram, and one that hears nothing for `fast::WINDOW`
   goes back to the control socket and says so on the peer row. Never silently.

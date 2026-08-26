@@ -586,6 +586,7 @@ mod tests {
             name: None,
             machine: None,
             datagrams: None,
+            jitter: 0,
         }
     }
 

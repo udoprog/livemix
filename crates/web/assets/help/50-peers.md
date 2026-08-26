@@ -109,3 +109,13 @@ anything at all.
 If nothing arrives — a rule nobody opened, a network that drops them — the link
 goes back to the ordinary path on its own and stops showing **Datagrams** beside
 the peer. It keeps working the whole time; what changes is only how fast.
+
+**Wait for late blocks**, beside it, is the other half of that trade. Datagrams
+can arrive in a different order from the one they were sent in, and a block that
+took a different way round has arrived perfectly well — it is just late. Waiting
+puts it back in place; not waiting throws it away.
+
+Waiting costs that much delay whether or not the block turns up. None is right on
+one switch, where nothing reorders; a little is right across a building. It is
+offered only where datagrams are, because nothing arrives out of order on the
+ordinary path.

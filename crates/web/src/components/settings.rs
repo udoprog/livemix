@@ -36,6 +36,14 @@ use yew::prelude::*;
 /// this setting exists to let somebody write.
 const DATAGRAM_PORT: u16 = 8141;
 
+/// The depths the page offers, which is not every number it could hold.
+///
+/// A few, because what somebody is choosing is a *feel* rather than a quantity —
+/// none, a little, a lot — and a field where any number can be typed is a field
+/// where the answer to "what should this be" is "try some". The row holds
+/// whatever it is given; this is what a press can reach.
+const JITTER_DEPTHS: [u32; 4] = [0, 2, 4, 8];
+
 use crate::Global;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
@@ -249,6 +257,8 @@ pub(crate) enum Msg {
     SetMidiAdvertise(api::MidiDeviceId, bool),
     /// Whether this machine takes datagrams, and so which port to open.
     SetDatagrams(bool),
+    /// How many runs out of order an arriving stream will wait through.
+    SetJitter(u32),
     /// Whether this desk listens to one device on another machine.
     Subscribe(api::MachineId, api::MidiDeviceId, bool),
     /// And whether it is asking to drive it as well as hear it.
@@ -983,15 +993,15 @@ impl Component for Settings {
             // because a firewall rule written against a port that moves is a rule
             // that stops working at the next restart. Somebody who needs another
             // edits the row.
-            Msg::SetDatagrams(on) => {
-                let mut mine = self
-                    .global
-                    .configs()
-                    .borrow()
-                    .get(&api::PeerConfig::KEY)
-                    .and_then(api::PeerConfig::decode)
-                    .unwrap_or_default();
+            Msg::SetJitter(depth) => self.edit_peer_config(|mine| {
+                if mine.jitter == depth {
+                    return false;
+                }
 
+                mine.jitter = depth;
+                true
+            }),
+            Msg::SetDatagrams(on) => self.edit_peer_config(|mine| {
                 let wanted = on.then_some(DATAGRAM_PORT);
 
                 if mine.datagrams == wanted {
@@ -999,16 +1009,8 @@ impl Component for Settings {
                 }
 
                 mine.datagrams = wanted;
-
-                let Some(payload) = mine.encode() else {
-                    return false;
-                };
-
-                self.global
-                    .set_config(api::PeerConfig::KEY, payload, api::PeerConfig::SCOPE);
-
                 true
-            }
+            }),
             Msg::SetMidiAdvertise(id, advertise) => self.edit_midi_device(id, |device| {
                 if device.advertise == advertise {
                     return false;
@@ -1953,6 +1955,40 @@ impl Settings {
             )
         };
 
+        // Beside the port, because it is only worth setting where datagrams
+        // are: nothing arrives out of order on the control socket, so a buffer
+        // there would hold nothing and cost the holding.
+        let jitter = mine.datagrams.is_some().then(|| {
+            let depth = mine.jitter;
+
+            self.field(
+                "peers-jitter",
+                "peers-jitter-hint",
+                html! {
+                    <div class="form-reading-row">
+                        {for JITTER_DEPTHS.iter().map(|&which| {
+                            let set = link.callback(move |_: MouseEvent| Msg::SetJitter(which));
+
+                            html! {
+                                <button
+                                    type="button"
+                                    class={classes!("btn", (depth == which).then_some("pressed"))}
+                                    data-test={format!("peers-jitter-{which}")}
+                                    aria-pressed={(depth == which).to_string()}
+                                    onclick={set}
+                                >
+                                    {match which {
+                                        0 => self.l10n.text("peers-jitter-none"),
+                                        which => AttrValue::from(which.to_string()),
+                                    }}
+                                </button>
+                            }
+                        })}
+                    </div>
+                },
+            )
+        });
+
         let states = self.global.peers().borrow();
 
         let rows = peers.into_iter().map(|(id, peer)| {
@@ -2064,6 +2100,7 @@ impl Settings {
 
                 {own_key}
                 {datagrams}
+                {jitter}
 
                 <div class="form-heading">{self.l10n.text("peers-joined")}</div>
                 {for rows}
@@ -2897,6 +2934,33 @@ impl Settings {
 
         self.global
             .set_config(key, payload, api::Subscription::SCOPE);
+        true
+    }
+
+    /// One editor for every field of this machine's own peer row, for the reason
+    /// [`Self::edit_midi_device`] is one: read the row back, move one thing,
+    /// write the whole row. Several settings share this row, so an editor that
+    /// built a fresh one would be a press on either clobbering the other.
+    fn edit_peer_config(&self, edit: impl FnOnce(&mut api::PeerConfig) -> bool) -> bool {
+        let mut mine = self
+            .global
+            .configs()
+            .borrow()
+            .get(&api::PeerConfig::KEY)
+            .and_then(api::PeerConfig::decode)
+            .unwrap_or_default();
+
+        if !edit(&mut mine) {
+            return false;
+        }
+
+        let Some(payload) = mine.encode() else {
+            return false;
+        };
+
+        self.global
+            .set_config(api::PeerConfig::KEY, payload, api::PeerConfig::SCOPE);
+
         true
     }
 

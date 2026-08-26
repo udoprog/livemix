@@ -760,6 +760,10 @@ peers-hint-detail = A link is one link and it is set up from one side: type the 
 peers-trust = A key keeps the wrong mixer out. It does not make the link private.
 peers-trust-detail = It stops another livemix joining by accident and stops a stray process on the network feeding you signal. It travels in the clear, so anything that can watch the network can read what crosses the link. livemix is built for a local network you trust, such as a stage or a studio, and not for the open internet.
 # The fast path, switched on where datagrams arrive.
+# The jitter buffer, offered only where datagrams are.
+peers-jitter = Wait for late blocks
+peers-jitter-hint = How many blocks out of order a link will wait through before giving up on one. Waiting costs that much delay whether or not the block turns up; not waiting loses it when it was merely late and took a different way round the network. None is right on one switch; a little is right across a building.
+peers-jitter-none = None
 peers-fast = Datagrams
 peers-fast-hint = Signal is going straight to this peer rather than over the connection the browser uses. A link that asked for this and found nothing arriving goes back to the ordinary path on its own, and this stops being shown.
 peers-datagrams = Take datagrams

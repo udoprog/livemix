@@ -17,6 +17,8 @@
 
 use std::collections::HashMap;
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use parking_lot::Mutex;
 use peer::StreamId;
 
@@ -35,6 +37,13 @@ const STREAM_BYTES: usize = 16 * 1024;
 struct Inbound {
     /// What has arrived and what has not; see [`Arriving`].
     arriving: Arriving,
+    /// What is being held for something earlier; see [`super::jitter::Jitter`].
+    ///
+    /// Per stream rather than per link, because what is out of order is out of
+    /// order with respect to *its own* sequence: two streams on one link are two
+    /// numberings and holding one for the other would be waiting on something
+    /// that was never coming.
+    jitter: super::jitter::Jitter,
     /// The writing end of the handover. The reading end is the audio thread's.
     tx: Sender,
 }
@@ -95,6 +104,9 @@ pub(crate) struct Engine {
     /// that a firewall ate — the only end that knows is the one receiving, and
     /// this is what it knows it by. See `network::fast`.
     seen: Mutex<HashMap<LinkId, std::time::Instant>>,
+    /// How many runs out of order a stream will wait through; see
+    /// [`Engine::set_jitter`].
+    jitter: AtomicU32,
 }
 
 /// One run, ready to go on the wire.
@@ -137,6 +149,7 @@ impl Engine {
             key,
             Inbound {
                 arriving: Arriving::default(),
+                jitter: super::jitter::Jitter::default(),
                 tx,
             },
         );
@@ -219,7 +232,35 @@ impl Engine {
     /// socket it was offered on: what is waiting in a handover belongs to a
     /// conversation that has ended, and delivering it when the link comes back
     /// would be playing a chord from before the outage.
+    /// Let go of what every stream on one link was holding for something
+    /// earlier.
+    ///
+    /// **Delivered rather than dropped.** Those runs arrived: they are signal,
+    /// and losing them because the link ended a moment later would be losing it
+    /// to tidiness. Called before the tables go, so what is released still has
+    /// somewhere to go.
+    fn flush(&self, link: LinkId) {
+        let mut inbound = self.inbound.lock();
+        let mut ready = Vec::new();
+
+        for (stream, entry) in inbound.iter_mut() {
+            if stream.link != link {
+                continue;
+            }
+
+            entry.jitter.flush(&mut ready);
+
+            for (seq, messages) in ready.drain(..) {
+                if entry.arriving.take(seq) {
+                    entry.tx.send_run(&messages);
+                }
+            }
+        }
+    }
+
     pub(crate) fn close(&self, link: LinkId) {
+        self.flush(link);
+
         self.inbound.lock().retain(|stream, _| stream.link != link);
         self.outbound.lock().retain(|stream, _| stream.link != link);
         self.claimed.lock().retain(|stream, _| stream.link != link);
@@ -274,6 +315,7 @@ impl Engine {
 
                         Inbound {
                             arriving: Arriving::default(),
+                            jitter: super::jitter::Jitter::default(),
                             tx,
                         }
                     });
@@ -326,6 +368,7 @@ impl Engine {
     /// offered at the same instant, and a withdrawal in flight past a run is
     /// ordinary weather.
     pub(crate) fn carried(&self, link: LinkId, frame: &peer::Frame<'_>) {
+        let depth = self.jitter.load(Ordering::Relaxed);
         let mut inbound = self.inbound.lock();
 
         let Some(entry) = inbound.get_mut(&Stream {
@@ -338,11 +381,31 @@ impl Engine {
             return;
         };
 
-        if !entry.arriving.take(frame.seq) {
-            return;
-        }
+        // **Ordered before it is counted.** A run that took the long way round
+        // arrived fine, so what `Arriving` should see is the order the network
+        // would have delivered had it taken one way — otherwise every reorder is
+        // counted as a run lost and a run late, which is two faults for
+        // something that was neither. See `network::jitter`.
+        let mut ready = Vec::new();
+        entry
+            .jitter
+            .take(depth, frame.seq, frame.messages, &mut ready);
 
-        entry.tx.send_run(frame.messages);
+        for (seq, messages) in ready {
+            if entry.arriving.take(seq) {
+                entry.tx.send_run(&messages);
+            }
+        }
+    }
+
+    /// How many runs out of order a stream will wait through.
+    ///
+    /// **Set from the stored row rather than read from it here**, because this
+    /// is asked once per arriving run and reading configuration on that path
+    /// would be a lock and a decode per message. See `api::PeerConfig::jitter`.
+    pub(crate) fn set_jitter(&self, depth: u32) {
+        self.jitter
+            .store(depth.min(super::jitter::MAX_DEPTH), Ordering::Relaxed);
     }
 
     /// Build the next run for every stream leaving for `peer`.
@@ -418,6 +481,7 @@ impl Engine {
 
                     Inbound {
                         arriving: Arriving::default(),
+                        jitter: super::jitter::Jitter::default(),
                         tx,
                     }
                 });
@@ -596,6 +660,119 @@ mod tests {
         let mut out = Vec::new();
         rx.drain(&mut |message| out.push(message.to_vec()));
         out
+    }
+
+    /// **A run that took the long way round is put back in place**, and only
+    /// where somebody asked for it to be. The whole of what the jitter buffer
+    /// buys, asserted through the engine rather than the buffer alone: what
+    /// matters is that everything downstream sees the order the network would
+    /// have delivered, and that nothing sees it twice.
+    #[test]
+    fn a_reordered_run_is_put_back_in_place() {
+        let engine = Engine::default();
+        let link = LinkId::next();
+        let stream = StreamId::new(4);
+
+        let mut rx = engine.open_inbound(theirs(link, stream));
+
+        let mut carried = |seq: u64, note: u8| {
+            engine.carried(
+                link,
+                &peer::Frame {
+                    stream,
+                    mine: true,
+                    seq,
+                    messages: &[3, 0, 0x90, note, 100],
+                },
+            );
+        };
+
+        // With no depth, which is what every link has until somebody asks: the
+        // late one is older than what has played and is dropped, because
+        // sounding it now would be a note in the wrong place.
+        carried(1, 60);
+        carried(3, 64);
+        carried(2, 62);
+
+        assert_eq!(
+            drained(&mut rx),
+            [vec![0x90, 60, 100], vec![0x90, 64, 100]],
+            "a run arrived out of order and was played out of order"
+        );
+
+        // And with room to wait, the same three arrive as a chord in order.
+        engine.set_jitter(4);
+
+        let link = LinkId::next();
+        let mut rx = engine.open_inbound(theirs(link, stream));
+
+        let mut carried = |seq: u64, note: u8| {
+            engine.carried(
+                link,
+                &peer::Frame {
+                    stream,
+                    mine: true,
+                    seq,
+                    messages: &[3, 0, 0x90, note, 100],
+                },
+            );
+        };
+
+        carried(1, 60);
+        carried(3, 64);
+        carried(2, 62);
+
+        assert_eq!(
+            drained(&mut rx),
+            [
+                vec![0x90, 60, 100],
+                vec![0x90, 62, 100],
+                vec![0x90, 64, 100]
+            ]
+        );
+    }
+
+    /// And what is being waited on when a link goes is delivered rather than
+    /// dropped: those runs arrived, and losing them because the conversation
+    /// ended a moment later would be losing signal to tidiness.
+    #[test]
+    fn what_a_closing_link_was_waiting_on_is_delivered() {
+        let engine = Engine::default();
+        engine.set_jitter(4);
+
+        let link = LinkId::next();
+        let stream = StreamId::new(4);
+
+        let mut rx = engine.open_inbound(theirs(link, stream));
+
+        // The second never comes, so the third waits.
+        engine.carried(
+            link,
+            &peer::Frame {
+                stream,
+                mine: true,
+                seq: 1,
+                messages: &[3, 0, 0x90, 60, 100],
+            },
+        );
+
+        engine.carried(
+            link,
+            &peer::Frame {
+                stream,
+                mine: true,
+                seq: 3,
+                messages: &[3, 0, 0x80, 60, 0],
+            },
+        );
+
+        assert_eq!(drained(&mut rx), [vec![0x90, 60, 100]]);
+
+        engine.close(link);
+
+        // The note-off, which is exactly the message that must not be thrown
+        // away: what it leaves behind is a note nobody stops.
+        assert_eq!(drained(&mut rx), [vec![0x80, 60, 0]]);
     }
 
     /// **One number, two pipes.** Both ends number the streams they offer from

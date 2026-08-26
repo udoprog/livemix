@@ -51,6 +51,8 @@ struct Stored<'de> {
     machine: Option<MachineId>,
     #[musli(default, skip_encoding_if = is_default)]
     datagrams: Option<u16>,
+    #[musli(default, skip_encoding_if = is_default)]
+    jitter: u32,
 }
 
 /// This machine, as another livemix sees it.
@@ -84,6 +86,23 @@ pub struct PeerConfig {
     /// What may feed it is settled over `/peer` — the socket that has already
     /// checked a key — and never here. See `livemix::network::datagram`.
     pub datagrams: Option<u16>,
+    /// How many runs out of order an arriving stream will wait through.
+    ///
+    /// **The trade is latency against dropouts, and only the person listening
+    /// knows which way they want it.** Waiting for a run that has not come costs
+    /// the time it is waited for whether or not it turns up; not waiting loses
+    /// the run when it was merely late. There is no answer that is right for a
+    /// desk on one switch and a desk across a building both.
+    ///
+    /// Zero is none, which is the default and what every link did before this
+    /// existed: nothing arrives out of order on the control socket, so a buffer
+    /// there would hold nothing and cost the holding. It is worth setting only
+    /// where datagrams are, which is why it sits beside that port.
+    ///
+    /// Counted in runs rather than in milliseconds, because a run is one
+    /// wakeup's worth and the two are only the same unit once a run is a block
+    /// of audio. See `livemix::network::jitter`.
+    pub jitter: u32,
     /// What *is* the identity; see [`MachineId`].
     ///
     /// `None` is a machine that has not generated one yet, which is the same
@@ -126,6 +145,7 @@ impl PeerConfig {
             name: stored.name.map(str::to_owned),
             machine: stored.machine,
             datagrams: stored.datagrams,
+            jitter: stored.jitter,
         })
     }
 
@@ -136,6 +156,7 @@ impl PeerConfig {
             name: self.name.as_deref(),
             machine: self.machine,
             datagrams: self.datagrams,
+            jitter: self.jitter,
         })
     }
 }
@@ -198,6 +219,7 @@ mod tests {
             name: Some("stage left".to_owned()),
             machine: Some(MachineId::new(0x1f)),
             datagrams: Some(8141),
+            jitter: 3,
         };
 
         let value = config.encode().unwrap();
@@ -223,6 +245,7 @@ mod tests {
             name: None,
             machine: None,
             datagrams: None,
+            jitter: 0,
         };
 
         assert!(config.admits("hunter2"));

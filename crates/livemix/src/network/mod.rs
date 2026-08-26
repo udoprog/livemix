@@ -71,6 +71,10 @@ pub(crate) use self::remote::{Shown, port_of, publish};
 #[allow(dead_code, reason = "sent once a link agrees to the fast path")]
 mod datagram;
 
+// Holding a run back so a later one can be waited for, which is what a path
+// that can reorder needs and what one that cannot has no use for.
+mod jitter;
+
 // The socket they arrive on, and the one they leave from.
 #[allow(dead_code, reason = "sent once a link agrees to the fast path")]
 mod fast;
