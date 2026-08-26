@@ -1,8 +1,10 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use api::{
-    AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, Rule, Style,
+    AudioBackendKind, ChainHost, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId,
+    Rule, Style,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
@@ -12,7 +14,7 @@ use crate::Global;
 use crate::components::{Channel, SampleSource, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
-use crate::ui::{GraphFilter, OpenWindows, RulesFilter, WindowKind};
+use crate::ui::{GraphFilter, OpenWindows, Opened, RulesFilter, WindowKind};
 
 /// A row in the matrix: one port out in the graph, and the node that owns it.
 ///
@@ -98,6 +100,37 @@ fn cell_at(
     cell
 }
 
+/// What one *column* says, which for a collapsed port is the most specific
+/// thing any of the channels under it says.
+///
+/// **Most specific, not most common.** The states are not equal answers: a
+/// pairing held by a rule that names more than this port is the one thing a
+/// press here must not quietly change, so it outranks everything and the press
+/// opens the rules window. An exact link outranks a hand-made one for the same
+/// reason a tick outranks a question mark: it is what livemix itself put there,
+/// and it is what a press can take away again.
+fn cell_over(
+    graph_links: &BTreeMap<GraphLinkId, GraphLink>,
+    foreign: &HashMap<(PortId, u32, GlobalId), GlobalId>,
+    endpoint: &Endpoint<'_>,
+    port: PortId,
+    channel: Option<u32>,
+    channels: usize,
+) -> Cell {
+    let mut out = Cell::Open;
+
+    for channel in span(channel, channels) {
+        out = match (out, cell_at(graph_links, foreign, endpoint, port, channel)) {
+            (Cell::ByRule(id), _) | (_, Cell::ByRule(id)) => Cell::ByRule(id),
+            (Cell::Exact(id), _) | (_, Cell::Exact(id)) => Cell::Exact(id),
+            (Cell::Foreign, _) | (_, Cell::Foreign) => Cell::Foreign,
+            (Cell::Open, Cell::Open) => Cell::Open,
+        };
+    }
+
+    out
+}
+
 /// How many links are written on one channel of one livemix port.
 ///
 /// **Links, not endpoints.** One rule reaching five devices is one thing
@@ -181,14 +214,37 @@ fn backend_group(node: &GraphNode) -> (usize, &str) {
 /// of its axes the same way.
 struct Column {
     port: PortId,
-    channel: u32,
-    /// Which channel of the port this is, on its own.
-    side: String,
-    /// What the port is called, which the head over the run says.
+    /// Which channel of the port this stands for, or `None` for the whole of a
+    /// port that has not been opened out.
+    ///
+    /// **A port is one column until it is opened**, exactly as a thing on an
+    /// axis of the routing matrix is one line until it is: a desk of stereo
+    /// ports was a patchbay with twice as many columns as it had strips, and
+    /// wiring a stereo device into one of them was two presses in two columns
+    /// that are only ever pressed together. See [`Opened`].
+    channel: Option<u32>,
+    /// What this column is called: which channel of the port it is, or the
+    /// port's own name where it stands for the whole of it.
+    label: String,
+    /// What the port is called, which the head over an opened run says.
     name: String,
-    /// How many channels the port has, and so how far that head reaches.
+    /// How many channels the port has, and so how far that head reaches and how
+    /// many links a press on a collapsed column writes.
     channels: usize,
     style: Style,
+}
+
+/// The channels one column covers: the one it names, or the whole of the port
+/// where it has not been opened out.
+///
+/// The same answer the routing matrix's own `span` gives, for the same reason:
+/// a collapsed line stands for every channel under it, whether it is being read
+/// or pressed.
+fn span(channel: Option<u32>, channels: usize) -> std::ops::Range<u32> {
+    match channel {
+        Some(channel) => channel..channel + 1,
+        None => 0..channels as u32,
+    }
 }
 
 /// What a press on a cell turns out to mean, once the model has been asked.
@@ -196,9 +252,13 @@ struct Column {
 /// Named so that the borrows the question needed are let go of before the answer
 /// is acted on: every one of these writes to the model.
 enum Action {
-    Remove(GraphLinkId),
+    /// Every link the press takes away, which is one per channel the column
+    /// covers: a collapsed run is unwired as one thing, exactly as it is wired
+    /// as one thing.
+    Remove(Vec<GraphLinkId>),
     Show(GraphLinkId),
-    Add(Rule),
+    /// The rule to write, and the channels to write it on.
+    Add(Rule, Vec<u32>),
 }
 
 /// What a cell in the matrix currently says.
@@ -237,14 +297,24 @@ pub(crate) enum Msg {
     /// held by a wider one opens the rules window rather than quietly deleting
     /// or narrowing what somebody wrote.
     Cell {
-        /// The livemix port and channel the column stands for.
+        /// The livemix port the column stands for, and which channel of it —
+        /// or the whole of it, where the column has not been opened out. A
+        /// press on a collapsed column is a press on every channel under it.
         port: PortId,
-        channel: u32,
+        channel: Option<u32>,
         /// The graph port the row stands for, by the id the daemon gave it.
         endpoint: GlobalId,
     },
     /// Narrow this window to one of livemix's own ports.
     Filter(PortId),
+    /// Open one port out into its channels, or put them back.
+    ///
+    /// Reported up rather than kept here, like everything else a window is
+    /// showing: the layout is the session's, so a port opened here is opened on
+    /// every screen looking through this window and is still open the next time
+    /// the window is. The same press, the same set and the same storage the
+    /// routing matrix uses; see [`Opened`].
+    ToggleOpen(Opened),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -261,6 +331,18 @@ pub(crate) struct Props {
     /// routing matrix to one bus, and is what the strip's own button asks for.
     #[prop_or(PortId::EMPTY)]
     pub(crate) filter_port: PortId,
+    /// Which of livemix's ports are opened out into their channels; see
+    /// [`Opened`].
+    ///
+    /// A starting point rather than a controlled value (what is unfolded is this
+    /// matrix's own business while it is up), but every change is reported back
+    /// through [`Self::onopen`], so what the window remembers is what the matrix
+    /// decided.
+    #[prop_or_default]
+    pub(crate) open: Rc<BTreeSet<Opened>>,
+    /// Reports what is opened out now, so the window can remember it.
+    #[prop_or_default]
+    pub(crate) onopen: Callback<Rc<BTreeSet<Opened>>>,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
@@ -282,7 +364,14 @@ pub(crate) struct GraphLinks {
     /// A press names its two ends and nothing else now (see [`Msg::Cell`]), so
     /// it is the same press for as long as that cell is there. The same memo the
     /// routing matrix keeps, for the same reason.
-    presses: RefCell<HashMap<(PortId, u32, GlobalId), Callback<()>>>,
+    presses: RefCell<HashMap<(PortId, Option<u32>, GlobalId), Callback<()>>>,
+    /// Which of livemix's ports are opened out into their channels.
+    ///
+    /// Held here as well as reported up, the way the routing matrix holds the
+    /// same set: this is what the columns are built from, and the window's row
+    /// is what it is adopted from whenever that moves — another screen opening
+    /// a port, or this window being rebuilt from a stored arrangement.
+    open: BTreeSet<Opened>,
 }
 
 impl Component for GraphLinks {
@@ -319,12 +408,24 @@ impl Component for GraphLinks {
             open_windows,
             _open_windows_handle,
             presses: RefCell::new(HashMap::new()),
+            open: (*ctx.props().open).clone(),
         }
     }
 
     #[inline]
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        ctx.props().ready != old.ready
+        // Adopted rather than reported back: it is already what the window
+        // recorded. This is how a port opened on another screen arrives, and how
+        // a window rebuilt from a stored arrangement comes up unfolded as far as
+        // it was left.
+        let opened = ctx.props().open != old.open;
+
+        if opened {
+            self.open = (*ctx.props().open).clone();
+        }
+
+        opened
+            || ctx.props().ready != old.ready
             || ctx.props().direction != old.direction
             || ctx.props().filter_port != old.filter_port
     }
@@ -367,22 +468,53 @@ impl Component for GraphLinks {
                     node,
                 };
 
-                let acted = match cell_at(&graph_links, &foreign, &endpoint, port, channel) {
-                    Cell::Exact(id) => Some(Action::Remove(id)),
-                    // Not undone here: the rule that made this connection names
-                    // other ports too, and unticking one of them would be
-                    // deleting or narrowing something somebody wrote. The rules
-                    // window is where that is done, so that is where this goes,
-                    // opened on the rule that answers for this cell.
-                    Cell::ByRule(link) => Some(Action::Show(link)),
-                    // **Adopting is the same press as making one**, and that is
-                    // the whole of it here: the rule goes in, and the server
-                    // takes the hand-made link down as it makes the rule's own.
-                    // Nothing asks for the removal from this end — a client that
-                    // did would be undoing somebody's wiring on the strength of
-                    // a rule the server has not accepted yet.
-                    Cell::Open | Cell::Foreign => endpoint.exact().map(Action::Add),
-                };
+                // Read when the press arrives rather than carried with it, like
+                // everything else about a cell here: how wide the port is is the
+                // model's answer at this moment, and a column drawn before it
+                // was widened is not a reason to write half its channels.
+                let channels = self
+                    .global
+                    .ports()
+                    .borrow()
+                    .get(&port)
+                    .map_or(1, |port| port.kind.channels());
+
+                let acted =
+                    match cell_over(&graph_links, &foreign, &endpoint, port, channel, channels) {
+                        // Every exact link the column covers, since what is being
+                        // unwired is the column: a collapsed run that came on with
+                        // one press goes off with one.
+                        Cell::Exact(_) => Some(Action::Remove(
+                            span(channel, channels)
+                                .filter_map(|channel| {
+                                    match cell_at(&graph_links, &foreign, &endpoint, port, channel)
+                                    {
+                                        Cell::Exact(id) => Some(id),
+                                        _ => None,
+                                    }
+                                })
+                                .collect(),
+                        )),
+                        // Not undone here: the rule that made this connection names
+                        // other ports too, and unticking one of them would be
+                        // deleting or narrowing something somebody wrote. The rules
+                        // window is where that is done, so that is where this goes,
+                        // opened on the rule that answers for this cell.
+                        Cell::ByRule(link) => Some(Action::Show(link)),
+                        // **Adopting is the same press as making one**, and that is
+                        // the whole of it here: the rule goes in, and the server
+                        // takes the hand-made link down as it makes the rule's own.
+                        // Nothing asks for the removal from this end — a client that
+                        // did would be undoing somebody's wiring on the strength of
+                        // a rule the server has not accepted yet.
+                        // On every channel the column covers, which for a collapsed
+                        // stereo port is what "wire this device into this strip"
+                        // means: the same fold the routing matrix writes when a
+                        // collapsed tick joins two things the obvious way.
+                        Cell::Open | Cell::Foreign => endpoint
+                            .exact()
+                            .map(|rule| Action::Add(rule, span(channel, channels).collect())),
+                    };
 
                 drop(graph_ports);
                 drop(graph_nodes);
@@ -390,17 +522,33 @@ impl Component for GraphLinks {
                 drop(foreign);
 
                 match acted {
-                    Some(Action::Remove(id)) => self.global.remove_graph_link(id),
+                    Some(Action::Remove(ids)) => {
+                        for id in ids {
+                            self.global.remove_graph_link(id);
+                        }
+                    }
                     Some(Action::Show(link)) => {
                         self.open_windows
                             .show(WindowKind::Rules(RulesFilter::Link(link)));
 
                         return false;
                     }
-                    Some(Action::Add(rule)) => self.global.add_graph_link(port, channel, rule),
+                    Some(Action::Add(rule, channels)) => {
+                        for channel in channels {
+                            self.global.add_graph_link(port, channel, rule.clone());
+                        }
+                    }
                     None => return false,
                 }
 
+                true
+            }
+            Msg::ToggleOpen(what) => {
+                if !self.open.remove(&what) {
+                    self.open.insert(what);
+                }
+
+                ctx.props().onopen.emit(Rc::new(self.open.clone()));
                 true
             }
             Msg::Filter(port) => {
@@ -428,13 +576,18 @@ impl Component for GraphLinks {
         let graph_ports = self.global.graph_ports().borrow();
         let foreign = self.global.foreign_links().borrow();
 
-        // Livemix ports in this view's direction become the columns, one per
-        // channel, since each channel of a stereo port is a PipeWire port of
-        // its own and is patched separately.
+        // Livemix ports in this view's direction become the columns: **one per
+        // port until it is opened out**, and one per channel after that. Each
+        // channel of a stereo port is a PipeWire port of its own and is patched
+        // separately, which is why they can be opened at all; it is not a reason
+        // for every desk to be read two columns at a time, since wiring a stereo
+        // device into a stereo strip is the commonest thing here and both of its
+        // sides go to the same place.
+        //
         // Narrowed to one port when the window is showing one; see
-        // `Props::filter_port`. Still every channel of it, because a stereo
-        // port's two sides are patched separately and showing one of them
-        // would be showing half the wiring.
+        // `Props::filter_port`. The whole of that port either way: which of its
+        // channels are on show is this window's own answer, and a filter is
+        // about which port is being looked at.
         let filter_port = ctx.props().filter_port;
 
         let cols = ports
@@ -442,14 +595,27 @@ impl Component for GraphLinks {
             .filter(|p| p.direction == direction)
             .filter(|p| filter_port.is_empty() || p.id == filter_port)
             .flat_map(|p| {
-                p.channels().map(move |channel| Column {
-                    port: p.id,
-                    channel: channel as u32,
-                    side: p.channel_side(channel),
-                    name: p.name.clone(),
-                    channels: p.kind.channels(),
-                    style: p.style,
-                })
+                if !self.opened(p.id) || p.kind.channels() < 2 {
+                    return vec![Column {
+                        port: p.id,
+                        channel: None,
+                        label: p.name.clone(),
+                        name: p.name.clone(),
+                        channels: p.kind.channels(),
+                        style: p.style,
+                    }];
+                }
+
+                p.channels()
+                    .map(|channel| Column {
+                        port: p.id,
+                        channel: Some(channel as u32),
+                        label: p.channel_side(channel),
+                        name: p.name.clone(),
+                        channels: p.kind.channels(),
+                        style: p.style,
+                    })
+                    .collect()
             })
             .collect::<Vec<_>>();
 
@@ -502,13 +668,20 @@ impl Component for GraphLinks {
 }
 
 impl GraphLinks {
+    /// Whether one of livemix's ports is opened out into its channels.
+    fn opened(&self, port: PortId) -> bool {
+        self.open.contains(&Opened::Channels {
+            host: ChainHost::Port { id: port },
+        })
+    }
+
     /// The press one cell carries, made the first time that cell is drawn and
     /// handed out unchanged after that. See [`GraphLinks::presses`].
     fn press(
         &self,
         ctx: &Context<Self>,
         port: PortId,
-        channel: u32,
+        channel: Option<u32>,
         endpoint: GlobalId,
     ) -> Callback<()> {
         self.presses
@@ -522,6 +695,32 @@ impl GraphLinks {
                 })
             })
             .clone()
+    }
+
+    /// The press that opens one port out into its channels, and puts it back.
+    ///
+    /// The same control the routing matrix carries, down to the glyph and the
+    /// sentence on it: it is the same question about the same strip, asked in
+    /// the window beside it, so a hand that has found one of them has found
+    /// both. It stands in the cell carrying the port's name — the head where the
+    /// port is opened, the column's own band where it is not.
+    fn opener(&self, ctx: &Context<Self>, what: Opened, open: bool) -> Html {
+        let (icon, title) = what.look(open);
+
+        html! {
+            <div class="matrix-actions">
+                <button
+                    type="button"
+                    class="matrix-open"
+                    data-test={what.test()}
+                    aria-pressed={open.to_string()}
+                    title={self.l10n.text(title)}
+                    onclick={ctx.link().callback(move |_: MouseEvent| Msg::ToggleOpen(what))}
+                >
+                    <span class={classes!("icon", icon)} />
+                </button>
+            </div>
+        }
     }
 
     /// What to call the backend a node came out of, over the run of rows its
@@ -599,8 +798,27 @@ impl GraphLinks {
 
         for col in cols {
             let port = col.port;
-            let grouped = col.channels > 1;
+
+            // A head over the run exactly where there is a run to head: a port
+            // opened out into its channels. Collapsed, and mono, the column is
+            // the whole of the port and says the port's own name.
+            let grouped = col.channel.is_some() && col.channels > 1;
             let onclick = ctx.link().callback(move |()| Msg::Filter(port));
+
+            // The press that opens the port out, and puts it back. Drawn only
+            // where there is something to open, for the reason the routing
+            // matrix draws none on a mono channel: a control that can only say
+            // what is already true is one more thing standing in a column of
+            // names.
+            let opener = (col.channels > 1).then(|| {
+                self.opener(
+                    ctx,
+                    Opened::Channels {
+                        host: ChainHost::Port { id: port },
+                    },
+                    self.opened(port),
+                )
+            });
 
             // **What a channel already carries, said on the channel itself.**
             // Nothing else in the matrix says it: a strip that picked up five
@@ -608,7 +826,14 @@ impl GraphLinks {
             // exactly like one that was meant to. Only past one, since one link
             // on a channel is the ordinary case and a badge on every column would
             // say nothing.
-            let carried = carried(graph_links, col.port, col.channel);
+            //
+            // Summed over the channels the column covers, since that is what it
+            // is drawn for: a collapsed stereo port carrying one link on each
+            // side has picked up two things, and the badge is the only place
+            // that is said.
+            let carried = span(col.channel, col.channels)
+                .map(|channel| carried(graph_links, col.port, channel))
+                .sum::<usize>();
 
             let carried = (carried > 1).then(|| {
                 html! {
@@ -628,20 +853,29 @@ impl GraphLinks {
                         "matrix-col",
                         "matrix-shade",
                         grouped.then_some("matrix-shade-row"),
-                        (col.channel > 0).then_some("matrix-shade-column"),
+                        col.channel.is_some_and(|channel| channel > 0)
+                            .then_some("matrix-shade-column"),
                     )}
                     style={col.style.port_style()}
+                    data-test="graph-column"
                 >
                     <Channel
                         vertical=true
                         onclick={(!grouped).then(|| onclick.clone())}
                         style={col.style}
                         source={SampleSource::Port(port)}
-                        channel={col.channel as usize}
+                        channel={col.channel.map(|channel| channel as usize)}
                         title={self.l10n.text("graph-filter-port")}>
-                        <span class="name">{col.side.clone()}</span>
+                        <span class="name">{col.label.clone()}</span>
                         {carried}
                     </Channel>
+
+                    // The press belongs to the head wherever there is one, or a
+                    // run of channels would carry the same press over every one
+                    // of them. See `Routing::extras`, which is the same rule.
+                    if !grouped {
+                        {opener.clone()}
+                    }
                 </section>
             });
 
@@ -649,7 +883,7 @@ impl GraphLinks {
             // of the run contributes the empty cell that carries the heads after
             // it into the right columns.
             names.push(match (grouped, col.channel) {
-                (true, 0) => html! {
+                (true, Some(0)) => html! {
                     <section
                         class="matrix-cell matrix-col matrix-group-head matrix-shade"
                         style={format!(
@@ -657,6 +891,7 @@ impl GraphLinks {
                             col.channels,
                             col.style.port_style(),
                         )}
+                        data-test="graph-head"
                     >
                         <Channel
                             vertical=true
@@ -666,6 +901,8 @@ impl GraphLinks {
                         >
                             <span class="name">{col.name.clone()}</span>
                         </Channel>
+
+                        {opener}
                     </section>
                 },
                 (true, _) => html! {},
@@ -848,7 +1085,18 @@ impl GraphLinks {
                     for col in cols {
                         let (port_id, channel) = (col.port, col.channel);
 
-                        let cell = cell_at(graph_links, foreign, endpoint, port_id, channel);
+                        // What the column says over everything it covers: a
+                        // collapsed run reads as wired when any of its channels
+                        // is, exactly as a collapsed tick in the routing matrix
+                        // does.
+                        let cell = cell_over(
+                            graph_links,
+                            foreign,
+                            endpoint,
+                            port_id,
+                            channel,
+                            col.channels,
+                        );
                         let checked = matches!(cell, Cell::Exact(_) | Cell::ByRule(_));
                         let by_rule = matches!(cell, Cell::ByRule(_));
                         let unadopted = matches!(cell, Cell::Foreign);

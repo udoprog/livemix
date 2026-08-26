@@ -592,6 +592,92 @@ pub async fn the_patchbay_offers_to_adopt_a_link_somebody_else_made(
     Ok(())
 }
 
+/// **A port is one column of the patchbay until it is opened out.**
+///
+/// The links windows drew a column per *channel*, so a desk of stereo ports was
+/// a matrix with twice as many columns as it had strips — the very fault the
+/// routing matrix was taken apart to fix, in the window beside it. A port is one
+/// column now, with the same press on the cell carrying its name, and a tick on
+/// a collapsed column patches every channel under it: wiring a device into a
+/// stereo strip is one press, and both sides of it go to the same place.
+///
+/// Read on the manual's own patchbay, for the reason the tests around it are:
+/// `e2e::run` starts livemix `without_audio`, so the real window has no graph to
+/// wire and no rows to draw. The demo is the same component on a made-up
+/// machine, and the desk it is played on has one stereo input for exactly this.
+#[tracing::instrument(skip_all)]
+pub async fn a_port_is_one_column_of_the_patchbay_until_it_is_opened(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const COLUMN: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                          [data-test='graph-column']";
+    const HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                        [data-test='graph-head']";
+    const OPEN: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                        [data-test='routing-open']";
+    const CELL: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle";
+    const ON: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle.on";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='port-matching']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["Port matching"]).await?;
+
+    // Three inputs on the demo desk, so three columns: the stereo one is one
+    // column like the two mono ones beside it, and nothing is headed, since a
+    // head is what names a run of channels.
+    driver.wait_count(COLUMN, 3).await?;
+    driver.wait_count(HEAD, 0).await?;
+
+    // And exactly one of them offers the press, because only one of them has
+    // anything to open.
+    driver.wait_count(OPEN, 1).await?;
+
+    // A press on a collapsed column wires the whole port: one press, and the
+    // row it was made on reaches both channels of that strip.
+    driver.wait_count(ON, 0).await?;
+    driver.press_nth(CELL, 2).await?;
+    driver.wait_count(ON, 1).await?;
+
+    driver.find_all(By::Css(OPEN)).await?[0]
+        .scroll_into_view()
+        .await?;
+
+    driver.press_nth(OPEN, 0).await?;
+
+    // Opened, the port is its two channels under one head — and the one press
+    // above shows as what it wrote: a link on each of them.
+    driver.wait_count(COLUMN, 4).await?;
+    driver.wait_count(HEAD, 1).await?;
+    driver.wait_count(ON, 2).await?;
+
+    driver.snapshot("patchbay-opened").await?;
+
+    // Put away again, and the same press takes both links away: a run that came
+    // on as one thing goes off as one thing.
+    driver.press_nth(OPEN, 0).await?;
+    driver.wait_count(COLUMN, 3).await?;
+    driver.wait_count(ON, 1).await?;
+
+    driver.press_nth(CELL, 2).await?;
+    driver.wait_count(ON, 0).await?;
+
+    Ok(())
+}
+
 /// The bar of the first meter on a demo, which is drawn as what it *covers*.
 const DEMO_METER: &str = "[data-test='help-body'] .help-demo line-meter .cover";
 

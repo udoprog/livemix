@@ -56,6 +56,11 @@ something feeding livemix.
 Every port a node publishes is a row, and the ticks along it are the links
 themselves: what a rule does by itself is what your hand does here.
 
+One of livemix's strips is one column until you open it out, with the press on
+the name at the head of it. A tick on a collapsed column patches the whole
+strip, which is what wiring a device into it usually means; opened, each channel
+is a column of its own and is patched separately.
+
 ```livemix
 patchbay
 ```
@@ -70,8 +75,9 @@ it is livemix's, and it comes back on its own.
 ## Where a rule lives
 
 One rule per link, and a link is one channel of one livemix port. So a stereo
-port is two sets of rules, patched separately, exactly as its two sides are
-patched separately everywhere else.
+port is two sets of rules, exactly as its two sides are two ports everywhere
+else; a press on the collapsed column writes one rule on each of them, and
+opening the column out is how they are read back and edited one at a time.
 
 They are written in the **rules window**, reached from the button in a links
 window's titlebar. Each rule is a line of text; under it is the error, if the

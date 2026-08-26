@@ -218,7 +218,15 @@ fn desk() -> Global {
     {
         let mut ports = global.ports().borrow_mut();
 
-        let inputs = ["Vocal", "Guitar", "Drums"].map(|name| (name, Kind::Mono));
+        // **One of them stereo**, because a desk of nothing but mono strips is
+        // one where the matrices never draw the thing they are mostly read for:
+        // a run of channels under one name, and the press that opens it. An
+        // overhead pair is what a stereo input on a small desk actually is.
+        let inputs = [
+            ("Vocal", Kind::Mono),
+            ("Guitar", Kind::Mono),
+            ("Drums", Kind::Stereo),
+        ];
         let outputs = ["Main L/R", "Monitors"].map(|name| (name, Kind::Stereo));
 
         for (n, (name, kind)) in inputs.into_iter().chain(outputs).enumerate() {

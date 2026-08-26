@@ -1751,8 +1751,13 @@ struct WinUi {
     session_target: Option<SessionId>,
     /// Which kinds of thing a routing window is showing; see [`RoutingKinds`].
     routing_kinds: RoutingKinds,
-    /// What a routing window has opened out: which strips it routes a channel
-    /// at a time, and which are showing the effects that run on them.
+    /// What a matrix window has opened out: which strips it routes a channel at
+    /// a time, and which are showing the effects that run on them.
+    ///
+    /// Both matrices, from one set: a links window patches a port a channel at a
+    /// time exactly as the routing matrix routes one, and it is the same
+    /// question about the same strip. Each window has a row of its own, so what
+    /// they share is the vocabulary rather than the answer.
     ///
     /// Here rather than in the component, like the kinds above it and like an
     /// inspecting window's `toggled`: the layout is the session's, and a session
@@ -3626,9 +3631,10 @@ pub(crate) struct WindowManager {
     /// rather than by host: there is one inspector, but a links window per part
     /// of the graph, and each has its own answer.
     window_toggled: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<GlobalId>>>>>,
-    /// The same again, for what a routing window has opened out. Keyed by
+    /// The same again, for what a matrix window has opened out. Keyed by
     /// window, since there is a routing window per part of the graph anybody has
-    /// asked about and each is unfolded as far as its own hand has taken it.
+    /// asked about — and a links window per side beside them — and each is
+    /// unfolded as far as its own hand has taken it.
     window_routing_open: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<Opened>>>>>,
     /// The name each window is drawn under, made once per window.
     ///
@@ -5358,6 +5364,12 @@ impl WindowManager {
                     ready={ctx.props().ready}
                     direction={graph.direction}
                     filter_port={graph.port}
+                    // The patchbay opens its ports out the way the routing
+                    // matrix opens its runs, out of the same set on this
+                    // window's own row: it is the same question about the same
+                    // strip, asked in the window beside it.
+                    open={Rc::new(ui.routing_open.clone())}
+                    onopen={self.window_routing_open(ctx, id)}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
@@ -8378,11 +8390,11 @@ mod tests {
 
     use super::{
         Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
-        GraphFilter, Opened, Release, ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab,
-        SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, centered, contained,
-        decode_dock, decode_layout, decode_window, dock_insertion_index, dock_window_at,
-        encode_dock, encode_layout, encode_window, order_in_stack, resized, resized_dock,
-        resized_stack, sort_for_render, stack_shares,
+        GraphFilter, Opened, Release, ResizeEdges, RoutingFilter, RulesFilter, Section,
+        SettingsTab, SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front,
+        centered, contained, decode_dock, decode_layout, decode_window, dock_insertion_index,
+        dock_window_at, encode_dock, encode_layout, encode_window, order_in_stack, resized,
+        resized_dock, resized_stack, sort_for_render, stack_shares,
     };
 
     /// A stored payload, as the column holds it. Written out as JSON in these
