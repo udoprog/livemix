@@ -836,22 +836,54 @@ impl GraphLinks {
     /// opened, the row's or column's own band where it is not — and says which
     /// axis it is on, since a test cannot tell two identical presses apart by
     /// anything else.
+    ///
+    /// A column carries this press and nothing else, so a column with nothing to
+    /// open draws none at all: there is no second control for a missing one to
+    /// stand in the place of, which is the whole of why a *row* keeps its (see
+    /// [`GraphLinks::open_press`]).
     fn opener(&self, ctx: &Context<Self>, what: Opened, open: bool, axis: &'static str) -> Html {
         html! {
-            <div class="matrix-actions">{self.open_press(ctx, what, open, axis)}</div>
+            <div class="matrix-actions">{self.open_press(ctx, what, open, axis, false)}</div>
         }
     }
 
     /// That press on its own, for the axis whose cell carries a second one
     /// beside it; see [`GraphLinks::acts`].
+    ///
+    /// `empty` is a thing with nothing inside it — a node publishing one port —
+    /// and the press is drawn all the same, greyed and saying why. It stands
+    /// beside the press that reaches the inspector, and a column of controls is
+    /// read by running a finger down it: a row that left the gap out moved its
+    /// *other* press into this one's place, so the one thing every row has was
+    /// the one thing that stood somewhere different on each of them. The
+    /// question is asked of the row either way and the answer is *no*, which is
+    /// a true thing to draw.
+    ///
+    /// **Not `disabled`, which is the attribute that would say this.** A
+    /// disabled control is dropped from the hit-testing, so the sentence
+    /// explaining why it is disabled is the one thing a hand cannot reach: the
+    /// `title` never comes up. `aria-disabled` says the same word to a screen
+    /// reader, and the press is inert because nothing is listening rather than
+    /// because the browser refused to deliver it.
     fn open_press(
         &self,
         ctx: &Context<Self>,
         what: Opened,
         open: bool,
         axis: &'static str,
+        empty: bool,
     ) -> Html {
+        // **It offers to open, never to close.** A node publishing one port is
+        // drawn a port at a time whatever the set says (see
+        // [`GraphLinks::opened_node`]), so it arrives here *open* — and a greyed
+        // press wearing the close glyph reads as a way back that has been taken
+        // away, where what is true is that there was never anywhere to go. The
+        // question the row is being asked is the one it would be asked if it had
+        // something in it, and the answer is no.
+        let open = open && !empty;
+
         let (icon, title) = what.look(open);
+        let title = if empty { "routing-open-none" } else { title };
 
         html! {
             <button
@@ -860,8 +892,11 @@ impl GraphLinks {
                 data-test={what.test()}
                 data-axis={axis}
                 aria-pressed={open.to_string()}
+                aria-disabled={empty.then_some("true")}
                 title={self.l10n.text(title)}
-                onclick={ctx.link().callback(move |_: MouseEvent| Msg::ToggleOpen(what))}
+                onclick={(!empty).then(|| {
+                    ctx.link().callback(move |_: MouseEvent| Msg::ToggleOpen(what))
+                })}
             >
                 <span class={classes!("icon", icon)} />
             </button>
@@ -892,7 +927,7 @@ impl GraphLinks {
         &self,
         ctx: &Context<Self>,
         node: &GraphNode,
-        opener: Option<Html>,
+        opener: Html,
         row_header_right: bool,
     ) -> Html {
         let inspect = node.name().map(|name| {
@@ -913,14 +948,7 @@ impl GraphLinks {
             }
         });
 
-        let mut presses = vec![inspect, opener]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
-
-        if presses.is_empty() {
-            return Html::default();
-        }
+        let mut presses = inspect.into_iter().chain([opener]).collect::<Vec<_>>();
 
         if row_header_right {
             presses.reverse();
@@ -1308,11 +1336,17 @@ impl GraphLinks {
                 // per port under a head that names the device once — the same
                 // shape a strip's channels make on the other axis, and the same
                 // press asking for it. A node publishing one port has nothing to
-                // open and draws none.
+                // open, and says so on a press that is there and greyed rather
+                // than by leaving the column empty; see `open_press`.
                 let opened = self.opened_node(group);
 
-                let opener = (group.len() > 1)
-                    .then(|| self.open_press(ctx, Opened::Node { id: node.id }, opened, "node"));
+                let opener = self.open_press(
+                    ctx,
+                    Opened::Node { id: node.id },
+                    opened,
+                    "node",
+                    group.len() < 2,
+                );
 
                 // What each drawn row covers: one port where the node is opened
                 // out, the whole of it where it is not.

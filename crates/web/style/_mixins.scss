@@ -205,8 +205,12 @@
 // and one more: both make an element a containing block for `position: fixed`,
 // and every menu in this application is fixed and placed from viewport
 // coordinates.
+//
+// `aria-disabled` counts beside the other two: a control that stays hoverable so
+// that it can say why it is inert (see `.matrix-open`) is still one that must not
+// answer a press with the wash that means it took one.
 @mixin press-response {
-    &:active:not(:disabled):not(.disabled) {
+    &:active:not(:disabled):not(.disabled):not([aria-disabled='true']) {
         background-image: linear-gradient($press-color, $press-color);
     }
 }

@@ -145,6 +145,28 @@ fn graph(global: &Global) {
                 ("monitor_FR", "FR"),
             ],
         },
+        // **And one device publishing a single port**, which is what a webcam,
+        // a headset or a phone plugged in actually is. The page's own table of
+        // properties names `MONO` as a value `audio.channel` takes, and until
+        // this was here nothing on the demo graph published one.
+        //
+        // It is also the only row where the press that opens a run out has
+        // nothing to open, so it is the one place that press can be seen saying
+        // so — see `GraphLinks::open_press`.
+        Device {
+            props: &[
+                (
+                    "node.name",
+                    "alsa_input.usb-046d_HD_Pro_Webcam_C920-02.mono-fallback",
+                ),
+                ("node.description", "Webcam Mono"),
+                ("media.class", "Audio/Source"),
+                ("object.path", "alsa:pcm:2:front:2:capture"),
+                ("device.description", "HD Pro Webcam C920"),
+            ],
+            direction: Direction::Output,
+            ports: &[("capture_MONO", "MONO")],
+        },
     ];
 
     let mut nodes = global.graph_nodes().borrow_mut();

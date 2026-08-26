@@ -740,7 +740,7 @@ pub async fn the_patchbay_reaches_the_inspector_by_a_rule(
 
     // One press per device the demo graph publishes into this side, and the
     // first of them is Firefox: the rows are in the order their names read in.
-    driver.wait_count(&inspect, 3).await?;
+    driver.wait_count(&inspect, 4).await?;
     driver.press_nth(&inspect, 0).await?;
 
     // The window is the application's, so it is behind the manual until the
@@ -978,12 +978,15 @@ pub async fn a_node_is_one_row_of_the_patchbay_until_it_is_opened(
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
-    // Three nodes on the demo graph publish into this side, and each is one row:
-    // eight endpoints between them, none of which is a row of its own yet, and
-    // no heads, since a head is what names a run of ports.
-    driver.wait_count(DEMO_ROW, 3).await?;
-    driver.wait_count(DEMO_ROW_HEAD, 0).await?;
-    driver.wait_count(OPEN_NODE, 3).await?;
+    // Four nodes on the demo graph publish into this side, and each is one row:
+    // nine endpoints between them, none of which is a row of its own yet. One
+    // head, and it is the webcam's: a node publishing a single port is drawn a
+    // port at a time whatever the set says, since a row calling one port a whole
+    // device would say less than the port's own name does. The three with
+    // something to collapse have none.
+    driver.wait_count(DEMO_ROW, 4).await?;
+    driver.wait_count(DEMO_ROW_HEAD, 1).await?;
+    driver.wait_count(OPEN_NODE, 4).await?;
 
     // The stereo strip is one column at this point too, so the first row's third
     // cell is a whole device against a whole strip — the collapsed pairing this
@@ -999,7 +1002,7 @@ pub async fn a_node_is_one_row_of_the_patchbay_until_it_is_opened(
     driver.press_nth(OPEN_NODE, 0).await?;
     driver.press_nth(OPEN_PORT, 0).await?;
 
-    driver.wait_count(DEMO_ROW_HEAD, 1).await?;
+    driver.wait_count(DEMO_ROW_HEAD, 2).await?;
     driver.wait_count(DEMO_COLUMN, 4).await?;
     driver.wait_count(DEMO_ON, 2).await?;
 
@@ -1034,8 +1037,8 @@ pub async fn a_node_is_one_row_of_the_patchbay_until_it_is_opened(
     // Put the node away again, and the row it comes back as is still the one
     // that carries both links.
     driver.press_nth(OPEN_NODE, 0).await?;
-    driver.wait_count(DEMO_ROW, 3).await?;
-    driver.wait_count(DEMO_ROW_HEAD, 0).await?;
+    driver.wait_count(DEMO_ROW, 4).await?;
+    driver.wait_count(DEMO_ROW_HEAD, 1).await?;
     driver.wait_count(DEMO_ON, 2).await?;
 
     Ok(())
@@ -1096,8 +1099,8 @@ pub async fn a_demo_has_something_going_through_it(
     Ok(())
 }
 
-/// **A node's name is capped, is set against the right of its column, and what
-/// is past the cap wraps rather than being cut.**
+/// **A node's name fills the column, is set against the right of it, and what is
+/// past the cap wraps rather than being cut.**
 ///
 /// A node is named by whatever published it, and what the graph publishes is a
 /// device description — *Built-in Audio Analog Stereo* — so the patchbay's name
@@ -1108,6 +1111,12 @@ pub async fn a_demo_has_something_going_through_it(
 /// showed a column of identical stubs, since what tells one device from another
 /// is usually the end of its name. A group head stands beside a whole run of
 /// ports, so it has room to grow down that a single-line head does not.
+///
+/// **And the cap is on the column, not on the name in it.** A row that is a
+/// whole device spans *both* columns of names — there is no port to name beside
+/// it — so a name held to the width of one of them wrapped with the other
+/// standing empty next to it. What is capped is how wide the column may get;
+/// what the name then takes is the column.
 ///
 /// Read on the manual's own patchbay, because that is the only place in this
 /// suite where there is a graph to draw: `e2e::run` starts livemix
@@ -1164,9 +1173,12 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
         heads.len()
     );
 
-    // What is left on the right of each name, which is what says they are set
-    // against that edge: a centred name leaves a gap that is half of whatever it
-    // did not use, so three names of three widths leave three different gaps.
+    // What each name leaves of the cell it stands in, and what the writing
+    // inside it leaves on the right. The first says the box fills its column,
+    // the second that the words are set against one edge — two different
+    // measurements now that the box is the column, where one used to answer
+    // both.
+    let mut insets = Vec::new();
     let mut gaps = Vec::new();
 
     for (name, head) in names.iter().zip(&heads) {
@@ -1184,11 +1196,33 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
             head.width
         );
 
-        // And set against the right of its column: this is the one head in the
-        // application that runs to several lines, and what makes a column of
-        // names readable is one edge to scan down.
-        let before = name.x - head.x;
-        let after = (head.x + head.width) - (name.x + name.width);
+        insets.push(head.width - name.width);
+    }
+
+    // **Every one of them leaves the same, which is what says they fill.** A box
+    // as wide as its own name leaves whatever that name did not use, so names of
+    // three lengths leave three different amounts; a box that has taken its
+    // column leaves the cell's own padding and nothing else, whatever it says.
+    // The padding is not spelled here — what is asserted is that it is the same
+    // for all of them, which is the claim.
+    let nearest = insets.iter().copied().fold(f64::INFINITY, f64::min);
+    let furthest = insets.iter().copied().fold(0.0f64, f64::max);
+
+    ensure!(
+        furthest - nearest <= 1.0,
+        "the names on the patchbay leave between {nearest}px and {furthest}px of \
+         their columns, so they are sized to themselves rather than filling"
+    );
+
+    // And the writing inside is set against the right of it: this is the one
+    // head in the application that runs to several lines, and what makes a
+    // column of names readable is one edge to scan down.
+    for (label, head) in driver.find_all(By::Css(LABEL)).await?.iter().zip(&heads) {
+        let label = label.rect().await?;
+        let head = head.rect().await?;
+
+        let before = label.x - head.x;
+        let after = (head.x + head.width) - (label.x + label.width);
 
         ensure!(
             after <= before + 1.0,
@@ -1199,9 +1233,6 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
         gaps.push(after);
     }
 
-    // Every one of them at the same distance from it, which is the claim a
-    // single name cannot make: one that happened to fill its column is against
-    // both edges however it was aligned.
     let nearest = gaps.iter().copied().fold(f64::INFINITY, f64::min);
     let furthest = gaps.iter().copied().fold(0.0f64, f64::max);
 
@@ -1212,11 +1243,19 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
     );
 
     // **And one of them is actually on more than one line**, or none of this
-    // proves the cap does anything: three short names sit inside any cap there
-    // is, and a test that only asked whether they fitted would pass with the cap
-    // taken off. The demo's interface is named the way a real one is, at a
-    // line's length.
+    // proves the cap does anything: short names sit inside any cap there is, and
+    // a test that only asked whether they fitted would pass with the cap taken
+    // off. The demo's interface is named the way a real one is, at a line's
+    // length.
     //
+    // Read with its node **opened**, which is where a name is held to one column
+    // rather than to the two a whole device spans: that is the case the cap is
+    // for, since the head is then standing beside a run of port names that need
+    // the room. Collapsed, the same name has both columns and fits on one line,
+    // which is the whole point of the change that put it there.
+    driver.press_nth(OPEN_NODE, 1).await?;
+    driver.wait_count(DEMO_ROW_HEAD, 2).await?;
+
     // Asked as *taller than the shortest name here* rather than against a line
     // height, which is a number in the stylesheet and would have to be spelled
     // again here to be read.
@@ -1287,11 +1326,18 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
         .click()
         .await?;
 
-    // Three nodes publish into this side, so three rows, three cells in the
-    // column of presses, and three presses in them.
-    driver.wait_count(DEMO_ROW, 3).await?;
-    driver.wait_count(ACTS, 3).await?;
-    driver.wait_count(OPEN_NODE, 3).await?;
+    // Four nodes publish into this side, so four rows, four cells in the column
+    // of presses, and four presses in them — the last of which publishes one
+    // port and has nothing to open. **It is drawn all the same**, inert and
+    // saying why, because it is what holds the place: without it the press
+    // beside it slides into this column and that row's inspector is somewhere
+    // no other row's is.
+    driver.wait_count(DEMO_ROW, 4).await?;
+    driver.wait_count(ACTS, 4).await?;
+    driver.wait_count(OPEN_NODE, 4).await?;
+    driver
+        .wait_count(&format!("{OPEN_NODE}[aria-disabled='true']"), 1)
+        .await?;
 
     driver.find_all(By::Css(DEMO_ROW)).await?[0]
         .scroll_into_view()

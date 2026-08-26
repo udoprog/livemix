@@ -1097,6 +1097,10 @@ routing-only = Open a window showing only the routes related to `{ $name }`
 # tick routes the whole thing the obvious way.
 routing-open = Route each channel of this on its own
 routing-close = Route this as one thing again
+# And the same press with nothing behind it, which the patchbay draws greyed
+# rather than leaving out: a mono channel, or a device publishing one port, is
+# already the whole of what a row stands for.
+routing-open-none = Nothing to open: this is one channel on its own
 # And the press beside it that reveals the effects running on that channel,
 # which are drawn as the strip's own effects rail draws them.
 routing-show-fx = Show the effects on this channel
