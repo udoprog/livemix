@@ -335,13 +335,14 @@ async fn carry(
 
         engine.outgoing(link, &mut runs);
 
-        for (stream, seq, messages) in runs.drain(..) {
+        for run in runs.drain(..) {
             let sent = handle
                 .request()
                 .body(peer::Frame {
-                    stream,
-                    seq,
-                    messages: &messages[..],
+                    stream: run.stream,
+                    mine: run.mine,
+                    seq: run.seq,
+                    messages: &run.messages[..],
                 })
                 .send()
                 .await;

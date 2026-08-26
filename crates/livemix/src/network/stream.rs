@@ -133,15 +133,57 @@ impl core::fmt::Display for LinkId {
     }
 }
 
-/// Which stream a run belongs to, on which link.
+/// Which end of a link numbered a stream.
+///
+/// **Both ends offer, and each numbers its own offers from one**, so a stream
+/// identifier says which pipe only together with this. See [`peer::Frame::mine`],
+/// which is the same fact on the wire — and read the same way round, from the
+/// side holding it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Offered {
+    /// This end offered it: it is in our numbering.
+    Here,
+    /// The far end did: it is in theirs.
+    There,
+}
+
+impl Offered {
+    /// How a run on this stream says whose numbering it is in, from the point of
+    /// view of the end *sending* it.
+    #[inline]
+    pub(crate) fn mine(self) -> bool {
+        matches!(self, Offered::Here)
+    }
+
+    /// And the way back: what a run that arrived saying `mine` is, from here.
+    ///
+    /// Turned around, because the sender's "mine" is this end's "theirs" — the
+    /// one place the flag is inverted, and the reason it is a function rather
+    /// than a comparison written out at each of the two call sites.
+    #[inline]
+    pub(crate) fn heard(mine: bool) -> Self {
+        match mine {
+            true => Offered::There,
+            false => Offered::Here,
+        }
+    }
+}
+
+/// Which stream a run belongs to, on which link, in whose numbering.
 ///
 /// A stream identifier is only meaningful on the socket it was offered on, so
 /// nothing keyed by one may be keyed by it alone: two links between the same
 /// pair of machines number their streams separately, and a table that forgot
 /// which link a stream was on would deliver one link's signal down the other.
+///
+/// And it is only meaningful together with *which end* offered it, for the same
+/// reason one number twice over: this end's third offer and the far end's third
+/// offer are two pipes, and a table keyed without [`Offered`] would hand one of
+/// them whatever arrived for the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Stream {
     pub(crate) link: LinkId,
+    pub(crate) offered: Offered,
     pub(crate) stream: StreamId,
 }
 

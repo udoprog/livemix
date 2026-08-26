@@ -262,6 +262,25 @@ impl fmt::Display for StreamId {
 pub struct Frame<'de> {
     /// Which stream this belongs to.
     pub stream: StreamId,
+    /// Whether that stream is one *this* end offered.
+    ///
+    /// **A stream identifier means nothing on its own.** Each end numbers the
+    /// streams it offers from one, and both ends offer — so a run on "stream 3"
+    /// could be on the one the sender offered or on the one the receiver did,
+    /// and those are two different pipes carrying two different things. This is
+    /// which, and it is read as *the sender's* answer: true means look in what
+    /// they offered, false means look in what you did.
+    ///
+    /// **Not which end dialled.** That one stays forbidden below the greeting
+    /// for the reason [`Carry`] gives; which end *offered* a stream is a fact
+    /// about the stream, and it is one both ends already know without being
+    /// told which of them typed an address.
+    ///
+    /// The alternative was one shared numbering, which needs the two ends to
+    /// agree on who allocates what before either has heard the other — a round
+    /// trip at every reconnection, to save a byte on a message that is only sent
+    /// when there is signal to put in it.
+    pub mine: bool,
     /// How many runs have been sent on this stream, counting from one.
     ///
     /// **Not a timestamp.** What a receiver does with a gap is decide, and what
@@ -284,6 +303,13 @@ pub struct Frame<'de> {
 pub struct Sent;
 
 /// One thing this end is sending, or is ready to.
+///
+/// # The numbering is the offering end's
+///
+/// [`Offer::stream`] is allocated by whoever makes the offer, from one, and
+/// means nothing at the far end except together with the fact that *they* made
+/// it. See [`Frame::mine`], which is how a run says which of the two numberings
+/// it is in.
 ///
 /// **An offer is a statement, not a request.** The end that made a route says
 /// what it is sending and on which stream; the far end draws it and may wire it

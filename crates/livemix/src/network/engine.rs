@@ -21,7 +21,7 @@ use parking_lot::Mutex;
 use peer::StreamId;
 
 use super::messages::{Messages, Receiver, Sender};
-use super::stream::{Arriving, LinkId, Sending, Stream};
+use super::stream::{Arriving, LinkId, Offered, Sending, Stream};
 
 /// How much one stream's handover holds.
 ///
@@ -64,6 +64,42 @@ pub(crate) struct Engine {
     /// in between rather than handed to the socket, which has nothing to do with
     /// it, and taken by [`Engine::claim`].
     claimed: Mutex<HashMap<Stream, Receiver>>,
+    /// The writing end of each outbound stream the far end offered, until
+    /// something claims it.
+    ///
+    /// The mirror of `claimed`, and for the same reason: what the far end
+    /// *accepts* is somewhere to send to, and what will do the sending is
+    /// whatever gets wired to it. A stream this end offered has no entry here —
+    /// its writer is the port it was offered for, and that is settled where the
+    /// offer is made.
+    writing: Mutex<HashMap<Stream, Sender>>,
+}
+
+/// One run, ready to go on the wire.
+///
+/// Answered rather than sent, because which of a socket's two shapes it leaves
+/// in is the socket's business and not the engine's; see `peer::Carry`.
+pub(crate) struct Outgoing {
+    pub(crate) stream: StreamId,
+    /// Whose numbering `stream` is in, as the far end will read it; see
+    /// [`peer::Frame::mine`].
+    pub(crate) mine: bool,
+    pub(crate) seq: u64,
+    pub(crate) messages: Vec<u8>,
+}
+
+/// The global id one stream is published in the patchbay under, or a number
+/// nothing matches for one that is not published at all.
+///
+/// **Only what the far end offered is drawn.** This end's own offers are bound
+/// to the ports they were made for, so there is nothing to wire and nothing to
+/// draw — and giving them an identifier in the same space would make one of them
+/// answer to the other's.
+fn published_as(key: Stream) -> api::GlobalId {
+    match key.offered {
+        Offered::There => super::remote::port_of(key.link, key.stream),
+        Offered::Here => api::GlobalId::new(0),
+    }
 }
 
 impl Engine {
@@ -72,11 +108,11 @@ impl Engine {
     /// Claiming again replaces what was there, which is what an offer withdrawn
     /// and made again is: the messages in the old handover belong to a stream
     /// that no longer exists.
-    pub(crate) fn open_inbound(&self, link: LinkId, stream: StreamId) -> Receiver {
+    pub(crate) fn open_inbound(&self, key: Stream) -> Receiver {
         let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
 
         self.inbound.lock().insert(
-            Stream { link, stream },
+            key,
             Inbound {
                 arriving: Arriving::default(),
                 tx,
@@ -87,11 +123,11 @@ impl Engine {
     }
 
     /// Claim a stream leaving for `peer`, answering the end to write it to.
-    pub(crate) fn open_outbound(&self, link: LinkId, stream: StreamId) -> Sender {
+    pub(crate) fn open_outbound(&self, key: Stream) -> Sender {
         let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
 
         self.outbound.lock().insert(
-            Stream { link, stream },
+            key,
             Outbound {
                 sending: Sending::default(),
                 rx,
@@ -105,8 +141,8 @@ impl Engine {
     ///
     /// `None` for a stream nobody offered, and for one already claimed: there is
     /// one reader, and two would each get half the messages.
-    pub(crate) fn claim(&self, link: LinkId, stream: StreamId) -> Option<Receiver> {
-        self.claimed.lock().remove(&Stream { link, stream })
+    pub(crate) fn claim(&self, key: Stream) -> Option<Receiver> {
+        self.claimed.lock().remove(&key)
     }
 
     /// The same, named the way the thing that wires it knows the stream.
@@ -120,9 +156,7 @@ impl Engine {
     pub(crate) fn claim_at(&self, id: api::GlobalId) -> Option<Receiver> {
         let mut claimed = self.claimed.lock();
 
-        let key = *claimed
-            .keys()
-            .find(|key| super::remote::port_of(key.link, key.stream) == id)?;
+        let key = *claimed.keys().find(|key| published_as(**key) == id)?;
 
         claimed.remove(&key)
     }
@@ -147,10 +181,7 @@ impl Engine {
         // the same moment the peer withdrew the offer has nothing to give back
         // to, and putting it in `claimed` would leave an entry `close` has
         // already been past.
-        let Some(key) = inbound
-            .keys()
-            .find(|key| super::remote::port_of(key.link, key.stream) == id)
-        else {
+        let Some(key) = inbound.keys().find(|key| published_as(**key) == id) else {
             return;
         };
 
@@ -167,6 +198,7 @@ impl Engine {
         self.inbound.lock().retain(|stream, _| stream.link != link);
         self.outbound.lock().retain(|stream, _| stream.link != link);
         self.claimed.lock().retain(|stream, _| stream.link != link);
+        self.writing.lock().retain(|stream, _| stream.link != link);
     }
 
     /// Take what a link says it is sending, and open a handover for each.
@@ -187,24 +219,49 @@ impl Engine {
         let mut inbound = self.inbound.lock();
         let mut shown = Vec::with_capacity(offers.offers.len());
 
+        let mut outbound = self.outbound.lock();
+
         for offer in &offers.offers {
+            // Their numbering, because they made the offer. See `Offered`.
             let key = Stream {
                 link,
+                offered: Offered::There,
                 stream: offer.stream,
             };
 
+            // **Which table an offer opens is which way it points.** Something
+            // the far end sends arrives here, and something it accepts leaves —
+            // so an offer read as the wrong one is a handover nothing will ever
+            // write to, standing against a port that is silent for no visible
+            // reason.
+            //
             // Left alone where it is already open, because re-opening would
             // throw away whatever is waiting in it — a restatement that named
             // the same streams would drop a chord for saying nothing new.
-            inbound.entry(key).or_insert_with(|| {
-                let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
-                self.claimed.lock().insert(key, rx);
+            match offer.accepts {
+                false => {
+                    inbound.entry(key).or_insert_with(|| {
+                        let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
+                        self.claimed.lock().insert(key, rx);
 
-                Inbound {
-                    arriving: Arriving::default(),
-                    tx,
+                        Inbound {
+                            arriving: Arriving::default(),
+                            tx,
+                        }
+                    });
                 }
-            });
+                true => {
+                    outbound.entry(key).or_insert_with(|| {
+                        let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
+                        self.writing.lock().insert(key, tx);
+
+                        Outbound {
+                            sending: Sending::default(),
+                            rx,
+                        }
+                    });
+                }
+            }
 
             shown.push(super::remote::Shown {
                 stream: offer.stream,
@@ -214,13 +271,22 @@ impl Engine {
             });
         }
 
-        inbound.retain(|stream, _| {
+        // And what this link used to offer and no longer does. Only what *they*
+        // offered: this end's own streams on the same link are not in the
+        // restatement and are none of its business.
+        let named = |stream: &Stream| {
             stream.link != link
+                || stream.offered != Offered::There
                 || offers
                     .offers
                     .iter()
                     .any(|offer| offer.stream == stream.stream)
-        });
+        };
+
+        inbound.retain(|stream, _| named(stream));
+        outbound.retain(|stream, _| named(stream));
+        self.claimed.lock().retain(|stream, _| named(stream));
+        self.writing.lock().retain(|stream, _| named(stream));
 
         shown
     }
@@ -236,6 +302,9 @@ impl Engine {
 
         let Some(entry) = inbound.get_mut(&Stream {
             link,
+            // Turned around: what the sender calls its own is this end's
+            // "theirs". See `Offered::heard`.
+            offered: Offered::heard(frame.mine),
             stream: frame.stream,
         }) else {
             return;
@@ -256,7 +325,7 @@ impl Engine {
     ///
     /// A stream with nothing waiting produces no frame at all, so a quiet link
     /// costs one lock and a walk of a very short map.
-    pub(crate) fn outgoing(&self, link: LinkId, out: &mut Vec<(StreamId, u64, Vec<u8>)>) {
+    pub(crate) fn outgoing(&self, link: LinkId, out: &mut Vec<Outgoing>) {
         out.clear();
 
         let mut outbound = self.outbound.lock();
@@ -272,8 +341,37 @@ impl Engine {
                 continue;
             }
 
-            out.push((stream.stream, entry.sending.next(), messages));
+            out.push(Outgoing {
+                stream: stream.stream,
+                mine: stream.offered.mine(),
+                seq: entry.sending.next(),
+                messages,
+            });
         }
+    }
+
+    /// Take the writing end of an outbound stream, if nothing has yet.
+    ///
+    /// The mirror of [`Engine::claim_at`], and held for the same reason: an
+    /// offer arrives on the socket and the thing that will *write* to it is
+    /// whatever gets wired to it, which happens later and elsewhere.
+    pub(crate) fn write_at(&self, id: api::GlobalId) -> Option<Sender> {
+        let mut writing = self.writing.lock();
+
+        let key = *writing.keys().find(|key| published_as(**key) == id)?;
+
+        writing.remove(&key)
+    }
+
+    /// Give one back; see [`Engine::release`].
+    pub(crate) fn release_writing(&self, id: api::GlobalId, tx: Sender) {
+        let outbound = self.outbound.lock();
+
+        let Some(key) = outbound.keys().find(|key| published_as(**key) == id) else {
+            return;
+        };
+
+        self.writing.lock().insert(*key, tx);
     }
 }
 
@@ -348,13 +446,85 @@ impl Engine {
 mod tests {
     use peer::StreamId;
 
-    use super::Engine;
+    use super::{Engine, Offered, Stream};
     use crate::network::stream::LinkId;
+
+    /// A stream the far end offered, which is what every offer in these tests
+    /// is: this end's own are bound to the ports they were made for and never
+    /// reach a table by number.
+    fn theirs(link: LinkId, stream: StreamId) -> Stream {
+        Stream {
+            link,
+            offered: Offered::There,
+            stream,
+        }
+    }
 
     fn drained(rx: &mut super::Receiver) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
         rx.drain(&mut |message| out.push(message.to_vec()));
         out
+    }
+
+    /// **One number, two pipes.** Both ends number the streams they offer from
+    /// one, so a run on "stream 3" is on the one the sender offered or on the
+    /// one the receiver did — and those carry different things into different
+    /// ports. The flag on the frame is which, and this is the test that would
+    /// have caught reading it as one: a keyboard on one machine arriving down
+    /// the pipe meant for a foot pedal.
+    #[test]
+    fn one_number_is_two_pipes() {
+        let engine = Engine::default();
+        let link = LinkId::next();
+        let three = StreamId::new(3);
+
+        // What they offered, on three: something they send.
+        engine.offered(
+            link,
+            &peer::Offers {
+                offers: vec![peer::Offer {
+                    stream: three,
+                    name: "their keys",
+                    midi: true,
+                    accepts: false,
+                }],
+            },
+        );
+
+        // And what this end offered, on three as well: somewhere they can send.
+        let ours = Stream {
+            link,
+            offered: Offered::Here,
+            stream: three,
+        };
+
+        let mut mine = engine.open_inbound(ours);
+        let mut theirs = engine.claim(theirs(link, three)).expect("their stream");
+
+        // A run they said was *theirs* goes down the pipe they offered...
+        engine.carried(
+            link,
+            &peer::Frame {
+                stream: three,
+                mine: true,
+                seq: 1,
+                messages: &[3, 0, 0x90, 60, 100],
+            },
+        );
+
+        // ...and one they said was not goes down the one this end offered.
+        engine.carried(
+            link,
+            &peer::Frame {
+                stream: three,
+                mine: false,
+                seq: 1,
+                messages: &[3, 0, 0xb0, 64, 127],
+            },
+        );
+
+        assert_eq!(drained(&mut theirs), [vec![0x90, 60, 100]]);
+        assert_eq!(drained(&mut mine), [vec![0xb0, 64, 127]]);
     }
 
     /// **A stream is claimed by the identifier its port was published under**,
@@ -392,6 +562,7 @@ mod tests {
             link,
             &peer::Frame {
                 stream: StreamId::new(4),
+                mine: true,
                 seq: 1,
                 // Length-prefixed, which is what a run is on the wire and in
                 // the handover alike; see `network::messages`.
@@ -474,8 +645,20 @@ mod tests {
         let far = LinkId::next();
         let stream = StreamId::new(7);
 
-        let mut tx = sender.open_outbound(far, stream);
-        let mut rx = receiver.open_inbound(far, stream);
+        // The sender offered it, so its own table holds it under `Here` and the
+        // receiver's under `There` — the two names for the one pipe, which is
+        // exactly what the flag on the frame carries between them.
+        let mut tx = sender.open_outbound(Stream {
+            link: far,
+            offered: Offered::Here,
+            stream,
+        });
+
+        let mut rx = receiver.open_inbound(Stream {
+            link: far,
+            offered: Offered::There,
+            stream,
+        });
 
         assert!(tx.send(&[0x90, 60, 100]));
         assert!(tx.send(&[0x80, 60, 0]));
@@ -485,13 +668,14 @@ mod tests {
 
         assert_eq!(runs.len(), 1, "one stream had something to say");
 
-        for (stream, seq, messages) in &runs {
+        for run in &runs {
             receiver.carried(
                 far,
                 &peer::Frame {
-                    stream: *stream,
-                    seq: *seq,
-                    messages,
+                    stream: run.stream,
+                    mine: run.mine,
+                    seq: run.seq,
+                    messages: &run.messages,
                 },
             );
         }
@@ -537,17 +721,20 @@ mod tests {
 
         assert_eq!(shown.len(), 2);
 
-        let mut first = engine.claim(link, one).expect("stream one was offered");
-        assert!(engine.claim(link, two).is_some());
+        let mut first = engine
+            .claim(theirs(link, one))
+            .expect("stream one was offered");
+        assert!(engine.claim(theirs(link, two)).is_some());
 
         // One reader, because two would each get half the messages.
-        assert!(engine.claim(link, one).is_none());
+        assert!(engine.claim(theirs(link, one)).is_none());
 
         // What arrives on a stream that is open reaches its reader.
         engine.carried(
             link,
             &peer::Frame {
                 stream: one,
+                mine: true,
                 seq: 1,
                 messages: &[3, 0, 0x90, 60, 100],
             },
@@ -574,6 +761,7 @@ mod tests {
             link,
             &peer::Frame {
                 stream: two,
+                mine: true,
                 seq: 1,
                 messages: &[3, 0, 0x90, 60, 100],
             },
@@ -583,6 +771,7 @@ mod tests {
             link,
             &peer::Frame {
                 stream: one,
+                mine: true,
                 seq: 2,
                 messages: &[3, 0, 0x80, 60, 0],
             },
@@ -606,6 +795,7 @@ mod tests {
             LinkId::next(),
             &peer::Frame {
                 stream: StreamId::new(7),
+                mine: true,
                 seq: 1,
                 messages: &[3, 0, 0x90, 60, 100],
             },
@@ -687,8 +877,8 @@ mod tests {
         let far = LinkId::next();
         let stream = StreamId::new(7);
 
-        let mut rx = engine.open_inbound(far, stream);
-        let mut tx = engine.open_outbound(far, stream);
+        let mut rx = engine.open_inbound(theirs(far, stream));
+        let mut tx = engine.open_outbound(theirs(far, stream));
 
         assert!(tx.send(&[0xb0, 7, 64]));
 
@@ -704,6 +894,7 @@ mod tests {
             far,
             &peer::Frame {
                 stream,
+                mine: true,
                 seq: 1,
                 messages: &[3, 0, 0x90, 60, 100],
             },

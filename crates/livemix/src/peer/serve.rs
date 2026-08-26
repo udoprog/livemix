@@ -92,15 +92,16 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
             _ = ticks.tick() => {
                 engine.outgoing(link, &mut runs);
 
-                for (stream, seq, messages) in runs.drain(..) {
+                for run in runs.drain(..) {
                     // A socket that has gone is not reported here: `server.run()`
                     // is the arm that says so, and it says it once rather than
                     // once per stream.
                     if server
                         .broadcast(peer::Frame {
-                            stream,
-                            seq,
-                            messages: &messages[..],
+                            stream: run.stream,
+                            mine: run.mine,
+                            seq: run.seq,
+                            messages: &run.messages[..],
                         })
                         .is_err()
                     {
