@@ -88,6 +88,19 @@ fn link_index(link: LinkId) -> u32 {
     (link.index() as u32) & ((1 << (31 - STREAM_BITS)) - 1)
 }
 
+/// One offer, as the end that heard it holds it.
+///
+/// The wire's own [`peer::Offer`] borrows its name from the frame it arrived in,
+/// and what is published outlives that frame — so this is the owned form, and
+/// the only place the two differ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Shown {
+    pub(crate) stream: peer::StreamId,
+    pub(crate) name: String,
+    pub(crate) midi: bool,
+    pub(crate) accepts: bool,
+}
+
 /// What to publish for one link's offers.
 ///
 /// Answered rather than written, so the part with the reasoning in it is the
@@ -96,7 +109,7 @@ fn link_index(link: LinkId) -> u32 {
 pub(crate) fn publish(
     link: LinkId,
     peer_name: &str,
-    offers: &[(peer::StreamId, String, bool)],
+    offers: &[Shown],
 ) -> (GraphNode, Vec<GraphPort>) {
     let mut props = Props::default();
 
@@ -117,28 +130,34 @@ pub(crate) fn publish(
 
     let ports = offers
         .iter()
-        .map(|(stream, name, midi)| {
+        .map(|offer| {
             let mut props = Props::default();
-            props.insert("port.name".to_owned(), name.clone());
+            props.insert("port.name".to_owned(), offer.name.clone());
 
             // The same spelling a real port carries, because everything that
             // asks what a port carries asks this — `GraphPort::is_midi`, the
             // patchbay's filter, and the matrix that will not cross the two.
             props.insert(
                 "format.dsp".to_owned(),
-                match midi {
+                match offer.midi {
                     true => "8 bit raw midi".to_owned(),
                     false => "32 bit float mono audio".to_owned(),
                 },
             );
 
             GraphPort {
-                id: port_of(link, *stream),
+                id: port_of(link, offer.stream),
                 node: node.id,
-                // What is offered *arrives* here, so out there it is an output:
-                // the same way round a capture device's port is, and the reason
-                // nothing downstream needs to know it came over a network.
-                direction: Direction::Output,
+                // **Turned around on the way in.** What the far end *sends*
+                // arrives here as something to take from, which is an output —
+                // the same way round a capture device's port is. What it
+                // *accepts* is somewhere to send to, which is an input. Drawn
+                // from the reader's side, because that is the side doing the
+                // wiring.
+                direction: match offer.accepts {
+                    true => Direction::Input,
+                    false => Direction::Output,
+                },
                 props,
             }
         })
@@ -152,7 +171,7 @@ mod tests {
     use api::GlobalId;
     use peer::StreamId;
 
-    use super::{belongs_to, is_remote, node_of, port_of, publish};
+    use super::{Shown, belongs_to, is_remote, node_of, port_of, publish};
     use crate::network::stream::LinkId;
 
     /// **A peer's identifiers are not the daemon's**, which is the whole of what
@@ -199,8 +218,18 @@ mod tests {
             link,
             "stage left",
             &[
-                (StreamId::new(1), "keys".to_owned(), true),
-                (StreamId::new(2), "vocal".to_owned(), false),
+                Shown {
+                    stream: StreamId::new(1),
+                    name: "keys".to_owned(),
+                    midi: true,
+                    accepts: false,
+                },
+                Shown {
+                    stream: StreamId::new(2),
+                    name: "vocal".to_owned(),
+                    midi: false,
+                    accepts: false,
+                },
             ],
         );
 
@@ -216,5 +245,36 @@ mod tests {
         // because everything that asks reads that one property.
         assert!(ports[0].is_midi());
         assert!(!ports[1].is_midi());
+    }
+
+    /// **What a peer accepts is somewhere to send to.** Drawn from the reader's
+    /// side, because that is the side doing the wiring — and a port published
+    /// the same way round as the one beside it would offer a destination as a
+    /// source, which is a link that could never carry anything.
+    #[test]
+    fn what_a_peer_accepts_is_drawn_as_somewhere_to_send() {
+        let link = LinkId::next();
+
+        let (_, ports) = publish(
+            link,
+            "stage left",
+            &[
+                Shown {
+                    stream: StreamId::new(1),
+                    name: "out".to_owned(),
+                    midi: true,
+                    accepts: false,
+                },
+                Shown {
+                    stream: StreamId::new(2),
+                    name: "in".to_owned(),
+                    midi: true,
+                    accepts: true,
+                },
+            ],
+        );
+
+        assert_eq!(ports[0].direction, api::Direction::Output);
+        assert_eq!(ports[1].direction, api::Direction::Input);
     }
 }

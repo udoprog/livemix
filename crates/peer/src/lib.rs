@@ -309,6 +309,20 @@ pub struct Offer<'de> {
     /// carries rather than borrowing another crate's default. Audio is `false`
     /// and does not cross a link yet; see phase 6.
     pub midi: bool,
+    /// Whether the offering end will *accept* a stream here rather than send
+    /// one.
+    ///
+    /// **Both directions are offers**, which is what makes a link need no
+    /// gesture of its own. A machine says what it sends and what it will take,
+    /// the far end draws both as ports of a box in its patchbay, and wiring one
+    /// is the same act as wiring an interface — a rule, a stored link, and the
+    /// window that already exists for it. A "route to a peer" invented beside
+    /// that would be a second way to say the one thing livemix already has a way
+    /// to say.
+    ///
+    /// Read from the *offering* end's side, and turned around when it is drawn:
+    /// something it accepts is somewhere to send to, so it arrives as an input.
+    pub accepts: bool,
 }
 
 /// Everything this end is sending, restated whole.

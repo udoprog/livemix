@@ -135,7 +135,7 @@ impl Engine {
         &self,
         link: LinkId,
         offers: &peer::Offers<'_>,
-    ) -> Vec<(StreamId, String, bool)> {
+    ) -> Vec<super::remote::Shown> {
         let mut inbound = self.inbound.lock();
         let mut shown = Vec::with_capacity(offers.offers.len());
 
@@ -158,7 +158,12 @@ impl Engine {
                 }
             });
 
-            shown.push((offer.stream, offer.name.to_owned(), offer.midi));
+            shown.push(super::remote::Shown {
+                stream: offer.stream,
+                name: offer.name.to_owned(),
+                midi: offer.midi,
+                accepts: offer.accepts,
+            });
         }
 
         inbound.retain(|stream, _| {
@@ -366,11 +371,13 @@ mod tests {
                         stream: one,
                         name: "keys",
                         midi: true,
+                        accepts: false,
                     },
                     peer::Offer {
                         stream: two,
                         name: "vocal",
                         midi: false,
+                        accepts: false,
                     },
                 ],
             },
@@ -406,6 +413,7 @@ mod tests {
                     stream: one,
                     name: "keys",
                     midi: true,
+                    accepts: false,
                 }],
             },
         );
@@ -477,11 +485,13 @@ mod tests {
                         stream: StreamId::new(1),
                         name: "keys",
                         midi: true,
+                        accepts: false,
                     },
                     peer::Offer {
                         stream: StreamId::new(2),
                         name: "pads",
                         midi: true,
+                        accepts: false,
                     },
                 ],
             },
@@ -501,6 +511,7 @@ mod tests {
                     stream: StreamId::new(1),
                     name: "keys",
                     midi: true,
+                    accepts: false,
                 }],
             },
         );
