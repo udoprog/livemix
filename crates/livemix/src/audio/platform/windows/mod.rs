@@ -1247,7 +1247,11 @@ impl Scheduling {
     /// Join or revert so that the registration matches what is wanted, and
     /// publish what was actually granted.
     fn sync(&mut self, client: &SharedClient) {
-        let wanted = client.shared().graph_clock().realtime_wanted;
+        // Without waiting: this is the audio thread, and a reader holding the
+        // clock is a reason to ask again next tick rather than to block on it.
+        let Some(wanted) = client.shared().realtime_wanted() else {
+            return;
+        };
 
         if self.applied == Some(wanted) {
             return;

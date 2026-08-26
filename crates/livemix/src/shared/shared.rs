@@ -1161,6 +1161,22 @@ impl<'a> SharedState<'a> {
         self.inner.graph_clock.lock().clone()
     }
 
+    /// Whether livemix is asking for realtime, without waiting for anybody.
+    ///
+    /// **`try_lock`, and `None` where somebody is reading**, for the reason
+    /// [`SharedState::set_device_health`] gives: this is asked from the audio
+    /// thread once a second, and a browser holding the clock is a reason to
+    /// ask again next second rather than to make the mixer wait on it. The
+    /// one field, rather than a clone of the clock with its list and its
+    /// string in it, because one field is all that thread reads.
+    #[inline]
+    pub(crate) fn realtime_wanted(&self) -> Option<bool> {
+        self.inner
+            .graph_clock
+            .try_lock()
+            .map(|clock| clock.realtime_wanted)
+    }
+
     /// Ask the audio backend to write the graph's forced quantum and rate once,
     /// now.
     ///
