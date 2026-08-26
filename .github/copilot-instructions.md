@@ -264,6 +264,24 @@ nothing but a codec.
   filters it against what that subscriber asked for. Nothing is carried for a
   device nobody asked for.
 
+## The fast path (`crates/livemix/src/network/{datagram,fast}.rs`)
+- **Fire and forget.** Nothing is acknowledged, retried, or acted on except by
+  playing it: the moment a datagram can cause a retransmit it has the latency of
+  the socket it was meant to avoid.
+- **Anything that is not exactly a datagram is nothing.** A port on a network
+  takes whatever is sent to it, so magic, version and length are checked before a
+  field is read, and the token — issued over `/peer`, which has already checked a
+  key — before it is acted on. No control ever travels this way.
+- Switched on where datagrams are *received* (`api::PeerConfig::datagrams`), a
+  port rather than a flag because a firewall rule wants a number that survives a
+  restart.
+- One exchange settles both directions (`peer::Datagrams`), because the answering
+  end of a websocket cannot ask a question. Neither end sends its own address:
+  each already knows where the other is.
+- **A quiet link has nothing to notice with**, so one that has said nothing
+  lately sends an empty datagram, and one that hears nothing for `fast::WINDOW`
+  goes back to the control socket and says so on the peer row. Never silently.
+
 ## Incremental Development Workflow
 Loop for any change:
 1. `cargo check --all-features`

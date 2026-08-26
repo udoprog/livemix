@@ -89,10 +89,23 @@ It is the same server either way. Nothing is turned off and the toolbar still
 opens a mixer if you want one — what changes is what you are shown first. Like
 the address on the same page, it takes effect when livemix restarts.
 
-## What it is not
+## The slow path and the fast one
 
-The link runs over the same connection the browser uses, which is reliable
-rather than fast: a packet lost anywhere holds up everything behind it, so the
-delay is set by the network's worst moment and not by its usual one. That is
-comfortably fine for MIDI. It is not a monitoring path, and nothing here
-pretends otherwise.
+By default a link runs over the same connection the browser uses, which is
+reliable rather than fast: a packet lost anywhere holds up everything behind it,
+so the delay is set by the network's worst moment and not by its usual one. That
+is comfortably fine for MIDI, and it is not a monitoring path.
+
+**Take datagrams**, on the Peers page, opens a second door. Signal then goes
+straight to this machine instead, which is faster and which can lose the odd
+block — that is the trade, and it is the right way round for something you are
+listening to: a lost block is a gap rather than everything behind it waiting.
+
+It is switched on where datagrams *arrive*, because that is the machine whose
+firewall has to be opened, and the page shows the port to open. A peer cannot
+ask for it remotely, and only peers already joined with your key can send
+anything at all.
+
+If nothing arrives — a rule nobody opened, a network that drops them — the link
+goes back to the ordinary path on its own and stops showing **Datagrams** beside
+the peer. It keeps working the whole time; what changes is only how fast.

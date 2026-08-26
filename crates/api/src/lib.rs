@@ -6788,7 +6788,28 @@ impl PeerState {
 /// messages to say one of them moved is four renders of the same list.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct PeersEvent {
-    pub peers: Vec<(PeerId, PeerState)>,
+    pub peers: Vec<PeerLink>,
+}
+
+/// Where one configured link stands, and how it is carrying.
+///
+/// Two questions rather than one, because they fail differently: a link that is
+/// *down* is not carrying at all, and one that is up but not on the fast path is
+/// carrying perfectly well over the socket the browser uses. Folding the second
+/// into [`PeerState`] would make an optimisation look like a fault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct PeerLink {
+    pub id: PeerId,
+    pub state: PeerState,
+    /// Whether signal is going over datagrams rather than over the control
+    /// socket.
+    ///
+    /// **Said, because the failure it reports is silent.** A link that asked for
+    /// the fast path and found nothing arriving goes back to the ordinary one
+    /// and carries on working — which is the right thing to do and exactly the
+    /// sort of thing somebody would otherwise spend an evening not noticing.
+    pub fast: bool,
 }
 
 /// Reported rather than derived from the stored setting, and reported in three

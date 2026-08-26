@@ -317,8 +317,14 @@ async fn dial(
             tracing::info!("Carrying to this peer over datagrams");
         }
 
+        // Said on the face of the peer, because the failure this reports is
+        // otherwise silent: a link that gave up on the fast path goes on working
+        // and nothing else would ever mention it.
+        shared.shared().set_peer_fast(id, sending.is_some());
+
         let mut live = Live {
             shared,
+            peer: id,
             engine,
             link,
             far,
@@ -381,6 +387,9 @@ pub(super) const SEND_INTERVAL: Duration = Duration::from_millis(2);
 /// under the old conversation.
 struct Live<'a> {
     shared: &'a Shared,
+    /// Which configured peer this link is for, so that what it is doing can be
+    /// said on the face of it.
+    peer: PeerId,
     engine: &'a Arc<crate::network::Engine>,
     link: crate::network::LinkId,
     /// What the far end calls itself, which is what its box in the patchbay is
@@ -405,6 +414,7 @@ struct Live<'a> {
 async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut Live<'_>) {
     let Live {
         shared,
+        peer,
         engine,
         link,
         far,
@@ -513,6 +523,7 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
                     // produce, and the one a person would spend an evening on.
                     tracing::warn!("No datagrams arrived; carrying over the control socket");
                     *sending = None;
+                    shared.shared().set_peer_fast(*peer, false);
 
                     // And the far end is told to stop sending them, by taking
                     // back the port this end offered. One exchange settles both

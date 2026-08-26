@@ -86,13 +86,42 @@ impl SharedState<'_> {
     /// where a link starts: the alternative is an entry that exists and says
     /// nothing, and every reader would have to decide separately what to draw
     /// for it.
-    pub(crate) fn peer_states(&self) -> Vec<(PeerId, PeerState)> {
+    pub(crate) fn peer_states(&self) -> Vec<api::PeerLink> {
         let held = self.inner_peers().lock();
+        let fast = self.inner_fast().lock();
 
         self.peers()
             .into_iter()
-            .map(|(id, _)| (id, held.get(&id).copied().unwrap_or_default()))
+            .map(|(id, _)| api::PeerLink {
+                id,
+                state: held.get(&id).copied().unwrap_or_default(),
+                fast: fast.contains(&id),
+            })
             .collect()
+    }
+
+    /// Say whether one link is carrying over datagrams, and tell everybody if it
+    /// moved.
+    ///
+    /// **A different question from where it stands**, and reported separately
+    /// for that reason: a link that gave up on the fast path is carrying
+    /// perfectly well over the socket the browser uses, and folding the two
+    /// together would make an optimisation look like a fault.
+    pub(crate) fn set_peer_fast(&self, id: PeerId, fast: bool) {
+        {
+            let mut held = self.inner_fast().lock();
+
+            let moved = match fast {
+                true => held.insert(id),
+                false => held.remove(&id),
+            };
+
+            if !moved {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::PeersChanged);
     }
 
     /// Say where one link stands, and tell everybody if it moved.
@@ -120,6 +149,8 @@ impl SharedState<'_> {
     /// outlive what it is about: a peer removed and one added later must not
     /// find the old one's state waiting for it.
     pub(crate) fn retain_peer_states(&self, live: &HashMap<PeerId, Peer>) {
+        self.inner_fast().lock().retain(|id| live.contains_key(id));
+
         let mut held = self.inner_peers().lock();
         let before = held.len();
         held.retain(|id, _| live.contains_key(id));

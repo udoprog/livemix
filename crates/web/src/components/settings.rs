@@ -1961,11 +1961,13 @@ impl Settings {
             // Where it stands, which is the server's answer and not this page's
             // guess. A peer the server has not reported on yet reads as
             // `Connecting`, which is where a link starts.
-            let state = states
-                .iter()
-                .find(|&&(peer, _)| peer == id)
-                .map(|&(_, state)| state)
-                .unwrap_or_default();
+            let link_state = states.iter().find(|link| link.id == id);
+            let state = link_state.map(|link| link.state).unwrap_or_default();
+
+            // Whether it is carrying over datagrams, which is a different
+            // question from where it stands: a link that gave up on that is
+            // carrying perfectly well over the socket this page arrived on.
+            let fast = link_state.is_some_and(|link| link.fast);
 
             let address = peer.address.to_string();
 
@@ -1995,6 +1997,19 @@ impl Settings {
                         >
                             {self.l10n.text(peer_state_key(state))}
                         </span>
+
+                        // Only when it is on, because the ordinary path is the
+                        // one every link uses and a badge on all of them would
+                        // say nothing.
+                        if fast {
+                            <span
+                                class="peer-state"
+                                data-test="peer-fast"
+                                title={self.l10n.text("peers-fast-hint")}
+                            >
+                                {self.l10n.text("peers-fast")}
+                            </span>
+                        }
 
                         if let Some(address) = reading {
                             <span class="form-reading" data-test="peer-address">{address}</span>

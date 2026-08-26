@@ -1,5 +1,5 @@
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -256,6 +256,7 @@ impl Shared {
                 foreign_links: Mutex::new(Vec::new()),
                 shared_devices: Mutex::new(Vec::new()),
                 driving: Mutex::new(HashMap::new()),
+                fast: Mutex::new(HashSet::new()),
                 // Deep enough for a chord and a fader sweep between two wakeups
                 // of a link, and small enough that a link nobody is using costs
                 // nothing to have.
@@ -552,6 +553,13 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn inner_driving(&self) -> &Mutex<HashMap<api::MidiDeviceId, api::MachineId>> {
         &self.inner.driving
+    }
+
+    /// Which configured links are carrying over datagrams; see
+    /// [`SharedState::set_peer_fast`].
+    #[inline]
+    pub(crate) fn inner_fast(&self) -> &Mutex<HashSet<api::PeerId>> {
+        &self.inner.fast
     }
 
     /// Take a copy of everything this desk's devices say from now on.
@@ -5457,6 +5465,11 @@ pub(super) struct Inner {
     /// links were up, and it goes when they do. What survives is the
     /// subscription. See `api::SharedDevice`.
     shared_devices: Mutex<Vec<api::SharedDevice>>,
+    /// Which configured links are carrying over datagrams.
+    ///
+    /// Beside where each link stands rather than folded into it, because they
+    /// are two questions: see `SharedState::set_peer_fast`.
+    fast: Mutex<HashSet<api::PeerId>>,
     /// Which machine currently drives each of *this* desk's shared devices.
     ///
     /// Live, and this end's to decide: only one subscriber may drive a device,

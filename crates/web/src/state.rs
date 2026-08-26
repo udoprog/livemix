@@ -1879,7 +1879,7 @@ struct GlobalState {
     /// the machine, and two browsers watching one desk see the same thing. Every
     /// peer is in it, including one nothing has tried yet, so a reader never has
     /// to decide what an absence means.
-    peers: RefCell<Vec<(api::PeerId, api::PeerState)>>,
+    peers: RefCell<Vec<api::PeerLink>>,
     /// What every joined machine is currently sharing.
     ///
     /// **Live rather than stored**, unlike the subscriptions beside it in the
@@ -2287,7 +2287,7 @@ impl Global {
 
     /// Where every configured link stands.
     #[inline]
-    pub(crate) fn peers(&self) -> &RefCell<Vec<(api::PeerId, api::PeerState)>> {
+    pub(crate) fn peers(&self) -> &RefCell<Vec<api::PeerLink>> {
         &self.state.peers
     }
 
