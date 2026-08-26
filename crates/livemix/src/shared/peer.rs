@@ -5,9 +5,11 @@
 //! own docs. What is here is the state side: reading the credential back, and
 //! making one the first time livemix runs.
 
-use api::PeerConfig;
+use std::collections::HashMap;
 
-use super::SharedState;
+use api::{Peer, PeerConfig, PeerId, PeerState};
+
+use super::{ClientEvent, SharedState};
 
 impl SharedState<'_> {
     /// What this machine calls itself to another livemix, and what one has to
@@ -50,5 +52,68 @@ impl SharedState<'_> {
 
         self.set_config(PeerConfig::KEY, payload);
         true
+    }
+
+    /// Every link this machine is configured to make.
+    ///
+    /// Decoded on the way out for the reason the credential is: the list moves
+    /// when a person edits it, which is rarely, and a second copy kept in step
+    /// would cost more than the read.
+    pub(crate) fn peers(&self) -> Vec<(PeerId, Peer)> {
+        self.config()
+            .lock()
+            .iter()
+            .filter_map(|(key, value)| Some((Peer::id_of(key)?, Peer::decode(value)?)))
+            .collect()
+    }
+
+    /// Where every configured link stands.
+    ///
+    /// A peer nothing has tried yet reads as [`PeerState::Connecting`], which is
+    /// where a link starts: the alternative is an entry that exists and says
+    /// nothing, and every reader would have to decide separately what to draw
+    /// for it.
+    pub(crate) fn peer_states(&self) -> Vec<(PeerId, PeerState)> {
+        let held = self.inner_peers().lock();
+
+        self.peers()
+            .into_iter()
+            .map(|(id, _)| (id, held.get(&id).copied().unwrap_or_default()))
+            .collect()
+    }
+
+    /// Say where one link stands, and tell everybody if it moved.
+    ///
+    /// Answers nothing when it has not moved, which is most calls: a link that
+    /// is down retries on a clock, and every attempt would otherwise be an event
+    /// to every browser saying it is still down.
+    pub(crate) fn set_peer_state(&self, id: PeerId, state: PeerState) {
+        {
+            let mut held = self.inner_peers().lock();
+
+            if held.get(&id) == Some(&state) {
+                return;
+            }
+
+            held.insert(id, state);
+        }
+
+        self.notify(ClientEvent::PeersChanged);
+    }
+
+    /// Forget the links that are no longer configured.
+    ///
+    /// Called by the pass that starts and stops them, so the bookkeeping cannot
+    /// outlive what it is about: a peer removed and one added later must not
+    /// find the old one's state waiting for it.
+    pub(crate) fn retain_peer_states(&self, live: &HashMap<PeerId, Peer>) {
+        let mut held = self.inner_peers().lock();
+        let before = held.len();
+        held.retain(|id, _| live.contains_key(id));
+
+        if held.len() != before {
+            drop(held);
+            self.notify(ClientEvent::PeersChanged);
+        }
     }
 }

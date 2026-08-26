@@ -106,3 +106,28 @@
         flex: 1 1 12rem;
     }
 }
+
+// Where one link to another livemix stands, drawn wherever a peer is named.
+//
+// **One rule for every place it appears**, which is the whole argument for there
+// being one state: a matrix that coloured a peer live while the settings page
+// knew it was down would be a mixer lying about where the signal is going, and
+// the surest way to prevent that is for both to be reading this.
+//
+// Four states and three colours, because two of them mean the same thing to the
+// eye and different things to the person: `Down` comes back on its own and wants
+// no attention, and `Refused` never will and wants some. So the second is the
+// desk's warning colour and the first is merely dim.
+.peer-state {
+    flex: 0 0 auto;
+    font-size: $font-size-sm;
+    color: $hint-color;
+
+    &.connected {
+        color: $success-color;
+    }
+
+    &.refused {
+        color: $warning-color;
+    }
+}

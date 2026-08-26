@@ -91,7 +91,7 @@ impl ws::Handler for Handler {
                     }
                 };
 
-                let name = config.name.unwrap_or_else(hostname);
+                let name = config.name.unwrap_or_else(super::hostname);
                 tracing::info!(name = hello.name, %version, "A peer joined");
 
                 outgoing.write(peer::Greeting::Welcome {
@@ -135,18 +135,6 @@ fn greet(
     peer::VERSION.agree(version).ok_or(peer::Refusal::Version {
         speaks: peer::VERSION,
     })
-}
-
-/// What to call this machine when nobody has said.
-///
-/// The host's name, which is what somebody looking at the other end's settings
-/// page would call it anyway. Not an identity: nothing is keyed by it, and two
-/// desks called `mixer` on one network is the ordinary case.
-fn hostname() -> String {
-    std::env::var("HOSTNAME")
-        .ok()
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "livemix".to_owned())
 }
 
 #[cfg(test)]

@@ -744,6 +744,25 @@ where
 
         let client = shared.notify_client();
 
+        // **A client of its own**, because it has its own queue to drain: a
+        // consumer sharing this loop's would take events out from under the
+        // database. See `SharedClient`.
+        //
+        // Aborted with the run: a link is a socket, and one still reconnecting
+        // after livemix has decided to stop is a process that will not exit.
+        let peers = tokio::spawn({
+            let shared = shared.clone();
+            let client = shared.notify_client();
+
+            async move {
+                if let Err(error) = crate::peer::supervise(shared, client).await {
+                    tracing::warn!(?error, "Peer links stopped");
+                }
+            }
+        });
+
+        let _peers = AbortOnDrop(peers);
+
         // Before the loop, so that a mixer starts as it means to run rather than
         // at ordinary priority until something happens to be changed.
         if let Some(thread) = audio_thread {
@@ -1428,5 +1447,19 @@ mod tests {
             Some(AudioRestart::FIRST * 2),
             "a backend that fell over immediately carries on where it left off"
         );
+    }
+}
+
+/// A task that is stopped when the run that started it ends.
+///
+/// Livemix exits by returning from `run`, and a socket that is still trying to
+/// reconnect at that point is a process that does not exit. Held rather than
+/// awaited, because there is nothing to wait for: what these tasks do is
+/// entirely for the benefit of a mixer that is still running.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }

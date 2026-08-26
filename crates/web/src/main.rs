@@ -135,6 +135,8 @@ enum Changed {
     Transport,
     /// What livemix is waiting to learn a MIDI mapping onto.
     MidiLearn,
+    /// Where the links to other livemix instances stand.
+    Peers,
 }
 
 impl Changed {
@@ -193,6 +195,7 @@ impl Changed {
             | api::StateEvent::GraphPortRemoved(..)
             | api::StateEvent::ForeignLinksUpdated(..) => Changed::Graph,
             api::StateEvent::MidiLearn(..) => Changed::MidiLearn,
+            api::StateEvent::Peers(..) => Changed::Peers,
             api::StateEvent::GraphClockUpdated(..) => Changed::Clock,
             api::StateEvent::AutostartUpdated(..) => Changed::Autostart,
             api::StateEvent::ServerUpdated(..) => Changed::Server,
@@ -255,6 +258,7 @@ impl Changed {
             Changed::Server => global.server_changed(),
             Changed::Timings => global.timings_changed(),
             Changed::MidiLearn => global.midi_learn_changed(),
+            Changed::Peers => global.peers_changed(),
         }
     }
 }
@@ -1660,6 +1664,9 @@ impl Component for App {
                     }
                     api::StateEvent::MidiLearn(api::MidiLearnEvent { control }) => {
                         *self.global.midi_learn().borrow_mut() = control;
+                    }
+                    api::StateEvent::Peers(api::PeersEvent { peers }) => {
+                        *self.global.peers().borrow_mut() = peers;
                     }
                     api::StateEvent::ServerUpdated(server) => {
                         *self.global.server().borrow_mut() = server;

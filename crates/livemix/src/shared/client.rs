@@ -69,6 +69,8 @@ pub enum ClientEvent {
     /// one place holds it, and an event saying *which* control would be a second
     /// copy to disagree with the first.
     MidiLearnChanged,
+    /// Where a link to another livemix stands has moved.
+    PeersChanged,
     /// Somebody pressed panic: every MIDI destination is to be told to stop.
     ///
     /// Carries nothing, and is deliberately not a *setting*. What it asks for is

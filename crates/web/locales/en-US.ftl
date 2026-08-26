@@ -758,6 +758,16 @@ peers-add-key-hint = The other machine's key, copied from its own peer page.
 peers-add-name = What to call it
 peers-add-name-hint = What this desk calls it, or leave it empty to use whatever it calls itself. Two names for one link is ordinary: "the stage box" is what it is from here.
 peers-add = Add
+# Where one link stands. Four words, and the same four wherever a peer is named:
+# a matrix that drew a peer as live while this page knew it was down would be a
+# mixer lying about where the signal is going.
+peer-connecting = Connecting
+peer-connected = Connected
+# Comes back on its own, and wants nobody's attention.
+peer-down = Not reachable
+# Never comes back on its own, and wants a person: the key is wrong, or the two
+# builds do not speak the same protocol.
+peer-refused = Refused
 
 ## Server address (settings.rs)
 

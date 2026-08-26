@@ -203,6 +203,7 @@ impl Shared {
             inner: Arc::new(Inner {
                 midi_learn: Mutex::new(None),
                 midi_grips: Mutex::new(HashMap::new()),
+                peers: Mutex::new(HashMap::new()),
                 timings: Mutex::new(Timings {
                     sum: 0,
                     sum_squares: 0,
@@ -437,6 +438,12 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn inner_midi_learn(&self) -> &Mutex<Option<super::midi::Learning>> {
         &self.inner.midi_learn
+    }
+
+    /// Where each configured link to another livemix stands.
+    #[inline]
+    pub(crate) fn inner_peers(&self) -> &Mutex<HashMap<api::PeerId, api::PeerState>> {
+        &self.inner.peers
     }
 
     /// Whether each mapping's control has caught up with its hardware.
@@ -5248,6 +5255,14 @@ pub(super) struct Inner {
     // throw that fader wherever the hardware happened to be left. Starting loose
     // every time is the safe direction. See `api::midi_binding::Grip`.
     midi_grips: Mutex<HashMap<api::MidiBindingId, api::Grip>>,
+    // Where each configured link to another livemix stands.
+    //
+    // Runtime and not stored, for the reason a grip is: it is a fact about right
+    // now, and a desk that came back up claiming a link it has not made yet
+    // would be a routing matrix drawing cells as live before anything had
+    // answered. A peer with no entry is one nothing has tried yet, which reads
+    // as `Connecting` — the state a link starts in.
+    peers: Mutex<HashMap<api::PeerId, api::PeerState>>,
     timings: Mutex<Timings>,
     // What each device the audio backend has open has had to put up with, and
     // put the desk through. Written by the audio thread on its publish tick and

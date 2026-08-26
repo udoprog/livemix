@@ -390,6 +390,9 @@ pub(crate) struct Settings {
     _clock: Listener<()>,
     _autostart: Listener<()>,
     _server: Listener<()>,
+    /// Where the links to other livemix instances stand, which is the one thing
+    /// on the peers page that moves without anybody touching it.
+    _peers: Listener<()>,
     _ports: Listener<crate::state::Change<api::PortId>>,
     /// The patchbay, which is where every reading about a *device* lives: what
     /// it will take, and what livemix has it open at.
@@ -522,6 +525,7 @@ impl Component for Settings {
         // The addresses this machine has, which move when a cable is plugged in
         // or a tunnel comes up, and where the server actually ended up.
         let _server = global.on_server(ctx.link().callback(|()| Msg::Changed));
+        let _peers = global.on_peers(ctx.link().callback(|()| Msg::Changed));
         // The solo page lists which output ports are monitors, so it follows
         // the ports as well as the setting it edits.
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
@@ -547,6 +551,7 @@ impl Component for Settings {
             _clock,
             _autostart,
             _server,
+            _peers,
             _ports,
             _graph,
             l10n,
@@ -1773,8 +1778,19 @@ impl Settings {
             },
         );
 
+        let states = self.global.peers().borrow();
+
         let rows = peers.into_iter().map(|(id, peer)| {
             let remove = link.callback(move |_: MouseEvent| Msg::RemovePeer(id));
+
+            // Where it stands, which is the server's answer and not this page's
+            // guess. A peer the server has not reported on yet reads as
+            // `Connecting`, which is where a link starts.
+            let state = states
+                .iter()
+                .find(|&&(peer, _)| peer == id)
+                .map(|&(_, state)| state)
+                .unwrap_or_default();
 
             let address = peer.address.to_string();
 
@@ -1792,6 +1808,19 @@ impl Settings {
                     <span class="form-label">{name}</span>
 
                     <span class="form-value form-reading-row">
+                        // One word for where the link stands, drawn the same
+                        // wherever a peer is named. The state rides the
+                        // attribute rather than the class alone, so a browser
+                        // test asks the question a person asks and not the one
+                        // the stylesheet answers.
+                        <span
+                            class={classes!("peer-state", state.short())}
+                            data-test="peer-state"
+                            data-state={state.short()}
+                        >
+                            {self.l10n.text(peer_state_key(state))}
+                        </span>
+
                         if let Some(address) = reading {
                             <span class="form-reading" data-test="peer-address">{address}</span>
                         }
@@ -4382,5 +4411,18 @@ mod tests {
 
         assert_eq!(device_running_hint(4096, 480, Some(periods)), None);
         assert_eq!(device_running_hint(64, 128, Some(periods)), None);
+    }
+}
+
+/// The l10n key naming where a link stands. A `match` rather than a formatted
+/// key, so a state added later is a compile error here rather than a missing
+/// string — and there is one set of words for it, which is the whole point of
+/// there being one state.
+fn peer_state_key(state: api::PeerState) -> &'static str {
+    match state {
+        api::PeerState::Connecting => "peer-connecting",
+        api::PeerState::Connected => "peer-connected",
+        api::PeerState::Down => "peer-down",
+        api::PeerState::Refused => "peer-refused",
     }
 }

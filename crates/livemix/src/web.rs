@@ -582,6 +582,15 @@ async fn handler(
                 // draws the control as waiting too. That is the whole reason
                 // the arming lives on the server: one place holds it, and every
                 // surface reads the same answer.
+                // Every link at once rather than the one that moved, because
+                // they are drawn as a set: a page listing four reads them
+                // together, and four messages to say one moved is four renders
+                // of the same list.
+                ClientEvent::PeersChanged => {
+                    server.broadcast(api::StateEvent::Peers(api::PeersEvent {
+                        peers: shared.peer_states(),
+                    }))?;
+                }
                 ClientEvent::MidiLearnChanged => {
                     server.broadcast(api::StateEvent::MidiLearn(api::MidiLearnEvent {
                         control: shared.midi_learning(),

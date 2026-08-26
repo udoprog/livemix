@@ -6722,6 +6722,57 @@ pub struct LogsResponse {
 
 /// Where this server is listening, and what it could listen on instead.
 ///
+/// Where one link to another livemix stands.
+///
+/// **One word for it, and one set of words everywhere it is drawn.** The failure
+/// this exists to prevent is exactly the drift: a routing matrix that goes on
+/// drawing a peer's cells as though they were live while the settings page has
+/// known for a minute that the link is down is a mixer lying about where the
+/// signal is going.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, tag = "type", name_all = "kebab-case")]
+pub enum PeerState {
+    /// Trying, and it may yet work. Where a link starts, and where it goes back
+    /// to whenever one that was up drops.
+    #[default]
+    Connecting,
+    /// Up, and speaking a version both ends agreed on.
+    Connected,
+    /// Not reachable. **Comes back on its own**: the network is out, or the far
+    /// end is not running yet, and neither wants anybody's attention.
+    Down,
+    /// Turned away, and it will not come right by waiting.
+    ///
+    /// Separate from [`PeerState::Down`] deliberately. A version mismatch or a
+    /// bad key never resolves itself, and a single "not connected" makes it look
+    /// like a network that is merely out for as long as somebody is willing to
+    /// wait for it.
+    Refused,
+}
+
+impl PeerState {
+    /// A short, stable word for it — what a browser test reaches for, and what a
+    /// stylesheet colours by. Not what a person reads: that is localised.
+    pub fn short(self) -> &'static str {
+        match self {
+            PeerState::Connecting => "connecting",
+            PeerState::Connected => "connected",
+            PeerState::Down => "down",
+            PeerState::Refused => "refused",
+        }
+    }
+}
+
+/// Where every configured link stands.
+///
+/// One event carrying all of them rather than one per peer, because they are
+/// drawn as a set: a page listing four links reads them together, and four
+/// messages to say one of them moved is four renders of the same list.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct PeersEvent {
+    pub peers: Vec<(PeerId, PeerState)>,
+}
+
 /// Reported rather than derived from the stored setting, and reported in three
 /// parts, because those are three different questions: what is *in force*, what
 /// this process was *launched* with, and what this machine can be reached *at*.
@@ -7341,6 +7392,9 @@ pub enum StateEvent {
     /// What livemix is waiting to learn a MIDI mapping onto, if anything.
     #[musli(Text, name = "midi-learn")]
     MidiLearn(MidiLearnEvent),
+    /// Where every link to another livemix stands.
+    #[musli(Text, name = "peers")]
+    Peers(PeersEvent),
     /// What the graph clock is doing, and what the daemon will let it do.
     #[musli(Text, name = "graph-clock-updated")]
     GraphClockUpdated(GraphClockEvent),
@@ -7424,6 +7478,7 @@ impl StateEvent {
             StateEvent::SessionStated => "session-stated",
             StateEvent::SessionsPresence(_) => "sessions-presence",
             StateEvent::MidiLearn(_) => "midi-learn",
+            StateEvent::Peers(_) => "peers",
             StateEvent::GraphClockUpdated(_) => "graph-clock-updated",
             StateEvent::AutostartUpdated(_) => "autostart-updated",
             StateEvent::ServerUpdated(_) => "server-updated",

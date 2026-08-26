@@ -1,0 +1,239 @@
+//! Going and knocking on another livemix's door, and keeping the link up.
+//!
+//! # One task per configured peer, and a pass that starts and stops them
+//!
+//! A peer is a row somebody typed, so the set of them changes while livemix
+//! runs. The supervisor watches the rows and keeps exactly one task per row —
+//! and it compares rather than reacting to which row moved, for the reason the
+//! ears do: an event saying "this peer changed" cannot say whether the address
+//! moved or only the name without reading the row anyway, and three peers added
+//! in one edit should be one pass.
+//!
+//! A task is restarted when the row it was started from changes at all. That is
+//! blunter than it needs to be — renaming a peer takes its link down and puts it
+//! back — and it is the honest version of the alternative, which is a list of
+//! which fields are worth reconnecting for that would be wrong the first time
+//! one was added.
+//!
+//! # Reconnection is not this file's
+//!
+//! [`ws::Service`] reconnects with backoff on its own. What is here is what that
+//! cannot know: whether the far end *welcomed* us, and what to tell the rest of
+//! livemix about where the link stands.
+//!
+//! # A refusal ends the task
+//!
+//! [`peer::Refusal`] is permanent by construction: a version mismatch or a bad
+//! key will not come right by trying again, so retrying is a machine knocking on
+//! a door it has been told about, forever. The task stops, the state says
+//! `Refused`, and the thing that starts it again is somebody editing the row —
+//! which is exactly the person the refusal was for.
+
+use std::collections::HashMap;
+
+use anyhow::Result;
+use api::{Peer, PeerId, PeerState};
+use musli_web::tungstenite029::prelude::*;
+use tokio::task::JoinHandle;
+use tracing::Instrument;
+
+use crate::{Shared, SharedClient};
+
+/// Keep one link per configured peer, for as long as this runs.
+///
+/// Woken by the client queue, which is how every other pass in livemix hears
+/// that a setting moved.
+pub(crate) async fn supervise(shared: Shared, client: SharedClient) -> Result<()> {
+    let mut links = Links::default();
+
+    loop {
+        links.reconcile(&shared);
+
+        // Drained rather than inspected: what has to be true afterwards is that
+        // the tasks match the rows, and that is answered by comparing them. A
+        // pass woken by something unrelated compares, finds nothing, and waits
+        // again.
+        while client.next().is_some() {}
+
+        client.notified().await;
+    }
+}
+
+/// The tasks, and the row each was started from.
+#[derive(Default)]
+struct Links {
+    live: HashMap<PeerId, Link>,
+}
+
+struct Link {
+    /// What it was started from, so a row that has moved can be told from one
+    /// that has not.
+    peer: Peer,
+    task: JoinHandle<()>,
+}
+
+impl Links {
+    /// Start what is missing, stop what is gone, and restart what has moved.
+    fn reconcile(&mut self, shared: &Shared) {
+        let wanted = shared
+            .shared()
+            .peers()
+            .into_iter()
+            .collect::<HashMap<_, _>>();
+
+        // Stopped first, so a row that was edited does not hold two sockets open
+        // at once — and a peer whose address moved is not still talking to the
+        // machine at the old one.
+        self.live.retain(|id, link| {
+            if wanted.get(id) == Some(&link.peer) {
+                return true;
+            }
+
+            link.task.abort();
+            false
+        });
+
+        shared.shared().retain_peer_states(&wanted);
+
+        for (id, peer) in wanted {
+            if self.live.contains_key(&id) {
+                continue;
+            }
+
+            let task = tokio::spawn({
+                let shared = shared.clone();
+                let peer = peer.clone();
+                let span = tracing::info_span!("peer", %id);
+
+                async move {
+                    if let Err(error) = dial(&shared, id, &peer).await {
+                        tracing::warn!(?error, "Link failed");
+                        shared.shared().set_peer_state(id, PeerState::Down);
+                    }
+                }
+                .instrument(span)
+            });
+
+            self.live.insert(id, Link { peer, task });
+        }
+    }
+}
+
+/// Hold one link up, from the first knock until the row it was made from goes.
+///
+/// Returns only on a refusal or on the service going away; everything else is a
+/// reconnection, which [`ws::Service`] does under this loop.
+async fn dial(shared: &Shared, id: PeerId, peer: &Peer) -> Result<()> {
+    // Plain `ws` and no TLS, which is what the credential's own documentation
+    // says this is: a box on a stage has no hostname and nothing to get a
+    // certificate for. See `api::PeerConfig`.
+    let url = format!("ws://{}/peer", peer.address);
+
+    // **Where a failure is noticed**, and it has to be here rather than in the
+    // loop below: the service reconnects on its own, so a loop waiting for the
+    // socket to open waits through every failed attempt without ever being told
+    // one happened. A desk pointed at a machine that is not switched on yet
+    // would have sat on `Connecting` forever, which is the one state that says
+    // "wait a moment" — and it would have been saying it for the rest of the
+    // night.
+    //
+    // At debug in the log, because that same case fails on a clock and must not
+    // fill it; the *state* is what says so, which is what a person reads.
+    let on_error = {
+        let shared = shared.clone();
+
+        move |error| {
+            tracing::debug!(?error, "Peer socket error");
+            shared.shared().set_peer_state(id, PeerState::Down);
+        }
+    };
+
+    let mut service = ws::connect(&url).on_error(on_error).build();
+
+    let handle = service.handle().clone();
+    let mut states = handle.on_state_change();
+
+    let driver = tokio::spawn(async move {
+        if let Err(error) = service.run().await {
+            tracing::debug!(?error, "Peer service stopped");
+        }
+    });
+
+    // Dropped on the way out however this returns, so a task that is aborted
+    // does not leave a socket reconnecting behind it.
+    let _abort = AbortOnDrop(driver);
+
+    loop {
+        shared.shared().set_peer_state(id, PeerState::Connecting);
+
+        if !states.wait_until(ws::State::Open).await {
+            // The service is gone, which happens only when this task is being
+            // taken down: the row has changed or livemix is stopping.
+            return Ok(());
+        }
+
+        // What this machine calls itself, so the far end's list can show it. Its
+        // *own* name rather than what the peer calls this desk, which is the
+        // peer's business and is stored over there.
+        let mine = shared.shared().peer_config();
+        let name = mine.name.unwrap_or_else(super::hostname);
+
+        let greeting = handle
+            .request()
+            .body(peer::Hello {
+                version: peer::VERSION,
+                key: &peer.key,
+                name: &name,
+            })
+            .send()
+            .await;
+
+        let packet = match greeting {
+            Ok(packet) => packet,
+            // The socket went between opening and answering, which is a
+            // reconnection rather than a refusal: back to the top, where the
+            // service is already trying again.
+            Err(error) => {
+                tracing::debug!(?error, "A peer did not answer the greeting");
+                shared.shared().set_peer_state(id, PeerState::Down);
+                states.wait_until(ws::State::Closed).await;
+                continue;
+            }
+        };
+
+        match packet.decode()? {
+            peer::Greeting::Welcome { version, name } => {
+                tracing::info!(%version, name, "Joined a peer");
+                shared.shared().set_peer_state(id, PeerState::Connected);
+            }
+            // Permanent, and the task ends here. What starts it again is
+            // somebody editing the row, which is the person a refusal is for.
+            peer::Greeting::Refused(refusal) => {
+                tracing::warn!(%refusal, "A peer refused this machine");
+                shared.shared().set_peer_state(id, PeerState::Refused);
+                return Ok(());
+            }
+        }
+
+        // Up. Nothing else is said on a peer socket yet, so this waits for it to
+        // go and starts over — which is where phase 4 puts everything a link
+        // actually carries.
+        if !states.wait_until(ws::State::Closed).await {
+            return Ok(());
+        }
+
+        shared.shared().set_peer_state(id, PeerState::Down);
+    }
+}
+
+/// A task that is stopped when the thing that started it goes.
+///
+/// The service outlives nothing: a link whose row was edited is a link whose
+/// socket must not still be reconnecting when its replacement dials.
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}

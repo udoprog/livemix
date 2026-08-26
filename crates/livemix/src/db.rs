@@ -914,6 +914,7 @@ impl Pending {
                 // what comes back after a restart; a stored arming would be a
                 // desk that starts up listening for one.
                 | ClientEvent::MidiLearnChanged
+                | ClientEvent::PeersChanged
                 | ClientEvent::ForceQuantum { .. } => {
                     // Live-only graph state, who is looking at what, where the
                     // playhead is, and the command that writes the graph's

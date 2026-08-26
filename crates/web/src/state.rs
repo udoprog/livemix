@@ -1873,6 +1873,13 @@ struct GlobalState {
     /// browser's own: arming is a mode the server is in, so a second browser
     /// draws the same control as waiting. See `livemix::shared::midi`.
     midi_learn: RefCell<Option<api::ControlAddress>>,
+    /// Where every configured link to another livemix stands.
+    ///
+    /// The server's answer and not this browser's guess: a link is a fact about
+    /// the machine, and two browsers watching one desk see the same thing. Every
+    /// peer is in it, including one nothing has tried yet, so a reader never has
+    /// to decide what an absence means.
+    peers: RefCell<Vec<(api::PeerId, api::PeerState)>>,
     autostart: RefCell<GlobalAutostart>,
     server: RefCell<GlobalServer>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
@@ -1952,6 +1959,7 @@ struct GlobalState {
     config_changed: Rc<Topic<Change<ConfigKey>>>,
     clock_changed: Rc<Topic<()>>,
     midi_learn_changed: Rc<Topic<()>>,
+    peers_changed: Rc<Topic<()>>,
     autostart_changed: Rc<Topic<()>>,
     server_changed: Rc<Topic<()>>,
     timings_changed: Rc<Topic<()>>,
@@ -2031,6 +2039,7 @@ impl GlobalState {
             config_changed: Topic::new(),
             clock_changed: Topic::new(),
             midi_learn_changed: Topic::new(),
+            peers_changed: Topic::new(),
             autostart_changed: Topic::new(),
             server_changed: Topic::new(),
             timings_changed: Topic::new(),
@@ -2054,6 +2063,7 @@ impl GlobalState {
             timings_first: Cell::new(0),
             clock: RefCell::new(GlobalClock::default()),
             midi_learn: RefCell::new(None),
+            peers: RefCell::new(Vec::new()),
             autostart: RefCell::new(GlobalAutostart::default()),
             server: RefCell::new(GlobalServer::default()),
             graph_links: RefCell::new(BTreeMap::new()),
@@ -2252,6 +2262,18 @@ impl Global {
         self.state.midi_learn_changed.listen(callback)
     }
 
+    /// Watch where the links to other livemix instances stand.
+    #[inline]
+    pub(crate) fn on_peers(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.peers_changed.listen(callback)
+    }
+
+    /// Where every configured link stands.
+    #[inline]
+    pub(crate) fn peers(&self) -> &RefCell<Vec<(api::PeerId, api::PeerState)>> {
+        &self.state.peers
+    }
+
     /// What livemix is waiting to learn.
     #[inline]
     pub(crate) fn midi_learn(&self) -> &RefCell<Option<api::ControlAddress>> {
@@ -2373,6 +2395,12 @@ impl Global {
     #[inline]
     pub(crate) fn midi_learn_changed(&self) {
         self.state.midi_learn_changed.emit(());
+    }
+
+    /// Report that a link to another livemix moved.
+    #[inline]
+    pub(crate) fn peers_changed(&self) {
+        self.state.peers_changed.emit(());
     }
 
     /// Report that autostart moved.

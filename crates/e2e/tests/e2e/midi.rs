@@ -199,6 +199,19 @@ pub async fn a_peer_is_joined_with_an_address_and_a_key(
         .wait_texts("[data-test='peer'] .form-label", ["stage-left:8140"])
         .await?;
 
+    // And it says where it stands from the moment it exists. **Not reachable**
+    // rather than nothing: `stage-left` is not a machine, so this is livemix
+    // having tried and failed, which is a state and not an absence.
+    driver
+        .wait_until(
+            format_args!("the peer to report where it stands"),
+            async || {
+                let states = driver.find_all_texts("[data-test='peer-state']").await?;
+                Ok(states.len() == 1 && states[0] != "Connecting")
+            },
+        )
+        .await?;
+
     driver.snapshot("peers").await?;
 
     // And it is this machine's own instruction rather than a relationship, so

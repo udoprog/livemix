@@ -21,7 +21,10 @@ bench = []
 # addresses this host can be reached at. Unconditional, unlike the PipeWire
 # stack below, because both have an answer on every target livemix builds for.
 system = { path = "../system" }
-musli-web = { version = "0.4.6", default-features = false, features = ["axum08", "format-descriptive", "format-json"] }
+# `tungstenite029` is the client half: livemix serves a socket to browsers and
+# *dials* one to another livemix, and both ends of a peer link speak the same
+# protocol through the same machinery. See `crate::peer`.
+musli-web = { version = "0.4.6", default-features = false, features = ["axum08", "tungstenite029", "format-descriptive", "format-json"] }
 api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
 # The wire between two livemix instances, which shares nothing with `api` but
 # the machinery for defining a protocol; see the crate's own documentation.
