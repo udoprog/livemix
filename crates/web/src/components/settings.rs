@@ -338,6 +338,8 @@ pub(crate) enum Msg {
     SetReturnOnStop(bool),
     /// Ask the server to restart onto what is stored, and follow it there.
     ApplyRestart,
+    /// Whether this machine carries its inputs to another rather than mixing.
+    SetSatellite(bool),
     /// Ask the server to show its log directory on its own machine.
     OpenLogs,
     /// Put the surface back the way it ships. Nothing happens here: the layout
@@ -1056,9 +1058,36 @@ impl Component for Settings {
                 self.store_tracks(ctx, next);
                 true
             }
+            Msg::SetSatellite(satellite) => {
+                if ctx.props().server.satellite == satellite {
+                    return false;
+                }
+
+                // The rest of the row untouched, for the reason clearing the
+                // address leaves this one alone: they are two settings that
+                // happen to share a row.
+                self.store_server(
+                    ctx,
+                    api::ServerConfig {
+                        satellite,
+                        ..ctx.props().server.clone()
+                    },
+                );
+
+                true
+            }
             Msg::ClearBind => {
                 self.custom_host = false;
-                self.store_server(ctx, api::ServerConfig { bind: None });
+                // The address alone: what this machine *is* is a different
+                // setting in the same row, and clearing the address must not
+                // turn a satellite back into a mixer.
+                self.store_server(
+                    ctx,
+                    api::ServerConfig {
+                        bind: None,
+                        ..ctx.props().server.clone()
+                    },
+                );
                 true
             }
             Msg::ApplyRestart => {
@@ -2150,7 +2179,30 @@ impl Settings {
             }
         });
 
-        let pending = stored != server.launched;
+        // **Both halves of the row, and either can be waiting.** The address is
+        // one thing this process started with and what it *is* is another, so a
+        // change to either is what the button below applies.
+        let pending = stored != server.launched || ctx.props().server.satellite != server.satellite;
+
+        let satellite = {
+            let on = ctx.props().server.satellite;
+
+            self.field(
+                "server-satellite",
+                "server-satellite-hint",
+                html! {
+                    <button
+                        type="button"
+                        class={classes!("btn", on.then_some("pressed"))}
+                        data-test="server-satellite"
+                        aria-pressed={on.to_string()}
+                        onclick={link.callback(move |_: MouseEvent| Msg::SetSatellite(!on))}
+                    >
+                        {self.l10n.text("server-satellite")}
+                    </button>
+                },
+            )
+        };
 
         let action = match &self.restarting {
             Some(Restarting::Following(origin)) => Some(html! {
@@ -2257,6 +2309,7 @@ impl Settings {
 
                 {logs}
 
+                {satellite}
                 {pending_field}
             </div>
         }
@@ -3520,7 +3573,14 @@ impl Settings {
             .unwrap_or_else(api::Bind::local);
 
         edit(&mut bind);
-        self.store_server(ctx, api::ServerConfig { bind: Some(bind) });
+
+        self.store_server(
+            ctx,
+            api::ServerConfig {
+                bind: Some(bind),
+                ..ctx.props().server.clone()
+            },
+        );
     }
 
     /// Store the tracks settings, built from what is in the props.

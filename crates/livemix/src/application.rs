@@ -253,6 +253,9 @@ pub struct Application<F = Pending<Exit>> {
     systray: Option<systray::Handle>,
     autostart: Option<Arc<autostart::Autostart>>,
     launched: Option<api::Bind>,
+    /// Whether this process started as a satellite; see
+    /// [`Application::with_satellite`].
+    satellite: bool,
     serve_dir: Option<PathBuf>,
     /// Where takes go, overruling both the setting and the platform. Only ever
     /// set by a test; see [`Application::with_tracks_dir`].
@@ -282,6 +285,7 @@ impl Application {
             systray: None,
             autostart: None,
             launched: None,
+            satellite: false,
             serve_dir: None,
             tracks_dir: None,
             storage: None,
@@ -308,6 +312,18 @@ impl Application {
     #[inline]
     pub fn with_launched_bind(mut self, bind: Option<api::Bind>) -> Self {
         self.launched = bind;
+        self
+    }
+
+    /// Whether this process started as a satellite.
+    ///
+    /// Handed in for the reason the bind is: it was decided before this
+    /// application existed, and what it answers is about *this process* rather
+    /// than about the model — is what is stored now in force, or is it waiting
+    /// for a restart. See `api::ServerConfig::satellite`.
+    #[inline]
+    pub fn with_satellite(mut self, satellite: bool) -> Self {
+        self.satellite = satellite;
         self
     }
 
@@ -460,6 +476,7 @@ where
             systray: self.systray,
             autostart: self.autostart,
             launched: self.launched,
+            satellite: self.satellite,
             serve_dir: self.serve_dir,
             tracks_dir: self.tracks_dir,
             storage: self.storage,
@@ -591,7 +608,10 @@ where
             shared.clone(),
             engine.clone(),
             autostart,
-            self.launched,
+            crate::web::Launched {
+                bind: self.launched,
+                satellite: self.satellite,
+            },
             stopping.clone(),
             self.serve_dir,
             self.listener

@@ -48,6 +48,8 @@ struct Stored {
     /// [`GraphConfig::realtime`](crate::GraphConfig::realtime) does.
     #[musli(default, skip_encoding_if = is_default)]
     bind: Option<Bind>,
+    #[musli(default, skip_encoding_if = is_default)]
+    satellite: bool,
 }
 
 /// Where livemix listens.
@@ -65,6 +67,20 @@ pub struct ServerConfig {
     /// rather than drawn from directly, so a client can tell what is stored from
     /// what is actually in force.
     pub bind: Option<Bind>,
+    /// Whether this machine is a **satellite**: a livemix that carries its
+    /// inputs to another one rather than mixing them itself.
+    ///
+    /// **The same server, pointed at the link.** Not a different binary and not
+    /// a different set of features — a satellite that were a build of its own is
+    /// a build nobody tests. What it changes is what a browser opening it is
+    /// shown: the wiring and the links, and no mixer, because a machine whose
+    /// job is to carry has no mix of its own to make.
+    ///
+    /// Applied at startup and read back through
+    /// [`ServerEvent::satellite`](crate::ServerEvent::satellite), for the reason
+    /// [`ServerConfig::bind`] is: a client that only knew the stored row could
+    /// not tell a setting that has been applied from one that is waiting.
+    pub satellite: bool,
 }
 
 impl ServerConfig {
@@ -84,13 +100,17 @@ impl ServerConfig {
             return None;
         }
 
-        Some(Self { bind: stored.bind })
+        Some(Self {
+            bind: stored.bind,
+            satellite: stored.satellite,
+        })
     }
 
     pub fn encode(&self) -> Option<Value> {
         crate::value_of(&Stored {
             version: VERSION,
             bind: self.bind.clone(),
+            satellite: self.satellite,
         })
     }
 }
@@ -225,6 +245,7 @@ mod tests {
                 host: String::from("0.0.0.0"),
                 port: 8140,
             }),
+            satellite: true,
         };
 
         let payload = config.encode().unwrap();
@@ -239,7 +260,13 @@ mod tests {
         let payload = format!(r#"{{"version":{VERSION}}}"#);
         assert_eq!(
             ServerConfig::decode(&stored(&payload)),
-            Some(ServerConfig { bind: None })
+            Some(ServerConfig {
+                bind: None,
+                // A machine nobody said was a satellite mixes, which is what
+                // livemix is: the other answer would be an upgrade turning a
+                // desk into a bridge without anybody asking.
+                satellite: false,
+            })
         );
 
         let ahead = format!(r#"{{"version":{}}}"#, VERSION + 1);

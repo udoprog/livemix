@@ -6812,6 +6812,12 @@ pub struct ServerEvent {
     /// Every address this machine has, so that choosing one is picking from a
     /// list rather than knowing what to type.
     pub addresses: Vec<ServerAddress>,
+    /// Whether this machine is running as a satellite, as it actually started.
+    ///
+    /// In force rather than stored, for the reason [`ServerEvent::launched`] is:
+    /// a client that only knew the row could not tell a setting that has been
+    /// applied from one that is waiting for a restart.
+    pub satellite: bool,
     /// Where this server writes its log, or `None` where it has nowhere to.
     ///
     /// Reported rather than known, for the reason [`TransportEvent::directory`]

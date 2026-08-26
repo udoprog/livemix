@@ -895,3 +895,68 @@ pub async fn neither_desk_is_one_flat_sheet(
 
     Ok(())
 }
+
+/// The Address page, and the press that makes this machine a satellite.
+const SERVER_TAB: &str = "[data-test='settings-tab-server']";
+const SATELLITE: &str = "[data-test='server-satellite']";
+const SERVER_APPLY: &str = "[data-test='server-apply']";
+
+/// **A satellite is a setting, and it waits for a restart like the address
+/// does.**
+///
+/// What it changes is what somebody opening this machine is *shown* — the
+/// wiring rather than a mixer — and that cannot be true of a server already
+/// running, for the same reason the address it is reached at cannot: the page
+/// asking for it is connected through what it would change. So the press stores
+/// and the page says plainly that it is waiting, which is the half this asserts.
+///
+/// The other half is `DecodedLayout::shipped`, which is what a browser opening a
+/// satellite gets. Asserting *that* here would mean restarting the server under
+/// the suite into a mode with no mixer in it, and every test after it would be
+/// looking at a different desk.
+#[tracing::instrument(skip_all)]
+pub async fn a_satellite_is_stored_and_waits_for_a_restart(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(SERVER_TAB).await?.click().await?;
+
+    // Nothing is pending on a machine nobody has changed, which is what makes
+    // the press below mean something.
+    driver.wait_count(SERVER_APPLY, 0).await?;
+    wait_pressed(driver, false).await?;
+
+    driver.find_one_by(SATELLITE).await?.click().await?;
+
+    // Stored, said back, and waiting: this server is running as a mixer and the
+    // row now says otherwise.
+    wait_pressed(driver, true).await?;
+    driver.wait_count(SERVER_APPLY, 1).await?;
+
+    // And pressed again it is back to what is in force, so there is nothing left
+    // to apply — the page compares against how the server *started* rather than
+    // remembering that something was touched.
+    driver.find_one_by(SATELLITE).await?.click().await?;
+    wait_pressed(driver, false).await?;
+    driver.wait_count(SERVER_APPLY, 0).await?;
+
+    Ok(())
+}
+
+/// Wait until the satellite press reads as pressed, or not.
+///
+/// By the attribute rather than by the class, for the reason every other test
+/// here reaches for one: a class is a stylesheet's business and this is a state.
+async fn wait_pressed(driver: &TestDriver, expected: bool) -> Result<()> {
+    driver
+        .wait_until(
+            format_args!("the satellite press to read {expected}"),
+            async || {
+                let button = driver.find_one_by(SATELLITE).await?;
+                Ok(button.attr("aria-pressed").await? == expected.to_string())
+            },
+        )
+        .await
+}

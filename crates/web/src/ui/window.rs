@@ -2626,17 +2626,49 @@ struct DecodedLayout {
     dock_widths: [f64; 2],
 }
 
-impl Default for DecodedLayout {
-    fn default() -> Self {
-        // One mixer, which is what a surface nobody has arranged yet should be.
-        // It is a window like any other and can be closed; the toolbar is
-        // where another comes from.
-        let mix = Window::opened(WindowKind::Mix(FIRST_VIEW));
+impl DecodedLayout {
+    /// The surface as it ships, for a machine that is what it is.
+    ///
+    /// **A satellite gets a different one**, and it is the whole of what that
+    /// setting changes on screen: a machine whose job is to carry what is
+    /// plugged into it has no mix of its own to make, so what it opens with is
+    /// the wiring — the two patchbay windows, which are where a port is joined
+    /// to something out in the graph or on another machine.
+    ///
+    /// Nothing is *taken away*: the toolbar still opens a mixer, because a
+    /// satellite is the ordinary server pointed at the link rather than a build
+    /// with things missing. What changes is what somebody opening it is shown
+    /// first, which is the question the setting is actually about.
+    fn shipped(satellite: bool) -> Self {
+        // A window like any other and can be closed; the toolbar is where
+        // another comes from.
+        let windows = match satellite {
+            false => HashMap::from([(
+                api::WindowId::new(1),
+                Window::opened(WindowKind::Mix(FIRST_VIEW)),
+            )]),
+            true => HashMap::from([
+                (
+                    api::WindowId::new(1),
+                    Window::opened(WindowKind::Graph(GraphFilter::side(Direction::Input))),
+                ),
+                (
+                    api::WindowId::new(2),
+                    Window::opened(WindowKind::Graph(GraphFilter::side(Direction::Output))),
+                ),
+            ]),
+        };
 
         Self {
-            windows: HashMap::from([(api::WindowId::new(1), mix)]),
+            windows,
             dock_widths: [DEFAULT_DOCK_PERCENT; 2],
         }
+    }
+}
+
+impl Default for DecodedLayout {
+    fn default() -> Self {
+        Self::shipped(false)
     }
 }
 
@@ -4824,6 +4856,16 @@ impl WindowManager {
         moved
     }
 
+    /// The surface this machine ships with, which is not the same on a
+    /// satellite; see [`DecodedLayout::shipped`].
+    ///
+    /// Read when it is wanted rather than kept, because what it depends on
+    /// arrives from the server and a copy would be a second thing to keep in
+    /// step for a question asked twice in a session.
+    fn shipped(&self) -> DecodedLayout {
+        DecodedLayout::shipped(self.global.server().borrow().satellite)
+    }
+
     fn apply_layout(&mut self, layout: DecodedLayout) {
         self.windows = layout.windows;
         self.dock_widths = layout.dock_widths;
@@ -6772,7 +6814,7 @@ impl Component for WindowManager {
         // in the windows. This used to be installed by `changed` on the way to
         // being ready; the app now draws this component only once it is, so it
         // is what the component starts life holding.
-        let default = DecodedLayout::default();
+        let default = DecodedLayout::shipped(global.server().borrow().satellite);
 
         let mut manager = Self {
             global,
@@ -6903,7 +6945,7 @@ impl Component for WindowManager {
         // window, a surface nobody has arranged has to be given the one it ships
         // with, or it comes up empty.
         if ctx.props().session != old.session || !old.ready {
-            self.apply_layout(DecodedLayout::default());
+            self.apply_layout(self.shipped());
             self.layout_payload = None;
 
             // And what this browser had changed and not yet written goes with
@@ -7932,7 +7974,7 @@ impl Component for WindowManager {
                     window.open = false;
                 }
 
-                let layout = DecodedLayout::default();
+                let layout = self.shipped();
 
                 for (id, window) in layout.windows {
                     self.windows.insert(id, window);

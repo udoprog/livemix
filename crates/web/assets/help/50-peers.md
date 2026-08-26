@@ -79,6 +79,16 @@ all — which is better than a port that goes quiet the moment you wire it.
 The wire is stored as a rule, like every other patch, so it comes back when the
 peer does and it survives a restart of either machine.
 
+## A machine that only carries
+
+**Settings → Address → Carry to another mixer** makes this machine a satellite:
+it opens on the wiring rather than on a mixer, because a machine whose job is to
+carry what is plugged into it has no mix of its own to make.
+
+It is the same server either way. Nothing is turned off and the toolbar still
+opens a mixer if you want one — what changes is what you are shown first. Like
+the address on the same page, it takes effect when livemix restarts.
+
 ## What it is not
 
 The link runs over the same connection the browser uses, which is reliable

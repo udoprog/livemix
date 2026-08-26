@@ -367,16 +367,28 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
 
     let db = livemix::Db::open(&db).with_context(|| anyhow!("Opening {}", db.display()))?;
 
-    let launched = match db.server_config().await {
-        Ok(config) => config.and_then(|config| config.bind),
+    // Read together, because they come out of one row and are both decided
+    // before there is anything to serve.
+    let (launched, satellite) = match db.server_config().await {
+        Ok(config) => match config {
+            Some(config) => (config.bind, config.satellite),
+            None => (None, false),
+        },
         // A database that cannot be read here is one `Application::run` is about
         // to fail on properly, with a better message than this could give. What
         // it must not do is stop livemix from listening at all.
         Err(error) => {
             tracing::warn!("Could not read the stored address: {error}");
-            None
+            (None, false)
         }
     };
+
+    if satellite {
+        // Worth a line and worth it at `info`: it is the one setting that
+        // changes what somebody opening this machine is *shown*, and the page
+        // that says so is the page it changes.
+        tracing::info!("Running as a satellite");
+    }
 
     let bind = match &launched {
         Some(bind) => bind.to_string(),
@@ -403,7 +415,9 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
         browser::open(&url);
     }
 
-    let mut app = Application::new(listener, db).with_launched_bind(launched);
+    let mut app = Application::new(listener, db)
+        .with_launched_bind(launched)
+        .with_satellite(satellite);
 
     if args.no_realtime {
         app = app.without_realtime();

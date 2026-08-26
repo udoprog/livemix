@@ -804,6 +804,9 @@ server-unset-detail = Changing anything above stores an address of livemix's own
 server-logs = Log folder
 server-logs-hint = Where livemix writes an account of each run. The run in progress is livemix.log and the previous few are kept beside it, so the run that just went wrong is still there after a restart. Opening it opens it on the machine livemix is running on, which is not this one unless you are sitting at it.
 server-logs-open = Open
+# The one setting that changes what somebody opening this machine is shown.
+server-satellite = Carry to another mixer
+server-satellite-hint = Make this machine a satellite: it carries what is plugged into it to another livemix, and opens on the wiring rather than on a mixer. It is the same server either way and nothing is turned off, there is simply no mix to make here. Takes effect when livemix restarts.
 server-pending = Not yet applied
 server-pending-hint = What is stored above is not what this server is running, and only a restart can close the gap. Restarting interrupts the audio for about a second and puts everything back as it was.
 server-apply = Apply and restart

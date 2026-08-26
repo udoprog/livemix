@@ -364,9 +364,26 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
 /// filled in even when the operating system chose it, and the second is what was
 /// *asked for*, which is what a stored setting has to be compared against to
 /// know whether it is in force yet.
+/// How this process was *started*, as opposed to what is stored now.
+///
+/// One value because they are one question — is what is stored in force, or is
+/// it waiting for a restart — and because they come out of one row, read before
+/// there was anything to serve. See `api::ServerConfig`.
+#[derive(Debug, Default, Clone)]
+pub struct Launched {
+    /// The stored address this server started from, or `None` where `--bind`
+    /// stood.
+    pub bind: Option<api::Bind>,
+    /// Whether it started as a satellite.
+    pub satellite: bool,
+}
+
 struct Bound {
     bound: String,
     launched: Option<api::Bind>,
+    /// Whether this process started as a satellite, which is a different
+    /// question from what is stored; see `api::ServerConfig::satellite`.
+    satellite: bool,
 }
 
 /// Says, once it is dropped, that this server is going away.
@@ -393,7 +410,7 @@ pub async fn serve(
     shared: Shared,
     engine: Arc<crate::network::Engine>,
     autostart: Option<Arc<autostart::Autostart>>,
-    launched: Option<api::Bind>,
+    launched: Launched,
     stopping: crate::application::Stopping,
     serve_dir: Option<PathBuf>,
     listener: TcpListener,
@@ -404,7 +421,8 @@ pub async fn serve(
 
     let bound = Arc::new(Bound {
         bound: listener.local_addr()?.to_string(),
-        launched,
+        launched: launched.bind,
+        satellite: launched.satellite,
     });
 
     let (closing, closed) = tokio::sync::watch::channel(false);
@@ -1484,6 +1502,7 @@ async fn handler(
         api::ServerEvent {
             bound: bound.bound.clone(),
             launched: bound.launched.clone(),
+            satellite: bound.satellite,
             addresses,
             // Only once there is something there. The directory is made when
             // logging starts, so one that does not exist is a run that could not
