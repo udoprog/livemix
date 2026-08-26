@@ -4,6 +4,7 @@ kind: reference
 version: 0.0.0
 
 livemix carries MIDI two ways, and they have nothing to do with each other.
+Neither of them has to be on this machine — see [Peers](peers).
 
 A **MIDI channel** is a channel of the desk that carries notes instead of audio:
 patched, routed and metered like any other, and visibly not audio. A **control

@@ -183,6 +183,31 @@ nothing but a codec.
   the server reads and acts on, so they cost no migration, no endpoint and no
   `ClientEvent` variant, and every browser already watches the table.
 
+## Peers (two livemix instances joined)
+- **`crates/peer` is a protocol of its own** and shares nothing with `api` but
+  the machinery for defining one. Do not add peer endpoints to `api`: the two
+  answer to different readers, version differently (this one has an explicit
+  handshake and `api` has none), and have different blast radii — anything on
+  `/ws` is reachable by a page in a browser.
+- `peer::Hello` and `peer::Greeting` are **frozen across majors**. They are how
+  two builds discover that they disagree, so a build that could not read the
+  other's greeting could not read the explanation either.
+- The two halves are `livemix::peer::serve` (the `/peer` route) and
+  `livemix::peer::link` (dialling every configured peer). A link is symmetric
+  once up; only reconnection tells the ends apart. Reconnection itself is
+  `musli_web`'s — what livemix adds is whether the far end *welcomed* it.
+- **Failures are reported from where they happen** (`on_error`), never inferred
+  by waiting: the service retries under you, so a loop waiting for the socket to
+  open waits through every failure without being told one happened.
+- `api::PeerState` is the one word for where a link stands, with one
+  `peer_state_key` and one `.peer-state` rule. Every surface that names a peer
+  draws that, or the surfaces drift and the mixer lies about where signal is
+  going. A link going down **removes nothing**.
+- Settings are keyed config rows like everything else: `peer` (this machine's
+  key and name) and `peers[0x…]` (one per link).
+- An upgraded websocket runs in a task of its own and **does not stop when the
+  router does**; `web::Closing` is the guard that tells one to.
+
 ## Incremental Development Workflow
 Loop for any change:
 1. `cargo check --all-features`
