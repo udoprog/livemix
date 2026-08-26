@@ -28,11 +28,14 @@ pub(crate) use self::shared::ClockSettings;
 // what it is — one more thing shared state can be asked to do — rather than as a
 // layer over it.
 //
-// Its one caller is a MIDI binding, which does not exist yet. Landed ahead of it
-// because it is the groundwork the whole of that work stands on and it is
-// testable on its own — which it is, against the model, in the module's own
-// tests.
-#[allow(dead_code, reason = "reached once a surface's messages arrive")]
+// **Both of these are reached only by a backend with a port to hear a surface
+// on**, which is the graph and not WASAPI: an endpoint is a rendering or capture
+// device and there is nothing on one to carry a sequence. The same division
+// `Format::Midi` and `Delivery::Events` are already marked under.
+#[cfg_attr(
+    not(any(unix, test, feature = "bench")),
+    allow(dead_code, reason = "only a graph has an ear to listen with")
+)]
 mod control;
 
 // What the desk does when a control surface sends something: learn a mapping,
@@ -40,11 +43,15 @@ mod control;
 // `control`, because that one is about resolving *an address* and this is about
 // answering *a message*, and only one of them is half of a pair with the
 // browser.
-//
-// Nothing calls it until a Surface device is linked to a port livemix can hear,
-// which is the item after this.
-#[allow(dead_code, reason = "reached once a surface's messages arrive")]
+#[cfg_attr(
+    not(any(unix, test, feature = "bench")),
+    allow(dead_code, reason = "only a graph has an ear to listen with")
+)]
 mod midi;
+
+// Who this machine lets in, which is a fact about the machine and so lives with
+// the rest of them rather than in the socket that checks it.
+mod peer;
 
 mod client;
 use self::client::ClientNotify;

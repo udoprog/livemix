@@ -313,6 +313,17 @@ fields! {
     // reason they are keyed at all — both halves of what this desk does with
     // MIDI in one place, read and written the same way.
     MidiBinding = "midi-binding",
+    // What this machine calls itself to another livemix, and the key another one
+    // has to present to be let in: `peer`. One row, global, and separate from
+    // `server` because that row is *where livemix listens* and this is *who is
+    // allowed to arrive* — one is applied at startup and never again, and the
+    // other is checked on every connection.
+    Peer = "peer",
+    // One livemix instance this one is joined to, addressed by its identifier:
+    // `peer[0x1f]`. A row each, for the reason a MIDI device has one, and global
+    // because a link is a fact about the machine rather than about who is
+    // looking at it.
+    Peers = "peers",
     // Where recorded audio is kept. Global rather than session-scoped: every
     // session is looking at the same tape, and where it is written is the
     // machine's business. Plural because it names the whole store rather than

@@ -397,4 +397,36 @@ mod tests {
         let gain = state.ports().lock()[&port].state.gain;
         assert!(gain < 1.0 && gain > 0.0, "it never caught up, got {gain}");
     }
+    /// **Only a surface is listened to**, which is the whole of what a role is
+    /// for: a device in the `Port` role is a channel of the desk, and what a
+    /// channel carries is the mix's business rather than something to bind
+    /// controls to. Both lists come from the same rows, so a role that stopped
+    /// being read would show up here as the two answering the same.
+    #[test]
+    fn only_a_surface_is_something_to_listen_to() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let write = |id: u64, role| {
+            let device = api::MidiDevice {
+                rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
+                name: None,
+                role,
+                feedback: false,
+            };
+
+            let payload = device.encode().unwrap();
+            state.set_config(api::MidiDevice::key(MidiDeviceId::new(id)), payload);
+        };
+
+        write(1, api::MidiRole::Surface);
+        write(2, api::MidiRole::Port);
+
+        assert_eq!(state.midi_devices().len(), 2);
+
+        let surfaces = state.midi_surfaces();
+        assert_eq!(surfaces.len(), 1, "a port was listened to");
+        assert_eq!(surfaces[0].0, MidiDeviceId::new(1));
+    }
 }

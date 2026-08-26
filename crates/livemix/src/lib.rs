@@ -53,6 +53,11 @@ const _: () = assert!(MAX_BLOCK_FRAMES == api::GraphConfig::MAX_QUANTUM as usize
 
 pub(crate) mod web;
 
+// The socket another livemix arrives on, kept apart from `web` for the reason
+// its protocol is kept apart from `api`: what a browser can reach and what a
+// peer can reach are two surfaces, and they should not grow into one.
+mod peer;
+
 mod shared;
 pub(crate) use shared::{Shared, SharedClient, SpectraFrame};
 

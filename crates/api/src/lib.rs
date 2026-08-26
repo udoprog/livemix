@@ -88,6 +88,11 @@ pub use self::midi_binding::{Grip, MidiMode, Takeover};
 mod midi_mapping;
 pub use self::midi_mapping::{MidiMapping, Trigger};
 
+mod peer_config;
+#[cfg(feature = "rand")]
+pub use self::peer_config::generate_key;
+pub use self::peer_config::{KEY_BYTES, PeerConfig};
+
 api::define! {
     pub type UpdateState;
     impl Endpoint for UpdateState {

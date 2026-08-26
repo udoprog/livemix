@@ -1,0 +1,198 @@
+//! What this machine calls itself to another livemix, and what another one has
+//! to present to be let in.
+//!
+//! # Why it is not part of [`ServerConfig`](crate::ServerConfig)
+//!
+//! That row is *where livemix listens*, which is applied once at startup and
+//! never again. This is *who is allowed to arrive*, which is checked on every
+//! connection and can be changed while the desk is running. Sharing a row would
+//! mean a key that could not be rolled without a restart, for no reason beyond
+//! the two both being about the network.
+//!
+//! # What the key is, and is not
+//!
+//! It stops the wrong mixer joining by accident, and it stops a stray process on
+//! the network feeding you signal. It does **not** protect a link crossing an
+//! untrusted network: it travels in the clear, because a box on a stage has no
+//! hostname and nothing to get a certificate for, and a design that required one
+//! would be a design people work around by not using it.
+//!
+//! That has to be said wherever it is shown, too. A credential trusted for more
+//! than it is worth is worse than no credential, because nobody puts a lock on a
+//! door they know is open.
+
+use musli::{Decode, Encode};
+
+use crate::{ConfigField, ConfigKey, ConfigScope, Value, ValueExt, is_default};
+
+/// Bumped only if the shape changes incompatibly. An unrecognized version reads
+/// as the defaults, which is a machine with no key — and therefore one that
+/// refuses every peer until somebody sets one, rather than one that lets
+/// everybody in because its row was written by a build from the future.
+const VERSION: u32 = 1;
+
+/// How many bytes of randomness a generated key carries.
+///
+/// Thirty-two, which is more than the threat wants and costs nothing: this is
+/// pasted between two machines once and never typed from memory, so the only
+/// argument against length is how it looks on a settings page.
+pub const KEY_BYTES: usize = 32;
+
+/// JSON envelope for [`PeerConfig`].
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+struct Stored<'de> {
+    version: u32,
+    #[musli(default, skip_encoding_if = is_default)]
+    key: Option<&'de str>,
+    #[musli(default, skip_encoding_if = is_default)]
+    name: Option<&'de str>,
+}
+
+/// This machine, as another livemix sees it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PeerConfig {
+    /// What another instance must present to be let in.
+    ///
+    /// `None` is a machine that has not generated one yet, and it refuses
+    /// everybody: an absent credential is not an absent *check*. See the module
+    /// docs for what having one is worth.
+    pub key: Option<String>,
+    /// What to call this machine on the other end's settings page, or `None` for
+    /// whatever the host is called.
+    ///
+    /// A label and not an identity: nothing is keyed by it, because two desks
+    /// called `mixer` on one network is the ordinary case rather than a mistake.
+    pub name: Option<String>,
+}
+
+impl PeerConfig {
+    /// The configuration key these settings are stored under.
+    pub const KEY: ConfigKey = ConfigField::Peer.key();
+
+    /// Global, because who may join is a fact about the machine rather than
+    /// about who is looking at it.
+    pub const SCOPE: ConfigScope = ConfigScope::Global;
+
+    /// Whether `key` is the one that opens this door.
+    ///
+    /// A machine with no key of its own refuses every offer, including an empty
+    /// one, which is what makes "not set up yet" a closed door rather than an
+    /// open one.
+    pub fn admits(&self, key: &str) -> bool {
+        match &self.key {
+            Some(ours) => constant_time_eq(ours.as_bytes(), key.as_bytes()),
+            None => false,
+        }
+    }
+
+    /// Read the settings back, or `None` for a payload this build cannot read.
+    pub fn decode(value: &Value) -> Option<Self> {
+        let stored: Stored<'_> = value.decode()?;
+
+        if stored.version != VERSION {
+            return None;
+        }
+
+        Some(Self {
+            key: stored.key.map(str::to_owned),
+            name: stored.name.map(str::to_owned),
+        })
+    }
+
+    pub fn encode(&self) -> Option<Value> {
+        crate::value_of(&Stored {
+            version: VERSION,
+            key: self.key.as_deref(),
+            name: self.name.as_deref(),
+        })
+    }
+}
+
+/// Compare two keys without letting how long they agree for decide how long the
+/// comparison takes.
+///
+/// **A precaution rather than a defence.** What this credential is worth is
+/// stated in the module docs, and it is not "safe against somebody who can time
+/// a thousand connections" — but a comparison that returns early is a habit
+/// worth not having in a file whose whole subject is a secret, and the cost is
+/// nothing on a string this short.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+
+    let mut same = 0u8;
+
+    for (a, b) in a.iter().zip(b) {
+        same |= a ^ b;
+    }
+
+    same == 0
+}
+
+/// Make a key nobody has to invent.
+///
+/// URL-safe base64 for the reason an identifier is: it is copied between two
+/// machines by a person, and a spelling that survives a chat window and a
+/// terminal without being escaped is one fewer way for that to go wrong.
+#[cfg(feature = "rand")]
+pub fn generate_key() -> String {
+    use base64::Engine as _;
+
+    // Filled a word at a time through the same `random()` every identifier in
+    // this crate is made with, rather than by reaching for a second corner of
+    // `rand`: one source of randomness, and one thing to look at if it is ever
+    // the wrong one.
+    let mut bytes = [0u8; KEY_BYTES];
+
+    for chunk in bytes.chunks_mut(8) {
+        let word: u64 = ::rand::random();
+        let word = word.to_ne_bytes();
+        chunk.copy_from_slice(&word[..chunk.len()]);
+    }
+
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A key survives being written down and read back.
+    #[test]
+    fn a_key_round_trips_through_its_row() {
+        let config = PeerConfig {
+            key: Some("hunter2".to_owned()),
+            name: Some("stage left".to_owned()),
+        };
+
+        let value = config.encode().unwrap();
+        assert_eq!(PeerConfig::decode(&value), Some(config));
+    }
+
+    /// **A machine with no key refuses everybody**, including an offer of
+    /// nothing. An absent credential is not an absent check: a desk that has not
+    /// been set up is a door that is shut, not one standing open.
+    #[test]
+    fn a_machine_with_no_key_lets_nobody_in() {
+        let config = PeerConfig::default();
+
+        assert!(!config.admits(""));
+        assert!(!config.admits("hunter2"));
+    }
+
+    /// And one with a key admits exactly it.
+    #[test]
+    fn a_key_admits_itself_and_nothing_else() {
+        let config = PeerConfig {
+            key: Some("hunter2".to_owned()),
+            name: None,
+        };
+
+        assert!(config.admits("hunter2"));
+        assert!(!config.admits("hunter"));
+        assert!(!config.admits("hunter22"));
+        assert!(!config.admits(""));
+    }
+}

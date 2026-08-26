@@ -484,6 +484,15 @@ where
         // config is only needed to seed the shared state.
         drop(config);
 
+        // **Before anything can arrive**, because the key is what somebody
+        // pastes into the *other* machine: it has to exist before they go
+        // looking for it, and a settings page offering to generate one would be
+        // a step nobody could be expected to guess at. Written once and never
+        // replaced; see `SharedState::ensure_peer_key`.
+        if shared.shared().ensure_peer_key() {
+            tracing::info!("Generated a key for peers to join with");
+        }
+
         // The timing history from the last run, if there is one. A diagnostic
         // that started empty on every launch would be blind to exactly the fault
         // worth catching: a graph that stumbles once every twenty minutes.

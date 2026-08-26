@@ -52,6 +52,14 @@ pub(crate) struct WebState {
 pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
     router
         .route("/ws", any(handler).with_state(state.clone()))
+        // Where another livemix arrives, speaking a protocol of its own. It
+        // carries the mixer's state and nothing else this state holds, because
+        // there is nothing else on it a peer has any business reaching: see
+        // `crate::peer`.
+        .route(
+            "/peer",
+            any(crate::peer::handler).with_state(state.shared.clone()),
+        )
         // Export is a *response*, which is the whole reason it is not a message
         // like everything else here: a browser saves what a navigation returns,
         // and a bounce is minutes of audio that has no business travelling down

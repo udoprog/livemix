@@ -1,0 +1,259 @@
+//! The wire between two livemix instances.
+//!
+//! # Why this is not in `api`
+//!
+//! It shares the machinery — `musli_web::api::define!`, the same socket, the
+//! same encodings — and deliberately nothing else. The temptation to add a few
+//! endpoints to [`api`] instead will come back every time this is touched, so
+//! the argument is written down here rather than remembered:
+//!
+//! - **They answer to different readers.** `api` is shaped for a browser that
+//!   redraws: coalesced state, broadcast events, a text encoding a socket can be
+//!   read by hand in. This carries signal — streams, sequence numbers, a clock
+//!   offset — and nothing on it is read by eye.
+//! - **They version differently.** A browser is served by the build that talks
+//!   to it, so `api` has never needed a version handshake and does not have one.
+//!   Two livemix instances are two installs on two machines and are routinely
+//!   not the same build, so this opens with an explicit exchange and refuses
+//!   what it cannot speak. Bolting that onto `api` would be a handshake every
+//!   browser pays for and none of them need.
+//! - **They have different blast radii.** Anything reachable on `/ws` is
+//!   reachable by a page in a browser. This is a machine-to-machine link with a
+//!   credential on it, and the surface a browser can reach should not grow
+//!   because two mixers were joined.
+//!
+//! # The link is symmetric
+//!
+//! A peer is configured on one side and the link is one link, not two. The side
+//! that dialled and the side that answered have the same rights over it once it
+//! is up, and only reconnection tells them apart: the dialling side retries, the
+//! answering side waits. Which end typed the address is not a fact anything
+//! below this point is allowed to read, or everything under it grows a direction
+//! it does not have.
+//!
+//! # The greeting is frozen
+//!
+//! [`Hello`] and [`Greeting`] are the one part of this protocol that **cannot
+//! change incompatibly, ever**, including across a major version. They are how
+//! two builds discover that they disagree, so a build that could not read the
+//! other's greeting could not read the explanation either — the link would fail
+//! as a decode error somewhere in a socket rather than as "the far end speaks
+//! 2.0", which is the one message that would have told somebody what to do.
+//!
+//! Adding a field to either is fine, since an older build skips what it has no
+//! name for. Changing what one means is not.
+//!
+//! # What is here so far
+//!
+//! The greeting, which is the whole of what has to be agreed before anything
+//! else can be said: what is spoken, and by whom.
+
+use core::fmt;
+use core::str::FromStr;
+
+use musli::{Decode, Encode};
+use musli_web::api;
+
+/// What this build speaks.
+///
+/// **The protocol's own number, not livemix's.** A release version says what a
+/// product is; this says what a socket can carry, and the two move for different
+/// reasons — a release that changes nothing about the wire must not refuse a
+/// link, and a wire that changed must refuse one whatever the release is called.
+pub const VERSION: Version = Version { major: 1, minor: 0 };
+
+/// Which version of this protocol a peer speaks.
+///
+/// Two numbers, and they are read differently, which is the whole of the
+/// compatibility rule:
+///
+/// - **`major` must match.** A change here is one that makes a message mean
+///   something else, and there is no reading of "nearly" that is safe when what
+///   is being carried is somebody's audio.
+/// - **`minor` may differ**, and the lower of the two is what the link speaks. A
+///   change here only ever *adds*, so the older end is not asked for anything it
+///   has never heard of, and the newer end holds back what the older one cannot
+///   read.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Version {
+    pub major: u32,
+    pub minor: u32,
+}
+
+impl Version {
+    /// Whether a link can be spoken at all, and at which minor version.
+    ///
+    /// `None` is a refusal, and it is permanent: a version mismatch is not a
+    /// thing that comes right by waiting, which is why [`Refusal`] tells it from
+    /// a network that is merely out.
+    pub fn agree(self, theirs: Version) -> Option<Version> {
+        if self.major != theirs.major {
+            return None;
+        }
+
+        Some(Version {
+            major: self.major,
+            minor: self.minor.min(theirs.minor),
+        })
+    }
+}
+
+impl fmt::Display for Version {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
+/// A version that is not two numbers separated by a dot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseVersionError;
+
+impl fmt::Display for ParseVersionError {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not a protocol version")
+    }
+}
+
+impl core::error::Error for ParseVersionError {}
+
+impl FromStr for Version {
+    type Err = ParseVersionError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let (major, minor) = input.split_once('.').ok_or(ParseVersionError)?;
+
+        Ok(Version {
+            major: major.parse().map_err(|_| ParseVersionError)?,
+            minor: minor.parse().map_err(|_| ParseVersionError)?,
+        })
+    }
+}
+
+/// The first thing said on a peer socket, and the only thing that may be said
+/// before it is answered.
+///
+/// Both halves of what has to be agreed travel together on purpose. A handshake
+/// that asked for the version and then the credential would be two round trips
+/// to learn one thing — whether there is a link — and would leave a socket in a
+/// state that is neither open nor closed while it waited.
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Hello<'de> {
+    /// What the caller speaks; see [`Version::agree`].
+    pub version: Version,
+    /// The far end's pre-shared key, as it was pasted into the settings of the
+    /// end that dialled.
+    ///
+    /// **What this is and is not**: it stops the wrong mixer joining by accident
+    /// and stops a stray process on the network feeding you signal. It does not
+    /// protect a link crossing an untrusted network, and livemix must not imply
+    /// that it does — it travels in the clear, because a box on a stage has no
+    /// hostname and nothing to get a certificate for, and a design that required
+    /// one would be a design people work around by not using it.
+    pub key: &'de str,
+    /// What to call this end, for the other end's benefit. A label rather than
+    /// an identity: nothing is keyed by it, because two desks called `mixer` on
+    /// one network is the ordinary case rather than a mistake.
+    pub name: &'de str,
+}
+
+/// The answer, which is a link or the reason there is not one.
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, tag = "type", name_all = "kebab-case")]
+pub enum Greeting<'de> {
+    /// There is a link, and this is what it speaks.
+    Welcome {
+        /// The agreed version, which is the lower minor of the two. Answered
+        /// rather than assumed so that the caller does not have to work out what
+        /// the far end concluded and reach the same answer separately.
+        version: Version,
+        /// What the answering end calls itself.
+        name: &'de str,
+    },
+    /// There is no link, and there is not going to be one on this socket.
+    Refused(Refusal),
+}
+
+/// Why a greeting was refused.
+///
+/// **A refusal is not a failure to connect**, and the two must not be shown as
+/// one thing: a link that cannot reach the far end because the network is out
+/// will come back on its own and wants no attention, and one refused for either
+/// of these will never come back and wants a person. A single "not connected"
+/// makes the second look like the first for as long as somebody is willing to
+/// wait.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq)]
+#[musli(Text, tag = "type", name_all = "kebab-case")]
+pub enum Refusal {
+    /// The two builds do not speak the same protocol.
+    ///
+    /// Carries what the answering end speaks, so the person reading it is told
+    /// which of the two to upgrade rather than only that they disagree.
+    Version { speaks: Version },
+    /// The key was wrong, or there was none to check against.
+    ///
+    /// Deliberately one answer for both. Telling "no key configured here" from
+    /// "wrong key" would be this end reporting on its own configuration to
+    /// whoever asked, and whoever asked is not yet anybody.
+    Credential,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refusal::Version { speaks } => write!(f, "the far end speaks {speaks}"),
+            Refusal::Credential => f.write_str("the key was refused"),
+        }
+    }
+}
+
+api::define! {
+    pub type Greet;
+    impl Endpoint for Greet {
+        impl<'de> Request for Hello<'de>;
+        type Response<'de> = Greeting<'de>;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **The same major speaks; a different one does not.** The one rule the
+    /// whole link rests on, and the reason the number is the protocol's rather
+    /// than the product's.
+    #[test]
+    fn a_link_is_spoken_only_where_the_major_agrees() {
+        let ours = Version { major: 1, minor: 4 };
+
+        assert_eq!(ours.agree(ours), Some(ours));
+        assert_eq!(ours.agree(Version { major: 2, minor: 4 }), None);
+        assert_eq!(ours.agree(Version { major: 0, minor: 4 }), None);
+    }
+
+    /// **The lower minor is what is spoken**, whichever end is newer, so the
+    /// older end is never asked for anything it has never heard of.
+    #[test]
+    fn the_older_end_decides_the_minor() {
+        let old = Version { major: 1, minor: 2 };
+        let new = Version { major: 1, minor: 7 };
+
+        assert_eq!(old.agree(new), Some(old));
+        assert_eq!(new.agree(old), Some(old));
+    }
+
+    /// A version round-trips through what a person reads and types, which is
+    /// what a refusal has to be able to print.
+    #[test]
+    fn a_version_reads_back_as_itself() {
+        assert_eq!("1.4".parse(), Ok(Version { major: 1, minor: 4 }));
+        assert_eq!(VERSION.to_string().parse(), Ok(VERSION));
+
+        for text in ["", "1", "1.", ".4", "1.4.2", "x.4", "1.x"] {
+            assert_eq!(text.parse::<Version>(), Err(ParseVersionError), "{text}");
+        }
+    }
+}

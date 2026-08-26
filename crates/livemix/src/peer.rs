@@ -1,0 +1,216 @@
+//! The socket another livemix arrives on.
+//!
+//! `/peer`, beside `/ws` and the two track routes, and speaking [`peer`] rather
+//! than [`api`] — the argument for the two protocols being two crates is in
+//! `peer`'s own docs, and the shortest form of it is that anything reachable on
+//! `/ws` is reachable by a page in a browser, and this is not that.
+//!
+//! # What answering means
+//!
+//! Nothing, yet. A greeting is checked and answered, and then the socket sits
+//! there: the session, the ports each end offers, and the data mode are all
+//! things to be said *after* the two agree they can talk, and none of them
+//! exists yet. What is here is the agreement.
+//!
+//! # A refusal is not a failure
+//!
+//! The two are told apart on the wire ([`peer::Refusal`]) and must stay told
+//! apart everywhere they are shown. A link that cannot reach the far end because
+//! the network is out comes back on its own and wants no attention; one refused
+//! for a version mismatch or a bad key will never come back and wants a person.
+
+use anyhow::Result;
+use axum::extract::ws::WebSocket;
+use axum::extract::{State, WebSocketUpgrade};
+use axum::response::Response;
+use musli_web::axum08;
+use musli_web::ws;
+use tracing::Instrument;
+
+use crate::Shared;
+
+/// Serve one peer socket.
+pub(crate) async fn handler(ws: WebSocketUpgrade, State(shared): State<Shared>) -> Response {
+    ws.on_upgrade(move |socket| {
+        let span = tracing::info_span!("peer");
+
+        async move {
+            if let Err(error) = run(socket, shared).await {
+                tracing::warn!(?error, "Peer socket failed");
+            }
+        }
+        .instrument(span)
+    })
+}
+
+async fn run(socket: WebSocket, shared: Shared) -> Result<()> {
+    let mut server = axum08::server(socket, Handler { shared }).connect().await?;
+
+    // Nothing is broadcast on a peer socket yet, which is why this is a plain
+    // drain: a link that has said hello and been welcomed is a link with nothing
+    // to say until phase 4 gives it something.
+    server.run().await?;
+    Ok(())
+}
+
+#[derive(Clone)]
+struct Handler {
+    shared: Shared,
+}
+
+impl ws::Handler for Handler {
+    type Id = peer::Request;
+    type Response = Result<()>;
+
+    async fn handle(
+        &self,
+        id: Self::Id,
+        incoming: &mut ws::Incoming<'_>,
+        outgoing: &mut ws::Outgoing<'_>,
+    ) -> Self::Response {
+        match id {
+            peer::Request::Greet => {
+                let Some(hello) = incoming.read::<peer::Hello>() else {
+                    return Ok(());
+                };
+
+                let config = self.shared.shared().peer_config();
+
+                let version = match greet(&config, hello.version, hello.key) {
+                    Ok(version) => version,
+                    Err(refusal) => {
+                        tracing::warn!(
+                            name = hello.name,
+                            theirs = %hello.version,
+                            %refusal,
+                            "Refused a peer"
+                        );
+
+                        outgoing.write(peer::Greeting::Refused(refusal));
+                        return Ok(());
+                    }
+                };
+
+                let name = config.name.unwrap_or_else(hostname);
+                tracing::info!(name = hello.name, %version, "A peer joined");
+
+                outgoing.write(peer::Greeting::Welcome {
+                    version,
+                    name: &name,
+                });
+
+                Ok(())
+            }
+            // A request from a build that speaks more than this one. Ignored
+            // rather than refused: the greeting is what decides whether there is
+            // a link, and everything after it is additive by the minor-version
+            // rule — so an endpoint this build has never heard of is one the far
+            // end will stop asking for once it hears which minor was agreed.
+            peer::Request::Unknown(_) => Ok(()),
+        }
+    }
+}
+
+/// Whether there is a link, and what it speaks.
+///
+/// A function rather than three branches inside the socket, because the socket
+/// is a seam a test cannot reach and this is the whole of what the socket
+/// decides — the same argument `audio::control::deliver_surfaces` is a function
+/// for.
+///
+/// **The credential is checked before the version**, and the order is the point.
+/// Telling somebody who has not shown a key what this build speaks is answering
+/// a question they have not earned, and it costs nothing to withhold: the two
+/// arrive in one message either way, so nobody who *does* have the key waits a
+/// round trip longer for it.
+fn greet(
+    config: &api::PeerConfig,
+    version: peer::Version,
+    key: &str,
+) -> Result<peer::Version, peer::Refusal> {
+    if !config.admits(key) {
+        return Err(peer::Refusal::Credential);
+    }
+
+    peer::VERSION.agree(version).ok_or(peer::Refusal::Version {
+        speaks: peer::VERSION,
+    })
+}
+
+/// What to call this machine when nobody has said.
+///
+/// The host's name, which is what somebody looking at the other end's settings
+/// page would call it anyway. Not an identity: nothing is keyed by it, and two
+/// desks called `mixer` on one network is the ordinary case.
+fn hostname() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "livemix".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::greet;
+
+    fn config(key: Option<&str>) -> api::PeerConfig {
+        api::PeerConfig {
+            key: key.map(str::to_owned),
+            name: None,
+        }
+    }
+
+    /// **The key decides whether there is anything to discuss**, and it is asked
+    /// first: a caller that has not shown one is not told what this build
+    /// speaks, because that is a question they have not earned.
+    ///
+    /// A build that speaks nothing this one does *and* has the wrong key is
+    /// refused for the key, which is the whole of what that ordering means from
+    /// the outside.
+    #[test]
+    fn the_key_is_asked_before_the_version() {
+        let config = config(Some("hunter2"));
+        let theirs = peer::Version {
+            major: 99,
+            minor: 0,
+        };
+
+        assert_eq!(
+            greet(&config, theirs, "wrong"),
+            Err(peer::Refusal::Credential)
+        );
+
+        assert_eq!(
+            greet(&config, theirs, "hunter2"),
+            Err(peer::Refusal::Version {
+                speaks: peer::VERSION
+            })
+        );
+    }
+
+    /// A machine that has not generated a key yet lets nobody in, which is what
+    /// makes "not set up" a shut door rather than an open one.
+    #[test]
+    fn a_machine_with_no_key_refuses_everybody() {
+        assert_eq!(
+            greet(&config(None), peer::VERSION, ""),
+            Err(peer::Refusal::Credential)
+        );
+    }
+
+    /// And the ordinary case: the right key, a version that agrees, and a link
+    /// that speaks the lower of the two minors.
+    #[test]
+    fn a_key_and_a_version_that_agree_are_a_link() {
+        let config = config(Some("hunter2"));
+
+        assert_eq!(greet(&config, peer::VERSION, "hunter2"), Ok(peer::VERSION));
+
+        let older = peer::Version {
+            major: peer::VERSION.major,
+            minor: 0,
+        };
+
+        assert_eq!(greet(&config, older, "hunter2"), Ok(older));
+    }
+}
