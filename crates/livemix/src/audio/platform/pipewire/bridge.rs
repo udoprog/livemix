@@ -203,31 +203,31 @@ impl Bridge {
 
         let mut node_changed = false;
 
-        // Chains are adopted after the event loop rather than inside it:
-        // several events imply the same host, the shared `plugins` map has to
-        // be locked to read one, and a host that has only just come into
-        // existence has no slot to attach to until its own event has been
-        // handled.
-        let mut attach: Vec<ChainHost> = Vec::new();
-
-        // A DCA appearing, going, or picking up a strip changes what every strip
-        // it rides is heading for. Rebuilt once after the loop rather than per
-        // event: several events imply the same membership, and the answer is a
-        // read of shared state either way.
-        let mut dcas_dirty = false;
-
-        // Adopted once, here rather than in `new`, for the reason every other
-        // lock-free cell is adopted on this pass: this is the control plane, and
-        // it is the only place the process callback's state is allowed to be
-        // reached from anything holding a lock.
-        if mixer.tape.is_none() {
-            mixer.tape = Some(client.shared().transport().clone());
-        }
+        // **The arms below are the ones that answer to the graph.** A bus, a
+        // route, a plugin, a DCA are no question about PipeWire and are answered
+        // by the shared pass before an event reaches the match; the coalesced
+        // tail every pass ends with is its too. See
+        // `audio::control::Reconcile`.
+        let mut pass = control::Reconcile::begin(mixer, client);
 
         // Where a change came from is only of interest to the sockets, which use
         // it to recognise their own work. The backend applies everything.
         while let Some((_, ev)) = client.next() {
             tracing::trace!(?ev, "Processing client event");
+
+            let Some(ev) = pass.event(
+                mixer,
+                client,
+                &mut self.dcas,
+                |id| {
+                    self.to_port
+                        .get(&id)
+                        .map(|m| (m.slot, client_direction(m.direction)))
+                },
+                ev,
+            ) else {
+                continue;
+            };
 
             // **A keyed value the *graph* reads is a port update.** Most of them
             // are how a strip is drawn — its colour, its order, whether the
@@ -456,12 +456,7 @@ impl Bridge {
                     // the desired links and touches nothing.
                     self.graph.dirty = true;
 
-                    // A port that has only just appeared has a chain waiting
-                    // for it in shared state with no event of its own, so every
-                    // port update re-adopts one. Rebuilding reuses slots by
-                    // identifier, so doing so repeatedly costs nothing and
-                    // resets no filter.
-                    attach.push(ChainHost::Port { id });
+                    pass.attach(ChainHost::Port { id });
                 }
                 ClientEvent::PortRemoved(port_id) => {
                     let Some(mapping) = self.to_port.remove(&port_id) else {
@@ -503,147 +498,6 @@ impl Bridge {
 
                     control::remove_port(mixer, slot, client_direction(direction));
                 }
-                ClientEvent::BusUpdated(bus_id) => {
-                    let shared = client.shared();
-                    let buses = shared.shared_buses();
-
-                    let Some(bus) = buses.get(&bus_id) else {
-                        continue;
-                    };
-
-                    control::attach_bus(mixer, &shared, &mut self.dcas, bus_id, bus);
-
-                    attach.push(ChainHost::Bus { id: bus_id });
-                }
-                ClientEvent::BusRemoved(bus_id) => control::remove_bus(mixer, bus_id),
-                ClientEvent::BusInputUpdated(bus_id, port) => {
-                    let shared = client.shared();
-                    let buses = shared.shared_buses();
-
-                    // A route is keyed on the slot of its port, which is the
-                    // local port of the first channel and stays put across
-                    // layout changes.
-                    let Some(slot) = self
-                        .to_port
-                        .get(&port)
-                        .filter(|m| m.direction == Direction::Input)
-                        .map(|m| m.slot)
-                    else {
-                        continue;
-                    };
-
-                    let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) else {
-                        continue;
-                    };
-
-                    control::attach_bus_input(mixer, bus_id, port, slot, bi);
-                }
-                ClientEvent::BusOutputUpdated(bus_id, port) => {
-                    let shared = client.shared();
-                    let buses = shared.shared_buses();
-
-                    let Some(slot) = self
-                        .to_port
-                        .get(&port)
-                        .filter(|m| m.direction == Direction::Output)
-                        .map(|m| m.slot)
-                    else {
-                        continue;
-                    };
-
-                    let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) else {
-                        continue;
-                    };
-
-                    control::attach_bus_output(mixer, bus_id, port, slot, bo.channels);
-                }
-                ClientEvent::PortOutputUpdated(from_port, to_port) => {
-                    // Keyed on the slot of each port, which is the local port of
-                    // its first channel and stays put across layout changes —
-                    // the same indexing both sides of a bus use.
-                    let Some(from_slot) = self
-                        .to_port
-                        .get(&from_port)
-                        .filter(|m| m.direction == Direction::Input)
-                        .map(|m| m.slot)
-                    else {
-                        continue;
-                    };
-
-                    let Some(to_slot) = self
-                        .to_port
-                        .get(&to_port)
-                        .filter(|m| m.direction == Direction::Output)
-                        .map(|m| m.slot)
-                    else {
-                        continue;
-                    };
-
-                    let shared = client.shared();
-                    let ports = shared.ports().lock();
-
-                    let Some(&output) = ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
-                    else {
-                        continue;
-                    };
-
-                    drop(ports);
-
-                    control::attach_direct_out(mixer, to_port, from_slot, to_slot, &output);
-                }
-                ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
-                    attach.push(host)
-                }
-                ClientEvent::PluginSettingChanged {
-                    host,
-                    plugin_id,
-                    key,
-                    value,
-                } => {
-                    let Self { to_port, .. } = &*self;
-
-                    control::set_plugin_setting(mixer, host, plugin_id, &key, &value, |id| {
-                        to_port
-                            .get(&id)
-                            .map(|m| (m.slot, client_direction(m.direction)))
-                    });
-                }
-                ClientEvent::AnalyzerSettingChanged {
-                    client_id,
-                    view_id,
-                    target,
-                    insertion,
-                    key,
-                    value,
-                } => mixer
-                    .spectrum
-                    .set_setting(client_id, view_id, target, insertion, key, value),
-                ClientEvent::AnalyzerViewRemoved { client_id, view_id } => {
-                    mixer.spectrum.remove_view(client_id, view_id);
-                }
-                ClientEvent::PluginOutViewChanged {
-                    client_id,
-                    view_id,
-                    host,
-                    plugin_id,
-                } => {
-                    mixer.set_plugin_out_view(client_id, view_id, host, plugin_id);
-                }
-                ClientEvent::PluginOutViewRemoved { client_id, view_id } => {
-                    mixer.remove_plugin_out_view(client_id, view_id);
-                }
-                ClientEvent::PluginRemoved(..) => {
-                    // Always followed by a `PluginsChanged` for the same host,
-                    // which is what adopts the chain the removal left behind.
-                }
-                // A DCA moving its fader needs no event at all: every strip
-                // under it polls the same lock-free cell. What these carry is
-                // the *membership* changing, which is a change to the strips.
-                ClientEvent::DcaUpdated(_)
-                | ClientEvent::DcaRemoved(_)
-                | ClientEvent::DcaAssigned(..) => {
-                    dcas_dirty = true;
-                }
                 // The wanted quantum is the one application setting the graph
                 // cares about. Enforcement is re-evaluated rather than applied:
                 // the setting may just as well have been switched off.
@@ -651,13 +505,8 @@ impl Bridge {
                     enforce_quantum(client, stream)?;
                 }
                 // Where a soloed strip is tapped, what happens to everything
-                // else, and how loud the cue is. Read on the control plane so
-                // the process path finds it already decided, exactly as it finds
-                // every fader already polled.
-                ClientEvent::ConfigChanged(key) if key == api::SoloConfig::KEY => {
-                    // Acted on after the loop, with everything else this pass
-                    // brought in; see the end of this method.
-                }
+                // else, and how loud the cue is, is read by the shared pass on
+                // its way out, so the process path finds it already decided.
                 ClientEvent::ConfigChanged(_)
                 | ClientEvent::ConfigRemoved(_)
                 | ClientEvent::SessionSettingRemoved(..) => { /* not interested */ }
@@ -782,72 +631,19 @@ impl Bridge {
                 // cell every cycle, exactly as every fader is, so the event is
                 // only how the *other* clients hear about it.
                 ClientEvent::TransportChanged => { /* not interested */ }
+                // Everything not listed is the shared pass's, and never reaches
+                // here: a bus, a route, a plugin, a DCA.
+                _ => {}
             }
         }
 
-        if dcas_dirty {
-            control::restate_dcas(
-                mixer,
-                &client.shared(),
-                &mut self.dcas,
-                self.to_port
-                    .iter()
-                    .map(|(&id, m)| (id, client_direction(m.direction), m.slot)),
-            );
-        }
+        let strips = self
+            .to_port
+            .iter()
+            .map(|(&id, m)| (id, (m.slot, client_direction(m.direction))))
+            .collect::<HashMap<_, _>>();
 
-        // Restated on every pass rather than behind a dirty flag, and that is
-        // deliberate: a track's rings are sized against the graph rate, which is
-        // not known until the first cycle has run, and against the width of the
-        // strip it taps, which moves on a `PortUpdated` that says nothing about
-        // tracks. A flag would have to be set at every point either of those can
-        // change, including the ones nobody thinks of as touching a track.
-        //
-        // It compares rather than rebuilds — a ring is only remade when its
-        // format actually moved — and it reuses its buffers, so a pass over a
-        // mixer whose tracks have not changed is a walk and no allocation. A
-        // track that has *gone* needs no flag either: it is simply not in what
-        // the walk reads, so its rings are dropped by the same comparison.
-        // Split apart first: the resolver borrows the port map while the scratch
-        // is borrowed mutably, and they are two fields rather than one `self`.
-        let Self {
-            tracks, to_port, ..
-        } = self;
-
-        control::refresh_tracks(tracks, mixer, client, |id| {
-            to_port
-                .get(&id)
-                .map(|m| (m.slot, client_direction(m.direction)))
-        });
-
-        // How soloing listens, restated once per pass rather than tracked by a
-        // dirty flag. Two entirely separate things move it (the `solo` config
-        // row and whether any output is flagged a monitor), and a flag would
-        // have to be set at every point either of them can change, including
-        // the port that quietly stopped being a monitor by being removed. It
-        // costs one lock on a path that already takes several.
-        control::apply_solo(mixer, &client.shared().solo_config());
-
-        if !attach.is_empty() {
-            attach.sort_unstable();
-            attach.dedup();
-
-            let shared = client.shared();
-            let plugins = shared.plugins().lock();
-
-            let strips = self
-                .to_port
-                .iter()
-                .map(|(&id, m)| (id, (m.slot, client_direction(m.direction))))
-                .collect::<HashMap<_, _>>();
-
-            for host in attach {
-                let chain = plugins.get(&host).map(Vec::as_slice).unwrap_or_default();
-                control::attach_plugins(mixer, host, chain, |id| strips.get(&id).copied());
-            }
-        }
-
-        control::settle(mixer);
+        pass.finish(mixer, client, &mut self.dcas, &mut self.tracks, &strips);
 
         if node_changed {
             stream.node_updated(node_id);

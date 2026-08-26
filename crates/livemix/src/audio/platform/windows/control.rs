@@ -116,28 +116,24 @@ impl Control {
     pub(super) fn update(&mut self, client: &SharedClient, mixer: &mut Processor) -> Result<bool> {
         let mut moved = false;
 
-        // Chains to (re)attach once the pass is done, coalesced: a strip touched
-        // a dozen times in one burst is one attach.
-        let mut attach: Vec<api::ChainHost> = Vec::new();
-
-        // Coalesced the same way, and for the same reason: assigning a handful of
-        // strips to a DCA is one restatement, not one per strip.
-        let mut dcas_dirty = false;
-
-        // **The tape, adopted once, here rather than when the backend is built.**
-        // This is the control plane, and it is the only place the process
-        // callback's state may be reached from something holding a lock — the
-        // same reason every other lock-free cell is adopted on this pass.
-        //
-        // Without it the cycle has no tape to poll, so `Running` stays at its
-        // default: nothing ever records, no take ever plays, and the playhead
-        // never moves. The rings are built either way (`refresh_tracks` runs
-        // below), which is what made it look like a recorder that worked.
-        if mixer.tape.is_none() {
-            mixer.tape = Some(client.shared().transport().clone());
-        }
+        // **The arms below are the ones that are this backend's.** Everything
+        // that is no question about an audio stack — a bus, a route, a plugin,
+        // a DCA — is answered by the shared pass before the event reaches the
+        // match, and the tail every pass ends with is its too. See
+        // `audio::control::Reconcile`.
+        let mut pass = control::Reconcile::begin(mixer, client);
 
         while let Some((_, event)) = client.next() {
+            let Some(event) = pass.event(
+                mixer,
+                client,
+                &mut self.dcas,
+                |id| self.to_port.get(&id).map(|m| (m.slot, m.direction)),
+                event,
+            ) else {
+                continue;
+            };
+
             match event {
                 ClientEvent::PortUpdated(id) => {
                     let shared = client.shared();
@@ -184,10 +180,7 @@ impl Control {
 
                     self.to_port.insert(id, mapping);
 
-                    // A port that has only just appeared has a chain waiting for
-                    // it in shared state with no event of its own, so every port
-                    // update re-adopts one.
-                    attach.push(api::ChainHost::Port { id });
+                    pass.attach(api::ChainHost::Port { id });
 
                     // A port that changed width has different channels to bind:
                     // one that widened has a channel a rule was already written
@@ -212,67 +205,6 @@ impl Control {
                     control::remove_port(mixer, mapping.slot, mapping.direction);
                     self.slots(mapping.direction).release(mapping.slot);
                     moved = true;
-                }
-                ClientEvent::BusUpdated(bus_id) => {
-                    let shared = client.shared();
-                    let buses = shared.shared_buses();
-
-                    let Some(bus) = buses.get(&bus_id) else {
-                        continue;
-                    };
-
-                    control::attach_bus(mixer, &shared, &mut self.dcas, bus_id, bus);
-                    attach.push(api::ChainHost::Bus { id: bus_id });
-                }
-                ClientEvent::BusRemoved(bus_id) => control::remove_bus(mixer, bus_id),
-                ClientEvent::BusInputUpdated(bus_id, port) => {
-                    let shared = client.shared();
-                    let buses = shared.shared_buses();
-
-                    let Some(slot) = self.slot_of(port, Direction::Input) else {
-                        continue;
-                    };
-
-                    let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) else {
-                        continue;
-                    };
-
-                    control::attach_bus_input(mixer, bus_id, port, slot, bi);
-                }
-                ClientEvent::BusOutputUpdated(bus_id, port) => {
-                    let shared = client.shared();
-                    let buses = shared.shared_buses();
-
-                    let Some(slot) = self.slot_of(port, Direction::Output) else {
-                        continue;
-                    };
-
-                    let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) else {
-                        continue;
-                    };
-
-                    control::attach_bus_output(mixer, bus_id, port, slot, bo.channels);
-                }
-                ClientEvent::PortOutputUpdated(from_port, to_port) => {
-                    let Some(from_slot) = self.slot_of(from_port, Direction::Input) else {
-                        continue;
-                    };
-
-                    let Some(to_slot) = self.slot_of(to_port, Direction::Output) else {
-                        continue;
-                    };
-
-                    let shared = client.shared();
-                    let ports = shared.ports().lock();
-
-                    let Some(&output) = ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
-                    else {
-                        continue;
-                    };
-
-                    drop(ports);
-
-                    control::attach_direct_out(mixer, to_port, from_slot, to_slot, &output);
                 }
                 ClientEvent::GraphLinkUpdated(_, id) => {
                     let shared = client.shared();
@@ -304,64 +236,6 @@ impl Control {
                     self.wanted.remove(&id);
                     moved = true;
                 }
-                ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
-                    attach.push(host)
-                }
-                ClientEvent::PluginRemoved(..) => {
-                    // Which chain moved is not carried, so every one is asked
-                    // again — a chain is small and this is the control plane.
-                    for &id in self.to_port.keys() {
-                        attach.push(api::ChainHost::Port { id });
-                    }
-
-                    for bus in &mixer.buses {
-                        attach.push(api::ChainHost::Bus { id: bus.id });
-                    }
-                }
-                ClientEvent::PluginSettingChanged {
-                    host,
-                    plugin_id,
-                    key,
-                    value,
-                } => {
-                    let strips = self
-                        .to_port
-                        .iter()
-                        .map(|(&id, m)| (id, (m.slot, m.direction)))
-                        .collect::<HashMap<_, _>>();
-
-                    control::set_plugin_setting(mixer, host, plugin_id, &key, &value, |id| {
-                        strips.get(&id).copied()
-                    });
-                }
-                ClientEvent::AnalyzerSettingChanged {
-                    client_id,
-                    view_id,
-                    target,
-                    insertion,
-                    key,
-                    value,
-                } => mixer
-                    .spectrum
-                    .set_setting(client_id, view_id, target, insertion, key, value),
-                ClientEvent::AnalyzerViewRemoved { client_id, view_id } => {
-                    mixer.spectrum.remove_view(client_id, view_id);
-                }
-                ClientEvent::PluginOutViewChanged {
-                    client_id,
-                    view_id,
-                    host,
-                    plugin_id,
-                } => {
-                    mixer.set_plugin_out_view(client_id, view_id, host, plugin_id);
-                }
-                ClientEvent::PluginOutViewRemoved { client_id, view_id } => {
-                    mixer.remove_plugin_out_view(client_id, view_id);
-                }
-                ClientEvent::ConfigChanged(key) if key == api::SoloConfig::KEY => {
-                    let config = client.shared().solo_config();
-                    control::apply_solo(mixer, &config);
-                }
                 // **The block size is a property of the open streams**, so a
                 // different one being wanted is answered by opening them again.
                 // Reported as a move rather than acted on here: what is open is
@@ -377,68 +251,19 @@ impl Control {
                 ClientEvent::ConfigChanged(key) if key == api::DevicePeriods::KEY => {
                     moved = true;
                 }
-                // **A DCA is a fader that rides other faders, so moving one has
-                // to reach every strip under it.** A strip adopts the DCAs riding
-                // it as it is attached, and nothing re-adopts them afterwards —
-                // so without this a DCA made, assigned or deleted while the desk
-                // was up did nothing at all until the strip happened to be
-                // rebuilt for some other reason.
-                ClientEvent::DcaUpdated(_)
-                | ClientEvent::DcaRemoved(_)
-                | ClientEvent::DcaAssigned(..) => {
-                    dcas_dirty = true;
-                }
                 // Everything else is either something this backend has no answer
                 // for yet, or something that does not change what it runs.
                 _ => {}
             }
         }
 
-        if dcas_dirty {
-            control::restate_dcas(
-                mixer,
-                &client.shared(),
-                &mut self.dcas,
-                self.to_port
-                    .iter()
-                    .map(|(&id, mapping)| (id, mapping.direction, mapping.slot)),
-            );
-        }
+        let strips = self
+            .to_port
+            .iter()
+            .map(|(&id, m)| (id, (m.slot, m.direction)))
+            .collect::<HashMap<_, _>>();
 
-        if !attach.is_empty() {
-            attach.sort_unstable();
-            attach.dedup();
-
-            let shared = client.shared();
-            let plugins = shared.plugins().lock();
-
-            // Copied out of the map before the borrow of `self` below, since the
-            // resolver needs one too.
-            let strips = self
-                .to_port
-                .iter()
-                .map(|(&id, m)| (id, (m.slot, m.direction)))
-                .collect::<HashMap<_, _>>();
-
-            for host in attach {
-                let chain = plugins.get(&host).map(Vec::as_slice).unwrap_or_default();
-                control::attach_plugins(mixer, host, chain, |id| strips.get(&id).copied());
-            }
-        }
-
-        // Restated once per pass rather than tracked by a dirty flag: a desk whose
-        // tracks have not changed is a walk and no allocation.
-        {
-            let Self {
-                tracks, to_port, ..
-            } = self;
-
-            control::refresh_tracks(tracks, mixer, client, |id| {
-                to_port.get(&id).map(|m| (m.slot, m.direction))
-            });
-        }
-
-        control::settle(mixer);
+        pass.finish(mixer, client, &mut self.dcas, &mut self.tracks, &strips);
 
         Ok(moved)
     }
@@ -449,14 +274,6 @@ impl Control {
             Direction::Input => &mut self.inputs,
             Direction::Output => &mut self.outputs,
         }
-    }
-
-    /// The slot a port sits at, if it is one and faces the way expected.
-    fn slot_of(&self, port: ApiPortId, direction: Direction) -> Option<usize> {
-        self.to_port
-            .get(&port)
-            .filter(|m| m.direction == direction)
-            .map(|m| m.slot)
     }
 
     /// Which endpoints every enabled link names, and which channel of each.

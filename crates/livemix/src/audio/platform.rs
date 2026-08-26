@@ -43,20 +43,21 @@
 //! means, what the plugins are, where a track records to. All of that is the
 //! mixer's, and reaching it is the whole of the interface above.
 //!
-//! ## What is still to be shared
+//! ## What is shared, and where the seam is
 //!
-//! One thing above is a promise this layer does not yet keep. Draining
-//! `SharedClient::next` into the mixer — some two thousand lines of reconciling
-//! strips, buses, plugins, DCAs and tracks — is not a PipeWire question, and it
-//! currently lives inside the PipeWire backend because that is the only place it
-//! has ever been asked. Only a handful of points in that pass touch the graph at
-//! all.
-//!
-//! It is left there deliberately until a second backend is real. The shape of the
-//! seam between "reconcile the mixer" and "tell the graph" is guessable from one
-//! implementation and knowable from two, and a wrong guess is worse than the
-//! duplication it was meant to prevent. See `pipewire::Bridge::update_from_client`,
-//! which is what a second backend should be pulling *out* of, not copying.
+//! Draining `SharedClient::next` into the mixer — reconciling strips, buses,
+//! plugins, DCAs and tracks — is not a question about an audio stack, and it is
+//! not a backend's. It lived inside the PipeWire backend until a second backend
+//! was real, deliberately: the shape of the seam between "reconcile the mixer"
+//! and "tell the graph" is guessable from one implementation and knowable from
+//! two, and a wrong guess is worse than the duplication it was meant to
+//! prevent. Two made it knowable, and it is [`crate::audio::control::Reconcile`]:
+//! a backend keeps the loop, offers each event to the pass, answers the handful
+//! that are its own — a port appearing or going, a link moving, the graph's own
+//! settings — and closes with the tail the pass provides. The seam is the
+//! *transport index*: which index each channel of a strip sits at is the whole
+//! of what a backend contributes, and everything downstream of that is shared.
+//! A third backend should be doing the same, not copying either of the two.
 //!
 //! [`Processor::process`]: crate::mixer::Processor::process
 //! [`SharedClient::next`]: crate::SharedClient::next

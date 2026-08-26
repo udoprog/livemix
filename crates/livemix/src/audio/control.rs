@@ -20,10 +20,21 @@
 //! them would mean inventing a vocabulary neither speaks. The seam is at the
 //! *transport index* — once a backend has said which index each channel of a
 //! strip sits at, everything downstream of that is here.
+//!
+//! # The pass itself
+//!
+//! With two backends real, the *shape* of the pass turned out to be shared too,
+//! and not only its pieces: drain the client, answer the events that are the
+//! same everywhere, and close with the same coalesced tail — the chains to
+//! adopt, the DCAs to restate, the tracks and the solo to refresh, the mixer to
+//! settle. [`Reconcile`] is that shape written once. What it hands back to the
+//! backend is exactly the list in the paragraph above: a port appearing or
+//! going, a link moving, the graph's own settings, and the events one stack
+//! has that the other has no word for.
 
 use api::PortId as ApiPortId;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use api::{BusId as ApiBusId, Direction, GlobalId, TrackId};
@@ -33,7 +44,257 @@ use crate::mixer::{
     Analysis, Balance, BusData, BusId, Dynamics, PortChannel, PortIndex, Processor, Scratch, entry,
 };
 use crate::plugins::Inserts;
-use crate::shared::{AtomicState, AtomicTrack, Bus, BusInput, Port, PortOutput, SharedState};
+use crate::shared::{
+    AtomicState, AtomicTrack, Bus, BusInput, ClientEvent, Port, PortOutput, SharedState,
+};
+
+/// One pass over what the client has said, with every answer that is the same
+/// on every backend given once.
+///
+/// **The backend keeps the loop and this keeps the arms.** A backend drains
+/// [`SharedClient::next`] itself — it owns the thread and knows what else has to
+/// happen between events — and offers each event to [`Reconcile::event`], which
+/// answers the ones that are no question about an audio stack and hands the
+/// rest back. [`Reconcile::finish`] is the tail every pass ends with. Between
+/// the two the backend answers for what is its own: which transport index each
+/// channel of a strip sits at, which is the whole of the seam this module is
+/// written around.
+///
+/// Held for exactly one pass, which is what makes the coalescing correct: a
+/// strip touched a dozen times in one burst is one attach, and a DCA assigned to
+/// a handful of strips is one restatement.
+pub(crate) struct Reconcile {
+    /// Chains to (re)attach once the pass is done, coalesced.
+    attach: Vec<api::ChainHost>,
+    /// Whether a DCA appeared, went, or picked up a strip. A DCA moving its
+    /// fader needs no event at all: every strip under it polls the same
+    /// lock-free cell. What the events carry is the *membership* changing,
+    /// which is a change to the strips.
+    dcas_dirty: bool,
+}
+
+impl Reconcile {
+    /// Open a pass.
+    ///
+    /// **The tape is adopted here, and nowhere else.** This is the control
+    /// plane, and it is the only place the process callback's state may be
+    /// reached from something holding a lock — the same reason every other
+    /// lock-free cell is adopted on this pass. Without it the cycle has no tape
+    /// to poll, so `Running` stays at its default: nothing ever records, no
+    /// take ever plays, and the playhead never moves. The rings are built
+    /// either way, which is what made it look like a recorder that worked.
+    pub(crate) fn begin(mixer: &mut Processor, client: &SharedClient) -> Self {
+        if mixer.tape.is_none() {
+            mixer.tape = Some(client.shared().transport().clone());
+        }
+
+        Self {
+            attach: Vec::new(),
+            dcas_dirty: false,
+        }
+    }
+
+    /// Note that `host`'s chain is to be adopted once the pass is done.
+    ///
+    /// For a backend that has just attached a port: one that has only just
+    /// appeared has a chain waiting for it in shared state with no event of
+    /// its own, so every port update re-adopts one. Rebuilding reuses slots by
+    /// identifier, so doing so repeatedly costs nothing and resets no filter.
+    pub(crate) fn attach(&mut self, host: api::ChainHost) {
+        self.attach.push(host);
+    }
+
+    /// Answer `event` where the answer is the same on every backend, and hand
+    /// it back where it is not.
+    ///
+    /// `strip` is where a livemix port sits in the mixer, if it is one this
+    /// backend has attached: the slot every route is keyed on, and which side
+    /// of the desk it is. The one thing here that is the backend's to know.
+    /// `dcas` is the backend's scratch for the handles riding one strip or
+    /// bus, handed in rather than held so the backend can use the same one in
+    /// the arms it keeps.
+    pub(crate) fn event(
+        &mut self,
+        mixer: &mut Processor,
+        client: &SharedClient,
+        dcas: &mut Vec<Arc<AtomicState>>,
+        strip: impl Fn(ApiPortId) -> Option<(usize, Direction)>,
+        event: ClientEvent,
+    ) -> Option<ClientEvent> {
+        match event {
+            ClientEvent::BusUpdated(bus_id) => {
+                let shared = client.shared();
+                let buses = shared.shared_buses();
+
+                let Some(bus) = buses.get(&bus_id) else {
+                    return None;
+                };
+
+                attach_bus(mixer, &shared, dcas, bus_id, bus);
+                self.attach.push(api::ChainHost::Bus { id: bus_id });
+            }
+            ClientEvent::BusRemoved(bus_id) => remove_bus(mixer, bus_id),
+            ClientEvent::BusInputUpdated(bus_id, port) => {
+                let shared = client.shared();
+                let buses = shared.shared_buses();
+
+                // A route is keyed on the slot of its port, which stays put
+                // across layout changes.
+                let Some((slot, Direction::Input)) = strip(port) else {
+                    return None;
+                };
+
+                let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) else {
+                    return None;
+                };
+
+                attach_bus_input(mixer, bus_id, port, slot, bi);
+            }
+            ClientEvent::BusOutputUpdated(bus_id, port) => {
+                let shared = client.shared();
+                let buses = shared.shared_buses();
+
+                let Some((slot, Direction::Output)) = strip(port) else {
+                    return None;
+                };
+
+                let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) else {
+                    return None;
+                };
+
+                attach_bus_output(mixer, bus_id, port, slot, bo.channels);
+            }
+            ClientEvent::PortOutputUpdated(from_port, to_port) => {
+                // Keyed on the slot of each port, the same indexing both sides
+                // of a bus use.
+                let Some((from_slot, Direction::Input)) = strip(from_port) else {
+                    return None;
+                };
+
+                let Some((to_slot, Direction::Output)) = strip(to_port) else {
+                    return None;
+                };
+
+                let shared = client.shared();
+                let ports = shared.ports().lock();
+
+                let Some(&output) = ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
+                else {
+                    return None;
+                };
+
+                drop(ports);
+
+                attach_direct_out(mixer, to_port, from_slot, to_slot, &output);
+            }
+            ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
+                self.attach.push(host);
+            }
+            ClientEvent::PluginRemoved(..) => {
+                // Always followed by a `PluginsChanged` for the same host,
+                // which is what adopts the chain the removal left behind.
+            }
+            ClientEvent::PluginSettingChanged {
+                host,
+                plugin_id,
+                key,
+                value,
+            } => {
+                set_plugin_setting(mixer, host, plugin_id, &key, &value, strip);
+            }
+            ClientEvent::AnalyzerSettingChanged {
+                client_id,
+                view_id,
+                target,
+                insertion,
+                key,
+                value,
+            } => mixer
+                .spectrum
+                .set_setting(client_id, view_id, target, insertion, key, value),
+            ClientEvent::AnalyzerViewRemoved { client_id, view_id } => {
+                mixer.spectrum.remove_view(client_id, view_id);
+            }
+            ClientEvent::PluginOutViewChanged {
+                client_id,
+                view_id,
+                host,
+                plugin_id,
+            } => {
+                mixer.set_plugin_out_view(client_id, view_id, host, plugin_id);
+            }
+            ClientEvent::PluginOutViewRemoved { client_id, view_id } => {
+                mixer.remove_plugin_out_view(client_id, view_id);
+            }
+            ClientEvent::DcaUpdated(_) | ClientEvent::DcaRemoved(_) | ClientEvent::DcaAssigned(..) => {
+                self.dcas_dirty = true;
+            }
+            // Everything else is the backend's: a port appearing or going, a
+            // link moving, the graph's own settings, and whatever one stack has
+            // that the other has no word for.
+            other => return Some(other),
+        }
+
+        None
+    }
+
+    /// Close the pass.
+    ///
+    /// `strips` is every port this backend has attached, as [`Reconcile::event`]
+    /// answers `strip` for one of them: the tail walks all of them, and it is
+    /// cheaper to be handed the table once than to ask a closure per strip per
+    /// step.
+    ///
+    /// **The tracks and the solo are restated on every pass rather than behind a
+    /// dirty flag**, and that is deliberate. A track's rings are sized against
+    /// the graph rate, which is not known until the first cycle has run, and
+    /// against the width of the strip it taps, which moves on a port update that
+    /// says nothing about tracks; how soloing listens is moved by the `solo`
+    /// config row and by whether any output is flagged a monitor, including the
+    /// port that quietly stopped being one by being removed. A flag would have
+    /// to be set at every point any of those can change. Both compare rather
+    /// than rebuild, and cost a walk on a path that already takes several locks.
+    pub(crate) fn finish(
+        self,
+        mixer: &mut Processor,
+        client: &SharedClient,
+        dcas: &mut Vec<Arc<AtomicState>>,
+        tracks: &mut TrackScratch,
+        strips: &HashMap<ApiPortId, (usize, Direction)>,
+    ) {
+        let strip = |id: ApiPortId| strips.get(&id).copied();
+
+        if self.dcas_dirty {
+            restate_dcas(
+                mixer,
+                &client.shared(),
+                dcas,
+                strips
+                    .iter()
+                    .map(|(&id, &(slot, direction))| (id, direction, slot)),
+            );
+        }
+
+        refresh_tracks(tracks, mixer, client, strip);
+        apply_solo(mixer, &client.shared().solo_config());
+
+        if !self.attach.is_empty() {
+            let mut attach = self.attach;
+            attach.sort_unstable();
+            attach.dedup();
+
+            let shared = client.shared();
+            let plugins = shared.plugins().lock();
+
+            for host in attach {
+                let chain = plugins.get(&host).map(Vec::as_slice).unwrap_or_default();
+                attach_plugins(mixer, host, chain, strip);
+            }
+        }
+
+        settle(mixer);
+    }
+}
 
 /// What one track contributes to a pass, read out from under the tracks lock.
 ///
