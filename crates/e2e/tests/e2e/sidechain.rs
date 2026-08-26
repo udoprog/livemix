@@ -65,11 +65,12 @@ const SIDECHAIN: &str = "[data-test='plugin-sidechain']";
 const SOURCE: &str = "[data-test='plugin-source']";
 const TAP: &str = "[data-test='select-option']";
 
-/// The routing window, where an effect is a section of the matrix: sources into
-/// its detector above, its outputs out to destinations below. `.on` and `.off`
-/// are the toggle's own classes, which is how a made link is told from an
-/// offered one.
-const ROUTING_EFFECT: &str = "[data-test='routing-effect']";
+/// The routing window, where an effect stands on both axes of the one matrix:
+/// its detector is a column, its outputs are rows. What names it is the head
+/// over its outputs, which is the run every effect has. `.on` and `.off` are the
+/// toggle's own classes, which is how a made link is told from an offered one.
+const ROUTING_EFFECT: &str =
+    "[data-test='routing-head'][data-kind='effect'][data-axis='from']";
 const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
 const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
 const KEY_OFF: &str = "[data-test='routing-key-cell'] .link-toggle.off";

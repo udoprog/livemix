@@ -1,5 +1,6 @@
-//! A **direct out**: an input port delivered straight to an output port, with no
-//! bus in between.
+//! The routing window: **one matrix**, every source down the side against every
+//! destination across the top, and the pairings the model has no route for drawn
+//! and greyed rather than left out.
 //!
 //! Driven the way a hand drives it — unlock the surface, make the ports, open
 //! the routing window and tick the crosspoint — because that is the whole of
@@ -21,12 +22,20 @@ const ADD_OUTPUT: &str = "[data-test='add-output']";
 /// above is waited for.
 const PORT_STRIPS: &str = "strip[data-target-type='port']";
 
-/// The direct matrix, and the crosspoints in it. `.on` and `.off` are the
-/// toggle's own classes, which is how a made route is told from an offered one.
-const DIRECT: &str = "[data-test='routing-direct']";
+/// The matrix, and the crosspoints in it **by the kind of route each would
+/// make** — the sections are gone, so what tells a send from a direct out is the
+/// two ends the cell joins. `.on` and `.off` are the toggle's own classes, which
+/// is how a made route is told from an offered one.
+const MATRIX: &str = "[data-test='routing-matrix']";
 const DIRECT_CELL: &str = "[data-test='routing-direct-cell'] .link-toggle";
 const DIRECT_ON: &str = "[data-test='routing-direct-cell'] .link-toggle.on";
 const DIRECT_OFF: &str = "[data-test='routing-direct-cell'] .link-toggle.off";
+const SEND_CELL: &str = "[data-test='routing-send-cell'] .link-toggle";
+const DELIVER_CELL: &str = "[data-test='routing-deliver-cell'] .link-toggle";
+
+/// A pairing the model has no route for, which is most of the rectangle: a bus
+/// into a bus, an effect's output into a detector.
+const VOID_CELL: &str = "[data-test='routing-void']";
 
 /// Make `inputs` input ports and `outputs` output ports, leaving the surface
 /// locked again afterwards.
@@ -47,12 +56,14 @@ async fn add_ports(driver: &TestDriver, inputs: usize, outputs: usize) -> Result
     Ok(())
 }
 
-/// One mono input against one mono output is a matrix of exactly one tick, and
+/// One mono input against one mono output is one crosspoint of the matrix, and
 /// pressing it is the whole of making a direct out.
 ///
-/// The count is asserted as well as the state, because the direct matrix is the
-/// one grid here whose two axes are both ports: a matrix that had quietly grown
-/// the buses' own rows would still pass an "it turned on" check.
+/// The count is asserted as well as the state, because a direct out is now a
+/// *kind* of cell rather than a matrix of its own: exactly one pairing in the
+/// window joins an input port to an output port, so a rectangle that had quietly
+/// started offering the same route twice would still pass an "it turned on"
+/// check.
 #[tracing::instrument(skip_all)]
 pub async fn a_direct_out_is_one_tick_between_two_ports(
     driver: &mut TestDriver,
@@ -62,7 +73,10 @@ pub async fn a_direct_out_is_one_tick_between_two_ports(
     add_ports(driver, 1, 1).await?;
 
     driver.open_window("toolbar-routing").await?;
-    driver.wait_count(DIRECT, 1).await?;
+
+    // And all of it is one grid: the rows are `display: contents`, so every tick
+    // in the window stands in a column that begins at the same place.
+    driver.wait_count(MATRIX, 1).await?;
 
     // One source channel against one destination channel, and nothing
     // routed until it is pressed.
@@ -130,20 +144,56 @@ pub async fn a_direct_out_is_routed_a_channel_at_a_time(
     Ok(())
 }
 
-/// The bar over the matrices, and the sections it decides.
+/// **What cannot be joined is drawn and greyed, not left out.**
+///
+/// A window holding one input, one output and the stereo bus a fresh livemix
+/// comes up with is three rows against three columns: the bus is a source *and*
+/// a destination, and the four cells where it meets itself are pairings the
+/// model has no route for. A hole there would be read as a place the eye has
+/// lost its column; a greyed cell is an answer, and it carries the reason on its
+/// own `title`.
+#[tracing::instrument(skip_all)]
+pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+
+    // The input feeds both sides of the bus, the bus delivers both sides to the
+    // output, and the input reaches the output on its own.
+    driver.wait_count(SEND_CELL, 2).await?;
+    driver.wait_count(DELIVER_CELL, 2).await?;
+    driver.wait_count(DIRECT_CELL, 1).await?;
+
+    // And the bus against itself is four cells that are not decisions.
+    driver.wait_count(VOID_CELL, 4).await?;
+
+    // Which are not toggles at all: there is nothing in one to press.
+    driver
+        .wait_count(&format!("{VOID_CELL} .link-toggle"), 0)
+        .await?;
+
+    driver.snapshot("routing-matrix").await?;
+
+    Ok(())
+}
+
+/// The bar over the matrix, and the axes it decides.
 const SHOW_BUSES: &str = "[data-test='routing-show-buses']";
 const SHOW_INPUTS: &str = "[data-test='routing-show-inputs']";
 const SHOW_OUTPUTS: &str = "[data-test='routing-show-outputs']";
-const BUS_MATRIX: &str = "[data-test='routing-bus']";
 
 /// **How much of the graph a routing window draws is that window's own answer.**
 ///
-/// Every route in the mixer in one column of matrices is the whole of what the
-/// window is for, and it is also the reason it can be more than a screenful: a
-/// hand looking at where the inputs go has to read past every bus to find them.
-/// The bar is three independent answers, it cannot be turned all the way off —
-/// a route is a pairing, and one end of one is a column of names — and what it
-/// is set to comes back with the window.
+/// Every route in the mixer in one matrix is the whole of what the window is
+/// for, and it is also the reason it can be more than a screenful: a hand
+/// looking at where the inputs go has to read past every bus to find them. The
+/// bar is independent answers, it cannot be turned all the way off — a route is
+/// a pairing, and one end of one is a column of names — and what it is set to
+/// comes back with the window.
 #[tracing::instrument(skip_all)]
 pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
     driver: &mut TestDriver,
@@ -155,34 +205,36 @@ pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
     driver.open_window("toolbar-routing").await?;
 
     // Everything, which is what a window that has never been told otherwise
-    // shows: the direct matrix, and the one bus a fresh livemix has.
-    driver.wait_count(DIRECT, 1).await?;
-    driver.wait_count(BUS_MATRIX, 1).await?;
-
-    // And all of it is one grid: sections are `display: contents`, so every
-    // tick in the window stands in a column that begins at the same place.
-    driver.wait_count("[data-test='routing-matrix']", 1).await?;
+    // shows: the direct crosspoint, and both sides of the one bus a fresh
+    // livemix has.
+    driver.wait_count(DIRECT_CELL, 1).await?;
+    driver.wait_count(SEND_CELL, 2).await?;
+    driver.wait_count(DELIVER_CELL, 2).await?;
 
     driver.snapshot("routing-filters").await?;
 
-    // Buses off leaves the shortest path there is.
+    // Buses off takes them off *both* axes, which leaves the shortest path
+    // there is.
     driver.press_nth(SHOW_BUSES, 0).await?;
-    driver.wait_count(BUS_MATRIX, 0).await?;
-    driver.wait_count(DIRECT, 1).await?;
+    driver.wait_count(SEND_CELL, 0).await?;
+    driver.wait_count(DELIVER_CELL, 0).await?;
+    driver.wait_count(DIRECT_CELL, 1).await?;
 
     // And it is the window's, not the page's: it comes back with the window.
     driver.reload().await?;
-    driver.wait_count(BUS_MATRIX, 0).await?;
-    driver.wait_count(DIRECT, 1).await?;
+    driver.wait_count(SEND_CELL, 0).await?;
+    driver.wait_count(DIRECT_CELL, 1).await?;
 
-    // With the buses back, either end can go instead — and the direct matrix
-    // goes with it, since it is the two of them meeting.
+    // With the buses back, either end can go instead — and the direct
+    // crosspoint goes with the destinations, since it is the two of them
+    // meeting.
     driver.press_nth(SHOW_BUSES, 0).await?;
-    driver.wait_count(BUS_MATRIX, 1).await?;
+    driver.wait_count(SEND_CELL, 2).await?;
 
     driver.press_nth(SHOW_OUTPUTS, 0).await?;
-    driver.wait_count(DIRECT, 0).await?;
-    driver.wait_count(BUS_MATRIX, 1).await?;
+    driver.wait_count(DIRECT_CELL, 0).await?;
+    driver.wait_count(DELIVER_CELL, 0).await?;
+    driver.wait_count(SEND_CELL, 2).await?;
 
     // Two ends make a route, so the last two cannot both be given up: with the
     // outputs already off, the bar refuses to take the inputs as well.
@@ -194,8 +246,11 @@ pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
     Ok(())
 }
 
-/// An effect's own section of the matrix, and the two kinds of tick in it.
-const EFFECT: &str = "[data-test='routing-effect']";
+/// An effect on the axes of the matrix, and the two kinds of tick it brings.
+///
+/// The head over its *outputs* is what names it: every plugin has outputs, where
+/// only some have a detector to be a column of.
+const EFFECT: &str = "[data-test='routing-head'][data-kind='effect'][data-axis='from']";
 const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
 const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
 const TAP_CELL: &str = "[data-test='routing-tap-cell'] .link-toggle";
@@ -207,9 +262,8 @@ const SHOW_EFFECTS: &str = "[data-test='routing-show-effects']";
 /// It was two grids in a window of their own — one of them keys, the other taps
 /// — and neither of them routed a *channel*: a stereo strip could key a mono
 /// detector and there was nowhere to say how, which is the whole of what "you
-/// cannot downmix a sidechain" was. An effect is drawn exactly as a bus is now:
-/// sources into its detector above, its outputs out to destinations below, a
-/// channel at a time on both.
+/// cannot downmix a sidechain" was. An effect stands on both axes of the one
+/// matrix now: its detector is a column, and each of its outputs is a row.
 #[tracing::instrument(skip_all)]
 pub async fn an_effect_is_routed_in_the_matrix(
     driver: &mut TestDriver,
@@ -251,7 +305,7 @@ pub async fn an_effect_is_routed_in_the_matrix(
     driver.wait_count(KEY_ON, 1).await?;
     driver.snapshot("routing-effect").await?;
 
-    // And where its outputs go, which is the other half of the same section.
+    // And where its outputs go, which is the other kind of tick it brings.
     driver.wait_count(TAP_ON, 0).await?;
     driver.press_nth(TAP_CELL, 0).await?;
     driver.wait_count(TAP_ON, 1).await?;
@@ -263,8 +317,8 @@ pub async fn an_effect_is_routed_in_the_matrix(
 
     // Whether the strip carries on with what the effect produced, which is the
     // one thing about an effect here that is not a routing: it decides what the
-    // *chain* reads, where the two grids are about what feeds it and what
-    // leaves it. On until somebody says otherwise.
+    // *chain* reads, where the ticks are about what feeds it and what leaves
+    // it. On the head beside its name, and on until somebody says otherwise.
     const IN_CHAIN: &str = "[data-test='routing-in-chain']";
 
     ensure!(
@@ -289,9 +343,11 @@ pub async fn an_effect_is_routed_in_the_matrix(
         })
         .await?;
 
-    // And the bar takes the whole of it off screen, like every other kind.
+    // And the bar takes the whole of it off both axes, like every other kind.
     driver.press_nth(SHOW_EFFECTS, 0).await?;
     driver.wait_count(EFFECT, 0).await?;
+    driver.wait_count(KEY_CELL, 0).await?;
+    driver.wait_count(TAP_CELL, 0).await?;
 
     Ok(())
 }
@@ -304,6 +360,10 @@ pub async fn an_effect_is_routed_in_the_matrix(
 /// outputs panel, the row in its matrix menu — so it is also the default view
 /// arrived at from one. The way back is the titlebar's own clear, exactly as
 /// for a window narrowed to a port or a bus.
+///
+/// What it narrows is the **axes**: the input ports stay, because they are what
+/// can key it, and so do the output ports, because that is where its taps go.
+/// The buses have no end in it at all and leave.
 #[tracing::instrument(skip_all)]
 pub async fn a_routing_window_narrows_to_one_effect(
     driver: &mut TestDriver,
@@ -339,37 +399,38 @@ pub async fn a_routing_window_narrows_to_one_effect(
 
     driver.open_window("toolbar-routing").await?;
 
-    // Everything: the direct matrix, the bus, and both effects.
-    driver.wait_count(DIRECT, 1).await?;
-    driver.wait_count(BUS_MATRIX, 1).await?;
+    // Everything: the direct crosspoints, both sides of the bus, and both
+    // effects.
+    driver.wait_count(DIRECT_CELL, 2).await?;
+    driver.wait_count(SEND_CELL, 4).await?;
     driver.wait_count(EFFECT, 2).await?;
 
-    // Which effect the first section is about, read before narrowing: the
-    // order the sections come up in is the model's business, not this test's.
-    const TITLE: &str = "[data-test='routing-effect'] .matrix-title channel";
+    // Which effect the first head is about, read before narrowing: the order
+    // the runs come up in is the model's business, not this test's.
+    const TITLE: &str = "[data-test='routing-head'][data-kind='effect'][data-axis='from'] channel";
 
     let first = driver
         .find_all(By::Css(TITLE))
         .await?
         .first()
-        .ok_or_else(|| anyhow!("no effect section to narrow to"))?
+        .ok_or_else(|| anyhow!("no effect to narrow to"))?
         .text()
         .await?;
 
-    // Narrowed to that effect, everything else leaves the window with it.
+    // Narrowed to that effect, the other one and both sides of the bus leave
+    // the window with it.
     driver.press_nth(MENU, 0).await?;
     driver.press_nth(ONLY, 0).await?;
 
     driver.wait_count(EFFECT, 1).await?;
-    driver.wait_count(DIRECT, 0).await?;
-    driver.wait_count(BUS_MATRIX, 0).await?;
+    driver.wait_count(SEND_CELL, 0).await?;
+    driver.wait_count(DELIVER_CELL, 0).await?;
     driver.wait_texts(TITLE, [first.as_str()]).await?;
 
     // And the titlebar's clear widens it back to the whole graph.
     driver.press_nth(CLEAR, 0).await?;
     driver.wait_count(EFFECT, 2).await?;
-    driver.wait_count(DIRECT, 1).await?;
-    driver.wait_count(BUS_MATRIX, 1).await?;
+    driver.wait_count(SEND_CELL, 4).await?;
 
     Ok(())
 }
@@ -377,11 +438,12 @@ pub async fn a_routing_window_narrows_to_one_effect(
 /// **What an effect is wired to is the matrix; what it *does* is its own
 /// window.**
 ///
-/// So the name over its section opens that window, and everything about the
-/// effect that is set once and left goes behind one `⋯` — the same place a
-/// strip keeps its own. There is one such setting: where on the source strip a
-/// key is taken from, which is the third thing a key carries and the one a cell
-/// in the grid has nowhere to say.
+/// One matrix has no section titles to hang a name from, so the way to that
+/// window is a row of the menu behind the `⋯` on the effect's own head — the
+/// same place a strip keeps everything about it that is set once and left. There
+/// is one such setting: where on the source strip a key is taken from, which is
+/// the third thing a key carries and the one a cell in the grid has nowhere to
+/// say.
 #[tracing::instrument(skip_all)]
 pub async fn an_effects_own_window_and_settings_are_one_press_away(
     driver: &mut TestDriver,
@@ -389,6 +451,7 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
 ) -> Result<()> {
     const MENU: &str = "[data-test='routing-effect-menu']";
     const TAP: &str = "[data-test='routing-key-tap']";
+    const OPEN: &str = "[data-test='routing-open-effect']";
 
     driver.wait_page("page-mix").await?;
     add_ports(driver, 2, 0).await?;
@@ -428,14 +491,10 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
 
     driver.press_nth(MENU, 0).await?;
     driver.wait_count(TAP, 1).await?;
-    driver.press_key(Key::Escape).await?;
-    driver.wait_count(".context-menu", 0).await?;
 
-    // And the name over the section opens the effect's own window, which is
+    // And the first row of that menu opens the effect's own window, which is
     // where what it does is set.
-    driver
-        .press_nth(&format!("{EFFECT} .matrix-title channel"), 0)
-        .await?;
+    driver.press_nth(OPEN, 0).await?;
     driver.wait_count("[data-test='plugin-editor']", 1).await?;
 
     Ok(())

@@ -904,16 +904,6 @@ impl Plugin {
         dsp::descriptor(self.kind).outputs
     }
 
-    /// The channel map one of this plugin's outputs delivers into `port` with,
-    /// or `None` when it does not.
-    #[inline]
-    pub(crate) fn tap(&self, output: u8, port: PortId) -> Option<ChannelMap> {
-        self.taps
-            .iter()
-            .find(|tap| tap.output == output && tap.port == port)
-            .map(|tap| tap.channels)
-    }
-
     /// The current value of one parameter, as the number a control works in.
     ///
     /// A parameter with nothing stored for it falls back to its default, so a

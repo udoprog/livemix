@@ -1086,16 +1086,17 @@ window-resize-stack = Drag to divide the dock between these panels
 
 ## Routing and graph windows (routing.rs, graph_links.rs)
 
-# The corner of any matrix, naming which side of its subject it is wiring: the
-# sources coming in to it, or where its outputs go. Shared by the routing matrix
-# and both sidechain grids, which is why they are not spelled per window.
-matrix-in = In
-matrix-out = Out
+# The two corners of the routing matrix, which is one rectangle holding every
+# source against every destination: what runs down the side, and what runs
+# across the top.
+matrix-from = From
+matrix-to = To
 routing-only = Open a window showing only the routes related to `{ $name }`
-routing-only-bus = Open a window showing only the routes for this bus
-routing-stereo = stereo
-routing-stereo-hint = This bus mixes two channels
-# The direct matrix: an input straight to an output, with no bus in between.
+# A crosspoint where there is no route to be made. The first is the general
+# case; the other two are the two the model refuses outright.
+routing-void = No route joins these. An input feeds a bus, an output or a detector; a bus and an effect's output reach an output port.
+routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
+routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
 routing-show-inputs = Inputs
 routing-show-outputs = Outputs
 routing-show-buses = Buses
@@ -1108,8 +1109,6 @@ routing-effect-menu = Everything else about this effect
 routing-key-tap = Key taken from
 routing-key-tap-hint = Where on the source strip this detector listens
 routing-in-chain-hint = Whether the strip carries on with what this effect produced. Off, the effect still runs and its outputs still go where they are tapped, and the strip carries on with what it was carrying.
-routing-direct = Direct
-routing-direct-hint = Straight from an input to an output, at that input's own fader. No bus, so nothing to name and no master to ride.
 graph-filter-port = Show only this port
 graph-no-ports = No ports available
 graph-backend-unknown = Unknown backend

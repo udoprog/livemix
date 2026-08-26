@@ -148,6 +148,7 @@ e2e::harness! {
     routing::{
         a_direct_out_is_one_tick_between_two_ports,
         a_direct_out_is_routed_a_channel_at_a_time,
+        a_pairing_with_no_route_is_drawn_and_greyed,
         a_routing_window_draws_the_kinds_it_is_asked_for,
         an_effect_is_routed_in_the_matrix,
         a_routing_window_narrows_to_one_effect,

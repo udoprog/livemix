@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use api::{
-    BusId, ChainHost, ChannelMap, Direction, Insertion, PluginId, PluginKind, PortId, Sidechain,
-    Style,
+    BusId, ChainHost, ChannelMap, Direction, Insertion, PluginId, PluginKind, PluginTap, PortId,
+    Sidechain, Style,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
@@ -12,10 +12,10 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{Channel, PluginOutsWatch, SampleSource, TapSelect, Toggle};
 use crate::l10n::{L10n, args};
-use crate::state::{Change, Listener, Port};
+use crate::state::{Bus, ById, Change, Listener, Port};
 use crate::ui::{ContextMenu, OpenWindows, RoutingFilter, RoutingKind, RoutingKinds};
 
-/// One tick of a matrix: the two ends it joins, and which channel of each.
+/// One tick of the matrix: the two ends it joins, and which channel of each.
 ///
 /// **This is the whole of what a press on a cell carries**, and it is why the
 /// presses can be made once. A press used to carry the assignment it would
@@ -77,6 +77,249 @@ pub(crate) enum Cell {
     },
 }
 
+impl Cell {
+    /// What a browser test finds this kind of tick by.
+    ///
+    /// The matrix is one rectangle now, so a test cannot name a *section* to
+    /// find a kind of route in: what tells a send from a direct out is the two
+    /// ends the cell joins, which is exactly what this says.
+    fn test(self) -> &'static str {
+        match self {
+            Cell::Input { .. } => "routing-send-cell",
+            Cell::Output { .. } => "routing-deliver-cell",
+            Cell::Direct { .. } => "routing-direct-cell",
+            Cell::Key { .. } => "routing-key-cell",
+            Cell::Tap { .. } => "routing-tap-cell",
+        }
+    }
+}
+
+/// One end of a route: something the matrix gives an axis entry to.
+///
+/// A port is only ever on one of the two axes — livemix's inputs are sources and
+/// its outputs are destinations — so which one it is on is the axis's business
+/// rather than the end's. A bus is on both: the mix on the way in, what it
+/// delivers on the way out. So is an effect, and its two sides are two different
+/// things, which is why they are two variants rather than one carrying a
+/// direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum End {
+    Port(PortId),
+    Bus(BusId),
+    /// One of an effect's outputs, which is a source.
+    Out(ChainHost, PluginId, u8),
+    /// An effect's detector, which is a destination.
+    Key(ChainHost, PluginId),
+}
+
+/// One line of an axis: a row of the matrix, or a column of it.
+struct Line {
+    /// What this line is an end of, and which of that end's channels it stands
+    /// for.
+    end: End,
+    channel: usize,
+    /// How many channels that end carries, which is what a [`ChannelMap`] on a
+    /// route to or from it is resolved against. Kept on the line so a cell can
+    /// be read without looking either end up again.
+    width: usize,
+    /// What this line is called under the head that groups it, or on its own
+    /// where its run is one line.
+    label: String,
+    /// What the band on it reads.
+    source: SampleSource,
+}
+
+/// What kind of thing a run is about. Drawn nowhere; it is what a browser test
+/// finds a run by, since one axis now holds three kinds at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunKind {
+    Port,
+    Bus,
+    Effect,
+}
+
+impl RunKind {
+    fn test(self) -> &'static str {
+        match self {
+            RunKind::Port => "port",
+            RunKind::Bus => "bus",
+            RunKind::Effect => "effect",
+        }
+    }
+}
+
+/// One thing on an axis, and the lines it is made of.
+///
+/// **A stereo thing is named once, over the channels it is made of.** "Main L"
+/// beside "Main R" is the name read twice and the side read last, where what is
+/// being picked between those two columns is which side of one bus. So the name
+/// stands over the run as one band, and each channel is left saying only which
+/// of them it is. A run of one has nothing to group: its band *is* its line, so
+/// it keeps its name and no head is drawn over it.
+///
+/// See `.matrix-shade`, which is what makes a run one rectangle in that thing's
+/// colour rather than a row of bands the same colour.
+struct Run {
+    kind: RunKind,
+    /// What the run is called, on the head where it has one.
+    name: String,
+    style: Style,
+    /// Whether the run is named once over its lines rather than by them.
+    ///
+    /// **An effect always is**, where a port or a bus is only once there is more
+    /// than one channel under it: an effect is named after the strip it runs on
+    /// and its kind, which an output's own name ("Dry") cannot carry, and it is
+    /// the one thing on an axis with settings of its own.
+    head: bool,
+    /// What a press on the run narrows the window to.
+    filter: Option<RoutingFilter>,
+    /// What its head carries besides the name; see [`Routing::effect_actions`].
+    /// Set on an effect's *outputs* alone, so the one effect does not offer the
+    /// same controls twice from two axes.
+    actions: Option<Actions>,
+    lines: Vec<Line>,
+}
+
+/// What an effect's head carries besides its name; see
+/// [`Routing::effect_actions`].
+#[derive(Debug, Clone, Copy)]
+struct Actions {
+    host: ChainHost,
+    plugin: PluginId,
+    /// Whether the chain carries on with what the effect produced.
+    in_chain: bool,
+}
+
+impl Run {
+    /// A port, on the axis its direction puts it on.
+    fn port(port: &Port, direction: Direction) -> Self {
+        let width = port.kind.channels();
+
+        Self {
+            kind: RunKind::Port,
+            name: port.name.clone(),
+            style: port.style,
+            head: width > 1,
+            filter: Some(RoutingFilter::port(direction, port.id)),
+            actions: None,
+            lines: port
+                .channels()
+                .map(|channel| Line {
+                    end: End::Port(port.id),
+                    channel,
+                    width,
+                    label: port.channel_side(channel),
+                    source: SampleSource::Port(port.id),
+                })
+                .collect(),
+        }
+    }
+
+    /// A bus, which is the same run on either axis: the mix on the way in, what
+    /// it delivers on the way out. Both sides of it are its own channels, so
+    /// there is one shape to build.
+    fn bus(bus: &Bus) -> Self {
+        let width = bus.kind.channels();
+
+        Self {
+            kind: RunKind::Bus,
+            name: bus.name.clone(),
+            style: bus.style,
+            head: width > 1,
+            filter: Some(RoutingFilter::bus(bus.id)),
+            actions: None,
+            lines: bus
+                .channels()
+                .map(|channel| Line {
+                    end: End::Bus(bus.id),
+                    channel,
+                    width,
+                    label: bus.channel_side(channel),
+                    source: SampleSource::Bus(bus.id),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Where one source line meets one destination line.
+enum Crossing {
+    /// A route that can be made or broken here.
+    Route(Cell),
+    /// Nothing joins these two ends, and the sentence saying why.
+    ///
+    /// **Drawn rather than left out.** A hole in a rectangle this size is read
+    /// as a place the eye has lost its column; a greyed cell is an answer. And
+    /// it is a different answer in each of the three cases, which is why the
+    /// reason travels with it: the model has no such route at all, an effect
+    /// already reads the strip it runs on, or a tap back into the port its
+    /// effect runs on would be a feedback path.
+    Void(&'static str),
+}
+
+impl Crossing {
+    /// What the model allows between two ends.
+    ///
+    /// The whole of the rule, in one place: an input port reaches a bus (a
+    /// send), an output port (a direct out) or a detector (a key); a bus reaches
+    /// an output port; an effect's output reaches an output port. A tap has no
+    /// fader, so it never reaches a bus, and a detector reads a *port*, so
+    /// nothing but one ever reaches it.
+    fn of(from: &Line, to: &Line) -> Self {
+        let (a, b) = (from.channel, to.channel);
+
+        match (from.end, to.end) {
+            (End::Port(port), End::Bus(bus)) => Self::Route(Cell::Input {
+                bus,
+                port,
+                from: a,
+                to: b,
+            }),
+            (End::Port(source), End::Port(port)) => Self::Route(Cell::Direct {
+                source,
+                port,
+                from: a,
+                to: b,
+            }),
+            // `shared::keyable`: a detector reading the very signal it is placed
+            // in is what it reads when it is not keyed at all, so this is not a
+            // decision.
+            (End::Port(port), End::Key(host, _)) if host == (ChainHost::Port { id: port }) => {
+                Self::Void("routing-void-key")
+            }
+            (End::Port(port), End::Key(host, plugin)) => Self::Route(Cell::Key {
+                host,
+                plugin,
+                port,
+                from: a,
+                to: b,
+            }),
+            (End::Bus(bus), End::Port(port)) => Self::Route(Cell::Output {
+                bus,
+                port,
+                from: a,
+                to: b,
+            }),
+            // `shared::tappable`: an output port's chains run after everything
+            // has been mixed into it, so a tap out of one and back into it is a
+            // loop with a block of delay in it and no gain anywhere to hold it
+            // down.
+            (End::Out(host, ..), End::Port(port)) if host == (ChainHost::Port { id: port }) => {
+                Self::Void("routing-void-tap")
+            }
+            (End::Out(host, plugin, output), End::Port(port)) => Self::Route(Cell::Tap {
+                host,
+                plugin,
+                output,
+                port,
+                from: a,
+                to: b,
+            }),
+            _ => Self::Void("routing-void"),
+        }
+    }
+}
+
 /// An empty cell in the column of run heads, and one in the column of names.
 ///
 /// Every row states which of the two columns each of its name cells stands in
@@ -91,9 +334,9 @@ fn name_cell() -> Html {
     html! { <section class="matrix-cell matrix-name" /> }
 }
 
-/// A spacer among the ticks, which are placed by the flow: a run with one
-/// channel has no head to stand over it, and the heads after it still have to
-/// land on their own columns.
+/// A spacer among the heads, which are placed by the flow: a run with no head
+/// has none to stand over it, and the heads after it still have to land on their
+/// own columns.
 fn spacer() -> Html {
     html! { <section class="matrix-cell" /> }
 }
@@ -114,6 +357,10 @@ struct Effect {
     style: Style,
     width: usize,
     sidechain: Sidechain,
+    /// Where each of its outputs is delivered. Carried rather than looked up per
+    /// cell: the matrix asks once per crossing, and every one of those asks used
+    /// to borrow the whole chain map again.
+    taps: Vec<PluginTap>,
     /// Whether the chain carries on with what it produced; see
     /// [`api::SetPluginInChainRequest`].
     in_chain: bool,
@@ -124,10 +371,10 @@ impl Effect {
     /// carries only one.
     ///
     /// **Its own short name and not the strip's**, unlike a bus, whose mono
-    /// channel is simply the bus: an effect stands in a section whose rows are
-    /// the strips it can be fed by, and one of those strips is the one it runs
-    /// on — so a mono detector named after its host is a column with the same
-    /// name as a row.
+    /// channel is simply the bus: an effect's detector stands in a column whose
+    /// rows are the strips it can be fed by, and one of those strips is the one
+    /// it runs on — so a mono detector named after its host is a column with the
+    /// same name as a row.
     fn side(&self, channel: usize) -> String {
         if self.width < 2 {
             return self.kind.tag().to_owned();
@@ -137,31 +384,30 @@ impl Effect {
     }
 }
 
-/// One run of an axis: the port a stretch of channels belongs to, and how many
-/// of them there are.
+/// What one of an effect's outputs actually delivers into one port.
 ///
-/// An axis is expanded a channel at a time, so each side of a stereo port is
-/// routed on its own; what a run says is which of those channels belong to one
-/// thing, which is what a group head stands over. They come out of the axis in
-/// order and are contiguous by construction, since the axis is built port by
-/// port.
-struct Run<'a> {
-    port: &'a Port,
-    span: usize,
+/// The resolved map, so the grid draws the fold a tap is taking rather than the
+/// sentinel that stands for it — and nothing at all where there is no tap, which
+/// is how a broken one reads.
+fn tap_delivery(effect: &Effect, output: u8, port: PortId, width: usize) -> ChannelMap {
+    match effect
+        .taps
+        .iter()
+        .find(|tap| tap.output == output && tap.port == port)
+    {
+        Some(tap) => tap.channels.resolve(effect.width, width),
+        None => ChannelMap::NONE,
+    }
 }
 
-/// The runs one axis falls into.
-fn runs<'a>(channels: &[(&'a Port, usize)]) -> Vec<Run<'a>> {
-    let mut runs: Vec<Run<'a>> = Vec::new();
-
-    for (port, _) in channels {
-        match runs.last_mut() {
-            Some(run) if run.port.id == port.id => run.span += 1,
-            _ => runs.push(Run { port, span: 1 }),
-        }
+/// What one effect's detector actually reads from one port, which is nothing at
+/// all unless it is keyed off that port.
+fn key_delivery(effect: &Effect, port: PortId, width: usize) -> ChannelMap {
+    if effect.sidechain.port != port {
+        return ChannelMap::NONE;
     }
 
-    runs
+    effect.sidechain.channels.resolve(width, effect.width)
 }
 
 pub(crate) enum Msg {
@@ -220,7 +466,7 @@ pub(crate) struct Routing {
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     /// The effects are as much of what this draws as the strips are: their
-    /// sections, their keys and taps, and the in-chain switch in each title.
+    /// lines, their keys and taps, and the in-chain switch in each menu.
     /// Without this, a change made anywhere else — the plugin's own editor,
     /// another browser — left the matrix showing the old answer until
     /// something else happened to redraw it.
@@ -472,7 +718,7 @@ impl Component for Routing {
                     drop(buses);
                     drop(ports);
 
-                    let shown = self.tap_delivery(&effect, output, port, width);
+                    let shown = tap_delivery(&effect, output, port, width);
                     let channels = shown.with(from, to, !shown.get(from, to));
 
                     self.global
@@ -519,642 +765,159 @@ impl Component for Routing {
         }
     }
 
+    /// **One matrix, and what cannot be joined is drawn inert.**
+    ///
+    /// It was a stack of them — one for direct outs, two per bus, two per effect
+    /// — each with axes of its own, and the bar above them was one set of kinds
+    /// answering for *both* ends of every one. Turning a kind off took a row off
+    /// one matrix and a column off the next, which is what made the bar's own
+    /// last-one-standing rule read as a bar that had stopped working.
+    ///
+    /// So: every source down the side, every destination across the top, in
+    /// signal order, and the model decides which pairings are routes. The rest
+    /// of the rectangle is greyed, with the reason on it; see [`Crossing`].
+    ///
+    /// **A filter narrows the axes, and what is left is whatever the two of them
+    /// make.** A window aimed at one effect draws every input port (they can key
+    /// it) and every output port (its taps go there), so the crosspoints where
+    /// those two meet — direct outs, nothing to do with the effect — are on
+    /// screen too. That is the honest consequence of one rectangle: hiding them
+    /// would mean a third state between *a route* and *no such route*.
     #[inline]
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let press = |cell: Cell| self.press(ctx, cell);
         let ports = self.global.ports().borrow();
         let buses = self.global.buses().borrow();
-        let filter_from = ctx.props().filter_from;
-        let filter_to = ctx.props().filter_to;
-        let filter_bus = ctx.props().filter_bus;
-        let filter_effect = ctx.props().filter_effect;
+        let props = ctx.props();
 
-        // What the bar is letting through. Every section below is a pairing, so
-        // each of them asks for both of its ends.
-        let kinds = ctx.props().kinds;
-        let show_inputs = kinds.shows(RoutingKind::Inputs);
-        let show_outputs = kinds.shows(RoutingKind::Outputs);
-        let show_buses = kinds.shows(RoutingKind::Buses);
-        let show_effects = kinds.shows(RoutingKind::Effects);
-
-        // Both axes are expanded a channel at a time, so each side of a stereo
-        // port is routed on its own, the same way the patchbay treats them.
-        let inputs = ports
-            .values()
-            .filter(|p| p.direction == Direction::Input)
-            .filter(|p| filter_from.is_empty() || p.id == filter_from)
-            .flat_map(|p| p.channels().map(move |channel| (p, channel)))
-            .collect::<Vec<_>>();
-
-        let outputs = ports
-            .values()
-            .filter(|p| p.direction == Direction::Output)
-            .filter(|p| filter_to.is_empty() || p.id == filter_to)
-            .flat_map(|p| p.channels().map(move |channel| (p, channel)))
-            .collect::<Vec<_>>();
-
-        // **A stereo thing is named once, over the channels it is made of.**
-        // "Main L" beside "Main R" is the name read twice and the side read
-        // last, where what is being picked between those two columns is which
-        // side of one bus. So the name stands over the run as one band, and each
-        // channel is left saying only which of them it is.
-        //
-        // The same grouping the patchbay gives the ports of one node, and the
-        // same on both axes and for both kinds of thing: a bus is a run of
-        // columns on the way in and a run of rows on the way out, and an input
-        // port and an output port are runs of the other one. A mono one is a run
-        // of one, which has nothing to group: its band *is* its channel, so it
-        // keeps its name and no head is drawn over it.
-        //
-        // See `.matrix-shade`, which is what makes a run one rectangle in that
-        // thing's colour rather than a row of bands the same colour.
-        //
-        // Worked out once for the window rather than once per bus: the two axes
-        // are the same axes in every matrix here, direct outs included.
-        let input_runs = runs(&inputs);
-        let output_runs = runs(&outputs);
-
-        // The two columns of names, empty. Every row here says which of the two
-        // each of its name cells stands in (`.matrix-run`, `.matrix-name`)
-        // rather than leaving it to the flow: a grid is as wide as the wider of
-        // the two matrices in it, so the shorter one's rows leave room that
-        // auto-placement will happily fill with the row below.
-        // The destinations, across the top. One row, shared by the direct matrix
-        // and by every bus's output half, since all of them are routed onto the
-        // same set of output ports. Drawn only if any destination has channels
-        // to be grouped; a run of one contributes the empty cell that carries
-        // the heads after it into the right columns.
-        let output_head = || {
-            output_runs.iter().any(|r| r.span > 1).then(|| {
-                html! {
-                    <section class="matrix-row matrix-split">
-                        {run_cell()}
-                        {name_cell()}
-
-                        {for output_runs.iter().map(|r| if r.span > 1 {
-                            self.column_head(
-                                ctx,
-                                &r.port.name,
-                                r.port.style,
-                                r.span,
-                                Some(RoutingFilter::port(Direction::Output, r.port.id)),
-                            )
-                        } else {
-                            spacer()
-                        })}
-                    </section>
-                }
-            })
-        };
-
-        // The row of destination channels the ticks stand under, shared for the
-        // same reason the head above it is. `split` says whether the break
-        // between two matrices falls here, which it does whenever the head that
-        // would otherwise carry it was not drawn.
-        let output_channels_row = |split: bool| self.output_channels_row(ctx, &outputs, split);
-
-        // **The shortest path there is, drawn first.** A direct out is an input
-        // delivered straight to an output with no bus in between, so it is one
-        // matrix rather than two stacked: there is no mix in the middle for the
-        // two halves to be independent across.
-        //
-        // Hidden while the window is filtered to a bus, which is the one filter
-        // a direct out cannot satisfy — it has no bus to be shown under.
-        let show_direct =
-            filter_bus.is_none() && filter_effect.is_none() && show_inputs && show_outputs;
-
-        let direct = show_direct.then(|| {
-            let head = output_head();
-
-            let rows = input_runs.iter().map(|run| {
-                let from = run.port;
-                let from_id = from.id;
-                let filter = RoutingFilter::port(Direction::Input, from_id);
-
-                let rows = (0..run.span).map(|channel| html! {
-                    <section class="matrix-row">
-                        if run.span > 1 {
-                            if channel == 0 {
-                                {self.side_head(ctx, &from.name, from.style, run.span, Some(filter))}
-                            }
-                        } else {
-                            {run_cell()}
-                        }
-
-                        <section
-                            class={classes!(
-                                "matrix-cell",
-                                "matrix-side",
-                                "matrix-name",
-                                "matrix-shade",
-                                (run.span > 1).then_some("matrix-shade-column"),
-                                (channel > 0).then_some("matrix-shade-row"),
-                            )}
-                            style={from.style.port_style()}
-                        >
-                            <Channel
-                                onclick={(run.span == 1).then(|| ctx.link().callback(
-                                    move |()| Msg::ShowRoutes(filter)
-                                ))}
-                                style={from.style}
-                                source={SampleSource::Port(from_id)}
-                                channel={channel}
-                                title={self.l10n.msg("routing-only", &args([("name", from.name.as_str())]))}>
-                                {from.channel_side(channel)}
-                            </Channel>
-                        </section>
-
-                        {for outputs.iter().map(|&(to, to_channel)| {
-                            let checked = from.direct_delivery(to).get(channel, to_channel);
-
-                            let onclick = press(Cell::Direct {
-                                source: from_id,
-                                port: to.id,
-                                from: channel,
-                                to: to_channel,
-                            });
-
-                            html! {
-                                <section class="matrix-cell route" data-test="routing-direct-cell">
-                                    <Toggle {checked} {onclick} />
-                                </section>
-                            }
-                        })}
-                    </section>
-                }).collect::<Vec<_>>();
-
-                html! { <>{for rows}</> }
-            }).collect::<Vec<_>>();
-
-            html! {
-                <section class="matrix-section" data-test="routing-direct">
-                    // Named and explained on hover, exactly as the bus titles
-                    // below explain their `stereo` chip: a sentence set under
-                    // the name would be the widest thing in the window and would
-                    // decide how wide the grid under it is drawn.
-                    <h4 class="matrix-title">
-                        <span title={self.l10n.text("routing-direct-hint")}>
-                            {self.l10n.text("routing-direct")}
-                        </span>
-                    </h4>
-
-                    {head.clone()}
-                    {output_channels_row(head.is_none())}
-                    {for rows}
-                </section>
-            }
-        });
-
-        // Every effect on screen, settled ahead of the sections because the
-        // window is one grid and the effects hold columns of their own; the
-        // markup for each is built further down, beside the buses'.
-        let shown_effects = if show_effects {
+        // Every effect on screen, settled ahead of the axes because an effect
+        // has an end on both of them.
+        let effects = if props.kinds.shows(RoutingKind::Effects) {
             self.effects()
         } else {
             Vec::new()
         }
         .into_iter()
-        .filter(|effect| match filter_bus {
-            // A window narrowed to one bus shows the effects *on* that bus,
-            // which are as much its routing as its sends are.
+        // A window narrowed to one bus shows the effects *on* that bus, which
+        // are as much its routing as its sends are.
+        .filter(|effect| match props.filter_bus {
             Some(bus) => effect.host == ChainHost::Bus { id: bus },
             None => true,
         })
         // A window narrowed to one effect shows that effect and nothing else —
         // which is what the filter *is*, and what every press that opens the
         // routing through an effect asks for.
-        .filter(|effect| match filter_effect {
+        .filter(|effect| match props.filter_effect {
             Some((host, id)) => effect.host == host && effect.id == id,
             None => true,
         })
         .collect::<Vec<_>>();
 
+        let sources = self.sources(ctx, &ports, &buses, &effects);
+        let destinations = self.destinations(ctx, &ports, &buses, &effects);
+
         // **The whole window is one grid**, so its column count is settled
-        // before the first row of it is drawn: two columns of names, then as
-        // many tick columns as the widest section on screen needs. One grid is
-        // what lines every tick in the window up in columns that begin at the
-        // same place — two grids are two column sets, however carefully they
-        // are stacked. A section the bar has turned off is not a set of columns
-        // the grid has to leave room for.
-        let mut ticks = 0usize;
+        // before the first row of it is drawn: two columns of names, then one
+        // per destination line. Auto-placement in row flow never *creates* a
+        // column, so the count has to be written out.
+        let width = 2 + destinations.iter().map(|run| run.lines.len()).sum::<usize>();
 
-        if show_direct {
-            ticks = ticks.max(outputs.len());
-        }
-
-        if show_buses && filter_effect.is_none() {
-            for bus in buses.values() {
-                if let Some(filter_bus) = filter_bus
-                    && bus.id != filter_bus
-                {
-                    continue;
-                }
-
-                if show_inputs {
-                    ticks = ticks.max(bus.channels().len());
-                }
-
-                if show_outputs {
-                    ticks = ticks.max(outputs.len());
-                }
-            }
-        }
-
-        for effect in &shown_effects {
-            if show_inputs && dsp::descriptor(effect.kind).takes_sidechain() {
-                ticks = ticks.max(effect.width);
-            }
-
-            if show_outputs {
-                ticks = ticks.max(outputs.len());
-            }
-        }
-
-        let width = 2 + ticks;
-
-        let buses = buses.values().flat_map(|bus| {
-            if !show_buses || filter_effect.is_some() {
-                return None;
-            }
-
-            if let Some(filter_bus) = filter_bus
-                && bus.id != filter_bus {
-                    return None;
-                }
-
-            let bus_id = bus.id;
-            let channels = bus.channels().len();
-
-            // Two columns of names, exactly as the patchbay has: what a run is,
-            // and which channel of it a row stands for.
-            //
-            // A bus is routed a side at a time (sources onto its channels, then
-            // its channels onto destinations), and the two are independent:
-            // nothing about a source reaches a destination except through the
-            // bus mix.
-            //
-            // **Both sides stand in the window's one grid**, so the column of
-            // names is one width for both and every tick in the window stands
-            // in a column that begins at the same place. Two grids are two
-            // column sets, and the two sides of one bus reading as two ragged
-            // tables is the same fact said twice in two shapes — which is as
-            // true across sections as it was across the halves of one bus.
-
-            // The bus, across the top, over the channels being routed into it.
-            // A row of its own above the channel heads, and only where there is
-            // more than one channel for it to stand over.
-            let bus_head = (channels > 1 && show_inputs).then(|| html! {
+        // The heads over the destinations, drawn only where any of them names a
+        // run rather than being one line. A run with no head still contributes
+        // the empty cell that carries the heads after it into the right columns.
+        let heads = destinations.iter().any(|run| run.head).then(|| {
+            html! {
                 <section class="matrix-row">
                     {run_cell()}
                     {name_cell()}
-                    {self.column_head(ctx, &bus.name, bus.style, channels, None)}
-                </section>
-            });
 
-            // The destinations, across the top of the lower matrix. The same row
-            // the direct matrix above is read against, since both are routed
-            // onto the same set of output ports.
-            let output_head = show_outputs.then(output_head).flatten();
-
-            let out_rows = if !show_outputs {
-                Vec::new()
-            } else {
-                bus.channels().map(|bus_channel| {
-                let ticks = outputs.iter().map(|&(to, to_channel)| {
-                    let checked = bus.output_delivery(to).get(bus_channel, to_channel);
-
-                    let onclick = press(Cell::Output {
-                        bus: bus_id,
-                        port: to.id,
-                        from: bus_channel,
-                        to: to_channel,
-                    });
-
-                    html! {
-                        <section class="matrix-cell route">
-                            <Toggle {checked} {onclick} />
-                        </section>
-                    }
-                }).collect::<Vec<_>>();
-
-                html! {
-                    <section class="matrix-row">
-                        // The head belongs to every row of the run, so it is
-                        // written in the first of them and spans the rest.
-                        if channels > 1 {
-                            if bus_channel == 0 {
-                                {self.side_head(ctx, &bus.name, bus.style, channels, None)}
-                            }
-                        } else {
-                            {run_cell()}
-                        }
-
-                        <section
-                            class={classes!(
-                                "matrix-cell",
-                                "matrix-side",
-                                "matrix-name",
-                                "matrix-shade",
-                                (channels > 1).then_some("matrix-shade-column"),
-                                (bus_channel > 0).then_some("matrix-shade-row"),
-                            )}
-                            style={bus.style.port_style()}
-                        >
-                            <Channel
-                                style={bus.style}
-                                source={SampleSource::Bus(bus_id)}
-                                channel={bus_channel}>
-                                {bus.channel_side(bus_channel)}
-                            </Channel>
-                        </section>
-
-                        {for ticks}
-                    </section>
-                }
-            }).collect::<Vec<_>>()
-            };
-
-            let matrix = html! {
-                <>
-                    {bus_head}
-
-                    if show_inputs {
-                    <section class="matrix-row">
-                        {run_cell()}
-                        <section class="matrix-cell matrix-name matrix-corner">
-                            <span class="matrix-axis">{self.l10n.text("matrix-in")}</span>
-                        </section>
-
-                        {for bus.channels().map(|bus_channel| html! {
-                            // Shaded with the head above it and the channel
-                            // beside it, so the bus reads as one rectangle
-                            // rather than as three bands the same colour.
-                            <section
-                                class={classes!(
-                                    "matrix-cell",
-                                    "matrix-col",
-                                    "matrix-shade",
-                                    (channels > 1).then_some("matrix-shade-row"),
-                                    (bus_channel > 0).then_some("matrix-shade-column"),
-                                )}
-                                style={bus.style.port_style()}
-                            >
-                                <Channel
-                                    vertical=true
-                                    style={bus.style}
-                                    source={SampleSource::Bus(bus_id)}
-                                    channel={bus_channel}>
-                                    <span class="name">{bus.channel_side(bus_channel)}</span>
-                                </Channel>
-                            </section>
-                        })}
-                    </section>
-
-                    {for input_runs.iter().map(|run| {
-                        let from = run.port;
-                        let from_id = from.id;
-                        let shown = bus.input_delivery(from);
-                        let filter = RoutingFilter::port(Direction::Input, from_id);
-
-                        let rows = (0..run.span).map(|channel| {
-                            html! {
-                                <section class="matrix-row">
-                                    if run.span > 1 {
-                                        if channel == 0 {
-                                            {self.side_head(
-                                                ctx,
-                                                &from.name,
-                                                from.style,
-                                                run.span,
-                                                Some(filter),
-                                            )}
-                                        }
-                                    } else {
-                                        {run_cell()}
-                                    }
-
-                                    <section
-                                        class={classes!(
-                                            "matrix-cell",
-                                            "matrix-side",
-                                            "matrix-name",
-                                            "matrix-shade",
-                                            (run.span > 1).then_some("matrix-shade-column"),
-                                            (channel > 0).then_some("matrix-shade-row"),
-                                        )}
-                                        style={from.style.port_style()}
-                                    >
-                                        <Channel
-                                            onclick={(run.span == 1).then(|| ctx.link().callback(
-                                                move |()| Msg::ShowRoutes(filter)
-                                            ))}
-                                            style={from.style}
-                                            source={SampleSource::Port(from_id)}
-                                            channel={channel}
-                                            title={self.l10n.msg("routing-only", &args([("name", from.name.as_str())]))}>
-                                            {from.channel_side(channel)}
-                                        </Channel>
-                                    </section>
-
-                                    {for bus.channels().map(|bus_channel| {
-                                        let checked = shown.get(channel, bus_channel);
-
-                                        let onclick = press(Cell::Input {
-                                            bus: bus_id,
-                                            port: from_id,
-                                            from: channel,
-                                            to: bus_channel,
-                                        });
-
-                                        html! {
-                                            <section class="matrix-cell route">
-                                                <Toggle {checked} {onclick} />
-                                            </section>
-                                        }
-                                    })}
-                                </section>
-                            }
-                        }).collect::<Vec<_>>();
-
-                        html! { <>{for rows}</> }
+                    {for destinations.iter().map(|run| if run.head {
+                        self.column_head(ctx, run)
+                    } else {
+                        html! { <>{for run.lines.iter().map(|_| spacer())}</> }
                     })}
-                    }
-
-                    if show_outputs {
-                    {output_head.clone()}
-
-                    // The break between the two matrices goes on whichever row
-                    // begins the lower one: with the destinations grouped that
-                    // is their head row, and without it the row of channels.
-                    // Never a break when the upper matrix is not on screen: what
-                    // it would divide this from is nothing.
-                    {output_channels_row(show_inputs && output_head.is_none())}
-
-                    {for out_rows}
-                    }
-                </>
-            };
-
-            let content = html! {
-                <section class="matrix-section" data-test="routing-bus">
-                    <h4 class="matrix-title">
-                        // The whole bus rather than one channel of it: what this
-                        // names is the bus the two matrices below are about, so
-                        // its meter is the loudest of whatever it carries.
-                        <Channel
-                            onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
-                                RoutingFilter::bus(bus_id)
-                            ))}
-                            source={SampleSource::Bus(bus_id)}
-                            title={self.l10n.text("routing-only-bus")}
-                        >{bus.name.clone()}</Channel>
-
-                        {bus.kind.is_stereo().then(|| html! {
-                            <span class="btn btn-input disabled" title={self.l10n.text("routing-stereo-hint")}>{self.l10n.text("routing-stereo")}</span>
-                        })}
-                    </h4>
-
-                    {matrix}
                 </section>
-            };
-
-            Some(content)
+            }
         });
 
-        let buses = buses.collect::<Vec<_>>();
+        let corner = html! {
+            <section class="matrix-row">
+                // Two chips, not one. This is the only matrix here whose axes
+                // are both mixed — ports, buses and effects on each — so which
+                // way a cell is read has to be said outright. Each stands at the
+                // head of what it names: `From` over the two columns of source
+                // names, `To` immediately before the row of destination names.
+                <section class="matrix-cell matrix-run matrix-corner">
+                    <span class="matrix-axis">{self.l10n.text("matrix-from")}</span>
+                </section>
 
-        // **An effect is a destination and a source of its own**, so it is drawn
-        // exactly as a bus is: what is routed into its detector above, where its
-        // outputs are delivered below, in one grid for the bus's reason — one
-        // column of names, and every tick in the window standing in a column
-        // that begins at the same place.
-        //
-        // It was two grids in a window of their own, one of them keys and the
-        // other taps, and neither of them routed a *channel*: a stereo strip
-        // could key a mono detector and there was nowhere to say how. They are
-        // the same routing as everything else here and are read the same way.
-        let effects = shown_effects
-            .into_iter()
-            .filter_map(|effect| {
-                let outs = dsp::descriptor(effect.kind).outputs;
-                let keyed = dsp::descriptor(effect.kind).takes_sidechain();
+                <section class="matrix-cell matrix-name matrix-corner">
+                    <span class="matrix-axis">{self.l10n.text("matrix-to")}</span>
+                </section>
 
-                // The detector, across the top, over the channels being routed
-                // into it — and only where the effect has one to route into.
-                let keys = (keyed && show_inputs)
-                    .then(|| self.key_half(ctx, &effect, &inputs, &input_runs, press));
+                {for destinations.iter().map(|run| html! {
+                    <>
+                        {for run.lines.iter().enumerate().map(|(index, line)| {
+                            self.column_line(ctx, run, line, index)
+                        })}
+                    </>
+                })}
+            </section>
+        };
 
-                let taps = show_outputs
-                    .then(|| self.tap_half(ctx, &effect, outs, &outputs, output_head(), press));
+        let rows = sources
+            .iter()
+            .map(|run| {
+                let lines = run.lines.iter().enumerate().map(|(index, line)| {
+                    let ticks = destinations
+                        .iter()
+                        .flat_map(|run| run.lines.iter())
+                        .map(|to| self.tick(ctx, line, to, &ports, &buses, &effects))
+                        .collect::<Vec<_>>();
 
-                if keys.is_none() && taps.is_none() {
-                    return None;
-                }
+                    html! {
+                        <section class="matrix-row">
+                            if run.head {
+                                if index == 0 {
+                                    {self.side_head(ctx, run)}
+                                }
+                            } else {
+                                {run_cell()}
+                            }
 
-                let (host, plugin) = (effect.host, effect.id);
+                            {self.side_line(ctx, run, line, index)}
+                            {for ticks}
+                        </section>
+                    }
+                });
 
-                let name = self.l10n.msg(
-                    "routing-effect",
-                    &args([
-                        ("kind", effect.kind.label()),
-                        ("host", effect.host_name.as_str()),
-                    ]),
-                );
-
-                Some(html! {
-                    <section class="matrix-section" data-test="routing-effect">
-                        <h4 class="matrix-title">
-                            // The effect as a whole rather than a channel of it,
-                            // like the bus title above: what this names is the thing
-                            // the two matrices below are about.
-                            //
-                            // **A press opens its own window**, which is where what
-                            // it *does* is set: its parameters, its curve, what it
-                            // is called. What this window says is where it is wired,
-                            // and somebody reading that who presses the name is
-                            // asking about the effect. Narrowing to it is one row of
-                            // the menu beside this.
-                            <Channel
-                                onclick={ctx.link().callback(move |()| Msg::ShowEffect(
-                                    host, plugin,
-                                ))}
-                                style={effect.style}
-                                title={self.l10n.text("routing-open-effect")}
-                            >{name}</Channel>
-
-                            // Under the name and on one line: what this effect is
-                            // doing to the strip, and everything else about it.
-                            <div class="matrix-title-actions">
-                            // **Whether the strip carries on with what this effect
-                            // produced.** Beside the effect's name rather than in
-                            // the grids under it, because it is not a routing: it is
-                            // the one thing about an effect that decides what the
-                            // *chain* reads, and the two grids are about what leaves
-                            // it and what feeds it. On until somebody says
-                            // otherwise, which is what a plugin in a chain means.
-                            <button
-                                type="button"
-                                class={classes!(
-                                    "form-toggle",
-                                    effect.in_chain.then_some("active"),
-                                )}
-                                data-test="routing-in-chain"
-                                aria-pressed={effect.in_chain.to_string()}
-                                title={self.l10n.text("routing-in-chain-hint")}
-                                onclick={ctx.link().callback(move |_: MouseEvent| {
-                                    Msg::ToggleInChain(host, plugin)
-                                })}
-                            >
-                                <span class={classes!("icon", if effect.in_chain {
-                                    "link"
-                                } else {
-                                    "arrow-turn-down-right"
-                                })} />
-                                <span>{self.l10n.text("routing-in-chain")}</span>
-                            </button>
-
-                            // Everything about this effect that is set once and
-                            // left, which is the same place a strip keeps its own:
-                            // one press away from a window somebody is reading
-                            // across.
-                            <button
-                                type="button"
-                                class="btn btn-input"
-                                data-test="routing-effect-menu"
-                                title={self.l10n.text("routing-effect-menu")}
-                                onclick={ctx.link().callback(move |e: MouseEvent| {
-                                    Msg::ToggleMenu(Some((
-                                        host,
-                                        plugin,
-                                        f64::from(e.client_x()),
-                                        f64::from(e.client_y()),
-                                    )))
-                                })}
-                            >
-                                <span class="icon ellipsis-horizontal" />
-                            </button>
-                            </div>
-                        </h4>
-
-                        {keys}
-                        {taps}
-                    </section>
-                })
+                html! { <>{for lines}</> }
             })
             .collect::<Vec<_>>();
 
         html! {
             <div class="rows">
                 {self.filter_bar(ctx)}
+
                 <section
                     class="matrix"
                     data-test="routing-matrix"
                     style={format!("grid-template-columns: repeat({width}, max-content);")}
                 >
-                    {direct}
-                    {for buses}
-                    {for effects}
+                    {heads}
+                    {corner}
+                    {for rows}
                 </section>
+
+                // The ask behind the meters on an effect's output lines: while
+                // they are on screen the backend renders every output, so a bar
+                // reads what its output is producing whether or not anything is
+                // routed from it yet — which is exactly when somebody is here to
+                // wire it. Withdrawn with the rows, so an unwatched output goes
+                // back to costing nothing.
+                {for effects.iter().map(|effect| html! {
+                    <PluginOutsWatch host={effect.host} plugin={effect.id} />
+                })}
+
                 {self.effect_menu(ctx)}
             </div>
         }
@@ -1162,225 +925,106 @@ impl Component for Routing {
 }
 
 impl Routing {
-    /// The row of destination channels the ticks stand under, shared by every
-    /// matrix in the window: all of them are routed onto the same set of output
-    /// ports, so all of them are read against one row of columns.
-    ///
-    /// `split` says whether the break between two matrices falls here, which it
-    /// does whenever the head that would otherwise carry it was not drawn.
-    fn output_channels_row(
+    /// Everything that can be the *source* of a route, in signal order: out of
+    /// an input, out of a bus, out of an effect.
+    fn sources(
         &self,
         ctx: &Context<Self>,
-        outputs: &[(&Port, usize)],
-        split: bool,
-    ) -> Html {
-        html! {
-            <section class={classes!("matrix-row", split.then_some("matrix-split"))}>
-                {run_cell()}
-                <section class="matrix-cell matrix-name matrix-corner">
-                    <span class="matrix-axis">{self.l10n.text("matrix-out")}</span>
-                </section>
+        ports: &ById<PortId, Port>,
+        buses: &ById<BusId, Bus>,
+        effects: &[Effect],
+    ) -> Vec<Run> {
+        let props = ctx.props();
+        let mut runs = Vec::new();
 
-                {for outputs.iter().enumerate().map(|(index, &(to, to_channel))| {
-                    html! {
-                        <section
-                            class={classes!(
-                                "matrix-cell",
-                                "matrix-col",
-                                "matrix-shade",
-                                (to.kind.channels() > 1).then_some("matrix-shade-row"),
-                                (to_channel > 0).then_some("matrix-shade-column"),
-                            )}
-                            style={to.style.port_style()}
-                            key={index}
-                        >
-                            <Channel
-                                vertical=true
-                                onclick={(to.kind.channels() == 1).then(|| {
-                                    let to_id = to.id;
+        if props.kinds.shows(RoutingKind::Inputs) {
+            for port in ports.values() {
+                if port.direction != Direction::Input {
+                    continue;
+                }
 
-                                    ctx.link().callback(move |()| Msg::ShowRoutes(
-                                        RoutingFilter::port(Direction::Output, to_id)
-                                    ))
-                                })}
-                                style={to.style}
-                                source={SampleSource::Port(to.id)}
-                                channel={to_channel}
-                                title={self.l10n.msg("routing-only", &args([("name", to.name.as_str())]))}>
-                                <span class="name">{to.channel_side(to_channel)}</span>
-                            </Channel>
-                        </section>
-                    }
-                })}
-            </section>
-        }
-    }
+                if !props.filter_from.is_empty() && port.id != props.filter_from {
+                    continue;
+                }
 
-    /// What is routed into one effect's detector: sources down the side, the
-    /// detector's channels across the top.
-    ///
-    /// One-hot at the *port*: a detector has one source, so a tick on a port the
-    /// effect is not keyed off moves the key there. Within that port it is a
-    /// routing like any other, which is what makes folding a stereo strip into a
-    /// mono detector — or feeding one side of a stereo one — something that can
-    /// be said at all.
-    fn key_half(
-        &self,
-        ctx: &Context<Self>,
-        effect: &Effect,
-        inputs: &[(&Port, usize)],
-        input_runs: &[Run<'_>],
-        press: impl Fn(Cell) -> Callback<()>,
-    ) -> Html {
-        let _ = inputs;
-        let channels = effect.width;
-        let (host, plugin) = (effect.host, effect.id);
-
-        // The effect, over the channels being routed into it. Only where there
-        // is more than one for it to stand over, exactly as a bus's is.
-        let head = (channels > 1).then(|| {
-            html! {
-                <section class="matrix-row">
-                    {run_cell()}
-                    {name_cell()}
-                    {self.column_head(ctx, effect.kind.tag(), effect.style, channels, None)}
-                </section>
+                runs.push(Run::port(port, Direction::Input));
             }
-        });
-
-        let rows = input_runs
-            .iter()
-            .map(|run| {
-                let from = run.port;
-                let from_id = from.id;
-                let width = from.kind.channels();
-                let shown = self.key_delivery(effect, from_id, width);
-
-                // **Never the strip it runs on.** A detector reading the very signal
-                // it is placed in is the plugin's own input, which is what it reads
-                // when it is not keyed at all — so the cell is not a decision and is
-                // drawn as the one thing on the row that cannot be pressed.
-                let own = effect.host == (ChainHost::Port { id: from_id });
-                let filter = RoutingFilter::port(Direction::Input, from_id);
-
-                let rows = (0..run.span).map(|channel| html! {
-                <section class="matrix-row">
-                    if run.span > 1 {
-                        if channel == 0 {
-                            {self.side_head(ctx, &from.name, from.style, run.span, Some(filter))}
-                        }
-                    } else {
-                        {run_cell()}
-                    }
-
-                    <section
-                        class={classes!(
-                            "matrix-cell",
-                            "matrix-side",
-                            "matrix-name",
-                            "matrix-shade",
-                            (run.span > 1).then_some("matrix-shade-column"),
-                            (channel > 0).then_some("matrix-shade-row"),
-                        )}
-                        style={from.style.port_style()}
-                    >
-                        <Channel
-                            style={from.style}
-                            source={SampleSource::Port(from_id)}
-                            channel={channel}>
-                            {from.channel_side(channel)}
-                        </Channel>
-                    </section>
-
-                    {for (0..channels).map(|to| {
-                        // Removed rather than drawn inert, which is the rule
-                        // every control here follows: what is left is the cell's
-                        // own room, so the grid does not go ragged where a row
-                        // has nothing to decide.
-                        if own {
-                            return html! { <section class="matrix-cell route" /> };
-                        }
-
-                        let checked = shown.get(channel, to);
-
-                        let onclick = press(Cell::Key {
-                            host,
-                            plugin,
-                            port: from_id,
-                            from: channel,
-                            to,
-                        });
-
-                        html! {
-                            <section class="matrix-cell route" data-test="routing-key-cell">
-                                <Toggle {checked} {onclick} />
-                            </section>
-                        }
-                    })}
-                </section>
-            }).collect::<Vec<_>>();
-
-                html! { <>{for rows}</> }
-            })
-            .collect::<Vec<_>>();
-
-        html! {
-            <>
-                {head}
-
-                <section class="matrix-row">
-                    {run_cell()}
-                    <section class="matrix-cell matrix-name matrix-corner">
-                        <span class="matrix-axis">{self.l10n.text("matrix-in")}</span>
-                    </section>
-
-                    {for (0..channels).map(|channel| html! {
-                        <section
-                            class={classes!(
-                                "matrix-cell",
-                                "matrix-col",
-                                "matrix-shade",
-                                (channels > 1).then_some("matrix-shade-row"),
-                                (channel > 0).then_some("matrix-shade-column"),
-                            )}
-                            style={effect.style.port_style()}
-                        >
-                            <Channel vertical=true style={effect.style}>
-                                <span class="name">{effect.side(channel)}</span>
-                            </Channel>
-                        </section>
-                    })}
-                </section>
-
-                {for rows}
-            </>
         }
+
+        // Left off entirely while the window is narrowed to one effect, which is
+        // the one filter a bus has no end in.
+        if props.kinds.shows(RoutingKind::Buses) && props.filter_effect.is_none() {
+            for bus in buses.values() {
+                if props.filter_bus.is_some_and(|only| bus.id != only) {
+                    continue;
+                }
+
+                runs.push(Run::bus(bus));
+            }
+        }
+
+        for effect in effects {
+            runs.push(self.effect_outs(effect));
+        }
+
+        runs
     }
 
-    /// Where one effect's outputs are delivered: its own channels down the side,
-    /// the destinations across the top.
-    ///
-    /// **An output is grouped like a port, and every channel of it is a row.** A
-    /// reverb's dry and its wet go to different places, which is the whole reason
-    /// for having both — and each side of either of them is its own decision, the
-    /// same as everywhere else in this window.
-    fn tap_half(
+    /// Everything that can be the *destination* of one, in the same order: into
+    /// a bus, into a detector, into an output.
+    fn destinations(
         &self,
         ctx: &Context<Self>,
-        effect: &Effect,
-        outs: &'static [dsp::OutputDesc],
-        outputs: &[(&Port, usize)],
-        head: Option<Html>,
-        press: impl Fn(Cell) -> Callback<()>,
-    ) -> Html {
-        let (host, plugin) = (effect.host, effect.id);
+        ports: &ById<PortId, Port>,
+        buses: &ById<BusId, Bus>,
+        effects: &[Effect],
+    ) -> Vec<Run> {
+        let props = ctx.props();
+        let mut runs = Vec::new();
 
-        // Every channel of every output, which is what the effect stands over:
-        // one run, so the name beside each row is which output and which side of
-        // it rather than the effect's name said again.
-        let span = outs.len() * effect.width;
+        if props.kinds.shows(RoutingKind::Buses) && props.filter_effect.is_none() {
+            for bus in buses.values() {
+                if props.filter_bus.is_some_and(|only| bus.id != only) {
+                    continue;
+                }
 
-        let rows = outs
+                runs.push(Run::bus(bus));
+            }
+        }
+
+        for effect in effects {
+            if dsp::descriptor(effect.kind).takes_sidechain() {
+                runs.push(self.effect_key(effect));
+            }
+        }
+
+        if props.kinds.shows(RoutingKind::Outputs) {
+            for port in ports.values() {
+                if port.direction != Direction::Output {
+                    continue;
+                }
+
+                if !props.filter_to.is_empty() && port.id != props.filter_to {
+                    continue;
+                }
+
+                runs.push(Run::port(port, Direction::Output));
+            }
+        }
+
+        runs
+    }
+
+    /// An effect's outputs, which are sources.
+    ///
+    /// **An output is a channel somebody routes, and every channel of it is a
+    /// line.** A reverb's dry and its wet go to different places, which is the
+    /// whole reason for having both, and each side of either of them is its own
+    /// decision.
+    fn effect_outs(&self, effect: &Effect) -> Run {
+        let outs = dsp::descriptor(effect.kind).outputs;
+
+        let lines = outs
             .iter()
             .enumerate()
             .flat_map(|(index, out)| {
@@ -1388,91 +1032,381 @@ impl Routing {
 
                 (0..effect.width).map(move |channel| (output, out, channel))
             })
-            .enumerate()
-            .map(|(row, (output, out, channel))| {
-                let ticks = outputs
-                    .iter()
-                    .map(|&(to, to_channel)| {
-                        let shown = self.tap_delivery(effect, output, to.id, to.kind.channels());
-                        let checked = shown.get(channel, to_channel);
-
-                        let onclick = press(Cell::Tap {
-                            host,
-                            plugin,
-                            output,
-                            port: to.id,
-                            from: channel,
-                            to: to_channel,
-                        });
-
-                        html! {
-                            <section class="matrix-cell route" data-test="routing-tap-cell">
-                                <Toggle {checked} {onclick} />
-                            </section>
-                        }
-                    })
-                    .collect::<Vec<_>>();
-
-                // What this row is: the output, and which side of it where the
+            .map(|(output, out, channel)| Line {
+                end: End::Out(effect.host, effect.id, output),
+                channel,
+                width: effect.width,
+                // What this line is: the output, and which side of it where the
                 // effect is carrying more than one channel.
-                let name = if effect.width > 1 {
+                label: if effect.width > 1 {
                     format!("{} {}", out.name, effect.side(channel))
                 } else {
                     out.name.to_owned()
-                };
+                },
+                source: SampleSource::PluginOut(effect.host, effect.id, output),
+            })
+            .collect();
+
+        Run {
+            kind: RunKind::Effect,
+            name: self.effect_name(effect),
+            style: effect.style,
+            head: true,
+            filter: Some(RoutingFilter::effect(effect.host, effect.id)),
+            actions: Some(Actions {
+                host: effect.host,
+                plugin: effect.id,
+                in_chain: effect.in_chain,
+            }),
+            lines,
+        }
+    }
+
+    /// An effect's detector, which is a destination.
+    fn effect_key(&self, effect: &Effect) -> Run {
+        Run {
+            kind: RunKind::Effect,
+            name: self.effect_name(effect),
+            style: effect.style,
+            head: true,
+            filter: Some(RoutingFilter::effect(effect.host, effect.id)),
+            actions: None,
+            lines: (0..effect.width)
+                .map(|channel| Line {
+                    end: End::Key(effect.host, effect.id),
+                    channel,
+                    width: effect.width,
+                    label: effect.side(channel),
+                    // A detector is not metered: what it hears is the strip
+                    // feeding it, which has a bar of its own on the row.
+                    source: SampleSource::None,
+                })
+                .collect(),
+        }
+    }
+
+    /// What an effect is called on an axis: its kind, and the strip it runs on.
+    /// A plugin's own name is its kind, and several strips have one of those.
+    fn effect_name(&self, effect: &Effect) -> String {
+        self.l10n.msg(
+            "routing-effect",
+            &args([
+                ("kind", effect.kind.label()),
+                ("host", effect.host_name.as_str()),
+            ]),
+        )
+    }
+
+    /// One crosspoint: the route it makes, or the grey saying there is none.
+    fn tick(
+        &self,
+        ctx: &Context<Self>,
+        from: &Line,
+        to: &Line,
+        ports: &ById<PortId, Port>,
+        buses: &ById<BusId, Bus>,
+        effects: &[Effect],
+    ) -> Html {
+        match Crossing::of(from, to) {
+            Crossing::Route(cell) => {
+                let checked = self.ticked(cell, from, to, ports, buses, effects);
 
                 html! {
-                    <section class="matrix-row">
-                        if span > 1 {
-                            if row == 0 {
-                                {self.side_head(ctx, effect.kind.tag(), effect.style, span, None)}
-                            }
-                        } else {
-                            {run_cell()}
-                        }
-
-                        <section
-                            class={classes!(
-                                "matrix-cell",
-                                "matrix-side",
-                                "matrix-name",
-                                "matrix-shade",
-                                (span > 1).then_some("matrix-shade-column"),
-                                (row > 0).then_some("matrix-shade-row"),
-                            )}
-                            style={effect.style.port_style()}
-                        >
-                            // An output is a channel somebody routes, so it
-                            // reads like one: what it is producing, beside its
-                            // name. Only what is *rendered* — an output nothing
-                            // carries on with and nothing taps is not computed
-                            // at all, and reads the silence it is producing.
-                            <Channel
-                                style={effect.style}
-                                source={SampleSource::PluginOut(host, plugin, output)}
-                                channel={channel}
-                            >{name}</Channel>
-                        </section>
-
-                        {for ticks}
+                    <section class="matrix-cell route" data-test={cell.test()}>
+                        <Toggle {checked} onclick={self.press(ctx, cell)} />
                     </section>
                 }
-            })
-            .collect::<Vec<_>>();
+            }
+            Crossing::Void(why) => html! {
+                <section
+                    class="matrix-cell route matrix-void"
+                    data-test="routing-void"
+                    title={self.l10n.text(why)}
+                >
+                    <span class="icon minus-small" />
+                </section>
+            },
+        }
+    }
+
+    /// Whether the route a tick stands for is carrying this pairing of channels.
+    fn ticked(
+        &self,
+        cell: Cell,
+        from: &Line,
+        to: &Line,
+        ports: &ById<PortId, Port>,
+        buses: &ById<BusId, Bus>,
+        effects: &[Effect],
+    ) -> bool {
+        let effect = |host, id| {
+            effects
+                .iter()
+                .find(|effect: &&Effect| effect.host == host && effect.id == id)
+        };
+
+        match cell {
+            Cell::Input {
+                bus,
+                port,
+                from: a,
+                to: b,
+            } => {
+                let (Some(bus), Some(port)) = (buses.get(&bus), ports.get(&port)) else {
+                    return false;
+                };
+
+                bus.input_delivery(port).get(a, b)
+            }
+            Cell::Output {
+                bus,
+                port,
+                from: a,
+                to: b,
+            } => {
+                let (Some(bus), Some(port)) = (buses.get(&bus), ports.get(&port)) else {
+                    return false;
+                };
+
+                bus.output_delivery(port).get(a, b)
+            }
+            Cell::Direct {
+                source,
+                port,
+                from: a,
+                to: b,
+            } => {
+                let (Some(source), Some(port)) = (ports.get(&source), ports.get(&port)) else {
+                    return false;
+                };
+
+                source.direct_delivery(port).get(a, b)
+            }
+            Cell::Key {
+                host,
+                plugin,
+                port,
+                from: a,
+                to: b,
+            } => {
+                let Some(effect) = effect(host, plugin) else {
+                    return false;
+                };
+
+                key_delivery(effect, port, from.width).get(a, b)
+            }
+            Cell::Tap {
+                host,
+                plugin,
+                output,
+                port,
+                from: a,
+                to: b,
+            } => {
+                let Some(effect) = effect(host, plugin) else {
+                    return false;
+                };
+
+                tap_delivery(effect, output, port, to.width).get(a, b)
+            }
+        }
+    }
+
+    /// Where a press on a run narrows the window to, if anywhere.
+    fn narrow(&self, ctx: &Context<Self>, run: &Run) -> Option<Callback<()>> {
+        let filter = run.filter?;
+        Some(ctx.link().callback(move |()| Msg::ShowRoutes(filter)))
+    }
+
+    /// A group head standing over a run of columns: what those columns are
+    /// channels *of*, in that thing's own colours.
+    ///
+    /// **No meter.** Every channel under it has one, and a bar summarising two
+    /// bars that are already on screen is a third reading of the same signal
+    /// standing over them. It is a `SampleSource::None` for that reason and not
+    /// because there is nothing to read; see `components::Channel`, where that
+    /// is the one way to have a band without a meter.
+    ///
+    /// Turned, like every other column head, so the header stays as narrow as
+    /// the ticks under it however the thing is named.
+    fn column_head(&self, ctx: &Context<Self>, run: &Run) -> Html {
+        html! {
+            <section
+                class="matrix-cell matrix-col matrix-group-head matrix-shade"
+                style={format!("grid-column: span {}; {}", run.lines.len(), run.style.port_style())}
+                data-test="routing-head"
+                data-axis="to"
+                data-kind={run.kind.test()}
+            >
+                <Channel
+                    vertical=true
+                    onclick={self.narrow(ctx, run)}
+                    style={run.style}
+                    title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
+                >
+                    <span class="name">{run.name.clone()}</span>
+                </Channel>
+
+                {self.effect_actions(ctx, run)}
+            </section>
+        }
+    }
+
+    /// The same head standing beside a run of rows, which is the other way a run
+    /// of channels falls. Unturned, because a row head is read across into the
+    /// row it names, and unmetered for the reason [`Self::column_head`] is.
+    fn side_head(&self, ctx: &Context<Self>, run: &Run) -> Html {
+        html! {
+            <section
+                class="matrix-cell matrix-run matrix-group-side matrix-shade"
+                style={format!("grid-row: span {}; {}", run.lines.len(), run.style.port_style())}
+                data-test="routing-head"
+                data-axis="from"
+                data-kind={run.kind.test()}
+            >
+                <Channel
+                    onclick={self.narrow(ctx, run)}
+                    style={run.style}
+                    title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
+                >
+                    {run.name.clone()}
+                </Channel>
+
+                {self.effect_actions(ctx, run)}
+            </section>
+        }
+    }
+
+    /// One destination, across the top of the matrix.
+    fn column_line(&self, ctx: &Context<Self>, run: &Run, line: &Line, index: usize) -> Html {
+        html! {
+            <section
+                class={classes!(
+                    "matrix-cell",
+                    "matrix-col",
+                    "matrix-shade",
+                    run.head.then_some("matrix-shade-row"),
+                    (index > 0).then_some("matrix-shade-column"),
+                )}
+                style={run.style.port_style()}
+                data-test="routing-line"
+                data-axis="to"
+                data-kind={run.kind.test()}
+            >
+                <Channel
+                    vertical=true
+                    // The press belongs to the head wherever there is one, or a
+                    // run of channels would offer the same narrowing twice.
+                    onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
+                    style={run.style}
+                    source={line.source}
+                    channel={line.channel}
+                    title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
+                >
+                    <span class="name">{line.label.clone()}</span>
+                </Channel>
+            </section>
+        }
+    }
+
+    /// One source, down the side of it.
+    fn side_line(&self, ctx: &Context<Self>, run: &Run, line: &Line, index: usize) -> Html {
+        html! {
+            <section
+                class={classes!(
+                    "matrix-cell",
+                    "matrix-side",
+                    "matrix-name",
+                    "matrix-shade",
+                    run.head.then_some("matrix-shade-column"),
+                    (index > 0).then_some("matrix-shade-row"),
+                )}
+                style={run.style.port_style()}
+                data-test="routing-line"
+                data-axis="from"
+                data-kind={run.kind.test()}
+            >
+                <Channel
+                    onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
+                    style={run.style}
+                    source={line.source}
+                    channel={line.channel}
+                    title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
+                >
+                    {line.label.clone()}
+                </Channel>
+            </section>
+        }
+    }
+
+    /// What an effect's head carries besides its name.
+    ///
+    /// **Where its section's title used to be.** One matrix has no titles to
+    /// hang controls from, and an effect is the one thing on an axis that is
+    /// more than a name. Two of them: whether the chain carries on with what it
+    /// produced, and the `⋯` holding everything about it that is set once and
+    /// left.
+    ///
+    /// On its outputs' head alone, since an effect stands on both axes and one
+    /// control offered twice is two ways to one answer. That head is also the
+    /// one every effect has: a plugin without a detector has no column.
+    fn effect_actions(&self, ctx: &Context<Self>, run: &Run) -> Html {
+        let Some(Actions {
+            host,
+            plugin,
+            in_chain,
+        }) = run.actions
+        else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
 
         html! {
-            <>
-                {head.clone()}
-                {self.output_channels_row(ctx, outputs, head.is_none())}
-                {for rows}
-                // The ask behind the meters above: while these rows are on
-                // screen the backend renders every output, so a bar reads what
-                // its output is producing whether or not anything is routed
-                // from it yet — which is exactly when somebody is here to wire
-                // it. Withdrawn with the rows, so an unwatched output goes back
-                // to costing nothing.
-                <PluginOutsWatch host={host} plugin={plugin} />
-            </>
+            <div class="matrix-actions">
+                // **Whether the strip carries on with what this effect
+                // produced.** Beside its name rather than among the ticks,
+                // because it is not a routing: it is the one thing about an
+                // effect that decides what the *chain* reads, where every tick
+                // in the matrix is about what feeds it and what leaves it. On
+                // until somebody says otherwise, which is what a plugin in a
+                // chain means. In the head rather than behind the `⋯` because
+                // it is a switch somebody throws while working, and because it
+                // is one fact drawn in two rooms: the effect's own editor shows
+                // the same one, and a switch put away in a menu could not be
+                // watched following it.
+                <button
+                    type="button"
+                    class={classes!("form-toggle", in_chain.then_some("active"))}
+                    data-test="routing-in-chain"
+                    aria-pressed={in_chain.to_string()}
+                    title={self.l10n.text("routing-in-chain-hint")}
+                    onclick={link.callback(move |_: MouseEvent| Msg::ToggleInChain(host, plugin))}
+                >
+                    <span class={classes!("icon", if in_chain {
+                        "link"
+                    } else {
+                        "arrow-turn-down-right"
+                    })} />
+                </button>
+
+                <button
+                    type="button"
+                    class="btn btn-input"
+                    data-test="routing-effect-menu"
+                    title={self.l10n.text("routing-effect-menu")}
+                    onclick={link.callback(move |e: MouseEvent| {
+                        Msg::ToggleMenu(Some((
+                            host,
+                            plugin,
+                            f64::from(e.client_x()),
+                            f64::from(e.client_y()),
+                        )))
+                    })}
+                >
+                    <span class="icon ellipsis-horizontal" />
+                </button>
+            </div>
         }
     }
 
@@ -1512,6 +1446,7 @@ impl Routing {
                     style,
                     width,
                     sidechain: plugin.sidechain,
+                    taps: plugin.taps.clone(),
                     in_chain: plugin.in_chain,
                 });
             }
@@ -1527,46 +1462,17 @@ impl Routing {
             .find(|effect| effect.host == host && effect.id == plugin)
     }
 
-    /// What one of an effect's outputs actually delivers into one port.
-    ///
-    /// The resolved map, so the grid draws the fold a tap is taking rather than
-    /// the sentinel that stands for it — and nothing at all where there is no
-    /// tap, which is how a broken one reads.
-    fn tap_delivery(&self, effect: &Effect, output: u8, port: PortId, width: usize) -> ChannelMap {
-        let plugins = self.global.plugins().borrow();
-
-        let Some(plugin) = plugins
-            .chain(effect.host)
-            .iter()
-            .find(|plugin| plugin.id == effect.id)
-        else {
-            return ChannelMap::NONE;
-        };
-
-        match plugin.tap(output, port) {
-            Some(channels) => channels.resolve(effect.width, width),
-            None => ChannelMap::NONE,
-        }
-    }
-
-    /// What one effect's detector actually reads from one port, which is nothing
-    /// at all unless it is keyed off that port.
-    fn key_delivery(&self, effect: &Effect, port: PortId, width: usize) -> ChannelMap {
-        if effect.sidechain.port != port {
-            return ChannelMap::NONE;
-        }
-
-        effect.sidechain.channels.resolve(width, effect.width)
-    }
-
     /// Everything about one effect that is set once and left, put up where the
     /// pointer asked for it.
     ///
-    /// **The two grids are where it is wired; this is the rest.** Which is one
-    /// row and one control: where on the source strip its key is tapped, which
-    /// is the third thing a key carries and the one a cell has nowhere to say.
-    /// The same shape a strip's own menu takes — headed by what it is about,
-    /// with the setting under a heading that says the question.
+    /// **The matrix is where it is wired; this is the rest.** The way through to
+    /// its own window, whether the strip carries on with what it produced, where
+    /// on the source strip its key is tapped, and the way to a window about this
+    /// effect alone. The same shape a strip's own menu takes — headed by what it
+    /// is about, with each setting under a heading that says the question.
+    ///
+    /// A press that **opens a window** takes the menu down with it; a press that
+    /// *sets* something leaves it standing.
     fn effect_menu(&self, ctx: &Context<Self>) -> Html {
         let Some((host, plugin, x, y)) = self.menu else {
             return Html::default();
@@ -1577,14 +1483,7 @@ impl Routing {
         };
 
         let link = ctx.link();
-
-        let name = self.l10n.msg(
-            "routing-effect",
-            &args([
-                ("kind", effect.kind.label()),
-                ("host", effect.host_name.as_str()),
-            ]),
-        );
+        let name = self.effect_name(&effect);
 
         // Only where there is a key for a point to be taken on: a detector
         // reading its own input reads it where the plugin is, which is not one
@@ -1615,6 +1514,22 @@ impl Routing {
                 {tap}
 
                 <div class="menu-list">
+                    // **What it is wired to is the matrix; what it *does* is its
+                    // own window.** So the way there is a row of this menu,
+                    // where it used to be the name over the effect's section.
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="routing-open-effect"
+                        onclick={link.batch_callback(move |_: MouseEvent| vec![
+                            Msg::ShowEffect(host, plugin),
+                            Msg::ToggleMenu(None),
+                        ])}
+                    >
+                        <span class="icon puzzle-piece" aria-hidden="true" />
+                        <span>{self.l10n.text("routing-open-effect")}</span>
+                    </button>
+
                     <button
                         type="button"
                         class="menu-option"
@@ -1634,14 +1549,14 @@ impl Routing {
 
     /// Which kinds of thing this window is drawing the routes of.
     ///
-    /// **A filter bar and not a run of choices**: these are three independent
-    /// answers rather than one closed question, and each of them is either
-    /// showing or not — which is the shape the mixer's own edit bar already
-    /// gives to "which groups is this view holding", down to the eye.
+    /// **A filter bar and not a run of choices**: these are independent answers
+    /// rather than one closed question, and each of them is either showing or
+    /// not — which is the shape the mixer's own edit bar already gives to "which
+    /// groups is this view holding", down to the eye.
     ///
-    /// Above the matrices rather than in the titlebar, because what it decides
-    /// is what is *under* it: a control in a titlebar is about the window, and
-    /// this is about the page.
+    /// Above the matrix rather than in the titlebar, because what it decides is
+    /// what is *under* it: a control in a titlebar is about the window, and this
+    /// is about the page.
     fn filter_bar(&self, ctx: &Context<Self>) -> Html {
         let kinds = ctx.props().kinds;
         let link = ctx.link();
@@ -1672,73 +1587,6 @@ impl Routing {
             <div class="matrix-filters">
                 {for RoutingKind::ALL.into_iter().map(kind)}
             </div>
-        }
-    }
-
-    /// A group head standing over a run of columns: what those columns are
-    /// channels *of*, in that thing's own colours.
-    ///
-    /// **No meter.** Every channel under it has one, and a bar summarising two
-    /// bars that are already on screen is a third reading of the same signal
-    /// standing over them. It is a `SampleSource::None` for that reason and not
-    /// because there is nothing to read; see `components::Channel`, where that
-    /// is the one way to have a band without a meter.
-    ///
-    /// Turned, like every other column head, so the header stays as narrow as
-    /// the ticks under it however the thing is named.
-    fn column_head(
-        &self,
-        ctx: &Context<Self>,
-        name: &str,
-        style: Style,
-        span: usize,
-        filter: Option<RoutingFilter>,
-    ) -> Html {
-        html! {
-            <section
-                class="matrix-cell matrix-col matrix-group-head matrix-shade"
-                style={format!("grid-column: span {span}; {}", style.port_style())}
-            >
-                <Channel
-                    vertical=true
-                    onclick={filter.map(|filter| {
-                        ctx.link().callback(move |()| Msg::ShowRoutes(filter))
-                    })}
-                    {style}
-                    title={self.l10n.msg("routing-only", &args([("name", name)]))}
-                >
-                    <span class="name">{name.to_owned()}</span>
-                </Channel>
-            </section>
-        }
-    }
-
-    /// The same head standing beside a run of rows, which is the other way a run
-    /// of channels falls. Unturned, because a row head is read across into the
-    /// row it names, and unmetered for the reason [`Self::column_head`] is.
-    fn side_head(
-        &self,
-        ctx: &Context<Self>,
-        name: &str,
-        style: Style,
-        span: usize,
-        filter: Option<RoutingFilter>,
-    ) -> Html {
-        html! {
-            <section
-                class="matrix-cell matrix-run matrix-group-side matrix-shade"
-                style={format!("grid-row: span {span}; {}", style.port_style())}
-            >
-                <Channel
-                    onclick={filter.map(|filter| {
-                        ctx.link().callback(move |()| Msg::ShowRoutes(filter))
-                    })}
-                    {style}
-                    title={self.l10n.msg("routing-only", &args([("name", name)]))}
-                >
-                    {name.to_owned()}
-                </Channel>
-            </section>
         }
     }
 
