@@ -58,6 +58,10 @@ pub(crate) mod web;
 // peer can reach are two surfaces, and they should not grow into one.
 mod peer;
 
+// What livemix reads from the network and writes to it, which is a component the
+// mixer reads from rather than a backend it runs inside.
+mod network;
+
 mod shared;
 pub(crate) use shared::{Shared, SharedClient, SpectraFrame};
 

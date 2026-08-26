@@ -1,0 +1,373 @@
+//! The buffer between the network and the audio thread.
+//!
+//! [`crate::tracks::ring`] is the same idea for *samples*, and its module docs
+//! are the argument for both: everything else livemix shares across a thread
+//! boundary is a value whose latest is the whole answer, and this is not that.
+//! A note-on dropped on the way in is a note that never stops.
+//!
+//! # Why it is not that ring
+//!
+//! That one carries frames, which are all the same size and are read a block at
+//! a time. This carries *messages*, which are one to a few hundred bytes and
+//! have to come out whole and in order — so the framing is here rather than
+//! implied by a channel count, and what a reader asks for is "the next message"
+//! rather than "this many frames".
+//!
+//! # What the audio thread is allowed to do
+//!
+//! Not allocate, not block, and not fail to make progress, which decides the
+//! same three things it decided there:
+//!
+//! - A ring that is **full** when the writer writes is *counted* and moved past.
+//!   Losing the newest message is the honest failure: what is already in the
+//!   ring is older, and dropping that instead would be reordering.
+//! - A message goes in **whole or not at all**. Half of one is not a shorter
+//!   message, it is a status byte followed by somebody else's data.
+//! - Storage is provisioned once, on the control plane.
+
+use std::cell::UnsafeCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+
+/// The largest message this carries, in bytes.
+///
+/// A sysex dump is kilobytes and does not belong here: what crosses a link is
+/// what a *route* carries, and the spill mechanism a port already has is where a
+/// message too big for one cycle is dealt with. This is sized for the messages a
+/// link actually carries — three bytes, nearly all of them — with room for a
+/// short sysex rather than for a patch bank.
+pub(crate) const MAX_MESSAGE: usize = 256;
+
+/// One end of a ring, and everything both ends share.
+///
+/// Split into a [`Sender`] and a [`Receiver`] for the reason the sample ring is:
+/// ownership is what keeps two writers from ever existing, which is the
+/// assumption the whole thing rests on.
+struct Inner {
+    /// Length-prefixed messages, back to back and wrapping. A power of two, so
+    /// the wrap is an `and`.
+    ///
+    /// `UnsafeCell` because both ends hold this and each touches only the range
+    /// its own counter gives it; see the `Send`/`Sync` impls below.
+    data: Box<[UnsafeCell<u8>]>,
+    mask: usize,
+    /// How many bytes have been written, ever. The sender writes this and the
+    /// receiver reads it.
+    head: AtomicUsize,
+    /// How many have been read, ever. The receiver writes this and the sender
+    /// reads it.
+    ///
+    /// Counters rather than indices, so `head - tail` is the fill with no
+    /// empty-or-full ambiguity and no wasted slot.
+    tail: AtomicUsize,
+    /// Messages the ring could not hold, and has not reported yet.
+    ///
+    /// Counted rather than logged: the writer may be the audio thread, and a log
+    /// line per message is exactly what a burst must not cost.
+    dropped: AtomicU32,
+}
+
+// Each end touches only its own counter and the range of `data` that counter
+// gives it, and the `Acquire`/`Release` pair on the counters is what makes what
+// one end wrote visible to the other before it can reach it. Nothing else may
+// hold either end: that is what the split enforces by moving.
+unsafe impl Send for Inner {}
+unsafe impl Sync for Inner {}
+
+/// How a message is framed in the ring: two bytes of length, then the bytes.
+///
+/// Two rather than one, because [`MAX_MESSAGE`] does not fit in a byte, and not
+/// four because nothing here is near sixty-five kilobytes.
+const HEADER: usize = 2;
+
+/// A single-producer / single-consumer ring of whole messages.
+pub(crate) struct Messages;
+
+impl Messages {
+    /// A ring holding at least `bytes` of messages.
+    ///
+    /// Rounded up to a power of two, which is what makes the wrap an `and`
+    /// rather than a division on the audio path. Control plane only: this is the
+    /// one allocation the whole mechanism makes.
+    pub(crate) fn with_bytes(bytes: usize) -> (Sender, Receiver) {
+        // At least one whole message however little was asked for: a ring that
+        // cannot hold one would drop every message and report a fault that was
+        // its own.
+        let capacity = bytes.max(MAX_MESSAGE + HEADER).next_power_of_two();
+
+        let inner = Arc::new(Inner {
+            data: (0..capacity).map(|_| UnsafeCell::new(0)).collect(),
+            mask: capacity - 1,
+            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(0),
+            dropped: AtomicU32::new(0),
+        });
+
+        (
+            Sender {
+                inner: inner.clone(),
+            },
+            Receiver { inner },
+        )
+    }
+}
+
+/// The writing end.
+pub(crate) struct Sender {
+    inner: Arc<Inner>,
+}
+
+impl Sender {
+    /// Write one message, or nothing at all.
+    ///
+    /// Answers whether it was taken. A message longer than [`MAX_MESSAGE`] is
+    /// refused rather than truncated, because half a message is not a shorter
+    /// one — it is a status byte followed by somebody else's data.
+    pub(crate) fn send(&mut self, message: &[u8]) -> bool {
+        if message.is_empty() || message.len() > MAX_MESSAGE {
+            self.inner.dropped.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+
+        let head = self.inner.head.load(Ordering::Relaxed);
+        let tail = self.inner.tail.load(Ordering::Acquire);
+
+        let wanted = HEADER + message.len();
+        let free = self.inner.data.len() - (head - tail);
+
+        if free < wanted {
+            self.inner.dropped.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+
+        let len = message.len() as u16;
+        self.put(head, &len.to_le_bytes());
+        self.put(head + HEADER, message);
+
+        // Everything above is published by this store, which is the whole of the
+        // ordering: a reader that sees this head has seen the bytes under it.
+        self.inner.head.store(head + wanted, Ordering::Release);
+
+        true
+    }
+
+    /// Copy into the ring at an absolute position, wrapping.
+    fn put(&self, at: usize, bytes: &[u8]) {
+        for (offset, &byte) in bytes.iter().enumerate() {
+            let index = (at + offset) & self.inner.mask;
+
+            // SAFETY: the range from `head` to `head + wanted` is the sender's
+            // alone until the store above publishes it, and `free` was checked
+            // against the reader's own counter first.
+            unsafe {
+                *self.inner.data[index].get() = byte;
+            }
+        }
+    }
+
+    /// Messages this ring could not hold, and has not reported yet.
+    pub(crate) fn take_dropped(&self) -> u32 {
+        self.inner.dropped.swap(0, Ordering::Relaxed)
+    }
+}
+
+/// The reading end.
+pub(crate) struct Receiver {
+    inner: Arc<Inner>,
+}
+
+impl Receiver {
+    /// Hand every message waiting to `sink`, oldest first.
+    ///
+    /// Push rather than pull, for the reason [`crate::mixer::EventSource`] is:
+    /// a message is a borrow of the ring's own storage, and an iterator handing
+    /// those out would be an iterator borrowing what it walks.
+    pub(crate) fn drain(&mut self, sink: &mut dyn FnMut(&[u8])) {
+        let mut scratch = [0u8; MAX_MESSAGE];
+
+        loop {
+            let tail = self.inner.tail.load(Ordering::Relaxed);
+            let head = self.inner.head.load(Ordering::Acquire);
+
+            if head - tail < HEADER {
+                return;
+            }
+
+            let mut header = [0u8; HEADER];
+            self.take(tail, &mut header);
+            let len = u16::from_le_bytes(header) as usize;
+
+            // A ring holding a header with no body behind it cannot happen: a
+            // message is published by one store, after both halves are written.
+            // Answered rather than trusted, because the alternative is reading
+            // somebody else's bytes as a message.
+            if len == 0 || len > MAX_MESSAGE || head - tail < HEADER + len {
+                self.inner.tail.store(head, Ordering::Release);
+                return;
+            }
+
+            self.take(tail + HEADER, &mut scratch[..len]);
+
+            // Advanced *before* the message is handed over, so a sink that
+            // panics does not leave the ring holding a message it will hand over
+            // again.
+            self.inner
+                .tail
+                .store(tail + HEADER + len, Ordering::Release);
+
+            sink(&scratch[..len]);
+        }
+    }
+
+    /// Copy out of the ring at an absolute position, wrapping.
+    fn take(&self, at: usize, out: &mut [u8]) {
+        for (offset, byte) in out.iter_mut().enumerate() {
+            let index = (at + offset) & self.inner.mask;
+
+            // SAFETY: the range from `tail` to `head` is the receiver's alone,
+            // and the acquire load above is what makes the sender's writes
+            // visible.
+            unsafe {
+                *byte = *self.inner.data[index].get();
+            }
+        }
+    }
+
+    /// Whether anything is waiting.
+    pub(crate) fn is_empty(&self) -> bool {
+        let tail = self.inner.tail.load(Ordering::Relaxed);
+        let head = self.inner.head.load(Ordering::Acquire);
+        head == tail
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_MESSAGE, Messages};
+
+    fn drained(rx: &mut super::Receiver) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        rx.drain(&mut |message| out.push(message.to_vec()));
+        out
+    }
+
+    /// Messages come out whole, in order, once.
+    #[test]
+    fn what_goes_in_comes_out_in_order() {
+        let (mut tx, mut rx) = Messages::with_bytes(1024);
+
+        assert!(tx.send(&[0x90, 60, 100]));
+        assert!(tx.send(&[0xb0, 7, 64]));
+
+        assert_eq!(
+            drained(&mut rx),
+            [vec![0x90, 60, 100], vec![0xb0, 7, 64]],
+            "the ring reordered or lost something"
+        );
+
+        assert!(drained(&mut rx).is_empty(), "it handed one over twice");
+    }
+
+    /// **The wrap is not a special case.** A ring written past its own end and
+    /// read back is the whole reason the counters are counters, and a message
+    /// straddling the wrap is what a naive index would tear in half.
+    #[test]
+    fn a_message_that_straddles_the_wrap_survives_it() {
+        let (mut tx, mut rx) = Messages::with_bytes(0);
+
+        // Round and round, several times over, so every message after the first
+        // few is written across the join.
+        for n in 0..500u32 {
+            let value = (n % 128) as u8;
+            assert!(tx.send(&[0xb0, 7, value]), "the ring filled at {n}");
+            assert_eq!(drained(&mut rx), [vec![0xb0, 7, value]]);
+        }
+    }
+
+    /// **A full ring drops the newest and counts it**, rather than stalling the
+    /// thread that is writing or reordering what is already waiting.
+    #[test]
+    fn a_full_ring_drops_the_newest() {
+        let (mut tx, mut rx) = Messages::with_bytes(0);
+
+        let mut sent = 0;
+
+        while tx.send(&[0xb0, 7, 1]) {
+            sent += 1;
+
+            assert!(sent < 10_000, "the ring never filled");
+        }
+
+        assert_eq!(tx.take_dropped(), 1);
+        assert_eq!(tx.take_dropped(), 0, "it counted the same drop twice");
+
+        // And everything that *was* taken is still there, in order: the drop is
+        // at the new end, never in the middle.
+        assert_eq!(drained(&mut rx).len(), sent);
+    }
+
+    /// A message bigger than the ring carries is refused rather than cut down.
+    /// Half a message is not a shorter one.
+    #[test]
+    fn an_oversized_message_is_refused() {
+        let (mut tx, mut rx) = Messages::with_bytes(1024);
+
+        assert!(!tx.send(&[0u8; MAX_MESSAGE + 1]));
+        assert!(!tx.send(&[]));
+        assert_eq!(tx.take_dropped(), 2);
+
+        assert!(drained(&mut rx).is_empty());
+
+        // And the ring still works: a refusal is not a corruption.
+        assert!(tx.send(&[0x90, 60, 100]));
+        assert_eq!(drained(&mut rx), [vec![0x90, 60, 100]]);
+    }
+
+    /// The largest message it does carry goes through whole.
+    #[test]
+    fn the_largest_message_fits() {
+        let (mut tx, mut rx) = Messages::with_bytes(0);
+
+        let message = (0..MAX_MESSAGE).map(|n| n as u8).collect::<Vec<_>>();
+        assert!(tx.send(&message));
+        assert_eq!(drained(&mut rx), [message]);
+    }
+
+    /// Two threads, which is what it is for: everything sent arrives, in order,
+    /// and nothing is torn.
+    #[test]
+    fn it_carries_across_a_thread() {
+        const COUNT: usize = 10_000;
+
+        let (mut tx, mut rx) = Messages::with_bytes(1024);
+
+        let writer = std::thread::spawn(move || {
+            let mut sent = 0usize;
+
+            while sent < COUNT {
+                if tx.send(&[0xb0, 7, (sent % 128) as u8]) {
+                    sent += 1;
+                } else {
+                    std::thread::yield_now();
+                }
+            }
+        });
+
+        let mut got = Vec::new();
+
+        while got.len() < COUNT {
+            rx.drain(&mut |message| got.push(message.to_vec()));
+            std::thread::yield_now();
+        }
+
+        writer.join().unwrap();
+
+        for (n, message) in got.iter().enumerate() {
+            assert_eq!(
+                message,
+                &vec![0xb0, 7, (n % 128) as u8],
+                "message {n} arrived wrong"
+            );
+        }
+    }
+}
