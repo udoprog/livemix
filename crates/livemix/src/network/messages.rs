@@ -587,4 +587,99 @@ mod tests {
             );
         }
     }
+
+    /// **A run of rubbish is framed or refused, never acted on.**
+    ///
+    /// `send_run` takes a length-prefixed run straight off a link and puts it
+    /// back message by message. The framing is what says where a message ends,
+    /// so a header that lies is the one thing that could walk this off the end
+    /// of the buffer — and what it must do instead is stop.
+    #[test]
+    fn a_run_of_rubbish_is_framed_or_refused() {
+        let mut seeded = crate::network::seeded::Seeded::new(3);
+
+        for len in 0..256 {
+            let run = seeded.bytes(len);
+
+            let (mut tx, mut rx) = Messages::with_bytes(4096);
+            tx.send_run(&run);
+
+            // Whatever it made of it, every message it hands over has to be one
+            // the ring can hold and one that came out of the bytes it was given.
+            rx.drain(&mut |message| {
+                assert!(!message.is_empty());
+                assert!(message.len() <= MAX_MESSAGE);
+                assert!(message.len() <= run.len());
+            });
+        }
+    }
+
+    /// **A header that lies about its length stops the walk.** The one shape
+    /// that could read past the end, written by hand because a random run
+    /// reaches it only by accident.
+    #[test]
+    fn a_header_that_lies_stops_the_walk() {
+        // Two bytes of length claiming far more than follows.
+        let run = [0xff, 0xff, 0x90, 60, 100];
+
+        let (mut tx, mut rx) = Messages::with_bytes(4096);
+        assert_eq!(tx.send_run(&run), 1, "a run cut short was not counted");
+
+        let mut got = Vec::new();
+        rx.drain(&mut |message| got.push(message.to_vec()));
+        assert!(got.is_empty(), "a message nobody sent was handed over");
+
+        // And a length that runs exactly to the end is *not* a lie.
+        let run = [3, 0, 0x90, 60, 100];
+        let (mut tx, mut rx) = Messages::with_bytes(4096);
+        assert_eq!(tx.send_run(&run), 0);
+
+        let mut got = Vec::new();
+        rx.drain(&mut |message| got.push(message.to_vec()));
+        assert_eq!(got, [vec![0x90, 60, 100]]);
+    }
+
+    /// **Messages of every size, round and round the ring.**
+    ///
+    /// A ring is where an off-by-one hides, and the existing wrap test uses one
+    /// hand-built case. This wraps a small ring hundreds of times with messages
+    /// of every length, and asserts what comes out is exactly what went in and in
+    /// the order it went in — the two things everything above this depends on.
+    #[test]
+    fn what_goes_in_comes_out_around_the_wrap() {
+        let mut seeded = crate::network::seeded::Seeded::new(4);
+
+        // Small on purpose, so it wraps constantly.
+        let (mut tx, mut rx) = Messages::with_bytes(512);
+
+        let mut sent = std::collections::VecDeque::new();
+        let mut wrapped = 0usize;
+
+        for _ in 0..2000 {
+            // Sometimes write, sometimes read, so the two ends are at different
+            // places in the ring rather than in lockstep.
+            if seeded.below(3) > 0 {
+                let len = 1 + seeded.below(MAX_MESSAGE);
+                let message = seeded.bytes(len);
+
+                if tx.send(&message) {
+                    sent.push_back(message);
+                    wrapped += len;
+                }
+            } else {
+                rx.drain(&mut |message| {
+                    let expected = sent.pop_front().expect("a message nobody sent");
+                    assert_eq!(message, &expected[..], "the ring reordered or corrupted");
+                });
+            }
+        }
+
+        rx.drain(&mut |message| {
+            let expected = sent.pop_front().expect("a message nobody sent");
+            assert_eq!(message, &expected[..]);
+        });
+
+        assert!(sent.is_empty(), "the ring lost a message it had taken");
+        assert!(wrapped > 512 * 4, "the ring never actually wrapped");
+    }
 }

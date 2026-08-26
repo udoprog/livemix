@@ -71,6 +71,11 @@ pub(crate) use self::remote::{Shown, Whose, port_of, publish};
 #[allow(dead_code, reason = "sent once a link agrees to the fast path")]
 mod datagram;
 
+// A source of nonsense that is the same nonsense every time, for the two places
+// livemix reads bytes it did not write.
+#[cfg(test)]
+pub(crate) mod seeded;
+
 // Holding a run back so a later one can be waited for, which is what a path
 // that can reorder needs and what one that cannot has no use for.
 mod jitter;

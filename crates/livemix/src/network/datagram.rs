@@ -247,4 +247,88 @@ mod tests {
         assert!(sent.write(&mut out));
         assert!(Datagram::read(&out).unwrap().mine);
     }
+
+    /// **Rubbish, at every length, never reads as anything.**
+    ///
+    /// This parser is bound to a port and is reachable before any credential has
+    /// been checked — it is the only code in livemix that reads what an unknown
+    /// party sent. So what it has to do with nonsense is nothing at all: not
+    /// panic, not read past what it was given, and not hand anything on.
+    ///
+    /// Every length from empty to a whole datagram, because the interesting
+    /// failures are at the boundaries: a header one byte short, a payload
+    /// claiming to be longer than what arrived.
+    #[test]
+    fn rubbish_never_reads_as_a_datagram() {
+        let mut seeded = crate::network::seeded::Seeded::new(1);
+
+        for len in 0..=MAX {
+            for _ in 0..8 {
+                let bytes = seeded.bytes(len);
+
+                // The only way random bytes read as one is by accidentally
+                // spelling the magic and the version, which is what the check is
+                // for. If they do, what comes back must still be within what was
+                // given.
+                if let Some(datagram) = Datagram::read(&bytes) {
+                    assert_eq!(&bytes[..4], &MAGIC);
+                    assert_eq!(bytes[4], VERSION);
+                    assert_eq!(datagram.messages.len(), len - HEADER);
+                }
+            }
+        }
+    }
+
+    /// **A real datagram with one byte changed is still not a crash.**
+    ///
+    /// Closer to what a network actually produces than random bytes are: a bit
+    /// flipped in flight, a build that means something slightly different, a
+    /// length that no longer matches what arrived. Every byte of the header, and
+    /// a sample of the payload.
+    #[test]
+    fn a_datagram_with_a_byte_changed_is_read_or_refused() {
+        let mut seeded = crate::network::seeded::Seeded::new(2);
+        let mut out = Vec::new();
+
+        assert!(datagram(&[3, 0, 0x90, 60, 100]).write(&mut out));
+
+        for at in 0..out.len() {
+            for _ in 0..4 {
+                let mut bent = out.clone();
+                bent[at] ^= seeded.byte();
+
+                // Read or refused, and either is fine. What is not fine is
+                // anything else.
+                if let Some(read) = Datagram::read(&bent) {
+                    assert!(read.messages.len() <= bent.len());
+                }
+            }
+        }
+    }
+
+    /// **And truncated at every boundary**, which is what a datagram that was
+    /// cut short on the way looks like: the header half there, the payload half
+    /// there, nothing there at all.
+    #[test]
+    fn a_datagram_cut_short_is_refused() {
+        let mut out = Vec::new();
+        assert!(datagram(&[3, 0, 0x90, 60, 100]).write(&mut out));
+
+        for len in 0..out.len() {
+            let cut = &out[..len];
+
+            match Datagram::read(cut) {
+                // A cut inside the header is not a datagram at all.
+                None => assert!(len < HEADER),
+                // One that kept the whole header is a datagram with a shorter
+                // run, which is exactly what it is: the framing inside says
+                // where each message ends, and a message that was cut is
+                // dropped by the walker rather than guessed at.
+                Some(read) => {
+                    assert!(len >= HEADER);
+                    assert_eq!(read.messages.len(), len - HEADER);
+                }
+            }
+        }
+    }
 }
