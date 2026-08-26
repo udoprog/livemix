@@ -76,6 +76,9 @@ pub(super) struct Bridge {
     /// read by the cycle, which is handed a port and a lock-free ring and asks
     /// nothing else. See `network::Feed`, which is the seam.
     pub(super) feeds: Vec<(PortIndex, crate::network::Feed)>,
+    /// The streams this desk's ports are feeding out to a link; the mirror of
+    /// `feeds`, filled by the same pass.
+    pub(super) taps: Vec<(PortIndex, crate::network::Tap)>,
     /// The network's side of every link, which is where a feed is claimed from.
     ///
     /// Held by the control plane and never touched in a cycle: what crosses into
@@ -201,6 +204,7 @@ impl Bridge {
             tracks: control::TrackScratch::default(),
             devices: Vec::new(),
             feeds: Vec::new(),
+            taps: Vec::new(),
             engine,
             // Set, so a desk that came up with rules already naming a peer gets
             // its feeds without waiting for somebody to touch one — the same

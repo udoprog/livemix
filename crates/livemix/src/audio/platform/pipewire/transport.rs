@@ -52,6 +52,12 @@ pub(super) struct PipeWire<'a, 'arena> {
     /// live links, and neither is a thing a cycle may go and ask. What is left
     /// here is a port and a lock-free ring, which is all the cycle needs.
     pub(super) feeds: &'a mut [(PortIndex, crate::network::Feed)],
+    /// The streams this desk's ports are feeding out to a link.
+    ///
+    /// The mirror of `feeds`, held and filled the same way: what is left here is
+    /// a port and a lock-free ring, and which link it belongs to was settled on
+    /// the control plane.
+    pub(super) taps: &'a mut [(PortIndex, crate::network::Tap)],
 }
 
 /// The buffer a published sequence is assembled in.
@@ -67,7 +73,12 @@ pub(super) type SequenceScratch = pod::ArrayBuf<{ super::format::CONTROL_BUFFER_
 /// One variant, where there were two: a port standing as a device of its own is
 /// written through its ordinary port now, and its node takes it from there.
 pub(super) enum Taken<'a> {
-    Node(PortOutputBuffer<'a>),
+    /// The buffer, and which port it was taken for.
+    ///
+    /// The port is carried because publishing does not otherwise say: what
+    /// `publish_events` is handed is a handle to what was acquired, and the tap
+    /// a link reads through is keyed by the port. See `Tap`.
+    Node(PortOutputBuffer<'a>, PortIndex),
 }
 
 impl<'a, 'arena> PipeWire<'a, 'arena> {
@@ -77,6 +88,7 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
         sequence_scratch: &'a mut SequenceScratch,
         sequence_events: &'a mut SequenceEvents,
         feeds: &'a mut [(PortIndex, crate::network::Feed)],
+        taps: &'a mut [(PortIndex, crate::network::Tap)],
         alloc: &'arena bumpalo::Bump,
     ) -> Self {
         Self {
@@ -85,6 +97,7 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
             sequence_scratch,
             sequence_events,
             feeds,
+            taps,
             acquired: bumpalo::collections::Vec::new_in(alloc),
         }
     }
@@ -191,8 +204,8 @@ impl Transport for PipeWire<'_, '_> {
         port.mixes().next().is_some()
     }
 
-    fn acquire(&mut self, port: PortIndex, cycle: u32) -> Result<(Acquired, usize), Acquire> {
-        let local = PortId::new(port.index() as u32);
+    fn acquire(&mut self, index: PortIndex, cycle: u32) -> Result<(Acquired, usize), Acquire> {
+        let local = PortId::new(index.index() as u32);
 
         let Ok(port) = self.node.ports.get(Direction::Output, local) else {
             return Err(Acquire::Unnegotiated);
@@ -223,7 +236,7 @@ impl Transport for PipeWire<'_, '_> {
 
         let capacity = region.len();
         let handle = Acquired::new(self.acquired.len() as u32);
-        self.acquired.push(Some(Taken::Node(ob)));
+        self.acquired.push(Some(Taken::Node(ob, index)));
         Ok((handle, capacity))
     }
 
@@ -233,7 +246,7 @@ impl Transport for PipeWire<'_, '_> {
         };
 
         let ob = match slot.take() {
-            Some(Taken::Node(ob)) => ob,
+            Some(Taken::Node(ob, _)) => ob,
             None => return 0,
         };
 
@@ -270,8 +283,8 @@ impl Transport for PipeWire<'_, '_> {
             return (0, 0);
         };
 
-        let ob = match slot.take() {
-            Some(Taken::Node(ob)) => ob,
+        let (ob, port) = match slot.take() {
+            Some(Taken::Node(ob, port)) => (ob, port),
             None => return (0, 0),
         };
 
@@ -355,6 +368,23 @@ impl Transport for PipeWire<'_, '_> {
             stride: 1,
             flags: ChunkFlags::NONE,
         });
+
+        // **And out to whatever link this port feeds**, which is exactly what
+        // went into the buffer and no more: a message the port could not fit is
+        // carried to the next cycle and published then, so a tap that took the
+        // whole of what the mixer offered would send it twice.
+        //
+        // After the two ways out above, for the same reason: nothing published
+        // is nothing sent.
+        for (tapped, tap) in self.taps.iter_mut() {
+            if *tapped != port {
+                continue;
+            }
+
+            for event in events.iter().take(published) {
+                tap.send(event.data);
+            }
+        }
 
         (published, ob.have_data().stalled)
     }

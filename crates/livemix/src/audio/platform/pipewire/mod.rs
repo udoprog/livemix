@@ -280,6 +280,7 @@ impl<'a> AudioBackend<'a> {
             &mut self.bridge.sequence_scratch,
             &mut self.bridge.sequence_events,
             &mut self.bridge.feeds,
+            &mut self.bridge.taps,
             alloc,
         );
 

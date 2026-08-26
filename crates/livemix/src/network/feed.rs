@@ -19,7 +19,7 @@
 
 use crate::mixer::{Event, EventSource, MIDI_1_0};
 
-use super::messages::Receiver;
+use super::messages::{Receiver, Sender};
 
 /// One link's stream, read as a source of events.
 pub(crate) struct Feed {
@@ -59,6 +59,47 @@ impl Feed {
     /// and it should cost nothing.
     pub(crate) fn is_empty(&self) -> bool {
         self.rx.is_empty()
+    }
+}
+
+/// One link's stream, written to as a port publishes.
+///
+/// The mirror of [`Feed`], and the same seam from the other side: what a cycle
+/// hands it is what it published, and nothing about a link crosses back.
+///
+/// **What was published, not what was produced.** A message the port could not
+/// fit into this cycle's buffer is carried to the next one and published then —
+/// so a tap that took everything the mixer offered would send it now and again
+/// next cycle, which is a note struck twice on a machine that has no way to know
+/// it was struck once.
+pub(crate) struct Tap {
+    at: super::Stream,
+    tx: Sender,
+}
+
+impl Tap {
+    pub(crate) fn new(at: super::Stream, tx: Sender) -> Self {
+        Self { at, tx }
+    }
+
+    /// Which stream it is; see [`Feed::at`].
+    #[inline]
+    pub(crate) fn at(&self) -> super::Stream {
+        self.at
+    }
+
+    /// Take the writing end back out; see [`Feed::into_receiver`].
+    pub(crate) fn into_sender(self) -> Sender {
+        self.tx
+    }
+
+    /// Put one message on the wire.
+    ///
+    /// A full handover drops it and counts it rather than blocking, which is the
+    /// only thing a cycle is allowed to do about a reader that missed its turn.
+    #[inline]
+    pub(crate) fn send(&mut self, message: &[u8]) -> bool {
+        self.tx.send(message)
     }
 }
 

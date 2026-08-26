@@ -71,4 +71,4 @@ mod feed;
 // A `cfg` rather than an `allow`, so that a build which *does* have a graph
 // still says so if this ever stops being reached.
 #[cfg(unix)]
-pub(crate) use self::feed::Feed;
+pub(crate) use self::feed::{Feed, Tap};
