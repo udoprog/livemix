@@ -12,13 +12,33 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
+use crate::ui::ContextMenu;
 
 /// What an empty slot at the end of a run of strips adds when pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Add {
+pub(crate) enum Add {
     Port(Direction),
     Bus,
     Dca,
+}
+
+impl Add {
+    /// Whether this is something that can carry either signal.
+    ///
+    /// A DCA is not: it carries nothing at all, and a MIDI one would be a fader
+    /// over notes twice removed. So it gets no menu and its press stays a press.
+    fn has_signal(self) -> bool {
+        matches!(self, Add::Port(_) | Add::Bus)
+    }
+
+    /// Make one of these, carrying `signal`.
+    fn message(self, signal: Signal) -> Msg {
+        match self {
+            Add::Port(direction) => Msg::AddPort(direction, signal),
+            Add::Bus => Msg::AddBus(signal),
+            Add::Dca => Msg::AddDca,
+        }
+    }
 }
 
 pub(crate) enum Msg {
@@ -42,11 +62,20 @@ pub(crate) enum Msg {
     /// as it does in the windows menu — both land on `MixView::set_color`.
     SetColor(api::Color),
     /// Add a port to one side of the surface, with a default configuration.
-    AddPort(Direction),
+    AddPort(Direction, Signal),
     /// Add a bus, with a default configuration.
-    AddBus,
+    AddBus(Signal),
     /// Add a DCA. It carries no signal, so there is no layout to choose.
     AddDca,
+    /// Put the menu asking which signal to make up where the pointer is, or take
+    /// it down.
+    ///
+    /// A right-click on the slot that adds one, which is where the hand already
+    /// is when the question comes up. The press itself still adds an audio
+    /// channel, because that is what nearly every press means — the same
+    /// arrangement the transport's grid menu has: the press for the usual thing,
+    /// the right-click for the choice.
+    AddMenu(Option<(f64, f64, Add)>),
     /// A strip was carried over one of a group's pages, off it again, or
     /// released on it, which sends it to the end of that page.
     DragOverPage(Group, usize),
@@ -82,6 +111,12 @@ pub(crate) struct Mix {
     _view_handle: ContextHandle<MixView>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
+    /// Where the "which signal" menu was asked for, and what it would make.
+    ///
+    /// `None` while it is down, which is nearly always: adding a channel is a
+    /// press, and this is only the answer for the press that wanted the other
+    /// kind. See [`Msg::AddMenu`].
+    add_at: Option<(f64, f64, Add)>,
 }
 
 impl Component for Mix {
@@ -131,6 +166,7 @@ impl Component for Mix {
             _order,
             _buses,
             _dcas,
+            add_at: None,
             view,
             _view_handle,
             l10n,
@@ -184,20 +220,22 @@ impl Component for Mix {
             // The server names what it creates: it is what knows which names are
             // already taken. Everything else about a new port or bus is set
             // afterwards, from its own strip.
-            Msg::AddPort(direction) => {
-                // Audio, said out loud rather than defaulted: a port's signal is
-                // fixed for its life, so the one gesture that makes a port is
-                // the one place it is ever decided. What lets a MIDI one be
-                // asked for from here is the strip work; see `api::Signal`.
-                self.global.add_port(direction, Kind::Mono, Signal::Audio);
-                false
+            Msg::AddPort(direction, signal) => {
+                self.global.add_port(direction, Kind::Mono, signal);
+                self.add_at = None;
+                true
             }
-            Msg::AddBus => {
+            Msg::AddBus(signal) => {
                 // A bus is a mix, and a mix is stereo unless there is a reason
-                // for it not to be. Audio, said out loud for the reason a port's
-                // signal is; see `Msg::AddPort`.
-                self.global.add_bus(Kind::Stereo, Signal::Audio);
-                false
+                // for it not to be — and a MIDI one always is: a sequence has no
+                // channel layout, which the server holds it to anyway.
+                self.global.add_bus(Kind::Stereo, signal);
+                self.add_at = None;
+                true
+            }
+            Msg::AddMenu(at) => {
+                self.add_at = at;
+                true
             }
             Msg::AddDca => {
                 self.global.add_dca();
@@ -491,12 +529,59 @@ impl Component for Mix {
                 <groups>
                     {inner}
                 </groups>
+
+                {self.add_menu(ctx)}
             </workspace>
         }
     }
 }
 
 impl Mix {
+    /// Which signal the channel about to be made carries, asked only when
+    /// somebody asks.
+    ///
+    /// **The press is the answer nearly every time**, so the choice is a
+    /// right-click on the slot rather than a step in front of it: a desk is
+    /// mostly audio, and a dialog between "add a channel" and a channel would be
+    /// paid for by every press to serve the rare one. The same arrangement the
+    /// transport's grid menu has.
+    ///
+    /// Opened where the pointer is, because it was asked for by pointing.
+    fn add_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((x, y, what)) = self.add_at else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+
+        html! {
+            <ContextMenu
+                icon="plus"
+                prompt={self.l10n.text("mix-add-signal")}
+                at={(x, y)}
+                on_close={link.callback(|()| Msg::AddMenu(None))}
+            >
+                <div class="control-menu-group segmented" data-test="add-signal">
+                    <button
+                        class="btn"
+                        data-test="add-signal-audio"
+                        onclick={link.callback(move |_: MouseEvent| what.message(Signal::Audio))}
+                    >
+                        {self.l10n.text("mix-add-signal-audio")}
+                    </button>
+
+                    <button
+                        class="btn"
+                        data-test="add-signal-midi"
+                        onclick={link.callback(move |_: MouseEvent| what.message(Signal::Midi))}
+                    >
+                        {self.l10n.text("mix-add-signal-midi")}
+                    </button>
+                </div>
+            </ContextMenu>
+        }
+    }
+
     /// One strip of the surface.
     ///
     /// The whole of what a strip is told: which fader it is, which mixer it is
@@ -987,10 +1072,17 @@ impl Mix {
     /// rather than from pages of their own, so this is the only place either
     /// happens.
     fn add_strip(&self, ctx: &Context<Self>, what: Add) -> Html {
-        let onclick = ctx.link().callback(move |_: MouseEvent| match what {
-            Add::Port(direction) => Msg::AddPort(direction),
-            Add::Bus => Msg::AddBus,
-            Add::Dca => Msg::AddDca,
+        // The press makes an audio channel, because that is what nearly every
+        // press means. The other kind is a right-click away; see `Msg::AddMenu`.
+        let onclick = ctx
+            .link()
+            .callback(move |_: MouseEvent| what.message(Signal::Audio));
+
+        let oncontextmenu = what.has_signal().then(|| {
+            ctx.link().callback(move |e: MouseEvent| {
+                e.prevent_default();
+                Msg::AddMenu(Some((e.client_x() as f64, e.client_y() as f64, what)))
+            })
         });
 
         let title = match what {
@@ -1010,7 +1102,7 @@ impl Mix {
                 Add::Port(Direction::Output) => "add-output",
                 Add::Bus => "add-bus",
                 Add::Dca => "add-dca",
-            }} {title} {onclick}>
+            }} {title} {onclick} {oncontextmenu}>
                 <span class="icon plus" />
                 <span>{self.l10n.text("mix-add")}</span>
             </add-strip>

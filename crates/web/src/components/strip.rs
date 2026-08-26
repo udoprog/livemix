@@ -753,27 +753,54 @@ impl Look {
                 let ports = global.ports().borrow();
                 let port = ports.get(&port_id)?;
 
+                // **A MIDI strip is the audio one with everything taken away
+                // that has no meaning for a sequence**, and the taking away is
+                // the whole of the visual difference: a strip with no fader on
+                // it cannot be mistaken for one whose fader is at the bottom of
+                // its travel, which is what a badge beside a full set of
+                // controls would have been.
+                //
+                // Said as `None` in the fields that already have one rather than
+                // as a branch of its own. Every one of these is optional because
+                // some other strip kind already lacks it — a DCA has no trim, a
+                // route has no fader, a mono port has no balance — so this is
+                // the fifth strip leaning on the same mechanism rather than a
+                // sixth kind beside them.
+                let midi = port.signal.is_midi();
+
                 Look {
                     name: port.name.clone(),
                     style: port.style,
                     feeds: None,
                     channels: port.kind.channels(),
-                    midi: port.signal.is_midi(),
-                    fader: Some(port.fader),
-                    analyze: port.analyze,
-                    meter: Some(port.meter),
+                    midi,
+                    // No fader: there is no gain to apply to a note, and a fader
+                    // over one would have to mean velocity, which is a different
+                    // thing wearing the same word. The mute survives, because
+                    // muting is the path closing and that means something.
+                    fader: (!midi).then_some(port.fader),
+                    // Nothing to transform, so nothing to analyse.
+                    analyze: !midi && port.analyze,
+                    // A tap point names where on a channel strip to read, and a
+                    // MIDI strip has no strip: what arrives is what was handed
+                    // over.
+                    meter: (!midi).then_some(port.meter),
                     meter_effects: true,
                     // Only an input port is trimmed, and only an input has
                     // anything arriving to correct the polarity of: an output
-                    // has nothing ahead of its strip.
-                    trim: matches!(direction, Direction::Input).then_some(port.trim),
-                    polarity: matches!(direction, Direction::Input).then_some(port.polarity),
+                    // has nothing ahead of its strip. Neither is anything a
+                    // sequence has.
+                    trim: (!midi && matches!(direction, Direction::Input)).then_some(port.trim),
+                    polarity: (!midi && matches!(direction, Direction::Input))
+                        .then_some(port.polarity),
                     source: None,
-                    // Only a stereo port has two sides to sit between.
+                    // Only a stereo port has two sides to sit between, and a
+                    // MIDI port is never stereo.
                     balance: port.kind.is_stereo().then_some(port.balance),
                     // Both directions: an output is as recordable as an input,
-                    // which is what a track on the main mix is for.
-                    record: Some(port.record),
+                    // which is what a track on the main mix is for. A take is a
+                    // file of samples, so a MIDI strip has nothing to arm.
+                    record: (!midi).then_some(port.record),
                     // An input port feeds buses and output ports; an output port
                     // is fed by them. Neither has an answer on the other side —
                     // what is there is the graph, which is the patchbay's — so
@@ -2721,6 +2748,16 @@ impl Component for Strip {
                 >
                     if look.feeds.is_some() {
                         <span class="icon arrow-down-circle" style={look.style.icon_style()} />
+                    }
+
+                    // **One glyph, because the absence has already said it.**
+                    // What tells a MIDI strip apart is that it has no fader, no
+                    // trim and no rail; this is only so that a channel sitting
+                    // idle — nothing passing, nothing lit — still says what it
+                    // is. Drawn in the channel's own colour like every other
+                    // glyph standing on a coloured strip (`1963d98`).
+                    if look.midi {
+                        <span class="icon musical-note" style={look.style.icon_style()} />
                     }
 
                     // **A strip is sixty-four pixels wide and a name is as long
