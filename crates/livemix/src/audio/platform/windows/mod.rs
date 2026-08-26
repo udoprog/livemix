@@ -87,7 +87,7 @@ use crate::{SharedClient, Wake};
 
 use self::com::{Apartment, Threading};
 use self::control::{Binding, Control};
-use self::device::{Devices, Flow};
+use self::device::{Devices, Endpoint, Flow};
 use self::stream::Stream;
 use self::transport::{Carried, Endpoints};
 
@@ -271,6 +271,17 @@ impl<'a> AudioBackend<'a> {
             );
 
             endpoints.start().context("starting the endpoints")?;
+
+            // A device that went away between being opened and being started
+            // is retired exactly as one that goes away mid-stream, and for the
+            // same reason: it is one endpoint's answer, not the desk's. Asked
+            // now rather than after a wait, because a lost clock endpoint is
+            // one that will never signal the wait it is built into.
+            if endpoints.retired() {
+                tracing::debug!("An endpoint went away while being started; opening what is left");
+                running = Some(endpoints);
+                continue 'patching;
+            }
 
             loop {
                 // SAFETY: Every handle is owned by something that outlives this
@@ -527,93 +538,122 @@ impl<'a> AudioBackend<'a> {
             self.rate = wanted_rate;
         }
 
+        // Every endpoint that has been tried, which is not the same set as the
+        // ones that opened: one that failed to open must not be tried again by
+        // the next binding naming it.
+        let mut opened = HashSet::new();
+
         // The render endpoint owns the clock, so one has to be picked before
         // anything can be opened at its rate. Whichever the desk is patched to;
         // failing that the default, so a desk with nothing patched still runs
         // cycles at a sensible rate rather than at none.
-        let render = bindings
-            .iter()
-            .find(|b| b.direction == api::Direction::Output)
-            .and_then(|b| self.devices.by_id(&b.endpoint, Flow::Render).ok())
-            .or_else(|| self.devices.default(Flow::Render).ok());
+        //
+        // **Tried in turn, and none of them is fatal.** The clock is the one
+        // endpoint that matters most and it used to be the only one whose
+        // refusal ended the audio thread — a game holding the default output in
+        // exclusive mode, or a device mixing in something other than float, and
+        // livemix restarted eight times into the same answer and gave up with
+        // no audio at all. Every other endpoint is warned about and skipped;
+        // now so is this one, and the next candidate is asked. With none left
+        // the desk runs on the wall clock, exactly as it does on a machine with
+        // no playback device.
+        let mut clocked = None;
 
-        let (rate, duration, render) = match render {
-            // Bound below, where the clock endpoint has answered.
-            Some(endpoint) => {
-                // **Asked exactly as every other endpoint is**, which is the one
-                // thing that makes this a per-device setting rather than a
-                // per-device setting with a hole in it. The clock endpoint is a
-                // device livemix opens, `IAudioClient3` takes a period for it
-                // like any other, and its answer being *also* the desk's cycle
-                // is a consequence of it being the clock rather than a reason to
-                // take the choice away.
-                //
-                // The alternative, which this was: the desk's size straight in,
-                // and a device's own answer silently ignored the moment
-                // something was patched out to it — so a size set on an
-                // interface disappeared when it became what the desk played
-                // through, which is the point at which it mattered most.
-                let ask = Ask::of(&endpoint.id, &periods, &was, quantum);
+        for endpoint in self.clock_candidates(&bindings) {
+            // **Asked exactly as every other endpoint is**, which is the one
+            // thing that makes this a per-device setting rather than a
+            // per-device setting with a hole in it. The clock endpoint is a
+            // device livemix opens, `IAudioClient3` takes a period for it like
+            // any other, and its answer being *also* the desk's cycle is a
+            // consequence of it being the clock rather than a reason to take
+            // the choice away.
+            //
+            // The alternative, which this was: the desk's size straight in, and
+            // a device's own answer silently ignored the moment something was
+            // patched out to it — so a size set on an interface disappeared
+            // when it became what the desk played through, which is the point
+            // at which it mattered most.
+            let ask = Ask::of(&endpoint.id, &periods, &was, quantum);
 
-                let spared = spare
-                    .remove(&(endpoint.id.clone(), api::Direction::Output))
-                    .filter(|_| ask.keep);
+            let spared = spare
+                .remove(&(endpoint.id.clone(), api::Direction::Output))
+                .filter(|_| ask.keep);
 
-                let carried = match spared {
-                    Some(carried) => carried,
-                    None => {
-                        Carried::opened(Stream::open(&endpoint, wanted_rate, ask.period, false)?)
+            let carried = match spared {
+                Some(carried) => carried,
+                None => match Stream::open(&endpoint, wanted_rate, ask.period, false) {
+                    Ok(stream) => Carried::opened(stream),
+                    Err(error) => {
+                        tracing::warn!(
+                            endpoint = %endpoint.name,
+                            "Could not open the render endpoint the desk would take its clock from: {error:#}"
+                        );
+
+                        opened.insert((endpoint.id.clone(), api::Direction::Output));
+                        continue;
                     }
-                };
+                },
+            };
 
+            // **What the mixer runs at, which is a setting and not a device's
+            // answer.**
+            //
+            // It was this endpoint's period, which made the desk's cycle
+            // whichever device happened to be picked as the clock — so patching
+            // the main output somewhere else changed the block size, the
+            // latency and the DSP load, and nothing said why. It also meant a
+            // device that rounds a request put the whole mixer on a size nobody
+            // chose.
+            //
+            // Almost nothing else had to change for this: the transport already
+            // runs a cycle only when every input holds a whole block, already
+            // runs several cycles for one wakeup that brought several blocks'
+            // worth, and `pump_out` already gives a device however much it
+            // asked for rather than a block. The two sizes were *allowed* to
+            // disagree for every endpoint but this one.
+            //
+            // **The exception was how far ahead of the clock endpoint the mixer
+            // may work**, which `ready_for` measured in cycles because the cycle
+            // used to be that endpoint's period. Left that way, a deck set
+            // below its playback device gated the desk at a fraction of that
+            // device's period — 64 frames of the 512 a wake asked for — so the
+            // endpoint was starved every period and the capture FIFOs behind
+            // the throttled cycle overflowed and reported it as clock drift.
+            // `pacing::lead` is where that is now answered.
+            //
+            // `Auto` still takes this endpoint's own period, and that is not
+            // the old coupling coming back: `Auto` is livemix picking the size,
+            // and the device the desk is played through is the best thing to
+            // pick it from.
+            let duration = match quantum {
+                Some(quantum) => clamp_cycle(quantum),
+                None => match carried.stream.period() {
+                    Ok(period) => clamp_cycle(period),
+                    Err(error) => {
+                        tracing::warn!(
+                            endpoint = %endpoint.name,
+                            "Render endpoint would not say what its period is: {error:#}"
+                        );
+
+                        opened.insert((endpoint.id.clone(), api::Direction::Output));
+                        continue;
+                    }
+                },
+            };
+
+            clocked = Some((endpoint, carried, duration));
+            break;
+        }
+
+        let (rate, duration, render) = match clocked {
+            // Bound below, where the clock endpoint has answered.
+            Some((endpoint, carried, duration)) => {
                 let rate = carried.stream.layout().rate;
-
-                // **What the mixer runs at, which is a setting and not a
-                // device's answer.**
-                //
-                // It was this endpoint's period, which made the desk's cycle
-                // whichever device happened to be picked as the clock — so
-                // patching the main output somewhere else changed the block
-                // size, the latency and the DSP load, and nothing said why. It
-                // also meant a device that rounds a request put the whole mixer
-                // on a size nobody chose.
-                //
-                // Almost nothing else had to change for this: the transport
-                // already runs a cycle only when every input holds a whole block,
-                // already runs several cycles for one wakeup that brought several
-                // blocks' worth, and `pump_out` already gives a device however
-                // much it asked for rather than a block. The two sizes were
-                // *allowed* to disagree for every endpoint but this one.
-                //
-                // **The exception was how far ahead of the clock endpoint the
-                // mixer may work**, which `ready_for` measured in cycles because
-                // the cycle used to be that endpoint's period. Left that way, a
-                // deck set below its playback device gated the desk at a fraction
-                // of that device's period — 64 frames of the 512 a wake asked
-                // for — so the endpoint was starved every period and the capture
-                // FIFOs behind the throttled cycle overflowed and reported it as
-                // clock drift. `pacing::lead` is where that is now answered.
-                //
-                // `Auto` still takes this endpoint's own period, and that is not
-                // the old coupling coming back: `Auto` is livemix picking the
-                // size, and the device the desk is played through is the best
-                // thing to pick it from.
-                let duration = match quantum {
-                    Some(quantum) => clamp_cycle(quantum),
-                    None => clamp_cycle(
-                        carried
-                            .stream
-                            .period()
-                            .context("asking the render period")?,
-                    ),
-                };
-
                 publish_desk(self.client, true);
-
                 (rate, duration, Some((endpoint.id.clone(), carried)))
             }
-            // No render endpoint at all. The desk still runs, for the same reason
-            // the null backend does; it simply has nowhere to play.
+            // No render endpoint that would open. The desk still runs, for the
+            // same reason the null backend does; it simply has nowhere to play.
             None => {
                 publish_desk(self.client, false);
                 (FALLBACK_RATE, FALLBACK_DURATION, None)
@@ -668,10 +708,6 @@ impl<'a> AudioBackend<'a> {
         // Where each endpoint that actually opened sits, so a binding can be
         // given a port on it.
         let mut open: HashMap<(String, api::Direction), usize> = HashMap::new();
-
-        // Every endpoint that has been tried, which is not the same set: one that
-        // failed to open must not be tried again by the next binding naming it.
-        let mut opened = HashSet::new();
 
         if let Some((id, carried)) = render {
             // The one the clock was taken from, and so the one the cycle is
@@ -826,6 +862,39 @@ impl<'a> AudioBackend<'a> {
         self.publisher.set_running(self.client, endpoints.running());
 
         Ok((endpoints, bound))
+    }
+
+    /// Every render endpoint the cycle could take its clock from, best first.
+    ///
+    /// The endpoints the desk is patched to, in binding order, and the system
+    /// default after them. One that the machine does not have is left out
+    /// rather than stopping the walk: a rule naming an interface that is not
+    /// plugged in today is not a reason to give the clock to nothing.
+    fn clock_candidates(&self, bindings: &[Binding]) -> Vec<Endpoint> {
+        let mut candidates: Vec<Endpoint> = Vec::new();
+        let mut seen = HashSet::new();
+
+        for binding in bindings {
+            if binding.direction != api::Direction::Output {
+                continue;
+            }
+
+            if !seen.insert(binding.endpoint.as_str()) {
+                continue;
+            }
+
+            if let Ok(endpoint) = self.devices.by_id(&binding.endpoint, Flow::Render) {
+                candidates.push(endpoint);
+            }
+        }
+
+        if let Ok(endpoint) = self.devices.default(Flow::Render) {
+            if !seen.contains(endpoint.id.as_str()) {
+                candidates.push(endpoint);
+            }
+        }
+
+        candidates
     }
 }
 

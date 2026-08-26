@@ -1155,13 +1155,39 @@ impl Endpoints {
 
     /// Start every endpoint. Nothing signals until this, which is why the wait is
     /// built first.
+    ///
+    /// An endpoint that says it is not there any more is retired rather than
+    /// propagated, as the pumps do; see [`Endpoints::retired`], which the caller
+    /// asks afterwards. Any other refusal is a fault and is returned.
     pub(super) fn start(&mut self) -> Result<()> {
         for input in &mut self.inputs {
-            input.stream.start()?;
+            if let Err(error) = input.stream.start() {
+                if !com::invalidated(&error) {
+                    return Err(error);
+                }
+
+                tracing::warn!(
+                    endpoint = %input.endpoint,
+                    "Capture endpoint went away before it could be started: {error:#}"
+                );
+
+                input.lost = true;
+            }
         }
 
         for output in &mut self.outputs {
-            output.stream.start()?;
+            if let Err(error) = output.stream.start() {
+                if !com::invalidated(&error) {
+                    return Err(error);
+                }
+
+                tracing::warn!(
+                    endpoint = %output.endpoint,
+                    "Render endpoint went away before it could be started: {error:#}"
+                );
+
+                output.lost = true;
+            }
         }
 
         // Counted from here rather than from whenever this set was built:
