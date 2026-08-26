@@ -61,7 +61,7 @@ pub(crate) use self::remote::is_remote;
 // Reached by the tests that decide what a rule naming a peer means, which stand
 // in the backend that acts on the answer.
 #[cfg(all(test, unix))]
-pub(crate) use self::remote::{Shown, port_of, publish};
+pub(crate) use self::remote::{Shown, Whose, port_of, publish};
 
 // One cycle's worth of one stream, as a datagram: the fast path's own shape.
 // Nothing sends one yet — the socket that binds and the negotiation that

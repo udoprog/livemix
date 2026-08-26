@@ -270,10 +270,10 @@ mod tests {
     /// rule is matched against here is what a rule would be matched against out
     /// there, properties and all.
     fn peer(
-        link: LinkId,
+        whose: crate::network::Whose,
         offers: &[Shown],
     ) -> (BTreeMap<GlobalId, GraphNode>, BTreeMap<GlobalId, GraphPort>) {
-        let (node, ports) = crate::network::publish(link, "stage left", offers);
+        let (node, ports) = crate::network::publish(whose, "stage left", offers);
 
         (
             BTreeMap::from([(node.id, node)]),
@@ -323,15 +323,15 @@ mod tests {
     /// and nothing new was needed to say it.
     #[test]
     fn a_rule_naming_a_peers_port_is_a_feed() {
-        let link = LinkId::next();
-        let (nodes, ports) = peer(link, &[sends(1, "keys")]);
+        let whose = crate::network::Whose::of(None, LinkId::next());
+        let (nodes, ports) = peer(whose, &[sends(1, "keys")]);
 
         let desired = [want("node.name ~ \"^peer\\\\.\"", 3)];
 
         assert_eq!(
             wanted_wires(&nodes, &ports, desired.iter(), index, Direction::Input),
             [(
-                crate::network::port_of(link, peer::StreamId::new(1)),
+                crate::network::port_of(whose, peer::StreamId::new(1)).expect("an identifier"),
                 PortIndex::new(103)
             )]
         );
@@ -373,8 +373,8 @@ mod tests {
     /// nothing else would notice was missing.
     #[test]
     fn a_rule_that_names_somewhere_to_send_is_a_tap() {
-        let link = LinkId::next();
-        let (nodes, ports) = peer(link, &[accepts(1, "keys")]);
+        let whose = crate::network::Whose::of(None, LinkId::next());
+        let (nodes, ports) = peer(whose, &[accepts(1, "keys")]);
 
         let mut out = want("node.name ~ \"^peer\\\\.\"", 3);
         out.direction = Direction::Output;
@@ -395,7 +395,7 @@ mod tests {
         assert_eq!(
             wanted_wires(&nodes, &ports, [out].iter(), index, Direction::Output),
             [(
-                crate::network::port_of(link, peer::StreamId::new(1)),
+                crate::network::port_of(whose, peer::StreamId::new(1)).expect("an identifier"),
                 PortIndex::new(103)
             )]
         );
@@ -405,8 +405,8 @@ mod tests {
     /// unticking one the same gesture whichever side of the seam it lands on.
     #[test]
     fn a_rule_that_is_off_names_nothing() {
-        let link = LinkId::next();
-        let (nodes, ports) = peer(link, &[sends(1, "keys")]);
+        let whose = crate::network::Whose::of(None, LinkId::next());
+        let (nodes, ports) = peer(whose, &[sends(1, "keys")]);
 
         let mut off = want("node.name ~ \"^peer\\\\.\"", 3);
         off.enabled = false;
@@ -420,8 +420,8 @@ mod tests {
     /// order the patchbay holds them in rather than by a race.
     #[test]
     fn one_port_takes_one_feed() {
-        let link = LinkId::next();
-        let (nodes, ports) = peer(link, &[sends(1, "keys"), sends(2, "pads")]);
+        let whose = crate::network::Whose::of(None, LinkId::next());
+        let (nodes, ports) = peer(whose, &[sends(1, "keys"), sends(2, "pads")]);
 
         let desired = [want("node.name ~ \"^peer\\\\.\"", 3)];
         let wanted = wanted_wires(&nodes, &ports, desired.iter(), index, Direction::Input);
@@ -436,8 +436,8 @@ mod tests {
     /// nothing, the same settled answer the graph reconciler reads it as.
     #[test]
     fn a_channel_the_port_does_not_have_is_no_feed() {
-        let link = LinkId::next();
-        let (nodes, ports) = peer(link, &[sends(1, "keys")]);
+        let whose = crate::network::Whose::of(None, LinkId::next());
+        let (nodes, ports) = peer(whose, &[sends(1, "keys")]);
 
         let mut second = want("node.name ~ \"^peer\\\\.\"", 3);
         second.channel = 1;

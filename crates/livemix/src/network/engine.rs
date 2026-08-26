@@ -139,6 +139,13 @@ pub(crate) struct Engine {
     /// port and nothing else, and what a stream carries was settled when it was
     /// opened.
     frames: Mutex<HashMap<Stream, u32>>,
+    /// Whose ports each link's offers are published under.
+    ///
+    /// **The machine, where the far end has a name for itself.** What a patchbay
+    /// draws and a rule names has to outlive one socket, or a rule naming a
+    /// peer's port stops matching the first time that peer restarts. See
+    /// `remote::Whose`, which is where that argument lives.
+    whose: Mutex<HashMap<LinkId, super::remote::Whose>>,
 }
 
 /// One run, ready to go on the wire.
@@ -161,10 +168,14 @@ pub(crate) struct Outgoing {
 /// to the ports they were made for, so there is nothing to wire and nothing to
 /// draw — and giving them an identifier in the same space would make one of them
 /// answer to the other's.
-fn published_as(key: Stream) -> api::GlobalId {
+fn published_as(whose: Option<super::remote::Whose>, key: Stream) -> api::GlobalId {
+    let nothing = api::GlobalId::new(0);
+
     match key.offered {
-        Offered::There => super::remote::port_of(key.link, key.stream),
-        Offered::Here => api::GlobalId::new(0),
+        Offered::There => whose
+            .and_then(|whose| super::remote::port_of(whose, key.stream))
+            .unwrap_or(nothing),
+        Offered::Here => nothing,
     }
 }
 
@@ -222,17 +233,28 @@ impl Engine {
     /// than reversed — a link carries a handful of streams and this runs when
     /// somebody edits a rule, so the map is short and the pass is rare.
     pub(crate) fn stream_at(&self, id: api::GlobalId) -> Option<Stream> {
+        let held = self.whose.lock().clone();
+
+        // A link that has not said whose it is falls back to being its own, for
+        // the reason `Whose::of` gives: it is what a machine with no name of its
+        // own gets, and it keeps this answerable rather than absent.
+        let at = |key: &Stream| {
+            let whose = held
+                .get(&key.link)
+                .copied()
+                .unwrap_or_else(|| super::remote::Whose::of(None, key.link));
+
+            published_as(Some(whose), *key) == id
+        };
+
         let inbound = self.inbound.lock();
 
-        if let Some(key) = inbound.keys().find(|key| published_as(**key) == id) {
+        if let Some(key) = inbound.keys().find(|key| at(key)) {
             return Some(*key);
         }
 
         let outbound = self.outbound.lock();
-        outbound
-            .keys()
-            .find(|key| published_as(**key) == id)
-            .copied()
+        outbound.keys().find(|key| at(key)).copied()
     }
 
     /// Give one back, for a port that is no longer wired to it.
@@ -301,6 +323,7 @@ impl Engine {
         self.writing.lock().retain(|stream, _| stream.link != link);
         self.own.lock().retain(|stream, _| stream.link != link);
         self.frames.lock().retain(|stream, _| stream.link != link);
+        self.whose.lock().remove(&link);
         self.tokens.lock().retain(|_, held| *held != link);
         self.seen.lock().remove(&link);
     }
@@ -650,14 +673,22 @@ impl Engine {
         &self,
         shared: &crate::shared::SharedState<'_>,
         link: LinkId,
+        machine: Option<api::MachineId>,
         name: &str,
         offers: &peer::Offers<'_>,
     ) {
+        // **Whose these are, remembered before anything is published under it.**
+        // Everything that turns an identifier back into a stream reads this, and
+        // a link whose machine was not recorded would publish ports nothing
+        // could resolve.
+        let whose = super::remote::Whose::of(machine, link);
+        self.whose.lock().insert(link, whose);
+
         // What this desk is clocked at, which is what an audio offer has to
         // agree with; see `Engine::offered`.
         let (rate, _) = shared.graph_clock_rate();
         let shown = self.offered(link, rate, offers);
-        let (node, ports) = super::remote::publish(link, name, &shown);
+        let (node, ports) = super::remote::publish(whose, name, &shown);
 
         // The node first, because a port names one: a patchbay handed a port
         // whose node it has never heard of has half of something to draw.
@@ -675,7 +706,7 @@ impl Engine {
             .lock()
             .keys()
             .copied()
-            .filter(|&id| super::remote::belongs_to(id, link) && !live.contains(&id))
+            .filter(|&id| super::remote::belongs_to(id, whose) && !live.contains(&id))
             .collect::<Vec<_>>();
 
         for id in stale {
@@ -691,21 +722,31 @@ impl Engine {
     /// name, not the connection. What this is for is a link that has *gone*: the
     /// row was deleted, or livemix is stopping.
     pub(crate) fn withdraw(&self, shared: &crate::shared::SharedState<'_>, link: LinkId) {
+        // Read before `close`, which forgets it: what is being taken down is
+        // published under the machine, and the link is only how this end knows
+        // which machine that was.
+        let whose = self.whose.lock().get(&link).copied();
         self.close(link);
+
+        let Some(whose) = whose else {
+            // A link that never heard an offer published nothing, so there is
+            // nothing to take down.
+            return;
+        };
 
         let stale = shared
             .graph_ports()
             .lock()
             .keys()
             .copied()
-            .filter(|&id| super::remote::belongs_to(id, link))
+            .filter(|&id| super::remote::belongs_to(id, whose))
             .collect::<Vec<_>>();
 
         for id in stale {
             shared.remove_graph_port(id);
         }
 
-        shared.remove_graph_node(super::remote::node_of(link));
+        shared.remove_graph_node(super::remote::node_of(whose));
     }
 }
 
@@ -992,7 +1033,11 @@ mod tests {
 
         engine.offered(link, RATE, &offers);
 
-        let at = crate::network::remote::port_of(link, StreamId::new(4));
+        let at = crate::network::remote::port_of(
+            crate::network::remote::Whose::of(None, link),
+            StreamId::new(4),
+        )
+        .expect("an identifier");
 
         let Some(mut rx) = engine.claim(engine.stream_at(at).expect("a published stream")) else {
             panic!("nothing to claim at the port it was published as");
@@ -1047,7 +1092,11 @@ mod tests {
             },
         );
 
-        let at = crate::network::remote::port_of(link, StreamId::new(4));
+        let at = crate::network::remote::port_of(
+            crate::network::remote::Whose::of(None, link),
+            StreamId::new(4),
+        )
+        .expect("an identifier");
 
         let rx = engine
             .claim(engine.stream_at(at).expect("a published stream"))
@@ -1289,6 +1338,7 @@ mod tests {
         engine.offered_from(
             &state,
             link,
+            None,
             "stage left",
             &peer::Offers {
                 offers: vec![
@@ -1320,6 +1370,7 @@ mod tests {
         engine.offered_from(
             &state,
             link,
+            None,
             "stage left",
             &peer::Offers {
                 offers: vec![peer::Offer {

@@ -57,10 +57,28 @@ pub(crate) struct Machine {
     pub(crate) address: SocketAddr,
     /// What the far end has to present to be let in.
     pub(crate) key: String,
-    server: JoinHandle<()>,
-    /// Trips when this machine is dropped, so an upgraded socket goes with the
-    /// router that made it — the same guard `web::Closing` is.
+    /// The server, while there is one.
+    ///
+    /// An `Option` because a machine can be stopped and started again on the
+    /// same address, which is what a far end going away and coming back *is*:
+    /// keeping the address and the state is what makes it the same machine
+    /// rather than a different one answering.
+    server: Option<Running>,
+}
+
+/// One running `/peer` server.
+struct Running {
+    task: JoinHandle<()>,
+    /// Trips when the machine stops, so an upgraded socket goes with the router
+    /// that made it — the same guard `web::Closing` is.
     closing: tokio::sync::watch::Sender<bool>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.closing.send(true);
+        self.task.abort();
+    }
 }
 
 impl Machine {
@@ -105,7 +123,7 @@ impl Machine {
         // With the connection info, because `/peer` reads where a caller is
         // reaching it from: that address is the only one datagrams are ever sent
         // to. See `peer::serve::handler`.
-        let server = tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let service = router.into_make_service_with_connect_info::<SocketAddr>();
             let _ = axum::serve(listener, service).await;
         });
@@ -115,9 +133,57 @@ impl Machine {
             engine,
             address,
             key,
-            server,
-            closing,
+            server: Some(Running { task, closing }),
         })
+    }
+
+    /// Take this machine's server away, leaving everything it knows.
+    ///
+    /// **What a far end going away actually is**, and the only honest way to
+    /// produce one: a link that is *told* the other end has gone is a link being
+    /// handed the answer these tests exist to check it works out.
+    pub(crate) fn stop(&mut self) {
+        self.server = None;
+    }
+
+    /// Put it back, on the address it had.
+    ///
+    /// The same address and the same state, which is what makes it the same
+    /// machine rather than a different one answering: a link comes back to the
+    /// key it was joined with and the ports it was offered.
+    pub(crate) async fn start_again(&mut self) -> Result<()> {
+        let (closing, closed) = tokio::sync::watch::channel(false);
+
+        let router = Router::new().route(
+            "/peer",
+            any(super::handler).with_state(PeerState {
+                shared: self.shared.clone(),
+                engine: self.engine.clone(),
+                closed,
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind(self.address)
+            .await
+            .context("binding the peer socket again")?;
+
+        let task = tokio::spawn(async move {
+            let service = router.into_make_service_with_connect_info::<SocketAddr>();
+            let _ = axum::serve(listener, service).await;
+        });
+
+        self.server = Some(Running { task, closing });
+        Ok(())
+    }
+
+    /// Where one of this machine's links stands, as it reports it.
+    pub(crate) fn state_of(&self, link: &Link) -> Option<api::PeerState> {
+        self.shared
+            .shared()
+            .peer_states()
+            .into_iter()
+            .find(|held| held.id == link.id)
+            .map(|held| held.state)
     }
 
     /// Put a MIDI port on this desk, and answer what it is called.
@@ -230,15 +296,6 @@ impl Machine {
     }
 }
 
-impl Drop for Machine {
-    fn drop(&mut self) {
-        // The same two halves a server going away has: the socket the router
-        // owns, and the ones it does not.
-        let _ = self.closing.send(true);
-        self.server.abort();
-    }
-}
-
 /// One dialled link, for as long as it is held.
 pub(crate) struct Link {
     /// This machine's own name for it, which is what its state is reported
@@ -283,6 +340,10 @@ pub(crate) struct Joined {
     pub(crate) dialling: Machine,
     pub(crate) answering: Machine,
     /// Held, because dropping it takes the link down; see [`Link`].
+    ///
+    /// Never read, and that is what it is for: a test that let this go would be
+    /// a test whose link went away underneath it.
+    #[allow(dead_code, reason = "held so the link outlives the test")]
     pub(crate) link: Link,
 }
 
@@ -524,6 +585,88 @@ mod tests {
         assert_eq!(port.direction, api::Direction::Output);
 
         drop(ports);
+        drop(link);
+    }
+
+    /// **A link that comes back is a new conversation.**
+    ///
+    /// A reconnection is not a pause. Whatever a stream meant on the socket that
+    /// dropped it does not mean now, so the identifiers are new and the
+    /// handovers start empty — which is what stops a chord that was in flight
+    /// when the far end went from arriving after it came back, minutes later, as
+    /// music from a moment that has passed.
+    ///
+    /// What survives is what is *stored*: the row, and so the link itself, which
+    /// comes back on its own with nobody re-configuring anything.
+    #[tokio::test]
+    async fn a_link_that_comes_back_is_a_new_conversation() {
+        let mut answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        let name = answering.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        let heard = {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        };
+
+        until("the offer to be heard", heard).await;
+        let before = dialling.heard_as(&name).expect("what was heard");
+
+        // Something waiting to go when the far end disappears.
+        let ours = answering.offered_as(&name).expect("an offer");
+        let mut tx = answering.engine.write(ours).expect("somewhere to write");
+
+        answering.stop();
+
+        until("the link to report it is down", || {
+            dialling.state_of(&link) == Some(api::PeerState::Down)
+        })
+        .await;
+
+        // Played into a handover whose conversation has ended. It goes nowhere,
+        // and the point is that it goes nowhere *later* as well.
+        assert!(tx.send(&[0x90, 60, 100]));
+
+        answering
+            .start_again()
+            .await
+            .expect("the machine comes back");
+
+        until("the link to come back on its own", || {
+            dialling.state_of(&link) == Some(api::PeerState::Connected)
+        })
+        .await;
+
+        // The offer is made again, and it is a *different* stream: the far end
+        // numbers from one on a socket it has never spoken on.
+        until("the offer to be heard again", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || {
+                dialling
+                    .heard_as(&name)
+                    .is_some_and(|now| now.link != before.link)
+            }
+        })
+        .await;
+
+        let after = dialling.heard_as(&name).expect("what was heard again");
+
+        assert_ne!(before.link, after.link, "a new socket kept the old link");
+        assert_eq!(after.stream, peer::StreamId::new(1), "it did not renumber");
+
+        // **And nothing from before the outage arrives.** The handover the note
+        // went into belonged to a conversation that has ended; what is claimable
+        // now is a different one, and it is empty.
+        let mut rx = dialling.engine.claim(after).expect("something to read");
+        let mut got = Vec::new();
+        rx.drain(&mut |message| got.push(message.to_vec()));
+
+        assert!(got.is_empty(), "a chord from before the outage arrived");
+
         drop(link);
     }
 }

@@ -681,7 +681,7 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
                 };
 
                 if let Ok(offers) = packet.decode() {
-                    engine.offered_from(&shared.shared(), link, far, &offers);
+                    engine.offered_from(&shared.shared(), link, sharing.machine(), far, &offers);
                 }
 
                 continue;

@@ -473,8 +473,22 @@ impl ws::Handler for Handler {
                         .clone()
                         .unwrap_or_else(|| format!("peer {}", self.link));
 
-                    self.engine
-                        .offered_from(&self.shared.shared(), self.link, &name, &offers);
+                    // Whose they are, which the greeting is the only place this
+                    // end could have learned: what is published has to outlive
+                    // the socket it arrived on.
+                    let machine = self
+                        .sharing
+                        .lock()
+                        .as_ref()
+                        .and_then(|sharing| sharing.machine());
+
+                    self.engine.offered_from(
+                        &self.shared.shared(),
+                        self.link,
+                        machine,
+                        &name,
+                        &offers,
+                    );
                 }
 
                 outgoing.write(peer::Sent);
