@@ -401,6 +401,16 @@ pub(crate) enum Opened {
     Channels { host: ChainHost },
     /// The effects running on a strip.
     Effects { host: ChainHost },
+    /// The ports one node out in the graph publishes, which is a run of rows in
+    /// a links window and one row until somebody opens it.
+    ///
+    /// A PipeWire global rather than anything livemix owns, which is the trade
+    /// [`WinUi::toggled`] already makes and for the same reasons: a global id
+    /// belongs to one *run* of the daemon, so what a restart puts back may be a
+    /// node opened against whatever inherited the number. What that costs is one
+    /// run of rows opened that nobody opened, against a window that follows the
+    /// screen beside it while the daemon is up.
+    Node { id: GlobalId },
 }
 
 impl Opened {
@@ -412,17 +422,28 @@ impl Opened {
     /// the shape every other eye-toggle in the application has.
     pub(crate) fn look(self, open: bool) -> (&'static str, &'static str) {
         match (self, open) {
-            (Opened::Channels { .. }, false) => ("arrows-pointing-out", "routing-open"),
-            (Opened::Channels { .. }, true) => ("arrows-pointing-in", "routing-close"),
+            // A node's ports are its channels as far as this press is concerned:
+            // the same glyphs and the same two sentences, because what is being
+            // asked is the same question about the thing on the axis.
+            (Opened::Channels { .. } | Opened::Node { .. }, false) => {
+                ("arrows-pointing-out", "routing-open")
+            }
+            (Opened::Channels { .. } | Opened::Node { .. }, true) => {
+                ("arrows-pointing-in", "routing-close")
+            }
             (Opened::Effects { .. }, false) => ("puzzle-piece", "routing-show-fx"),
             (Opened::Effects { .. }, true) => ("puzzle-piece", "routing-hide-fx"),
         }
     }
 
     /// What a browser test finds the press by.
+    ///
+    /// One id for both openings, since it is one control: which axis a press
+    /// stands on is said by where it is (`data-axis`), exactly as the routing
+    /// matrix says it.
     pub(crate) fn test(self) -> &'static str {
         match self {
-            Opened::Channels { .. } => "routing-open",
+            Opened::Channels { .. } | Opened::Node { .. } => "routing-open",
             Opened::Effects { .. } => "routing-fx",
         }
     }

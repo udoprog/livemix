@@ -524,6 +524,30 @@ pub async fn a_rule_can_be_written_in_the_manual(
 /// The patchbay demo, and the two states of a cell this test is about.
 const PATCHBAY_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay']";
 
+/// Its two axes, and what each of them is read by: livemix's own ports across
+/// the top, one column apiece until a column is opened into its channels; the
+/// graph's nodes down the side, one row apiece until a row is opened into the
+/// ports that node publishes. A head appears exactly where a run does.
+const DEMO_COLUMN: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                           [data-test='graph-column']";
+const DEMO_COLUMN_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                                [data-test='graph-head']";
+const DEMO_ROW: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                        [data-test='graph-row']";
+const DEMO_ROW_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                             [data-test='graph-node-head']";
+
+/// The press that opens one of them out. It is the same control on both axes,
+/// so which axis it stands on is the only thing that tells two of them apart.
+const OPEN_PORT: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                         [data-test='routing-open'][data-axis='port']";
+const OPEN_NODE: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                         [data-test='routing-open'][data-axis='node']";
+
+/// The crosspoints, and the ones that are a link livemix keeps.
+const DEMO_TICK: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle";
+const DEMO_ON: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle.on";
+
 /// **A link somebody else made is a third state, and pressing it adopts it.**
 ///
 /// The case this is about is the common one: a desktop, a patchbay or `pw-link`
@@ -610,15 +634,6 @@ pub async fn a_port_is_one_column_of_the_patchbay_until_it_is_opened(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const COLUMN: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
-                          [data-test='graph-column']";
-    const HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
-                        [data-test='graph-head']";
-    const OPEN: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
-                        [data-test='routing-open']";
-    const CELL: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle";
-    const ON: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle.on";
-
     driver.wait_page("page-mix").await?;
 
     driver.find_one_by(DONE).await?.click().await?;
@@ -639,41 +654,140 @@ pub async fn a_port_is_one_column_of_the_patchbay_until_it_is_opened(
     // Three inputs on the demo desk, so three columns: the stereo one is one
     // column like the two mono ones beside it, and nothing is headed, since a
     // head is what names a run of channels.
-    driver.wait_count(COLUMN, 3).await?;
-    driver.wait_count(HEAD, 0).await?;
+    driver.wait_count(DEMO_COLUMN, 3).await?;
+    driver.wait_count(DEMO_COLUMN_HEAD, 0).await?;
 
     // And exactly one of them offers the press, because only one of them has
     // anything to open.
-    driver.wait_count(OPEN, 1).await?;
+    driver.wait_count(OPEN_PORT, 1).await?;
 
     // A press on a collapsed column wires the whole port: one press, and the
     // row it was made on reaches both channels of that strip.
-    driver.wait_count(ON, 0).await?;
-    driver.press_nth(CELL, 2).await?;
-    driver.wait_count(ON, 1).await?;
+    driver.wait_count(DEMO_ON, 0).await?;
+    driver.press_nth(DEMO_TICK, 2).await?;
+    driver.wait_count(DEMO_ON, 1).await?;
 
-    driver.find_all(By::Css(OPEN)).await?[0]
+    driver.find_all(By::Css(OPEN_PORT)).await?[0]
         .scroll_into_view()
         .await?;
 
-    driver.press_nth(OPEN, 0).await?;
+    driver.press_nth(OPEN_PORT, 0).await?;
 
     // Opened, the port is its two channels under one head — and the one press
     // above shows as what it wrote: a link on each of them.
-    driver.wait_count(COLUMN, 4).await?;
-    driver.wait_count(HEAD, 1).await?;
-    driver.wait_count(ON, 2).await?;
+    driver.wait_count(DEMO_COLUMN, 4).await?;
+    driver.wait_count(DEMO_COLUMN_HEAD, 1).await?;
+    driver.wait_count(DEMO_ON, 2).await?;
 
     driver.snapshot("patchbay-opened").await?;
 
     // Put away again, and the same press takes both links away: a run that came
     // on as one thing goes off as one thing.
-    driver.press_nth(OPEN, 0).await?;
-    driver.wait_count(COLUMN, 3).await?;
-    driver.wait_count(ON, 1).await?;
+    driver.press_nth(OPEN_PORT, 0).await?;
+    driver.wait_count(DEMO_COLUMN, 3).await?;
+    driver.wait_count(DEMO_ON, 1).await?;
 
-    driver.press_nth(CELL, 2).await?;
-    driver.wait_count(ON, 0).await?;
+    driver.press_nth(DEMO_TICK, 2).await?;
+    driver.wait_count(DEMO_ON, 0).await?;
+
+    Ok(())
+}
+
+/// **And a node out in the graph is one row until it is opened**, with the
+/// pairing a press on a collapsed crosspoint writes being the natural fold.
+///
+/// The rows were one per *port* a node publishes, which is the longer axis of
+/// the two: a machine of stereo devices was a matrix as deep as it had
+/// endpoints, and patching a device into a strip was two presses in two rows
+/// that are only ever pressed together. The press is the one the columns carry,
+/// on the name that already heads the run.
+///
+/// **The fold is what makes one press on a collapsed pairing honest**: a stereo
+/// device into a stereo strip lands FL on L and FR on R, so opening either side
+/// afterwards reads back a diagonal and not a square. That is `ChannelMap::fold`'s
+/// own rule — the one the mixer applies before a map is set on a link — said
+/// over ports and channels instead of two channel layouts.
+#[tracing::instrument(skip_all)]
+pub async fn a_node_is_one_row_of_the_patchbay_until_it_is_opened(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='port-matching']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["Port matching"]).await?;
+
+    // Three nodes on the demo graph publish into this side, and each is one row:
+    // eight endpoints between them, none of which is a row of its own yet, and
+    // no heads, since a head is what names a run of ports.
+    driver.wait_count(DEMO_ROW, 3).await?;
+    driver.wait_count(DEMO_ROW_HEAD, 0).await?;
+    driver.wait_count(OPEN_NODE, 3).await?;
+
+    // The stereo strip is one column at this point too, so the first row's third
+    // cell is a whole device against a whole strip — the collapsed pairing this
+    // is about.
+    driver.wait_count(DEMO_ON, 0).await?;
+    driver.press_nth(DEMO_TICK, 2).await?;
+    driver.wait_count(DEMO_ON, 1).await?;
+
+    // Opened on both axes, the one press reads back as the diagonal: the node's
+    // first port on the strip's left, its second on the right, and the two
+    // corners it did not make left open. A square would be the device mono'd
+    // into both sides.
+    driver.press_nth(OPEN_NODE, 0).await?;
+    driver.press_nth(OPEN_PORT, 0).await?;
+
+    driver.wait_count(DEMO_ROW_HEAD, 1).await?;
+    driver.wait_count(DEMO_COLUMN, 4).await?;
+    driver.wait_count(DEMO_ON, 2).await?;
+
+    let cells = driver.find_all(By::Css(DEMO_TICK)).await?;
+
+    // Four columns now, so the first two rows are the first eight cells: the
+    // strip's two channels are the third and fourth of each.
+    ensure!(
+        cells.len() >= 8,
+        "the matrix lost its rows: {}",
+        cells.len()
+    );
+
+    for (at, on) in [(2, true), (3, false), (6, false), (7, true)] {
+        let class = cells[at].attr("class").await?;
+        let linked = class.split_whitespace().any(|class| class == "on");
+
+        ensure!(
+            linked == on,
+            "the fold wrote a square rather than a diagonal: cell {at} is {class:?}"
+        );
+    }
+
+    // The demo is well down a long page, so the rows this is about are brought
+    // into view before the camera; see the test above.
+    driver.find_all(By::Css(DEMO_ROW)).await?[0]
+        .scroll_into_view()
+        .await?;
+
+    driver.snapshot("patchbay-node-opened").await?;
+
+    // Put the node away again, and the row it comes back as is still the one
+    // that carries both links.
+    driver.press_nth(OPEN_NODE, 0).await?;
+    driver.wait_count(DEMO_ROW, 3).await?;
+    driver.wait_count(DEMO_ROW_HEAD, 0).await?;
+    driver.wait_count(DEMO_ON, 2).await?;
 
     Ok(())
 }

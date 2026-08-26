@@ -53,13 +53,15 @@ This is the same made-up machine, wired to livemix's inputs, which is the side t
 examples above are written in, since a rule naming Firefox is a rule about
 something feeding livemix.
 
-Every port a node publishes is a row, and the ticks along it are the links
-themselves: what a rule does by itself is what your hand does here.
+Each device is a row and the ticks along it are the links themselves: what a
+rule does by itself is what your hand does here.
 
-One of livemix's strips is one column until you open it out, with the press on
-the name at the head of it. A tick on a collapsed column patches the whole
-strip, which is what wiring a device into it usually means; opened, each channel
-is a column of its own and is patched separately.
+Both sides collapse. A device is one row until you open it into the ports it
+publishes, and one of livemix's strips is one column until you open it into its
+channels; the press is on the name at the head of each. A tick where two
+collapsed things meet wires them the obvious way — a stereo device into a stereo
+strip puts FL on the left and FR on the right, and either side standing alone
+reaches the whole of the other. Open a side to be exact about it.
 
 ```livemix
 patchbay
