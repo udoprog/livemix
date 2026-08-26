@@ -37,6 +37,14 @@ const DELIVER_CELL: &str = "[data-test='routing-deliver-cell'] .link-toggle";
 /// into a bus, an effect's output into a detector.
 const VOID_CELL: &str = "[data-test='routing-void']";
 
+/// The press on a run's name that opens it out into its channels. Scoped by axis
+/// and kind, since one thing is one press wherever it stands and a bus stands on
+/// both axes.
+const OPEN: &str = "[data-test='routing-open']";
+const OPEN_SOURCE_PORT: &str =
+    "[data-axis='from'][data-kind='port'] [data-test='routing-open']";
+const OPEN_DEST_PORT: &str = "[data-axis='to'][data-kind='port'] [data-test='routing-open']";
+
 /// Make `inputs` input ports and `outputs` output ports, leaving the surface
 /// locked again afterwards.
 async fn add_ports(driver: &TestDriver, inputs: usize, outputs: usize) -> Result<()> {
@@ -105,21 +113,10 @@ pub async fn a_direct_out_is_one_tick_between_two_ports(
     Ok(())
 }
 
-/// A stereo port is routed a channel at a time on both axes, so two stereo ports
-/// meet in four crosspoints and each is its own decision.
-///
-/// This is what makes a direct out a *routing* rather than a connection: a left
-/// input can be sent to a right output without touching the other three.
-#[tracing::instrument(skip_all)]
-pub async fn a_direct_out_is_routed_a_channel_at_a_time(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-    add_ports(driver, 1, 1).await?;
-
-    // Both ports made stereo, from the edit window each strip's menu opens.
-    for index in 0..2 {
+/// Make the first `count` port strips stereo, from the edit window each strip's
+/// menu opens.
+async fn make_stereo(driver: &TestDriver, count: usize) -> Result<()> {
+    for index in 0..count {
         driver
             .strip_menu(
                 &format!("{PORT_STRIPS} [data-test='strip-menu']"),
@@ -130,13 +127,84 @@ pub async fn a_direct_out_is_routed_a_channel_at_a_time(
         driver.choose("kind", "stereo").await?;
     }
 
+    Ok(())
+}
+
+/// **A stereo thing is one line until it is opened, and a tick on it routes the
+/// obvious way.**
+///
+/// Both axes were expanded a channel at a time, so a desk of stereo channels was
+/// a matrix with twice as many rows and columns as it had things in it, and the
+/// commonest routing there is — join these two — was four presses in a quadrant.
+/// It is one press now, and what it writes is `ChannelMap::AUTO`: the natural
+/// fold, which for two stereo ports is the diagonal. Opening the run afterwards
+/// is how that is read back.
+#[tracing::instrument(skip_all)]
+pub async fn a_stereo_thing_is_one_row_until_it_is_opened(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+    make_stereo(driver, 2).await?;
+
     driver.open_window("toolbar-routing").await?;
+
+    // One row against one column, whatever either of them is carrying.
+    driver.wait_count(DIRECT_CELL, 1).await?;
+    driver.wait_count(DIRECT_OFF, 1).await?;
+
+    driver.press_nth(DIRECT_CELL, 0).await?;
+    driver.wait_count(DIRECT_ON, 1).await?;
+
+    // And it is the server's, not the page's.
+    driver.reload().await?;
+    driver.wait_count(DIRECT_ON, 1).await?;
+
+    // Opened on the source alone, the one press reads as both of its channels
+    // going somewhere: the fold sends left to left and right to right.
+    driver.press_nth(OPEN_SOURCE_PORT, 0).await?;
+    driver.wait_count(DIRECT_CELL, 2).await?;
+    driver.wait_count(DIRECT_ON, 2).await?;
+
+    // Opened on both, it is the diagonal it always was, and the two corners it
+    // does not make are there to be pressed.
+    driver.press_nth(OPEN_DEST_PORT, 0).await?;
+    driver.wait_count(DIRECT_CELL, 4).await?;
+    driver.wait_count(DIRECT_ON, 2).await?;
+    driver.wait_count(DIRECT_OFF, 2).await?;
+
+    driver.snapshot("routing-opened").await?;
+
+    Ok(())
+}
+
+/// A stereo port opened out is routed a channel at a time on both axes, so two
+/// stereo ports meet in four crosspoints and each is its own decision.
+///
+/// This is what makes a direct out a *routing* rather than a connection: a left
+/// input can be sent to a right output without touching the other three.
+#[tracing::instrument(skip_all)]
+pub async fn a_direct_out_is_routed_a_channel_at_a_time(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+    make_stereo(driver, 2).await?;
+
+    driver.open_window("toolbar-routing").await?;
+
+    // Both ends opened out, which is what makes the four crosspoints exist.
+    driver.press_nth(OPEN_SOURCE_PORT, 0).await?;
+    driver.press_nth(OPEN_DEST_PORT, 0).await?;
 
     // Two by two.
     driver.wait_count(DIRECT_CELL, 4).await?;
     driver.wait_count(DIRECT_OFF, 4).await?;
 
-    // Left in to right out, and nothing else.
+    // Left in to right out, and nothing else. A pairing the natural fold does
+    // not make is exactly a hard pan, which is half of what this matrix is for.
     driver.press_nth(DIRECT_CELL, 1).await?;
     driver.wait_count(DIRECT_ON, 1).await?;
     driver.wait_count(DIRECT_OFF, 3).await?;
@@ -146,12 +214,11 @@ pub async fn a_direct_out_is_routed_a_channel_at_a_time(
 
 /// **What cannot be joined is drawn and greyed, not left out.**
 ///
-/// A window holding one input, one output and the stereo bus a fresh livemix
-/// comes up with is three rows against three columns: the bus is a source *and*
-/// a destination, and the four cells where it meets itself are pairings the
-/// model has no route for. A hole there would be read as a place the eye has
-/// lost its column; a greyed cell is an answer, and it carries the reason on its
-/// own `title`.
+/// A window holding one input, one output and the bus a fresh livemix comes up
+/// with is two rows against two columns: the bus is a source *and* a
+/// destination, and the cell where it meets itself is a pairing the model has no
+/// route for. A hole there would be read as a place the eye has lost its column;
+/// a greyed cell is an answer, and it carries the reason on its own `title`.
 #[tracing::instrument(skip_all)]
 pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
     driver: &mut TestDriver,
@@ -162,21 +229,28 @@ pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
 
     driver.open_window("toolbar-routing").await?;
 
-    // The input feeds both sides of the bus, the bus delivers both sides to the
-    // output, and the input reaches the output on its own.
-    driver.wait_count(SEND_CELL, 2).await?;
-    driver.wait_count(DELIVER_CELL, 2).await?;
+    // The input feeds the bus, the bus delivers to the output, and the input
+    // reaches the output on its own.
+    driver.wait_count(SEND_CELL, 1).await?;
+    driver.wait_count(DELIVER_CELL, 1).await?;
     driver.wait_count(DIRECT_CELL, 1).await?;
 
-    // And the bus against itself is four cells that are not decisions.
-    driver.wait_count(VOID_CELL, 4).await?;
+    // And the bus against itself is a cell that is not a decision.
+    driver.wait_count(VOID_CELL, 1).await?;
 
-    // Which are not toggles at all: there is nothing in one to press.
+    // Which is not a toggle at all: there is nothing in one to press.
     driver
         .wait_count(&format!("{VOID_CELL} .link-toggle"), 0)
         .await?;
 
     driver.snapshot("routing-matrix").await?;
+
+    // The bus is stereo, and one press opens it on **both** axes: what is opened
+    // is the thing, not the row. So the square it meets itself in grows with it.
+    driver.press_nth(OPEN, 0).await?;
+    driver.wait_count(VOID_CELL, 4).await?;
+    driver.wait_count(SEND_CELL, 2).await?;
+    driver.wait_count(DELIVER_CELL, 2).await?;
 
     Ok(())
 }
@@ -208,8 +282,8 @@ pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
     // shows: the direct crosspoint, and both sides of the one bus a fresh
     // livemix has.
     driver.wait_count(DIRECT_CELL, 1).await?;
-    driver.wait_count(SEND_CELL, 2).await?;
-    driver.wait_count(DELIVER_CELL, 2).await?;
+    driver.wait_count(SEND_CELL, 1).await?;
+    driver.wait_count(DELIVER_CELL, 1).await?;
 
     driver.snapshot("routing-filters").await?;
 
@@ -229,12 +303,12 @@ pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
     // crosspoint goes with the destinations, since it is the two of them
     // meeting.
     driver.press_nth(SHOW_BUSES, 0).await?;
-    driver.wait_count(SEND_CELL, 2).await?;
+    driver.wait_count(SEND_CELL, 1).await?;
 
     driver.press_nth(SHOW_OUTPUTS, 0).await?;
     driver.wait_count(DIRECT_CELL, 0).await?;
     driver.wait_count(DELIVER_CELL, 0).await?;
-    driver.wait_count(SEND_CELL, 2).await?;
+    driver.wait_count(SEND_CELL, 1).await?;
 
     // Two ends make a route, so the last two cannot both be given up: with the
     // outputs already off, the bar refuses to take the inputs as well.
@@ -402,7 +476,7 @@ pub async fn a_routing_window_narrows_to_one_effect(
     // Everything: the direct crosspoints, both sides of the bus, and both
     // effects.
     driver.wait_count(DIRECT_CELL, 2).await?;
-    driver.wait_count(SEND_CELL, 4).await?;
+    driver.wait_count(SEND_CELL, 2).await?;
     driver.wait_count(EFFECT, 2).await?;
 
     // Which effect the first head is about, read before narrowing: the order
@@ -430,7 +504,7 @@ pub async fn a_routing_window_narrows_to_one_effect(
     // And the titlebar's clear widens it back to the whole graph.
     driver.press_nth(CLEAR, 0).await?;
     driver.wait_count(EFFECT, 2).await?;
-    driver.wait_count(SEND_CELL, 4).await?;
+    driver.wait_count(SEND_CELL, 2).await?;
 
     Ok(())
 }

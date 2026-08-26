@@ -1092,6 +1092,10 @@ window-resize-stack = Drag to divide the dock between these panels
 matrix-from = From
 matrix-to = To
 routing-only = Open a window showing only the routes related to `{ $name }`
+# The press on a run's name that opens it out into its channels. Collapsed, a
+# tick routes the whole thing the obvious way.
+routing-open = Route each channel of this on its own
+routing-close = Route this as one thing again
 # A crosspoint where there is no route to be made. The first is the general
 # case; the other two are the two the model refuses outright.
 routing-void = No route joins these. An input feeds a bus, an output or a detector; a bus and an effect's output reach an output port.

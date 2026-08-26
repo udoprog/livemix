@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use api::{
     BusId, ChainHost, ChannelMap, Direction, Insertion, PluginId, PluginKind, PluginTap, PortId,
@@ -15,7 +15,8 @@ use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, Listener, Port};
 use crate::ui::{ContextMenu, OpenWindows, RoutingFilter, RoutingKind, RoutingKinds};
 
-/// One tick of the matrix: the two ends it joins, and which channel of each.
+/// One tick of the matrix: the two ends it joins, and which channel of each, or
+/// `None` for the whole of an end that has not been opened out.
 ///
 /// **This is the whole of what a press on a cell carries**, and it is why the
 /// presses can be made once. A press used to carry the assignment it would
@@ -31,15 +32,15 @@ pub(crate) enum Cell {
     Input {
         bus: BusId,
         port: PortId,
-        from: usize,
-        to: usize,
+        from: Option<usize>,
+        to: Option<usize>,
     },
     /// A bus channel delivered to a destination channel.
     Output {
         bus: BusId,
         port: PortId,
-        from: usize,
-        to: usize,
+        from: Option<usize>,
+        to: Option<usize>,
     },
     /// A source channel delivered straight to a destination channel, with no
     /// bus in between. Two ports rather than a bus and a port, which is the
@@ -47,8 +48,8 @@ pub(crate) enum Cell {
     Direct {
         source: PortId,
         port: PortId,
-        from: usize,
-        to: usize,
+        from: Option<usize>,
+        to: Option<usize>,
     },
     /// A source channel feeding one channel of an effect's detector.
     ///
@@ -61,8 +62,8 @@ pub(crate) enum Cell {
         host: ChainHost,
         plugin: PluginId,
         port: PortId,
-        from: usize,
-        to: usize,
+        from: Option<usize>,
+        to: Option<usize>,
     },
     /// One channel of one of an effect's outputs delivered to a destination
     /// channel. Free toggles: an output is a source like any other, so it may
@@ -72,8 +73,8 @@ pub(crate) enum Cell {
         plugin: PluginId,
         output: u8,
         port: PortId,
-        from: usize,
-        to: usize,
+        from: Option<usize>,
+        to: Option<usize>,
     },
 }
 
@@ -92,6 +93,77 @@ impl Cell {
             Cell::Tap { .. } => "routing-tap-cell",
         }
     }
+}
+
+/// The channels one end of a tick covers: the one it names, or the whole of it
+/// where it has not been opened out.
+fn span(channel: Option<usize>, width: usize) -> std::ops::Range<usize> {
+    match channel {
+        Some(channel) => channel..channel + 1,
+        None => 0..width,
+    }
+}
+
+/// Whether any of the assignments a tick covers is made, which is what draws it
+/// as connected.
+fn any(map: ChannelMap, from: Option<usize>, to: Option<usize>, widths: (usize, usize)) -> bool {
+    span(from, widths.0).any(|f| span(to, widths.1).any(|t| map.get(f, t)))
+}
+
+/// One tick's rectangle of assignments, written on or off.
+///
+/// **Filling means the natural fold restricted to the rectangle.** A tick
+/// covering more than one assignment is asking for the obvious route between the
+/// two things, not for every pairing inside it: a whole stereo port against a
+/// whole stereo bus is a diagonal, and filling the square would put both sides
+/// of the source on both sides of the destination.
+///
+/// Where the fold has nothing in the rectangle at all — the third channel of a
+/// wide source against a narrower destination, say — the whole of it is filled
+/// instead, because a press has to do something. That fallback is also what
+/// makes an opened cell off the diagonal work: one assignment the fold does not
+/// make is exactly a hard pan, which is half of what this matrix is for.
+fn write(
+    map: ChannelMap,
+    from: Option<usize>,
+    to: Option<usize>,
+    widths: (usize, usize),
+    on: bool,
+) -> ChannelMap {
+    let fold = ChannelMap::fold(widths.0, widths.1);
+    let natural = any(fold, from, to, widths);
+
+    let mut out = map;
+
+    for f in span(from, widths.0) {
+        for t in span(to, widths.1) {
+            out = out.with(f, t, on && (!natural || fold.get(f, t)));
+        }
+    }
+
+    out
+}
+
+/// The map a press on one tick writes, read against what that route is
+/// delivering now.
+fn toggled(
+    shown: ChannelMap,
+    from: Option<usize>,
+    to: Option<usize>,
+    widths: (usize, usize),
+) -> ChannelMap {
+    let on = !any(shown, from, to, widths);
+
+    // **Both ends whole, so the tick is the whole route**: `AUTO` rather than
+    // the fold written out, because `AUTO` *is* the fold and is also unset — a
+    // port widened later then routes its new channel, where an explicit map
+    // would leave it silent. `NONE` the other way, since off here is a chosen
+    // `0` as it is everywhere else.
+    if from.is_none() && to.is_none() {
+        return if on { ChannelMap::AUTO } else { ChannelMap::NONE };
+    }
+
+    write(shown, from, to, widths, on)
 }
 
 /// One end of a route: something the matrix gives an axis entry to.
@@ -115,9 +187,9 @@ enum End {
 /// One line of an axis: a row of the matrix, or a column of it.
 struct Line {
     /// What this line is an end of, and which of that end's channels it stands
-    /// for.
+    /// for — or the whole of it, where the run has not been opened out.
     end: End,
-    channel: usize,
+    channel: Option<usize>,
     /// How many channels that end carries, which is what a [`ChannelMap`] on a
     /// route to or from it is resolved against. Kept on the line so a cell can
     /// be read without looking either end up again.
@@ -148,14 +220,33 @@ impl RunKind {
     }
 }
 
+/// A thing on an axis that can be opened out into its channels.
+///
+/// An effect is named by its plugin alone, which is enough: a `PluginId` is
+/// drawn at random and is unique across every chain. The answer is the thing's
+/// and not the axis's, so a bus opened as a destination is opened as a source
+/// too — which is what somebody opening a bus is asking about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Opened {
+    Port(PortId),
+    Bus(BusId),
+    Effect(PluginId),
+}
+
 /// One thing on an axis, and the lines it is made of.
 ///
-/// **A stereo thing is named once, over the channels it is made of.** "Main L"
+/// **A thing is one line until it is opened.** Both axes used to be expanded a
+/// channel at a time, so a desk of stereo channels was a matrix with twice as
+/// many rows and columns as it had things in it, and the commonest routing there
+/// is — join these two, the obvious way — was four presses in a quadrant. A
+/// collapsed line stands for the whole of its end, and a tick on one writes
+/// `ChannelMap::AUTO`; see [`toggled`].
+///
+/// **Opened, the thing is named once over the channels it is made of.** "Main L"
 /// beside "Main R" is the name read twice and the side read last, where what is
 /// being picked between those two columns is which side of one bus. So the name
 /// stands over the run as one band, and each channel is left saying only which
-/// of them it is. A run of one has nothing to group: its band *is* its line, so
-/// it keeps its name and no head is drawn over it.
+/// of them it is.
 ///
 /// See `.matrix-shade`, which is what makes a run one rectangle in that thing's
 /// colour rather than a row of bands the same colour.
@@ -166,13 +257,18 @@ struct Run {
     style: Style,
     /// Whether the run is named once over its lines rather than by them.
     ///
-    /// **An effect always is**, where a port or a bus is only once there is more
-    /// than one channel under it: an effect is named after the strip it runs on
-    /// and its kind, which an output's own name ("Dry") cannot carry, and it is
-    /// the one thing on an axis with settings of its own.
+    /// **An effect always is**, where a port or a bus is only once it has been
+    /// opened: an effect is named after the strip it runs on and its kind, which
+    /// an output's own name ("Dry") cannot carry, and it is the one thing on an
+    /// axis with settings of its own.
     head: bool,
     /// What a press on the run narrows the window to.
     filter: Option<RoutingFilter>,
+    /// What opening it out would name, or `None` where there is nothing to open:
+    /// one channel.
+    open: Option<Opened>,
+    /// Whether it is opened out at the moment.
+    opened: bool,
     /// What its head carries besides the name; see [`Routing::effect_actions`].
     /// Set on an effect's *outputs* alone, so the one effect does not offer the
     /// same controls twice from two axes.
@@ -192,52 +288,80 @@ struct Actions {
 
 impl Run {
     /// A port, on the axis its direction puts it on.
-    fn port(port: &Port, direction: Direction) -> Self {
+    fn port(port: &Port, direction: Direction, opened: bool) -> Self {
         let width = port.kind.channels();
+        let opened = opened && width > 1;
+
+        let lines = if opened {
+            port.channels()
+                .map(|channel| Line {
+                    end: End::Port(port.id),
+                    channel: Some(channel),
+                    width,
+                    label: port.channel_side(channel),
+                    source: SampleSource::Port(port.id),
+                })
+                .collect()
+        } else {
+            vec![Line {
+                end: End::Port(port.id),
+                channel: None,
+                width,
+                label: port.name.clone(),
+                source: SampleSource::Port(port.id),
+            }]
+        };
 
         Self {
             kind: RunKind::Port,
             name: port.name.clone(),
             style: port.style,
-            head: width > 1,
+            head: opened,
             filter: Some(RoutingFilter::port(direction, port.id)),
+            open: (width > 1).then_some(Opened::Port(port.id)),
+            opened,
             actions: None,
-            lines: port
-                .channels()
-                .map(|channel| Line {
-                    end: End::Port(port.id),
-                    channel,
-                    width,
-                    label: port.channel_side(channel),
-                    source: SampleSource::Port(port.id),
-                })
-                .collect(),
+            lines,
         }
     }
 
     /// A bus, which is the same run on either axis: the mix on the way in, what
     /// it delivers on the way out. Both sides of it are its own channels, so
     /// there is one shape to build.
-    fn bus(bus: &Bus) -> Self {
+    fn bus(bus: &Bus, opened: bool) -> Self {
         let width = bus.kind.channels();
+        let opened = opened && width > 1;
+
+        let lines = if opened {
+            bus.channels()
+                .map(|channel| Line {
+                    end: End::Bus(bus.id),
+                    channel: Some(channel),
+                    width,
+                    label: bus.channel_side(channel),
+                    source: SampleSource::Bus(bus.id),
+                })
+                .collect()
+        } else {
+            vec![Line {
+                end: End::Bus(bus.id),
+                channel: None,
+                width,
+                label: bus.name.clone(),
+                source: SampleSource::Bus(bus.id),
+            }]
+        };
 
         Self {
             kind: RunKind::Bus,
             name: bus.name.clone(),
             style: bus.style,
-            head: width > 1,
+            head: opened,
             filter: Some(RoutingFilter::bus(bus.id)),
+            open: (width > 1).then_some(Opened::Bus(bus.id)),
+            opened,
             actions: None,
-            lines: bus
-                .channels()
-                .map(|channel| Line {
-                    end: End::Bus(bus.id),
-                    channel,
-                    width,
-                    label: bus.channel_side(channel),
-                    source: SampleSource::Bus(bus.id),
-                })
-                .collect(),
+            lines,
         }
     }
 }
@@ -435,6 +559,13 @@ pub(crate) enum Msg {
     /// much of the graph a window is drawing is the window's, so it survives
     /// being closed and comes back with it.
     ToggleKind(RoutingKind),
+    /// Open one thing on an axis out into its channels, or put them back.
+    ///
+    /// **Kept here and stored nowhere**, unlike the kinds beside it: what a
+    /// window is *drawing* travels with the session, where how far one of them
+    /// has been unfolded is working state. Same answer the DSP panel's groups
+    /// and the analyzer's sections give, and for the same reason.
+    ToggleOpen(Opened),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -489,6 +620,8 @@ pub(crate) struct Routing {
     /// map against the model on every render, which is the work this is here to
     /// avoid.
     presses: RefCell<HashMap<Cell, Callback<()>>>,
+    /// What has been opened out into its channels; see [`Msg::ToggleOpen`].
+    open: HashSet<Opened>,
     /// The effect whose menu is up, and where the pointer was when it was asked
     /// for. Placed at the pointer rather than anchored, for the reason a lane's
     /// menu is: a matrix is scrolled, so a row's *layout* box can be a long way
@@ -532,6 +665,7 @@ impl Component for Routing {
             open_windows,
             _open_windows_handle,
             presses: RefCell::new(HashMap::new()),
+            open: HashSet::new(),
             menu: None,
         }
     }
@@ -621,6 +755,13 @@ impl Component for Routing {
                 ctx.props().onkinds.emit(kinds);
                 false
             }
+            Msg::ToggleOpen(what) => {
+                if !self.open.remove(&what) {
+                    self.open.insert(what);
+                }
+
+                true
+            }
             // What the assignment *is* is read here rather than carried here:
             // the press names its cell, and the map it edits is whatever the
             // model says the moment it arrives. See [`Cell`].
@@ -641,8 +782,8 @@ impl Component for Routing {
                         return false;
                     };
 
-                    let shown = source.direct_delivery(port);
-                    let channels = shown.with(from, to, !shown.get(from, to));
+                    let widths = (source.kind.channels(), port.kind.channels());
+                    let channels = toggled(source.direct_delivery(port), from, to, widths);
                     let (source_id, port_id) = (source.id, port.id);
 
                     drop(buses);
@@ -671,6 +812,7 @@ impl Component for Routing {
                     };
 
                     let width = source.kind.channels();
+                    let widths = (width, effect.width);
 
                     drop(buses);
                     drop(ports);
@@ -680,15 +822,22 @@ impl Component for Routing {
                     // key: one detector has one source, so this cell is the
                     // whole of the new one. See `Cell::Key`.
                     let channels = if effect.sidechain.port == port {
-                        let shown = effect.sidechain.channels.resolve(width, effect.width);
-                        shown.with(from, to, !shown.get(from, to))
+                        toggled(effect.sidechain.channels.resolve(width, effect.width), from, to, widths)
+                    } else if from.is_none() && to.is_none() {
+                        ChannelMap::AUTO
                     } else {
-                        ChannelMap::NONE.with(from, to, true)
+                        write(ChannelMap::NONE, from, to, widths, true)
                     };
 
                     // Unticking the last cell is how a key is broken, exactly as
-                    // it is for every other route here.
-                    let sidechain = if channels.is_empty(width, effect.width) {
+                    // it is for every other route here. Asked of the *resolved*
+                    // map: `AUTO` has no bits set and is the natural fold, so an
+                    // unresolved one reads as silence and would break the key
+                    // the press had just made.
+                    let sidechain = if channels
+                        .resolve(width, effect.width)
+                        .is_empty(width, effect.width)
+                    {
                         Sidechain::NONE
                     } else {
                         Sidechain::new(port, effect.sidechain.insertion, channels)
@@ -713,13 +862,13 @@ impl Component for Routing {
                         return false;
                     };
 
-                    let width = to_port.kind.channels();
+                    let widths = (effect.width, to_port.kind.channels());
 
                     drop(buses);
                     drop(ports);
 
-                    let shown = tap_delivery(&effect, output, port, width);
-                    let channels = shown.with(from, to, !shown.get(from, to));
+                    let shown = tap_delivery(&effect, output, port, widths.1);
+                    let channels = toggled(shown, from, to, widths);
 
                     self.global
                         .set_plugin_tap(host, plugin, output, port, channels);
@@ -735,9 +884,15 @@ impl Component for Routing {
                     return false;
                 };
 
-                let shown = match cell {
-                    Cell::Input { .. } => bus.input_delivery(port),
-                    _ => bus.output_delivery(port),
+                let (shown, widths) = match cell {
+                    Cell::Input { .. } => (
+                        bus.input_delivery(port),
+                        (port.kind.channels(), bus.kind.channels()),
+                    ),
+                    _ => (
+                        bus.output_delivery(port),
+                        (bus.kind.channels(), port.kind.channels()),
+                    ),
                 };
 
                 let (from, to) = match cell {
@@ -745,7 +900,7 @@ impl Component for Routing {
                     _ => return false,
                 };
 
-                let channels = shown.with(from, to, !shown.get(from, to));
+                let channels = toggled(shown, from, to, widths);
                 let (bus_id, port_id) = (bus.id, port.id);
 
                 drop(buses);
@@ -947,7 +1102,11 @@ impl Routing {
                     continue;
                 }
 
-                runs.push(Run::port(port, Direction::Input));
+                runs.push(Run::port(
+                    port,
+                    Direction::Input,
+                    self.opened(Opened::Port(port.id)),
+                ));
             }
         }
 
@@ -959,12 +1118,12 @@ impl Routing {
                     continue;
                 }
 
-                runs.push(Run::bus(bus));
+                runs.push(Run::bus(bus, self.opened(Opened::Bus(bus.id))));
             }
         }
 
         for effect in effects {
-            runs.push(self.effect_outs(effect));
+            runs.push(self.effect_outs(effect, self.opened(Opened::Effect(effect.id))));
         }
 
         runs
@@ -988,13 +1147,13 @@ impl Routing {
                     continue;
                 }
 
-                runs.push(Run::bus(bus));
+                runs.push(Run::bus(bus, self.opened(Opened::Bus(bus.id))));
             }
         }
 
         for effect in effects {
             if dsp::descriptor(effect.kind).takes_sidechain() {
-                runs.push(self.effect_key(effect));
+                runs.push(self.effect_key(effect, self.opened(Opened::Effect(effect.id))));
             }
         }
 
@@ -1008,7 +1167,11 @@ impl Routing {
                     continue;
                 }
 
-                runs.push(Run::port(port, Direction::Output));
+                runs.push(Run::port(
+                    port,
+                    Direction::Output,
+                    self.opened(Opened::Port(port.id)),
+                ));
             }
         }
 
@@ -1017,31 +1180,32 @@ impl Routing {
 
     /// An effect's outputs, which are sources.
     ///
-    /// **An output is a channel somebody routes, and every channel of it is a
-    /// line.** A reverb's dry and its wet go to different places, which is the
-    /// whole reason for having both, and each side of either of them is its own
-    /// decision.
-    fn effect_outs(&self, effect: &Effect) -> Run {
+    /// **An output is a line whether or not the effect is opened**: a reverb's
+    /// dry and its wet go to different places, which is the whole reason for
+    /// having both, so they are two things rather than two channels of one.
+    /// Opening an effect is opening its *channels*, exactly as for a port.
+    fn effect_outs(&self, effect: &Effect, opened: bool) -> Run {
         let outs = dsp::descriptor(effect.kind).outputs;
+        let opened = opened && effect.width > 1;
 
         let lines = outs
             .iter()
             .enumerate()
             .flat_map(|(index, out)| {
                 let output = index as u8;
+                let channels = if opened { effect.width } else { 1 };
 
-                (0..effect.width).map(move |channel| (output, out, channel))
+                (0..channels).map(move |channel| (output, out, opened.then_some(channel)))
             })
             .map(|(output, out, channel)| Line {
                 end: End::Out(effect.host, effect.id, output),
                 channel,
                 width: effect.width,
-                // What this line is: the output, and which side of it where the
-                // effect is carrying more than one channel.
-                label: if effect.width > 1 {
-                    format!("{} {}", out.name, effect.side(channel))
-                } else {
-                    out.name.to_owned()
+                // What this line is: the output, and which side of it once the
+                // effect has been opened out.
+                label: match channel {
+                    Some(channel) => format!("{} {}", out.name, effect.side(channel)),
+                    None => out.name.to_owned(),
                 },
                 source: SampleSource::PluginOut(effect.host, effect.id, output),
             })
@@ -1053,6 +1217,8 @@ impl Routing {
             style: effect.style,
             head: true,
             filter: Some(RoutingFilter::effect(effect.host, effect.id)),
+            open: (effect.width > 1).then_some(Opened::Effect(effect.id)),
+            opened,
             actions: Some(Actions {
                 host: effect.host,
                 plugin: effect.id,
@@ -1063,25 +1229,45 @@ impl Routing {
     }
 
     /// An effect's detector, which is a destination.
-    fn effect_key(&self, effect: &Effect) -> Run {
-        Run {
-            kind: RunKind::Effect,
-            name: self.effect_name(effect),
-            style: effect.style,
-            head: true,
-            filter: Some(RoutingFilter::effect(effect.host, effect.id)),
-            actions: None,
-            lines: (0..effect.width)
+    fn effect_key(&self, effect: &Effect, opened: bool) -> Run {
+        let opened = opened && effect.width > 1;
+
+        let lines = if opened {
+            (0..effect.width)
                 .map(|channel| Line {
                     end: End::Key(effect.host, effect.id),
-                    channel,
+                    channel: Some(channel),
                     width: effect.width,
                     label: effect.side(channel),
                     // A detector is not metered: what it hears is the strip
                     // feeding it, which has a bar of its own on the row.
                     source: SampleSource::None,
                 })
-                .collect(),
+                .collect()
+        } else {
+            vec![Line {
+                end: End::Key(effect.host, effect.id),
+                channel: None,
+                width: effect.width,
+                label: effect.kind.tag().to_owned(),
+                source: SampleSource::None,
+            }]
+        };
+
+        Run {
+            kind: RunKind::Effect,
+            name: self.effect_name(effect),
+            style: effect.style,
+            head: true,
+            filter: Some(RoutingFilter::effect(effect.host, effect.id)),
+            // Opened out with its outputs, and by the one press on their head:
+            // an effect is one thing, and its detector and its outputs are the
+            // same channels of it. The press is on the head every effect has;
+            // see [`Run::open`].
+            open: None,
+            opened,
+            actions: None,
+            lines,
         }
     }
 
@@ -1129,7 +1315,14 @@ impl Routing {
         }
     }
 
-    /// Whether the route a tick stands for is carrying this pairing of channels.
+    /// Whether the route a tick stands for is carrying any of the assignments
+    /// that tick covers, which is one where both ends are opened out and the
+    /// whole rectangle behind it where either is not.
+    ///
+    /// The two widths are the *lines'* own, and they are the right pair for
+    /// every kind of cell by construction: a line is one end of a route, so the
+    /// source line's width is the map's `from` and the destination line's is its
+    /// `to`, whichever of the five kinds the crossing turned out to be.
     fn ticked(
         &self,
         cell: Cell,
@@ -1145,71 +1338,60 @@ impl Routing {
                 .find(|effect: &&Effect| effect.host == host && effect.id == id)
         };
 
-        match cell {
-            Cell::Input {
-                bus,
-                port,
-                from: a,
-                to: b,
-            } => {
+        let widths = (from.width, to.width);
+
+        let map = match cell {
+            Cell::Input { bus, port, .. } => {
                 let (Some(bus), Some(port)) = (buses.get(&bus), ports.get(&port)) else {
                     return false;
                 };
 
-                bus.input_delivery(port).get(a, b)
+                bus.input_delivery(port)
             }
-            Cell::Output {
-                bus,
-                port,
-                from: a,
-                to: b,
-            } => {
+            Cell::Output { bus, port, .. } => {
                 let (Some(bus), Some(port)) = (buses.get(&bus), ports.get(&port)) else {
                     return false;
                 };
 
-                bus.output_delivery(port).get(a, b)
+                bus.output_delivery(port)
             }
-            Cell::Direct {
-                source,
-                port,
-                from: a,
-                to: b,
-            } => {
+            Cell::Direct { source, port, .. } => {
                 let (Some(source), Some(port)) = (ports.get(&source), ports.get(&port)) else {
                     return false;
                 };
 
-                source.direct_delivery(port).get(a, b)
+                source.direct_delivery(port)
             }
             Cell::Key {
-                host,
-                plugin,
-                port,
-                from: a,
-                to: b,
+                host, plugin, port, ..
             } => {
                 let Some(effect) = effect(host, plugin) else {
                     return false;
                 };
 
-                key_delivery(effect, port, from.width).get(a, b)
+                key_delivery(effect, port, widths.0)
             }
             Cell::Tap {
                 host,
                 plugin,
                 output,
                 port,
-                from: a,
-                to: b,
+                ..
             } => {
                 let Some(effect) = effect(host, plugin) else {
                     return false;
                 };
 
-                tap_delivery(effect, output, port, to.width).get(a, b)
+                tap_delivery(effect, output, port, widths.1)
             }
-        }
+        };
+
+        any(map, from.channel, to.channel, widths)
+    }
+
+    /// Whether one thing on an axis is opened out into its channels.
+    fn opened(&self, what: Opened) -> bool {
+        self.open.contains(&what)
     }
 
     /// Where a press on a run narrows the window to, if anywhere.
@@ -1247,7 +1429,7 @@ impl Routing {
                     <span class="name">{run.name.clone()}</span>
                 </Channel>
 
-                {self.effect_actions(ctx, run)}
+                {self.extras(ctx, run, true)}
             </section>
         }
     }
@@ -1272,7 +1454,7 @@ impl Routing {
                     {run.name.clone()}
                 </Channel>
 
-                {self.effect_actions(ctx, run)}
+                {self.extras(ctx, run, true)}
             </section>
         }
     }
@@ -1305,6 +1487,8 @@ impl Routing {
                 >
                     <span class="name">{line.label.clone()}</span>
                 </Channel>
+
+                {self.extras(ctx, run, false)}
             </section>
         }
     }
@@ -1335,6 +1519,8 @@ impl Routing {
                 >
                     {line.label.clone()}
                 </Channel>
+
+                {self.extras(ctx, run, false)}
             </section>
         }
     }
@@ -1350,20 +1536,68 @@ impl Routing {
     /// On its outputs' head alone, since an effect stands on both axes and one
     /// control offered twice is two ways to one answer. That head is also the
     /// one every effect has: a plugin without a detector has no column.
-    fn effect_actions(&self, ctx: &Context<Self>, run: &Run) -> Html {
-        let Some(Actions {
-            host,
-            plugin,
-            in_chain,
-        }) = run.actions
-        else {
-            return Html::default();
-        };
+    ///
+    /// Drawn beside the press that opens the run out, which every kind of run
+    /// has; `in_head` says whether this is the cell carrying the run's *name*,
+    /// which is where that press belongs — the head where there is one, the
+    /// line's own band where the run is collapsed to one.
+    fn extras(&self, ctx: &Context<Self>, run: &Run, in_head: bool) -> Html {
+        let open = (in_head == run.head).then(|| self.open_press(ctx, run)).flatten();
 
-        let link = ctx.link();
+        let effect = in_head.then(|| self.effect_actions(ctx, run)).flatten();
+
+        if open.is_none() && effect.is_none() {
+            return Html::default();
+        }
 
         html! {
             <div class="matrix-actions">
+                {open}
+                {effect}
+            </div>
+        }
+    }
+
+    /// The press that opens one run out into its channels, or puts them back.
+    ///
+    /// Nothing at all where there is one channel: a mono port is already the
+    /// whole of itself, and a control that can only say what is already true is
+    /// one more thing in a column of names.
+    fn open_press(&self, ctx: &Context<Self>, run: &Run) -> Option<Html> {
+        let what = run.open?;
+
+        let (icon, title) = if run.opened {
+            ("arrows-pointing-in", "routing-close")
+        } else {
+            ("arrows-pointing-out", "routing-open")
+        };
+
+        Some(html! {
+            <button
+                type="button"
+                class="matrix-open"
+                data-test="routing-open"
+                aria-pressed={run.opened.to_string()}
+                title={self.l10n.text(title)}
+                onclick={ctx.link().callback(move |_: MouseEvent| Msg::ToggleOpen(what))}
+            >
+                <span class={classes!("icon", icon)} />
+            </button>
+        })
+    }
+
+    /// The controls an effect's head carries; see [`Routing::extras`].
+    fn effect_actions(&self, ctx: &Context<Self>, run: &Run) -> Option<Html> {
+        let Actions {
+            host,
+            plugin,
+            in_chain,
+        } = run.actions?;
+
+        let link = ctx.link();
+
+        Some(html! {
+            <>
                 // **Whether the strip carries on with what this effect
                 // produced.** Beside its name rather than among the ticks,
                 // because it is not a routing: it is the one thing about an
@@ -1406,8 +1640,8 @@ impl Routing {
                 >
                     <span class="icon ellipsis-horizontal" />
                 </button>
-            </div>
-        }
+            </>
+        })
     }
 
     /// Every effect there is, in the order the strips holding them are read

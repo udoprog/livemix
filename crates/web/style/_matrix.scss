@@ -151,13 +151,64 @@
     }
 }
 
-// The `⋯` on a head that has settings behind it, which is an effect's: it is the
-// one thing on an axis that is more than a name. It stands under the name rather
-// than beside it, since a head is a column either way round and the name is what
-// the run is read by.
+// What the cell carrying a run's name carries besides it: the press that opens
+// the run out into its channels, and on an effect the two controls its section
+// title used to hold.
+//
+// **Across in a row head, down in a column head.** A matrix is dozens of rows,
+// so a control on a line of its own under every name would double the height of
+// the whole window; a column head is one row for the whole matrix and has the
+// height already, and reading *across* there would widen a column that is
+// deliberately as narrow as the ticks under it.
 .matrix-actions {
+    display: flex;
     flex: 0 0 auto;
-    align-self: center;
+    align-items: center;
+    justify-content: center;
+    gap: $padding-sm;
+}
+
+.matrix-side,
+.matrix-group-side {
+    &:has(> .matrix-actions) {
+        flex-direction: row;
+        align-items: center;
+        justify-content: flex-end;
+        gap: $padding-sm;
+
+        // The cell gives its padding up to the band it holds (see
+        // `.matrix-shade:has(channel)`), so the controls beside it would
+        // otherwise sit against the edge of the colour.
+        padding-inline-end: $padding-sm;
+
+        > channel {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+    }
+}
+
+// The press that opens a run out into its channels. A glyph and not a button
+// with a ground: it stands *inside* a name cell painted in the strip's own
+// colour, and a second rectangle in there is a control competing with the name
+// for what the row is read by.
+.matrix-open {
+    @include bare-button;
+    @include pressable;
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    height: $font-size-sm;
+    aspect-ratio: 1;
+    border-radius: $border-radius-sm;
+    opacity: 0.6;
+
+    &:hover,
+    &[aria-pressed='true'] {
+        opacity: 1;
+    }
 }
 
 // The top-left cell, which names the matrix rather than a column. At the foot of
