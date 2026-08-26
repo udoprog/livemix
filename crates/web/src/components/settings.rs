@@ -217,6 +217,8 @@ pub(crate) enum Msg {
     AddMidiDevice(String),
     /// What livemix does with what one device sends.
     SetMidiRole(api::MidiDeviceId, api::MidiRole),
+    /// Whether livemix tells one device where its controls are.
+    SetMidiFeedback(api::MidiDeviceId, bool),
     /// Stop listening to one.
     RemoveMidiDevice(api::MidiDeviceId),
     /// Change which strips the mixer shows, or how many of each at a time.
@@ -796,6 +798,9 @@ impl Component for Settings {
                     // second name to keep in step with the first.
                     name: None,
                     role: api::MidiRole::default(),
+                    // Off until somebody says the hardware has something to
+                    // move; see `api::MidiDevice::feedback`.
+                    feedback: false,
                 };
 
                 if let Some(payload) = device.encode() {
@@ -808,31 +813,22 @@ impl Component for Settings {
 
                 true
             }
-            Msg::SetMidiRole(id, role) => {
-                let key = api::MidiDevice::key(id);
-
-                let Some(mut device) = self
-                    .global
-                    .configs()
-                    .borrow()
-                    .get(&key)
-                    .and_then(api::MidiDevice::decode)
-                else {
-                    return false;
-                };
-
+            Msg::SetMidiRole(id, role) => self.edit_midi_device(id, |device| {
                 if device.role == role {
                     return false;
                 }
 
                 device.role = role;
-
-                if let Some(payload) = device.encode() {
-                    self.global.set_config(key, payload, api::MidiDevice::SCOPE);
+                true
+            }),
+            Msg::SetMidiFeedback(id, feedback) => self.edit_midi_device(id, |device| {
+                if device.feedback == feedback {
+                    return false;
                 }
 
+                device.feedback = feedback;
                 true
-            }
+            }),
             Msg::RemoveMidiDevice(id) => {
                 self.global
                     .remove_config(api::MidiDevice::key(id), api::MidiDevice::SCOPE);
@@ -2127,6 +2123,28 @@ impl Settings {
             let role = link.callback(move |role| Msg::SetMidiRole(id, role));
             let remove = link.callback(move |_: MouseEvent| Msg::RemoveMidiDevice(id));
 
+            // Only on a surface: a port is a channel, and what a channel carries
+            // is the mix's business rather than something to be told about. Held
+            // through a role change rather than cleared, because somebody who
+            // switches a device to a port and back has not changed their mind
+            // about whether it has motors.
+            let feedback = (device.role == api::MidiRole::Surface).then(|| {
+                let on = device.feedback;
+                let toggle = link.callback(move |_: MouseEvent| Msg::SetMidiFeedback(id, !on));
+
+                html! {
+                    <button
+                        class={classes!("btn", on.then_some("pressed"))}
+                        data-test="midi-feedback"
+                        aria-pressed={on.to_string()}
+                        title={self.l10n.text("midi-feedback-hint")}
+                        onclick={toggle}
+                    >
+                        {self.l10n.text("midi-feedback")}
+                    </button>
+                }
+            });
+
             let roles = api::MidiRole::ALL.into_iter().map(|which| {
                 let role = role.clone();
 
@@ -2158,6 +2176,7 @@ impl Settings {
 
                     <span class="form-value segmented">
                         {for roles}
+                        {feedback}
 
                         <button
                             class="btn"
@@ -2237,6 +2256,39 @@ impl Settings {
     /// reason the other pages read theirs: a settings page is drawn when
     /// somebody opens it, and a device is a row that changes when a person
     /// changes it.
+    ///
+    /// One editor for every field of a device, because they are one gesture
+    /// apiece and the same three steps either way: read the row back, move one
+    /// thing, write the whole row. Answers whether anything moved, so a press
+    /// that changes nothing is not a write and not a redraw.
+    fn edit_midi_device(
+        &self,
+        id: api::MidiDeviceId,
+        edit: impl FnOnce(&mut api::MidiDevice) -> bool,
+    ) -> bool {
+        let key = api::MidiDevice::key(id);
+
+        let Some(mut device) = self
+            .global
+            .configs()
+            .borrow()
+            .get(&key)
+            .and_then(api::MidiDevice::decode)
+        else {
+            return false;
+        };
+
+        if !edit(&mut device) {
+            return false;
+        }
+
+        if let Some(payload) = device.encode() {
+            self.global.set_config(key, payload, api::MidiDevice::SCOPE);
+        }
+
+        true
+    }
+
     fn midi_devices(&self) -> Vec<(api::MidiDeviceId, api::MidiDevice)> {
         self.global
             .configs()

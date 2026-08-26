@@ -772,8 +772,139 @@ pub(crate) fn restate_dcas(
     not(any(unix, test, feature = "bench")),
     allow(dead_code, reason = "only a graph has an ear to listen with")
 )]
-pub(crate) fn deliver_surfaces(mixer: &mut Processor, shared: &SharedState<'_>) {
-    mixer.drain_ears(&mut |device, data| shared.on_midi_message(device, data));
+pub(crate) fn deliver_surfaces(
+    feedback: &mut Feedback,
+    mixer: &mut Processor,
+    shared: &SharedState<'_>,
+) {
+    mixer.drain_ears(&mut |device, data| {
+        shared.on_midi_message(device, data);
+
+        // Before the mix has been asked where the control now is, and
+        // deliberately: what the surface just said is where the surface already
+        // has it, so this is what stops the answer going back out. See
+        // [`note_heard`].
+        note_heard(feedback, shared, data);
+
+        let _ = device;
+    });
+}
+
+/// What each mapping's control was last reported to its surface as.
+///
+/// Held by the caller for the reason [`TrackScratch`] is: this runs on every
+/// control-plane pass, and most passes move nothing.
+///
+/// **The comparison is the whole mechanism.** A fader drag is one gesture and a
+/// hundred and twenty messages down a 31250-baud wire is a surface that lags a
+/// second behind the hand — so what goes out is the *difference*, and a pass
+/// that finds every control where it left it says nothing at all. That is also
+/// what makes a poll acceptable where the plan said "on change": noticing a
+/// change by looking is still only telling the surface about changes.
+#[derive(Default)]
+pub(crate) struct Feedback {
+    told: HashMap<api::MidiBindingId, u8>,
+}
+
+/// Tell every control surface with motors where the controls it drives are.
+///
+/// **Between cycles, like [`deliver_surfaces`] and for the same reason**: what
+/// a control is worth is the model's, and reading the model takes a lock. What
+/// comes out of here is bytes in a buffer the cycle publishes.
+///
+/// Only where a value means a *position*. An endless encoder has none — its
+/// messages say "one step that way", so a value sent to one would be read as a
+/// step and the surface would walk the control across the room. The three modes
+/// with a position are the three that are told.
+#[cfg_attr(
+    not(any(unix, test, feature = "bench")),
+    allow(dead_code, reason = "only a graph has a port to speak on")
+)]
+pub(crate) fn deliver_feedback(
+    feedback: &mut Feedback,
+    mixer: &mut Processor,
+    shared: &SharedState<'_>,
+) {
+    if mixer.mouths.is_empty() {
+        return;
+    }
+
+    let mut live = HashSet::new();
+
+    for (id, mapping) in shared.midi_mappings() {
+        let value = match mapping.mode {
+            api::MidiMode::Absolute | api::MidiMode::Toggle | api::MidiMode::Momentary => {
+                let Some((position, (min, max))) = shared.control_position(mapping.control) else {
+                    // A mapping onto a strip that has gone. Nothing to say about
+                    // it, and nothing to remember either: if it comes back, the
+                    // surface is told then.
+                    continue;
+                };
+
+                seven_bit(position, min, max)
+            }
+            // See above: an encoder has no position to be told about.
+            api::MidiMode::RelativeTwos
+            | api::MidiMode::RelativeSigned
+            | api::MidiMode::RelativeOffset => continue,
+        };
+
+        live.insert(id);
+
+        if feedback.told.get(&id) == Some(&value) {
+            continue;
+        }
+
+        // A device with no mouth is one with motors switched off, and `tell`
+        // saying so is what stops this remembering a message that never went.
+        if mixer.tell(mapping.device, &message(&mapping.trigger, value)) {
+            feedback.told.insert(id, value);
+        }
+    }
+
+    // A mapping that has been cleared, or one whose control has gone: forgotten
+    // rather than kept, so a mapping made onto the same binding later is told
+    // where things are rather than compared against what the last one said.
+    feedback.told.retain(|id, _| live.contains(id));
+}
+
+/// What was said to a surface, so the next pass knows whether to say it again.
+///
+/// Recorded when a message *arrives* as well as when one is sent, which is what
+/// stops a knob being answered with what it just said: moving a fader from the
+/// surface moves the mix to exactly where the surface already has it, and a
+/// message going back would be livemix and the desk each telling the other
+/// something neither needed to hear.
+#[cfg_attr(
+    not(any(unix, test, feature = "bench")),
+    allow(dead_code, reason = "only a graph has an ear to listen with")
+)]
+pub(crate) fn note_heard(feedback: &mut Feedback, shared: &SharedState<'_>, data: &[u8]) {
+    for (id, mapping) in shared.midi_mappings() {
+        if let Some(value) = mapping.trigger.matches(data) {
+            feedback.told.insert(id, value.clamp(0, 127) as u8);
+        }
+    }
+}
+
+/// One control's position as the seven bits a controller message carries.
+fn seven_bit(position: i32, min: i32, max: i32) -> u8 {
+    let span = max.saturating_sub(min);
+
+    if span <= 0 {
+        return 0;
+    }
+
+    let offset = position.saturating_sub(min).clamp(0, span) as i64;
+    ((offset * 127) / span as i64) as u8
+}
+
+/// The message that says where one control is, in the shape the mapping is
+/// listening for: a pad is told with the note it sends, and a knob with the
+/// controller it sends.
+fn message(trigger: &api::Trigger, value: u8) -> [u8; 3] {
+    let status = if trigger.note { 0x90 } else { 0xb0 };
+    [status | (trigger.channel & 0x0f), trigger.controller, value]
 }
 
 /// Everything that has to be true again once a pass has finished changing things.
@@ -1336,10 +1467,12 @@ mod tests {
         let mut rig = Rig::builder().duration(64).surface(device).build();
         let ear = rig.ear(device);
 
-        let turn = |rig: &mut Rig, value: u8| {
+        let mut feedback = super::Feedback::default();
+
+        let mut turn = |rig: &mut Rig, value: u8| {
             rig.transport.feed_events(ear, 0, &[(0, &[0xb0, 7, value])]);
             rig.cycle().expect("cycle");
-            super::deliver_surfaces(&mut rig.mixer, &state);
+            super::deliver_surfaces(&mut feedback, &mut rig.mixer, &state);
             state.ports().lock()[&port].state.gain
         };
 
@@ -1352,5 +1485,138 @@ mod tests {
         // Turning it down crosses the fader, and from there it is driving.
         assert_eq!(turn(&mut rig, 0), 0.0, "the knob crossed and nothing moved");
         assert_eq!(turn(&mut rig, 127), 1.0);
+    }
+    /// **A fader moved on screen reaches the surface driving it**, which is the
+    /// whole of what a motor is for: the fader on the desk is wrong the moment
+    /// the mix moves without it.
+    ///
+    /// And it is said once. A drag is one gesture and a hundred and twenty
+    /// messages down a 31250-baud wire is a surface a second behind the hand, so
+    /// what goes out is the difference and a pass that finds nothing moved says
+    /// nothing at all.
+    #[test]
+    fn a_fader_moved_on_screen_is_told_to_the_surface() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let device = api::MidiDeviceId::new(7);
+
+        state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        let control = api::ControlAddress::Strip(
+            api::ControlStrip::Port(api::Direction::Input, port),
+            api::StripControl::Gain,
+        );
+
+        state.arm_midi_learn(control);
+        state.on_midi_message(device, &[0xb0, 7, 64]);
+
+        let mut rig = Rig::builder().duration(64).motorised(device).build();
+        let mouth = rig.mouth(device);
+        let mut feedback = super::Feedback::default();
+
+        // What was said this cycle, or `None` for a cycle that said nothing —
+        // which is the distinction the whole mechanism turns on, and not one
+        // `published_events` can draw on its own: it holds the last publish
+        // until the next, and a port nobody wrote to is not written to at all.
+        let mut settle = |rig: &mut Rig| {
+            let before = rig.transport.publishes(mouth);
+            super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
+            rig.cycle().expect("cycle");
+
+            (rig.transport.publishes(mouth) > before)
+                .then(|| rig.transport.published_events(mouth).to_vec())
+        };
+
+        // The first pass tells it where things are, whatever they are: a surface
+        // that has just been plugged in knows nothing.
+        assert_eq!(
+            settle(&mut rig),
+            Some(vec![(0, vec![0xb0, 7, 127])]),
+            "the surface was never told where the fader was"
+        );
+
+        assert_eq!(settle(&mut rig), None, "it repeated itself");
+
+        // And then only what moves. Half way up the travel is a quarter of the
+        // power and the middle of the controller's range.
+        state.apply_control(control, 500);
+        assert_eq!(settle(&mut rig), Some(vec![(0, vec![0xb0, 7, 63])]));
+        assert_eq!(settle(&mut rig), None, "it repeated itself");
+
+        // Motors switched off: there is nothing to say it on, and what would
+        // have been said is dropped rather than queued against a port that is
+        // not there. A surface switched back on is told where things are, which
+        // is the first pass above happening again.
+        rig.remove_motors(device);
+        state.apply_control(control, 0);
+        assert_eq!(settle(&mut rig), None, "it spoke with nothing to speak on");
+    }
+
+    /// **A knob turned on the surface is not answered with what it just said.**
+    ///
+    /// The mix ends up exactly where the surface already has it, so a message
+    /// going back would be livemix and the desk each telling the other something
+    /// neither needed to hear — and on a surface that echoes what it is sent,
+    /// the beginning of a loop.
+    #[test]
+    fn a_knob_is_not_answered_with_its_own_value() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let device = api::MidiDeviceId::new(7);
+
+        state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        let control = api::ControlAddress::Strip(
+            api::ControlStrip::Port(api::Direction::Input, port),
+            api::StripControl::Gain,
+        );
+
+        state.arm_midi_learn(control);
+        state.on_midi_message(device, &[0xb0, 7, 127]);
+
+        let mut rig = Rig::builder().duration(64).motorised(device).build();
+        let ear = rig.ear(device);
+        let mouth = rig.mouth(device);
+        let mut feedback = super::Feedback::default();
+
+        // Where the fader is, said first so the passes below have nothing of
+        // their own left to report.
+        super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        let mut turn = |rig: &mut Rig, value: u8| {
+            rig.transport.feed_events(ear, 0, &[(0, &[0xb0, 7, value])]);
+            rig.cycle().expect("cycle");
+
+            let before = rig.transport.publishes(mouth);
+            super::deliver_surfaces(&mut feedback, &mut rig.mixer, &state);
+            super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
+            rig.cycle().expect("cycle");
+
+            rig.transport.publishes(mouth) > before
+        };
+
+        // Touched, which under pickup moves nothing: the first message after a
+        // mapping is made says where the knob *is*.
+        assert!(!turn(&mut rig, 127), "the desk answered a knob it ignored");
+
+        // And now it is driving. The fader lands exactly where the surface
+        // already has it, which is the case this is about.
+        assert!(
+            !turn(&mut rig, 0),
+            "the desk answered the knob with the knob"
+        );
+
+        assert_eq!(
+            state.ports().lock()[&port].state.gain,
+            0.0,
+            "the knob never took hold, so the silence above proves nothing"
+        );
     }
 }

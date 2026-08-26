@@ -103,6 +103,8 @@ struct Stored<'de> {
     name: Option<&'de str>,
     #[musli(default, skip_encoding_if = is_default)]
     role: MidiRole,
+    #[musli(default, skip_encoding_if = is_default)]
+    feedback: bool,
 }
 
 /// One device this desk listens to, and as what.
@@ -114,6 +116,18 @@ pub struct MidiDevice {
     /// What to call it, or `None` to use whatever the graph calls it.
     pub name: Option<String>,
     pub role: MidiRole,
+    /// Whether livemix tells this device where its controls are.
+    ///
+    /// **Off unless somebody says otherwise, and it has to be a choice.** A
+    /// motorised fader has to be told or it is wrong the moment the mix moves
+    /// without it; a surface that echoes what it sent will *fight* the mix if it
+    /// is also driven from it, and a surface with nothing to move ignores the
+    /// messages and spends the wire on nothing. Which of the three a desk is
+    /// only the hardware knows, so livemix asks rather than guesses.
+    ///
+    /// Only a device in the [`MidiRole::Surface`] role has anything to be told:
+    /// a port is a channel, and what a channel carries is the mix's business.
+    pub feedback: bool,
 }
 
 impl MidiDevice {
@@ -162,6 +176,7 @@ impl MidiDevice {
             rule,
             name: stored.name.map(str::to_owned),
             role: stored.role,
+            feedback: stored.feedback,
         })
     }
 
@@ -173,6 +188,7 @@ impl MidiDevice {
             rule: Some(rule.as_str()),
             name: self.name.as_deref(),
             role: self.role,
+            feedback: self.feedback,
         })
     }
 }
@@ -186,6 +202,7 @@ mod tests {
             rule: Rule::parse("node.name ~ \"^Launchkey\"").unwrap(),
             name: Some("Keys".to_owned()),
             role: MidiRole::Surface,
+            feedback: true,
         }
     }
 
@@ -211,6 +228,7 @@ mod tests {
             rule: None,
             name: Some("Keys"),
             role: MidiRole::Surface,
+            feedback: false,
         })
         .unwrap();
 
@@ -227,6 +245,7 @@ mod tests {
             rule: Some("node.name = \"x\""),
             name: None,
             role: MidiRole::Surface,
+            feedback: false,
         })
         .unwrap();
 
@@ -246,6 +265,7 @@ mod tests {
             rule: Some("node.name = \"x\""),
             name: None,
             role: MidiRole::default(),
+            feedback: false,
         })
         .unwrap();
 

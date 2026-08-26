@@ -21,8 +21,8 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Ear, Format,
-    InputPort, Notes, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus, Taps,
-    Transport, carries_events, entry, panic_into,
+    InputPort, Mouth, Notes, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus,
+    Taps, Transport, carries_events, entry, panic_into,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -163,6 +163,9 @@ pub(crate) struct Processor {
     /// answers first, and everything on the desk is answered there. A desk has a
     /// control surface or two, so what is left to walk is a handful.
     pub(crate) ears: Vec<Ear>,
+    /// The ports livemix tells a control surface where its controls are on; see
+    /// [`Mouth`]. Walked linearly for the reason `ears` is.
+    pub(crate) mouths: Vec<Mouth>,
     pub(crate) report_diag: bool,
     // Set when the roughly one-second diagnostics window closes. Timing
     // aggregation and its shared-state write happen only then, not per block.
@@ -480,6 +483,7 @@ impl Processor {
             midi_panic: false,
             midi_pending: Vec::new(),
             ears: Vec::new(),
+            mouths: Vec::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
             buses: Vec::new(),
@@ -1709,6 +1713,50 @@ impl Processor {
         }
     }
 
+    /// Tell one control surface where its controls are, on the port at `index`.
+    ///
+    /// The ear's mirror, and held apart from it because the two are switched on
+    /// separately: every surface is listened to, and only a surface with
+    /// something to move is told.
+    #[cfg_attr(
+        not(any(unix, test, feature = "bench")),
+        allow(dead_code, reason = "only a graph has a port to speak on")
+    )]
+    pub(crate) fn attach_mouth(&mut self, device: MidiDeviceId, index: PortIndex) {
+        match self.mouths.iter_mut().find(|mouth| mouth.device == device) {
+            Some(mouth) => mouth.index = index,
+            None => self.mouths.push(Mouth::new(device, index)),
+        }
+    }
+
+    /// Stop telling one surface anything.
+    #[cfg_attr(
+        not(any(unix, test, feature = "bench")),
+        allow(dead_code, reason = "only a graph has a port to speak on")
+    )]
+    pub(crate) fn remove_mouth(&mut self, device: MidiDeviceId) {
+        self.mouths.retain(|mouth| mouth.device != device);
+    }
+
+    /// Queue one message for a surface, dropping it where there is nothing to
+    /// say it on.
+    ///
+    /// Answers whether it was taken, which is what the control plane compares
+    /// its own bookkeeping against: a value it believes it has sent and has not
+    /// would be a fader that never gets told again.
+    #[cfg_attr(
+        not(any(unix, test, feature = "bench")),
+        allow(dead_code, reason = "only a graph has a port to speak on")
+    )]
+    pub(crate) fn tell(&mut self, device: MidiDeviceId, data: &[u8]) -> bool {
+        let Some(mouth) = self.mouths.iter_mut().find(|mouth| mouth.device == device) else {
+            return false;
+        };
+
+        mouth.tell(data);
+        true
+    }
+
     /// Stop listening to one surface.
     ///
     /// What it had heard and nobody had drained goes with it, which is right:
@@ -1940,6 +1988,7 @@ impl Processor {
         let Processor {
             outputs,
             output_channels,
+            mouths,
             window,
             ..
         } = self;
@@ -1966,6 +2015,19 @@ impl Processor {
 
         for port in ports.drain(..) {
             let Some((slot, channel)) = output_channels.get(port) else {
+                // Not a strip's. It may be a port livemix tells a control
+                // surface where its controls are on, which is acquired and
+                // published in one go here rather than in the pass below: there
+                // is no mix to wait for, because what it carries was decided
+                // before this cycle started. See [`Mouth`].
+                if let Some(mouth) = mouths.iter_mut().find(|mouth| mouth.index == port)
+                    && !mouth.events.is_empty()
+                    && let Ok((handle, _)) = transport.acquire(port, cycle)
+                {
+                    let (published, _) = transport.publish_events(handle, &mouth.events);
+                    mouth.events.commit(published);
+                }
+
                 continue;
             };
 

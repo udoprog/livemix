@@ -55,6 +55,15 @@ pub(super) struct EarPort {
     /// presents two MIDI ports matches twice; the same fan-out
     /// `GraphLinkReconciler::created` keeps for a stored rule.
     pub(super) links: HashMap<GlobalId, GraphLinkObjectId>,
+    /// The port livemix *writes* to, for a surface with motors on it, and the
+    /// links carrying it to the device. `None` where feedback is off.
+    ///
+    /// The ear's mirror in every respect — same node, same rule, same
+    /// reconciliation — and made only when asked for, because a port that
+    /// nothing will ever be written to is a row in every patchbay on the machine
+    /// saying livemix has something to say to a surface that cannot listen.
+    pub(super) mouth: Option<PortId>,
+    pub(super) mouth_links: HashMap<GlobalId, GraphLinkObjectId>,
 }
 
 impl Bridge {
@@ -107,7 +116,14 @@ impl Bridge {
                 changed = true;
             }
 
+            if let Some(local) = ear.mouth
+                && node.ports.remove(Direction::Output, local)
+            {
+                changed = true;
+            }
+
             mixer.remove_ear(*device);
+            mixer.remove_mouth(*device);
             false
         });
 
@@ -117,6 +133,30 @@ impl Bridge {
             // somebody points the desk at a surface it could not name before.
             if let Some(ear) = self.ears.get_mut(&device) {
                 ear.rule = settings.rule;
+
+                // Motors switched off: the port goes, and with it the links, so
+                // a desk that decided its surface fights the mix is not still
+                // holding a wire into it.
+                if !settings.feedback
+                    && let Some(local) = ear.mouth.take()
+                {
+                    if node.ports.remove(Direction::Output, local) {
+                        changed = true;
+                    }
+
+                    ear.mouth_links.clear();
+                    mixer.remove_mouth(device);
+                }
+
+                if settings.feedback && ear.mouth.is_none() {
+                    let name = settings.name.unwrap_or_else(|| device.to_string());
+                    let local = mouth(node, rate, &name)?;
+
+                    ear.mouth = Some(local);
+                    changed = true;
+                    mixer.attach_mouth(device, PortIndex::new(local.index() as u32));
+                }
+
                 continue;
             }
 
@@ -143,12 +183,23 @@ impl Bridge {
             // every other port on this node; see `Bridge::transport_index`.
             mixer.attach_ear(device, PortIndex::new(local.index() as u32));
 
+            let mouth = match settings.feedback {
+                true => {
+                    let local = mouth(node, rate, &name)?;
+                    mixer.attach_mouth(device, PortIndex::new(local.index() as u32));
+                    Some(local)
+                }
+                false => None,
+            };
+
             self.ears.insert(
                 device,
                 EarPort {
                     local,
                     rule: settings.rule,
                     links: HashMap::new(),
+                    mouth,
+                    mouth_links: HashMap::new(),
                 },
             );
 
@@ -193,7 +244,34 @@ impl Bridge {
         let mut make = Vec::new();
         let mut drop = Vec::new();
 
+        // The mouth's, gathered on the same walk: it is the same rule pointed
+        // the other way, and a second pass over the same map would be the same
+        // work twice.
+        let mut speak = Vec::new();
+        let mut hush = Vec::new();
+
         for (&device, ear) in &self.ears {
+            if let Some(local) = ear.mouth
+                && let Some(own) = stream.own_port_global(node_id, Direction::Output, local)
+            {
+                // The far end is what the device *listens* on, which is an
+                // input out there — the opposite side from the one the ear is
+                // wired to, and the same rule names both.
+                let matches = self.matching_ports(&ear.rule, api::Direction::Output);
+
+                for (node, port) in &matches {
+                    if !ear.mouth_links.contains_key(port) {
+                        speak.push((device, *node, *port, own));
+                    }
+                }
+
+                for &port in ear.mouth_links.keys() {
+                    if !matches.iter().any(|&(_, matched)| matched == port) {
+                        hush.push((device, port));
+                    }
+                }
+            }
+
             let Some(own) = stream.own_port_global(node_id, Direction::Input, ear.local) else {
                 // Not named by the registry yet. Left exactly as it is: reading
                 // "not told yet" as "not there" would take the links down and
@@ -233,6 +311,32 @@ impl Bridge {
             tracing::debug!(%device, ?port, "Unlinked a control surface");
         }
 
+        for (device, port) in hush {
+            let Some(link) = self
+                .ears
+                .get_mut(&device)
+                .and_then(|ear| ear.mouth_links.remove(&port))
+            else {
+                continue;
+            };
+
+            stream.destroy_graph_link(link)?;
+            tracing::debug!(%device, ?port, "Stopped telling a control surface");
+        }
+
+        // Out of livemix and into the device, which is the one line that differs
+        // from the ear below: the ends are the same two ports read the other way
+        // round.
+        for (device, node, port, own) in speak {
+            let link = stream.create_graph_link(our_node, own, node, port)?;
+
+            if let Some(ear) = self.ears.get_mut(&device) {
+                ear.mouth_links.insert(port, link);
+            }
+
+            tracing::debug!(%device, ?port, ?link, "Telling a control surface where it is");
+        }
+
         for (device, node, port, own) in make {
             // Into livemix and never out of it: an ear listens. Sending to a
             // surface is a different feature with a different owner — see the
@@ -249,4 +353,21 @@ impl Bridge {
 
         Ok(())
     }
+}
+
+/// Make the port livemix writes to one control surface on.
+///
+/// The ear's mirror, and deliberately the same three lines: the same format
+/// parameters, because a device that speaks `application/control` speaks it in
+/// both directions, and the same name, because the pair is one device and a
+/// patchbay showing two differently-named rows for it would be asking somebody
+/// to work out which is which.
+fn mouth(node: &mut client::ClientNode, rate: u32, name: &str) -> Result<PortId> {
+    let port = node.ports.insert(Direction::Output)?;
+    port.props
+        .insert(prop::FORMAT_DSP, format_dsp(Signal::Midi));
+    add_port_params(port, rate, Signal::Midi)?;
+    port.props.insert(prop::PORT_NAME, name);
+    port.props.insert(prop::PORT_ALIAS, name);
+    Ok(port.id)
 }

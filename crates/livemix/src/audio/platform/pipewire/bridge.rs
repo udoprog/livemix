@@ -78,6 +78,9 @@ pub(super) struct Bridge {
     /// desk can reach it. What it has in common with a port is only that it is a
     /// port on this node.
     pub(super) ears: HashMap<MidiDeviceId, super::ear::EarPort>,
+    /// What each mapping's control was last reported to its surface as; see
+    /// `control::deliver_feedback`.
+    pub(super) feedback: control::Feedback,
     /// Whether the set of surfaces has moved since the ears were last built.
     ///
     /// Coalesced for the reason the graph reconciler's own flag is: naming three
@@ -178,6 +181,7 @@ impl Bridge {
             tracks: control::TrackScratch::default(),
             devices: Vec::new(),
             ears: HashMap::new(),
+            feedback: control::Feedback::default(),
             ears_dirty: true,
             to_device: HashMap::new(),
             input_slots: Slots::default(),

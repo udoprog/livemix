@@ -93,6 +93,49 @@ impl Ear {
     }
 }
 
+/// The port livemix tells one control surface where its controls are on.
+///
+/// **The [`Ear`]'s mirror, and it is a different feature.** Listening is what a
+/// control surface is *for*; telling one is optional per device, because only
+/// the hardware knows whether it has anything to move — a motorised fader has
+/// to be told or it is wrong the moment the mix moves without it, and a surface
+/// that echoes what it sent will fight the mix if it is also driven from it.
+///
+/// Filled by the pass between cycles and drained by the cycle, which is the ear
+/// read backwards and for the same reason: deciding what to say needs the model
+/// and a lock, and publishing it needs neither.
+pub(crate) struct Mouth {
+    /// Which device this speaks to.
+    pub(crate) device: MidiDeviceId,
+    /// The transport index of the port carrying it.
+    pub(crate) index: PortIndex,
+    /// What is waiting to go out.
+    pub(crate) events: Events,
+}
+
+impl Mouth {
+    pub(crate) fn new(device: MidiDeviceId, index: PortIndex) -> Self {
+        Self {
+            device,
+            index,
+            events: Events::default(),
+        }
+    }
+
+    /// Queue one raw MIDI 1.0 message.
+    ///
+    /// At offset zero, always: a control message says where something *is*, and
+    /// placing one inside the cycle would be pretending to a precision the thing
+    /// it is answering — a fader dragged by a hand — does not have.
+    pub(crate) fn tell(&mut self, data: &[u8]) {
+        self.events.push(Event {
+            offset: 0,
+            kind: super::notes::MIDI_1_0,
+            data,
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use api::MidiDeviceId;

@@ -152,6 +152,7 @@ impl Bridge {
             let found = ear
                 .links
                 .iter()
+                .chain(ear.mouth_links.iter())
                 .find(|&(_, &link)| link == object)
                 .map(|(&port, _)| port);
 
@@ -159,7 +160,10 @@ impl Bridge {
                 continue;
             };
 
+            // Whichever of the two it was: a port is on one side or the other,
+            // so at most one of these holds it.
             ear.links.remove(&port);
+            ear.mouth_links.remove(&port);
             self.graph.dirty = true;
 
             tracing::debug!(

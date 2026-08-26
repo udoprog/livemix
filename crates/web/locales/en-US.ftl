@@ -200,6 +200,11 @@ midi-none-offered = No MIDI devices are on this machine, or none that are not al
 midi-device-add = Listen
 midi-device-remove = Stop listening to this device
 midi-device-absent = This device is not plugged in. It is remembered, and comes back as it was.
+# Whether livemix tells a surface where its controls are. A short word on the
+# button because it sits in a segmented row with the roles; the sentence is the
+# hover.
+midi-feedback = Motors
+midi-feedback-hint = Tell this surface where the controls it drives actually are, so a motorised fader moves when the mix does. Leave it off for a surface with nothing to move, and for one that echoes what it is sent: that one will fight the mix it is driving.
 midi-role-surface = Control surface
 midi-role-port = Instrument
 mix-add-signal = What does it carry?

@@ -415,6 +415,8 @@ pub struct Rig {
     /// can feed the port livemix is listening on without knowing how indices
     /// are handed out.
     ears: Vec<(MidiDeviceId, usize)>,
+    /// The same for the ports livemix speaks on, for a surface with motors.
+    mouths: Vec<(MidiDeviceId, usize)>,
 }
 
 /// One recording track the rig has armed, as `want` needs it restated.
@@ -460,6 +462,7 @@ impl Rig {
             midi_inputs: std::collections::HashSet::new(),
             midi_outputs: std::collections::HashSet::new(),
             surfaces: Vec::new(),
+            motorised: Vec::new(),
             buses: Vec::new(),
             midi_buses: std::collections::HashSet::new(),
             routes: Vec::new(),
@@ -1158,6 +1161,16 @@ impl Rig {
         self.transport.published(self.output_port(index, channel))
     }
 
+    /// The transport port one surface's mouth was given, so a test can read what
+    /// livemix said on it.
+    pub fn mouth(&self, device: MidiDeviceId) -> usize {
+        self.mouths
+            .iter()
+            .find(|&&(d, _)| d == device)
+            .map(|&(_, index)| index)
+            .expect("no mouth for that device")
+    }
+
     /// The transport port one control surface's ear was given, so a test can
     /// feed the port livemix is listening on.
     pub fn ear(&self, device: MidiDeviceId) -> usize {
@@ -1173,6 +1186,13 @@ impl Rig {
     pub fn remove_surface(&mut self, device: MidiDeviceId) {
         self.mixer.remove_ear(device);
         self.ears.retain(|&(d, _)| d != device);
+    }
+
+    /// Stop telling one surface where its controls are, as switching its motors
+    /// off does.
+    pub fn remove_motors(&mut self, device: MidiDeviceId) {
+        self.mixer.remove_mouth(device);
+        self.mouths.retain(|&(d, _)| d != device);
     }
 
     /// Everything every ear heard, as the pass between cycles takes it.
@@ -1209,6 +1229,8 @@ pub struct Builder {
     /// Control surfaces livemix is listening to. Not ports of the desk: see
     /// [`super::Ear`].
     surfaces: Vec<MidiDeviceId>,
+    /// Those of them livemix also *tells* where the controls are.
+    motorised: Vec<MidiDeviceId>,
     buses: Vec<Kind>,
     midi_buses: std::collections::HashSet<usize>,
     routes: Vec<(usize, usize, ChannelMap, Insertion)>,
@@ -1264,6 +1286,14 @@ impl Builder {
     /// its own rather than on a strip.
     pub fn surface(mut self, device: MidiDeviceId) -> Self {
         self.surfaces.push(device);
+        self
+    }
+
+    /// A surface livemix also tells where the controls are, which is a port on
+    /// the output side beside the ear on the input one.
+    pub fn motorised(mut self, device: MidiDeviceId) -> Self {
+        self.surfaces.push(device);
+        self.motorised.push(device);
         self
     }
 
@@ -1623,12 +1653,22 @@ impl Builder {
         // does too: a transport index is handed out when the port is made, and
         // an ear is made after the desk it listens to.
         let mut ears = Vec::new();
+        let mut mouths = Vec::new();
 
         for &device in &self.surfaces {
             let index = transport.inputs.len();
             transport.inputs.push(Vec::new());
             mixer.attach_ear(device, PortIndex::new(index as u32));
             ears.push((device, index));
+        }
+
+        // On the output side, and after every strip's channels for the same
+        // reason the ears are: an index is handed out when the port is made.
+        for &device in &self.motorised {
+            let index = transport.outputs.len();
+            transport.outputs.push(FakeOutput::default());
+            mixer.attach_mouth(device, PortIndex::new(index as u32));
+            mouths.push((device, index));
         }
 
         // Last, once every route and every chain the topology declared is in
@@ -1638,6 +1678,7 @@ impl Builder {
 
         Rig {
             ears,
+            mouths,
             mixer,
             transport,
             builtins,
