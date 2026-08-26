@@ -4,7 +4,8 @@ kind: reference
 version: 0.0.0
 
 Two livemix instances can be joined, so that one can carry signal to the other.
-This page is about making the link; what crosses it is a later question.
+A joined machine appears in the patchbay as a box with ports on it, and you wire
+it exactly as you wire anything else out there.
 
 ## Making one
 
@@ -56,3 +57,32 @@ A link that goes down takes nothing with it. Whatever you have routed across it
 stays routed, drawn as unavailable, for the same reason a rule naming an
 unplugged device stays a rule: what is stored is the name, not the connection.
 A network hiccup must not quietly unpatch a desk.
+
+## Wiring one
+
+A joined machine is a box in the **patchbay** — the same two windows an audio
+interface is wired from, and the same ticks. It has a port for each MIDI channel
+on the desk at the far end, named the way that desk names it.
+
+The ports are drawn from your side, which is the side doing the wiring. What
+that machine *sends* is a source, so it appears where your inputs are patched
+from; what it will *accept* is a destination, so it appears where your outputs
+are patched to. Wiring either is one tick.
+
+Nothing is set up at the other end. A machine offers the ports it has and waits
+to see what somebody wires to them, the same way a keyboard does.
+
+Only MIDI crosses a link today, so only MIDI channels are offered. Audio is a
+later question, and until it is answered an audio channel is not on the box at
+all — which is better than a port that goes quiet the moment you wire it.
+
+The wire is stored as a rule, like every other patch, so it comes back when the
+peer does and it survives a restart of either machine.
+
+## What it is not
+
+The link runs over the same connection the browser uses, which is reliable
+rather than fast: a packet lost anywhere holds up everything behind it, so the
+delay is set by the network's worst moment and not by its usual one. That is
+comfortably fine for MIDI. It is not a monitoring path, and nothing here
+pretends otherwise.

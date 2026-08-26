@@ -208,6 +208,36 @@ nothing but a codec.
 - An upgraded websocket runs in a task of its own and **does not stop when the
   router does**; `web::Closing` is the guard that tells one to.
 
+## What crosses a link (`crates/livemix/src/network/`)
+- **A component the mixer reads from, not a backend it runs inside.** The mixer
+  must never learn the word "peer". `network::Feed` is what a cycle reads and
+  `network::Tap` is what it writes; neither carries a link, a stream or a
+  sequence number across. If a bus or a plugin ever has to be told where a
+  message came from, the seam has moved and that is the bug.
+- **A peer is a node in the patchbay, not a strip on the desk.** Its offers are
+  published as `api::GraphNode`/`api::GraphPort` into shared state, so a rule
+  names one, the patchbay draws it, and a stored `graph_links` row wires it —
+  every mechanism unchanged. Identifiers carry `REMOTE_BIT` (`network::remote`),
+  which is a range PipeWire never enters.
+- **Two wiring passes over two snapshots.** `pipewire::graph::reconcile_graph_links`
+  matches rules against its own registry snapshot and asks the daemon to wire
+  what it finds; `pipewire::feeds::reconcile_feeds` matches against shared state
+  and takes only what `is_remote` says. A peer's port is invisible to the first
+  by construction, since it is published into shared state and nowhere else.
+- **An offer is one of the offering desk's own ports** (`peer::offering`), so
+  nothing is wired at that end: an output is offered as something it sends, an
+  input as something it accepts, turned around when the far end draws it. Only
+  MIDI is offered — audio is phase 6.
+- **Both ends number their own offers**, so a stream identifier means nothing
+  without which end offered it. `peer::Frame::mine` says so on the wire and
+  `network::Offered` is the same fact in the tables. A number is never reused
+  while a link is up.
+- **What is tapped is what was published**, not what the mixer produced: a
+  message carried to the next cycle would otherwise go twice.
+- The browser suite runs `without_audio`, so **no e2e test can assert signal
+  crossing a link**. It asserts everything up to it — offers crossing and being
+  drawn on both sides. The signal itself is held in `network::engine`'s tests.
+
 ## Incremental Development Workflow
 Loop for any change:
 1. `cargo check --all-features`
