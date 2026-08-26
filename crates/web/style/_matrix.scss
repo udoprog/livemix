@@ -250,6 +250,22 @@
     align-self: stretch;
 }
 
+// **Pressed here, carried on the rail.** A slot on a strip is dragged to
+// reorder the chain and wears the grab cursor to say so, which is the whole of
+// what that cursor is for: the click is the obvious thing to try, the drag is
+// not. Nothing in the matrix is draggable, so the same slot offered a grip that
+// comes away in the hand — and the one gesture it *does* answer, the press that
+// opens the effect's own window, is the one the cursor stopped naming.
+//
+// Written against `.matrix` so it outranks `chain-slot:not(.chain-fader)` in
+// `_mix.scss`, which this stylesheet is read before.
+.matrix .matrix-cell > chain-slot {
+    &,
+    &:active {
+        cursor: pointer;
+    }
+}
+
 // **Stood on its side, which is what a matrix column is.** A detector is a
 // column, and a column here is turned so a long name lengthens the header
 // rather than widening the run of ticks. What the slot gives up is the row of
