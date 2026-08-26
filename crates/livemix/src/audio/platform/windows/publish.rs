@@ -34,7 +34,6 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::Result;
 use api::AudioBackendKind;
 use windows_sys::Win32::Media::KernelStreaming::{
     SPEAKER_BACK_CENTER, SPEAKER_BACK_LEFT, SPEAKER_BACK_RIGHT, SPEAKER_FRONT_CENTER,
@@ -44,8 +43,8 @@ use windows_sys::Win32::Media::KernelStreaming::{
 
 use crate::SharedClient;
 
-use super::device::{Devices, Endpoint, Flow};
-use super::stream::{Granted, Periods, Stream};
+use super::device::Flow;
+use super::stream::{Described, Granted};
 
 /// What a loopback node's name has appended to the endpoint's own.
 ///
@@ -134,12 +133,12 @@ pub(super) fn channels(channels: u16, mask: u32) -> Vec<String> {
 /// actually written against is `node.name`, which is the endpoint's stable
 /// Windows identifier. See [`Ids`].
 fn describe(
-    endpoint: &Endpoint,
-    layout: Layout,
-    periods: Option<Periods>,
+    endpoint: &Described,
     loopback: bool,
     ids: &mut Ids,
 ) -> (api::GraphNode, Vec<api::GraphPort>) {
+    let layout = endpoint.layout;
+
     let (class, direction, prefix) = match (endpoint.flow, loopback) {
         // A render endpoint is a sink, and a sink is something you send to —
         // except when it is being read, which is the whole of what a loopback is:
@@ -185,7 +184,7 @@ fn describe(
     // On the node rather than in a message of its own, because it is a property
     // of the device in exactly the sense `audio.rate` beside it is, and the
     // inspector then shows it without being taught anything.
-    if let Some(periods) = periods {
+    if let Some(periods) = endpoint.periods {
         let periods = periods.published();
 
         props.insert(api::graph::period::DEFAULT, periods.default.to_string());
@@ -235,15 +234,6 @@ fn describe(
         .collect();
 
     (node, ports)
-}
-
-/// What a stream reported about an endpoint, which is all the publisher needs of
-/// it.
-#[derive(Clone, Copy)]
-pub(super) struct Layout {
-    pub(super) rate: u32,
-    pub(super) channels: u16,
-    pub(super) mask: u32,
 }
 
 /// A source of graph identifiers, and a memory of which object got which.
@@ -395,72 +385,52 @@ impl Publisher {
     /// properties, which shared state compares before notifying, so a republish
     /// that changed nothing is silent.
     ///
-    /// Endpoints that will not answer are skipped with a warning rather than
-    /// failing the pass: one device in a bad state should cost its own row in the
-    /// patchbay and nothing else.
-    pub(super) fn publish(&mut self, client: &SharedClient, devices: &Devices) -> Result<()> {
+    /// Takes what the endpoints said rather than the enumerator, because asking
+    /// them is a round of activations and RPCs per endpoint and is done off the
+    /// audio thread; see `Stream::describe_all` and `opener`. Publishing is the
+    /// half that touches shared state, and stays here.
+    pub(super) fn publish(&mut self, client: &SharedClient, endpoints: &[Described]) {
         let shared = client.shared();
 
         let mut nodes = BTreeMap::new();
         let mut ports = BTreeMap::new();
 
-        for flow in [Flow::Render, Flow::Capture] {
-            for endpoint in devices.endpoints(flow)? {
-                let (layout, periods) = match Stream::describe(&endpoint) {
-                    Ok((layout, periods)) => (
-                        Layout {
-                            rate: layout.rate,
-                            channels: layout.channels,
-                            mask: layout.mask,
-                        },
-                        periods,
-                    ),
-                    Err(error) => {
-                        tracing::warn!(
-                            endpoint = %endpoint.name,
-                            "Endpoint would not say what it is mixing at: {error:#}"
-                        );
-                        continue;
-                    }
-                };
+        for endpoint in endpoints {
+            tracing::debug!(
+                endpoint = %endpoint.name,
+                rate = endpoint.layout.rate,
+                channels = endpoint.layout.channels,
+                periods = ?endpoint.periods,
+                "Publishing an endpoint"
+            );
 
-                tracing::debug!(
-                    endpoint = %endpoint.name,
-                    rate = layout.rate,
-                    channels = layout.channels,
-                    ?periods,
-                    "Publishing an endpoint"
-                );
+            // A render endpoint is published twice: as the sink audio is played
+            // into, and as a source carrying what was played into it. That
+            // second one is the only way anything on this machine can send
+            // audio to livemix without a driver — see `super`'s note on the
+            // open question, of which this is the first answer.
+            //
+            // A capture endpoint is published once. There is nothing being
+            // played to it to read back.
+            let published = match endpoint.flow {
+                Flow::Render => [false, true].as_slice(),
+                Flow::Capture => [false].as_slice(),
+            };
 
-                // A render endpoint is published twice: as the sink audio is
-                // played into, and as a source carrying what was played into it.
-                // That second one is the only way anything on this machine can
-                // send audio to livemix without a driver — see `super`'s note on
-                // the open question, of which this is the first answer.
-                //
-                // A capture endpoint is published once. There is nothing being
-                // played to it to read back.
-                let published = match endpoint.flow {
-                    Flow::Render => [false, true].as_slice(),
-                    Flow::Capture => [false].as_slice(),
-                };
+            for &loopback in published {
+                let (node, described) = describe(endpoint, loopback, &mut self.ids);
 
-                for &loopback in published {
-                    let (node, described) =
-                        describe(&endpoint, layout, periods, loopback, &mut self.ids);
+                nodes.insert(node.id, node.clone());
 
-                    nodes.insert(node.id, node.clone());
+                // Nodes before the ports that belong to them, the same order
+                // the PipeWire registry announces them in, so nothing
+                // downstream ever holds a port whose node it has not been told
+                // about.
+                shared.upsert_graph_node(node);
 
-                    // Nodes before the ports that belong to them, the same order
-                    // the PipeWire registry announces them in, so nothing
-                    // downstream ever holds a port whose node it has not been
-                    // told about.
-                    shared.upsert_graph_node(node);
-
-                    for port in described {
-                        ports.insert(port.id, port.clone());
-                        shared.upsert_graph_port(port);
-                    }
+                for port in described {
+                    ports.insert(port.id, port.clone());
+                    shared.upsert_graph_port(port);
                 }
             }
         }
@@ -479,8 +449,6 @@ impl Publisher {
 
         self.nodes = nodes;
         self.ports = ports;
-
-        Ok(())
     }
 }
 
@@ -671,80 +639,68 @@ mod tests {
     fn every_endpoint_is_described_the_way_a_link_expects() {
         use super::super::com::{Apartment, Threading};
         use super::super::device::Devices;
-        use super::{Flow, Ids, Layout, Stream, describe};
+        use super::super::stream::Stream;
+        use super::{Flow, Ids, describe};
 
         let _apartment = Apartment::enter(Threading::Multi).expect("a multithreaded apartment");
         let devices = Devices::new().expect("a device enumerator");
         let mut ids = Ids::default();
 
-        for flow in [Flow::Render, Flow::Capture] {
-            for endpoint in devices.endpoints(flow).expect("endpoints of one flow") {
-                let Ok((layout, periods)) = Stream::describe(&endpoint) else {
-                    continue;
-                };
+        for endpoint in Stream::describe_all(&devices).expect("every endpoint described") {
+            let (node, ports) = describe(&endpoint, false, &mut ids);
 
-                let layout = Layout {
-                    rate: layout.rate,
-                    channels: layout.channels,
-                    mask: layout.mask,
-                };
+            // A link is written against `node.name`, so it must be the stable
+            // identifier and never the renameable friendly name.
+            assert_eq!(node.name(), Some(endpoint.id.as_str()));
+            assert_eq!(node.description(), Some(endpoint.name.as_str()));
+            assert_eq!(node.backend_kind(), Some(AudioBackendKind::Wasapi));
 
-                let (node, ports) = describe(&endpoint, layout, periods, false, &mut ids);
+            // **All four or none**, which is what makes a menu able to trust
+            // them: a range with no unit is an interval that may hold no
+            // reachable size at all. This is the assertion that says the four
+            // keys travel together, on whatever devices this machine has.
+            assert_eq!(
+                node.periods().is_some(),
+                endpoint.periods.is_some(),
+                "{} published a partial period report",
+                endpoint.name
+            );
 
-                // A link is written against `node.name`, so it must be the stable
-                // identifier and never the renameable friendly name.
-                assert_eq!(node.name(), Some(endpoint.id.as_str()));
-                assert_eq!(node.description(), Some(endpoint.name.as_str()));
-                assert_eq!(node.backend_kind(), Some(AudioBackendKind::Wasapi));
-
-                // **All four or none**, which is what makes a menu able to trust
-                // them: a range with no unit is an interval that may hold no
-                // reachable size at all. This is the assertion that says the
-                // four keys travel together, on whatever devices this machine
-                // has.
-                assert_eq!(
-                    node.periods().is_some(),
-                    periods.is_some(),
-                    "{} published a partial period report",
-                    endpoint.name
-                );
-
-                if let (Some(published), Some(read)) = (periods, node.periods()) {
-                    assert_eq!(published.published(), read);
-                }
-
-                let (class, direction) = match flow {
-                    Flow::Render => ("Audio/Sink", api::Direction::Input),
-                    Flow::Capture => ("Audio/Source", api::Direction::Output),
-                };
-
-                assert_eq!(node.props.get("media.class"), Some(class));
-
-                assert_eq!(
-                    ports.len(),
-                    usize::from(layout.channels),
-                    "{} published {} ports for {} channels",
-                    endpoint.name,
-                    ports.len(),
-                    layout.channels
-                );
-
-                for port in &ports {
-                    assert_eq!(port.node, node.id, "a port escaped its node");
-                    assert_eq!(port.direction, direction);
-                    assert!(port.name().is_some_and(|name| !name.is_empty()));
-                    assert!(port.audio_channel().is_some());
-                }
-
-                // Two ports of one node sharing a name would make a rule that
-                // names one of them ambiguous.
-                let mut names = ports.iter().filter_map(|p| p.name()).collect::<Vec<_>>();
-                names.sort_unstable();
-                let total = names.len();
-                names.dedup();
-
-                assert_eq!(names.len(), total, "{} has two ports alike", endpoint.name);
+            if let (Some(published), Some(read)) = (endpoint.periods, node.periods()) {
+                assert_eq!(published.published(), read);
             }
+
+            let (class, direction) = match endpoint.flow {
+                Flow::Render => ("Audio/Sink", api::Direction::Input),
+                Flow::Capture => ("Audio/Source", api::Direction::Output),
+            };
+
+            assert_eq!(node.props.get("media.class"), Some(class));
+
+            assert_eq!(
+                ports.len(),
+                usize::from(endpoint.layout.channels),
+                "{} published {} ports for {} channels",
+                endpoint.name,
+                ports.len(),
+                endpoint.layout.channels
+            );
+
+            for port in &ports {
+                assert_eq!(port.node, node.id, "a port escaped its node");
+                assert_eq!(port.direction, direction);
+                assert!(port.name().is_some_and(|name| !name.is_empty()));
+                assert!(port.audio_channel().is_some());
+            }
+
+            // Two ports of one node sharing a name would make a rule that
+            // names one of them ambiguous.
+            let mut names = ports.iter().filter_map(|p| p.name()).collect::<Vec<_>>();
+            names.sort_unstable();
+            let total = names.len();
+            names.dedup();
+
+            assert_eq!(names.len(), total, "{} has two ports alike", endpoint.name);
         }
     }
 }

@@ -70,6 +70,7 @@ mod com;
 mod control;
 mod device;
 mod notify;
+mod opener;
 mod publish;
 mod stream;
 mod transport;
@@ -88,6 +89,7 @@ use crate::{SharedClient, Wake};
 use self::com::{Apartment, Threading};
 use self::control::{Binding, Control};
 use self::device::{Devices, Endpoint, Flow};
+use self::opener::{Key, Opener, Request, Response};
 use self::stream::{Rate, Stream};
 use self::transport::{Carried, Endpoints};
 
@@ -137,6 +139,13 @@ pub(crate) struct AudioBackend<'a> {
     /// long as it is open, so a rate that has been asked for since is one only a
     /// reopen can reach.
     rate: Option<u32>,
+    /// The thread that opens endpoints and asks the machine what it has, so
+    /// that neither is done between two cycles. See [`opener`].
+    opener: Opener,
+    /// Whether the machine has been asked what it has and has not yet
+    /// answered, so a run of device events is one question rather than one
+    /// each.
+    describing: bool,
     /// As [`AudioBackend::quantum`], for what each device was asked for in its
     /// own right.
     ///
@@ -172,23 +181,17 @@ impl<'a> AudioBackend<'a> {
         let apartment = Apartment::enter(Threading::Multi)?;
         let devices = Devices::new()?;
 
-        // Said once, at the level a fault is looked for at. What Windows is
-        // offering is the first question asked of a desk that will not make a
-        // sound, and it is a question this can answer today.
-        for flow in [Flow::Render, Flow::Capture] {
-            for endpoint in devices.endpoints(flow)? {
-                tracing::debug!(?flow, id = %endpoint.id, name = %endpoint.name, "Endpoint");
-            }
-        }
-
         // Into the patchbay, in the same vocabulary the PipeWire graph uses, so
         // the linking logic above this does not have to know which one it is
-        // looking at. See `publish`.
-        let mut publisher = publish::Publisher::default();
+        // looking at. See `publish`. Asked here, on this thread, because this
+        // runs before the thread has its scheduling policy and before there is
+        // a cycle to be late for — every later ask is the opener's.
+        let described = Stream::describe_all(&devices).context("describing the endpoints")?;
 
-        publisher
-            .publish(client, &devices)
-            .context("publishing the endpoints")?;
+        let mut publisher = publish::Publisher::default();
+        publisher.publish(client, &described);
+
+        let opener = Opener::new(notify.handle())?;
 
         Ok(Self {
             apartment,
@@ -198,6 +201,8 @@ impl<'a> AudioBackend<'a> {
             shutdown,
             notify,
             client,
+            opener,
+            describing: false,
             // Nothing has been opened, so nothing has been opened at a size or a
             // rate.
             quantum: None,
@@ -250,11 +255,18 @@ impl<'a> AudioBackend<'a> {
 
         // Carried from one patching pass to the next, so an endpoint the desk
         // still asks for keeps the stream it already had. See
-        // [`Endpoints::into_streams`].
+        // [`Endpoints::into_carried`].
         let mut running: Option<Endpoints> = None;
 
+        // Streams the opener has opened ahead of a repatch, for `bind` to take
+        // rather than open; and which of them are still being waited for. See
+        // [`AudioBackend::plan`].
+        let mut prepared: HashMap<Key, Prepared> = HashMap::new();
+        let mut pending: Option<HashSet<Key>> = None;
+        let mut responses: Vec<Response> = Vec::new();
+
         'patching: loop {
-            let (mut endpoints, bound) = self.bind(&control, running.take())?;
+            let (mut endpoints, bound) = self.bind(&control, running.take(), &mut prepared)?;
 
             control.rebind(&mut self.inner, endpoints.rate(), &bound);
 
@@ -317,20 +329,62 @@ impl<'a> AudioBackend<'a> {
                 }
 
                 // **Read on this thread, whatever thread set it.** A notification
-                // callback does nothing but mark and ring; re-enumerating and
-                // republishing allocate and take locks, so they happen here.
+                // callback does nothing but mark and ring; asking every endpoint
+                // what it is now is a round of activations and is the opener's,
+                // and publishing the answer allocates and takes locks and
+                // happens here when it arrives.
                 if changed.take() {
                     tracing::debug!("Audio devices changed");
+                    repatch |= self.describe();
+                }
 
-                    if let Err(error) = self.publisher.publish(self.client, &self.devices) {
-                        // Reported, not fatal: the patchbay being briefly out of
-                        // date is worth less than the cycle that is still running.
-                        tracing::warn!("Could not republish the endpoints: {error:#}");
+                // What the opener has finished since the last wake: a stream
+                // opened ahead of a repatch, or the machine described. Both
+                // ring the notify doorbell, so this is reached on the wake they
+                // caused.
+                let alive = self.opener.take(&mut responses);
+
+                for response in responses.drain(..) {
+                    match response {
+                        Response::Opened {
+                            key,
+                            rate,
+                            period,
+                            stream,
+                        } => {
+                            if let Some(awaiting) = &mut pending {
+                                awaiting.remove(&key);
+                            }
+
+                            // Kept whether it opened or not, so `bind` neither
+                            // opens it again nor warns twice.
+                            prepared.insert(
+                                key,
+                                Prepared {
+                                    rate,
+                                    period,
+                                    stream,
+                                },
+                            );
+                        }
+                        Response::Described(Ok(described)) => {
+                            self.describing = false;
+                            self.publisher.publish(self.client, &described);
+
+                            // A device arriving is a rule that may now match
+                            // something, and one leaving is a binding that has
+                            // to come down.
+                            repatch = true;
+                        }
+                        Response::Described(Err(error)) => {
+                            self.describing = false;
+
+                            // Reported, not fatal: the patchbay being briefly
+                            // out of date is worth less than the cycle that is
+                            // still running.
+                            tracing::warn!("Could not describe the endpoints: {error:#}");
+                        }
                     }
-
-                    // A device arriving is a rule that may now match something,
-                    // and one leaving is a binding that has to come down.
-                    repatch = true;
                 }
 
                 // **`repatch` is the whole question, and the control plane is
@@ -340,14 +394,71 @@ impl<'a> AudioBackend<'a> {
                 // is out there for its rules to match. So plugging in an
                 // interface a rule names did nothing until something unrelated
                 // happened to dirty the desk.
-                if repatch {
-                    // **The set is rebuilt; the devices are not.** Indices are
-                    // positional, so every binding is worked out from scratch —
-                    // but a stream the desk still asks for is handed straight
-                    // back, and only the FIFO in front of it is new. Relinking
-                    // one strip used to stop and start every endpoint, which was
-                    // a gap in the audio of strips nobody had touched.
-                    tracing::debug!("Patching changed; opening what the desk now asks for");
+                //
+                // **The set is rebuilt; the devices are not.** Indices are
+                // positional, so every binding is worked out from scratch — but
+                // a stream the desk still asks for is handed straight back, and
+                // only the FIFO in front of it is new. Relinking one strip used
+                // to stop and start every endpoint, which was a gap in the
+                // audio of strips nobody had touched.
+                //
+                // **And what does have to be opened is opened first, elsewhere,
+                // while this set goes on running.** Opening a device is tens of
+                // milliseconds of activations and RPCs; done here, between two
+                // waits, the carried streams were served by nobody meanwhile and
+                // ran dry — the very gap carrying them exists to avoid. So where
+                // the clock is one of the carried streams, the plan is worked out
+                // now, the opens are handed to the opener, and the rebuild waits
+                // for them with the desk still running. Where it is not, the
+                // rate everything else is opened at is not known until the clock
+                // has opened, and the rebuild is done here as it always was.
+                if repatch && pending.is_none() {
+                    match self.plan(&control, &endpoints) {
+                        Some(requests) if !requests.is_empty() => {
+                            tracing::debug!(
+                                opening = requests.len(),
+                                "Patching changed; opening what the desk now asks for ahead"
+                            );
+
+                            let mut awaiting = HashSet::new();
+
+                            for (key, request) in requests {
+                                if let Err(error) = self.opener.ask(request) {
+                                    // The opener has gone, and nothing it was
+                                    // sent is coming back. Opened here instead.
+                                    tracing::warn!("{error:#}; opening on the audio thread");
+                                    running = Some(endpoints);
+                                    continue 'patching;
+                                }
+
+                                awaiting.insert(key);
+                            }
+
+                            pending = Some(awaiting);
+                        }
+                        _ => {
+                            tracing::debug!("Patching changed; opening what the desk now asks for");
+                            running = Some(endpoints);
+                            continue 'patching;
+                        }
+                    }
+                }
+
+                // A helper that has gone answers nothing it was sent, so what
+                // was being waited for is not coming; the rebuild opens it here
+                // instead, as it would have before there was a helper.
+                if !alive && pending.is_some() {
+                    tracing::warn!("The thread that opens endpoints has gone; opening on the audio thread");
+                    pending = Some(HashSet::new());
+                }
+
+                // A repatch that arrived while one was being prepared is
+                // answered by the rebuild that follows it, which reads the desk
+                // as it stands then; whatever was prepared and is no longer
+                // wanted is dropped by it, which closes it.
+                if pending.as_ref().is_some_and(HashSet::is_empty) {
+                    tracing::debug!("What the desk asked for has been opened; rebuilding the set");
+                    pending = None;
                     running = Some(endpoints);
                     continue 'patching;
                 }
@@ -478,6 +589,7 @@ impl<'a> AudioBackend<'a> {
         &mut self,
         control: &Control,
         open: Option<Endpoints>,
+        prepared: &mut HashMap<Key, Prepared>,
     ) -> Result<(Endpoints, Vec<(Binding, PortIndex)>)> {
         let (nodes, ports) = self.publisher.graph();
         let bindings = control.bindings(nodes, ports);
@@ -745,28 +857,8 @@ impl<'a> AudioBackend<'a> {
                 continue;
             }
 
-            // **A loopback names a render device and is read**, which is the one
-            // case where the name has to be undecorated before the machine is
-            // asked for it and the flow does not follow the direction. See
-            // `publish::LOOPBACK_SUFFIX`.
-            let loopback = publish::loopback_of(&binding.endpoint);
-            let id = loopback.unwrap_or(binding.endpoint.as_str());
-
-            // An output of the desk is played into a render endpoint, and an
-            // input of it is fed by a capture one — or by a render one that is
-            // being listened to rather than played into.
-            let flow = match (binding.direction, loopback.is_some()) {
-                (api::Direction::Input, false) => Flow::Capture,
-                (api::Direction::Output, _) | (api::Direction::Input, true) => Flow::Render,
-            };
-
-            let Ok(endpoint) = self.devices.by_id(id, flow) else {
-                tracing::warn!(
-                    endpoint = %binding.endpoint,
-                    "A strip is patched to an endpoint this machine does not have"
-                );
-                continue;
-            };
+            let (id, flow, loopback) = resolve(&binding.endpoint, binding.direction);
+            let key = (binding.endpoint.clone(), binding.direction);
 
             // **What this endpoint is asked for: its own answer where somebody
             // has given it one, and the desk's otherwise.** Its own is the
@@ -777,7 +869,7 @@ impl<'a> AudioBackend<'a> {
             // of its own goes on getting, which is what livemix did throughout.
             let ask = Ask::of(&binding.endpoint, &periods, &was, wanted);
 
-            let spared = spare.remove(&(binding.endpoint.clone(), binding.direction));
+            let spared = spare.remove(&key);
 
             // **A device whose own answer moved is one the stream in hand is the
             // wrong size for.** A stream carries the period it was opened at for
@@ -788,7 +880,7 @@ impl<'a> AudioBackend<'a> {
                 true => spared,
                 false => {
                     tracing::debug!(
-                        endpoint = %endpoint.name,
+                        endpoint = %binding.endpoint,
                         was = ?was.get(&binding.endpoint),
                         now = ?periods.get(&binding.endpoint),
                         asked = ?ask.period,
@@ -800,21 +892,53 @@ impl<'a> AudioBackend<'a> {
 
             let asked = ask.period;
 
+            // **Opened ahead, where it was.** The opener answered for this key
+            // at a rate and a period; taken only where those are still what is
+            // wanted, since the desk may have moved while it was being opened.
+            // A refusal is kept too, so it is neither tried again nor warned
+            // about twice.
+            let ahead = match prepared.remove(&key) {
+                Some(Prepared {
+                    rate: opened_at,
+                    period,
+                    stream,
+                }) if period == asked && opened_at == Rate::Require(rate) => Some(stream),
+                _ => None,
+            };
+
             // Carried over where it is already running, and asked for the render
             // rate otherwise so the engine converts rather than livemix having
             // to; see `Stream::open`.
-            let carried = match spared {
-                Some(carried) => carried,
-                None => match Stream::open(&endpoint, Rate::Require(rate), asked, loopback.is_some()) {
-                    Ok(stream) => Carried::opened(stream),
-                    Err(error) => {
+            let carried = match (spared, ahead) {
+                (Some(carried), _) => carried,
+                (None, Some(Ok(stream))) => Carried::opened(stream),
+                (None, Some(Err(error))) => {
+                    tracing::warn!(
+                        endpoint = %binding.endpoint,
+                        "Could not open a patched endpoint: {error:#}"
+                    );
+                    continue;
+                }
+                (None, None) => {
+                    let Ok(endpoint) = self.devices.by_id(id, flow) else {
                         tracing::warn!(
-                            endpoint = %endpoint.name,
-                            "Could not open a patched endpoint: {error:#}"
+                            endpoint = %binding.endpoint,
+                            "A strip is patched to an endpoint this machine does not have"
                         );
                         continue;
+                    };
+
+                    match Stream::open(&endpoint, Rate::Require(rate), asked, loopback) {
+                        Ok(stream) => Carried::opened(stream),
+                        Err(error) => {
+                            tracing::warn!(
+                                endpoint = %endpoint.name,
+                                "Could not open a patched endpoint: {error:#}"
+                            );
+                            continue;
+                        }
                     }
-                },
+                }
             };
 
             // An input of the desk is fed by a capture endpoint, and an output of
@@ -882,7 +1006,138 @@ impl<'a> AudioBackend<'a> {
         // taken off it — see `Publisher::set_running`.
         self.publisher.set_running(self.client, endpoints.running());
 
+        // Whatever was opened ahead and not taken is for a desk that has moved
+        // on; dropping it closes it.
+        prepared.clear();
+
         Ok((endpoints, bound))
+    }
+
+    /// What a repatch would have to open, worked out ahead of it — where that
+    /// can be known without opening anything.
+    ///
+    /// **The same decisions [`AudioBackend::bind`] makes, made early**, so the
+    /// opener can be handed the opens while the running set goes on running,
+    /// and `bind` then finds every stream it would have opened already in hand.
+    /// The two agree because they read the same things: the bindings, the
+    /// desk's settings, each device's own period, and which streams are open.
+    ///
+    /// `None` where it cannot be known. Every other endpoint is opened at the
+    /// rate the clock endpoint settled at, so where the clock is not one of the
+    /// streams being carried — a desk-level move that reopens everything, a
+    /// different output patched, the clock's own period changed, or the clock
+    /// lost — nothing can be opened until it has, and `bind` does the whole
+    /// pass itself as it always did.
+    fn plan(&self, control: &Control, running: &Endpoints) -> Option<Vec<(Key, Request)>> {
+        let (nodes, ports) = self.publisher.graph();
+        let bindings = control.bindings(nodes, ports);
+        let config = self.client.shared().graph_config();
+
+        if self.quantum != config.quantum || self.rate != config.rate {
+            return None;
+        }
+
+        let periods = self.client.shared().device_periods();
+        let was = &self.periods;
+
+        // The clock as `clock_candidates` would pick it: the system default
+        // where it is bound, and the first bound output otherwise.
+        let default = self.devices.default(Flow::Render).ok().map(|e| e.id);
+
+        let outputs = bindings
+            .iter()
+            .filter(|b| b.direction == api::Direction::Output)
+            .map(|b| b.endpoint.as_str());
+
+        let clock = outputs
+            .clone()
+            .find(|id| Some(*id) == default.as_deref())
+            .or_else(|| outputs.clone().next())?;
+
+        if !running.has(clock, api::Direction::Output) {
+            return None;
+        }
+
+        if !Ask::of(clock, &periods, was, config.quantum).keep {
+            return None;
+        }
+
+        let rate = running.rate();
+        let wanted = config
+            .quantum
+            .or_else(|| u32::try_from(running.duration()).ok());
+
+        let mut requests = Vec::new();
+        let mut seen = HashSet::new();
+
+        for binding in &bindings {
+            let key = (binding.endpoint.clone(), binding.direction);
+
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+
+            if binding.direction == api::Direction::Output && binding.endpoint == clock {
+                continue;
+            }
+
+            let ask = Ask::of(&binding.endpoint, &periods, was, wanted);
+
+            if ask.keep && running.has(&binding.endpoint, binding.direction) {
+                continue;
+            }
+
+            let (id, flow, loopback) = resolve(&binding.endpoint, binding.direction);
+
+            requests.push((
+                key.clone(),
+                Request::Open {
+                    key,
+                    id: id.to_owned(),
+                    flow,
+                    rate: Rate::Require(rate),
+                    period: ask.period,
+                    loopback,
+                },
+            ));
+        }
+
+        Some(requests)
+    }
+
+    /// Ask the machine what it has, off this thread, and answer whether the
+    /// patchbay was brought up to date *now* instead.
+    ///
+    /// One question at a time: a run of device events — plugging in a headset
+    /// is several — is answered by one walk, since the walk reads the machine
+    /// as it stands when it runs. Where the helper has gone the walk is done
+    /// here, as it was before there was one, and the caller is told so it can
+    /// repatch at once rather than on an answer that is not coming.
+    fn describe(&mut self) -> bool {
+        if self.describing {
+            return false;
+        }
+
+        match self.opener.ask(Request::Describe) {
+            Ok(()) => {
+                self.describing = true;
+                false
+            }
+            Err(error) => {
+                tracing::warn!("{error:#}; describing on the audio thread");
+
+                match Stream::describe_all(&self.devices) {
+                    Ok(described) => {
+                        self.publisher.publish(self.client, &described);
+                        true
+                    }
+                    Err(error) => {
+                        tracing::warn!("Could not describe the endpoints: {error:#}");
+                        false
+                    }
+                }
+            }
+        }
     }
 
     /// Every render endpoint the cycle could take its clock from, best first.
@@ -1057,6 +1312,39 @@ fn publish_desk(client: &SharedClient, open: bool) {
         clock.writable = false;
         clock.settings = ClockSettings::default();
     });
+}
+
+/// A stream the opener opened ahead of a repatch, and what it was asked for.
+///
+/// Both are kept beside it because the desk may have moved while it was being
+/// opened: `bind` takes it only where the rate and the period are still what it
+/// would ask for, and opens afresh otherwise. A refusal is kept the same way, so
+/// the endpoint is neither tried again nor warned about twice.
+struct Prepared {
+    rate: Rate,
+    period: Option<u32>,
+    stream: Result<Stream>,
+}
+
+/// The endpoint a published name stands for: what the machine is asked for,
+/// which way it faces, and whether it is read rather than played into.
+///
+/// **A loopback names a render device and is read**, which is the one case
+/// where the name has to be undecorated before the machine is asked for it and
+/// the flow does not follow the direction. See `publish::LOOPBACK_SUFFIX`. An
+/// output of the desk is played into a render endpoint, and an input of it is
+/// fed by a capture one — or by a render one that is being listened to rather
+/// than played into.
+fn resolve(name: &str, direction: api::Direction) -> (&str, Flow, bool) {
+    let loopback = publish::loopback_of(name);
+    let id = loopback.unwrap_or(name);
+
+    let flow = match (direction, loopback.is_some()) {
+        (api::Direction::Input, false) => Flow::Capture,
+        (api::Direction::Output, _) | (api::Direction::Input, true) => Flow::Render,
+    };
+
+    (id, flow, loopback.is_some())
 }
 
 /// Hold a cycle length inside what the mixer is actually provisioned for.

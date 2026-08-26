@@ -43,7 +43,7 @@ use windows_sys::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
 use windows_sys::Win32::System::Threading::CreateEventW;
 
 use super::com::{self, IAudioCaptureClient, IAudioClient, IAudioRenderClient, Ptr};
-use super::device::{Endpoint, Flow};
+use super::device::{Devices, Endpoint, Flow};
 
 /// What the engine settled on for one endpoint.
 ///
@@ -311,12 +311,35 @@ pub(super) struct Stream {
     captured: bool,
 }
 
+// SAFETY: Every interface pointer in a stream was taken in a multithreaded
+// apartment — `Stream::open` and `Stream::describe` are only ever called from
+// the audio thread and the opener thread, and both enter one — and a pointer
+// taken in an MTA may be used from any other MTA thread without marshalling.
+// The event handle is a kernel object the OS serialises. Nothing else in here
+// is tied to a thread. What this does *not* promise is `Sync`: a stream is
+// driven from exactly one thread at a time, which is what the opener hands it
+// over for.
+unsafe impl Send for Stream {}
+
+/// What one endpoint says about itself without being opened: what the engine
+/// is mixing it at, and what periods it will take. See [`Stream::describe`].
+///
+/// **No interface pointer in it**, which is the point: this is what a device
+/// event is answered with, worked out on the opener thread and published on
+/// the audio thread, and everything the publisher needs of an endpoint is here.
+pub(super) struct Described {
+    /// The stable identifier, which is what a link is written against.
+    pub(super) id: String,
+    /// What a person reads.
+    pub(super) name: String,
+    pub(super) flow: Flow,
+    pub(super) layout: Layout,
+    /// `None` for a machine too old to be asked, or a device that answered with
+    /// nothing usable.
+    pub(super) periods: Option<Periods>,
+}
+
 impl Stream {
-    /// Open an endpoint in shared mode and wire its event handle up.
-    ///
-    /// Nothing is started here. A stream that is running is one the device is
-    /// signalling, and the backend's wait has to be built before that begins or
-    /// the first few events are ones nobody is listening for.
     /// What the engine is mixing an endpoint at and what periods it will take,
     /// without opening it.
     ///
@@ -373,6 +396,57 @@ impl Stream {
         Ok((layout, periods))
     }
 
+    /// Describe every active endpoint on the machine, in both flows.
+    ///
+    /// An endpoint that will not answer is skipped with a warning rather than
+    /// failing the walk: one device in a bad state should cost its own row in
+    /// the patchbay and nothing else. What fails the walk is the enumerator
+    /// itself refusing, which is the machine and not a device.
+    pub(super) fn describe_all(devices: &Devices) -> Result<Vec<Described>> {
+        let mut described = Vec::new();
+
+        for flow in [Flow::Render, Flow::Capture] {
+            for endpoint in devices.endpoints(flow)? {
+                let (layout, periods) = match Stream::describe(&endpoint) {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        tracing::warn!(
+                            endpoint = %endpoint.name,
+                            "Endpoint would not say what it is mixing at: {error:#}"
+                        );
+                        continue;
+                    }
+                };
+
+                tracing::debug!(
+                    ?flow,
+                    id = %endpoint.id,
+                    name = %endpoint.name,
+                    rate = layout.rate,
+                    channels = layout.channels,
+                    ?periods,
+                    "Endpoint"
+                );
+
+                described.push(Described {
+                    id: endpoint.id,
+                    name: endpoint.name,
+                    flow,
+                    layout,
+                    periods,
+                });
+            }
+        }
+
+        Ok(described)
+    }
+
+    /// Open an endpoint in shared mode and wire its event handle up.
+    ///
+    /// Nothing is started here. A stream that is running is one the device is
+    /// signalling, and the backend's wait has to be built before that begins or
+    /// the first few events are ones nobody is listening for.
+    ///
     /// Open `endpoint`, asking for the rate `rate` says to.
     ///
     /// **Rate conversion is the engine's job, not livemix's.** A capture endpoint

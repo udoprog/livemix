@@ -1158,6 +1158,22 @@ impl Endpoints {
         Some(self.ports.bind(direction, at, channel))
     }
 
+    /// Whether an endpoint is open here and still answering, by what it was
+    /// opened for.
+    ///
+    /// What a plan asks before deciding a stream can be carried rather than
+    /// opened; see `AudioBackend::plan`. A lost one answers no, since
+    /// [`Endpoints::into_carried`] will not hand it on.
+    pub(super) fn has(&self, endpoint: &str, direction: api::Direction) -> bool {
+        match direction {
+            api::Direction::Input => self.inputs.iter().any(|i| !i.lost && i.endpoint == endpoint),
+            api::Direction::Output => self
+                .outputs
+                .iter()
+                .any(|o| !o.lost && o.endpoint == endpoint),
+        }
+    }
+
     /// Give back every open stream, by what it was opened for.
     ///
     /// **What survives a repatch.** Changing one link rebuilds the whole set —
