@@ -247,7 +247,13 @@ impl<'a> AudioBackend<'a> {
         let node = self.stream.node(node)?;
         alloc.reset();
 
-        let mut transport = PipeWire::new(node, &mut self.bridge.stats, alloc);
+        let mut transport = PipeWire::new(
+            node,
+            &mut self.bridge.stats,
+            &mut self.bridge.sequence_scratch,
+            &mut self.bridge.sequence_events,
+            alloc,
+        );
 
         self.inner
             .process(alloc, &mut transport)

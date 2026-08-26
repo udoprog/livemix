@@ -358,14 +358,14 @@ struct FakeEvents<'a> {
 }
 
 impl EventSource for FakeEvents<'_> {
-    fn next(&mut self) -> Option<Event<'_>> {
-        let (offset, kind, data) = self.events.next()?;
-
-        Some(Event {
-            offset: *offset,
-            kind: *kind,
-            data,
-        })
+    fn drain(&mut self, sink: &mut dyn FnMut(Event<'_>)) {
+        for (offset, kind, data) in self.events.by_ref() {
+            sink(Event {
+                offset: *offset,
+                kind: *kind,
+                data,
+            });
+        }
     }
 }
 

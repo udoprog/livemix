@@ -81,8 +81,22 @@ pub(crate) struct Event<'a> {
 /// hands out borrows of its own buffer and takes each one back as soon as the
 /// mixer has copied it, so no cycle ever holds two of a peer's buffers at once.
 pub(crate) trait EventSource {
-    /// The next message, or `None` once this source has offered all of them.
-    fn next(&mut self) -> Option<Event<'_>>;
+    /// Hand every message over, one at a time.
+    ///
+    /// **Pushed rather than pulled**, which is the one place this differs from
+    /// [`super::Deliveries`] beside it, and it is the transport that asks for
+    /// it. A block of samples is a slice the transport already has; a sequence
+    /// is a structure that has to be *walked*, and a walker holds a position
+    /// inside the buffer it is walking. Pulling would mean storing that walker
+    /// beside the buffer it borrows — a self-reference, in a struct built fresh
+    /// per port per cycle, which is exactly the shape Rust has no cheap answer
+    /// for.
+    ///
+    /// Pushing puts the walker on the stack of this call instead, where the
+    /// buffer it borrows plainly outlives it. Nothing is copied that would not
+    /// have been: each message is handed over borrowed and the receiver takes
+    /// its own copy, which is what it did when it pulled.
+    fn drain(&mut self, sink: &mut dyn FnMut(Event<'_>));
 }
 
 /// Where one message sits in an [`Events`] buffer.

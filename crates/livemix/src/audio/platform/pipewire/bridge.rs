@@ -36,6 +36,11 @@ pub(super) struct Bridge {
     /// Reconciles persistent graph links against the live PipeWire graph.
     pub(super) graph: GraphLinkReconciler,
     pub(super) stats: Stats,
+    /// Where a published MIDI sequence is assembled, reused across every cycle
+    /// and every port; see `transport::PipeWire::publish_events`.
+    pub(super) sequence_scratch: super::transport::SequenceScratch,
+    /// Where an input port's sequence is read into, reused for the same reason.
+    pub(super) sequence_events: super::transport::SequenceEvents,
     /// Scratch for the DCA handles riding one strip, reused across every strip
     /// this pass reconciles so a reconcile is one allocation rather than one per
     /// strip. Control plane only.
@@ -142,6 +147,8 @@ impl Bridge {
         Self {
             to_port: HashMap::new(),
             graph: GraphLinkReconciler::default(),
+            sequence_scratch: super::transport::SequenceScratch::new(),
+            sequence_events: super::transport::SequenceEvents::default(),
             // Counts only: livemix reports health through its own window
             // counters, so identifying each peer would hash on the audio thread
             // for nobody to read — unless the scheduling diagnostic is on, which

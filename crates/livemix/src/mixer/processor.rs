@@ -876,10 +876,10 @@ impl Processor {
                     // is the ordinary state of a MIDI port rather than a
                     // shortfall.
                     Delivery::Events(source) => {
-                        while let Some(event) = source.next() {
+                        source.drain(&mut |event| {
                             d.events.push(event);
                             saw_event = true;
-                        }
+                        });
 
                         continue;
                     }

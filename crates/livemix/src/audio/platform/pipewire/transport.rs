@@ -15,7 +15,10 @@ use client::{ClientNode, Direction, Mixes, PortId, PortInputBuffer, PortOutputBu
 use protocol::ffi;
 use protocol::flags::ChunkFlags;
 
-use crate::mixer::{Acquire, Acquired, Clock, Deliveries, Delivery, Events, PortIndex, Transport};
+use crate::mixer::{
+    Acquire, Acquired, Clock, Deliveries, Delivery, Event, EventSource, Events, PortIndex,
+    Transport,
+};
 
 /// [`Transport`] over a PipeWire client node, for the span of one cycle.
 ///
@@ -32,7 +35,24 @@ pub(super) struct PipeWire<'a, 'arena> {
     /// reservation through `Drop` exactly as before. (`Bump::alloc` would
     /// *not*, that distinction is load-bearing here.)
     pub(super) acquired: bumpalo::collections::Vec<'arena, Option<Taken<'a>>>,
+    /// Where a published sequence is assembled before being copied into an
+    /// output buffer.
+    ///
+    /// On the bridge rather than here, because this struct is rebuilt in the
+    /// arena every cycle and the scratch must not be: it is a few kilobytes, and
+    /// standing one up per cycle is exactly the work the arena exists to avoid.
+    pub(super) sequence_scratch: &'a mut SequenceScratch,
+    /// Where an input port's sequence is read into, likewise reused; see
+    /// [`SequenceEvents`].
+    pub(super) sequence_events: &'a mut SequenceEvents,
 }
+
+/// The buffer a published sequence is assembled in.
+///
+/// Sized to what a MIDI port advertises room for, since that is the largest
+/// buffer any peer will have negotiated against it: a sequence that overran this
+/// could not have been published anyway.
+pub(super) type SequenceScratch = pod::ArrayBuf<{ super::format::CONTROL_BUFFER_BYTES as usize }>;
 
 /// Somewhere one finished output channel is going: a buffer on the livemix
 /// node, still owned by the transport.
@@ -47,11 +67,15 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
     pub(super) fn new(
         node: &'a ClientNode,
         stats: &'a mut Stats,
+        sequence_scratch: &'a mut SequenceScratch,
+        sequence_events: &'a mut SequenceEvents,
         alloc: &'arena bumpalo::Bump,
     ) -> Self {
         Self {
             node,
             stats,
+            sequence_scratch,
+            sequence_events,
             acquired: bumpalo::collections::Vec::new_in(alloc),
         }
     }
@@ -101,6 +125,9 @@ impl Transport for PipeWire<'_, '_> {
                 mixes: port.mixes(),
                 cycle,
                 current: None,
+                current_events: None,
+                events: false,
+                sequence: &mut *self.sequence_events,
                 error: None,
             };
 
@@ -213,18 +240,98 @@ impl Transport for PipeWire<'_, '_> {
         ob.have_data().stalled
     }
 
-    fn publish_events(&mut self, _: Acquired, _: &Events) -> (usize, u32) {
-        // **Nothing taken, which is the answer that loses nothing**: zero means
-        // the mixer carries the whole run into the next cycle rather than
-        // believing it went out. See `Events::commit`.
-        //
-        // The sequence codec is its own item — a `SPA_TYPE_Sequence` is a
-        // different shape from the `&[f32]` region `publish` above copies into,
-        // it has to be built through the pod crate's `Builder` rather than
-        // written at a mapped region directly, and none of it can be honestly
-        // checked without a graph on the other end. Unreachable until then:
-        // nothing creates a MIDI port from the surface yet.
-        (0, 0)
+    fn publish_events(&mut self, acquired: Acquired, events: &Events) -> (usize, u32) {
+        let Some(slot) = self.acquired.get_mut(acquired.index()) else {
+            return (0, 0);
+        };
+
+        let ob = match slot.take() {
+            Some(Taken::Node(ob)) => ob,
+            None => return (0, 0),
+        };
+
+        // Asked for rather than indexed; see `acquire`.
+        let Some(data) = ob.buffer().datas.first() else {
+            return (0, 0);
+        };
+
+        let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<u8>>() else {
+            return (0, 0);
+        };
+
+        // **Built beside the buffer and then copied in.** The pod crate writes
+        // through a `Writer`, and its two are a fixed inline array and one that
+        // allocates — neither of which is a mapped region whose size is only
+        // known at runtime. So the sequence is assembled in the scratch this
+        // transport carries and copied across, which costs one pass over a few
+        // kilobytes and keeps the audio thread out of the allocator.
+        let scratch = &mut *self.sequence_scratch;
+        scratch.clear();
+
+        let mut published = 0usize;
+
+        {
+            let mut builder = pod::Builder::new(&mut *scratch);
+
+            // A message that does not fit ends the run rather than being skipped
+            // over: what follows it is *later*, and publishing a later message
+            // while holding an earlier one back would reorder the stream.
+            // `Events::commit` carries exactly the tail this stops at.
+            let result = builder.as_mut().write_sequence(|seq| {
+                for event in events.iter() {
+                    if seq
+                        .control()
+                        .offset(event.offset)
+                        .ty(event.kind)
+                        .write(event.data)
+                        .is_err()
+                    {
+                        break;
+                    }
+
+                    published += 1;
+                }
+
+                Ok(())
+            });
+
+            if result.is_err() {
+                // Not even an empty sequence fit. Nothing published, everything
+                // carried, which is what a zero says.
+                return (0, 0);
+            }
+        }
+
+        let bytes = scratch.as_bytes();
+
+        if bytes.len() > region.len() {
+            // The peer negotiated a buffer smaller than what livemix advertised
+            // room for. A prefix would be half a message, so nothing goes and
+            // the mixer keeps it all rather than corrupting the stream.
+            return (0, 0);
+        }
+
+        // SAFETY: The region is at least `bytes.len()` long, and it is the
+        // buffer's own memory rather than the scratch being copied out of.
+        unsafe {
+            ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                region.as_mut_ptr().cast::<u8>(),
+                bytes.len(),
+            );
+        }
+
+        data.write_chunk(ffi::Chunk {
+            size: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+            offset: 0,
+            // One byte, matching what the port advertised: a sequence is a run
+            // of bytes rather than an array of fixed-width frames. See
+            // `format::add_port_params`.
+            stride: 1,
+            flags: ChunkFlags::NONE,
+        });
+
+        (published, ob.have_data().stalled)
     }
 }
 
@@ -242,7 +349,89 @@ pub(super) struct PipeWireDeliveries<'a> {
     /// from it: it owns nothing and frees nothing, but the slice borrows *it*
     /// rather than the mapping, so it has to outlive what the reader is given.
     pub(super) current: Option<(PortInputBuffer<'a>, Region<[f32]>)>,
+    /// The same, for a port carrying a sequence: its bytes are read as a pod
+    /// rather than cast to samples, so the region is described differently.
+    pub(super) current_events: Option<(PortInputBuffer<'a>, Region<[u8]>)>,
+    /// Whether this port carries a sequence, as the mixer told it; see
+    /// [`Deliveries::carries_events`].
+    pub(super) events: bool,
+    /// The source currently being handed over, where it is a run of messages.
+    ///
+    /// Borrowed from the bridge rather than owned, so its buffers are
+    /// provisioned once and reused; this struct is rebuilt per port per cycle.
+    pub(super) sequence: &'a mut SequenceEvents,
     pub(super) error: Option<anyhow::Error>,
+}
+
+/// One source's messages, taken out of the `SPA_TYPE_Sequence` its producer
+/// left in the buffer.
+///
+/// **It owns them rather than borrowing them**, and that is the whole of why it
+/// exists. Walking a sequence means holding a position inside the buffer being
+/// walked, so anything that walked lazily would have to keep that walker beside
+/// the mapped region it borrows — two fields of one struct, one pointing into
+/// the other, which is the shape Rust has no cheap answer for. The sequence is
+/// therefore read once, into here, and handed over from here.
+///
+/// The copy is the same one the write side makes, for the same reason and at the
+/// same size. Nothing allocates: this is provisioned on the control plane and
+/// reused, exactly as every other buffer on this path is.
+#[derive(Default)]
+pub(super) struct SequenceEvents {
+    events: Events,
+}
+
+impl SequenceEvents {
+    /// Read a producer's buffer into this, replacing whatever was in it.
+    ///
+    /// A buffer holding no sequence is a producer that wrote nothing this cycle,
+    /// which is the ordinary state of a MIDI port rather than a fault.
+    fn fill(&mut self, bytes: &[u8]) {
+        self.events.begin();
+
+        let pod = pod::Pod::new(pod::buf::slice(bytes));
+
+        let Ok(mut sequence) = pod.as_ref().read_sequence() else {
+            return;
+        };
+
+        while !sequence.is_empty() {
+            // **A malformed sequence ends the run rather than the cycle.** It is
+            // a peer writing nonsense into a buffer, and there is nothing livemix
+            // can do about that and everything it can do about the other forty
+            // channels — where the audio path's `error` funnel would take the
+            // audio thread down for the life of the process.
+            let Ok(control) = sequence.control() else {
+                return;
+            };
+
+            let (offset, kind) = (control.offset(), control.ty());
+
+            // Every control livemix carries is `spa_pod_bytes`, whatever kind of
+            // message it holds: raw MIDI, UMP and OSC are all bytes, and so is
+            // anything added later. One that is not is stepped over rather than
+            // passed on — a `Properties` control is an object rather than a
+            // message, and handing its bytes on as one would be nonsense on the
+            // wire.
+            let Ok(data) = control.value().read_unsized::<[u8]>() else {
+                continue;
+            };
+
+            self.events.push(Event { offset, kind, data });
+        }
+    }
+}
+
+impl EventSource for SequenceEvents {
+    fn drain(&mut self, sink: &mut dyn FnMut(Event<'_>)) {
+        for event in self.events.iter() {
+            sink(event);
+        }
+
+        // Offered once, exactly as a block is: a second call to the same source
+        // hands nothing over.
+        self.events.begin();
+    }
 }
 
 impl PipeWireDeliveries<'_> {
@@ -251,6 +440,14 @@ impl PipeWireDeliveries<'_> {
         if let Some((ib, _)) = self.current.take() {
             // SAFETY: The reader is done with this block, it has either asked
             // for the next one or finished the port.
+            unsafe {
+                ib.need_data();
+            }
+        }
+
+        // Whichever of the two this port lends; it is only ever one of them.
+        if let Some((ib, _)) = self.current_events.take() {
+            // SAFETY: As above; the reader has finished with this sequence.
             unsafe {
                 ib.need_data();
             }
@@ -311,6 +508,23 @@ impl Deliveries for PipeWireDeliveries<'_> {
             return None;
         };
 
+        if self.events {
+            let region = match region.cast_array::<u8>() {
+                Ok(region) => region,
+                Err(e) => {
+                    self.error = Some(e);
+                    return None;
+                }
+            };
+
+            // Held for the reason the audio region is: the slice below borrows
+            // the descriptor rather than the mapping.
+            let (_, region) = self.current_events.insert((ib, region));
+
+            self.sequence.fill(region.as_slice());
+            return Some(Delivery::Events(&mut *self.sequence));
+        }
+
         let region = match region.cast_array::<f32>() {
             Ok(region) => region,
             Err(e) => {
@@ -326,5 +540,134 @@ impl Deliveries for PipeWireDeliveries<'_> {
         // same one whichever transport delivered it.
         let (_, region) = self.current.insert((ib, region));
         Some(Delivery::Block(region.as_slice()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SequenceEvents, SequenceScratch};
+    use crate::mixer::{Event, EventSource, Events};
+
+    /// `SPA_CONTROL_Midi`, which is what a raw MIDI 1.0 message rides as.
+    const MIDI: u32 = 2;
+
+    /// Write a run of messages the way `publish_events` does, and read it back
+    /// the way an input port does.
+    fn round_trip(events: &Events) -> Vec<(u32, u32, Vec<u8>)> {
+        let mut scratch = SequenceScratch::new();
+
+        {
+            let mut builder = pod::Builder::new(&mut scratch);
+
+            builder
+                .as_mut()
+                .write_sequence(|seq| {
+                    for event in events.iter() {
+                        seq.control()
+                            .offset(event.offset)
+                            .ty(event.kind)
+                            .write(event.data)?;
+                    }
+
+                    Ok(())
+                })
+                .unwrap();
+        }
+
+        let mut read = SequenceEvents::default();
+        read.fill(scratch.as_bytes());
+
+        let mut out = Vec::new();
+        read.drain(&mut |e| out.push((e.offset, e.kind, e.data.to_vec())));
+        out
+    }
+
+    /// **What livemix writes is what livemix reads.**
+    ///
+    /// The two halves of the codec are the one place a mistake is invisible
+    /// until a device is plugged in: a sequence written wrongly and read back by
+    /// the same wrong reader agrees with itself, so this pins the *shape* — an
+    /// offset, a control type and a run of bytes, all three surviving — rather
+    /// than only that the pair is self-consistent.
+    #[test]
+    fn a_sequence_survives_being_written_and_read_back() {
+        let mut events = Events::default();
+
+        events.push(Event {
+            offset: 0,
+            kind: MIDI,
+            data: &[0x90, 60, 100],
+        });
+        events.push(Event {
+            offset: 32,
+            kind: MIDI,
+            data: &[0xb0, 7, 64],
+        });
+        // A kind livemix does not read, carried through untouched.
+        events.push(Event {
+            offset: 48,
+            kind: 4,
+            data: &[0x20, 0x90, 0x3c, 0x64],
+        });
+
+        assert_eq!(
+            round_trip(&events),
+            [
+                (0, MIDI, vec![0x90, 60, 100]),
+                (32, MIDI, vec![0xb0, 7, 64]),
+                (48, 4, vec![0x20, 0x90, 0x3c, 0x64]),
+            ]
+        );
+    }
+
+    /// A message of an odd length survives whole.
+    ///
+    /// A pod pads every item to a four-byte boundary, so a three-byte note-on
+    /// and a one-byte clock both sit in a four-byte hole — and a reader that
+    /// took the *padded* size would hand on a message with a byte of nothing
+    /// stuck to the end of it, which a synth reads as the start of another.
+    #[test]
+    fn an_odd_length_message_is_not_padded_on_the_way_back() {
+        let mut events = Events::default();
+
+        // One byte: a MIDI clock tick.
+        events.push(Event {
+            offset: 0,
+            kind: MIDI,
+            data: &[0xf8],
+        });
+        // Two: a program change.
+        events.push(Event {
+            offset: 1,
+            kind: MIDI,
+            data: &[0xc0, 5],
+        });
+        // Five, which is past the word and into the next hole.
+        events.push(Event {
+            offset: 2,
+            kind: MIDI,
+            data: &[0xf0, 0x7e, 0x00, 0x06, 0xf7],
+        });
+
+        let out = round_trip(&events);
+        let lengths = out.iter().map(|(_, _, d)| d.len()).collect::<Vec<_>>();
+
+        assert_eq!(lengths, [1, 2, 5], "a message came back padded");
+        assert_eq!(out[2].2, vec![0xf0, 0x7e, 0x00, 0x06, 0xf7]);
+    }
+
+    /// A buffer holding no sequence at all reads as no messages, which is the
+    /// ordinary state of a MIDI port rather than a fault.
+    #[test]
+    fn a_buffer_with_no_sequence_in_it_reads_as_nothing() {
+        let mut read = SequenceEvents::default();
+
+        for bytes in [&[][..], &[0u8; 3][..], &[0xff; 64][..]] {
+            read.fill(bytes);
+
+            let mut out = Vec::new();
+            read.drain(&mut |e| out.push(e.offset));
+            assert!(out.is_empty(), "{bytes:?} was read as messages");
+        }
     }
 }
