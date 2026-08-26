@@ -1249,6 +1249,13 @@ pub(crate) struct Control {
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
     _plugins: Listener<Change<ChainHost>>,
+    _midi_learn: Listener<()>,
+    /// Whether livemix is waiting for a control surface to move, aimed here.
+    ///
+    /// The cell is the only feedback there is while armed, on purpose: a modal
+    /// would cover the mixer, and what somebody needs to see is *which* control
+    /// is waiting, which is a thing only the control can say.
+    learning: bool,
     /// Everything `view` draws, compared against the model to decide a redraw.
     /// Everything, for the reason `Strip::Look` states: a value read straight
     /// out of the model at render time is one this comparison cannot see.
@@ -1345,6 +1352,12 @@ impl Component for Control {
                 .then_some(ControlMsg::Changed)
         }));
 
+        // Unfiltered, unlike the four above: one control at a time is armed, so
+        // this fires twice a gesture at most, and there is nothing to filter
+        // against without comparing the token this cell would have to build.
+        let _midi_learn = global.on_midi_learn(link.callback(|()| ControlMsg::Changed));
+
+        let learning = learning(&global, address);
         let look = address.read(&global);
         let knob = Knob::new(look.as_ref().map_or(0, |r| r.position));
 
@@ -1357,6 +1370,8 @@ impl Component for Control {
             _buses,
             _dcas,
             _plugins,
+            _midi_learn,
+            learning,
             look,
             knob,
             presses: Presses::new(link),
@@ -1573,8 +1588,9 @@ impl Component for Control {
             // could not be right-clicked, and the menu that would change it back
             // to something else is reached by right-clicking it.
             <cell
-                class="control"
+                class={classes!("control", self.learning.then_some("learning"))}
                 data-test="control"
+                data-learning={self.learning.then(|| "true".to_string())}
                 data-widget={props.widget.name()}
                 data-control={address.to_token()}
             >
@@ -1592,12 +1608,20 @@ impl Control {
     /// ours coming back is the model catching up, and anything else arriving
     /// mid-drag is somewhere the control has already been.
     fn reread(&mut self, ctx: &Context<Self>) -> bool {
-        let look = ctx.props().address.read(&self.global);
+        let address = ctx.props().address;
+        let look = address.read(&self.global);
 
-        let moved = match &look {
+        let mut moved = match &look {
             Some(look) => self.knob.offer(look.position),
             None => false,
         };
+
+        let learning = learning(&self.global, address);
+
+        if self.learning != learning {
+            self.learning = learning;
+            moved = true;
+        }
 
         if self.look == look {
             return moved;
@@ -1605,6 +1629,18 @@ impl Control {
 
         self.look = look;
         true
+    }
+}
+
+/// Whether what livemix is waiting to learn is this control.
+///
+/// Compared as tokens, which is the one spelling a control has on the wire, and
+/// the address is spelled out only when something is actually armed — a cell
+/// rereads on every model notice, and this must not allocate on the way past.
+fn learning(global: &Global, address: ControlAddress) -> bool {
+    match &*global.midi_learn().borrow() {
+        Some(token) => *token == address.to_token(),
+        None => false,
     }
 }
 

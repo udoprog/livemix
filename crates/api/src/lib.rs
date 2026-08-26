@@ -465,6 +465,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetMidiLearn;
+    impl Endpoint for SetMidiLearn {
+        impl Request for SetMidiLearnRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetAutostart;
     impl Endpoint for SetAutostart {
         impl Request for SetAutostartRequest;
@@ -6484,6 +6490,41 @@ pub struct ForceQuantumRequest {
     pub rate: Option<u32>,
 }
 
+/// Wait for the next thing a control surface sends, and map it onto a control.
+///
+/// **The address is its token**, which is the one spelling of a control
+/// everywhere else too: what a stored mapping holds, what the DOM carries, and
+/// what the menu copies. Sending a `ControlAddress` instead would be a second
+/// encoding of the same thing, and a plugin parameter's interned key is not
+/// something that survives a wire anyway.
+/// Owned rather than borrowed, unlike the other requests that carry a string:
+/// those carry a `&'static str` the caller had all along, while this one is
+/// built at the moment of arming, and a request the browser hands off to be
+/// sent when the socket next opens cannot borrow from the call that made it.
+#[derive(Debug, Encode, Decode)]
+#[musli(global)]
+pub struct SetMidiLearnRequest {
+    /// The control to map onto, or `None` to stop waiting.
+    ///
+    /// Sending another arms that one instead: somebody who right-clicks a second
+    /// control has changed their mind, and two things waiting for one message is
+    /// one of them getting it for reasons nobody could predict.
+    #[musli(default)]
+    pub control: Option<String>,
+}
+
+/// What livemix is waiting to learn, if anything.
+///
+/// Broadcast so that a browser can draw the control as waiting — and so that a
+/// *second* browser can, which is the reason the arming lives on the server at
+/// all. See `livemix::shared::midi`.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct MidiLearnEvent {
+    /// The control being learned, as its token, or `None` for nothing.
+    #[musli(default)]
+    pub control: Option<String>,
+}
+
 /// Tell every MIDI destination to stop, now.
 ///
 /// **An act rather than a setting**, which is why it carries nothing, stores
@@ -7269,6 +7310,9 @@ pub enum StateEvent {
     /// How many clients each session is holding.
     #[musli(Text, name = "sessions-presence")]
     SessionsPresence(SessionsPresenceEvent),
+    /// What livemix is waiting to learn a MIDI mapping onto, if anything.
+    #[musli(Text, name = "midi-learn")]
+    MidiLearn(MidiLearnEvent),
     /// What the graph clock is doing, and what the daemon will let it do.
     #[musli(Text, name = "graph-clock-updated")]
     GraphClockUpdated(GraphClockEvent),
@@ -7351,6 +7395,7 @@ impl StateEvent {
             StateEvent::SessionJoined(_) => "session-joined",
             StateEvent::SessionStated => "session-stated",
             StateEvent::SessionsPresence(_) => "sessions-presence",
+            StateEvent::MidiLearn(_) => "midi-learn",
             StateEvent::GraphClockUpdated(_) => "graph-clock-updated",
             StateEvent::AutostartUpdated(_) => "autostart-updated",
             StateEvent::ServerUpdated(_) => "server-updated",

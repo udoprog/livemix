@@ -344,6 +344,11 @@ control-add-to-new = Add to a new surface
 control-remove-from = Remove from { $name }
 control-reset = Reset to default
 control-copy-address = Copy address
+# Arming, and the same button once it is armed. Learning waits for a control
+# surface to send something and binds that to this control; it times out on its
+# own, so "cancel" is a way to stop early rather than the only way out.
+control-midi-learn = MIDI learn
+control-midi-learn-cancel = Stop MIDI learn
 # What a cell draws the control as. "Default" is not a seventh kind: it clears
 # the cell's own choice, so the control goes back to answering for itself.
 control-widget-default = Default

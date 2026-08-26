@@ -114,6 +114,26 @@ $surface-handle: 20px;
 
 // What the control is called, which is the strip's name or the parameter's. One
 // line: a surface is read by where the controls are, not by reading labels.
+// Waiting for a control surface to send something that will be bound here.
+//
+// The cell is the whole of the feedback, which is the argument against a modal:
+// what somebody needs to see is *which* control is armed, and the control is the
+// only thing that can say so. Yellow for the reason the MIDI meter is yellow —
+// it is the colour this project spends on MIDI and on nothing else — and it
+// pulses because armed is a state with a clock on it, not a setting.
+.control.learning {
+  outline: 1px solid $meter-midi-color;
+  outline-offset: -1px;
+  border-radius: $border-radius-sm;
+  animation: control-learning 1.4s ease-in-out infinite;
+}
+
+@keyframes control-learning {
+  50% {
+    outline-color: transparent;
+  }
+}
+
 .control-label {
   max-width: 100%;
   overflow: hidden;

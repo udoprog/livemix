@@ -1866,6 +1866,13 @@ struct GlobalState {
     /// zoomed into off the edge within a minute of arriving at it.
     timings_first: Cell<u64>,
     clock: RefCell<GlobalClock>,
+    /// The control livemix is waiting to learn a MIDI mapping onto, as its
+    /// token, or `None` for nothing.
+    ///
+    /// Held rather than asked for, and *the server's answer* rather than this
+    /// browser's own: arming is a mode the server is in, so a second browser
+    /// draws the same control as waiting. See `livemix::shared::midi`.
+    midi_learn: RefCell<Option<String>>,
     autostart: RefCell<GlobalAutostart>,
     server: RefCell<GlobalServer>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
@@ -1944,6 +1951,7 @@ struct GlobalState {
     /// One application-level setting, named so a reader can ignore the rest.
     config_changed: Rc<Topic<Change<ConfigKey>>>,
     clock_changed: Rc<Topic<()>>,
+    midi_learn_changed: Rc<Topic<()>>,
     autostart_changed: Rc<Topic<()>>,
     server_changed: Rc<Topic<()>>,
     timings_changed: Rc<Topic<()>>,
@@ -2022,6 +2030,7 @@ impl GlobalState {
             sessions_changed: Topic::new(),
             config_changed: Topic::new(),
             clock_changed: Topic::new(),
+            midi_learn_changed: Topic::new(),
             autostart_changed: Topic::new(),
             server_changed: Topic::new(),
             timings_changed: Topic::new(),
@@ -2044,6 +2053,7 @@ impl GlobalState {
             timings_history: RefCell::new(VecDeque::new()),
             timings_first: Cell::new(0),
             clock: RefCell::new(GlobalClock::default()),
+            midi_learn: RefCell::new(None),
             autostart: RefCell::new(GlobalAutostart::default()),
             server: RefCell::new(GlobalServer::default()),
             graph_links: RefCell::new(BTreeMap::new()),
@@ -2236,6 +2246,34 @@ impl Global {
         self.state.clock_changed.listen(callback)
     }
 
+    /// Watch what livemix is waiting to learn.
+    #[inline]
+    pub(crate) fn on_midi_learn(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.midi_learn_changed.listen(callback)
+    }
+
+    /// What livemix is waiting to learn, as a token.
+    #[inline]
+    pub(crate) fn midi_learn(&self) -> &RefCell<Option<String>> {
+        &self.state.midi_learn
+    }
+
+    /// Wait for the next thing a control surface sends and map it onto the
+    /// control named by `token`, or stop waiting.
+    ///
+    /// A token rather than an address, because the address type that spells one
+    /// is a component's — this layer is under those — and because the token is
+    /// what the server parses anyway. Nothing here is modelled optimistically:
+    /// arming is a mode the *server* is in, and it says so in an event, so
+    /// guessing at it would only be something to be corrected a moment later.
+    #[inline]
+    pub(crate) fn set_midi_learn(&self, token: Option<String>) {
+        self.send(
+            Message::UpdatingMix,
+            api::SetMidiLearnRequest { control: token },
+        );
+    }
+
     /// Watch whether livemix starts with the desktop session.
     #[inline]
     pub(crate) fn on_autostart(&self, callback: Callback<()>) -> Listener<()> {
@@ -2325,6 +2363,12 @@ impl Global {
     #[inline]
     pub(crate) fn clock_changed(&self) {
         self.state.clock_changed.emit(());
+    }
+
+    /// Report that what is being learned moved.
+    #[inline]
+    pub(crate) fn midi_learn_changed(&self) {
+        self.state.midi_learn_changed.emit(());
     }
 
     /// Report that autostart moved.

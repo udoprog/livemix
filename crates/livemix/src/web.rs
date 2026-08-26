@@ -570,10 +570,15 @@ async fn handler(
                 // audio thread, and the only evidence of it is a synth going
                 // quiet.
                 ClientEvent::MidiPanic => {}
-                // Nothing yet: what a browser needs from an arming is to draw
-                // the control as waiting, and the event that says so goes with
-                // the menu that arms it. See the MIDI learn item.
-                ClientEvent::MidiLearnChanged => {}
+                // Broadcast rather than answered, so that a *second* browser
+                // draws the control as waiting too. That is the whole reason
+                // the arming lives on the server: one place holds it, and every
+                // surface reads the same answer.
+                ClientEvent::MidiLearnChanged => {
+                    server.broadcast(api::StateEvent::MidiLearn(api::MidiLearnEvent {
+                        control: shared.midi_learning().map(|c| c.to_token()),
+                    }))?;
+                }
                 ClientEvent::JoinSession(session_id) => {
                     join_session(server.socket(), client, session_id)?;
                 }
@@ -2363,6 +2368,27 @@ impl ws::Handler for MyHandler {
             // a panic has no target and no degree. See `api::MidiPanicRequest`.
             api::Request::MidiPanic => {
                 shared.midi_panic();
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetMidiLearn => {
+                let Some(request) = incoming.read::<api::SetMidiLearnRequest>() else {
+                    return Ok(());
+                };
+
+                match request.control {
+                    // The server has no plugin descriptor tables, so a token
+                    // naming a parameter does not parse here — and a control
+                    // this build cannot read is one it could not move either.
+                    // Refused by doing nothing, which leaves the arming as it
+                    // was rather than aiming it somewhere nobody asked for.
+                    Some(token) => {
+                        if let Some(control) = api::ControlAddress::from_token(&token, |_| None) {
+                            shared.arm_midi_learn(control);
+                        }
+                    }
+                    None => shared.disarm_midi_learn(),
+                }
+
                 outgoing.write(api::Empty);
             }
             api::Request::SetAutostart => {

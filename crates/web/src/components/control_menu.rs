@@ -58,6 +58,9 @@ pub(crate) enum Msg {
     SetWidget(Option<Widget>),
     Reset,
     Copy,
+    /// Wait for a control surface to move, and bind whatever it sends here —
+    /// or stop waiting, when this control is already the one armed.
+    Learn(bool),
     SetView(SurfaceView),
     SetL10n(L10n),
 }
@@ -298,6 +301,18 @@ impl ControlMenu {
                 self.aim = None;
                 true
             }
+            // The menu closes either way: what happens next is a hand on a
+            // knob, and a menu standing over the mixer while somebody reaches
+            // for the desk is in the way of the only thing left to do.
+            Msg::Learn(armed) => {
+                if let Some(address) = aimed {
+                    self.global
+                        .set_midi_learn((!armed).then(|| address.to_token()));
+                }
+
+                self.aim = None;
+                true
+            }
         }
     }
 
@@ -314,6 +329,14 @@ impl ControlMenu {
         let address = aim.address;
         let reading = address.read(&self.global);
         let holders = self.view.holding(address);
+
+        // Read at render rather than watched: the menu is opened by a press, so
+        // what it draws is only ever a moment old, and it closes on the press
+        // that would change this.
+        let armed = matches!(
+            &*self.global.midi_learn().borrow(),
+            Some(token) if *token == address.to_token()
+        );
 
         // **What the control is, then which strip it is on** — in that order,
         // because the menu is about the control and the strip is which one of
@@ -460,6 +483,28 @@ impl ControlMenu {
                             onclick={link.callback(|_: MouseEvent| Msg::SetWidget(None))}
                         >
                             {self.l10n.text("control-widget-default")}
+                        </button>
+                    </div>
+                }
+
+                // Offered on every control the menu can be opened on, which is
+                // every control that can be put on a surface: the delegation is
+                // what makes that true, and there is no list here to keep up
+                // with it. A control that is gone is the one exception — there
+                // is nothing left for a message to move.
+                if reading.is_some() {
+                    <div class="control-menu-group">
+                        <button
+                            class={classes!("btn", armed.then_some("active"))}
+                            aria-pressed={armed.to_string()}
+                            data-test="control-midi-learn"
+                            onclick={link.callback(move |_: MouseEvent| Msg::Learn(armed))}
+                        >
+                            {self.l10n.text(if armed {
+                                "control-midi-learn-cancel"
+                            } else {
+                                "control-midi-learn"
+                            })}
                         </button>
                     </div>
                 }
