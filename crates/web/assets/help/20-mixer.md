@@ -9,6 +9,12 @@ version: 0.0.0
 something in the PipeWire graph; an output port feeds something. Each is mono or
 stereo, carries a fader, a meter, an analyzer tap and a chain of effects.
 
+A port carries **audio or MIDI**, chosen when it is made and not afterwards: what
+a port carries decides what is negotiated on it, and changing that under a
+running graph would take every route through it along. A MIDI strip has no fader,
+no trim and no effects, because none of those mean anything to a message. See
+[MIDI](midi).
+
 **Buses** are mixes. Sources are summed at the bus's own channel width, run
 through one master strip (pre-chain, then fader and balance, then post-chain),
 and the finished signal is handed to each of its destinations. A bus is a mix

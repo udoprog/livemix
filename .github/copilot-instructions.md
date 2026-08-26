@@ -151,6 +151,38 @@ Core idea: clamp inside viewport using `position: fixed; transform: translate(mi
 - Keep `TIMING_SAMPLES` ring size small; large growth impacts latency of stats updates.
 - Update tests / add a quick example if changing buffer size constants (e.g. `WANTED_BUFFER_SAMPLES`).
 
+## MIDI
+livemix carries MIDI as a *signal* and reads it as *control*, and the two share
+nothing but a codec.
+
+- **A signal.** `api::Signal` is a column on `ports` and on `buses`, fixed when
+  the strip is made. A MIDI port negotiates `application/control` rather than
+  `audio/dsp`, has one graph port whatever its `Kind` says, and is sized in bytes
+  rather than frames. The cycle merges sequences by interleaving on offset where
+  audio sums; `mixer::events` is the accumulator and `mixer::notes` is what a
+  route has left sounding, finished whenever a path closes (mute, unroute,
+  removal) and by the panic.
+- **Control.** A device in the `MidiRole::Surface` role gets a port of its own on
+  the livemix node — `mixer::Ear` and `pipewire::ear` — that no strip owns and
+  nothing that walks the desk can reach. One per device, because a mapping names
+  the device it listens to. With `feedback` on it gets a second port the other
+  way (`mixer::Mouth`).
+- **The seam is the pass between cycles.** The cycle may not lock, and every
+  decision about a control message needs the model, so the cycle copies into a
+  provisioned buffer and `audio::control::deliver_surfaces` /
+  `deliver_feedback` act on it one wakeup later, on the same thread as every
+  other control-plane pass. Anything reachable only through the PipeWire loop is
+  a seam no test can hold, which is why both are functions in `audio::control`
+  rather than closures in the backend.
+- **A control is named by `api::ControlAddress`**, which is a *value* on the wire
+  and in storage, with `Display`/`FromStr` for the one place text is needed: the
+  DOM's `data-control`, which is what makes the right-click menu one delegated
+  handler rather than a per-control list. The browser's half is the drawing of
+  one (`ControlAddressExt`); do not add a second copy of the naming.
+- **Mappings and devices are keyed config rows**, not tables: they are settings
+  the server reads and acts on, so they cost no migration, no endpoint and no
+  `ClientEvent` variant, and every browser already watches the table.
+
 ## Incremental Development Workflow
 Loop for any change:
 1. `cargo check --all-features`

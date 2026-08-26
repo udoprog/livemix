@@ -203,8 +203,12 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
     driver.wait_texts(TITLE, ["The mixer"]).await?;
 
     driver.snapshot("help-manual").await?;
-    driver.wait_count(LINK, 1).await?;
-    driver.find_one_by(LINK).await?.click().await?;
+
+    // Both of the pages it points at, in the order the prose reaches them —
+    // which is also what says a page can carry more than one link without the
+    // two being told apart by luck.
+    driver.wait_texts(LINK, ["MIDI", "Port matching"]).await?;
+    driver.press_nth(LINK, 1).await?;
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
     Ok(())
