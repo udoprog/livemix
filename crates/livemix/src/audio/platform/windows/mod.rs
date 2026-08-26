@@ -580,7 +580,7 @@ impl<'a> AudioBackend<'a> {
         prepared: &mut HashMap<Key, Prepared>,
     ) -> Result<(Endpoints, Vec<(Binding, PortIndex)>)> {
         let (nodes, ports) = self.publisher.graph();
-        let bindings = control.bindings(nodes, ports);
+        let bindings = control.bindings(self.client, nodes, ports);
 
         // What the desk asks for now, against what the open streams were
         // opened. Written back only once the set has opened, at the end, so a
@@ -1023,7 +1023,7 @@ impl<'a> AudioBackend<'a> {
     /// pass itself as it always did.
     fn plan(&self, control: &Control, running: &Endpoints) -> Option<Vec<(Key, Request)>> {
         let (nodes, ports) = self.publisher.graph();
-        let bindings = control.bindings(nodes, ports);
+        let bindings = control.bindings(self.client, nodes, ports);
         let now = Against::wanted(self.client);
 
         if self.against.moved_for_everything(&now) {

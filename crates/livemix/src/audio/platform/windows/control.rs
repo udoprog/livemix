@@ -24,7 +24,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
-use api::{Direction, GlobalId, GraphLinkId, PortId as ApiPortId, Rule};
+use api::{Direction, GlobalId, PortId as ApiPortId};
 
 use crate::SharedClient;
 use crate::audio::control;
@@ -82,18 +82,13 @@ struct Mapping {
     channels: Vec<Vec<PortIndex>>,
 }
 
-/// What a desired link says: which channel of which strip, wired to whatever the
-/// rule names.
-#[derive(Clone)]
-struct Wanted {
-    port: ApiPortId,
-    channel: u32,
-    direction: Direction,
-    rule: Rule,
-    enabled: bool,
-}
-
 /// The desk, as this backend has to run it.
+///
+/// **No copy of the persistent links.** There used to be one, kept up to date
+/// by three events so that [`Control::bindings`] could walk it without a lock
+/// — on a pass that already takes several. The links are read from shared
+/// state under their own lock when they are asked for, which is what makes a
+/// link event nothing more than a reason to ask again.
 #[derive(Default)]
 pub(super) struct Control {
     to_port: HashMap<ApiPortId, Mapping>,
@@ -104,8 +99,6 @@ pub(super) struct Control {
     dcas: Vec<std::sync::Arc<AtomicState>>,
     /// The buffers one restatement of the recording tracks reuses.
     tracks: control::TrackScratch,
-    /// Every persistent link, as the client last said it.
-    wanted: HashMap<GraphLinkId, Wanted>,
 }
 
 impl Control {
@@ -206,34 +199,13 @@ impl Control {
                     self.slots(mapping.direction).release(mapping.slot);
                     moved = true;
                 }
-                ClientEvent::GraphLinkUpdated(_, id) => {
-                    let shared = client.shared();
-                    let links = shared.graph_links().lock();
-
-                    if let Some(link) = links.get(&id) {
-                        self.wanted.insert(
-                            id,
-                            Wanted {
-                                port: link.port,
-                                channel: link.channel,
-                                direction: link.direction,
-                                rule: link.rule.clone(),
-                                enabled: link.enabled,
-                            },
-                        );
-                    }
-
-                    drop(links);
-                    moved = true;
-                }
-                // A reapply is somebody asking for the rules to be tried again,
-                // which here is a rebind: the rule did not change, but what it
-                // matches may have.
-                ClientEvent::GraphLinkReapplied(_) => {
-                    moved = true;
-                }
-                ClientEvent::GraphLinkRemoved(_, id) => {
-                    self.wanted.remove(&id);
+                // A link moving, going, or being asked for again is a rebind:
+                // the links themselves are read from shared state when the
+                // bindings are worked out, so all any of these has to say is
+                // that the answer may have changed.
+                ClientEvent::GraphLinkUpdated(..)
+                | ClientEvent::GraphLinkReapplied(_)
+                | ClientEvent::GraphLinkRemoved(..) => {
                     moved = true;
                 }
                 // **The block size is a property of the open streams**, so a
@@ -283,10 +255,17 @@ impl Control {
     /// reopened by. Everything else about a match is scoped to one run.
     pub(super) fn bindings(
         &self,
+        client: &SharedClient,
         nodes: &BTreeMap<GlobalId, api::GraphNode>,
         ports: &BTreeMap<GlobalId, api::GraphPort>,
     ) -> Vec<Binding> {
         let mut bindings = Vec::new();
+
+        // Read under their own lock, which is held across the matching below:
+        // this is the control plane, and a rule being edited while it is
+        // matched is answered by the rebind that edit will ask for.
+        let shared = client.shared();
+        let links = shared.graph_links().lock();
 
         // **A desk that will not make a sound is a question about this table.**
         // Left in at `trace`, which nothing turns on by accident, because the two
@@ -295,7 +274,7 @@ impl Control {
         // the diagnosis. `RUST_LOG=livemix::audio=trace`.
         if tracing::enabled!(tracing::Level::TRACE) {
             tracing::trace!(
-                wanted = self.wanted.len(),
+                wanted = links.len(),
                 nodes = nodes.len(),
                 ports = ports.len(),
                 "Binding the desk to what has been published"
@@ -312,7 +291,7 @@ impl Control {
             }
         }
 
-        for want in self.wanted.values() {
+        for want in links.values() {
             if !want.enabled {
                 tracing::trace!(port = ?want.port, channel = want.channel, "Rule is disabled");
                 continue;
@@ -527,8 +506,38 @@ pub(super) mod binding_tests {
         PortId as ApiPortId, Rule,
     };
 
-    use super::{Control, Mapping, Wanted};
+    use super::{Control, Mapping};
     use crate::audio::platform::windows::publish::CHANNEL;
+    use crate::config::{Config, GraphLink};
+    use crate::shared::Shared;
+
+    /// One stored link, as a test states it: which channel of which strip,
+    /// facing which way, wired to whatever the rule names, and whether it is
+    /// on.
+    pub(super) type Link = (GraphLinkId, ApiPortId, u32, Direction, &'static str, bool);
+
+    /// A desk with these persistent links stored on it.
+    ///
+    /// **A real desk rather than a copy of its links**, because the links are
+    /// read from shared state when the bindings are worked out; the client
+    /// handed back is what they are read through. Kept alive by the caller for
+    /// as long as the client is.
+    pub(super) fn desk(links: impl IntoIterator<Item = Link>) -> Shared {
+        let mut config = Config::default_desk();
+
+        for (id, port, channel, direction, rule, enabled) in links {
+            config.graph_links.push(GraphLink {
+                id,
+                port,
+                channel,
+                direction,
+                rule: Rule::parse(rule).expect("a rule"),
+                enabled,
+            });
+        }
+
+        Shared::from_config(&config).expect("a desk")
+    }
 
     /// A capture endpoint as `publish` would put it in the patchbay: a source,
     /// with an output port per channel.
@@ -577,23 +586,22 @@ pub(super) mod binding_tests {
     #[test]
     fn a_rule_binds_a_strip_to_an_endpoint_channel() {
         let (nodes, ports) = published();
-        let mut control = Control::default();
+        let control = Control::default();
 
         let port = ApiPortId::new(7);
 
         // Channel one of the strip, wired to the right-hand side of the endpoint.
-        control.wanted.insert(
+        let shared = desk([(
             GraphLinkId::new(1),
-            Wanted {
-                port,
-                channel: 1,
-                direction: Direction::Input,
-                rule: Rule::parse("audio.channel = \"FR\"").expect("a rule"),
-                enabled: true,
-            },
-        );
+            port,
+            1,
+            Direction::Input,
+            "audio.channel = \"FR\"",
+            true,
+        )]);
+        let client = shared.notify_client();
 
-        let bindings = control.bindings(&nodes, &ports);
+        let bindings = control.bindings(&client, &nodes, &ports);
 
         assert_eq!(
             bindings.len(),
@@ -614,20 +622,19 @@ pub(super) mod binding_tests {
     #[test]
     fn a_disabled_link_binds_nothing() {
         let (nodes, ports) = published();
-        let mut control = Control::default();
+        let control = Control::default();
 
-        control.wanted.insert(
+        let shared = desk([(
             GraphLinkId::new(1),
-            Wanted {
-                port: ApiPortId::new(7),
-                channel: 0,
-                direction: Direction::Input,
-                rule: Rule::parse("audio.channel = \"FL\"").expect("a rule"),
-                enabled: false,
-            },
-        );
+            ApiPortId::new(7),
+            0,
+            Direction::Input,
+            "audio.channel = \"FL\"",
+            false,
+        )]);
+        let client = shared.notify_client();
 
-        assert!(control.bindings(&nodes, &ports).is_empty());
+        assert!(control.bindings(&client, &nodes, &ports).is_empty());
     }
 
     /// **The desk`s own direction decides which side is matched.** An input of
@@ -637,21 +644,20 @@ pub(super) mod binding_tests {
     #[test]
     fn an_output_strip_does_not_match_a_source() {
         let (nodes, ports) = published();
-        let mut control = Control::default();
+        let control = Control::default();
 
-        control.wanted.insert(
+        let shared = desk([(
             GraphLinkId::new(1),
-            Wanted {
-                port: ApiPortId::new(7),
-                channel: 0,
-                direction: Direction::Output,
-                rule: Rule::parse("audio.channel = \"FL\"").expect("a rule"),
-                enabled: true,
-            },
-        );
+            ApiPortId::new(7),
+            0,
+            Direction::Output,
+            "audio.channel = \"FL\"",
+            true,
+        )]);
+        let client = shared.notify_client();
 
         assert!(
-            control.bindings(&nodes, &ports).is_empty(),
+            control.bindings(&client, &nodes, &ports).is_empty(),
             "an output strip matched a capture endpoint"
         );
     }
@@ -884,20 +890,10 @@ mod dca_tests {
 
 #[cfg(test)]
 mod unlink_tests {
-    use api::{Direction, GraphLinkId, PortId as ApiPortId, Rule};
+    use api::{Direction, GraphLinkId, PortId as ApiPortId};
 
-    use super::binding_tests::published;
-    use super::{Control, Wanted};
-
-    fn want(channel: u32, name: &str) -> Wanted {
-        Wanted {
-            port: ApiPortId::new(7),
-            channel,
-            direction: Direction::Input,
-            rule: Rule::parse(&format!("port.name = \"{name}\"")).expect("a rule"),
-            enabled: true,
-        }
-    }
+    use super::Control;
+    use super::binding_tests::{desk, published};
 
     /// Taking one channel of a strip off its endpoint must leave the other where
     /// it was: a stereo pair is two links, and unlinking the right is not a
@@ -905,21 +901,44 @@ mod unlink_tests {
     #[test]
     fn unlinking_one_channel_leaves_the_other() {
         let (nodes, ports) = published();
-        let mut control = Control::default();
+        let control = Control::default();
 
-        control
-            .wanted
-            .insert(GraphLinkId::new(1), want(0, "capture_FL"));
-        control
-            .wanted
-            .insert(GraphLinkId::new(2), want(1, "capture_FR"));
+        let port = ApiPortId::new(7);
 
-        assert_eq!(control.bindings(&nodes, &ports).len(), 2, "both channels");
+        let shared = desk([
+            (
+                GraphLinkId::new(1),
+                port,
+                0,
+                Direction::Input,
+                "port.name = \"capture_FL\"",
+                true,
+            ),
+            (
+                GraphLinkId::new(2),
+                port,
+                1,
+                Direction::Input,
+                "port.name = \"capture_FR\"",
+                true,
+            ),
+        ]);
+        let client = shared.notify_client();
+
+        assert_eq!(
+            control.bindings(&client, &nodes, &ports).len(),
+            2,
+            "both channels"
+        );
 
         // The right-hand link goes.
-        control.wanted.remove(&GraphLinkId::new(2));
+        client
+            .shared()
+            .graph_links()
+            .lock()
+            .remove(&GraphLinkId::new(2));
 
-        let left = control.bindings(&nodes, &ports);
+        let left = control.bindings(&client, &nodes, &ports);
         assert_eq!(left.len(), 1, "the left channel should survive");
         assert_eq!(left[0].port_channel, 0);
         assert_eq!(left[0].endpoint_channel, 0);
@@ -928,10 +947,10 @@ mod unlink_tests {
 
 #[cfg(test)]
 mod order_tests {
-    use api::{Direction, GraphLinkId, PortId as ApiPortId, Rule};
+    use api::{Direction, GraphLinkId, PortId as ApiPortId};
 
-    use super::binding_tests::published;
-    use super::{Control, Wanted};
+    use super::Control;
+    use super::binding_tests::{desk, published};
 
     /// **The same desk has to bind the same way every time.**
     ///
@@ -947,28 +966,30 @@ mod order_tests {
         // Enough rules that a hash map will not hand them back in insertion
         // order, inserted in a different order each time round.
         let order = |ids: [u32; 4]| {
-            let mut control = Control::default();
+            let control = Control::default();
 
             // Derived from the id rather than from where it sits, so every
             // ordering below describes the very same desk.
-            for id in ids {
+            let links = ids.map(|id| {
                 let channel = id % 2;
-                let name = ["capture_FL", "capture_FR"][(id % 2) as usize];
+                let name = ["port.name = \"capture_FL\"", "port.name = \"capture_FR\""]
+                    [(id % 2) as usize];
 
-                control.wanted.insert(
+                (
                     GraphLinkId::new(u64::from(id)),
-                    Wanted {
-                        port: ApiPortId::new(u64::from(id)),
-                        channel,
-                        direction: Direction::Input,
-                        rule: Rule::parse(&format!("port.name = \"{name}\"")).expect("a rule"),
-                        enabled: true,
-                    },
-                );
-            }
+                    ApiPortId::new(u64::from(id)),
+                    channel,
+                    Direction::Input,
+                    name,
+                    true,
+                )
+            });
+
+            let shared = desk(links);
+            let client = shared.notify_client();
 
             control
-                .bindings(&nodes, &ports)
+                .bindings(&client, &nodes, &ports)
                 .into_iter()
                 .map(|b| (b.endpoint, b.endpoint_channel, b.port, b.port_channel))
                 .collect::<Vec<_>>()
