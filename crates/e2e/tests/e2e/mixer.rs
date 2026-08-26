@@ -1940,6 +1940,105 @@ pub async fn a_window_opened_over_a_maximized_one_joins_it(
     Ok(())
 }
 
+/// **A titlebar answers a drop over the whole of itself, tabs or no tabs.**
+///
+/// A box with two windows in it draws a row of tabs *inside* its titlebar, where
+/// the title would have been — and the strip is only as wide as its own tabs, so
+/// the rest of the bar is empty space and the window's own buttons. What was
+/// measured for the drop was the strip wherever there was one, which left every
+/// pixel of that head past the last tab answering nothing: a window aimed there
+/// fell through to the dock band underneath and stood a *second box* up over the
+/// one it was aimed at. Dropping on a tab made a tab; dropping on the titlebar
+/// two centimetres to the right of it made a window on top of it.
+///
+/// Which is one rule, said here on the half that was wrong: the bar is the
+/// target, and standing a box over another is aimed at the gap above it.
+#[tracing::instrument(skip_all)]
+pub async fn a_titlebar_past_its_tabs_still_offers_a_tab(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const CENTER_BAR: &str = ".workspace-center .window-title";
+
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    // A box of two in the centre, which is where a titlebar is wide enough for
+    // there to *be* a past-the-tabs to aim at. No drag needed to make one: the
+    // tracks window opens into the centre, and a window opens as a tab of
+    // whatever is already at the top of its dock.
+    driver.open_window("toolbar-tracks").await?;
+    driver
+        .wait_count(&format!("{CENTER_BAR} {TABS}"), 2)
+        .await?;
+
+    // And a third window to carry, in a dock of its own.
+    driver.open_window("toolbar-settings").await?;
+    driver.wait_count("[data-window='settings']", 1).await?;
+
+    // The room in that bar between the end of the tabs and the buttons at the
+    // far end, which is what the drop used to fall straight through.
+    let tabs = driver
+        .find_one_by(&format!("{CENTER_BAR} .window-tabs"))
+        .await?
+        .rect()
+        .await?;
+
+    let actions = driver
+        .find_one_by(&format!("{CENTER_BAR} .window-actions"))
+        .await?
+        .rect()
+        .await?;
+
+    let gap = actions.x - (tabs.x + tabs.width);
+
+    // **The premise, asserted.** A bar whose tabs reach its buttons has no
+    // past-the-tabs in it, and a test aiming at one would be aiming at a tab and
+    // passing for the wrong reason.
+    ensure!(
+        gap > 16.0,
+        "the centre's tabs reach its buttons, so there is no bare titlebar to \
+         aim at: tabs end at {}, buttons begin at {}",
+        tabs.x + tabs.width,
+        actions.x
+    );
+
+    let bare = (
+        (tabs.x + tabs.width + gap / 2.0) as i64,
+        (tabs.y + tabs.height / 2.0) as i64,
+    );
+
+    // **By the name, not by the middle of the bar.** A titlebar is a name and
+    // then its buttons, and on a side dock's narrow one the middle is one of
+    // those buttons: pressing there is a press on the button rather than the
+    // start of a carry. The name fills what the buttons leave (`flex: 1`), so it
+    // is what a hand takes hold of.
+    let carried = driver
+        .find_one_by("[data-window='settings'] .window-title-text")
+        .await?;
+
+    let from = carried.rect().await?.icenter();
+    carried.drag_by(bare.0 - from.0, bare.1 - from.1).await?;
+
+    // The offer is the tab it would make, in the row it would join.
+    driver
+        .wait_count(&format!("{CENTER_BAR} {TAB_GHOST}"), 1)
+        .await?;
+
+    // And not a box standing up beside it, which is what the bare bar answered
+    // before: a drop region is drawn for that and for nothing else.
+    driver.wait_count(DROP_REGION, 0).await?;
+
+    driver.snapshot("titlebar-past-tabs-offer").await?;
+
+    driver.drop_held().await?;
+    driver
+        .wait_count(&format!("{CENTER_BAR} {TABS}"), 3)
+        .await?;
+
+    Ok(())
+}
+
 /// **The playhead reads the same wherever it is drawn.**
 ///
 /// It is one component in two places — the head of the tracks window and the

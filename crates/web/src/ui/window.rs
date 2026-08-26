@@ -750,11 +750,16 @@ impl DockSide {
     /// where it is going rather than all the way to the edge of the screen.
     ///
     /// The centre's two edges are not alike, which is why there are two numbers:
-    /// `near` is its top, where a tabbed centre reaches all the way down past
-    /// its tab strip, since a row of tabs is a thing to aim at and hitting it
-    /// should not mean hitting a hairline above it. `far` is its bottom, which
-    /// has nothing to aim at and stays the bare deadzone edge. A side dock has
-    /// one edge and uses `near` for it.
+    /// `near` is its top and `far` its bottom, which has nothing to aim at and
+    /// stays the bare deadzone edge. A side dock has one edge and uses `near`
+    /// for it.
+    ///
+    /// **What the top band is actually for is a centre with nothing in it**, and
+    /// the gap above a centre that has something. A titlebar is asked before any
+    /// of this (see [`WindowManager::dock_target_at`]) and answers over the whole
+    /// of itself, so where a box is standing there the band reaches only as far
+    /// as the workspace's own padding above it — which is the gap, and is what
+    /// standing a second box over the first is aimed at.
     fn contains_pointer(self, rect: &DragRect, x: f64, y: f64, near: f64, far: f64) -> bool {
         if !rect.contains(x, y) {
             return false;
@@ -3714,13 +3719,6 @@ pub(crate) struct WindowManager {
     on_dsp_view: Callback<DspView>,
     on_settings_tab: Callback<SettingsTab>,
     on_reset_layout: Callback<()>,
-    /// Each box's tab strip, which is what a drop offering to join it is
-    /// measured against, and, by being on screen at all, what says the box has
-    /// tabs rather than holding one window.
-    ///
-    /// One per box rather than one for the centre, which is what it was while
-    /// the centre was the only place windows took turns.
-    tabs_refs: RefCell<HashMap<Group, NodeRef>>,
     /// The workspace row, which is what a title drag is hit-tested against. The
     /// docks themselves are not: an empty one is not on screen, and it still has
     /// to be possible to aim at.
@@ -3938,12 +3936,6 @@ impl WindowManager {
     /// is measured against.
     fn title_ref(&self, id: api::WindowId) -> NodeRef {
         self.title_refs.borrow_mut().entry(id).or_default().clone()
-    }
-
-    /// One box's tab strip. Keyed by the box rather than by a window in it,
-    /// since the strip is the box's and outlives which of them is showing.
-    fn group_ref(&self, refs: &RefCell<HashMap<Group, NodeRef>>, group: Group) -> NodeRef {
-        refs.borrow_mut().entry(group).or_default().clone()
     }
 
     /// What a window is drawn under, made once per window. See
@@ -4480,14 +4472,22 @@ impl WindowManager {
                 layout.tabs.insert(id, rect.mid_x());
             }
 
-            // The strip where the box has one, and otherwise the titlebar of
-            // whatever is showing in it: both are the same offer, and which of
-            // them is on screen is a question about how many windows the box
-            // holds. Only the window in front has either, which is what makes
-            // this one entry per box however many windows take turns in it.
-            if let Some(rect) = DragRect::of(&self.group_ref(&self.tabs_refs, group))
-                .or_else(|| DragRect::of(&self.title_ref(id)))
-            {
+            // **The titlebar, and the whole of it.** Only the window in front
+            // has one, which is what makes this one entry per box however many
+            // windows take turns in it.
+            //
+            // It used to be the tab *strip* wherever a box had one, on the
+            // argument that the two are the same offer and only one of them is
+            // ever on screen. They are the same offer and they are no longer
+            // one or the other: a strip is drawn *inside* the titlebar now,
+            // where the title would have been, and it is `flex: 0 1 auto` — so
+            // it covers its own tabs and nothing else, leaving the rest of the
+            // bar (the space past the last tab, and the buttons at the far end)
+            // answering no drop at all. What a box with two windows in it
+            // offered was therefore a couple of tab-widths, and a drop anywhere
+            // else along its head fell through to the dock band underneath and
+            // stood a *second box* up over the one being aimed at.
+            if let Some(rect) = DragRect::of(&self.title_ref(id)) {
                 layout.hit.insert(group, rect);
             }
 
@@ -6330,7 +6330,6 @@ impl WindowManager {
     fn render_tabs(
         &self,
         ctx: &Context<Self>,
-        group: Group,
         stack: &[api::WindowId],
         front: Option<api::WindowId>,
         dropping: Option<usize>,
@@ -6609,11 +6608,7 @@ impl WindowManager {
         }
 
         Some(html! {
-            <div
-                class="window-tabs"
-                role="tablist"
-                ref={self.group_ref(&self.tabs_refs, group)}
-            >
+            <div class="window-tabs" role="tablist">
                 { for tabs }
             </div>
         })
@@ -6794,7 +6789,6 @@ impl Component for WindowManager {
             on_dsp_view: link.callback(Msg::SetDspView),
             on_settings_tab: link.callback(Msg::SetSettingsTab),
             on_reset_layout: link.callback(|()| Msg::ResetLayout),
-            tabs_refs: RefCell::new(HashMap::new()),
             row_ref: NodeRef::default(),
             dock_widths: default.dock_widths,
             layout_payload: None,
@@ -8104,7 +8098,7 @@ impl Component for WindowManager {
                 _ => None,
             };
 
-            let tabs = self.render_tabs(ctx, group, &stack, Some(front), dropping);
+            let tabs = self.render_tabs(ctx, &stack, Some(front), dropping);
             let node = self.render_window(ctx, front, window, tabs, None);
 
             // A maximized box is drawn over the whole workspace, so it leaves
@@ -8261,7 +8255,7 @@ impl Component for WindowManager {
                     _ => None,
                 };
 
-                let tabs = self.render_tabs(ctx, group, stack, Some(front), dropping);
+                let tabs = self.render_tabs(ctx, stack, Some(front), dropping);
 
                 let share = divided.then(|| shares.get(index).copied()).flatten();
 
