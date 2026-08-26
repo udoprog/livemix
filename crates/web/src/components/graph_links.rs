@@ -1451,6 +1451,15 @@ impl GraphLinks {
                                 style={format!("grid-column: {port_col}; {color}")}
                                 title={label.clone()}
                                 data-test="graph-row"
+                                // What this row is, for a test that asks whether
+                                // a port out in the graph reached the window at
+                                // all — which is what a link between two mixers
+                                // has to produce before any of it can be wired.
+                                // The node and the port separately, because a
+                                // row names both and only their pair identifies
+                                // one.
+                                data-node={node.label().to_string()}
+                                data-port={label.clone()}
                             >
                                 {label}
                             </section>
@@ -1467,6 +1476,11 @@ impl GraphLinks {
                                 )}
                                 style={format!("grid-column: {span_col} / span 2; {color}")}
                                 data-test="graph-row"
+                                // No port, because collapsed the row *is* the
+                                // whole node: there is no one port of it this
+                                // names, and an attribute naming one of several
+                                // would be worse than none.
+                                data-node={node.label().to_string()}
                             >
                                 {name.clone()}
                             </section>

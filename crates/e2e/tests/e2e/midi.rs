@@ -304,3 +304,122 @@ async fn wait_peer_state(driver: &TestDriver, state: &str) -> Result<()> {
         })
         .await
 }
+
+/// The two windows a graph port is wired from, one per side of the desk.
+const GRAPH_INPUTS: &str = "toolbar-graph-inputs";
+const GRAPH_OUTPUTS: &str = "toolbar-graph-outputs";
+
+/// One row of either, which is one port out in the graph. Scoped to its own
+/// window, because both are open at once by the end of the test and a row read
+/// off the document would be either of them.
+const SOURCE_ROW: &str = "[data-window^='graph:in'] [data-test='graph-row']";
+const DESTINATION_ROW: &str = "[data-window^='graph:out'] [data-test='graph-row']";
+
+/// The press that makes a MIDI channel rather than an audio one: the other kind
+/// is a right-click away, on the same button.
+const ADD_OUTPUT: &str = "[data-test='add-output']";
+const ADD_MIDI: &str = "[data-test='add-signal-midi']";
+
+/// **What one mixer offers, the other draws — and both directions cross.**
+///
+/// The whole of phase 4 as far as a browser can see it. Two real livemixes over
+/// a real socket: one says what its MIDI ports are, the other draws them as a
+/// box in its patchbay, and each of the two ends up in the window for its own
+/// direction. What this end takes in is somewhere the far end can send to, so it
+/// arrives as a *destination*; what it sends arrives as a *source*. Read the
+/// wrong way round, both would land in one window and the other would be empty,
+/// which is the one failure nothing else here would notice.
+///
+/// **Signal itself is not asserted, and cannot be**: this suite runs its servers
+/// without audio, so no cycle runs and there is nothing to put into a port. That
+/// half is held at both ends in `livemix::network::engine`, where a run put in
+/// one side comes out the other, and in `peer::offering`, where the numbering
+/// that keeps two pipes apart is decided.
+#[tracing::instrument(skip_all)]
+pub async fn a_peers_ports_are_drawn_on_both_sides(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    let far = session.peer();
+    let key = far.peer_key().await?;
+    let address = format!("localhost:{}", far.port());
+
+    // The far machine first, because a mixer with nothing on it offers nothing:
+    // an offer is one of the offering desk's own ports, so a desk with no MIDI
+    // on it has nothing to say and says nothing.
+    let near = driver
+        .visit(&format!("http://localhost:{}/", far.port()))
+        .await?;
+
+    add_midi_channels(driver).await?;
+
+    // And back to the machine this test is about, which needs ports of its own:
+    // the patchbay's columns are this desk's, and a window with no columns draws
+    // no rows to put ticks against.
+    driver.visit(&near).await?;
+    add_midi_channels(driver).await?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(PEERS_TAB).await?.click().await?;
+
+    driver
+        .find_one_by(ADD_ADDRESS)
+        .await?
+        .send_keys(&format!("{address}\u{e007}"))
+        .await?;
+
+    driver
+        .find_one_by(ADD_KEY)
+        .await?
+        .send_keys(&format!("{key}\u{e007}"))
+        .await?;
+
+    driver.find_one_by(ADD).await?.click().await?;
+    wait_peer_state(driver, "connected").await?;
+
+    // What the far end sends, which is one of its outputs: drawn on the side
+    // that takes signal in.
+    driver.open_window(GRAPH_INPUTS).await?;
+    driver.wait_count(SOURCE_ROW, 1).await?;
+    let source = one_row(driver, SOURCE_ROW).await?;
+
+    // And what it accepts, which is one of its inputs: drawn on the side that
+    // sends signal out.
+    driver.open_window(GRAPH_OUTPUTS).await?;
+    driver.wait_count(DESTINATION_ROW, 1).await?;
+    let destination = one_row(driver, DESTINATION_ROW).await?;
+
+    // One box, not two: a peer is one node in the patchbay, exactly as an
+    // interface is — and it stands on *both* sides, which is what says the two
+    // directions of what it offers were read the right way round.
+    assert_eq!(source, destination, "the two rows named two peers");
+    assert!(!source.is_empty(), "the row named no peer at all");
+
+    driver.snapshot("peer-ports").await?;
+    Ok(())
+}
+
+/// Make one MIDI input and one MIDI output on whichever desk is on screen.
+async fn add_midi_channels(driver: &TestDriver) -> Result<()> {
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    for add in [ADD_INPUT, ADD_OUTPUT] {
+        driver.find_one_by(add).await?.context_click().await?;
+        driver.find_one_by(ADD_MIDI).await?.click().await?;
+    }
+
+    driver.wait_count(PORT_STRIP, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    Ok(())
+}
+
+/// The node the one row on screen names.
+///
+/// The *node* rather than the port on it, because a row collapsed is the whole
+/// device and names no one port of it — which is how the patchbay draws anything
+/// nobody has opened out. Which port is which is asserted where it is decided,
+/// in `network::remote`.
+async fn one_row(driver: &TestDriver, by: &str) -> Result<String> {
+    let row = driver.find_one_by(by).await?;
+    row.attr("data-node").await
+}

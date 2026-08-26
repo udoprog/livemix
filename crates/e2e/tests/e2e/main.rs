@@ -280,5 +280,6 @@ e2e::harness! {
         the_control_being_learned_is_the_one_that_is_marked,
         a_peer_is_joined_with_an_address_and_a_key,
         two_mixers_join_and_say_when_one_goes(peer),
+        a_peers_ports_are_drawn_on_both_sides(peer),
     },
 }

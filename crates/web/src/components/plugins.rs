@@ -1764,7 +1764,15 @@ impl Plugins {
                 // on a control walks up to the nearest thing that says what it
                 // is, and without this the press standing in the ratio's row
                 // would have offered a surface the ratio.
-                data-control={ControlAddress::Param(ctx.props().host, id, param.key).to_token()}
+                // Parsed, because a plugin's key is text in its descriptor and a
+                // control address holds the `ConfigKey` it names: a descriptor
+                // this build has no field for carries no address rather than a
+                // half-read one. The same shape the row's own address has below.
+                data-control={param
+                    .key
+                    .parse()
+                    .ok()
+                    .map(|key| ControlAddress::Param(ctx.props().host, id, key).to_string())}
                 title={self.l10n.text("fx-gate-hint")}
                 {onclick}
             >

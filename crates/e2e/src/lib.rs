@@ -1084,6 +1084,28 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Go to another livemix and wait for its mixer to be up.
+    ///
+    /// **The one place a test drives a machine other than its own**, and it is
+    /// for the one thing that cannot be seen from one: a link is two mixers, and
+    /// what each of them draws of the other is only assertable by looking at
+    /// both. Every other test stays on the server it was given — see
+    /// [`TestDriver::reopen_with`], which is built off the address the browser is
+    /// already on for exactly that reason.
+    ///
+    /// Answers the address it *left*, so the caller can come back without having
+    /// been told where it was.
+    pub async fn visit(&self, url: &str) -> Result<String> {
+        let was = self.inner.current_url().await?;
+
+        tracing::trace!(url, %was, "Going to another mixer");
+
+        self.inner.goto(url).await?;
+        self.wait_page("page-mix").await?;
+
+        Ok(was.to_string())
+    }
+
     /// Wait for `page` to have rendered everything it has.
     ///
     /// Read straight off the document body, which the page writes itself into
