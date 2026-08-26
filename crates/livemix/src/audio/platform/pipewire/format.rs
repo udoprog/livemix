@@ -37,10 +37,16 @@ pub(super) const QUANTUM_LIMIT: u32 = crate::MAX_BLOCK_FRAMES as u32;
 ///
 /// Four kilobytes is chosen against what actually passes: a controller moving
 /// every one of its faders at once is a few hundred bytes, and a patch dump is
-/// larger than any number that could be picked here — which is why the answer to
-/// overrunning it is the spill rather than a bigger buffer. A message longer
-/// than a whole buffer is carried across as many cycles as it takes, so this
-/// bounds how *fast* a dump crosses and never whether it does.
+/// a few kilobytes.
+///
+/// **What overruns it is carried, one whole message at a time.** A cycle
+/// holding more than fits publishes as many messages as it can and the rest
+/// lead the next cycle; see [`crate::mixer::Events`]. What is *not* possible is
+/// splitting one — a sequence item is a whole message, and half of a sysex is a
+/// receiver waiting for a terminator that never comes — so a single message
+/// larger than a whole buffer is dropped and counted instead. That is the one
+/// bound this number really sets, which is why it is comfortably above the
+/// dumps anybody sends rather than merely above the average cycle.
 pub(super) const CONTROL_BUFFER_BYTES: u32 = 4096;
 
 /// The processing latency livemix adds, in quanta.

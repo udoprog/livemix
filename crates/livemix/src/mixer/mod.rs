@@ -23,6 +23,7 @@
 mod buffers;
 mod bus;
 mod capture;
+mod events;
 mod playback;
 mod port;
 mod processor;
@@ -61,6 +62,7 @@ where
 pub(crate) use self::buffers::{PortChannel, Scratch};
 pub(crate) use self::bus::{BusData, BusId, BusInputMix, BusOutputMix};
 pub(crate) use self::capture::{Captures, WantedCapture};
+pub(crate) use self::events::{Event, EventSource, Events, carries_events};
 pub(crate) use self::playback::{Playbacks, WantedPlayback};
 pub(crate) use self::port::{ChannelIndex, DirectOutMix, InputPort, OutputPort};
 pub(crate) use self::processor::Processor;
