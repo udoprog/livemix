@@ -7,6 +7,33 @@
 //! where a message came from, the seam has moved and this is the file that moved
 //! it.
 //!
+//! # Drift, and what is done about it
+//!
+//! **Nothing, and that is stated rather than hidden.** Two machines' clocks are
+//! two crystals and nobody is disciplining either, so a link carrying audio
+//! drifts: the sender produces blocks a shade faster or slower than the receiver
+//! plays them, and the difference accumulates until something has to give.
+//!
+//! What gives is one block, and which way round depends on who is faster:
+//!
+//! - **Sender ahead**: the handover fills, and the ring drops what it cannot
+//!   hold. The receiver sees a gap in the sequence and counts it.
+//! - **Receiver ahead**: the handover empties, and a cycle finds nothing waiting.
+//!   That is [`crate::mixer::Delivery::Missed`] — silence for one block, counted
+//!   as the xrun it is and drawn where every other xrun is drawn.
+//!
+//! **A missing block is not duplicated to fill the gap**, and that is the
+//! decision this section exists to record. A repeated block is audio the far end
+//! did not send: it sounds like the material, so a desk doing it is a desk
+//! quietly inventing signal, and nobody listening can tell that from the real
+//! thing. A gap is audible as a fault, which is what it is.
+//!
+//! Correction — resampling to the difference — is the other answer, and it is
+//! not here: it needs a measurement of how far apart two clocks on a real
+//! network actually get, and a number guessed at instead would be a resampler
+//! chasing something nobody had measured. What is here is the honest version,
+//! and what it costs is stated above.
+//!
 //! # Why every message is at offset zero
 //!
 //! A message is placed *within a cycle* by the port that produced it, on a
@@ -42,6 +69,16 @@ pub(crate) struct Feed {
     ///
     /// Allocated once, here, because the reader is the audio thread.
     block: Vec<f32>,
+    /// Whether a block has ever arrived on this stream.
+    ///
+    /// **What tells a stream that is starting from one that is failing.** A feed
+    /// with nothing waiting is silence either way, and the two are not the same
+    /// fault: a link that has not delivered its first block yet has dropped
+    /// nothing, and counting it as an xrun would paint a fault across the whole
+    /// desk's health window every time a peer is wired. See `Delivery::Inactive`
+    /// against `Delivery::Missed`, which are the two answers this chooses
+    /// between.
+    started: bool,
 }
 
 impl Feed {
@@ -51,6 +88,7 @@ impl Feed {
             at,
             rx,
             block: Vec::new(),
+            started: false,
         }
     }
 
@@ -60,7 +98,14 @@ impl Feed {
             at,
             rx,
             block: vec![0.0; frames as usize],
+            started: false,
         }
+    }
+
+    /// Whether a block has ever arrived; see [`Feed::started`].
+    #[inline]
+    pub(crate) fn started(&self) -> bool {
+        self.started
     }
 
     /// Whether this carries samples rather than events.
@@ -89,7 +134,12 @@ impl Feed {
             }
         });
 
-        (took > 0).then(|| &self.block[..took])
+        if took == 0 {
+            return None;
+        }
+
+        self.started = true;
+        Some(&self.block[..took])
     }
 
     /// Which stream it is.
@@ -280,6 +330,41 @@ mod tests {
         assert_eq!(feed.block(), Some(&[1.0, 1.0, 1.0, 1.0][..]));
         assert_eq!(feed.block(), Some(&[2.0, 2.0, 2.0, 2.0][..]));
         assert_eq!(feed.block(), None);
+    }
+
+    /// **A stream that is starting and one that is failing are told apart.** A
+    /// feed with nothing waiting is silence either way, and the two are not the
+    /// same fault: a link that has not delivered its first block has dropped
+    /// nothing, and counting that as an xrun paints a fault across the whole
+    /// desk's health window every time a peer is wired.
+    ///
+    /// This is the receiving half of what drift does — see the module docs, and
+    /// the transport, which is where the two answers are chosen between.
+    #[test]
+    fn a_stream_that_has_not_started_is_not_a_stream_that_failed() {
+        let stream = crate::network::Stream {
+            link: crate::network::LinkId::next(),
+            offered: crate::network::Offered::There,
+            stream: peer::StreamId::new(1),
+        };
+
+        let (tx, rx) = Messages::with_message(4 * 8 * 4, 4 * 4);
+        let mut feed = Feed::blocks(stream, rx, 4);
+        let mut tap = Tap::blocks(stream, tx, 4);
+
+        // Nothing has arrived and nothing has been lost.
+        assert!(!feed.started());
+        assert_eq!(feed.block(), None);
+        assert!(!feed.started());
+
+        assert!(tap.send_block(&[1.0; 4]));
+        assert!(feed.block().is_some());
+
+        // And from here a cycle with nothing waiting is an underrun, which is
+        // what drift looks like from this end.
+        assert!(feed.started());
+        assert_eq!(feed.block(), None);
+        assert!(feed.started());
     }
 
     /// **A block longer than the stream was opened for is refused, not cut.** A

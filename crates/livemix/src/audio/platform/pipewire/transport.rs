@@ -626,9 +626,23 @@ impl Deliveries for RemoteDeliveries<'_> {
         // rather than a decision: a stream of samples is a block like any other
         // source hands over, and a stream of events is a sequence. Nothing below
         // this can tell either of them from one that came off a cable.
-        match feed.is_audio() {
-            true => Some(Delivery::Block(feed.block()?)),
-            false => Some(Delivery::Events(feed)),
+        if !feed.is_audio() {
+            return Some(Delivery::Events(feed));
+        }
+
+        // **A stream that is starting and one that is failing are told apart**,
+        // and the two variants below are what they are for: a link that has not
+        // delivered its first block has dropped nothing, and counting that as an
+        // xrun would paint a fault across the desk's health window every time a
+        // peer is wired. One that *has* delivered and now has nothing is an
+        // underrun, which is what drift looks like from this end — see
+        // `network::feed`.
+        let started = feed.started();
+
+        match feed.block() {
+            Some(block) => Some(Delivery::Block(block)),
+            None if started => Some(Delivery::Missed),
+            None => Some(Delivery::Inactive),
         }
     }
 }
