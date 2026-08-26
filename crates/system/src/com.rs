@@ -14,7 +14,6 @@
 
 use core::fmt;
 
-use windows_sys::Win32::Foundation::{S_FALSE, S_OK};
 use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize,
 };
@@ -54,12 +53,16 @@ impl core::error::Error for Error {}
 
 /// Answer an `HRESULT`, which is the one thing every COM call has in common.
 ///
-/// `S_FALSE` counts as success, because it is: the calls that return it mean
-/// "already so", and reading that as a fault would make entering an apartment
-/// twice an error the second time.
+/// **Success is the sign bit being clear, not the code being `S_OK`.** That is
+/// what `SUCCEEDED` means and what every COM call promises, and the audio stack
+/// uses the room: `S_FALSE` is "already so", `AUDCLNT_S_BUFFER_EMPTY` is a
+/// capture buffer with nothing in it, `AUDCLNT_S_POSITION_STALLED` and
+/// `AUDCLNT_S_THREAD_ALREADY_REGISTERED` are answers and not refusals. Accepting
+/// two of them by name and refusing the rest turned the others into errors that
+/// nothing recognised — on the audio thread, one of them ended it.
 #[inline]
 pub fn ok(hr: HRESULT) -> Result<(), Error> {
-    if hr == S_OK || hr == S_FALSE {
+    if hr >= 0 {
         return Ok(());
     }
 
@@ -117,5 +120,29 @@ impl Drop for Apartment {
         unsafe {
             CoUninitialize();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows_sys::Win32::Foundation::{E_FAIL, S_FALSE, S_OK};
+
+    use super::ok;
+
+    /// **Every success code is a success**, and the audio stack has several
+    /// past the two everybody knows. Reading `AUDCLNT_S_BUFFER_EMPTY` as a
+    /// fault was an error nothing recognised, on the audio thread.
+    #[test]
+    fn a_code_with_the_sign_bit_clear_is_a_success() {
+        assert!(ok(S_OK).is_ok());
+        assert!(ok(S_FALSE).is_ok());
+
+        // `AUDCLNT_S_BUFFER_EMPTY`, spelled out because this crate does not
+        // pull in the audio surface to name it.
+        assert!(ok(0x0889_0001).is_ok());
+
+        // And a failure is still a failure, carried whole.
+        let refused = ok(E_FAIL).unwrap_err();
+        assert_eq!(refused.code(), E_FAIL);
     }
 }
