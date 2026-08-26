@@ -451,6 +451,10 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
     // fall back the instant it came up.
     let opened = tokio::time::Instant::now();
 
+    // Whether this end takes datagrams at all, which is whether there is
+    // anything for the watch below to be watching for.
+    let watching = shared.shared().peer_config().datagrams.is_some();
+
     // What moves an offer is one of this desk's ports moving, and this is how
     // that is heard. Its own subscriber rather than the supervisor's, because
     // what each link has to restate is its own numbering.
@@ -517,7 +521,13 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
             // **Nothing on the fast path is ever answered**, so this is the only
             // thing that says it works: a heartbeat out, and a look at whether
             // anything has come back. See `network::fast`.
-            _ = beats.tick(), if sending.is_some() => {
+            // **Only where this end has a socket of its own.** The watch is for
+            // datagrams *arriving*, and an end that takes none can never see one
+            // — so a window waiting on that would expire every time and take a
+            // path that works down with it. The fast path is switched on where
+            // datagrams are received, so one end taking them and the other not
+            // is an ordinary way for a firewall to be opened.
+            _ = beats.tick(), if sending.is_some() && watching => {
                 let quiet = match engine.datagram_since(link) {
                     Some(since) => since > crate::network::WINDOW,
                     None => opened.elapsed() > crate::network::WINDOW,

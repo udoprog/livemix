@@ -57,6 +57,8 @@ pub(crate) struct Machine {
     pub(crate) address: SocketAddr,
     /// What the far end has to present to be let in.
     pub(crate) key: String,
+    /// The socket this machine takes datagrams on, while it takes any.
+    datagrams: Option<AbortOnDrop>,
     /// The server, while there is one.
     ///
     /// An `Option` because a machine can be stopped and started again on the
@@ -64,6 +66,15 @@ pub(crate) struct Machine {
     /// keeping the address and the state is what makes it the same machine
     /// rather than a different one answering.
     server: Option<Running>,
+}
+
+/// A task that is stopped when the thing holding it goes.
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// One running `/peer` server.
@@ -134,6 +145,7 @@ impl Machine {
             address,
             key,
             server: Some(Running { task, closing }),
+            datagrams: None,
         })
     }
 
@@ -247,6 +259,61 @@ impl Machine {
 
         drop(ports);
         self.engine.stream_at(id)
+    }
+
+    /// Take datagrams on a port the operating system picked, and answer which.
+    ///
+    /// Bound *before* the port is stored, because the number is the socket's to
+    /// tell us: a test that picked one would be a test that fails when something
+    /// else on the machine picked the same. This is the same two steps the
+    /// application takes, in the same order.
+    ///
+    /// Must be called before joining, since where a machine takes datagrams is
+    /// settled in one exchange as the link comes up.
+    pub(crate) async fn take_datagrams(&mut self) -> Result<u16> {
+        let socket = crate::network::bind(Some(0))
+            .await
+            .context("binding a datagram socket")?;
+
+        let port = socket
+            .local_addr()
+            .context("reading the datagram address")?
+            .port();
+
+        self.say_datagrams(Some(port));
+
+        let engine = self.engine.clone();
+
+        self.datagrams = Some(AbortOnDrop(tokio::spawn(async move {
+            let _ = crate::network::receive(socket, engine).await;
+        })));
+
+        Ok(port)
+    }
+
+    /// Say this machine takes datagrams on `port`, binding nothing.
+    ///
+    /// What a firewall that drops them looks like from the far end: a port
+    /// offered, nothing listening, and no way for either end to be told — which
+    /// is the case the whole fallback exists for.
+    pub(crate) fn say_datagrams(&self, port: Option<u16>) {
+        let state = self.shared.shared();
+        let mut config = state.peer_config();
+        config.datagrams = port;
+
+        if let Some(payload) = config.encode() {
+            state.set_config(api::PeerConfig::KEY, payload);
+        }
+    }
+
+    /// Whether one of this machine's links is carrying over datagrams, as it
+    /// reports it.
+    pub(crate) fn fast(&self, link: &Link) -> bool {
+        self.shared
+            .shared()
+            .peer_states()
+            .into_iter()
+            .any(|held| held.id == link.id && held.fast)
     }
 
     /// Put a control surface on this desk and share it, answering what it is
@@ -1049,5 +1116,187 @@ mod tests {
         // machine the hardware is plugged into and the one that will play it.
         assert_eq!(told[0].0, device);
         assert_eq!(told[0].1, vec![0xb0, 7, 64]);
+    }
+
+    /// **A run crosses over datagrams once both ends take them.**
+    ///
+    /// The whole of mode two end to end: negotiated on the control socket,
+    /// carried on a different one, and said on the face of the link — which is
+    /// the part that matters, because a link quietly not using the fast path
+    /// looks exactly like one that is.
+    #[tokio::test]
+    async fn a_run_crosses_over_datagrams() {
+        let mut answering = super::Machine::start().await.expect("a machine");
+        let mut dialling = super::Machine::start().await.expect("a machine");
+
+        // Before joining, because where a machine takes datagrams is settled in
+        // one exchange as the link comes up.
+        answering.take_datagrams().await.expect("a socket");
+        dialling.take_datagrams().await.expect("a socket");
+
+        let name = answering.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the offer to be heard", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        })
+        .await;
+
+        until("the link to say it is carrying over datagrams", || {
+            dialling.fast(&link)
+        })
+        .await;
+
+        let ours = answering.offered_as(&name).expect("an offer");
+        let far = dialling.heard_as(&name).expect("what was heard");
+
+        let mut tx = answering.engine.write(ours).expect("somewhere to write");
+        let mut rx = dialling.engine.claim(far).expect("something to read");
+
+        assert!(tx.send(&[0x90, 60, 100]));
+
+        let mut got = Vec::new();
+
+        until("the run to arrive", || {
+            rx.drain(&mut |message| got.push(message.to_vec()));
+            !got.is_empty()
+        })
+        .await;
+
+        assert_eq!(got, [vec![0x90, 60, 100]]);
+        drop(link);
+    }
+
+    /// **A link that is offered a port nothing is listening on goes back to the
+    /// control socket, and says so.**
+    ///
+    /// The case the whole fallback exists for: a rule nobody opened, a network
+    /// that drops them. Nothing on that path is ever acknowledged, so neither
+    /// end can be *told* — only the receiving end knows, and on a quiet link it
+    /// has nothing to know it from, which is what the heartbeat is for.
+    ///
+    /// The link keeps working the whole time. What changes is only how fast.
+    #[tokio::test]
+    async fn a_fast_path_that_does_not_work_is_given_up_on() {
+        let mut answering = super::Machine::start().await.expect("a machine");
+        let mut dialling = super::Machine::start().await.expect("a machine");
+
+        // A port, and nothing behind it. What a firewall looks like from here.
+        answering.say_datagrams(Some(1));
+        dialling.take_datagrams().await.expect("a socket");
+
+        let name = answering.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the offer to be heard", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        })
+        .await;
+
+        // It believed it at first, because being told a port is all there is to
+        // go on.
+        until("the link to try the fast path", || dialling.fast(&link)).await;
+
+        // And then gave up on it, on its own, without anybody pressing
+        // anything.
+        until("the link to give up on the fast path", || {
+            !dialling.fast(&link)
+        })
+        .await;
+
+        // Still up, and still carrying: the fast path is an optimisation and a
+        // link that could not have it is not a link that failed.
+        assert_eq!(
+            dialling.state_of(&link),
+            Some(api::PeerState::Connected),
+            "giving up on datagrams took the link down"
+        );
+
+        let ours = answering.offered_as(&name).expect("an offer");
+        let far = dialling.heard_as(&name).expect("what was heard");
+
+        let mut tx = answering.engine.write(ours).expect("somewhere to write");
+        let mut rx = dialling.engine.claim(far).expect("something to read");
+
+        assert!(tx.send(&[0xb0, 7, 64]));
+
+        let mut got = Vec::new();
+
+        until("the run to arrive the slow way", || {
+            rx.drain(&mut |message| got.push(message.to_vec()));
+            !got.is_empty()
+        })
+        .await;
+
+        assert_eq!(got, [vec![0xb0, 7, 64]]);
+        drop(link);
+    }
+
+    /// **A machine that takes no datagrams itself can still send them.**
+    ///
+    /// The fast path is switched on where datagrams are *received*, so one end
+    /// may take them and the other not — a stage box feeding a mixer through a
+    /// firewall that was opened in one direction, which is the ordinary way a
+    /// firewall gets opened.
+    ///
+    /// The end with no socket of its own has nothing to watch for and must not
+    /// give up on that account: it can never receive a datagram, so a window
+    /// waiting for one would expire every time and take a working path down with
+    /// it.
+    #[tokio::test]
+    async fn one_end_taking_datagrams_is_enough_to_send() {
+        let mut answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        // Only the end that receives.
+        answering.take_datagrams().await.expect("a socket");
+
+        let name = dialling.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the offer to be heard", {
+            let answering = &answering;
+            let name = name.clone();
+            move || answering.heard_as(&name).is_some()
+        })
+        .await;
+
+        until("the link to say it is carrying over datagrams", || {
+            dialling.fast(&link)
+        })
+        .await;
+
+        // Long enough that a window watching for datagrams that cannot arrive
+        // would have expired.
+        tokio::time::sleep(crate::network::WINDOW + crate::network::BEAT * 4).await;
+
+        assert!(
+            dialling.fast(&link),
+            "an end with no socket of its own gave up on a path that works"
+        );
+
+        // And it is still carrying, that way.
+        let ours = dialling.offered_as(&name).expect("an offer");
+        let far = answering.heard_as(&name).expect("what was heard");
+
+        let mut tx = dialling.engine.write(ours).expect("somewhere to write");
+        let mut rx = answering.engine.claim(far).expect("something to read");
+
+        assert!(tx.send(&[0x90, 64, 100]));
+
+        let mut got = Vec::new();
+
+        until("the run to arrive", || {
+            rx.drain(&mut |message| got.push(message.to_vec()));
+            !got.is_empty()
+        })
+        .await;
+
+        assert_eq!(got, [vec![0x90, 64, 100]]);
+        drop(link);
     }
 }

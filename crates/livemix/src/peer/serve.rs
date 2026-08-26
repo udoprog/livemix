@@ -111,6 +111,10 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
     let opened = tokio::time::Instant::now();
     let mut beat = false;
 
+    // Whether this end takes datagrams at all, and so whether there is anything
+    // for the watch to be watching for.
+    let watching = shared.shared().peer_config().datagrams.is_some();
+
     // What this end has to offer, which is this desk's own MIDI ports, and how
     // it hears that one of them moved. Both are per socket, because the
     // numbering is.
@@ -325,7 +329,9 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
             // saying what it has. Woken rather than waited for, so the statement
             // goes in the same breath as the welcome: see `Handler::welcomed`.
             Ok(()) = welcomed_rx.changed() => due = true,
-            _ = beats.tick(), if sending.is_some() => beat = true,
+            // Only where this end has a socket of its own; see the dialling end
+            // for why.
+            _ = beats.tick(), if sending.is_some() && watching => beat = true,
         }
     };
 
