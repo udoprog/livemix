@@ -4,10 +4,11 @@
 //! # Why this is not a field of [`GraphConfig`]
 //!
 //! **The cycle length is not per device and cannot be.** The mixer runs one
-//! block per cycle, and its length is whichever endpoint the clock was taken
-//! from — one number, however many devices are open, and the one the toolbar
-//! shows and latency is measured in. That is [`GraphConfig::quantum`] and it
-//! stays there.
+//! block per cycle, and its length is a setting of the desk's — one number,
+//! however many devices are open, the one the toolbar shows and latency is
+//! measured in, and what the endpoint the clock is taken from answers only
+//! when the setting is `Auto`. That is [`GraphConfig::quantum`] and it stays
+//! there.
 //!
 //! **Every other endpoint's period is separately real.** A capture endpoint
 //! hands over packets of its own size into a FIFO that is drift-resampled

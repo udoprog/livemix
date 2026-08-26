@@ -10,11 +10,11 @@
 //! # Two periods, not one
 //!
 //! A backend that opens its own devices runs the mixer at **one** block size:
-//! whichever endpoint the clock was taken from decides it, and every cycle is
-//! that many frames. Every *other* endpoint has a period of its own, and nothing
-//! makes the two agree — a machine's built-in microphone and the interface
-//! somebody plugged in report different minimums, different maximums, and
-//! different fundamentals to round to.
+//! the desk's setting, or under `Auto` the period of the endpoint the clock was
+//! taken from, and every cycle is that many frames. Every endpoint has a period
+//! of its own, and nothing makes the two agree — a machine's built-in
+//! microphone and the interface somebody plugged in report different minimums,
+//! different maximums, and different fundamentals to round to.
 //!
 //! So a capture FIFO is filled in lumps of the endpoint's period and drained in
 //! lumps of the cycle's, and its fill sawtooths by the larger of the two whatever
