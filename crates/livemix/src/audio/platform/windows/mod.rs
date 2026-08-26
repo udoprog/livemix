@@ -124,21 +124,9 @@ pub(crate) struct AudioBackend<'a> {
     shutdown: &'a Wake,
     notify: &'a Wake,
     client: &'a SharedClient,
-    /// The block size the last pass opened its streams at, so a different one
-    /// being wanted is noticed as a *change*.
-    ///
-    /// A stream carries the period it was opened at for as long as it is open, so
-    /// this is what says the running ones are no longer what the desk is asking
-    /// for. `None` both before anything has been opened and where nothing in
-    /// particular is wanted, which is the same answer either way: whatever the
-    /// devices themselves want.
-    quantum: Option<u32>,
-    /// As [`AudioBackend::quantum`], for the rate.
-    ///
-    /// A stream negotiates its format when it is opened and carries it for as
-    /// long as it is open, so a rate that has been asked for since is one only a
-    /// reopen can reach.
-    rate: Option<u32>,
+    /// What the open streams were opened against, so a different answer being
+    /// wanted is noticed as a *change*. See [`Against`].
+    against: Against,
     /// The thread that opens endpoints and asks the machine what it has, so
     /// that neither is done between two cycles. See [`opener`].
     opener: Opener,
@@ -151,15 +139,6 @@ pub(crate) struct AudioBackend<'a> {
     /// property change is not, unless the answer shows something moved. See
     /// [`notify::Change`].
     describe_repatch: bool,
-    /// As [`AudioBackend::quantum`], for what each device was asked for in its
-    /// own right.
-    ///
-    /// **Per endpoint rather than one flag, because that is what changing one
-    /// buys.** A desk-level size that moves invalidates every open stream at
-    /// once; one device's own size moving invalidates that device's stream and
-    /// nothing else, and reopening the rest would take every other device from
-    /// whatever is sharing it for no reason at all.
-    periods: api::DevicePeriods,
     /// Unused here, and it is not clear it ever will be: an icon is something a
     /// device published to a desktop's device list, and livemix does not publish
     /// devices on Windows. Kept so the platform contract is one signature rather
@@ -209,11 +188,9 @@ impl<'a> AudioBackend<'a> {
             opener,
             describing: false,
             describe_repatch: false,
-            // Nothing has been opened, so nothing has been opened at a size or a
-            // rate.
-            quantum: None,
-            rate: None,
-            periods: api::DevicePeriods::default(),
+            // Nothing has been opened, so nothing has been opened against
+            // anything.
+            against: Against::default(),
             icon,
         })
     }
@@ -605,32 +582,12 @@ impl<'a> AudioBackend<'a> {
         let (nodes, ports) = self.publisher.graph();
         let bindings = control.bindings(nodes, ports);
 
-        // The block size the desk asks to run at, or `None` for nobody having
-        // said — which is answered by the endpoint and livemix between them
-        // rather than left at the engine's ten milliseconds. See
-        // `stream::LOW_LATENCY_MS`.
-        //
-        // **`enforce` is not asked about, and that is not an oversight.** On
-        // PipeWire it means "hold the graph here against whatever else moves it",
-        // because the quantum there is one setting shared by every client. There
-        // is no shared graph here: livemix opens its own endpoints, and the size
-        // it opens them at is nobody else's. So a quantum that has been set is a
-        // quantum that is used.
-        let config = self.client.shared().graph_config();
-        let quantum = config.quantum;
-
-        // **And what each device has been asked for in its own right**, which
-        // the desk's size is the fallback for rather than the whole of. Swapped
-        // in now, so `was` below is the map these streams were actually opened
-        // against and a device whose answer has not moved keeps the stream it
-        // has.
-        //
-        // The clock endpoint is deliberately not asked: its period *is* the
-        // desk's block size — the cycle is that many frames and every other
-        // stream is squared against it — so there is one setting for it and it
-        // is the one above. See `api::DevicePeriods`.
-        let periods = self.client.shared().device_periods();
-        let was = std::mem::replace(&mut self.periods, periods.clone());
+        // What the desk asks for now, against what the open streams were
+        // opened. Written back only once the set has opened, at the end, so a
+        // pass that did not get that far leaves the record describing streams
+        // that are actually open. See `Against`.
+        let now = Against::wanted(self.client);
+        let quantum = now.quantum;
 
         // **What the clock endpoint is asked to run the engine at.** Not a
         // conversion: `MATCH_FORMAT` moves the shared-mode engine itself, so
@@ -643,7 +600,7 @@ impl<'a> AudioBackend<'a> {
         // it was not. Every *other* endpoint is asked for the rate the clock
         // actually settled at, which is what `rate` below is, so the desk stays
         // one rate whether or not the ask was taken. See `stream::Rate`.
-        let wanted_rate = config.rate;
+        let wanted_rate = now.rate;
 
         // What the last pass left running, to be taken back below wherever the
         // desk still asks for the same endpoint. Whatever is not taken is
@@ -660,16 +617,14 @@ impl<'a> AudioBackend<'a> {
         // The same for the rate, and for the same reason one square along: a
         // stream negotiates its format when it is opened and carries it, so a
         // rate asked for since is one only a reopen can reach.
-        if self.quantum != quantum || self.rate != wanted_rate {
+        if self.against.moved_for_everything(&now) {
             tracing::debug!(
-                was = ?(self.quantum, self.rate),
-                now = ?(quantum, wanted_rate),
+                was = ?(self.against.quantum, self.against.rate),
+                now = ?(now.quantum, now.rate),
                 "The wanted clock moved; reopening everything"
             );
 
             spare.clear();
-            self.quantum = quantum;
-            self.rate = wanted_rate;
         }
 
         // Every endpoint that has been tried, which is not the same set as the
@@ -707,7 +662,7 @@ impl<'a> AudioBackend<'a> {
             // patched out to it — so a size set on an interface disappeared
             // when it became what the desk played through, which is the point
             // at which it mattered most.
-            let ask = Ask::of(&endpoint.id, &periods, &was, quantum);
+            let ask = self.against.ask(&now, &endpoint.id, quantum);
 
             let spared = spare
                 .remove(&(endpoint.id.clone(), api::Direction::Output))
@@ -901,7 +856,7 @@ impl<'a> AudioBackend<'a> {
             // laptop, and asking them both for one number leaves one of them
             // rounding — and the desk's is what every device without an answer
             // of its own goes on getting, which is what livemix did throughout.
-            let ask = Ask::of(&binding.endpoint, &periods, &was, wanted);
+            let ask = self.against.ask(&now, &binding.endpoint, wanted);
 
             let spared = spare.remove(&key);
 
@@ -915,8 +870,8 @@ impl<'a> AudioBackend<'a> {
                 false => {
                     tracing::debug!(
                         endpoint = %binding.endpoint,
-                        was = ?was.get(&binding.endpoint),
-                        now = ?periods.get(&binding.endpoint),
+                        was = ?self.against.periods.get(&binding.endpoint),
+                        now = ?now.periods.get(&binding.endpoint),
                         asked = ?ask.period,
                         "This device's own period moved; reopening it"
                     );
@@ -1044,6 +999,10 @@ impl<'a> AudioBackend<'a> {
         // on; dropping it closes it.
         prepared.clear();
 
+        // Now that the set is what was asked for, this is what it was opened
+        // against.
+        self.against = now;
+
         Ok((endpoints, bound))
     }
 
@@ -1065,14 +1024,11 @@ impl<'a> AudioBackend<'a> {
     fn plan(&self, control: &Control, running: &Endpoints) -> Option<Vec<(Key, Request)>> {
         let (nodes, ports) = self.publisher.graph();
         let bindings = control.bindings(nodes, ports);
-        let config = self.client.shared().graph_config();
+        let now = Against::wanted(self.client);
 
-        if self.quantum != config.quantum || self.rate != config.rate {
+        if self.against.moved_for_everything(&now) {
             return None;
         }
-
-        let periods = self.client.shared().device_periods();
-        let was = &self.periods;
 
         // The clock as `clock_candidates` would pick it: the system default
         // where it is bound, and the first bound output otherwise.
@@ -1092,12 +1048,12 @@ impl<'a> AudioBackend<'a> {
             return None;
         }
 
-        if !Ask::of(clock, &periods, was, config.quantum).keep {
+        if !self.against.ask(&now, clock, now.quantum).keep {
             return None;
         }
 
         let rate = running.rate();
-        let wanted = config
+        let wanted = now
             .quantum
             .or_else(|| u32::try_from(running.duration()).ok());
 
@@ -1115,7 +1071,7 @@ impl<'a> AudioBackend<'a> {
                 continue;
             }
 
-            let ask = Ask::of(&binding.endpoint, &periods, was, wanted);
+            let ask = self.against.ask(&now, &binding.endpoint, wanted);
 
             if ask.keep && running.has(&binding.endpoint, binding.direction) {
                 continue;
@@ -1407,6 +1363,73 @@ fn resolve(name: &str, direction: api::Direction) -> (&str, Flow, bool) {
 /// general-purpose kernel, and the only thing that grows is the xrun count.
 fn clamp_cycle(frames: u32) -> usize {
     frames.clamp(api::GraphConfig::MIN_QUANTUM, api::GraphConfig::MAX_QUANTUM) as usize
+}
+
+/// What the open streams were opened against: the desk's own two settings, and
+/// each device's own answer.
+///
+/// **One snapshot, compared in one place, written back once.** These were
+/// three fields compared one at a time at the top of a pass, with the map of
+/// device answers swapped in before anything had opened — so a pass that did
+/// not get that far left the record describing streams that were never opened.
+/// A pass now reads what the desk wants as one of these, asks this one what
+/// that invalidates, and becomes it at the end.
+///
+/// The desk's size and rate are one question — both moving invalidates every
+/// open stream at once — and a device's own period is another: one device's
+/// answer moving invalidates that device's stream and nothing else, and
+/// reopening the rest would take every other device from whatever is sharing
+/// it for no reason at all. See [`Ask`], which is the second question.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Against {
+    /// The block size the desk asks to run at, or `None` for nobody having
+    /// said — which is answered by the endpoint and livemix between them
+    /// rather than left at the engine's ten milliseconds. See
+    /// `stream::LOW_LATENCY_MS`.
+    ///
+    /// **`enforce` is not asked about, and that is not an oversight.** On
+    /// PipeWire it means "hold the graph here against whatever else moves it",
+    /// because the quantum there is one setting shared by every client. There
+    /// is no shared graph here: livemix opens its own endpoints, and the size
+    /// it opens them at is nobody else's. So a quantum that has been set is a
+    /// quantum that is used.
+    quantum: Option<u32>,
+    /// The rate the desk asks for, or `None` for whatever the clock endpoint's
+    /// engine is at. A stream negotiates its format when it is opened and
+    /// carries it for as long as it is open, so a rate asked for since is one
+    /// only a reopen can reach.
+    rate: Option<u32>,
+    /// What each device has been asked for in its own right, which the desk's
+    /// size is the fallback for rather than the whole of. See
+    /// `api::DevicePeriods`.
+    periods: api::DevicePeriods,
+}
+
+impl Against {
+    /// What the desk asks for now.
+    fn wanted(client: &SharedClient) -> Self {
+        let config = client.shared().graph_config();
+
+        Self {
+            quantum: config.quantum,
+            rate: config.rate,
+            periods: client.shared().device_periods(),
+        }
+    }
+
+    /// Whether every open stream has to be opened again to reach `now`.
+    ///
+    /// A stream is opened at a period and at a rate and carries both, so a
+    /// desk-level move in either is one no open stream can follow.
+    fn moved_for_everything(&self, now: &Self) -> bool {
+        self.quantum != now.quantum || self.rate != now.rate
+    }
+
+    /// What `device` is asked for under `now`, and whether a stream opened on it
+    /// against this may be kept. See [`Ask::of`].
+    fn ask(&self, now: &Self, device: &str, desk: Option<u32>) -> Ask {
+        Ask::of(device, &now.periods, &self.periods, desk)
+    }
 }
 
 /// What one endpoint is opened at, and whether the stream already open on it is
