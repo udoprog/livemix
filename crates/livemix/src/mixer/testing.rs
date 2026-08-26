@@ -922,6 +922,23 @@ impl Rig {
         });
     }
 
+    /// Reassign which of an input's channels feed a direct out, which is what
+    /// the routing matrix does to one.
+    ///
+    /// **Unticking a route is an empty map and not a removed row**, which is the
+    /// thing about it worth having a helper for: the row stays, `routed` stays
+    /// true, and what changes is that nothing is assigned. A cycle asking only
+    /// whether the row is there would go on delivering down it.
+    pub fn set_direct_channels(&mut self, input: usize, output: usize, channels: ChannelMap) {
+        // The same three the builder resolves them from, so a test that says
+        // `direct(0, 0)` and then reassigns `(0, 0)` is talking about one route.
+        let from = self.inputs[input].slot;
+        let slot = self.outputs[output].slot;
+        let port = ApiPortId::new(output as u64 + 1);
+
+        attach_direct(&mut self.mixer, from, slot, port, channels);
+    }
+
     /// Exempt a strip from an in-place solo, and put it in the cue whenever
     /// anything is soloed.
     pub fn set_solo_safe(&mut self, target: Target, gain: f32, solo_safe: bool) {

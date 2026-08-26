@@ -3768,6 +3768,49 @@ fn muting_a_midi_bus_finishes_every_destination() {
     }
 }
 
+/// **Unticking a route mid-chord finishes what it started.**
+///
+/// The third way a path closes, after a mute and a removal, and the one that is
+/// easiest to miss in the cycle: unrouting does not remove the row, it empties
+/// the channel map. A cycle that asked only whether the row was there would go
+/// on delivering down a route nobody has, and one that noticed but said nothing
+/// would leave the chord sounding — which is the same stuck note a mute would
+/// have left, arriving by a different door.
+#[test]
+fn unrouting_a_midi_channel_finishes_the_notes_it_started() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.transport
+        .feed_events(0, 0, &[(0, &[0x90, 60, 100]), (8, &[0x90, 64, 100])]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.transport.published_events(0).len(), 2);
+
+    // What the matrix does to a ticked cell: the row stays, and nothing is
+    // assigned to it.
+    rig.transport.feed_events(0, 0, &[]);
+    rig.set_direct_channels(0, 0, ChannelMap::NONE);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x80, 60, 0]), (0, vec![0x80, 64, 0])],
+        "unrouting left the chord sounding on the far synth"
+    );
+
+    // And nothing arrives down a route nobody has.
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 67, 100])]);
+    rig.cycle().expect("cycle");
+    assert!(
+        rig.transport.published_events(0).is_empty(),
+        "an unrouted channel went on playing"
+    );
+}
+
 /// **Muting a MIDI channel mid-chord finishes what it started.**
 ///
 /// The one way a mute can make a desk *louder*: cut the path and every note of
