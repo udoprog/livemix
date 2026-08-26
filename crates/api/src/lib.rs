@@ -4861,6 +4861,23 @@ pub struct HealthEvent {
     /// An output port took no part in the cycle because its format was not
     /// negotiated or it had no buffers yet, so its peers saw a stale block.
     pub output_inactive: u64,
+    /// A MIDI message reached an output port and did not leave it.
+    ///
+    /// **Not the same thing as a message that had to wait.** A cycle carrying
+    /// more than the negotiated buffer holds publishes what fits and the rest
+    /// lead the next cycle, which costs a cycle of latency and loses nothing;
+    /// that is the ordinary answer and is counted nowhere. This is the case with
+    /// no such answer: a single message larger than an entire buffer, which
+    /// cannot be split because a sequence item is a whole message, and a channel
+    /// already holding as many as it is provisioned for.
+    ///
+    /// An xrun in the sense that matters — signal handed to livemix that did not
+    /// come out the other side — and worth its own row rather than folding into
+    /// [`Self::output_stalled`], because the two say opposite things about
+    /// whose fault it is: a stall is a peer that cannot keep pace, and this is
+    /// livemix declining to carry something.
+    #[musli(default)]
+    pub output_events_dropped: u64,
     /// A block of a recording was dropped because the buffer between the audio
     /// thread and the disk was full: the writer has not run in the couple of
     /// seconds that buffer holds, so there is a hole in the take.
@@ -4941,6 +4958,7 @@ impl HealthEvent {
             output_size_mismatch,
             output_stalled,
             output_inactive,
+            output_events_dropped,
             track_overruns,
             track_underruns,
             cycles_skipped,
@@ -4954,6 +4972,7 @@ impl HealthEvent {
             .saturating_add(output_size_mismatch)
             .saturating_add(output_stalled)
             .saturating_add(output_inactive)
+            .saturating_add(output_events_dropped)
             .saturating_add(track_overruns)
             .saturating_add(track_underruns)
             .saturating_add(cycles_skipped)
@@ -4984,6 +5003,9 @@ impl HealthEvent {
             output_inactive: self
                 .output_inactive
                 .saturating_sub(baseline.output_inactive),
+            output_events_dropped: self
+                .output_events_dropped
+                .saturating_sub(baseline.output_events_dropped),
             cycles_skipped: self.cycles_skipped.saturating_sub(baseline.cycles_skipped),
             track_overruns: self.track_overruns.saturating_sub(baseline.track_overruns),
             track_underruns: self
@@ -5011,6 +5033,9 @@ impl HealthEvent {
             .saturating_add(other.output_size_mismatch);
         self.output_stalled = self.output_stalled.saturating_add(other.output_stalled);
         self.output_inactive = self.output_inactive.saturating_add(other.output_inactive);
+        self.output_events_dropped = self
+            .output_events_dropped
+            .saturating_add(other.output_events_dropped);
         self.cycles_skipped = self.cycles_skipped.saturating_add(other.cycles_skipped);
         self.track_overruns = self.track_overruns.saturating_add(other.track_overruns);
         self.track_underruns = self.track_underruns.saturating_add(other.track_underruns);

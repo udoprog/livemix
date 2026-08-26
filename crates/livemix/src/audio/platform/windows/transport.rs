@@ -46,7 +46,7 @@ use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::Threading::INFINITE;
 
 use crate::audio::pacing;
-use crate::mixer::{Acquire, Acquired, Clock, Deliveries, Delivery, PortIndex, Transport};
+use crate::mixer::{Acquire, Acquired, Clock, Deliveries, Delivery, Events, PortIndex, Transport};
 
 use super::com;
 use super::stream::{Granted, Stream};
@@ -1686,10 +1686,10 @@ fn ready_for(
 /// reads, so an idle machine produces a stream of empty blocks that are the
 /// correct output rather than a fault — counted, they would paint every quiet
 /// minute of a desk with a loopback on it as a device falling behind.
-fn delivered(block: &[f32], short: bool, loopback: bool) -> Delivery<'_> {
+fn delivered(block: &[f32], short: bool, loopback: bool) -> Handed<'_> {
     match short && !loopback {
-        true => Delivery::Missed,
-        false => Delivery::Block(block),
+        true => Handed::Missed,
+        false => Handed::Block(block),
     }
 }
 
@@ -1801,11 +1801,30 @@ fn mix_into(block: &mut [f32], samples: &[f32]) {
 /// over is carried rather than assumed to be a block, because a device that had
 /// nothing ready is a [`Delivery::Missed`] and the mixer counts it as the input
 /// xrun it is.
-struct One<'a>(Option<Delivery<'a>>);
+/// **What was handed over, not a [`Delivery`] built in advance.** Holding one
+/// and taking it out worked while `Delivery` was covariant in its lifetime —
+/// the endpoint's borrow simply shortened to the one `next` hands back. It is
+/// invariant now, because carrying a sequence means carrying a `&mut dyn` and a
+/// `&mut` is invariant in what it points at, so the two lifetimes have to match
+/// exactly. Keeping the block and building the `Delivery` per call is that
+/// match, and it costs nothing: the borrow is the one `next` was given.
+/// Two of [`Delivery`]'s four, which is all an endpoint can be. There is no
+/// source here that has not started — an endpoint that is open is delivering —
+/// and a sequence needs a port to arrive on, which no endpoint has. The same
+/// division `Delivery`'s own note draws, said in the type this time.
+enum Handed<'a> {
+    Block(&'a [f32]),
+    Missed,
+}
+
+struct One<'a>(Option<Handed<'a>>);
 
 impl Deliveries for One<'_> {
     fn next(&mut self) -> Option<Delivery<'_>> {
-        self.0.take()
+        Some(match self.0.take()? {
+            Handed::Block(samples) => Delivery::Block(samples),
+            Handed::Missed => Delivery::Missed,
+        })
     }
 }
 
@@ -2007,6 +2026,16 @@ impl Transport for Endpoints {
         // already answers for.
         0
     }
+
+    fn publish_events(&mut self, _: Acquired, _: &Events) -> (usize, u32) {
+        // **WASAPI has nowhere to put a MIDI message.** An endpoint is a
+        // rendering or capture device; there is no port on one that carries a
+        // sequence, so this backend never stands a MIDI strip up and nothing
+        // ever routes to one. Unreachable rather than unimplemented, and zero is
+        // the answer that would lose nothing if it were reached: the mixer
+        // carries the run rather than believing it went out. See `api::Signal`.
+        (0, 0)
+    }
 }
 
 #[cfg(test)]
@@ -2014,7 +2043,7 @@ mod tests {
     use std::iter::empty;
 
     use super::{
-        Carried, Delivery, Drift, Endpoints, Fifo, Pace, Ports, Stream, Transport, delivered, fits,
+        Carried, Drift, Endpoints, Fifo, Handed, Pace, Ports, Stream, Transport, delivered, fits,
         has_room, hermite, interleave, mix_into, pacing, ready_for, shortfall, tap,
     };
     use crate::audio::pacing::RENDER_LEAD;
@@ -2029,14 +2058,11 @@ mod tests {
         let block = [0.0f32; 4];
 
         assert!(
-            matches!(delivered(&block, true, false), Delivery::Missed),
+            matches!(delivered(&block, true, false), Handed::Missed),
             "a short capture endpoint has to be reported as one"
         );
 
-        assert!(matches!(
-            delivered(&block, false, false),
-            Delivery::Block(_)
-        ));
+        assert!(matches!(delivered(&block, false, false), Handed::Block(_)));
     }
 
     /// **An idle loopback is not a device falling behind.** It has frames only
@@ -2049,7 +2075,7 @@ mod tests {
         let block = [0.0f32; 4];
 
         assert!(
-            matches!(delivered(&block, true, true), Delivery::Block(_)),
+            matches!(delivered(&block, true, true), Handed::Block(_)),
             "a loopback with nothing to read was reported as a fault"
         );
     }

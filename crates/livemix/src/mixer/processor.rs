@@ -21,6 +21,7 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Format,
     InputPort, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus, Taps, Transport,
+    carries_events,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -814,6 +815,10 @@ impl Processor {
             d.begin_overwrite(duration);
             d.active = true;
 
+            // What this channel negotiated, said once before anything is pulled;
+            // see `Deliveries::carries_events`.
+            deliveries.carries_events(carries_events(d.format));
+
             // Per-port diagnostics for the ~1s line below.
             let mut mixes = 0usize;
             let mut delivered = 0usize;
@@ -821,6 +826,25 @@ impl Processor {
             while let Some(delivery) = deliveries.next() {
                 let input = match delivery {
                     Delivery::Block(input) => input,
+                    // **Taken and nothing else: no sum, no ramp, no fader.**
+                    // Everything below this arm is arithmetic on samples, and
+                    // none of it means anything to a message. Merging several
+                    // sources into one channel is the `push` itself, which keeps
+                    // the run ordered as they arrive — so two capture devices
+                    // patched to one MIDI strip interleave for the same reason
+                    // two audio ones sum.
+                    //
+                    // No `mixes`/`delivered` bookkeeping either: those feed the
+                    // rate-deficit diagnostic, and a cycle carrying no messages
+                    // is the ordinary state of a MIDI port rather than a
+                    // shortfall.
+                    Delivery::Events(source) => {
+                        while let Some(event) = source.next() {
+                            d.events.push(event);
+                        }
+
+                        continue;
+                    }
                     Delivery::Missed => {
                         window.input_xruns += 1;
                         continue;
@@ -1540,6 +1564,30 @@ impl Processor {
                         continue;
                     }
 
+                    // **A MIDI route carries the messages and nothing else.**
+                    // Both ends are one channel and the map that would say which
+                    // feeds which has one bit in it, so the resolve above is a
+                    // formality here; what matters is that none of the sample
+                    // arithmetic below applies. There is no gain to ramp — a
+                    // fader over a note-on would have to mean velocity, which is
+                    // a different thing wearing the same word — and the strip
+                    // carries no fader to ramp from.
+                    //
+                    // The tap point is likewise nothing: `at` names where on a
+                    // channel strip to read, and a MIDI strip has no strip. What
+                    // arrives is what was handed over.
+                    if carries_events(out.format) {
+                        let Some(src) = input.channels.first() else {
+                            continue;
+                        };
+
+                        for event in src.events.iter() {
+                            out.events.push(event);
+                        }
+
+                        continue;
+                    }
+
                     for s in (0..source_channels).filter(|&s| delivery.get(s, d)) {
                         let Some(block) = input.source_block(at, s) else {
                             continue;
@@ -1830,7 +1878,24 @@ impl Processor {
             // buffer was free, the publish succeeded, and the pool never ran
             // dry, so every other counter stays at zero while whole cycles are
             // dropped unread by a sink that cannot keep pace.
-            let stalled = transport.publish(acquired, &c.buffer);
+            let stalled = if carries_events(c.format) {
+                // What did not fit leads the next cycle rather than being lost;
+                // `commit` is where that is decided, and the count is the whole
+                // reason `publish_events` answers with one.
+                let (published, stalled) = transport.publish_events(acquired, &c.events);
+                c.events.commit(published);
+
+                // A message this channel gave up on — one larger than any buffer
+                // could hold, or one that arrived at a channel already holding
+                // all it is provisioned for. Counted with the xruns because that
+                // is what it is: signal that was handed to livemix and did not
+                // come out the other side.
+                window.output_events_dropped += u64::from(c.events.take_dropped());
+                stalled
+            } else {
+                transport.publish(acquired, &c.buffer)
+            };
+
             window.output_stalled += u64::from(stalled);
         }
 

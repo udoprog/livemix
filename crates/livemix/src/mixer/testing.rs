@@ -26,14 +26,26 @@ use crate::shared::{
 
 use super::{
     Acquire, Acquired, Analysis, Balance, BusData, BusId, Clock, Deliveries, Delivery, Dynamics,
-    Format, PortChannel, PortIndex, Processor, Scratch, Transport, entry,
+    Event, EventSource, Events, Format, PortChannel, PortIndex, Processor, Scratch, Transport,
+    entry,
 };
+
+/// `SPA_CONTROL_Midi`, which is what a rig feeds unless a test is specifically
+/// about the kind. Spelled here rather than reached for from `protocol`, which
+/// this file cannot name on every target.
+const MIDI_CONTROL: u32 = 2;
 
 /// What one source hands an input port for a cycle.
 #[derive(Default)]
 enum Feed {
     /// A block of samples.
     Block(Vec<f32>),
+    /// A run of MIDI messages, each an offset into the cycle and its bytes.
+    ///
+    /// Owned here where the real transport lends its own buffer, because a rig
+    /// has no buffer to lend: what a test writes has to outlive the call that
+    /// hands it over.
+    Events(Vec<(u32, u32, Vec<u8>)>),
     /// A source that did not hand over in time.
     #[default]
     Missed,
@@ -61,6 +73,12 @@ struct FakeOutput {
     stalled: u32,
     /// The block most recently published here.
     published: Vec<f32>,
+    /// The messages most recently published here, in the order they went out.
+    published_events: Vec<(u32, Vec<u8>)>,
+    /// How many messages this port will take in one cycle, which is what makes
+    /// the carry testable: a real buffer is bounded in bytes by what was
+    /// negotiated, and a rig has to be able to say "only this many fit".
+    event_capacity: usize,
     /// How many times this port has been published to across all cycles.
     publishes: usize,
 }
@@ -104,6 +122,40 @@ impl Fake {
         let feeds = entry(&mut self.inputs, port);
         let feed = entry(feeds, source);
         *feed = Feed::Block(samples.to_vec());
+    }
+
+    /// Replace the messages one source hands a MIDI input port next cycle.
+    ///
+    /// `source` lets a port be fed by more than one, which is what exercises the
+    /// merge — the same argument [`Fake::feed`] makes about summing.
+    /// Every message is raw MIDI, which covers everything a test here is about;
+    /// what a *kind* does is exercised in `mixer::events`, where it is the only
+    /// subject.
+    pub fn feed_events(&mut self, port: usize, source: usize, events: &[(u32, &[u8])]) {
+        let feeds = entry(&mut self.inputs, port);
+
+        *entry(feeds, source) = Feed::Events(
+            events
+                .iter()
+                .map(|&(offset, data)| (offset, MIDI_CONTROL, data.to_vec()))
+                .collect(),
+        );
+    }
+
+    /// Bound how many messages an output port will take in one cycle, so the
+    /// carry can be exercised. Unbounded by default.
+    pub fn set_event_capacity(&mut self, port: usize, capacity: usize) {
+        entry(&mut self.outputs, port).event_capacity = capacity;
+    }
+
+    /// The messages most recently published to an output port, as offset and
+    /// bytes: what a rig test is ever about. The kind is asserted where it is
+    /// the subject, in `mixer::events`.
+    pub fn published_events(&self, port: usize) -> &[(u32, Vec<u8>)] {
+        self.outputs
+            .get(port)
+            .map(|o| o.published_events.as_slice())
+            .unwrap_or_default()
     }
 
     /// Have one source miss its handover next cycle.
@@ -199,6 +251,7 @@ impl Transport for Fake {
 
             let mut deliveries = FakeDeliveries {
                 feeds: feeds.iter(),
+                events: FakeEvents::default(),
             };
 
             visit(PortIndex::new(index as u32), &mut deliveries);
@@ -249,18 +302,69 @@ impl Transport for Fake {
         out.publishes += 1;
         out.stalled
     }
+
+    fn publish_events(&mut self, acquired: Acquired, events: &Events) -> (usize, u32) {
+        let Some(&index) = self.acquired.get(acquired.index()) else {
+            return (0, 0);
+        };
+
+        let Some(out) = self.outputs.get_mut(index) else {
+            return (0, 0);
+        };
+
+        out.published_events.clear();
+
+        // A whole number of messages off the front, which is what a real buffer
+        // takes: there is no representation for half of one.
+        for event in events.iter().take(out.event_capacity) {
+            out.published_events
+                .push((event.offset, event.data.to_vec()));
+        }
+
+        out.publishes += 1;
+        (out.published_events.len(), out.stalled)
+    }
 }
 
 struct FakeDeliveries<'a> {
     feeds: std::slice::Iter<'a, Feed>,
+    /// The source currently being handed over, where it is a run of messages.
+    events: FakeEvents<'a>,
 }
 
 impl Deliveries for FakeDeliveries<'_> {
     fn next(&mut self) -> Option<Delivery<'_>> {
         Some(match self.feeds.next()? {
             Feed::Block(samples) => Delivery::Block(samples),
+            Feed::Events(events) => {
+                self.events = FakeEvents {
+                    events: events.iter(),
+                };
+
+                // Borrowed out of the struct rather than built here, because the
+                // mixer is handed a `&mut dyn` that has to outlive this call.
+                Delivery::Events(&mut self.events)
+            }
             Feed::Missed => Delivery::Missed,
             Feed::Inactive => Delivery::Inactive,
+        })
+    }
+}
+
+/// One source's messages, as the rig lends them.
+#[derive(Default)]
+struct FakeEvents<'a> {
+    events: std::slice::Iter<'a, (u32, u32, Vec<u8>)>,
+}
+
+impl EventSource for FakeEvents<'_> {
+    fn next(&mut self) -> Option<Event<'_>> {
+        let (offset, kind, data) = self.events.next()?;
+
+        Some(Event {
+            offset: *offset,
+            kind: *kind,
+            data,
         })
     }
 }
@@ -349,6 +453,8 @@ impl Rig {
             duration: 128,
             inputs: Vec::new(),
             outputs: Vec::new(),
+            midi_inputs: std::collections::HashSet::new(),
+            midi_outputs: std::collections::HashSet::new(),
             buses: Vec::new(),
             routes: Vec::new(),
             sends: Vec::new(),
@@ -1045,6 +1151,13 @@ pub struct Builder {
     duration: usize,
     inputs: Vec<Kind>,
     outputs: Vec<Kind>,
+    /// Which of the ports above carry a sequence rather than samples, by index.
+    ///
+    /// Beside the layouts rather than folded into them, because a signal and a
+    /// layout are two different facts about a port and only one of them is a
+    /// `Kind`; see `api::Signal`.
+    midi_inputs: std::collections::HashSet<usize>,
+    midi_outputs: std::collections::HashSet<usize>,
     buses: Vec<Kind>,
     routes: Vec<(usize, usize, ChannelMap, Insertion)>,
     sends: Vec<(usize, usize, ChannelMap)>,
@@ -1074,6 +1187,24 @@ impl Builder {
 
     pub fn output(mut self, kind: Kind) -> Self {
         self.outputs.push(kind);
+        self
+    }
+
+    /// An input port carrying MIDI rather than samples.
+    ///
+    /// Always mono, which is what a MIDI port is: a sequence has no channel
+    /// layout, and holding that here rather than taking a `Kind` keeps a test
+    /// from asking for something the model refuses. See `api::Signal`.
+    pub fn midi_input(mut self) -> Self {
+        self.midi_inputs.insert(self.inputs.len());
+        self.inputs.push(Kind::Mono);
+        self
+    }
+
+    /// An output port carrying MIDI rather than samples.
+    pub fn midi_output(mut self) -> Self {
+        self.midi_outputs.insert(self.outputs.len());
+        self.outputs.push(Kind::Mono);
         self
     }
 
@@ -1208,7 +1339,17 @@ impl Builder {
         for (index, &kind) in self.inputs.iter().enumerate() {
             let channels = kind.channels();
             let slot = next;
-            let controls = attach_input(&mut mixer, slot, channels, index, format);
+            let controls = attach_input(
+                &mut mixer,
+                slot,
+                channels,
+                index,
+                if self.midi_inputs.contains(&index) {
+                    Some(Format::Midi)
+                } else {
+                    format
+                },
+            );
 
             for channel in 0..channels {
                 mixer
@@ -1228,7 +1369,17 @@ impl Builder {
         for (index, &kind) in self.outputs.iter().enumerate() {
             let channels = kind.channels();
             let slot = next;
-            let controls = attach_output(&mut mixer, slot, channels, index, format);
+            let controls = attach_output(
+                &mut mixer,
+                slot,
+                channels,
+                index,
+                if self.midi_outputs.contains(&index) {
+                    Some(Format::Midi)
+                } else {
+                    format
+                },
+            );
 
             for channel in 0..channels {
                 mixer.output_channels.insert(
@@ -1421,6 +1572,10 @@ impl Default for FakeOutput {
             availability: Availability::Ready,
             stalled: 0,
             published: Vec::new(),
+            published_events: Vec::new(),
+            // Everything fits unless a test says otherwise, which is what a
+            // negotiated buffer does in every ordinary cycle.
+            event_capacity: usize::MAX,
             publishes: 0,
         }
     }

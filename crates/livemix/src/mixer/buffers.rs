@@ -8,7 +8,7 @@ use api::MAX_CHANNELS;
 
 use crate::plugins::Blocks;
 
-use super::Format;
+use super::{Events, Format};
 
 /// One channel of a livemix port, backed by a single transport port.
 ///
@@ -22,6 +22,17 @@ pub(crate) struct PortChannel {
     /// This cycle's block of exactly `duration` samples: for an input, summed
     /// from every mix that delivered; for an output, the mix accumulator.
     pub(crate) buffer: Vec<f32>,
+    /// This cycle's messages, where the channel carries MIDI rather than
+    /// samples: for an input, everything its sources handed over; for an
+    /// output, the merge accumulator.
+    ///
+    /// **Beside the block rather than instead of it**, though a channel is only
+    /// ever one of the two. What decides which is the negotiated format, and
+    /// that arrives from the control plane *after* the channel exists — so a
+    /// choice here would be a channel that has to be rebuilt when its format
+    /// lands, on a path that must not allocate. Both are provisioned once and
+    /// the empty one costs its capacity and nothing else.
+    pub(crate) events: Events,
     /// Whether this channel takes part in the cycle, which for both directions
     /// is the same thing: that the block above is this cycle's and can be read
     /// or summed into.
@@ -41,6 +52,7 @@ impl Default for PortChannel {
             // the advertised maximum here keeps first use and quantum growth
             // out of the realtime allocator.
             buffer: Vec::with_capacity(crate::MAX_BLOCK_FRAMES),
+            events: Events::default(),
             active: false,
         }
     }
@@ -53,6 +65,7 @@ impl PortChannel {
     pub(crate) fn begin(&mut self, duration: usize) {
         self.buffer.resize(duration, 0.0);
         self.buffer.fill(0.0);
+        self.events.begin();
         self.active = false;
     }
 
@@ -64,6 +77,10 @@ impl PortChannel {
     /// every sample of it a moment later.
     #[inline]
     pub(crate) fn begin_overwrite(&mut self, duration: usize) {
+        // Not `begin_overwrite`d: there is no such thing as overwriting a run of
+        // messages, since what arrives this cycle is however many happened
+        // rather than a fixed block somebody is about to fill in.
+        self.events.begin();
         self.buffer.resize(duration, 0.0);
         self.active = false;
     }

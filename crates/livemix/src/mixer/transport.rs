@@ -15,6 +15,8 @@
 
 use anyhow::Result;
 
+use super::{EventSource, Events};
+
 /// A transport-local port index.
 ///
 /// The mixer only ever uses this to resolve a port through
@@ -142,6 +144,25 @@ impl Acquired {
 pub(crate) enum Delivery<'a> {
     /// A source handed over this block.
     Block(&'a [f32]),
+    /// A source handed over these messages, in offset order.
+    ///
+    /// Pulled one at a time rather than handed over as a slice, for the reason
+    /// [`Deliveries`] itself is: the transport is lending out its own buffer and
+    /// takes each message back as soon as the mixer has copied it.
+    ///
+    /// A source with nothing to say this cycle is this with nothing in it, and
+    /// **that is not an xrun**. Silence on an audio channel means a producer
+    /// failed to deliver; no messages on a MIDI channel means nobody pressed
+    /// anything, which is the ordinary state of every MIDI port ever made. See
+    /// [`Delivery::Missed`], which a sequence therefore never reports.
+    ///
+    /// Constructed by the test rig today and by a graph once the sequence codec
+    /// lands; see `pipewire::transport::PipeWire::publish_events`.
+    #[cfg_attr(
+        not(any(test, feature = "bench")),
+        allow(dead_code, reason = "awaiting the PipeWire sequence codec")
+    )]
+    Events(&'a mut dyn EventSource),
     /// A source had not handed its buffer over by the time this cycle ran. It
     /// cannot be waited for, since the block is due now, so its contribution is
     /// silence, which is an xrun.
@@ -167,6 +188,23 @@ pub(crate) enum Delivery<'a> {
 /// borrows of its own buffers and reclaim each one as soon as the mixer has
 /// summed it.
 pub(crate) trait Deliveries {
+    /// Say what this channel carries, before anything is pulled from it.
+    ///
+    /// **The mixer is the authority on this, not the transport.** What a channel
+    /// carries is decided by the format that was negotiated for it, and the
+    /// negotiated format is exactly what the control plane hands the mixer
+    /// ([`super::Processor::set_format`]) — so the mixer knows before it asks,
+    /// and a transport keeping its own table of which ports are MIDI would be a
+    /// second answer to a question that already has one. Two answers is how a
+    /// port comes to be read as samples for the cycle after its format changed.
+    ///
+    /// Defaulted to a no-op, because a transport that already knows which of the
+    /// two a source is handing over — the test rig does, from what a test fed it
+    /// — has nothing to be told.
+    fn carries_events(&mut self, events: bool) {
+        let _ = events;
+    }
+
     /// The next source's contribution, or `None` once every source feeding this
     /// port has been offered.
     fn next(&mut self) -> Option<Delivery<'_>>;
@@ -215,4 +253,21 @@ pub(crate) trait Transport {
     /// consumer that cannot keep pace shows up here and in no other counter,
     /// since a buffer was free and the publish itself succeeded.
     fn publish(&mut self, acquired: Acquired, samples: &[f32]) -> u32;
+
+    /// Hand a finished run of messages back and publish it.
+    ///
+    /// **How many fit is the transport's answer, not the mixer's.** A block of
+    /// samples is exactly `duration` long and either fits or is truncated to
+    /// what does; a run of messages is however many happened, against a buffer
+    /// whose size was negotiated with a peer. So this reports how many whole
+    /// messages it took, and the mixer carries the rest into the next cycle —
+    /// see [`super::Events::commit`], which is what that number is for.
+    ///
+    /// It must take a whole number of messages from the front. Taking a prefix
+    /// of the *bytes* would publish half a message, which is corruption rather
+    /// than truncation; see [`super::Events`].
+    ///
+    /// The second half of the answer is [`Transport::publish`]'s: how many peers
+    /// had not read what they were given last time.
+    fn publish_events(&mut self, acquired: Acquired, events: &Events) -> (usize, u32);
 }

@@ -62,6 +62,13 @@ where
 pub(crate) use self::buffers::{PortChannel, Scratch};
 pub(crate) use self::bus::{BusData, BusId, BusInputMix, BusOutputMix};
 pub(crate) use self::capture::{Captures, WantedCapture};
+// `Event` is named only by something that *produces* one, which today is the
+// test rig and tomorrow is the PipeWire sequence reader — the same shape as the
+// rest of this list, and the reason the note above it is there.
+#[cfg_attr(
+    not(any(test, feature = "bench")),
+    allow(unused_imports, reason = "awaiting the PipeWire sequence codec")
+)]
 pub(crate) use self::events::{Event, EventSource, Events, carries_events};
 pub(crate) use self::playback::{Playbacks, WantedPlayback};
 pub(crate) use self::port::{ChannelIndex, DirectOutMix, InputPort, OutputPort};

@@ -433,7 +433,7 @@ fn columns(
 /// here until it has been given a name, rather than quietly going unreported by
 /// both the readings that walk this: the panel's own rows, and the readout
 /// saying what one column of the chart is made of.
-fn counters(health: &api::HealthEvent) -> [Counter; 12] {
+fn counters(health: &api::HealthEvent) -> [Counter; 13] {
     let api::HealthEvent {
         input_xruns,
         input_inactive,
@@ -442,6 +442,7 @@ fn counters(health: &api::HealthEvent) -> [Counter; 12] {
         output_size_mismatch,
         output_stalled,
         output_inactive,
+        output_events_dropped,
         cycles_skipped,
         track_overruns,
         track_underruns,
@@ -471,6 +472,11 @@ fn counters(health: &api::HealthEvent) -> [Counter; 12] {
             family: Family::Transient,
         },
         mix("dsp-health-output-inactive", output_inactive),
+        // Beside the other output counters, because it is one: a message livemix
+        // was handed and did not pass on. What is merely *late* — a cycle's
+        // events that did not fit and lead the next one — is not counted at all,
+        // which is why a busy MIDI port leaves this at zero.
+        mix("dsp-health-output-events-dropped", output_events_dropped),
         mix("dsp-health-cycles-skipped", cycles_skipped),
         // The two the disk can cause. Last, because they are the only ones here
         // that say nothing about whether the *mix* is running: a recording that

@@ -28,7 +28,8 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 
 use crate::mixer::{
-    Acquire, Acquired, Clock, Deliveries, PROCESS_ARENA_BYTES, PortIndex, Processor, Transport,
+    Acquire, Acquired, Clock, Deliveries, Events, PROCESS_ARENA_BYTES, PortIndex, Processor,
+    Transport,
 };
 use crate::{SharedClient, Wake};
 
@@ -181,6 +182,13 @@ impl Transport for Silence {
 
     fn publish(&mut self, _: Acquired, _: &[f32]) -> u32 {
         0
+    }
+
+    fn publish_events(&mut self, _: Acquired, _: &Events) -> (usize, u32) {
+        // Nothing was taken, which is the honest answer and the one that keeps
+        // the mixer's carry from silently emptying: `acquire` never gives this
+        // backend a buffer, so this is unreachable in practice.
+        (0, 0)
     }
 }
 

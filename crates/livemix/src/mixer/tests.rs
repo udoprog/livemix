@@ -3449,6 +3449,131 @@ fn two_devices_on_one_input_channel_are_summed() {
     assert_eq!(rig.published(0, 0), &[1.25f32; 8][..]);
 }
 
+/// **A MIDI channel routes through a whole cycle**, on the same four phases the
+/// audio one does and with none of its arithmetic.
+///
+/// The counterpart of `a_direct_out_reaches_the_output_without_a_bus`, which is
+/// the same route with samples on it — deliberately, because the point is that
+/// nothing about the *routing* changed: one input, one output, one direct out,
+/// and what arrives is what was handed over.
+#[test]
+fn a_midi_direct_out_carries_its_messages_through_a_cycle() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.transport.feed_events(
+        0,
+        0,
+        &[
+            (0, &[0x90, 60, 100]),
+            (32, &[0xb0, 7, 64]),
+            (48, &[0x80, 60, 0]),
+        ],
+    );
+
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [
+            (0, vec![0x90, 60, 100]),
+            (32, vec![0xb0, 7, 64]),
+            (48, vec![0x80, 60, 0]),
+        ],
+        "what arrived is what left, at the offsets it arrived at"
+    );
+
+    // And a cycle with nothing in it publishes nothing, rather than repeating
+    // what the last one carried. A note played once is played once.
+    rig.transport.feed_events(0, 0, &[]);
+    rig.cycle().expect("cycle");
+    assert!(rig.transport.published_events(0).is_empty());
+}
+
+/// **Two sources into one destination interleave by when they happened.**
+///
+/// The MIDI answer to summing, and the reason a MIDI bus is a merge point rather
+/// than a mix: two keyboards patched to one synth is two streams of one
+/// timeline, and what leaves is both of them in order.
+#[test]
+fn two_midi_sources_into_one_output_interleave() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.transport
+        .feed_events(0, 0, &[(0, &[0x90, 60, 100]), (48, &[0x80, 60, 0])]);
+    rig.transport
+        .feed_events(0, 1, &[(16, &[0x90, 64, 100]), (32, &[0x80, 64, 0])]);
+
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport
+            .published_events(0)
+            .iter()
+            .map(|(offset, _)| *offset)
+            .collect::<Vec<_>>(),
+        [0, 16, 32, 48],
+        "both sources, in the order they happened rather than the order they were walked"
+    );
+}
+
+/// **What does not fit a cycle leads the next one**, rather than being lost.
+///
+/// A dropped note-off is a note that sounds until somebody finds it, so a
+/// destination that cannot take everything takes what it can and the mixer holds
+/// the rest. See `Events::commit`.
+#[test]
+fn a_midi_output_that_cannot_take_everything_carries_the_rest() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    // Only two messages fit in a cycle.
+    rig.transport.set_event_capacity(0, 2);
+
+    rig.transport.feed_events(
+        0,
+        0,
+        &[
+            (0, &[0x90, 60, 100]),
+            (16, &[0x90, 62, 100]),
+            (32, &[0x90, 64, 100]),
+        ],
+    );
+
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x90, 60, 100]), (16, vec![0x90, 62, 100])],
+        "as many whole messages as fit, and never part of one"
+    );
+
+    // The next cycle leads with what was held back, at offset zero: its moment
+    // has gone, and the start of this cycle is the earliest it can still be
+    // said.
+    rig.transport.feed_events(0, 0, &[]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x90, 64, 100])],
+        "the tail leads the next cycle rather than being dropped"
+    );
+}
+
 /// **A sequence matches by existing, and audio still has to agree on a rate.**
 ///
 /// The rate check is what keeps a source that negotiated at 44100 from being

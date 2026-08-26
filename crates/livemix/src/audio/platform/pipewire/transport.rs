@@ -15,7 +15,7 @@ use client::{ClientNode, Direction, Mixes, PortId, PortInputBuffer, PortOutputBu
 use protocol::ffi;
 use protocol::flags::ChunkFlags;
 
-use crate::mixer::{Acquire, Acquired, Clock, Deliveries, Delivery, PortIndex, Transport};
+use crate::mixer::{Acquire, Acquired, Clock, Deliveries, Delivery, Events, PortIndex, Transport};
 
 /// [`Transport`] over a PipeWire client node, for the span of one cycle.
 ///
@@ -211,6 +211,20 @@ impl Transport for PipeWire<'_, '_> {
         });
 
         ob.have_data().stalled
+    }
+
+    fn publish_events(&mut self, _: Acquired, _: &Events) -> (usize, u32) {
+        // **Nothing taken, which is the answer that loses nothing**: zero means
+        // the mixer carries the whole run into the next cycle rather than
+        // believing it went out. See `Events::commit`.
+        //
+        // The sequence codec is its own item — a `SPA_TYPE_Sequence` is a
+        // different shape from the `&[f32]` region `publish` above copies into,
+        // it has to be built through the pod crate's `Builder` rather than
+        // written at a mapped region directly, and none of it can be honestly
+        // checked without a graph on the other end. Unreachable until then:
+        // nothing creates a MIDI port from the surface yet.
+        (0, 0)
     }
 }
 

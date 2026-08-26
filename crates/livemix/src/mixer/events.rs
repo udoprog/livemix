@@ -56,6 +56,21 @@ pub(crate) struct Event<'a> {
     /// a cycle mean anything: a note landing at offset 64 of a 128-frame cycle
     /// is halfway through it, whatever the rate happens to be.
     pub(crate) offset: u32,
+    /// What kind of message this is, in the transport's own numbering — for
+    /// PipeWire, a `spa_control_type`.
+    ///
+    /// **Carried through, never interpreted.** livemix routes MIDI; it does not
+    /// read it. Two encodings are in the wild — raw MIDI 1.0 bytes and UMP, the
+    /// 32-bit packet form that replaces it — and converting between them is
+    /// real work that a router has no reason to do: what arrives as UMP leaves
+    /// as UMP, what arrives as raw leaves as raw, and a kind this build has
+    /// never heard of still gets where it was going.
+    ///
+    /// An opaque `u32` for that reason, rather than an enum of the kinds livemix
+    /// knows. A closed set here would make "a control type we have no name for"
+    /// into a message that cannot be represented, which for a router is the one
+    /// answer that is never right.
+    pub(crate) kind: u32,
     /// The message, whole. Never a fragment; see the module docs.
     pub(crate) data: &'a [u8],
 }
@@ -74,6 +89,7 @@ pub(crate) trait EventSource {
 #[derive(Debug, Clone, Copy)]
 struct Span {
     offset: u32,
+    kind: u32,
     start: u32,
     len: u32,
 }
@@ -184,6 +200,7 @@ impl Events {
 
         let span = Span {
             offset: event.offset,
+            kind: event.kind,
             start,
             len: event.data.len() as u32,
         };
@@ -200,6 +217,10 @@ impl Events {
     }
 
     /// Whether this channel has anything to publish.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "read by the output pass once buses carry MIDI")
+    )]
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.spans.is_empty() && self.carried.is_empty()
@@ -224,11 +245,13 @@ impl Events {
             // the earliest this can still be said, which is the least wrong
             // place to say it.
             offset: 0,
+            kind: s.kind,
             data: &self.carried_bytes[s.start as usize..(s.start + s.len) as usize],
         });
 
         let fresh = self.spans.iter().map(|s| Event {
             offset: s.offset,
+            kind: s.kind,
             data: &self.bytes[s.start as usize..(s.start + s.len) as usize],
         });
 
@@ -253,6 +276,7 @@ impl Events {
             push_span(
                 &mut self.scratch,
                 &mut self.scratch_bytes,
+                span.kind,
                 data,
                 &mut self.dropped,
             );
@@ -263,6 +287,7 @@ impl Events {
             push_span(
                 &mut self.scratch,
                 &mut self.scratch_bytes,
+                span.kind,
                 data,
                 &mut self.dropped,
             );
@@ -281,7 +306,13 @@ impl Events {
 /// Everything carried is at offset zero — its moment has gone — so there is
 /// nothing to sort and this is a push rather than an insert.
 #[inline]
-fn push_span(spans: &mut Vec<Span>, bytes: &mut Vec<u8>, data: &[u8], dropped: &mut u32) {
+fn push_span(
+    spans: &mut Vec<Span>,
+    bytes: &mut Vec<u8>,
+    kind: u32,
+    data: &[u8],
+    dropped: &mut u32,
+) {
     if spans.len() >= EVENT_COUNT || bytes.len() + data.len() > EVENT_BYTES {
         *dropped += 1;
         return;
@@ -292,6 +323,7 @@ fn push_span(spans: &mut Vec<Span>, bytes: &mut Vec<u8>, data: &[u8], dropped: &
 
     spans.push(Span {
         offset: 0,
+        kind,
         start,
         len: data.len() as u32,
     });
@@ -312,8 +344,16 @@ pub(crate) fn carries_events(format: Option<Format>) -> bool {
 mod tests {
     use super::*;
 
+    /// Raw MIDI, which is `SPA_CONTROL_Midi`. The number is the transport's and
+    /// nothing here reads it; see [`Event::kind`].
+    const MIDI: u32 = 2;
+
     fn ev(offset: u32, data: &[u8]) -> Event<'_> {
-        Event { offset, data }
+        Event {
+            offset,
+            kind: MIDI,
+            data,
+        }
     }
 
     fn placed(events: &Events) -> Vec<(u32, Vec<u8>)> {
@@ -462,6 +502,40 @@ mod tests {
 
         assert_eq!(events.iter().count(), EVENT_COUNT);
         assert_eq!(events.take_dropped(), 8);
+    }
+
+    /// **A message leaves as the kind it arrived as.** livemix routes MIDI
+    /// rather than reading it, and the two encodings in the wild — raw bytes and
+    /// UMP — are not interchangeable: handing a UMP packet to a peer expecting
+    /// raw MIDI is nonsense, and converting is work a router has no reason to
+    /// do. A kind this build has never heard of has to survive for the same
+    /// reason, so it is carried rather than matched on.
+    #[test]
+    fn a_message_leaves_as_the_kind_it_arrived_as() {
+        const UMP: u32 = 4;
+        const UNHEARD_OF: u32 = 9999;
+
+        let mut events = Events::default();
+
+        events.push(Event {
+            offset: 0,
+            kind: UMP,
+            data: &[0x20, 0x90, 0x3c, 0x64],
+        });
+        events.push(ev(8, &[0x90, 60, 100]));
+        events.push(Event {
+            offset: 16,
+            kind: UNHEARD_OF,
+            data: &[0x01],
+        });
+
+        let kinds = events.iter().map(|e| e.kind).collect::<Vec<_>>();
+        assert_eq!(kinds, [UMP, MIDI, UNHEARD_OF]);
+
+        // And through the carry, which rebuilds every message it keeps.
+        events.commit(0);
+        let kinds = events.iter().map(|e| e.kind).collect::<Vec<_>>();
+        assert_eq!(kinds, [UMP, MIDI, UNHEARD_OF]);
     }
 
     /// Only a negotiated sequence carries events; a channel with no format at
