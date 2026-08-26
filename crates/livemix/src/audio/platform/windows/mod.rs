@@ -88,7 +88,7 @@ use crate::{SharedClient, Wake};
 use self::com::{Apartment, Threading};
 use self::control::{Binding, Control};
 use self::device::{Devices, Endpoint, Flow};
-use self::stream::Stream;
+use self::stream::{Rate, Stream};
 use self::transport::{Carried, Endpoints};
 
 /// How many handles one wait may cover, which the kernel fixes at 64.
@@ -514,9 +514,12 @@ impl<'a> AudioBackend<'a> {
         // there is no resampler in front of livemix at all — and it is refused
         // outright (`AUDCLNT_E_ENGINE_FORMAT_LOCKED`) while another application
         // has the engine somewhere else, which is an ordinary answer rather than
-        // a fault. Every *other* endpoint is asked for the rate the clock
+        // a fault — and a refusal is answered with the engine's own rate, not
+        // with a conversion into the wanted one, which would be a resampler on
+        // the main output and a settings page told the rate was in force when
+        // it was not. Every *other* endpoint is asked for the rate the clock
         // actually settled at, which is what `rate` below is, so the desk stays
-        // one rate whether or not the ask was taken.
+        // one rate whether or not the ask was taken. See `stream::Rate`.
         let wanted_rate = config.rate;
 
         // What the last pass left running, to be taken back below wherever the
@@ -589,7 +592,14 @@ impl<'a> AudioBackend<'a> {
 
             let carried = match spared {
                 Some(carried) => carried,
-                None => match Stream::open(&endpoint, wanted_rate, ask.period, false) {
+                // The wanted rate is a preference here and a requirement
+                // everywhere else; see `Rate`, and the note on `wanted_rate`.
+                None => match Stream::open(
+                    &endpoint,
+                    wanted_rate.map_or(Rate::Engine, Rate::Prefer),
+                    ask.period,
+                    false,
+                ) {
                     Ok(stream) => Carried::opened(stream),
                     Err(error) => {
                         tracing::warn!(
@@ -792,7 +802,7 @@ impl<'a> AudioBackend<'a> {
             // to; see `Stream::open`.
             let carried = match spared {
                 Some(carried) => carried,
-                None => match Stream::open(&endpoint, Some(rate), asked, loopback.is_some()) {
+                None => match Stream::open(&endpoint, Rate::Require(rate), asked, loopback.is_some()) {
                     Ok(stream) => Carried::opened(stream),
                     Err(error) => {
                         tracing::warn!(

@@ -2011,7 +2011,7 @@ mod tests {
         has_room, hermite, interleave, mix_into, pacing, ready_for, shortfall, tap,
     };
     use crate::audio::pacing::RENDER_LEAD;
-    use crate::audio::platform::windows::stream::Room;
+    use crate::audio::platform::windows::stream::{Rate, Room};
 
     /// **A capture device that had nothing ready says so, and the desk runs
     /// anyway.** It used to hold the cycle back instead, which on a desk clocked
@@ -3131,7 +3131,7 @@ mod tests {
         };
 
         let render =
-            Stream::open(&endpoint, None, None, false).expect("the default render endpoint");
+            Stream::open(&endpoint, Rate::Engine, None, false).expect("the default render endpoint");
         let rate = render.layout().rate;
         let duration = render.period().expect("a device period") as usize;
 
@@ -3141,7 +3141,7 @@ mod tests {
         // does — a capture endpoint at another rate is a different problem.
         let captures = match devices
             .default(Flow::Capture)
-            .and_then(|e| Stream::open(&e, Some(rate), None, false))
+            .and_then(|e| Stream::open(&e, Rate::Require(rate), None, false))
         {
             Ok(capture) if capture.layout().rate == rate => {
                 endpoints.add_input(String::from("capture"), Carried::opened(capture));

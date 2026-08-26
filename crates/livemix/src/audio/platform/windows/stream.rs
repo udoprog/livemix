@@ -373,8 +373,7 @@ impl Stream {
         Ok((layout, periods))
     }
 
-    /// Open `endpoint`, asking for `wanted` Hz if it is not what the engine is
-    /// already mixing at.
+    /// Open `endpoint`, asking for the rate `rate` says to.
     ///
     /// **Rate conversion is the engine's job, not livemix's.** A capture endpoint
     /// at 44.1k beside a render endpoint at 48k is not an exotic setup — it is
@@ -385,6 +384,16 @@ impl Stream {
     /// shared mode. Where the engine is free to run at the wanted rate instead —
     /// nobody else holding it at another — `MATCH_FORMAT` asks it to, and then
     /// there is no resampler at all.
+    ///
+    /// **Whether a refused `MATCH_FORMAT` is then converted into is the
+    /// caller's to say**, and it says it through [`Rate`]. An endpoint the desk
+    /// is squared against has to be at the desk's rate, so it converts; the
+    /// endpoint the desk takes its *clock* from is what decides the desk's
+    /// rate, so for it a wanted rate is a preference and the engine's own is
+    /// the honest answer when the preference is refused — anything else is a
+    /// resampler on the main output, put there by the one flag whose whole
+    /// point was to keep it off, and a settings page told the rate was in force
+    /// when it was not.
     ///
     /// `quantum` is the block size livemix would like to run at, in frames, or
     /// `None` for nobody having said — which is **not** the same as taking the
@@ -404,7 +413,7 @@ impl Stream {
     /// of this could be asked for.
     pub(super) fn open(
         endpoint: &Endpoint,
-        wanted: Option<u32>,
+        rate: Rate,
         quantum: Option<u32>,
         loopback: bool,
     ) -> Result<Self> {
@@ -432,33 +441,50 @@ impl Stream {
         //
         // SAFETY: `get_mix_format` succeeded, so this points at a live
         // `WAVEFORMATEX` whose `cbSize` says how much more follows it.
-        let converted = unsafe { retune(format, wanted) };
+        let converted = unsafe { retune(format, rate.wanted()) };
 
         let asked = match &converted {
             Some(owned) => owned.as_ptr().cast::<WAVEFORMATEX>(),
             None => format.cast_const(),
         };
 
-        // Read from whichever format is actually being asked for, before anything
-        // below can fail: the engine allocated the mix format with the task
-        // allocator and handed it over, so every path out of here owes it back.
+        // Read from both formats before anything below can fail: the engine
+        // allocated the mix format with the task allocator and handed it over,
+        // so every path out of here owes it back — and which of the two the
+        // stream ended up at is only known once it has opened.
         //
-        // SAFETY: Either the engine's own header or the copy just made from it.
-        let layout = unsafe { read_layout(asked) };
+        // SAFETY: The engine's own header, and the copy just made from it.
+        let layouts = unsafe { (read_layout(format), read_layout(asked)) };
 
-        let attempts = Attempt::all(endpoint.raw, quantum, loopback, converted.is_some());
+        let retune = match (converted.is_some(), rate) {
+            (false, _) | (_, Rate::Engine) => Retune::No,
+            (true, Rate::Prefer(_)) => Retune::Prefer,
+            (true, Rate::Require(_)) => Retune::Require,
+        };
 
-        // SAFETY: `asked` points at a live format header for the whole of this,
-        // either the engine's own or the copy made from it above.
-        let opened = unsafe { open_somehow(endpoint, asked, &attempts) };
+        let attempts = Attempt::all(endpoint.raw, quantum, loopback, retune);
+
+        // SAFETY: Both pointers point at a live format header for the whole of
+        // this, the engine's own and the copy made from it above.
+        let opened = unsafe { open_somehow(endpoint, format, asked, &attempts) };
 
         // SAFETY: Ours since `get_mix_format` returned, and read out above.
         unsafe {
             CoTaskMemFree(format.cast::<c_void>());
         }
 
-        let Opened { client, period } =
-            opened.with_context(|| format!("opening a shared stream on {}", endpoint.name))?;
+        let Opened {
+            client,
+            period,
+            format: which,
+        } = opened.with_context(|| format!("opening a shared stream on {}", endpoint.name))?;
+
+        // The layout of whichever format the stream actually opened at, which
+        // is what the transport is told and what the desk runs at.
+        let layout = match which {
+            Which::Engine => layouts.0,
+            Which::Asked => layouts.1,
+        };
 
         let layout = layout.with_context(|| {
             format!(
@@ -848,6 +874,59 @@ impl Drop for Stream {
     }
 }
 
+/// What rate an endpoint is asked to run at.
+///
+/// **Three answers, because a wanted rate means two different things.** For
+/// the endpoint the desk takes its clock from it is a preference: the engine is
+/// asked to run there, and where another application has the engine locked
+/// elsewhere the desk runs at the engine's rate and says so. For every other
+/// endpoint it is a requirement: the desk is already at a rate and this stream
+/// has to be squared against it, so the engine converts where it will not
+/// match. See [`Stream::open`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rate {
+    /// Whatever the engine is mixing at, which is what nobody having said
+    /// means.
+    Engine,
+    /// This rate where the engine will run at it, and the engine's own where it
+    /// will not.
+    Prefer(u32),
+    /// This rate, converting into it where the engine will not run at it.
+    Require(u32),
+}
+
+impl Rate {
+    /// The rate asked for, if any.
+    fn wanted(self) -> Option<u32> {
+        match self {
+            Rate::Engine => None,
+            Rate::Prefer(rate) | Rate::Require(rate) => Some(rate),
+        }
+    }
+}
+
+/// Whether the format being asked for differs from the engine's, and what to
+/// do about it when the engine will not move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Retune {
+    /// Nothing to ask: the engine is already at the wanted rate, or none is
+    /// wanted.
+    No,
+    /// Ask the engine to move, and take its own format if it will not.
+    Prefer,
+    /// Ask the engine to move, and convert if it will not.
+    Require,
+}
+
+/// Which of the two format headers one attempt opens with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Which {
+    /// The engine's own mix format.
+    Engine,
+    /// The copy of it at the wanted rate.
+    Asked,
+}
+
 /// What block size one attempt asks an endpoint for.
 ///
 /// **Three answers and not two**, because "nobody has said" and "take whatever
@@ -883,6 +962,9 @@ struct Attempt {
     /// False only for a loopback, which has no choice to make and so no reason
     /// to ask; see [`Attempt::all`].
     periods: bool,
+    /// Which format header this attempt opens with, and so which rate the
+    /// stream is at if this is the attempt that takes.
+    format: Which,
 }
 
 impl Attempt {
@@ -900,7 +982,7 @@ impl Attempt {
     /// separation [`Periods::fit`] and [`super::transport::ready_for`] are
     /// written for, and for the same reason: no particular sound card can be
     /// relied on to produce the cases worth stating.
-    fn all(raw: bool, quantum: Option<u32>, loopback: bool, converted: bool) -> Vec<Self> {
+    fn all(raw: bool, quantum: Option<u32>, loopback: bool, retune: Retune) -> Vec<Self> {
         // **Raw wherever the endpoint said it would take one.** livemix is the
         // mixer, so the vendor's own signal processing sitting in front of it is
         // both latency and a signal somebody else decided the shape of. It is
@@ -925,11 +1007,20 @@ impl Attempt {
         };
 
         // The engine's own resampler, put in the path when livemix is asking for
-        // a rate the engine is not at. Better than one written here, and the only
-        // one that keeps the endpoint in shared mode.
-        let convert = match converted {
-            true => AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-            false => 0,
+        // a rate the engine is not at and will not move to. Better than one
+        // written here, and the only one that keeps the endpoint in shared
+        // mode — but only where the rate is a *requirement*. Where it is a
+        // preference, the engine refusing to move is answered with the engine's
+        // own format and no conversion at all: the desk then runs at the rate
+        // the engine is at, and says so, rather than at the wanted one through
+        // a resampler on the endpoint the whole `MATCH_FORMAT` ask was meant to
+        // keep one off. See [`Rate`].
+        let (convert, format) = match retune {
+            Retune::Require => (
+                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                Which::Asked,
+            ),
+            Retune::Prefer | Retune::No => (0, Which::Engine),
         };
 
         // **A loopback takes the endpoint's own period and nothing else.**
@@ -956,12 +1047,13 @@ impl Attempt {
         //
         // Not for a loopback: that is a reader of what other applications are
         // playing, and a reader does not get to pick the format they write in.
-        if converted && !loopback {
+        if retune != Retune::No && !loopback {
             attempts.push(Self {
                 options: raw | AUDCLNT_STREAMOPTIONS_MATCH_FORMAT,
                 flags: driven,
                 quantum,
                 periods,
+                format: Which::Asked,
             });
         }
 
@@ -970,6 +1062,7 @@ impl Attempt {
             flags: driven | convert,
             quantum,
             periods,
+            format,
         });
 
         // **A period that will not open is not worth losing the endpoint over.**
@@ -981,6 +1074,7 @@ impl Attempt {
                 flags: driven | convert,
                 quantum: Ask::Engine,
                 periods,
+                format,
             });
         }
 
@@ -998,6 +1092,7 @@ impl Attempt {
                 flags: driven | convert,
                 quantum: Ask::Engine,
                 periods,
+                format,
             });
         }
 
@@ -1014,6 +1109,8 @@ impl Attempt {
 struct Opened {
     client: Ptr<IAudioClient>,
     period: Option<u32>,
+    /// Which format it opened with, and so which rate it is at.
+    format: Which,
 }
 
 /// Open `endpoint` the first way it will take, and answer the last refusal if it
@@ -1021,16 +1118,23 @@ struct Opened {
 ///
 /// # Safety
 ///
-/// `format` must point at a live `WAVEFORMATEX`, with `cbSize` describing
-/// whatever follows it, for the whole of the call.
+/// `engine` and `asked` must each point at a live `WAVEFORMATEX`, with `cbSize`
+/// describing whatever follows it, for the whole of the call. They may be the
+/// same header.
 unsafe fn open_somehow(
     endpoint: &Endpoint,
-    format: *const WAVEFORMATEX,
+    engine: *const WAVEFORMATEX,
+    asked: *const WAVEFORMATEX,
     attempts: &[Attempt],
 ) -> Result<Opened> {
     let mut refused = None;
 
     for (index, &attempt) in attempts.iter().enumerate() {
+        let format = match attempt.format {
+            Which::Engine => engine,
+            Which::Asked => asked,
+        };
+
         // SAFETY: The caller's promise, which holds for every pass.
         match unsafe { try_open(endpoint, format, attempt) } {
             Ok(opened) => return Ok(opened),
@@ -1150,6 +1254,7 @@ unsafe fn try_open(
     Ok(Opened {
         client,
         period: chosen.map(|(_, period)| period),
+        format: attempt.format,
     })
 }
 
@@ -1483,7 +1588,7 @@ mod tests {
 
     use super::super::com::{Apartment, Threading};
     use super::super::device::{Devices, Flow};
-    use super::{Ask, Attempt, Periods, Stream};
+    use super::{Ask, Attempt, Periods, Rate, Retune, Stream, Which};
 
     /// **What is asked for is not what is granted**, and every way it can be
     /// refused is a stream that does not open at all: a period outside the range
@@ -1551,7 +1656,7 @@ mod tests {
     fn every_ladder_ends_at_the_stream_that_asks_for_nothing() {
         // The ordinary shape: a raw endpoint at a rate livemix wants converted,
         // with nobody having chosen a quantum.
-        let full = Attempt::all(true, None, false, true);
+        let full = Attempt::all(true, None, false, Retune::Require);
 
         assert_eq!(full.len(), 4);
 
@@ -1564,15 +1669,37 @@ mod tests {
         );
         assert_eq!(full[0].flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 0);
         assert_eq!(full[0].quantum, Ask::Low);
+        assert_eq!(full[0].format, Which::Asked);
 
-        // The second gives up the format and takes the engine's resampler.
+        // The second gives up the format and takes the engine's resampler,
+        // which is a stream still at the wanted rate.
         assert_eq!(full[1].options, AUDCLNT_STREAMOPTIONS_RAW);
         assert_ne!(full[1].flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 0);
         assert_eq!(full[1].quantum, Ask::Low);
+        assert_eq!(full[1].format, Which::Asked);
 
         // The third gives up the period too.
         assert_eq!(full[2].options, AUDCLNT_STREAMOPTIONS_RAW);
         assert_eq!(full[2].quantum, Ask::Engine);
+
+        // **Where the rate is a preference, a refused `MATCH_FORMAT` is the
+        // engine's own format and no resampler at all.** This is the endpoint
+        // the desk takes its clock from: converting it into the wanted rate
+        // would put a resampler on the main output and report the wanted rate
+        // as in force when the engine is locked somewhere else.
+        let preferred = Attempt::all(true, None, false, Retune::Prefer);
+
+        assert_eq!(preferred.len(), 4);
+        assert_eq!(
+            preferred[0].options,
+            AUDCLNT_STREAMOPTIONS_RAW | AUDCLNT_STREAMOPTIONS_MATCH_FORMAT
+        );
+        assert_eq!(preferred[0].format, Which::Asked);
+
+        for attempt in &preferred[1..] {
+            assert_eq!(attempt.flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 0);
+            assert_eq!(attempt.format, Which::Engine);
+        }
 
         // **And the last gives up the raw mode**, which is the rung that used to
         // be missing: raw was on every attempt, so an endpoint that took the raw
@@ -1593,7 +1720,7 @@ mod tests {
         // to open it and it is the plain one: polled, at the endpoint's own
         // period, and reading whatever other applications are writing.
         // The one exception is the raw mode, which it may still be refused.
-        let loopback = Attempt::all(true, Some(128), true, true);
+        let loopback = Attempt::all(true, Some(128), true, Retune::Require);
 
         assert_eq!(loopback.len(), 2);
         assert_eq!(loopback[0].quantum, Ask::Engine);
@@ -1606,16 +1733,17 @@ mod tests {
 
         // An endpoint that never said it takes a raw stream has no raw attempt
         // to drop, so nothing is appended for it to give up.
-        assert_eq!(Attempt::all(false, None, true, true).len(), 1);
+        assert_eq!(Attempt::all(false, None, true, Retune::Require).len(), 1);
 
         // An endpoint that never said it takes a raw stream is not asked for
         // one, and one already at the wanted rate has no format to match.
-        let plain = Attempt::all(false, Some(256), false, false);
+        let plain = Attempt::all(false, Some(256), false, Retune::No);
 
         assert_eq!(plain.len(), 2);
         assert_eq!(plain[0].options, 0);
         assert_eq!(plain[0].quantum, Ask::Wanted(256));
         assert_eq!(plain[0].flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 0);
+        assert_eq!(plain[0].format, Which::Engine);
         assert_eq!(plain[1].quantum, Ask::Engine);
     }
 
@@ -1638,7 +1766,7 @@ mod tests {
                 continue;
             };
 
-            let stream = Stream::open(&endpoint, None, None, false)
+            let stream = Stream::open(&endpoint, Rate::Engine, None, false)
                 .expect("a shared stream on the default endpoint");
 
             // A rate of zero would mean `read_layout` accepted a header it never
