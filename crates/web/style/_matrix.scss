@@ -23,7 +23,14 @@
 // max-content)`, where `n` counts the widest row in it. Everything else here is
 // written against that.
 .matrix {
-    font-size: $font-size-sm;
+    // **A dense panel's size, not an annotation's.** It was set at
+    // `$font-size-sm`, which is the absolute small a chip or an axis label is
+    // written in — twelve pixels under a body of eighteen. Everything a matrix
+    // is *read* by is in here, though: the name of every channel, every effect
+    // on it, the two words at the corner. A step down from the panel is what
+    // that wants, which is what `$font-size-detail` names, and it is the size
+    // the plugin editor's own dense controls stand at.
+    font-size: $font-size-detail;
     display: grid;
 
     // As wide as what is in it, and centred in whatever room it has been given
@@ -255,10 +262,25 @@
     align-items: center;
     justify-content: center;
     flex: 0 0 auto;
-    height: $font-size-sm;
+
+    // **Sized as a press rather than as a glyph.** It stood at the annotation
+    // size, which made the one control on a name band a twelve-pixel square
+    // beside ticks of thirty-two: the smallest target in the window was the one
+    // that decides how the whole matrix is drawn, and opening a stereo bus out
+    // was an aim rather than a press. Said in `em` so it is a share of the band
+    // it sits in rather than a number of its own, and kept under the band's own
+    // height so it stays a glyph in a name rather than a second rectangle in it.
+    height: 1.75em;
     aspect-ratio: 1;
     border-radius: $border-radius-sm;
     opacity: 0.6;
+
+    // A share of the target, like the tick's own glyph: the button is what is
+    // pressed and the picture is what is read, and a glyph filling its button
+    // edge to edge has nowhere for the hover ground to show.
+    > .icon {
+        height: 70%;
+    }
 
     &:hover,
     &[aria-pressed='true'] {
