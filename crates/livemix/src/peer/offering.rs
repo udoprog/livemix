@@ -100,7 +100,13 @@ pub(super) struct Offering {
     /// for eighteen hours on one connection.
     next: u32,
     /// What was last said, so that a pass which changes nothing sends nothing.
-    last: Vec<Made>,
+    ///
+    /// `None` is *nothing said yet*, which is a different thing from having said
+    /// "nothing": a desk with no ports on it has to send an empty list once, or
+    /// the far end never learns that it asked and was answered. The same
+    /// distinction `Sharing` makes, and for the same reason — it was missing
+    /// here, so a machine offering nothing never said so.
+    last: Option<Vec<Made>>,
 }
 
 impl Offering {
@@ -109,7 +115,7 @@ impl Offering {
             link,
             streams: HashMap::new(),
             next: 1,
-            last: Vec::new(),
+            last: None,
         }
     }
 
@@ -120,7 +126,7 @@ impl Offering {
     pub(super) fn restate(&mut self, shared: &SharedState<'_>, engine: &Engine) -> Option<&[Made]> {
         let made = self.made(shared);
 
-        if made == self.last {
+        if self.last.as_deref() == Some(&made[..]) {
             return None;
         }
 
@@ -143,8 +149,7 @@ impl Offering {
 
         engine.withdraw_own(self.link, &keys);
 
-        self.last = made;
-        Some(&self.last)
+        Some(self.last.insert(made))
     }
 
     /// This desk's ports, as offers.
@@ -259,7 +264,7 @@ mod tests {
 
     use crate::network::LinkId;
 
-    use super::{Offering, Wanted};
+    use super::{Made, Offering, Wanted};
 
     fn port(order: u32, id: u64, direction: Direction, name: &str) -> Wanted {
         Wanted {
@@ -340,6 +345,64 @@ mod tests {
 
         assert!(made[0].accepts);
         assert!(!made[1].accepts);
+    }
+
+    /// **A pass that changes nothing says nothing.**
+    ///
+    /// What keeps a link from chattering: the offers are restated whole on a
+    /// clock, and a link that said them again every two milliseconds would spend
+    /// the wire on a desk nobody is touching. The comparison is the only thing
+    /// stopping that, and it is one line — which is exactly the sort of line that
+    /// gets lost in an edit.
+    ///
+    /// The first pass is *not* nothing, even on a desk with no ports: a machine
+    /// offering nothing has to say so once, or the far end never learns that it
+    /// asked and was answered.
+    #[test]
+    fn a_pass_that_changes_nothing_says_nothing() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+        let engine = crate::network::Engine::default();
+
+        let mut offering = Offering::new(LinkId::next());
+
+        // Said once, even though it is empty.
+        assert_eq!(
+            offering.restate(&state, &engine).map(<[Made]>::to_vec),
+            Some(Vec::new()),
+            "a desk offering nothing never said so"
+        );
+
+        // And then not again.
+        assert!(offering.restate(&state, &engine).is_none());
+        assert!(offering.restate(&state, &engine).is_none());
+
+        // Until something moves.
+        state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Midi);
+
+        let made = offering
+            .restate(&state, &engine)
+            .expect("a port appeared and nothing was said")
+            .to_vec();
+
+        assert_eq!(made.len(), 1);
+
+        // And then quiet again, with the port still there: what is compared is
+        // what would be said, not whether anything happened.
+        assert!(offering.restate(&state, &engine).is_none());
+
+        // A second port is a second thing to say.
+        state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Midi);
+        assert_eq!(
+            offering
+                .restate(&state, &engine)
+                .expect("a second port")
+                .len(),
+            2
+        );
+
+        assert!(offering.restate(&state, &engine).is_none());
     }
 
     /// A desk with no MIDI on it offers nothing, and numbering starts from one

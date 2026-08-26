@@ -92,5 +92,9 @@ mod feed;
 // port for a link to feed, which is the same division `Format::Midi` is under.
 // A `cfg` rather than an `allow`, so that a build which *does* have a graph
 // still says so if this ever stops being reached.
-#[cfg(unix)]
+//
+// And by the two-machine harness, on every platform: what crosses a link is not
+// a fact about which graph this build has, and a test of it that only ran on one
+// of them would be half a test.
+#[cfg(any(unix, test))]
 pub(crate) use self::feed::{Feed, Tap};

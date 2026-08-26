@@ -444,7 +444,7 @@ pub(crate) fn frame(out: &mut Vec<u8>, message: &[u8]) {
 mod tests {
     use api::{MachineId, MidiDeviceId, Subscription};
 
-    use super::{Sharing, frame, said, told};
+    use super::{Made, Sharing, Wanted, frame, said, told};
 
     /// One machine, and a link to it that has been greeted.
     fn linked() -> (crate::shared::Shared, MachineId) {
@@ -628,6 +628,90 @@ mod tests {
         // another room is driving a fader here.
         turn(0);
         assert_eq!(here.ports().lock()[&port].state.gain, 0.0);
+    }
+
+    /// **A pass that changes nothing says nothing, on both of the things this
+    /// restates.** The other half of what keeps a link from chattering: what is
+    /// shared and what is wanted are each restated whole on a clock, and each
+    /// has its own comparison holding it back.
+    ///
+    /// The first pass is not nothing, even when there is nothing: a machine
+    /// sharing no devices has to say so once, or the far end never learns that
+    /// it asked and was answered.
+    #[test]
+    fn a_pass_that_changes_nothing_says_nothing() {
+        let (shared, machine) = linked();
+        let state = shared.shared();
+
+        let mut sharing = Sharing::new(Some(machine));
+
+        // Said once, though both are empty.
+        assert_eq!(
+            sharing.restate_shared(&state).map(<[Made]>::to_vec),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            sharing.restate_wanted(&state).cloned(),
+            Some(Wanted::default())
+        );
+
+        // And then not again.
+        assert!(sharing.restate_shared(&state).is_none());
+        assert!(sharing.restate_wanted(&state).is_none());
+
+        // A device to share moves one of them and not the other.
+        let device = MidiDeviceId::new(7);
+
+        let payload = api::MidiDevice {
+            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
+            name: Some("Keys".to_owned()),
+            role: api::MidiRole::Surface,
+            feedback: true,
+            advertise: true,
+        }
+        .encode()
+        .unwrap();
+
+        state.set_config(api::MidiDevice::key(device), payload);
+
+        assert_eq!(
+            sharing
+                .restate_shared(&state)
+                .expect("a device appeared and nothing was said")
+                .len(),
+            1
+        );
+
+        assert!(
+            sharing.restate_wanted(&state).is_none(),
+            "the ask moved too"
+        );
+        assert!(sharing.restate_shared(&state).is_none());
+
+        // And taking one up moves the other and not the first.
+        let payload = Subscription {
+            local: MidiDeviceId::new(0x2c),
+            driving: false,
+        }
+        .encode()
+        .unwrap();
+
+        state.set_config(Subscription::key(machine, MidiDeviceId::new(9)), payload);
+
+        assert_eq!(
+            sharing
+                .restate_wanted(&state)
+                .expect("a subscription appeared and nothing was said")
+                .devices
+                .len(),
+            1
+        );
+
+        assert!(
+            sharing.restate_shared(&state).is_none(),
+            "the share moved too"
+        );
+        assert!(sharing.restate_wanted(&state).is_none());
     }
 
     /// A run for a device nobody here has taken up is dropped, which is ordinary

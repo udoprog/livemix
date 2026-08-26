@@ -261,6 +261,33 @@ impl Machine {
         self.engine.stream_at(id)
     }
 
+    /// Say what this desk's graph is running at.
+    ///
+    /// **Audio is not offered until the graph has said**, because an offer made
+    /// against a guessed rate is one the far end refuses and then has to be told
+    /// about again. There is no audio thread here, so the test says it — which
+    /// is the same seam the backend writes through.
+    pub(crate) fn clocked_at(&self, rate: u32, frames: u32) {
+        let state = self.shared.shared();
+        state.set_graph_rate(rate);
+        state.set_graph_quantum(frames);
+    }
+
+    /// Put an audio port on this desk, and answer what it is called.
+    pub(crate) fn add_audio_port(&self, direction: api::Direction) -> String {
+        let state = self.shared.shared();
+        state.add_port(direction, api::Kind::Mono, api::Signal::Audio);
+
+        let ports = state.ports().lock();
+
+        ports
+            .values()
+            .filter(|port| port.direction == direction)
+            .max_by_key(|port| port.order)
+            .map(|port| port.name.clone())
+            .expect("a port that was just added")
+    }
+
     /// Take datagrams on a port the operating system picked, and answer which.
     ///
     /// Bound *before* the port is stored, because the number is the socket's to
@@ -1180,7 +1207,7 @@ mod tests {
     /// The link keeps working the whole time. What changes is only how fast.
     #[tokio::test]
     async fn a_fast_path_that_does_not_work_is_given_up_on() {
-        let mut answering = super::Machine::start().await.expect("a machine");
+        let answering = super::Machine::start().await.expect("a machine");
         let mut dialling = super::Machine::start().await.expect("a machine");
 
         // A port, and nothing behind it. What a firewall looks like from here.
@@ -1297,6 +1324,109 @@ mod tests {
         .await;
 
         assert_eq!(got, [vec![0x90, 64, 100]]);
+        drop(link);
+    }
+
+    /// **A block of audio crosses a socket and comes out as the samples that
+    /// went in.**
+    ///
+    /// Read and written through the same seam the cycle meets: a tap on one end
+    /// and a feed on the other, which is what the control plane builds and what
+    /// the mixer never sees behind. The samples are converted explicitly at each
+    /// end, so this also says the two machines agree about byte order — which is
+    /// a promise a link has to keep and a pointer cast would not.
+    #[tokio::test]
+    async fn a_block_of_audio_crosses_a_socket() {
+        let answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        // Both running the same graph, which is the condition audio crosses
+        // under: there is no resampler on this path.
+        answering.clocked_at(48_000, 64);
+        dialling.clocked_at(48_000, 64);
+
+        let name = answering.add_audio_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the audio offer to be heard", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        })
+        .await;
+
+        let ours = answering.offered_as(&name).expect("an offer");
+        let far = dialling.heard_as(&name).expect("what was heard");
+
+        // Built the way the wiring pass builds them, off what the stream was
+        // opened for rather than off anything the test decides.
+        let frames = answering.engine.frames_of(ours);
+        assert_eq!(frames, 64, "an audio stream was opened for no block");
+
+        let mut tap = crate::network::Tap::blocks(
+            ours,
+            answering.engine.write(ours).expect("somewhere to write"),
+            frames,
+        );
+
+        let mut feed = crate::network::Feed::blocks(
+            far,
+            dialling.engine.claim(far).expect("something to read"),
+            dialling.engine.frames_of(far),
+        );
+
+        let block = (0..64)
+            .map(|at| (at as f32 / 64.0) - 0.5)
+            .collect::<Vec<_>>();
+
+        assert!(tap.send_block(&block));
+
+        let mut got = None;
+
+        until("the block to arrive", || {
+            got = feed.block().map(<[f32]>::to_vec);
+            got.is_some()
+        })
+        .await;
+
+        assert_eq!(got.as_deref(), Some(&block[..]));
+        drop(link);
+    }
+
+    /// **A machine running at another rate draws no port for the audio**, which
+    /// is the refusal end to end: silent, wrong, or absent, and absent is the
+    /// one somebody can act on.
+    ///
+    /// Its MIDI ports still cross, which is what says this is a refusal of the
+    /// offer rather than of the machine: a sequence has no rate, so there is
+    /// nothing for it to disagree about.
+    #[tokio::test]
+    async fn an_offer_at_another_rate_draws_no_port() {
+        let answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        answering.clocked_at(48_000, 64);
+        dialling.clocked_at(44_100, 64);
+
+        let audio = answering.add_audio_port(api::Direction::Output);
+        let midi = answering.add_midi_port(api::Direction::Output);
+
+        let link = dialling.join(&answering);
+
+        // The sequence crosses, which is also what says the offer arrived at
+        // all — otherwise this would pass on a link that never spoke.
+        until("the MIDI offer to be heard", {
+            let dialling = &dialling;
+            let midi = midi.clone();
+            move || dialling.heard_as(&midi).is_some()
+        })
+        .await;
+
+        assert!(
+            dialling.heard_as(&audio).is_none(),
+            "a port was drawn for audio this desk cannot play"
+        );
+
         drop(link);
     }
 }
