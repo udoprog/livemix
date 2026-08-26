@@ -1309,6 +1309,17 @@ impl<'a> SharedState<'a> {
 
     /// What is known about the graph clock.
     #[inline]
+    /// What the graph is *actually* running at: the rate, and the frames in a
+    /// cycle. Both as the last cycle reported them, not as the daemon prefers.
+    ///
+    /// Zero and zero before a cycle has run, which is a graph that has not said
+    /// yet — deliberately not a guess, because what an offer made against a
+    /// guessed rate buys is a far end that refuses it and has to be told again.
+    ///
+    pub(crate) fn graph_clock_rate(&self) -> (u32, u32) {
+        (self.graph_rate(), self.graph_quantum())
+    }
+
     pub(crate) fn graph_clock(&self) -> GraphClock {
         self.inner.graph_clock.lock().clone()
     }

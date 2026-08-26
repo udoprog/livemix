@@ -386,9 +386,27 @@ pub struct Offer<'de> {
     ///
     /// A `bool` and not `api::Signal`, because this crate shares nothing with
     /// `api` but identifiers and because a wire has to be explicit about what it
-    /// carries rather than borrowing another crate's default. Audio is `false`
-    /// and does not cross a link yet; see phase 6.
+    /// carries rather than borrowing another crate's default.
     pub midi: bool,
+    /// The rate the samples on it are at, or zero for a stream carrying MIDI.
+    ///
+    /// **Said, because it cannot be assumed and must not be guessed.** Two
+    /// machines run their graphs at whatever rate each was set to, and a block
+    /// of forty-eight thousand played out at forty-four is the same audio a
+    /// semitone flat and slowly falling behind. There is no resampler on this
+    /// path, so an offer at a rate the far end is not running is one it
+    /// **refuses** — which is a port that is not drawn, rather than a port that
+    /// is drawn and goes quiet or wrong.
+    ///
+    /// A sequence has no rate, which is why this is zero rather than absent: a
+    /// MIDI offer says nothing about rates because there is nothing to say.
+    pub rate: u32,
+    /// How many samples are in each block on it, or zero for MIDI.
+    ///
+    /// Said for the same reason the rate is, and used for a different one: it is
+    /// what the far end sizes its handover by, and a block larger than one
+    /// datagram is what sends that stream down the reliable path instead.
+    pub frames: u32,
     /// Whether the offering end will *accept* a stream here rather than send
     /// one.
     ///

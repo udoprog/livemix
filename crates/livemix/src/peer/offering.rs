@@ -47,12 +47,37 @@ use crate::shared::SharedState;
 pub(super) struct Made {
     /// Which of this desk's ports it is.
     pub(super) port: PortId,
+    /// What it carries: a sequence of events, or samples at a rate.
+    pub(super) midi: bool,
+    /// The rate and the block size, or zero and zero for a sequence.
+    ///
+    /// **Read off the graph rather than off the port**, because it is the graph
+    /// that decides both: a port carries what its node is clocked at, and a
+    /// stream offered at a rate this machine is not running would be an offer
+    /// that was wrong the moment it was made.
+    pub(super) rate: u32,
+    pub(super) frames: u32,
     /// Which stream carries it, in this end's numbering; see [`Offered`].
     pub(super) stream: StreamId,
     /// What the far end will call it, which is what this end calls the port.
     pub(super) name: String,
     /// Whether the far end may send here rather than take from here.
     pub(super) accepts: bool,
+}
+
+/// One of this desk's ports, on the way to being an offer.
+///
+/// A struct rather than a tuple because there are now six things about a port
+/// that decide what it is offered as, and a six-tuple is a shape nobody can read
+/// at the call site.
+struct Wanted {
+    order: u32,
+    port: PortId,
+    direction: Direction,
+    name: String,
+    midi: bool,
+    rate: u32,
+    frames: u32,
 }
 
 /// What one link is being offered, and the numbering it was offered under.
@@ -129,13 +154,38 @@ impl Offering {
         // In the desk's own order, so the far end draws them in the order they
         // stand in on the machine they came from — and so that two restatements
         // of an unmoved desk are the same list rather than two shuffles of one.
+        // What the desk is clocked at, which is what every audio offer is at:
+        // one graph, one rate, and a port that claimed another would be claiming
+        // something this machine cannot produce.
+        let (rate, frames) = shared.graph_clock_rate();
+
         let mut wanted = ports
             .values()
-            .filter(|port| matches!(port.signal, Signal::Midi))
-            .map(|port| (port.order, port.id, port.direction, port.name.clone()))
+            .map(|port| {
+                let midi = matches!(port.signal, Signal::Midi);
+
+                Wanted {
+                    order: port.order,
+                    port: port.id,
+                    direction: port.direction,
+                    name: port.name.clone(),
+                    midi,
+                    // Zero for a sequence, which has no rate and no block: said
+                    // as zero rather than left out, because a MIDI offer says
+                    // nothing about rates for the reason that there is nothing
+                    // to say.
+                    rate: if midi { 0 } else { rate },
+                    frames: if midi { 0 } else { frames },
+                }
+            })
+            // **An audio port with no rate yet is not offered.** A graph that has
+            // not started has nothing to say about what it is clocked at, and an
+            // offer made then would be one the far end refuses and then has to
+            // be told about again.
+            .filter(|wanted| wanted.midi || (wanted.rate > 0 && wanted.frames > 0))
             .collect::<Vec<_>>();
 
-        wanted.sort_by_key(|&(order, id, ..)| (order, id));
+        wanted.sort_by_key(|wanted| (wanted.order, wanted.port));
         self.assign(wanted)
     }
 
@@ -145,33 +195,36 @@ impl Offering {
     /// that can be tested: which port gets which number is the whole of what
     /// this decides, and standing a desk up to ask it would be asking a
     /// different question.
-    fn assign(&mut self, wanted: Vec<(u32, PortId, Direction, String)>) -> Vec<Made> {
+    fn assign(&mut self, wanted: Vec<Wanted>) -> Vec<Made> {
         // **A number is not reused while the link is up.** One withdrawn and
         // given to the next port added would be the far end wiring one thing and
         // getting another, for as long as it took a restatement to reach it —
         // and a link is exactly where that gap is measured in network hops.
         self.streams
-            .retain(|port, _| wanted.iter().any(|&(_, id, ..)| id == *port));
+            .retain(|port, _| wanted.iter().any(|wanted| wanted.port == *port));
 
         wanted
             .into_iter()
-            .map(|(_, id, direction, name)| {
+            .map(|wanted| {
                 let next = &mut self.next;
 
-                let stream = *self.streams.entry(id).or_insert_with(|| {
+                let stream = *self.streams.entry(wanted.port).or_insert_with(|| {
                     let stream = StreamId::new(*next);
                     *next += 1;
                     stream
                 });
 
                 Made {
-                    port: id,
+                    port: wanted.port,
                     stream,
-                    name,
+                    name: wanted.name,
+                    midi: wanted.midi,
+                    rate: wanted.rate,
+                    frames: wanted.frames,
                     // Turned around on the way out, exactly as it is turned
                     // around on the way in: what *this* end takes in is
                     // somewhere the far end can send to.
-                    accepts: matches!(direction, Direction::Input),
+                    accepts: matches!(wanted.direction, Direction::Input),
                 }
             })
             .collect()
@@ -190,11 +243,9 @@ pub(super) fn wire(made: &[Made]) -> peer::Offers<'_> {
             .map(|made| peer::Offer {
                 stream: made.stream,
                 name: &made.name,
-                // Everything offered is, because nothing else is offered: an
-                // audio port put on a link that cannot carry audio would be a
-                // port in the far end's patchbay that goes silent the moment
-                // anybody wires it. See this module's own docs.
-                midi: true,
+                midi: made.midi,
+                rate: made.rate,
+                frames: made.frames,
                 accepts: made.accepts,
             })
             .collect(),
@@ -208,15 +259,18 @@ mod tests {
 
     use crate::network::LinkId;
 
-    use super::Offering;
+    use super::{Offering, Wanted};
 
-    fn port(
-        order: u32,
-        id: u64,
-        direction: Direction,
-        name: &str,
-    ) -> (u32, PortId, Direction, String) {
-        (order, PortId::new(id), direction, name.to_owned())
+    fn port(order: u32, id: u64, direction: Direction, name: &str) -> Wanted {
+        Wanted {
+            order,
+            port: PortId::new(id),
+            direction,
+            name: name.to_owned(),
+            midi: true,
+            rate: 0,
+            frames: 0,
+        }
     }
 
     /// **A port that has not moved keeps its number.** The far end wires by what

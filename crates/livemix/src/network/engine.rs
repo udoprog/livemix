@@ -283,6 +283,7 @@ impl Engine {
     pub(crate) fn offered(
         &self,
         link: LinkId,
+        rate: u32,
         offers: &peer::Offers<'_>,
     ) -> Vec<super::remote::Shown> {
         let mut inbound = self.inbound.lock();
@@ -291,6 +292,26 @@ impl Engine {
         let mut outbound = self.outbound.lock();
 
         for offer in &offers.offers {
+            // **An offer this end cannot take is refused**, which is a port that
+            // is not drawn rather than one that is drawn and goes wrong. There
+            // is no resampler on this path: a block of forty-eight thousand
+            // played out at forty-four is the same audio a semitone flat and
+            // slowly falling behind, and drawing a port for it would be offering
+            // that as though it were wiring.
+            //
+            // A rate of zero here is a desk whose graph has not started, which
+            // refuses every audio offer and takes them all when it has: the far
+            // end restates whole, so nothing has to be asked for again.
+            if !offer.midi && offer.rate != rate {
+                tracing::debug!(
+                    theirs = offer.rate,
+                    ours = rate,
+                    "Refused an offer at a rate this desk is not running"
+                );
+
+                continue;
+            }
+
             // Their numbering, because they made the offer. See `Offered`.
             let key = Stream {
                 link,
@@ -344,13 +365,13 @@ impl Engine {
         // And what this link used to offer and no longer does. Only what *they*
         // offered: this end's own streams on the same link are not in the
         // restatement and are none of its business.
+        // What was *taken*, not what was offered: an offer refused for its rate
+        // has no stream, and reading the offers here instead would keep one open
+        // for it forever.
         let named = |stream: &Stream| {
             stream.link != link
                 || stream.offered != Offered::There
-                || offers
-                    .offers
-                    .iter()
-                    .any(|offer| offer.stream == stream.stream)
+                || shown.iter().any(|shown| shown.stream == stream.stream)
         };
 
         inbound.retain(|stream, _| named(stream));
@@ -585,7 +606,10 @@ impl Engine {
         name: &str,
         offers: &peer::Offers<'_>,
     ) {
-        let shown = self.offered(link, offers);
+        // What this desk is clocked at, which is what an audio offer has to
+        // agree with; see `Engine::offered`.
+        let (rate, _) = shared.graph_clock_rate();
+        let shown = self.offered(link, rate, offers);
         let (node, ports) = super::remote::publish(link, name, &shown);
 
         // The node first, because a port names one: a patchbay handed a port
@@ -643,6 +667,11 @@ mod tests {
     use peer::StreamId;
 
     use super::{Engine, Offered, Stream};
+
+    /// What the desk in these tests is clocked at, which every audio offer here
+    /// agrees with: what the refusal is about is asserted where it is about
+    /// something, not by accident in every other test.
+    const RATE: u32 = 48_000;
     use crate::network::stream::LinkId;
 
     /// A stream the far end offered, which is what every offer in these tests
@@ -790,11 +819,14 @@ mod tests {
         // What they offered, on three: something they send.
         engine.offered(
             link,
+            RATE,
             &peer::Offers {
                 offers: vec![peer::Offer {
                     stream: three,
                     name: "their keys",
                     midi: true,
+                    rate: 0,
+                    frames: 0,
                     accepts: false,
                 }],
             },
@@ -836,6 +868,61 @@ mod tests {
         assert_eq!(drained(&mut mine), [vec![0xb0, 64, 127]]);
     }
 
+    /// **An offer at a rate this desk is not running is refused**, which is a
+    /// port that is not drawn rather than one that is drawn and goes wrong.
+    /// There is no resampler on this path: a block of forty-eight thousand
+    /// played out at forty-four is the same audio a semitone flat and slowly
+    /// falling behind, and a patchbay offering that as though it were wiring
+    /// would be the worst of the three answers.
+    #[test]
+    fn an_offer_at_another_rate_is_refused() {
+        let engine = Engine::default();
+        let link = LinkId::next();
+
+        let shown = engine.offered(
+            link,
+            RATE,
+            &peer::Offers {
+                offers: vec![
+                    peer::Offer {
+                        stream: StreamId::new(1),
+                        name: "keys",
+                        midi: true,
+                        rate: 0,
+                        frames: 0,
+                        accepts: false,
+                    },
+                    peer::Offer {
+                        stream: StreamId::new(2),
+                        name: "at ours",
+                        midi: false,
+                        rate: RATE,
+                        frames: 512,
+                        accepts: false,
+                    },
+                    peer::Offer {
+                        stream: StreamId::new(3),
+                        name: "at theirs",
+                        midi: false,
+                        rate: 44_100,
+                        frames: 512,
+                        accepts: false,
+                    },
+                ],
+            },
+        );
+
+        assert_eq!(shown.len(), 2, "an offer at another rate was drawn");
+        assert!(shown.iter().all(|shown| shown.name != "at theirs"));
+
+        // And nothing was opened for it: a stream held for a port nobody drew is
+        // one waiting for signal that will never be wired to anything.
+        assert!(engine.claim(theirs(link, StreamId::new(3))).is_none());
+
+        // A sequence has no rate, so it is never the one refused.
+        assert!(engine.claim(theirs(link, StreamId::new(1))).is_some());
+    }
+
     /// **A stream is claimed by the identifier its port was published under**,
     /// because that is the only name the thing doing the wiring has: a rule
     /// matches a port in the patchbay and comes back with a global id, knowing
@@ -850,11 +937,13 @@ mod tests {
                 stream: StreamId::new(4),
                 name: "keys",
                 midi: true,
+                rate: 0,
+                frames: 0,
                 accepts: false,
             }],
         };
 
-        engine.offered(link, &offers);
+        engine.offered(link, RATE, &offers);
 
         let at = crate::network::remote::port_of(link, StreamId::new(4));
 
@@ -898,11 +987,14 @@ mod tests {
 
         engine.offered(
             link,
+            RATE,
             &peer::Offers {
                 offers: vec![peer::Offer {
                     stream: StreamId::new(4),
                     name: "keys",
                     midi: true,
+                    rate: 0,
+                    frames: 0,
                     accepts: false,
                 }],
             },
@@ -932,11 +1024,14 @@ mod tests {
 
         engine.offered(
             link,
+            RATE,
             &peer::Offers {
                 offers: vec![peer::Offer {
                     stream: StreamId::new(4),
                     name: "keys",
                     midi: true,
+                    rate: 0,
+                    frames: 0,
                     accepts: false,
                 }],
             },
@@ -1020,18 +1115,23 @@ mod tests {
 
         let shown = engine.offered(
             link,
+            RATE,
             &peer::Offers {
                 offers: vec![
                     peer::Offer {
                         stream: one,
                         name: "keys",
                         midi: true,
+                        rate: 0,
+                        frames: 0,
                         accepts: false,
                     },
                     peer::Offer {
                         stream: two,
                         name: "vocal",
                         midi: false,
+                        rate: 48_000,
+                        frames: 512,
                         accepts: false,
                     },
                 ],
@@ -1066,11 +1166,14 @@ mod tests {
         // gone.
         engine.offered(
             link,
+            RATE,
             &peer::Offers {
                 offers: vec![peer::Offer {
                     stream: one,
                     name: "keys",
                     midi: true,
+                    rate: 0,
+                    frames: 0,
                     accepts: false,
                 }],
             },
@@ -1146,12 +1249,16 @@ mod tests {
                         stream: StreamId::new(1),
                         name: "keys",
                         midi: true,
+                        rate: 0,
+                        frames: 0,
                         accepts: false,
                     },
                     peer::Offer {
                         stream: StreamId::new(2),
                         name: "pads",
                         midi: true,
+                        rate: 0,
+                        frames: 0,
                         accepts: false,
                     },
                 ],
@@ -1172,6 +1279,8 @@ mod tests {
                     stream: StreamId::new(1),
                     name: "keys",
                     midi: true,
+                    rate: 0,
+                    frames: 0,
                     accepts: false,
                 }],
             },
