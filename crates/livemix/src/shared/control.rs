@@ -49,6 +49,79 @@ const BALANCE_MIN: i32 = -100;
 const BALANCE_MAX: i32 = 100;
 
 impl SharedState<'_> {
+    /// Where one control is now, and how far it travels.
+    ///
+    /// **Both, because neither is any use alone.** An absolute controller has to
+    /// be scaled onto the travel, and a relative one has to step from where the
+    /// control already is — and a fader runs 0..1000 where a switch runs 0..1,
+    /// so the travel is a fact about the control rather than a constant.
+    ///
+    /// `None` for a control that is not there: a mapping made against a strip
+    /// that has since been removed, or against one that never carried that
+    /// control. It moves nothing rather than moving something else.
+    pub(crate) fn control_position(&self, address: ControlAddress) -> Option<(i32, (i32, i32))> {
+        let ControlAddress::Strip(target, control) = address else {
+            // See `apply_control`: a plugin parameter's range is a fact about
+            // its descriptor, and the descriptor tables are the browser's.
+            return None;
+        };
+
+        let fader = self.fader_of(target)?;
+
+        Some(match control {
+            StripControl::Gain => (position_of(fader.gain), (0, FADER_STEPS as i32)),
+            StripControl::Mute => (i32::from(fader.mute), (0, 1)),
+            StripControl::Solo => (i32::from(fader.solo), (0, 1)),
+            // A switch livemix does not keep beside the fader. Read as off,
+            // which is what a control surface's button does with it either way:
+            // a toggle flips from what is reported and a momentary one ignores
+            // it entirely.
+            StripControl::SoloSafe
+            | StripControl::Analyze
+            | StripControl::Monitor
+            | StripControl::Record
+            | StripControl::Polarity(_) => (0, (0, 1)),
+            StripControl::Trim => {
+                let ControlTarget::Port { id } = target else {
+                    return None;
+                };
+
+                let trim = self.ports().lock().get(&id)?.trim;
+                (gain_to_trim(trim), (TRIM_MIN, TRIM_MAX))
+            }
+            StripControl::Balance => {
+                let balance = match target {
+                    ControlTarget::Port { id } => self.ports().lock().get(&id)?.balance,
+                    ControlTarget::Bus { id } => self.buses().lock().get(&id)?.balance,
+                    ControlTarget::BusInput { bus, port } => {
+                        self.buses().lock().get(&bus)?.inputs.get(&port)?.balance
+                    }
+                    ControlTarget::Dca { .. } => return None,
+                };
+
+                (
+                    (balance * BALANCE_MAX as f32) as i32,
+                    (BALANCE_MIN, BALANCE_MAX),
+                )
+            }
+            // A point rather than a travel; see `apply_control`.
+            StripControl::Tap => return None,
+        })
+    }
+
+    /// The fader state one target rides, or `None` where there is no such
+    /// target.
+    fn fader_of(&self, target: ControlTarget) -> Option<super::State> {
+        Some(match target {
+            ControlTarget::Port { id } => self.ports().lock().get(&id)?.state,
+            ControlTarget::Bus { id } => self.buses().lock().get(&id)?.state,
+            ControlTarget::BusInput { bus, port } => {
+                self.buses().lock().get(&bus)?.inputs.get(&port)?.state
+            }
+            ControlTarget::Dca { id } => self.dcas().lock().get(&id)?.state,
+        })
+    }
+
     /// Move one control to `position`, whatever and wherever it is.
     ///
     /// **What it is beside is read now**, out of the model, rather than carried
@@ -166,6 +239,20 @@ impl SharedState<'_> {
 fn gain_at(position: i32) -> f32 {
     let t = (position.clamp(0, FADER_STEPS as i32) as f32) / FADER_STEPS as f32;
     t * t
+}
+
+/// The inverse of [`gain_at`]: where a linear gain sits on the travel.
+fn position_of(gain: f32) -> i32 {
+    (gain.max(0.0).sqrt() * FADER_STEPS as f32) as i32
+}
+
+/// The inverse of [`trim_to_gain`]: a linear gain as a knob position.
+fn gain_to_trim(gain: f32) -> i32 {
+    if gain <= 0.0 {
+        return TRIM_MIN;
+    }
+
+    (20.0 * gain.log10() * TRIM_PER_DB) as i32
 }
 
 /// A trim knob position, in tenths of a decibel, as a linear gain.

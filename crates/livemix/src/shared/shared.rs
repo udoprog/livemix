@@ -201,6 +201,8 @@ impl Shared {
 
         Ok(Self {
             inner: Arc::new(Inner {
+                midi_learn: Mutex::new(None),
+                midi_grips: Mutex::new(HashMap::new()),
                 timings: Mutex::new(Timings {
                     sum: 0,
                     sum_squares: 0,
@@ -345,7 +347,7 @@ impl<'a> SharedState<'a> {
     /// something a mutator can forget: the origin is decided once, where the
     /// state was reached for, rather than passed down through fifty callers.
     #[inline]
-    fn notify(&self, event: ClientEvent) {
+    pub(super) fn notify(&self, event: ClientEvent) {
         self.restate_arrangement(&event);
         self.inner.notify(self.origin, event);
     }
@@ -428,6 +430,19 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn config(&self) -> &Mutex<BTreeMap<ConfigKey, Value>> {
         &self.inner.config
+    }
+
+    /// What livemix is waiting to hear from a control surface; see
+    /// [`super::midi`].
+    #[inline]
+    pub(crate) fn inner_midi_learn(&self) -> &Mutex<Option<super::midi::Learning>> {
+        &self.inner.midi_learn
+    }
+
+    /// Whether each mapping's control has caught up with its hardware.
+    #[inline]
+    pub(crate) fn inner_midi_grips(&self) -> &Mutex<HashMap<api::MidiBindingId, api::Grip>> {
+        &self.inner.midi_grips
     }
 
     /// Get the saved sessions.
@@ -5220,6 +5235,19 @@ impl<'a> SharedState<'a> {
 }
 
 pub(super) struct Inner {
+    // What livemix is waiting to hear from a control surface, and until when.
+    //
+    // A mode the *server* is in rather than a browser: a mapping is a stored
+    // fact about the desk, and two browsers each watching for a message would be
+    // two of them writing the same row. See `super::midi`.
+    midi_learn: Mutex<Option<super::midi::Learning>>,
+    // Whether each mapping's control has caught up with the hardware yet.
+    //
+    // Runtime rather than stored: it is a fact about a *gesture* in progress,
+    // and a desk that came back believing a fader was already driving would
+    // throw that fader wherever the hardware happened to be left. Starting loose
+    // every time is the safe direction. See `api::midi_binding::Grip`.
+    midi_grips: Mutex<HashMap<api::MidiBindingId, api::Grip>>,
     timings: Mutex<Timings>,
     // What each device the audio backend has open has had to put up with, and
     // put the desk through. Written by the audio thread on its publish tick and

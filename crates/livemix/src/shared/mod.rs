@@ -32,8 +32,19 @@ pub(crate) use self::shared::ClockSettings;
 // because it is the groundwork the whole of that work stands on and it is
 // testable on its own — which it is, against the model, in the module's own
 // tests.
-#[allow(dead_code, reason = "called by a MIDI binding once there are any")]
+#[allow(dead_code, reason = "reached once a surface's messages arrive")]
 mod control;
+
+// What the desk does when a control surface sends something: learn a mapping,
+// or move whatever the mappings name. Its own module rather than more of
+// `control`, because that one is about resolving *an address* and this is about
+// answering *a message*, and only one of them is half of a pair with the
+// browser.
+//
+// Nothing calls it until a Surface device is linked to a port livemix can hear,
+// which is the item after this.
+#[allow(dead_code, reason = "reached once a surface's messages arrive")]
+mod midi;
 
 mod client;
 use self::client::ClientNotify;

@@ -62,6 +62,13 @@ pub enum ClientEvent {
     /// moved. Carries nothing: the population is counted from the live client
     /// set rather than carried around as a tally.
     SessionPresenceChanged,
+    /// Livemix started or stopped waiting to learn a MIDI mapping.
+    ///
+    /// Carries nothing: what is being learned is read back from shared state,
+    /// for the reason the session population is counted rather than tallied —
+    /// one place holds it, and an event saying *which* control would be a second
+    /// copy to disagree with the first.
+    MidiLearnChanged,
     /// Somebody pressed panic: every MIDI destination is to be told to stop.
     ///
     /// Carries nothing, and is deliberately not a *setting*. What it asks for is

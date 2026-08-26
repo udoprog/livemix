@@ -570,6 +570,10 @@ async fn handler(
                 // audio thread, and the only evidence of it is a synth going
                 // quiet.
                 ClientEvent::MidiPanic => {}
+                // Nothing yet: what a browser needs from an arming is to draw
+                // the control as waiting, and the event that says so goes with
+                // the menu that arms it. See the MIDI learn item.
+                ClientEvent::MidiLearnChanged => {}
                 ClientEvent::JoinSession(session_id) => {
                     join_session(server.socket(), client, session_id)?;
                 }

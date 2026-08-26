@@ -1,0 +1,407 @@
+//! What the desk does when a control surface sends something.
+//!
+//! Two things, and which one depends on whether anybody is learning:
+//!
+//! - **Armed**, the next message a surface sends is written down as a mapping
+//!   onto whatever control was pointed at, and the arming is over.
+//! - **Otherwise**, every mapping listening for that message moves its control.
+//!
+//! # Why learning is a mode the *server* is in
+//!
+//! It could have been the browser's: watch the messages, and when one arrives
+//! while a control is selected, write the row. But a mapping is a stored fact
+//! about the desk rather than about a tab, and two browsers each watching would
+//! be two of them writing the same row from the same message. One place decides,
+//! and everything else finds out the way it finds out about any other stored
+//! setting — which is also what makes a second browser see the mapping appear.
+//!
+//! # Why it times out
+//!
+//! A desk left armed binds the next stray message to whatever was last
+//! right-clicked, and a control surface with a clock on it is never quiet for
+//! long. So arming is a thing that lapses; see [`LEARN_TIMEOUT`].
+
+use std::time::{Duration, Instant};
+
+use api::{
+    ControlAddress, MidiBindingId, MidiDevice, MidiDeviceId, MidiMapping, MidiMode, MidiRole,
+    Takeover, Trigger,
+};
+
+use super::SharedState;
+
+/// How long an arming lasts before it lapses.
+///
+/// Long enough to reach the hardware and move something, short enough that a
+/// desk somebody walked away from is not still waiting. A control surface sends
+/// a clock twenty-four times a beat, so "until something arrives" is not a
+/// timeout at all — it is the next tick.
+pub(crate) const LEARN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What livemix is waiting to hear, and until when.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Learning {
+    pub(crate) control: ControlAddress,
+    pub(crate) until: Instant,
+}
+
+impl SharedState<'_> {
+    /// Wait for the next message from any control surface, and map it onto
+    /// `control`.
+    ///
+    /// Arming again re-aims rather than queueing: a person who right-clicks a
+    /// second control has changed their mind, and two things waiting for one
+    /// message is one of them getting it for reasons nobody could predict.
+    pub(crate) fn arm_midi_learn(&self, control: ControlAddress) {
+        *self.inner_midi_learn().lock() = Some(Learning {
+            control,
+            until: Instant::now() + LEARN_TIMEOUT,
+        });
+
+        self.notify(super::ClientEvent::MidiLearnChanged);
+    }
+
+    /// Stop waiting.
+    pub(crate) fn disarm_midi_learn(&self) {
+        if self.inner_midi_learn().lock().take().is_some() {
+            self.notify(super::ClientEvent::MidiLearnChanged);
+        }
+    }
+
+    /// What is being learned, if anything and if it has not lapsed.
+    ///
+    /// Checked on the way out rather than swept on a timer: there is no clock
+    /// here to hang one on, and an arming nobody asks about has harmed nothing.
+    pub(crate) fn midi_learning(&self) -> Option<ControlAddress> {
+        let mut learning = self.inner_midi_learn().lock();
+
+        let Some(current) = *learning else {
+            return None;
+        };
+
+        if Instant::now() >= current.until {
+            *learning = None;
+            return None;
+        }
+
+        Some(current.control)
+    }
+
+    /// One raw MIDI 1.0 message from a named device.
+    ///
+    /// Everything a surface sends comes through here, which on a busy desk is a
+    /// great many messages that no mapping wants — so the cheap questions are
+    /// asked first: is anything learning, and does any mapping listen for this.
+    pub(crate) fn on_midi_message(&self, device: MidiDeviceId, data: &[u8]) {
+        if let Some(control) = self.midi_learning() {
+            // Only something a mapping could act on. A clock tick, an
+            // active-sensing byte and a note-off all reach here, and binding a
+            // control to one of those is a control that never moves again.
+            if let Some(trigger) = learnable(data) {
+                self.write_mapping(device, control, trigger);
+                self.disarm_midi_learn();
+            }
+
+            // Nothing is applied while learning: the message that made the
+            // mapping should not also be the first thing it acts on, or a knob
+            // touched to learn it also throws the fader wherever the knob
+            // happened to be.
+            return;
+        }
+
+        self.apply_midi_message(device, data);
+    }
+
+    /// Move every control listening for this message.
+    ///
+    /// **Every** one, rather than the first: two mappings onto one knob is a
+    /// thing somebody may well want — a fader riding two channels — and picking
+    /// one of them would make which is a fact about iteration order.
+    fn apply_midi_message(&self, device: MidiDeviceId, data: &[u8]) {
+        for (id, mapping) in self.midi_mappings() {
+            if mapping.device != device {
+                continue;
+            }
+
+            let Some(value) = mapping.trigger.matches(data) else {
+                continue;
+            };
+
+            // Where the control is *now*, which is what an absolute mode is
+            // measured against and what a relative one steps from. A control
+            // that is not there — a strip removed since the mapping was made —
+            // simply does not move.
+            let Some((current, span)) = self.control_position(mapping.control) else {
+                continue;
+            };
+
+            let grip = self
+                .inner_midi_grips()
+                .lock()
+                .get(&id)
+                .copied()
+                .unwrap_or_default();
+
+            let outcome = api::midi_binding::apply(
+                mapping.mode,
+                mapping.takeover,
+                grip,
+                value,
+                current,
+                span,
+            );
+
+            // Stored back whether or not anything moved: a control that has not
+            // caught up still has to remember where it is, or the crossing that
+            // would catch it can never be seen.
+            self.inner_midi_grips().lock().insert(id, outcome.grip);
+
+            if let Some(position) = outcome.position {
+                self.apply_control(mapping.control, position);
+            }
+        }
+    }
+
+    /// Write down a mapping, and tell everybody.
+    fn write_mapping(&self, device: MidiDeviceId, control: ControlAddress, trigger: Trigger) {
+        let mapping = MidiMapping {
+            device,
+            control,
+            trigger,
+            // **What was learned decides the mode**, as far as one message can:
+            // a note is a button, so it toggles. Everything else is assumed to be
+            // a control with a position, which is what most of a surface is —
+            // and the mapping window is where an encoder is corrected, because
+            // one message genuinely cannot tell an encoder from a knob.
+            mode: if trigger.note {
+                MidiMode::Toggle
+            } else {
+                MidiMode::Absolute
+            },
+            takeover: Takeover::default(),
+        };
+
+        if let Some(payload) = mapping.encode() {
+            self.set_config(MidiMapping::key(MidiBindingId::random()), payload);
+        }
+    }
+
+    /// Every mapping this desk holds.
+    pub(crate) fn midi_mappings(&self) -> Vec<(MidiBindingId, MidiMapping)> {
+        self.config()
+            .lock()
+            .iter()
+            .filter_map(|(key, value)| {
+                // No parameter keys: the server has no plugin descriptor tables,
+                // so a mapping onto a plugin parameter does not load here. See
+                // `ControlAddress::from_token`.
+                Some((
+                    MidiMapping::id_of(key)?,
+                    MidiMapping::decode(value, |_| None)?,
+                ))
+            })
+            .collect()
+    }
+
+    /// Every device this desk has been told about, with the role it was given.
+    pub(crate) fn midi_devices(&self) -> Vec<(MidiDeviceId, MidiDevice)> {
+        self.config()
+            .lock()
+            .iter()
+            .filter_map(|(key, value)| Some((MidiDevice::id_of(key)?, MidiDevice::decode(value)?)))
+            .collect()
+    }
+
+    /// Every device that drives mappings.
+    pub(crate) fn midi_surfaces(&self) -> Vec<(MidiDeviceId, MidiDevice)> {
+        let mut devices = self.midi_devices();
+        devices.retain(|(_, d)| d.role == MidiRole::Surface);
+        devices
+    }
+}
+
+/// The message this is, if it is one a control could be bound to.
+///
+/// **Not everything a surface sends is a gesture.** A clock tick, an
+/// active-sensing byte, a pitch bend and a program change all arrive down the
+/// same cable, and a mapping learned onto one of those is a control that never
+/// moves again — or one that moves in time with the music. So learning answers
+/// only to the two things a person actually pressed: a controller, and a note.
+///
+/// A note-*off* is deliberately not learnable even though it matches. Learning
+/// happens on the press, and taking the release would bind the pad to the moment
+/// somebody let go of it.
+fn learnable(data: &[u8]) -> Option<Trigger> {
+    let [status, a, ..] = data else {
+        return None;
+    };
+
+    let channel = status & 0x0f;
+
+    match status & 0xf0 {
+        0xb0 => Some(Trigger {
+            channel,
+            controller: *a,
+            note: false,
+        }),
+        0x90 => Some(Trigger {
+            channel,
+            controller: *a,
+            note: true,
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Learning answers to a gesture and to nothing else.**
+    ///
+    /// A clock tick is twenty-four messages a beat, and a control bound to one
+    /// is a fader that moves in time with the music. Active sensing arrives
+    /// every 300 ms from a device that thinks it might be unplugged. Neither is
+    /// somebody pressing something.
+    #[test]
+    fn only_a_gesture_can_be_learned() {
+        // A controller and a note: the two things a person pressed.
+        assert_eq!(
+            learnable(&[0xb2, 7, 64]),
+            Some(Trigger {
+                channel: 2,
+                controller: 7,
+                note: false
+            })
+        );
+
+        assert_eq!(
+            learnable(&[0x90, 36, 100]),
+            Some(Trigger {
+                channel: 0,
+                controller: 36,
+                note: true
+            })
+        );
+
+        // And everything else that comes down the same cable.
+        assert_eq!(learnable(&[0xf8]), None, "a clock tick");
+        assert_eq!(learnable(&[0xfe]), None, "active sensing");
+        assert_eq!(learnable(&[0xe0, 0, 64]), None, "a pitch bend");
+        assert_eq!(learnable(&[0xc0, 5]), None, "a program change");
+        assert_eq!(learnable(&[0x80, 36, 0]), None, "a note-off");
+        assert_eq!(learnable(&[]), None);
+    }
+
+    /// **Arming, moving a knob, and finding a mapping.** The whole gesture, and
+    /// the point at which every piece of this feature meets: an address the
+    /// server can resolve, a device it has been told about, a message it can
+    /// read, and a row it writes down.
+    #[test]
+    fn a_message_arriving_while_armed_becomes_a_mapping() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        let control = ControlAddress::Strip(
+            api::ControlTarget::Port { id: port },
+            api::StripControl::Gain,
+        );
+
+        let device = MidiDeviceId::new(7);
+
+        state.arm_midi_learn(control);
+        assert_eq!(state.midi_learning(), Some(control));
+
+        // A clock tick is not a gesture, so it neither binds nor disarms.
+        state.on_midi_message(device, &[0xf8]);
+        assert_eq!(
+            state.midi_learning(),
+            Some(control),
+            "a clock tick bound it"
+        );
+        assert!(state.midi_mappings().is_empty());
+
+        // A knob is.
+        state.on_midi_message(device, &[0xb2, 7, 64]);
+
+        assert_eq!(state.midi_learning(), None, "it stayed armed");
+
+        let mappings = state.midi_mappings();
+        assert_eq!(mappings.len(), 1);
+
+        let (_, mapping) = &mappings[0];
+        assert_eq!(mapping.control, control);
+        assert_eq!(mapping.device, device);
+        assert_eq!(mapping.trigger.channel, 2);
+        assert_eq!(mapping.trigger.controller, 7);
+        assert_eq!(mapping.mode, api::MidiMode::Absolute);
+    }
+
+    /// **The message that made the mapping does not also act on it.**
+    ///
+    /// Otherwise the knob somebody touched to learn a fader also throws that
+    /// fader to wherever the knob happened to be sitting — which is the jump the
+    /// take-over rule exists to prevent, arriving one message earlier.
+    #[test]
+    fn learning_a_control_does_not_also_move_it() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        let before = state.ports().lock()[&port].state.gain;
+
+        state.arm_midi_learn(ControlAddress::Strip(
+            api::ControlTarget::Port { id: port },
+            api::StripControl::Gain,
+        ));
+
+        state.on_midi_message(MidiDeviceId::new(7), &[0xb0, 7, 0]);
+
+        assert_eq!(
+            state.ports().lock()[&port].state.gain,
+            before,
+            "learning threw the fader"
+        );
+    }
+
+    /// A learned mapping then moves what it names, and a pickup fader still has
+    /// to catch up first.
+    #[test]
+    fn a_learned_mapping_moves_its_control_once_it_has_caught_up() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+        let device = MidiDeviceId::new(7);
+
+        state.arm_midi_learn(ControlAddress::Strip(
+            api::ControlTarget::Port { id: port },
+            api::StripControl::Gain,
+        ));
+
+        state.on_midi_message(device, &[0xb0, 7, 100]);
+
+        // The fader ships at unity, so a knob below it is not driving yet.
+        state.on_midi_message(device, &[0xb0, 7, 0]);
+        assert_eq!(state.ports().lock()[&port].state.gain, 1.0, "it jumped");
+
+        // Swept up past unity, it catches and then drives.
+        for value in [40, 80, 127] {
+            state.on_midi_message(device, &[0xb0, 7, value]);
+        }
+
+        state.on_midi_message(device, &[0xb0, 7, 64]);
+
+        let gain = state.ports().lock()[&port].state.gain;
+        assert!(gain < 1.0 && gain > 0.0, "it never caught up, got {gain}");
+    }
+}
