@@ -85,6 +85,40 @@ until the hardware passes where the mix already is, which never moves anything
 unexpectedly and feels broken until you know why. *Close the gap* moves by a
 share of what is left, so the two converge without either jumping.
 
+### Sharing a surface with another machine
+
+**Share**, beside the role, lets livemix on another machine listen to this
+surface. That machine takes it up itself — nothing here names it — and it arrives
+over there with its name still on it, so it can be mapped exactly as it is here.
+
+That is what makes sharing different from wiring a MIDI channel to a peer. A
+wire carries the *events* and nothing about where they came from, and nothing
+can be mapped against a wire. Sharing carries the *device*, which is the only
+form a mapping can name. It is also one-to-many: two mixers can listen to one
+surface, which is the point on a desk with a monitor engineer on it.
+
+Sharing is for surfaces. An instrument crossing a link is wired in the patchbay
+instead — see [Peers](peers) — because its notes are a signal and a signal has
+somewhere to arrive already.
+
+Nothing is carried for a device nobody has taken up, so a machine sharing a
+surface nobody wants spends nothing on it.
+
+### Taking one up
+
+Under **Shared by other machines** in the same tab. **Listen** takes the device
+up; it then behaves like anything else in the list above.
+
+**Drive** is a second thing to ask for, and only one machine may have it: it is
+what tells a motorised fader where the mix is, and two mixers with different
+mixes feeding one surface make its faders fight. The machine that asked first
+holds it, everybody sees who, and it is let go when that machine stops asking or
+its link goes away.
+
+A device you have taken up stays in your list when the machine it is on goes,
+drawn as unavailable — the same as a local device whose cable is out, and for the
+same reason.
+
 ### Motors
 
 A surface with motorised faders has to be told where things are, or it is wrong

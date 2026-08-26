@@ -238,6 +238,32 @@ nothing but a codec.
   crossing a link**. It asserts everything up to it — offers crossing and being
   drawn on both sides. The signal itself is held in `network::engine`'s tests.
 
+## Sharing a device across a link (`crates/livemix/src/peer/sharing.rs`)
+- **Sharing is not wiring.** A wire carries the events and nothing about where
+  they came from; sharing carries the *device* — the events with the identity
+  still on them, which is the only form a mapping can be learned against. It is
+  also one-to-many where a wire is one-to-one.
+- Only a `MidiRole::Surface` is shared. An instrument crossing a link is what a
+  wire is for; one shared this way would arrive with an identity and nowhere to
+  be.
+- **The subscriber stores it and the sharer does not.** `api::Subscription` at
+  `shared[<machine>][<device>]`, keyed by both because a device's number is the
+  sharing machine's own. The sharer keeps a flag and no list of who took it up.
+- **A subscription carries `local`** — the `MidiDeviceId` *this* desk knows the
+  device by, drawn when it is taken up. That is what makes the whole feature
+  small: everything downstream names a device by one of those, so nothing under
+  the link learns the word "peer".
+- **`api::MachineId` is the name both ends hold**, said in the greeting and
+  generated once beside the peer key. `PeerId` is this machine's private name for
+  a link it configured, so the answering end has none — anything stored against
+  the far machine must use the machine id.
+- **Exactly one machine may drive a device.** The claim is the *sharing* end's to
+  grant, restated to every subscriber, and refused on that side as well: a check
+  only where it is asked for is one the asker could be wrong about.
+- What a device says is a `broadcast` in shared state; each link takes a copy and
+  filters it against what that subscriber asked for. Nothing is carried for a
+  device nobody asked for.
+
 ## Incremental Development Workflow
 Loop for any change:
 1. `cargo check --all-features`
