@@ -65,13 +65,6 @@ use super::stream::{Described, Granted};
 /// the channels of the stream fill them from the lowest bit up. Walking this
 /// table in order and taking the set bits is what turns "channel 3 of 6" into
 /// `FC`.
-/// Which channel of its endpoint a port carries, as an index into the stream.
-///
-/// livemix`s own key, like [`api::graph::BACKEND`]: no audio server publishes
-/// it, and it is here because the position in `audio.channel` is what a rule
-/// matches on while the *index* is what a transport is keyed on.
-pub(super) const CHANNEL: &str = "livemix.channel";
-
 const POSITIONS: &[(u32, &str)] = &[
     (SPEAKER_FRONT_LEFT, "FL"),
     (SPEAKER_FRONT_RIGHT, "FR"),
@@ -85,6 +78,13 @@ const POSITIONS: &[(u32, &str)] = &[
     (SPEAKER_SIDE_LEFT, "SL"),
     (SPEAKER_SIDE_RIGHT, "SR"),
 ];
+
+/// Which channel of its endpoint a port carries, as an index into the stream.
+///
+/// livemix's own key, like [`api::graph::BACKEND`]: no audio server publishes
+/// it, and it is here because the position in `audio.channel` is what a rule
+/// matches on while the *index* is what a transport is keyed on.
+pub(super) const CHANNEL: &str = "livemix.channel";
 
 /// What to call each channel of a stream with `channels` channels and this mask.
 ///

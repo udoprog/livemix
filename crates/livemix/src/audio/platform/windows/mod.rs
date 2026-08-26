@@ -196,7 +196,6 @@ impl<'a> AudioBackend<'a> {
     }
 
     /// Run the audio backend, returning when it is asked to shut down.
-    /// Run the audio backend, returning when it is asked to shut down.
     ///
     /// **Two loops, because patching changes what is open.** A binding names an
     /// endpoint, and an endpoint is a stream with an event the wait is built
@@ -279,14 +278,15 @@ impl<'a> AudioBackend<'a> {
             }
 
             loop {
-                // SAFETY: Every handle is owned by something that outlives this
-                // loop — the two doorbells by the caller, the stream events by
-                // `endpoints`.
                 // **A block, where nothing here is going to signal.** Every
                 // handle past the two doorbells belongs to an endpoint that says
                 // when the next block is due; a desk with none of them has only
                 // the wall clock, and a wait with no timeout would sit on it for
                 // ever. See [`Endpoints::timeout`].
+                //
+                // SAFETY: Every handle is owned by something that outlives this
+                // loop — the two doorbells by the caller, the stream events by
+                // `endpoints`.
                 let signalled = unsafe {
                     WaitForMultipleObjects(
                         handles.len() as u32,
