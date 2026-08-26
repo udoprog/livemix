@@ -168,6 +168,29 @@ input[type='range']::-moz-range-thumb {
     &.input-short {
         width: $field-width-sm;
     }
+
+    // **A field a rule is typed into**, in the rules window and in the
+    // inspector's filter alike: the same grammar, the same parser on every
+    // keystroke, so the same field rather than one apiece. Monospace and a step
+    // down, because what is in it is a *statement* — quotes, operators, a
+    // regular expression — and prose type makes `~ "^capture_"` a thing to
+    // squint at. It takes the room it is given, since a rule is as long as it
+    // is and there is no reading one that has scrolled off its own field.
+    &.input-rule {
+        flex: 1;
+        font-family: $monospace-font;
+        font-size: $font-size-sm;
+    }
+
+    // **And what does not parse says so.** It was `border-color`, which this
+    // field has none of — the edge here is `ring`'s inset shadow — so a rule
+    // that did not parse looked exactly like one that did, in the two windows
+    // whose whole job is telling you which it is. Written last so it outranks
+    // `:focus`, which is the state such a field is usually in: what is wrong
+    // with it matters more than that it is being typed into.
+    &.invalid {
+        @include ring($danger-color);
+    }
 }
 
 // **A field joined to a button takes the room the button does not.**

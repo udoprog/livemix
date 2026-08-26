@@ -257,6 +257,7 @@ e2e::harness! {
         a_nodes_name_wraps_inside_the_cap_on_its_column(tutorial),
         the_presses_that_open_a_run_stand_in_a_column_of_their_own(tutorial),
         a_rule_can_be_written_in_the_manual(tutorial),
+        the_inspector_is_narrowed_by_a_rule(tutorial),
         the_patchbay_offers_to_adopt_a_link_somebody_else_made(tutorial),
         a_port_is_one_column_of_the_patchbay_until_it_is_opened(tutorial),
         a_node_is_one_row_of_the_patchbay_until_it_is_opened(tutorial),

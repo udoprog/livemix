@@ -531,7 +531,7 @@ impl Rules {
             <div class="rows rules-rule">
                 <div class="columns columns-center">
                     <input
-                        class={classes!("input-text", "rules-input", parsed.is_err().then_some("invalid"))}
+                        class={classes!("input-text", "input-rule", parsed.is_err().then_some("invalid"))}
                         type="text"
                         spellcheck="false"
                         autocapitalize="off"

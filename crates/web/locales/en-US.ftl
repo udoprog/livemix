@@ -1163,6 +1163,11 @@ inspector-whole-hint = Show this in the inspector, with everything around it
 inspector-node-aside = id { $id }, { $ports } ports
 inspector-port-aside = id { $id }, { $direction }
 
+inspector-filter = Matching
+inspector-filter-hint = Write a rule and the list narrows to what it catches, worked out here exactly as the server works it out. It is the same rule a link is made of, so what you try out is what would be stored.
+inspector-filter-placeholder = node.name = "Scarlett 2i2"
+inspector-filter-none = Nothing in the graph matches this rule.
+
 inspector-bookkeeping = Identifiers
 inspector-bookkeeping-hint = The properties that say which object this is to the audio server rather than anything about what it is: object.serial, object.path, factory.id, client.id, node.id and port.id. Every one of them is on a node and on each of its ports, so they push what actually tells two ports apart down under four lines that are the same everywhere. A rule can still be written against them, which is why they are hidden rather than gone.
 

@@ -23,9 +23,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use api::{GlobalId, GraphNode, GraphPort};
+use api::{GlobalId, GraphNode, GraphPort, Rule};
 use wasm_bindgen::UnwrapThrowExt;
-use web_sys::Element;
+use web_sys::{Element, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::Global;
@@ -44,6 +44,8 @@ pub(crate) enum Msg {
     Add(String, String),
     /// Show the properties that only identify an object, or hide them again.
     SetBookkeeping(bool),
+    /// A keystroke in the field that narrows the list to what a rule catches.
+    Filter(String),
     /// Show one object in the inspector *window*, with everything around it
     /// that a narrowed list is leaving out.
     Whole(GlobalId),
@@ -133,6 +135,22 @@ pub(crate) struct Inspector {
     /// is a mode you turn on to answer one question, and a mode that outlives
     /// the session it was needed in is one nobody remembers turning on.
     bookkeeping: bool,
+    /// What has been typed into the field that narrows the list, and the last
+    /// rule that text parsed to.
+    ///
+    /// **Both, because a rule is typed a character at a time.** `node.name =
+    /// "Fir` is not a rule and never will be, but it is the ordinary state of a
+    /// field somebody is in the middle of using — so the text is what the field
+    /// shows and the *last rule that parsed* is what the list is narrowed by.
+    /// Read as "no rule", every keystroke inside a quoted string would flash the
+    /// whole graph back on screen; read as "matches nothing", the list would
+    /// empty itself under the hand instead. It holds still, and the field says
+    /// `invalid` while it does.
+    ///
+    /// Stored nowhere, like [`Self::bookkeeping`] and the log window's search:
+    /// it is a question somebody asked once.
+    filter: String,
+    rule: Option<Rule>,
 }
 
 /// The properties that say *which* object this is to PipeWire, rather than
@@ -198,6 +216,8 @@ impl Component for Inspector {
             revealed: NodeRef::default(),
             scroll: false,
             bookkeeping: false,
+            filter: String::new(),
+            rule: None,
         };
 
         // A window opened *by* a press that named something starts with it
@@ -267,6 +287,19 @@ impl Component for Inspector {
                 self.bookkeeping = bookkeeping;
                 true
             }
+            Msg::Filter(text) => {
+                // An empty field is no rule at all rather than a rule matching
+                // everything, which is the same answer here and a different one
+                // for the press beside it: there is nothing to give a channel.
+                if text.is_empty() {
+                    self.rule = None;
+                } else if let Ok(rule) = Rule::parse(&text) {
+                    self.rule = Some(rule);
+                }
+
+                self.filter = text;
+                true
+            }
             Msg::Whole(id) => {
                 self.open_windows.inspect(id);
                 false
@@ -285,11 +318,20 @@ impl Component for Inspector {
         // Narrowed to the ports asked for, and to the nodes that own one of
         // them. A node with nothing in scope is not drawn at all: an empty
         // device in a list of what a rule matched would read as a match.
-        let scoped = |node: &GraphNode| match &ctx.props().only {
-            Some(only) => ports
+        //
+        // **A node with no ports at all is still a node**, and the window draws
+        // it (`inspector-no-ports`) — so nothing is narrowed until something is
+        // narrowing. What a rule can reach is a *port*, since that is what a
+        // link is made to and what `matched` reads the node's own properties
+        // through, so a device publishing none is one no rule catches.
+        let scoped = |node: &GraphNode| {
+            if ctx.props().only.is_none() && self.rule.is_none() {
+                return true;
+            }
+
+            ports
                 .values()
-                .any(|port| port.node == node.id && only.contains(&port.id)),
-            None => true,
+                .any(|port| port.node == node.id && self.in_scope(ctx, node, port))
         };
 
         // By what the node is called rather than by id, which is the order the
@@ -310,16 +352,27 @@ impl Component for Inspector {
             if ctx.props().only.is_some() {
                 return Html::default();
             }
-
-            return html! {
-                <p class="config-empty">{self.l10n.text("inspector-empty")}</p>
-            };
         }
 
-        let rows = listed
-            .into_iter()
-            .map(|node| self.node(ctx, node, &ports))
-            .collect::<Html>();
+        // **Which nothing this is.** An empty graph and a rule that caught none
+        // of it are two different answers, and the second one is about something
+        // the reader has just typed: told "nothing is in the graph yet" with
+        // four devices a keystroke away, they would go looking for the fault
+        // anywhere but in the field.
+        let rows = if listed.is_empty() {
+            let empty = if self.rule.is_some() {
+                "inspector-filter-none"
+            } else {
+                "inspector-empty"
+            };
+
+            html! { <p class="config-empty">{self.l10n.text(empty)}</p> }
+        } else {
+            listed
+                .into_iter()
+                .map(|node| self.node(ctx, node, &ports))
+                .collect::<Html>()
+        };
 
         // Embedded, it is part of what is around it: no page padding and no
         // explanation, because the rule above it is the explanation.
@@ -338,6 +391,8 @@ impl Component for Inspector {
                     text={self.l10n.text("inspector-hint")}
                     detail={self.l10n.text("inspector-hint-detail")}
                 />
+
+                {self.filter_row(ctx)}
 
                 <div class="form-field">
                     <label class="form-label">
@@ -358,6 +413,81 @@ impl Component for Inspector {
 }
 
 impl Inspector {
+    /// The field that narrows the list, and what stands beside it.
+    ///
+    /// **It takes a rule, not a search.** This window is the reference a rule is
+    /// written against, so the way to ask "which of these would that rule
+    /// catch" is to write the rule — matched by the very
+    /// [`Rule::is_match`] the server matches with, against the very properties
+    /// listed underneath. A substring search over the drawn text would answer a
+    /// different question and answer it differently: `node.name = "Firefox"`
+    /// finds one device, the word *Firefox* finds every port of it and every
+    /// stream that mentions it.
+    ///
+    /// Parsed on every keystroke and never committed, because nothing here is
+    /// stored: what a rules field commits *to* is a link, and this one has no
+    /// link until the press beside it is given a channel.
+    fn filter_row(&self, ctx: &Context<Self>) -> Html {
+        let oninput = ctx.link().callback(|e: InputEvent| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            Msg::Filter(input.value())
+        });
+
+        // A field holding something that does not parse says so, exactly as the
+        // rules window's does. Empty is not an error: it is the ordinary state
+        // of a window nobody is narrowing.
+        let invalid = !self.filter.is_empty() && Rule::parse(&self.filter).is_err();
+
+        html! {
+            <div class="form-field">
+                <label class="form-label">
+                    {self.l10n.text("inspector-filter")}
+                    <Help text={self.l10n.text("inspector-filter-hint")} />
+                </label>
+
+                <input
+                    class={classes!("input-text", "input-rule", invalid.then_some("invalid"))}
+                    type="text"
+                    spellcheck="false"
+                    autocapitalize="off"
+                    autocomplete="off"
+                    value={self.filter.clone()}
+                    placeholder={self.l10n.text("inspector-filter-placeholder")}
+                    data-test="inspector-filter"
+                    {oninput} />
+            </div>
+        }
+    }
+
+    /// Whether one port is drawn, and by implication whether the node that owns
+    /// it is.
+    ///
+    /// **Two narrowings and not one**, because they answer two different
+    /// people. `only` is what the surface around this list handed it — the
+    /// rules window's matches — and the rule is what whoever is reading it
+    /// typed into the field. Either alone is the ordinary case; both at once
+    /// is a rule being tried out against a list already narrowed to what
+    /// another one caught, and dropping one for the other would be answering a
+    /// question nobody asked.
+    ///
+    /// The rule is matched exactly as the server matches it, against the port's
+    /// properties over its node's ([`api::GraphPort::matched`]) — the same call
+    /// `Rules` makes to say what a stored rule reaches. What is being tried out
+    /// here is therefore the thing that would be stored, not a search over the
+    /// text of a list.
+    fn in_scope(&self, ctx: &Context<Self>, node: &GraphNode, port: &GraphPort) -> bool {
+        if let Some(only) = &ctx.props().only
+            && !only.contains(&port.id)
+        {
+            return false;
+        }
+
+        match &self.rule {
+            Some(rule) => rule.is_match(&port.matched(node)),
+            None => true,
+        }
+    }
+
     /// Whether one row is on show.
     ///
     /// What is held is a set of *toggles*, so this is the starting state with
@@ -494,10 +624,7 @@ impl Inspector {
         let owned = ports
             .values()
             .filter(|port| port.node == id)
-            .filter(|port| match &ctx.props().only {
-                Some(only) => only.contains(&port.id),
-                None => true,
-            })
+            .filter(|port| self.in_scope(ctx, node, port))
             .collect::<Vec<_>>();
 
         let aside = self.l10n.msg(

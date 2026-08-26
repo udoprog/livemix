@@ -521,6 +521,102 @@ pub async fn a_rule_can_be_written_in_the_manual(
     Ok(())
 }
 
+/// **The inspector is narrowed by a rule, not by a search over its text.**
+///
+/// It is the reference a rule is written against, so the way to ask which of
+/// these a rule would catch is to write the rule — matched by the same
+/// `Rule::is_match` the server matches with, against the same properties listed
+/// underneath. A substring search would answer a different question: the rule
+/// finds one device, the word finds every port of it and every stream that
+/// mentions it.
+///
+/// Read on the manual's own inspector, for the reason every other graph test
+/// here is: `e2e::run` starts livemix `without_audio`, so the demo's is the only
+/// graph in the suite.
+#[tracing::instrument(skip_all)]
+pub async fn the_inspector_is_narrowed_by_a_rule(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    let field = format!("{GRAPH_DEMO} [data-test='inspector-filter']");
+    let rows = format!("{GRAPH_DEMO} [data-test='inspector-open']");
+    let invalid = format!("{GRAPH_DEMO} [data-test='inspector-filter'].invalid");
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='port-matching']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["Port matching"]).await?;
+    driver.wait_count(&field, 1).await?;
+
+    // Every node the demo graph publishes, since nothing is narrowing yet.
+    let all = driver.find_all(By::Css(&rows)).await?.len();
+
+    ensure!(
+        all > 1,
+        "the manual's inspector is drawing {all} nodes, so there is nothing here \
+         a filter could narrow"
+    );
+
+    // One of the page's own examples. A rule reaches a *port*, so what is left
+    // is the node owning one that matched and nothing else.
+    let input = driver.find_one_by(&field).await?;
+    input.clear().await?;
+    input.send_keys("application.name = \"Firefox\"").await?;
+
+    driver.wait_count(&rows, 1).await?;
+
+    let left = driver
+        .find_one_by(GRAPH_DEMO)
+        .await?
+        .prop("textContent")
+        .await?;
+
+    ensure!(
+        left.contains("Firefox") && !left.contains("Scarlett"),
+        "the filter left {left:?}, which is not the one node the rule catches"
+    );
+
+    driver
+        .find_one_by(GRAPH_DEMO)
+        .await?
+        .scroll_into_view()
+        .await?;
+    driver.snapshot("inspector-filter").await?;
+
+    // **A rule half typed holds the list still.** Every keystroke inside a
+    // quoted string is a statement that does not parse, and a list that emptied
+    // itself at each of them — or flashed the whole graph back — is one nobody
+    // can type into. The field says which it is instead.
+    input.send_keys("\u{e003}").await?;
+
+    driver.wait_count(&invalid, 1).await?;
+    driver.wait_count(&rows, 1).await?;
+
+    // And emptying it is the way back to the whole graph, which is the half a
+    // list that hid its own field would have no way to reach. A keystroke each,
+    // rather than `clear`: what the list is narrowed by moves on the field's own
+    // input event, and a value set from outside the page does not always raise
+    // one.
+    input.send_keys(&"\u{e003}".repeat(40)).await?;
+
+    driver.wait_count(&rows, all).await?;
+    driver.wait_count(&invalid, 0).await?;
+
+    Ok(())
+}
+
 /// The patchbay demo, and the two states of a cell this test is about.
 const PATCHBAY_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay']";
 

@@ -69,18 +69,11 @@
     padding: $padding 0;
 }
 
-// Monospaced, because a rule is punctuation as much as it is words and because
-// the marker line below it only lines up if both are set in the same cell
-// width.
-.rules-input {
-    flex: 1;
-    font-family: $monospace-font;
-    font-size: $font-size-sm;
-}
-
-.rules-input.invalid {
-    border-color: $danger-color;
-}
+// The field a rule is typed into is `.input-text.input-rule`, in `_input.scss`:
+// it is monospaced because a rule is punctuation as much as it is words and
+// because the marker line below it only lines up if both are set in the same
+// cell width, and the inspector's own filter is the same field for the same
+// reasons.
 
 // The marker sits directly under the field and has to start at the same x, so
 // it carries the input's own horizontal padding and border width. It is
