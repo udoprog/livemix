@@ -912,8 +912,36 @@ impl GraphLinks {
 
         // Two columns of names beside the ticks: which node a row is on, and
         // which of that node's ports it is — three where the backends are being
-        // told apart as well.
-        let width = cols.len() + 2 + usize::from(by_backend);
+        // told apart as well — and a fourth for the presses that open a run out.
+        let by = usize::from(by_backend);
+        let width = cols.len() + 3 + by;
+
+        // **Which column each of those stands in, said outright.**
+        //
+        // A row of this matrix is not always the whole of it: a node opened out
+        // is one row carrying its head and a row per port after that, and those
+        // later rows have nothing but a port's name to put in the run of name
+        // columns. Auto-placement would start each of them at the first column
+        // of the grid, which is where the head it belongs to already is.
+        //
+        // Said here rather than by `.matrix-run`/`.matrix-name`, which pin two
+        // columns at fixed numbers: this matrix has three of them, or four
+        // where there is a backend to tell apart, and only the model knows
+        // which. The openers are the **outermost** of them on either side —
+        // furthest from the ticks — so they read as one column of presses
+        // beside the block of names rather than as a control per name, drifting
+        // with whatever each name happens to be called.
+        let c = cols.len();
+
+        let (acts_col, backend_col, node_col, port_col) = if row_header_right {
+            (c + 3 + by, c + 3, c + 2, c + 1)
+        } else {
+            (1, 2, 2 + by, 3 + by)
+        };
+
+        // Where a name covering both of the columns that name a thing begins,
+        // which is the leftmost of the two whichever way round the matrix is.
+        let span_col = node_col.min(port_col);
 
         // The column heads: our own ports, one band per channel. A stereo port
         // is named once over its pair (see `Column`), so a head down here says
@@ -1045,7 +1073,7 @@ impl GraphLinks {
 
         // The name columns as the header rows see them: every one a filler, and
         // as many as the body below writes.
-        let name_cols = 2 + usize::from(by_backend);
+        let name_cols = 3 + by;
         let fillers = vec![filler.clone(); name_cols];
 
         // The same, with the one that stands beside the ticks made the corner.
@@ -1146,12 +1174,13 @@ impl GraphLinks {
                     <section
                         class={classes!(
                             "matrix-cell",
-                            "matrix-run",
                             "matrix-group-side",
                             "matrix-shade",
                             row_header_right.then_some("matrix-shade-column"),
                         )}
-                        style={format!("grid-row: span {drawn}; {color}")}
+                        style={format!(
+                            "grid-column: {backend_col}; grid-row: span {drawn}; {color}"
+                        )}
                         title={label.clone()}
                     >
                         <span class="graph-node"><span>{label}</span></span>
@@ -1197,6 +1226,26 @@ impl GraphLinks {
 
                 let mut group_rows = Vec::with_capacity(drawn.len());
 
+                // **The press stands in a column of its own, beside the run it
+                // opens.** It used to stand inside the cell carrying the name,
+                // which put it wherever that name ended: a run of devices was a
+                // run of presses at as many different places across the panel as
+                // there were names, and the one thing a column of them is read
+                // by is being able to run a finger down it. Like the head, it is
+                // written into the first row of the group and spans the rest, so
+                // it is one press for the run rather than one per row of it; a
+                // group with nothing to open leaves the cell empty, which is
+                // what keeps the column a column.
+                let mut acts = Some(html! {
+                    <section
+                        class="matrix-cell matrix-acts"
+                        style={format!("grid-column: {acts_col}; grid-row: span {};", drawn.len())}
+                        data-test="graph-actions"
+                    >
+                        {opener}
+                    </section>
+                });
+
                 for (row, endpoints) in drawn.iter().enumerate() {
                     // The head belongs to every row of the group, so it is written
                     // in the first of them and spans the rest. The same rectangle a
@@ -1214,24 +1263,16 @@ impl GraphLinks {
                             <section
                                 class={classes!(
                                     "matrix-cell",
-                                    "matrix-run",
                                     "matrix-group-side",
                                     "matrix-shade",
                                     row_header_right.then_some("matrix-shade-column"),
                                 )}
-                                style={format!("grid-row: span {}; {color}", group.len())}
+                                style={format!(
+                                    "grid-column: {node_col}; grid-row: span {}; {color}",
+                                    group.len(),
+                                )}
                                 data-test="graph-node-head"
                             >
-                                // **Before the name, not after it.** A run of
-                                // devices is read by scanning the edge their
-                                // names end on — which is why `.graph-node` sets
-                                // itself against it and wraps rather than being
-                                // cut — and a control between the name and that
-                                // edge moves the edge for the rows that carry
-                                // one. The column heads put theirs after, since
-                                // a turned name is read the other way and ends
-                                // at the ticks either way.
-                                {opener.clone()}
                                 {name.clone()}
                             </section>
                         }
@@ -1242,9 +1283,10 @@ impl GraphLinks {
                     // there is no port to name beside it — and a cell left empty
                     // in one of two name columns reads as a place the eye has
                     // lost its column, which is the very thing this grid draws
-                    // its greyed crosspoints to avoid. It wears whichever of the
-                    // two classes is *outermost* on this side, since that is the
-                    // one whose column the span begins at.
+                    // its greyed crosspoints to avoid. The span begins at
+                    // whichever of the two is leftmost, which is the node's
+                    // column where the names lead the ticks and the port's where
+                    // they follow.
                     let side = if opened {
                         let label = endpoints[0].port.label();
 
@@ -1253,12 +1295,11 @@ impl GraphLinks {
                                 class={classes!(
                                     "matrix-cell",
                                     "matrix-side",
-                                    "matrix-name",
                                     "matrix-shade",
                                     (!row_header_right).then_some("matrix-shade-column"),
                                     (row > 0).then_some("matrix-shade-row"),
                                 )}
-                                style={color.clone()}
+                                style={format!("grid-column: {port_col}; {color}")}
                                 title={label.clone()}
                                 data-test="graph-row"
                             >
@@ -1273,12 +1314,10 @@ impl GraphLinks {
                                     "matrix-side",
                                     "matrix-group-side",
                                     "matrix-shade",
-                                    if row_header_right { "matrix-name" } else { "matrix-run" },
                                 )}
-                                style={format!("grid-column: span 2; {color}")}
+                                style={format!("grid-column: {span_col} / span 2; {color}")}
                                 data-test="graph-row"
                             >
-                                {opener.clone()}
                                 {name.clone()}
                             </section>
                         }
@@ -1325,20 +1364,25 @@ impl GraphLinks {
                     // without either loop having to know which that is.
                     let backend_head = backend_head.take();
 
+                    // The same, for the group's own two: taken by the first row
+                    // of it, which is the row they span from.
+                    let acts = acts.take();
+
                     // The names are read after the ticks where the signal leaves
                     // livemix towards what they name, and before them where it
-                    // arrives from there — and the backend, which is the outermost
-                    // of them, is furthest from the ticks either way.
+                    // arrives from there — and the presses, which are the
+                    // outermost of them, are furthest from the ticks either way.
                     let cells = if row_header_right {
                         ticks
                             .into_iter()
                             .chain([side])
                             .chain(group_head)
                             .chain(backend_head)
+                            .chain(acts)
                             .collect::<Vec<_>>()
                     } else {
-                        backend_head
-                            .into_iter()
+                        acts.into_iter()
+                            .chain(backend_head)
                             .chain(group_head)
                             .chain([side])
                             .chain(ticks)

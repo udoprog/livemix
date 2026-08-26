@@ -106,24 +106,19 @@
 // So a matrix that names a *run* and then a channel of it says outright which
 // column each of the two stands in. Written against `.matrix` so it outranks
 // the rule above, which is the one it is correcting.
+//
+// **Two columns and no more, which is why this is the routing matrix's alone.**
+// The patchbay has three of them, or four where there is a backend to tell
+// apart, and either way round the ticks; a pin naming a number here could only
+// ever be right for one of those. It writes the column on each cell instead
+// (`GraphLinks::matrix`), which is the same statement made where the count is
+// known.
 .matrix .matrix-row > .matrix-cell.matrix-run {
     grid-column-start: 1;
 }
 
 .matrix .matrix-row > .matrix-cell.matrix-name {
     grid-column-start: 2;
-}
-
-// The same two, at the other end of the row: the patchbay puts the names after
-// the ticks on the side where the signal leaves livemix towards what they name.
-// Counted from the end, since that is the end they are anchored to, and the
-// grid has an explicit template, so the far line is known.
-.matrix.matrix-end .matrix-row > .matrix-cell.matrix-name {
-    grid-column-start: -3;
-}
-
-.matrix.matrix-end .matrix-row > .matrix-cell.matrix-run {
-    grid-column-start: -2;
 }
 
 .matrix-cell {
@@ -142,6 +137,14 @@
     &.route {
         flex-direction: row;
         align-items: center;
+
+        // **In the middle of its row, both ways.** A tick is a square of a
+        // fixed size, so a grid's own `stretch` has nothing to stretch and
+        // leaves it at the start of the cell it was given: a row as tall as a
+        // name that wrapped to three lines put every tick on it up against the
+        // top, reading as a row of ticks that had come loose from the name they
+        // answer to. `justify-self` was already saying this across.
+        align-self: center;
         justify-self: center;
 
         @include control-height;
@@ -189,6 +192,13 @@
     gap: $padding-sm;
 }
 
+// Beside the band, where the band is a channel: a strip's name fills the column
+// it is drawn in, so the controls take what is left of the cell and the name
+// keeps the rest.
+//
+// **The patchbay's do not come through here.** A node's name is capped rather
+// than filling its column, so a press beside one stands wherever that name
+// happens to end — see `.matrix-acts`, which is the column they were moved into.
 .matrix-side,
 .matrix-group-side {
     &:has(> .matrix-actions) {
@@ -207,6 +217,22 @@
             min-width: 0;
         }
     }
+}
+
+// **A column of presses, outside the block of names on whichever side of the
+// ticks that block is.** The patchbay's openers stood inside the name cell, so
+// where each of them was drawn was decided by whatever its own device is called
+// — and a name here is capped and wraps, so the run of them was a run of
+// presses scattered across the width of the column. What a column of controls
+// is read by is one edge to run a finger down, which is the same argument the
+// names themselves are set against one edge for.
+//
+// Which column that is is written on the cell, since only the model knows how
+// many columns of names this matrix has; see `GraphLinks::matrix`. The cell
+// carries no colour: the run of names is the rectangle the node's colour draws,
+// and a press standing outside it is a press and not part of the name.
+.matrix-acts {
+    align-items: center;
 }
 
 // **An effect on a line of the matrix is the slot its own strip's rail draws.**
@@ -599,6 +625,13 @@
     // box in the cell (against `.matrix-group-side`'s `center`, since the cell
     // is a column and that is its horizontal axis); `text-align` sets the lines
     // inside a box that is narrower than the cap whenever the last line is.
+    //
+    // **Which is only true while the cell is a column.** A head carrying the
+    // opener beside the name was turned on its side to hold the pair, and the
+    // same `flex-end` then read as *the bottom*: a name standing in a run of six
+    // ports sat on the last of them rather than beside the middle of the run.
+    // The press stands in a column of its own now (`.matrix-acts`), so the cell
+    // is a column again and the cross axis is across, which is what this says.
     align-self: flex-end;
     text-align: right;
 

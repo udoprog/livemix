@@ -999,3 +999,139 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
 
     Ok(())
 }
+
+/// **The press that opens a run stands in a column of its own, and everything
+/// on a row stands in the middle of it.**
+///
+/// The two go together because they are the same fault: a name here is capped
+/// and wraps, so a row is as tall as whatever its device is called and as wide
+/// as however much of the cap that name used. A press drawn inside the name
+/// cell was therefore at a different place on every row — a run of devices was
+/// a run of presses scattered across the column, and the one thing a column of
+/// controls is read by is being able to run a finger down it. A tick left at the
+/// top of a row two lines tall came loose from the name it answers to in the
+/// same way.
+///
+/// Read on the manual's own patchbay, for the reason the test above is: the
+/// suite's livemix runs `without_audio`, so this is the only graph there is to
+/// draw, and one of its devices is deliberately named at a line's length.
+#[tracing::instrument(skip_all)]
+pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const ACTS: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                        [data-test='graph-actions']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='port-matching']")
+        .await?
+        .click()
+        .await?;
+
+    // Three nodes publish into this side, so three rows, three cells in the
+    // column of presses, and three presses in them.
+    driver.wait_count(DEMO_ROW, 3).await?;
+    driver.wait_count(ACTS, 3).await?;
+    driver.wait_count(OPEN_NODE, 3).await?;
+
+    driver.find_all(By::Css(DEMO_ROW)).await?[0]
+        .scroll_into_view()
+        .await?;
+    driver.snapshot("patchbay-openers").await?;
+
+    let acts = driver.find_all(By::Css(ACTS)).await?;
+    let names = driver.find_all(By::Css(DEMO_ROW)).await?;
+    let presses = driver.find_all(By::Css(OPEN_NODE)).await?;
+
+    // One column: every cell at the same place across, and the same width. A
+    // press *inside* a name cell passes neither, since what decides where it
+    // lands is how much of the cap that name used.
+    let first = acts[0].rect().await?;
+
+    for cell in &acts {
+        let rect = cell.rect().await?;
+
+        ensure!(
+            (rect.x - first.x).abs() <= 1.0 && (rect.width - first.width).abs() <= 1.0,
+            "a press stands at {}px in a {}px cell where the first stands at \
+             {}px in a {}px one, so they are not one column",
+            rect.x,
+            rect.width,
+            first.x,
+            first.width
+        );
+    }
+
+    // And outside the block of names rather than in it: this side reads names
+    // first, so the presses are the leftmost thing on the row.
+    for (cell, name) in acts.iter().zip(&names) {
+        let cell = cell.rect().await?;
+        let name = name.rect().await?;
+
+        ensure!(
+            cell.x + cell.width <= name.x + 1.0,
+            "the press column reaches {}px and the names begin at {}px, so the \
+             presses are inside the names rather than beside them",
+            cell.x + cell.width,
+            name.x
+        );
+    }
+
+    // Each of them beside the middle of the run it opens, which is the half a
+    // cell of its own does not settle by itself: a name that wrapped to two
+    // lines left the press it stood beside sitting on the last of them.
+    for (press, name) in presses.iter().zip(&names) {
+        let press = press.rect().await?;
+        let name = name.rect().await?;
+
+        let (press, name) = (
+            press.y + press.height / 2.0,
+            name.y + name.height / 2.0,
+        );
+
+        ensure!(
+            (press - name).abs() <= 1.0,
+            "a press is centred at {press}px beside a name centred at {name}px, \
+             so it is not standing beside the middle of its row"
+        );
+    }
+
+    // The ticks likewise. Three columns while every port is collapsed, so the
+    // ticks come three to a row in the order the rows are drawn in.
+    let ticks = driver.find_all(By::Css(DEMO_TICK)).await?;
+
+    ensure!(
+        ticks.len() == names.len() * 3,
+        "the matrix drew {} ticks over {} rows, so they are not three to a row",
+        ticks.len(),
+        names.len()
+    );
+
+    for (row, name) in names.iter().enumerate() {
+        let name = name.rect().await?;
+        let middle = name.y + name.height / 2.0;
+
+        for column in 0..3 {
+            let tick = ticks[row * 3 + column].rect().await?;
+            let tick = tick.y + tick.height / 2.0;
+
+            ensure!(
+                (tick - middle).abs() <= 1.0,
+                "a tick is centred at {tick}px on a row centred at {middle}px, \
+                 so it is standing at the top of a row taller than itself"
+            );
+        }
+    }
+
+    Ok(())
+}
