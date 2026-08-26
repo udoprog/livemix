@@ -72,12 +72,30 @@ are patched to. Wiring either is one tick.
 Nothing is set up at the other end. A machine offers the ports it has and waits
 to see what somebody wires to them, the same way a keyboard does.
 
-Only MIDI crosses a link today, so only MIDI channels are offered. Audio is a
-later question, and until it is answered an audio channel is not on the box at
-all — which is better than a port that goes quiet the moment you wire it.
+Audio channels are offered too, with one condition: both machines have to be
+running at the same sample rate. There is no resampler on a link, and audio taken
+at one rate and played at another is the same audio slightly flat and slowly
+falling behind — so a channel at a rate this machine is not running is simply not
+drawn, which is easier to act on than a port that is drawn and sounds wrong.
 
 The wire is stored as a rule, like every other patch, so it comes back when the
 peer does and it survives a restart of either machine.
+
+## Audio, and what a link cannot fix
+
+Two machines keep time by two crystals and neither is correcting the other, so
+audio across a link drifts: one produces blocks a shade faster than the other
+plays them, and sooner or later a block has to give.
+
+livemix lets it give, and says so. One end runs ahead and a block is dropped;
+the other runs ahead and a block is missing, which shows up in the health
+reading like any other dropout. It does **not** repeat the previous block to
+cover the gap — that would be audio the far machine never sent, and it would
+sound like the music rather than like a fault.
+
+How often depends on how far apart the two clocks are, which is a property of the
+machines and not of livemix. On a link you are monitoring through, wire the
+machines to the same clock if you can.
 
 ## A machine that only carries
 

@@ -283,6 +283,19 @@ nothing but a codec.
   counters see must be the order the network would have delivered — otherwise one
   reorder is counted as a loss *and* a late arrival. Depth is in runs, zero by
   default, and only worth setting where datagrams are.
+- **Audio crosses as blocks on the same path a run of MIDI takes.** The
+  handover is sized for one block (`Messages::with_message`); samples are
+  written and read explicitly rather than cast, because two machines need not
+  agree about byte order and the ring promises no alignment.
+- **An offer carries a rate, and one at a rate this desk is not running is
+  refused** — a port that is not drawn, since there is no resampler on this path.
+- **One block per cycle, and a block that does not fit is refused rather than
+  cut**: a short block is a click, not quieter audio.
+- **Drift is admitted, not corrected.** Sender ahead drops; receiver ahead is a
+  `Delivery::Missed`, counted as the xrun it is. A missing block is *never*
+  duplicated: repeated audio sounds like the material, and a gap sounds like the
+  fault it is. `Inactive` vs `Missed` is how a starting stream is told from a
+  failing one.
 - **A quiet link has nothing to notice with**, so one that has said nothing
   lately sends an empty datagram, and one that hears nothing for `fast::WINDOW`
   goes back to the control socket and says so on the peer row. Never silently.
