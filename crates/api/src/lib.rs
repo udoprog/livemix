@@ -74,6 +74,9 @@ pub use self::graph::{GlobalId, GraphNode, GraphPort, Periods, Props, Role};
 
 pub mod fader;
 
+mod control;
+pub use self::control::{ControlAddress, StripControl};
+
 api::define! {
     pub type UpdateState;
     impl Endpoint for UpdateState {

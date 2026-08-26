@@ -23,6 +23,18 @@ pub(crate) use self::shared::{
 /// clock, which is what a settings page needs whichever backend is running.
 pub(crate) use self::shared::ClockSettings;
 
+// The other half of `web::components::control`: moving a control the server was
+// only told the name of. A second inherent impl on `SharedState`, so it reads as
+// what it is — one more thing shared state can be asked to do — rather than as a
+// layer over it.
+//
+// Its one caller is a MIDI binding, which does not exist yet. Landed ahead of it
+// because it is the groundwork the whole of that work stands on and it is
+// testable on its own — which it is, against the model, in the module's own
+// tests.
+#[allow(dead_code, reason = "called by a MIDI binding once there are any")]
+mod control;
+
 mod client;
 use self::client::ClientNotify;
 pub(crate) use self::client::{ClientEvent, SharedClient};

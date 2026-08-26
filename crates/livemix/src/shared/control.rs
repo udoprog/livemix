@@ -1,0 +1,267 @@
+//! Moving a control the server was only told the *name* of.
+//!
+//! **This is the server's half of a pair, and the other half is in the
+//! browser.** `web::components::control::write_strip` does the same job against
+//! the browser's own model; the two really are one decision made against two
+//! copies of the mixer, and they have to agree — a mapping that moved a fader
+//! and a press that moved the same fader must end in the same request.
+//!
+//! # Why there are two at all
+//!
+//! They read different things. The browser holds what it was last broadcast and
+//! sends a request; the server holds the model itself and writes it. Sharing one
+//! function would mean an abstraction over "somewhere a fader's current value
+//! can be read", which is two trait impls and an indirection to save a dozen
+//! lines that are mostly a `match` either way.
+//!
+//! What is *not* duplicated is the thing that matters: the address
+//! ([`api::ControlAddress`]) and the units. A position here means exactly what a
+//! position means there, because both go through [`crate::mixer`]'s and
+//! `web::gain`'s shared conversions and neither invents one.
+//!
+//! # Why the server needs it
+//!
+//! A MIDI mapping is a stored address acted on with no browser necessarily
+//! connected. A fader moved on a control surface has to move the mix whether or
+//! not anybody has a tab open, so resolving an address cannot be something only
+//! a browser can do.
+
+use api::{ControlAddress, ControlTarget, StripControl, TrackTarget};
+
+use super::SharedState;
+
+/// The full travel of a fader, in the integer steps an address is moved in.
+///
+/// The same number `web::gain::FADER_STEPS` is, and for the same reason it is a
+/// number at all: a position is an integer so that a knob, a MIDI controller and
+/// a stored cell all step the same distance, and converting to a gain is one
+/// function rather than one per caller.
+pub(crate) const FADER_STEPS: u32 = 1000;
+
+/// Trim runs from -20 dB to +40 dB in tenths of a decibel; see
+/// `web::gain::TRIM_MIN`.
+const TRIM_MIN: i32 = -200;
+const TRIM_MAX: i32 = 400;
+const TRIM_PER_DB: f32 = 10.0;
+
+/// Balance runs from hard left to hard right in a hundred steps each way.
+const BALANCE_MIN: i32 = -100;
+const BALANCE_MAX: i32 = 100;
+
+impl SharedState<'_> {
+    /// Move one control to `position`, whatever and wherever it is.
+    ///
+    /// **What it is beside is read now**, out of the model, rather than carried
+    /// in by the caller. Gain, mute and solo travel together in one write, so a
+    /// mute applied against a gain that has since moved would put the fader
+    /// back — the same failure the browser's half documents, and the reason
+    /// neither of them takes a snapshot.
+    ///
+    /// A control its strip does not carry does nothing: a DCA has no trim, an
+    /// input has no monitor. Silently, because a mapping naming one is a mapping
+    /// made against a strip that has since changed, and there is nobody at the
+    /// far end of a MIDI cable to tell.
+    pub(crate) fn apply_control(&self, address: ControlAddress, position: i32) {
+        let ControlAddress::Strip(target, control) = address else {
+            // A plugin parameter is not resolvable here yet: what a key means is
+            // a fact about the plugin's *descriptor*, and the descriptor tables
+            // live in the browser. See the module docs.
+            return;
+        };
+
+        match control {
+            StripControl::Gain => {
+                let gain = gain_at(position);
+                self.update_state(target, |s| s.gain = gain);
+            }
+            StripControl::Mute => {
+                let mute = position != 0;
+                self.update_state(target, |s| s.mute = mute);
+            }
+            StripControl::Solo => {
+                let solo = position != 0;
+                self.update_state(target, |s| s.solo = solo);
+            }
+            StripControl::SoloSafe => self.set_solo_safe(target, position != 0),
+            StripControl::Trim => {
+                if let ControlTarget::Port { id } = target {
+                    let knob = position.clamp(TRIM_MIN, TRIM_MAX);
+                    self.set_port_trim(id, trim_to_gain(knob));
+                }
+            }
+            StripControl::Balance => {
+                let knob = position.clamp(BALANCE_MIN, BALANCE_MAX);
+                let balance = knob as f32 / BALANCE_MAX as f32;
+
+                match target {
+                    ControlTarget::Port { id } => self.set_port_balance(id, balance),
+                    ControlTarget::Bus { id } => self.set_bus_balance(id, balance),
+                    ControlTarget::BusInput { bus, port } => {
+                        self.set_bus_input_balance(bus, port, balance)
+                    }
+                    // A DCA carries no signal, so it has no sides to sit
+                    // between.
+                    ControlTarget::Dca { .. } => {}
+                }
+            }
+            StripControl::Polarity(channel) => {
+                if let ControlTarget::Port { id } = target {
+                    // Read out and the lock given up before writing, since the
+                    // write applies to the same model: only this channel's bit
+                    // moves, and the other channel's is whatever it was.
+                    let polarity = {
+                        let ports = self.ports().lock();
+
+                        let Some(port) = ports.get(&id) else {
+                            return;
+                        };
+
+                        port.polarity
+                    };
+
+                    // A switch, so the position says which way rather than by
+                    // how much: anything non-zero is inverted.
+                    self.set_port_polarity(id, polarity.with(channel, position != 0));
+                }
+            }
+            StripControl::Analyze => match target {
+                ControlTarget::Port { id } => self.set_port_analyze(id, position != 0),
+                ControlTarget::Bus { id } => self.set_bus_analyze(id, position != 0),
+                ControlTarget::BusInput { bus, port } => {
+                    self.set_bus_input_analyze(bus, port, position != 0)
+                }
+                ControlTarget::Dca { .. } => {}
+            },
+            StripControl::Monitor => {
+                if let ControlTarget::Port { id } = target {
+                    self.set_port_monitor(id, position != 0);
+                }
+            }
+            StripControl::Record => {
+                let track = match target {
+                    ControlTarget::Port { id } => TrackTarget::Port { id },
+                    ControlTarget::Bus { id } => TrackTarget::Bus { id },
+                    // A send is a route rather than a strip, and a DCA carries
+                    // no signal: neither is something a take can be made of.
+                    ControlTarget::BusInput { .. } | ControlTarget::Dca { .. } => return,
+                };
+
+                self.set_strip_record(track, position != 0);
+            }
+            // Where a strip's meter reads is a point rather than a level, and
+            // the four of them are not a travel a controller can sweep: a knob
+            // turned a third of the way would land between two of them. Left to
+            // the surface, which offers them as a choice.
+            StripControl::Tap => {}
+        }
+    }
+}
+
+/// A fader position as a linear gain.
+///
+/// The same curve `web::gain::to_gain` draws, which is what makes a MIDI fader
+/// and the one on screen land in the same place: squared, so the travel is
+/// coarse at the top where a decibel is small and fine at the bottom where it is
+/// not.
+fn gain_at(position: i32) -> f32 {
+    let t = (position.clamp(0, FADER_STEPS as i32) as f32) / FADER_STEPS as f32;
+    t * t
+}
+
+/// A trim knob position, in tenths of a decibel, as a linear gain.
+fn trim_to_gain(knob: i32) -> f32 {
+    let db = knob as f32 / TRIM_PER_DB;
+    10f32.powf(db / 20.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use api::{ControlAddress, ControlTarget, StripControl};
+
+    use crate::config::Config;
+    use crate::shared::Shared;
+
+    /// **An address moves the control it names**, which is the whole of what the
+    /// server needs from one: a MIDI mapping is a stored token, and a fader
+    /// moved on a desk has to move the mix with no browser connected.
+    #[test]
+    fn an_address_moves_the_fader_it_names() {
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+        let target = ControlTarget::Port { id: port };
+
+        // Full travel, which is unity.
+        state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 1000);
+        assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
+
+        // Half way, which is a quarter of the power: the travel is squared, so a
+        // MIDI fader lands where the one on screen does.
+        state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 500);
+        assert_eq!(state.ports().lock()[&port].state.gain, 0.25);
+
+        // And nothing at all.
+        state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 0);
+        assert_eq!(state.ports().lock()[&port].state.gain, 0.0);
+    }
+
+    /// **Moving one of the three does not disturb the other two.**
+    ///
+    /// Gain, mute and solo are written together, so a mute applied against a
+    /// stale gain would put the fader back — the documented failure the browser
+    /// half carries the same note about. Reading the model at the moment of the
+    /// write is what prevents it, and this is what says so.
+    #[test]
+    fn a_mute_does_not_put_the_fader_back() {
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+        let target = ControlTarget::Port { id: port };
+
+        state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 500);
+        state.apply_control(ControlAddress::Strip(target, StripControl::Mute), 1);
+
+        let held = state.ports().lock()[&port].state;
+        assert_eq!(held.gain, 0.25, "the mute restated a stale gain");
+        assert!(held.mute);
+
+        // And unmuting leaves it where it was.
+        state.apply_control(ControlAddress::Strip(target, StripControl::Mute), 0);
+
+        let held = state.ports().lock()[&port].state;
+        assert_eq!(held.gain, 0.25);
+        assert!(!held.mute);
+    }
+
+    /// A control its strip does not carry does nothing, rather than doing
+    /// something to the wrong strip.
+    ///
+    /// A mapping naming one is a mapping made against a strip that has since
+    /// changed — a stereo port narrowed to mono, a take removed — and there is
+    /// nobody at the far end of a MIDI cable to tell.
+    #[test]
+    fn a_control_a_strip_does_not_carry_does_nothing() {
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_bus(api::Kind::Stereo, api::Signal::Audio);
+        let bus = *state.buses().lock().keys().next().unwrap();
+        let target = ControlTarget::Bus { id: bus };
+
+        let before = state.buses().lock()[&bus].state.gain;
+
+        // A bus has no trim and no monitor: both are the head of a *capture*
+        // strip, and a bus is a mix.
+        state.apply_control(ControlAddress::Strip(target, StripControl::Trim), 200);
+        state.apply_control(ControlAddress::Strip(target, StripControl::Monitor), 1);
+
+        assert_eq!(state.buses().lock()[&bus].state.gain, before);
+    }
+}
