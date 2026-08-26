@@ -30,7 +30,7 @@ use crate::state::{Change, Entry, GlobalTimings, Listener, use_changes};
 use crate::theme::ThemeConfig;
 use crate::ui::{
     Carried, Carry, ContextMenu, ErrorBox, GraphFilter, LanguageSelector, OpenWindows, PortalHost,
-    Press, RoutingFilter, SessionSelector, WindowKind, WindowManager,
+    Press, RoutingFilter, SessionSelector, Ticker, WindowKind, WindowManager,
 };
 
 use self::components::{
@@ -67,6 +67,11 @@ enum Msg {
     /// worth distinguishing: the three kept decoded here are read back out of
     /// the model together.
     ConfigChanged,
+    /// What livemix is waiting to learn moved, from wherever: this browser
+    /// armed it, or another one did.
+    MidiLearnChanged,
+    /// The arming has been up long enough. See [`App::midi_lapse`].
+    MidiLearnLapsed,
     /// Change what the mixer is showing, and remember it.
     SetMixConfig(MixConfigs),
     /// Unlock or lock one mixer for rearranging.
@@ -270,6 +275,22 @@ struct App {
     /// because dropping a listener is how you stop watching.
     #[allow(dead_code)]
     config: Listener<Change<ConfigKey>>,
+    /// Watches what livemix is waiting to learn, so the clock below can be
+    /// started and stopped with it.
+    #[allow(dead_code)]
+    midi_learn: Listener<()>,
+    /// The clock that gives an arming up.
+    ///
+    /// **The server checks its own timeout on the way out of an arming**, which
+    /// is right there and no use here: on a desk with no control surface plugged
+    /// in nothing ever asks, so a control armed and walked away from would go on
+    /// saying it was waiting. The browser is the thing with a clock and a
+    /// redraw, so it runs the same one over its own copy; see
+    /// [`api::MIDI_LEARN_TIMEOUT_MS`].
+    ///
+    /// `None` whenever nothing is armed, which is also how it is stopped:
+    /// dropping the ticker is what stops the browser calling it.
+    midi_lapse: Option<Ticker>,
     open: bool,
     /// Whether the machine's own state has been stated. `Started` closes the
     /// connect.
@@ -686,6 +707,7 @@ impl Component for App {
         // decoded here would only ever move on somebody else's edit, and the
         // surface that made the change would be the one place it did not reach.
         let config = global.on_config(link.callback(|_| Msg::ConfigChanged));
+        let midi_learn = global.on_midi_learn(link.callback(|()| Msg::MidiLearnChanged));
 
         Self {
             service,
@@ -695,6 +717,8 @@ impl Component for App {
             output_samples,
             spectra,
             config,
+            midi_learn,
+            midi_lapse: None,
             open: matches!(state_current, ws::State::Open),
             started: false,
             stated: false,
@@ -2136,6 +2160,34 @@ impl Component for App {
                 true
             }
             Msg::ConfigChanged => self.reload_configs(),
+            // Started and stopped by what it is timing, so an arming re-aimed at
+            // another control gets the whole timeout rather than the tail of the
+            // last one's — which is what somebody re-aiming it is asking for.
+            //
+            // Nothing is redrawn here: whoever draws the control is watching the
+            // same topic that woke this.
+            Msg::MidiLearnChanged => {
+                let armed = self.global.midi_learn().borrow().is_some();
+
+                self.midi_lapse = armed.then(|| {
+                    Ticker::every(ctx, api::MIDI_LEARN_TIMEOUT_MS as i32, || {
+                        Msg::MidiLearnLapsed
+                    })
+                });
+
+                false
+            }
+            // The clock is dropped by the write below, which clears the arming
+            // and comes back through `MidiLearnChanged` — so this fires once
+            // however long it is left.
+            Msg::MidiLearnLapsed => {
+                if self.global.midi_learn().borrow().is_some() {
+                    *self.global.midi_learn().borrow_mut() = None;
+                    self.global.midi_learn_changed();
+                }
+
+                false
+            }
             Msg::SetMixConfig(mix) => {
                 if *self.mix == mix {
                     return false;

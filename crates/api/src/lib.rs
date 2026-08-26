@@ -6510,6 +6510,22 @@ pub struct SetMidiLearnRequest {
     pub control: Option<ControlAddress>,
 }
 
+/// How long an arming lasts before it lapses, in milliseconds.
+///
+/// Long enough to reach the hardware and move something, short enough that a
+/// desk somebody walked away from is not still waiting. A control surface sends
+/// a clock twenty-four times a beat, so "until something arrives" is not a
+/// timeout at all — it is the next tick.
+///
+/// **Here rather than only on the server, because both ends have to keep it.**
+/// The server checks it on the way out of an arming, which is right there and
+/// wrong for a browser: nothing asks on a desk with no surface plugged in, so a
+/// control armed and walked away from would go on saying it was waiting for
+/// something that is never going to send anything. So the browser runs the same
+/// clock over its own copy — started when it hears, a few milliseconds after the
+/// server's, which is the safe direction for the two to differ in.
+pub const MIDI_LEARN_TIMEOUT_MS: u64 = 30_000;
+
 /// What livemix is waiting to learn, if anything.
 ///
 /// Broadcast so that a browser can draw the control as waiting — and so that a

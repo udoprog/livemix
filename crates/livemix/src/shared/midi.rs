@@ -32,11 +32,10 @@ use super::SharedState;
 
 /// How long an arming lasts before it lapses.
 ///
-/// Long enough to reach the hardware and move something, short enough that a
-/// desk somebody walked away from is not still waiting. A control surface sends
-/// a clock twenty-four times a beat, so "until something arrives" is not a
-/// timeout at all — it is the next tick.
-pub(crate) const LEARN_TIMEOUT: Duration = Duration::from_secs(30);
+/// [`api::MIDI_LEARN_TIMEOUT_MS`]'s, because the browser runs the same clock
+/// over its own copy and two timeouts for one arming is one of them being wrong.
+/// Why it is a timeout at all is stated there.
+pub(crate) const LEARN_TIMEOUT: Duration = Duration::from_millis(api::MIDI_LEARN_TIMEOUT_MS);
 
 /// What livemix is waiting to hear, and until when.
 #[derive(Debug, Clone, Copy)]
