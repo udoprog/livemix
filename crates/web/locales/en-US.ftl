@@ -205,6 +205,11 @@ midi-device-absent = This device is not plugged in. It is remembered, and comes 
 # hover.
 midi-feedback = Motors
 midi-feedback-hint = Tell this surface where the controls it drives actually are, so a motorised fader moves when the mix does. Leave it off for a surface with nothing to move, and for one that echoes what it is sent: that one will fight the mix it is driving.
+# One word for the same reason Motors is one, and the sentence is the hover.
+# "Share" rather than "advertise": what it does is let other machines use this
+# device, and advertise reads as marketing.
+midi-advertise = Share
+midi-advertise-hint = Let livemix on other machines listen to this device. They subscribe to it themselves and it arrives with its name still on it, so a control surface shared this way can be mapped over there exactly as it is here. Nothing is carried for a device nobody has taken up.
 midi-role-surface = Control surface
 midi-role-port = Instrument
 mix-add-signal = What does it carry?

@@ -237,6 +237,8 @@ pub(crate) enum Msg {
     SetMidiRole(api::MidiDeviceId, api::MidiRole),
     /// Whether livemix tells one device where its controls are.
     SetMidiFeedback(api::MidiDeviceId, bool),
+    /// Whether a machine on the far end of a link may listen to one device.
+    SetMidiAdvertise(api::MidiDeviceId, bool),
     /// One field of the peer being typed in.
     SetPeerDraft(PeerField, String),
     /// Write the peer being typed in, and clear the fields.
@@ -887,6 +889,11 @@ impl Component for Settings {
                     // Off until somebody says the hardware has something to
                     // move; see `api::MidiDevice::feedback`.
                     feedback: false,
+                    // And off until somebody says other machines may listen to
+                    // it. Naming a device here is telling *this* desk about it;
+                    // handing it to whoever is on the network is a second thing
+                    // to say, and it is said in the row rather than assumed.
+                    advertise: false,
                 };
 
                 if let Some(payload) = device.encode() {
@@ -905,6 +912,14 @@ impl Component for Settings {
                 }
 
                 device.role = role;
+                true
+            }),
+            Msg::SetMidiAdvertise(id, advertise) => self.edit_midi_device(id, |device| {
+                if device.advertise == advertise {
+                    return false;
+                }
+
+                device.advertise = advertise;
                 true
             }),
             Msg::SetMidiFeedback(id, feedback) => self.edit_midi_device(id, |device| {
@@ -2495,6 +2510,28 @@ impl Settings {
                 }
             });
 
+            // On either role, unlike feedback: what a machine on the far end of
+            // a link may listen to is a question about the device rather than
+            // about what this desk does with it. A port advertised is a keyboard
+            // another mixer can take as a source; a surface advertised is one
+            // another mixer can be driven from.
+            let advertise = {
+                let on = device.advertise;
+                let toggle = link.callback(move |_: MouseEvent| Msg::SetMidiAdvertise(id, !on));
+
+                html! {
+                    <button
+                        class={classes!("btn", on.then_some("pressed"))}
+                        data-test="midi-advertise"
+                        aria-pressed={on.to_string()}
+                        title={self.l10n.text("midi-advertise-hint")}
+                        onclick={toggle}
+                    >
+                        {self.l10n.text("midi-advertise")}
+                    </button>
+                }
+            };
+
             let roles = api::MidiRole::ALL.into_iter().map(|which| {
                 let role = role.clone();
 
@@ -2527,6 +2564,7 @@ impl Settings {
                     <span class="form-value segmented">
                         {for roles}
                         {feedback}
+                        {advertise}
 
                         <button
                             class="btn"

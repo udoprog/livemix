@@ -105,6 +105,8 @@ struct Stored<'de> {
     role: MidiRole,
     #[musli(default, skip_encoding_if = is_default)]
     feedback: bool,
+    #[musli(default, skip_encoding_if = is_default)]
+    advertise: bool,
 }
 
 /// One device this desk listens to, and as what.
@@ -128,6 +130,24 @@ pub struct MidiDevice {
     /// Only a device in the [`MidiRole::Surface`] role has anything to be told:
     /// a port is a channel, and what a channel carries is the mix's business.
     pub feedback: bool,
+    /// Whether any machine on the far end of any link may listen to this device.
+    ///
+    /// **Not a route, and the difference is the whole reason both exist.**
+    /// Wiring a MIDI port to a peer is a push to one named destination, and what
+    /// arrives is a *signal* — the events, and nothing about where they came
+    /// from. This says instead that whoever wants it may subscribe, and what
+    /// arrives is a *device*: the events with the identity still on them, which
+    /// is the only form a mapping can be learned against.
+    ///
+    /// It names no peer and no destination, which is what makes it
+    /// one-to-many: two mixers listening to one control surface is the monitor
+    /// engineer's desk, and a wire would have to be drawn twice to say it.
+    ///
+    /// The advertisement is **live**: it goes out when a link comes up and it is
+    /// withdrawn when the flag is cleared. What is stored is the flag here and a
+    /// subscription over there — the advertising end offers and forgets, and
+    /// carries nothing for a device nobody has subscribed to.
+    pub advertise: bool,
 }
 
 impl MidiDevice {
@@ -177,6 +197,7 @@ impl MidiDevice {
             name: stored.name.map(str::to_owned),
             role: stored.role,
             feedback: stored.feedback,
+            advertise: stored.advertise,
         })
     }
 
@@ -189,6 +210,7 @@ impl MidiDevice {
             name: self.name.as_deref(),
             role: self.role,
             feedback: self.feedback,
+            advertise: self.advertise,
         })
     }
 }
@@ -203,6 +225,7 @@ mod tests {
             name: Some("Keys".to_owned()),
             role: MidiRole::Surface,
             feedback: true,
+            advertise: true,
         }
     }
 
@@ -229,6 +252,7 @@ mod tests {
             name: Some("Keys"),
             role: MidiRole::Surface,
             feedback: false,
+            advertise: false,
         })
         .unwrap();
 
@@ -246,10 +270,33 @@ mod tests {
             name: None,
             role: MidiRole::Surface,
             feedback: false,
+            advertise: false,
         })
         .unwrap();
 
         assert_eq!(MidiDevice::decode(&value), None);
+    }
+
+    /// **A device nobody said to share is not shared.** The flag is absent from
+    /// every row written before it existed, and the answer for those has to be
+    /// no: a mixer that came back from an upgrade handing its control surface to
+    /// whoever was on the network would be livemix deciding that on somebody's
+    /// behalf, silently, on a machine they had already set up.
+    #[test]
+    fn a_device_nobody_said_to_share_is_not_shared() {
+        let value = crate::value_of(&Stored {
+            version: VERSION,
+            rule: Some("node.name = \"x\""),
+            name: None,
+            role: MidiRole::Surface,
+            feedback: true,
+            advertise: false,
+        })
+        .unwrap();
+
+        // Written without it at all, which is what `skip_encoding_if` makes of a
+        // `false`: the row an older build wrote is byte-for-byte this one.
+        assert!(!MidiDevice::decode(&value).unwrap().advertise);
     }
 
     /// The role defaults to the one that does something. A row written before
@@ -266,6 +313,7 @@ mod tests {
             name: None,
             role: MidiRole::default(),
             feedback: false,
+            advertise: false,
         })
         .unwrap();
 

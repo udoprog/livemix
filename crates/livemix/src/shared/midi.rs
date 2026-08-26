@@ -414,6 +414,7 @@ mod tests {
                 name: None,
                 role,
                 feedback: false,
+                advertise: false,
             };
 
             let payload = device.encode().unwrap();
