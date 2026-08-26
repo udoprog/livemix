@@ -74,6 +74,8 @@ mod pipewire;
 #[path = "platform/windows/mod.rs"]
 mod windows;
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use api::{AudioBackendKind, AudioBackendStatus, Availability};
 
@@ -159,6 +161,12 @@ pub(crate) enum AudioBackend<'a> {
 impl<'a> AudioBackend<'a> {
     /// Start `kind`, or the preferred backend where none was named.
     ///
+    /// `engine` is the network's side of every link, and what a backend does
+    /// with it is wire a peer's stream into the port a rule says it feeds. Handed
+    /// to every backend that has a graph to wire — which is why a build with none
+    /// takes it and drops it, rather than every caller learning which targets
+    /// have one.
+    ///
     /// **A kind this build does not contain is refused rather than substituted.**
     /// Running something other than what was asked for is worse than not running:
     /// the setting stays as it is, the caller reports it, and the day the build
@@ -169,9 +177,16 @@ impl<'a> AudioBackend<'a> {
         shutdown: &'a Wake,
         notify: &'a Wake,
         client: &'a SharedClient,
+        engine: Arc<crate::network::Engine>,
         icon: Option<String>,
     ) -> Result<Self> {
         let kind = kind.unwrap_or_else(preferred);
+
+        // Dropped where this build has no backend that wires anything. Named
+        // rather than `_engine`, so the day a second backend grows a graph the
+        // compiler is the one that says so.
+        #[cfg(not(unix))]
+        drop(engine);
 
         if !COMPILED.contains(&kind) {
             anyhow::bail!(
@@ -189,9 +204,9 @@ impl<'a> AudioBackend<'a> {
                 Self::Null(null::AudioBackend::new(shutdown, notify, client, icon)?)
             }
             #[cfg(unix)]
-            AudioBackendKind::PipeWire => {
-                Self::PipeWire(pipewire::AudioBackend::new(shutdown, notify, client, icon)?)
-            }
+            AudioBackendKind::PipeWire => Self::PipeWire(pipewire::AudioBackend::new(
+                shutdown, notify, client, engine, icon,
+            )?),
             #[cfg(windows)]
             AudioBackendKind::Wasapi => {
                 Self::Wasapi(windows::AudioBackend::new(shutdown, notify, client, icon)?)

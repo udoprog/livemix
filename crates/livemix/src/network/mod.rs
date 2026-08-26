@@ -50,7 +50,18 @@ pub(crate) use self::engine::Engine;
 // What a peer offers, as something the patchbay can see. The design argument for
 // it being *that* rather than a strip is in the module itself.
 #[allow(dead_code, reason = "published once a link offers something")]
-mod remote;
+pub(crate) mod remote;
+// The one thing outside this module that has to ask: a rule matches a port in
+// the patchbay, and whether the answer is the daemon's to wire or a link's to
+// feed is this question and nothing else. `cfg` rather than `allow` for the
+// reason `Feed` is — a build with a graph in it that stopped asking this would
+// be a build that had stopped wiring peers, and should say so.
+#[cfg(unix)]
+pub(crate) use self::remote::is_remote;
+// Reached by the tests that decide what a rule naming a peer means, which stand
+// in the backend that acts on the answer.
+#[cfg(all(test, unix))]
+pub(crate) use self::remote::{Shown, port_of, publish};
 
 // The seam: a stream arriving from a link, as the cycle sees it.
 #[allow(dead_code, reason = "read once a link is wired to a port")]

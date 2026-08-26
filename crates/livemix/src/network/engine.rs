@@ -109,6 +109,54 @@ impl Engine {
         self.claimed.lock().remove(&Stream { link, stream })
     }
 
+    /// The same, named the way the thing that wires it knows the stream.
+    ///
+    /// **By the global id the port was published under**, because that is what
+    /// the other end of this has: a rule matches a port in the patchbay, and
+    /// what it comes back with is an [`api::GlobalId`] and nothing about links
+    /// or streams. Walked rather than reversed — a link carries a handful of
+    /// streams and this runs when somebody edits a rule, so the map is short and
+    /// the pass is rare.
+    pub(crate) fn claim_at(&self, id: api::GlobalId) -> Option<Receiver> {
+        let mut claimed = self.claimed.lock();
+
+        let key = *claimed
+            .keys()
+            .find(|key| super::remote::port_of(key.link, key.stream) == id)?;
+
+        claimed.remove(&key)
+    }
+
+    /// Give one back, for a port that is no longer wired to it.
+    ///
+    /// **Not dropped**, which is what taking one and letting it go would be: the
+    /// writing end is still in the inbound table and still being fed by the
+    /// link, so a receiver thrown away is a stream that goes on arriving with
+    /// nowhere to arrive, and re-wiring the same rule an hour later would find
+    /// nothing to claim. What ends a stream is the link ending, and that is
+    /// [`Engine::close`].
+    ///
+    /// Whatever is waiting in it is left waiting. A run collected before the
+    /// rule was untied belongs to the moment it arrived, and the next reader
+    /// starts from wherever the ring is — which is the same thing that happens
+    /// to a port nobody drained for a few cycles.
+    pub(crate) fn release(&self, id: api::GlobalId, rx: Receiver) {
+        let inbound = self.inbound.lock();
+
+        // Only where the stream is still one this link carries. A rule untied at
+        // the same moment the peer withdrew the offer has nothing to give back
+        // to, and putting it in `claimed` would leave an entry `close` has
+        // already been past.
+        let Some(key) = inbound
+            .keys()
+            .find(|key| super::remote::port_of(key.link, key.stream) == id)
+        else {
+            return;
+        };
+
+        self.claimed.lock().insert(*key, rx);
+    }
+
     /// Forget every stream on one link.
     ///
     /// Called when a link goes, because a stream is only meaningful on the
@@ -307,6 +355,110 @@ mod tests {
         let mut out = Vec::new();
         rx.drain(&mut |message| out.push(message.to_vec()));
         out
+    }
+
+    /// **A stream is claimed by the identifier its port was published under**,
+    /// because that is the only name the thing doing the wiring has: a rule
+    /// matches a port in the patchbay and comes back with a global id, knowing
+    /// nothing about links or streams.
+    #[test]
+    fn a_stream_is_claimed_by_the_port_it_was_published_as() {
+        let engine = Engine::default();
+        let link = LinkId::next();
+
+        let offers = peer::Offers {
+            offers: vec![peer::Offer {
+                stream: StreamId::new(4),
+                name: "keys",
+                midi: true,
+                accepts: false,
+            }],
+        };
+
+        engine.offered(link, &offers);
+
+        let at = crate::network::remote::port_of(link, StreamId::new(4));
+
+        let Some(mut rx) = engine.claim_at(at) else {
+            panic!("nothing to claim at the port it was published as");
+        };
+
+        // And once: two readers would each get half the messages.
+        assert!(engine.claim_at(at).is_none());
+
+        // What arrives on the link comes out of the end that was claimed, which
+        // is the whole of what a claim is for.
+        engine.carried(
+            link,
+            &peer::Frame {
+                stream: StreamId::new(4),
+                seq: 1,
+                // Length-prefixed, which is what a run is on the wire and in
+                // the handover alike; see `network::messages`.
+                messages: &[3, 0, 0x90, 60, 100],
+            },
+        );
+
+        assert_eq!(drained(&mut rx), [vec![0x90, 60, 100]]);
+    }
+
+    /// **A stream given back can be claimed again.** A rule untied is not a
+    /// stream ended: the link is still carrying it and the writing end is still
+    /// in the table, so a receiver dropped instead of returned would be a port
+    /// that could never be wired to that peer again without the peer restating
+    /// its offer.
+    #[test]
+    fn a_stream_given_back_can_be_claimed_again() {
+        let engine = Engine::default();
+        let link = LinkId::next();
+
+        engine.offered(
+            link,
+            &peer::Offers {
+                offers: vec![peer::Offer {
+                    stream: StreamId::new(4),
+                    name: "keys",
+                    midi: true,
+                    accepts: false,
+                }],
+            },
+        );
+
+        let at = crate::network::remote::port_of(link, StreamId::new(4));
+
+        let rx = engine.claim_at(at).expect("a stream to claim");
+        engine.release(at, rx);
+
+        assert!(engine.claim_at(at).is_some());
+    }
+
+    /// And a link that has gone takes its streams with it, so what is given back
+    /// after the fact is let go rather than left in a table nothing will walk
+    /// again.
+    #[test]
+    fn a_stream_given_back_after_the_link_went_is_let_go() {
+        let engine = Engine::default();
+        let link = LinkId::next();
+
+        engine.offered(
+            link,
+            &peer::Offers {
+                offers: vec![peer::Offer {
+                    stream: StreamId::new(4),
+                    name: "keys",
+                    midi: true,
+                    accepts: false,
+                }],
+            },
+        );
+
+        let at = crate::network::remote::port_of(link, StreamId::new(4));
+        let rx = engine.claim_at(at).expect("a stream to claim");
+
+        engine.close(link);
+        engine.release(at, rx);
+
+        assert!(engine.claim_at(at).is_none());
     }
 
     /// **A run put in one end comes out the other**, which is the whole of what

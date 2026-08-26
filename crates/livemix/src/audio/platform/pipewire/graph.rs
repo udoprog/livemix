@@ -706,7 +706,7 @@ mod tests {
     /// A bridge with nothing in it, for the passes that only read their own
     /// bookkeeping.
     fn bridge() -> Bridge {
-        Bridge::new(None)
+        Bridge::new(std::sync::Arc::default(), None)
     }
 
     /// **A link livemix made is livemix's to keep.**

@@ -13,13 +13,17 @@
 //! - [`transport`] is one cycle, seen from the mixer's side.
 
 mod bridge;
+// The control-plane half of the network seam: which of a peer's streams feed
+// which of the desk's ports.
 mod device;
 mod ear;
+mod feeds;
 mod format;
 mod graph;
 mod transport;
 
 use std::os::fd::AsRawFd;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -103,6 +107,7 @@ impl<'a> AudioBackend<'a> {
         shutdown: &'a Wake,
         notify: &'a Wake,
         client: &'a SharedClient,
+        engine: Arc<crate::network::Engine>,
         icon: Option<String>,
     ) -> Result<Self> {
         let poll = Poll::new()?;
@@ -125,7 +130,7 @@ impl<'a> AudioBackend<'a> {
         let recv = RecvBuf::new();
 
         Ok(AudioBackend {
-            bridge: Bridge::new(icon),
+            bridge: Bridge::new(engine, icon),
             inner: Processor::new(),
             shutdown_token,
             notify_token,

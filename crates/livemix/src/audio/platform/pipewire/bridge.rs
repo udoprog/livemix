@@ -76,6 +76,20 @@ pub(super) struct Bridge {
     /// read by the cycle, which is handed a port and a lock-free ring and asks
     /// nothing else. See `network::Feed`, which is the seam.
     pub(super) feeds: Vec<(PortIndex, crate::network::Feed)>,
+    /// The network's side of every link, which is where a feed is claimed from.
+    ///
+    /// Held by the control plane and never touched in a cycle: what crosses into
+    /// one is the handover a claim answers with, and that is lock-free. See
+    /// [`crate::network`].
+    pub(super) engine: Arc<crate::network::Engine>,
+    /// Whether what is wired to a peer may have moved since the feeds were last
+    /// built.
+    ///
+    /// Two things move it and they arrive from opposite directions: a rule
+    /// edited in the browser, and a peer saying what it offers. Coalesced for
+    /// the reason every other flag here is — naming three rules in one edit is
+    /// three events and should be one pass.
+    pub(super) feeds_dirty: bool,
     /// The port livemix listens to each control surface on; see
     /// [`crate::mixer::Ear`].
     ///
@@ -167,7 +181,7 @@ impl Slots {
 impl Bridge {
     /// An empty bridge, holding nothing but the icon a device will name itself
     /// by.
-    pub(super) fn new(icon: Option<String>) -> Self {
+    pub(super) fn new(engine: Arc<crate::network::Engine>, icon: Option<String>) -> Self {
         Self {
             to_port: HashMap::new(),
             graph: GraphLinkReconciler::default(),
@@ -187,6 +201,11 @@ impl Bridge {
             tracks: control::TrackScratch::default(),
             devices: Vec::new(),
             feeds: Vec::new(),
+            engine,
+            // Set, so a desk that came up with rules already naming a peer gets
+            // its feeds without waiting for somebody to touch one — the same
+            // reason `ears_dirty` starts set.
+            feeds_dirty: true,
             ears: HashMap::new(),
             feedback: control::Feedback::default(),
             ears_dirty: true,
@@ -298,6 +317,11 @@ impl Bridge {
 
             match ev {
                 ClientEvent::PortUpdated(id) => {
+                    // A port's channels are what a rule's own end resolves
+                    // through, so a port that gained or lost one has moved every
+                    // feed onto it. See `feeds`.
+                    self.feeds_dirty = true;
+
                     let shared = client.shared();
                     let ports = shared.shared_ports();
 
@@ -509,6 +533,8 @@ impl Bridge {
                     pass.attach(ChainHost::Port { id });
                 }
                 ClientEvent::PortRemoved(port_id) => {
+                    self.feeds_dirty = true;
+
                     let Some(mapping) = self.to_port.remove(&port_id) else {
                         continue;
                     };
@@ -635,9 +661,11 @@ impl Bridge {
                     }
 
                     self.graph.dirty = true;
+                    self.feeds_dirty = true;
                 }
                 ClientEvent::GraphLinkRemoved(_, id) => {
                     self.graph.desired.remove(&id);
+                    self.feeds_dirty = true;
 
                     // Tear down every fanned-out link for this desired link.
                     if let Some(links) = self.graph.created.remove(&id) {
@@ -667,12 +695,24 @@ impl Bridge {
                     }
 
                     self.graph.dirty = true;
+                    self.feeds_dirty = true;
                 }
-                ClientEvent::GraphNodeUpdated(_)
-                | ClientEvent::GraphNodeRemoved(_)
-                | ClientEvent::GraphPortUpdated(_)
-                | ClientEvent::GraphPortRemoved(_)
-                | ClientEvent::ForeignLinksChanged => {
+                // Produced by this backend from the graph model, so the echo is
+                // ignored — **except for the ones that were never this
+                // backend's**. A peer's ports are published by the network and
+                // are exactly what a stored rule matches to become a feed, so
+                // they arrive here as news. Told apart by the identifier, which
+                // is what putting the link in it bought; see `network::remote`.
+                ClientEvent::GraphNodeUpdated(node) => {
+                    self.feeds_dirty |= crate::network::is_remote(node.id);
+                }
+                ClientEvent::GraphPortUpdated(port) => {
+                    self.feeds_dirty |= crate::network::is_remote(port.id);
+                }
+                ClientEvent::GraphNodeRemoved(id) | ClientEvent::GraphPortRemoved(id) => {
+                    self.feeds_dirty |= crate::network::is_remote(id);
+                }
+                ClientEvent::ForeignLinksChanged => {
                     // Produced by this backend from the graph model; ignore the
                     // echo.
                 }
@@ -723,6 +763,12 @@ impl Bridge {
         }
 
         self.reconcile_graph(client, node_id, stream)?;
+
+        // After the graph, because it reads what that pass published and because
+        // the two are the same question asked of two snapshots: what a rule
+        // names out in the daemon's graph is wired there, and what it names on a
+        // peer is wired here. See `feeds`.
+        self.reconcile_feeds(client);
 
         Ok(())
     }

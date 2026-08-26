@@ -649,6 +649,7 @@ where
             let audio_shutdown = audio_shutdown.clone();
             let audio_notify = audio_notify.clone();
             let audio_client = audio_client.clone();
+            let engine = engine.clone();
             let icon = icon.clone();
 
             move |kind: api::AudioBackendKind| -> Result<(
@@ -677,6 +678,7 @@ where
                         let audio_shutdown = audio_shutdown.clone();
                         let audio_notify = audio_notify.clone();
                         let audio_client = audio_client.clone();
+                        let engine = engine.clone();
                         let icon = icon.clone();
 
                         move || {
@@ -694,6 +696,7 @@ where
                                     &audio_shutdown,
                                     &audio_notify,
                                     &audio_client,
+                                    engine,
                                     icon,
                                 )?;
 
