@@ -597,7 +597,13 @@ impl Bridge {
             .collect::<HashSet<_>>();
 
         for port in stream.graph_ports() {
-            if ours.contains(&port.node) || !port.is_audio() {
+            // **What livemix can carry, which is not the same as audio.** A
+            // graph holds video and control ports too and neither is something a
+            // desk can be wired to — but MIDI is, and this read `is_audio` until
+            // now: every keyboard and every control surface was filtered out of
+            // the one window that exists to find them in, so a MIDI channel
+            // could be made and never wired and a device could never be named.
+            if ours.contains(&port.node) || !port.is_signal() {
                 continue;
             }
 

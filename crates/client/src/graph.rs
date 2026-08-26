@@ -132,6 +132,33 @@ impl GraphPort {
             .is_some_and(|f| f.contains("audio"))
             || self.audio_channel().is_some()
     }
+
+    /// Whether this carries a sequence of MIDI events.
+    ///
+    /// Both spellings, because both are in the wild: `8 bit raw midi` is what a
+    /// device has always published, and UMP is what a MIDI 2.0 one does. livemix
+    /// reads only the first (see `mixer::notes`), but what a *port* carries is a
+    /// different question from what this build can interpret — and a keyboard
+    /// left out of the patchbay because of the second is a keyboard nobody can
+    /// wire.
+    #[inline]
+    pub fn is_midi(&self) -> bool {
+        self.props
+            .get(prop::FORMAT_DSP)
+            .is_some_and(|f| f.contains("midi") || f.contains("UMP"))
+    }
+
+    /// Whether livemix carries what this port carries at all.
+    ///
+    /// The question the patchbay asks, and it is *not* "is it audio". A graph
+    /// holds video ports and control ports too, and neither is something a desk
+    /// can be wired to — but MIDI is, and a filter written as "audio" left every
+    /// keyboard and every control surface out of the one window that exists to
+    /// find them in.
+    #[inline]
+    pub fn is_signal(&self) -> bool {
+        self.is_audio() || self.is_midi()
+    }
 }
 
 /// A link observed in the PipeWire graph: two ports somebody joined, whoever
@@ -193,5 +220,61 @@ impl GraphConnection {
     #[inline]
     pub fn joins(&self, a: GlobalId, b: GlobalId) -> bool {
         self.peer_of(a) == Some(b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use protocol::{Properties, prop};
+
+    use super::GraphPort;
+    use crate::GlobalId;
+
+    fn port(format: Option<&str>) -> GraphPort {
+        let mut props = Properties::new();
+
+        if let Some(format) = format {
+            props.insert(prop::FORMAT_DSP, format);
+        }
+
+        GraphPort {
+            id: GlobalId::new(1),
+            node: GlobalId::new(1),
+            port_index: crate::PortId::new(0),
+            direction: crate::Direction::Input,
+            props,
+        }
+    }
+
+    /// **What the patchbay lists is what livemix can carry**, which is audio and
+    /// MIDI and nothing else.
+    ///
+    /// This is the test the bug wanted. The filter read "is it audio", so every
+    /// keyboard and every control surface was left out of the one window that
+    /// exists to find them in: a MIDI channel could be made and never wired to
+    /// anything, and a device could never be named on the settings page, because
+    /// the list it is chosen from is built from what is published here.
+    #[test]
+    fn a_port_livemix_can_carry_is_audio_or_midi() {
+        assert!(port(Some("32 bit float mono audio")).is_signal());
+        assert!(port(Some("8 bit raw midi")).is_signal());
+        assert!(port(Some("8 bit raw UMP")).is_signal());
+
+        // And nothing else is. A control port is a parameter somebody automates
+        // and a video port is a picture; a desk can be wired to neither.
+        assert!(!port(Some("32 bit float mono control")).is_signal());
+        assert!(!port(Some("32 bit raw video")).is_signal());
+        assert!(!port(None).is_signal());
+    }
+
+    /// The two are told apart as well as let in, since what a port carries
+    /// decides which of a strip's two shapes it can be wired to.
+    #[test]
+    fn audio_and_midi_are_told_apart() {
+        assert!(port(Some("32 bit float mono audio")).is_audio());
+        assert!(!port(Some("32 bit float mono audio")).is_midi());
+
+        assert!(port(Some("8 bit raw midi")).is_midi());
+        assert!(!port(Some("8 bit raw midi")).is_audio());
     }
 }
