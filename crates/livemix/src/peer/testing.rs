@@ -470,4 +470,60 @@ mod tests {
 
         assert_eq!(got, [vec![0xb0, 7, 64]]);
     }
+
+    /// **The far end's *first* restatement is heard.**
+    ///
+    /// The regression for the one bug this feature shipped with: the dialling
+    /// end used to register its broadcast listeners *after* the greeting, and a
+    /// broadcast reaches nobody who is not already listening. The far end
+    /// restates everything the moment it has welcomed somebody, so what was lost
+    /// was the first statement of what it offers — and the next one comes only
+    /// when something over there moves, which may be never.
+    ///
+    /// **Set up so that never is the case.** The answering machine has its port
+    /// before the link exists and nothing touches it afterwards, so there is
+    /// exactly one restatement to hear. A test that added the port after the
+    /// link came up would pass either way, because adding it is itself the thing
+    /// that moves.
+    ///
+    /// Checked by hand against the old order, which is the only way to know a
+    /// regression test regresses: with the listeners moved back after the
+    /// greeting this times out, and it does so because the far end now says what
+    /// it offers *in the same breath as the welcome* rather than on the next
+    /// turn of a clock. While the statement waited on a tick the race was two
+    /// milliseconds wide and one process always won it — which is to say the
+    /// test would have passed either way, and been a test of nothing.
+    #[tokio::test]
+    async fn the_first_restatement_is_heard() {
+        let answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        // Before anybody has dialled, which is the whole point.
+        let name = answering.add_midi_port(api::Direction::Output);
+
+        let link = dialling.join(&answering);
+
+        let heard = {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        };
+
+        until("the first restatement to be heard", heard).await;
+
+        // And it is the port that was there before the link, drawn as something
+        // to take from: what the far end sends arrives as a source.
+        let state = dialling.shared.shared();
+        let ports = state.graph_ports().lock();
+
+        let port = ports
+            .values()
+            .find(|port| port.name() == Some(name.as_str()))
+            .expect("the port that was offered");
+
+        assert_eq!(port.direction, api::Direction::Output);
+
+        drop(ports);
+        drop(link);
+    }
 }

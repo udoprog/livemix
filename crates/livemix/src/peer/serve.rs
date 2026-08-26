@@ -73,6 +73,7 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
     // nowhere else. See `Handler::name`.
     let name = Arc::new(parking_lot::Mutex::new(None));
     let sharing = Arc::new(parking_lot::Mutex::new(None));
+    let (welcomed_tx, mut welcomed_rx) = tokio::sync::watch::channel(false);
     let asked_fast = Arc::new(parking_lot::Mutex::new(None));
 
     let mut server = axum08::server(
@@ -83,6 +84,7 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
             link,
             name: name.clone(),
             sharing: sharing.clone(),
+            welcomed: welcomed_tx,
             fast: asked_fast.clone(),
         },
     )
@@ -255,6 +257,7 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
             () = client.notified() => {
                 while client.next().is_some() {}
                 restate = true;
+                due = true;
             }
             // One of this desk's devices said something, which goes to whoever
             // asked for it. Filtered here rather than at the source, because a
@@ -318,6 +321,10 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
                 }
             }
             _ = ticks.tick() => due = true,
+            // **A greeting was accepted**, and what follows one is this end
+            // saying what it has. Woken rather than waited for, so the statement
+            // goes in the same breath as the welcome: see `Handler::welcomed`.
+            Ok(()) = welcomed_rx.changed() => due = true,
             _ = beats.tick(), if sending.is_some() => beat = true,
         }
     };
@@ -352,6 +359,15 @@ struct Handler {
     /// a lock because the greeting and the offers are two messages on one
     /// socket, and the handler is shared between them.
     name: Arc<parking_lot::Mutex<Option<String>>>,
+    /// Trips when a greeting has been accepted.
+    ///
+    /// **Said rather than polled for.** What follows a welcome is this end
+    /// restating everything it has, and that statement is what the link is built
+    /// out of — so it goes at the moment there is somebody to hear it rather
+    /// than on the next turn of a clock. A far end that registered its listeners
+    /// a moment late would miss it, and the next one comes only when something
+    /// here moves.
+    welcomed: tokio::sync::watch::Sender<bool>,
     /// What this socket shares and is asked for, made when the greeting lands
     /// and shared with the loop that restates it.
     ///
@@ -421,6 +437,10 @@ impl ws::Handler for Handler {
                     machine: config.machine.map(super::machine),
                 });
 
+                // The loop wakes on this and says what this desk offers, in the
+                // same breath as the welcome rather than up to a send interval
+                // after it.
+                let _ = self.welcomed.send(true);
                 Ok(())
             }
             // Signal, from the end that dialled. Answered with nothing, because
