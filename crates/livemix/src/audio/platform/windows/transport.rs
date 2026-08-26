@@ -107,6 +107,25 @@ impl Fifo {
         self.samples.len() / self.channels
     }
 
+    /// How many output frames a resampled read at `ratio` can take before it
+    /// runs off the end.
+    ///
+    /// **Not [`Fifo::frames`], and the difference is the interpolator's
+    /// left-hand tap.** A read consumes everything it went past *less one
+    /// frame*, kept so the next read has a sample to its left; so after the
+    /// first read the position sits a frame or so in, and a read of `duration`
+    /// output frames reaches `duration + 1` input frames. Gated on the count
+    /// alone, a FIFO holding exactly a block was read anyway, ran a frame off
+    /// the end, held the last sample, and counted itself starved by one — a
+    /// stray tick on the panel from a FIFO that was doing nothing wrong. At a
+    /// ratio other than one the read reaches further still, which is why the
+    /// ratio is asked for rather than assumed.
+    fn available_at(&self, ratio: f64) -> usize {
+        let past = self.position.max(0.0);
+        let left = (self.frames() as f64 - past) / ratio.max(f64::EPSILON);
+        left.floor().max(0.0) as usize
+    }
+
     /// Put `frames` frames of silence in front of whatever arrives first.
     ///
     /// **The fill the loop is going to hold anyway, paid up front rather than
@@ -462,6 +481,12 @@ impl Drift {
         let error = (average - self.target) / self.target;
 
         self.ratio = (1.0 + error * Self::GAIN).clamp(1.0 - Self::RANGE, 1.0 + Self::RANGE);
+        self.ratio
+    }
+
+    /// The ratio the last reading settled on, for a question asked between
+    /// readings.
+    fn current(&self) -> f64 {
         self.ratio
     }
 }
@@ -1347,13 +1372,12 @@ impl Endpoints {
             // whatever ratio holds its FIFO steady. See [`Output::drift`].
             let ratio = output.drift.as_mut().map(|drift| drift.ratio(waiting));
 
-            // How many frames the FIFO can actually supply, which at a ratio
-            // other than one is not the number it holds — less the frame kept
-            // back as the interpolator's left-hand tap.
-            let available = match ratio {
-                Some(ratio) => (waiting.saturating_sub(1) as f64 / ratio) as usize,
-                None => waiting,
-            };
+            // How many frames the FIFO can actually supply, which is not the
+            // number it holds: the interpolator keeps a frame to its left, and
+            // at a ratio other than one it reaches further than it writes. The
+            // clock endpoint is drained plainly and never moves the position,
+            // so at a ratio of one this is exactly what it holds.
+            let available = output.fifo.available_at(ratio.unwrap_or(1.0));
 
             // Only what is actually held: padding the rest with silence would buy
             // nothing and would push real audio further behind the device.
@@ -1447,11 +1471,14 @@ impl Endpoints {
         // got is silence, which `inputs` delivers.
         let clocked = self.outputs.iter().any(|o| o.drift.is_none());
 
+        // Asked as the read will ask it, at the ratio the loop last settled on:
+        // see `Fifo::available_at`, which is the frame the count alone gets
+        // wrong.
         let gating = self
             .inputs
             .iter()
             .filter(|i| !i.loopback && !clocked)
-            .map(|i| i.fifo.frames());
+            .map(|i| i.fifo.available_at(i.drift.current()));
 
         // **And nor does a render endpoint that is not the clock.** This rule is
         // back-pressure, and back-pressure only works against the device the
@@ -1848,7 +1875,14 @@ impl Transport for Endpoints {
             // out whole on the next cycle: what the desk hears is a gap and then
             // the audio continuing, which is what a source missing a handover
             // sounds like everywhere else in livemix.
-            input.short = input.fifo.frames() < duration;
+            //
+            // The fill is measured before anything is read, since reading is
+            // what changes it, and the ratio it settles is what the read below
+            // is going to reach at — so it is also what says whether the block
+            // is there at all. See `Fifo::available_at`.
+            let ratio = input.drift.ratio(input.fifo.frames());
+            let available = input.fifo.available_at(ratio);
+            input.short = available < duration;
 
             if input.short {
                 for block in &mut input.blocks {
@@ -1870,13 +1904,10 @@ impl Transport for Endpoints {
             // side's slack: at zero the next cycle is the one it misses. Not the
             // raw fill, which cannot be read without knowing the block size and
             // is a different number on every desk.
-            let waiting = input.fifo.frames();
             input
                 .trouble
-                .had(u32::try_from(waiting.saturating_sub(duration)).unwrap_or(u32::MAX));
+                .had(u32::try_from(available - duration).unwrap_or(u32::MAX));
 
-            // Measured before the read, since reading is what changes it.
-            let ratio = input.drift.ratio(input.fifo.frames());
             input.trouble.starved += input
                 .fifo
                 .take_resampled(duration, ratio, &mut input.blocks);
@@ -2324,6 +2355,43 @@ mod tests {
         assert!(fits(&stereo, 2));
         assert!(!fits(&stereo, 1), "a stereo FIFO is not a mono one");
         assert!(!fits(&stereo, 6), "nor a surround one");
+    }
+
+    /// **A read needs the frame the interpolator holds, and the gate has to
+    /// know it.** After a read the position sits a frame in, so a read of a
+    /// block reaches a block and one; gated on the count alone, a FIFO holding
+    /// exactly a block was read, ran one frame off the end, held the last
+    /// sample and counted itself starved by one.
+    #[test]
+    fn a_read_needs_the_frame_the_interpolator_holds() {
+        let duration = 4;
+        let mut fifo = Fifo::new(1, duration);
+        let mut blocks = vec![vec![0.0; duration]];
+
+        // Fresh, nothing is held, so the count is the answer.
+        fifo.push(&[1.0, 2.0, 3.0, 4.0], 16);
+        assert_eq!(fifo.available_at(1.0), 4);
+        assert_eq!(fifo.take_resampled(duration, 1.0, &mut blocks), 0);
+
+        // One frame is kept as the left-hand tap and is not available again.
+        assert_eq!(fifo.frames(), 1);
+        assert_eq!(fifo.available_at(1.0), 0);
+
+        // Three more is a count of four and a block short by one: the read
+        // that the count alone would have allowed is the one that starves.
+        fifo.push(&[5.0, 6.0, 7.0], 16);
+        assert_eq!(fifo.frames(), duration);
+        assert_eq!(fifo.available_at(1.0), 3);
+
+        // With the fourth it is a whole block, and reading it invents nothing.
+        fifo.push(&[8.0], 16);
+        assert_eq!(fifo.available_at(1.0), 4);
+        assert_eq!(fifo.take_resampled(duration, 1.0, &mut blocks), 0);
+        assert_eq!(blocks[0], [5.0, 6.0, 7.0, 8.0]);
+
+        // And a faster read reaches further, so fewer are available at it.
+        fifo.push(&[9.0, 10.0, 11.0, 12.0], 16);
+        assert!(fifo.available_at(1.5) < fifo.available_at(1.0));
     }
 
     /// **A fresh FIFO starts at the fill the loop is going to hold it at.**
