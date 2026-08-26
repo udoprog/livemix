@@ -28,7 +28,7 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use api::Signal;
-use client::{ClientNodeId, Direction, Stream};
+use client::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, PortId, Stream};
 use protocol::prop;
 
 use crate::SharedClient;
@@ -36,6 +36,26 @@ use crate::mixer::{PortIndex, Processor};
 
 use super::Bridge;
 use super::format::{WANTED_DEFAULT_RATE, add_port_params, format_dsp};
+
+/// One control surface's ear, as the graph side of the backend holds it.
+pub(super) struct EarPort {
+    /// The port on the livemix node.
+    pub(super) local: PortId,
+    /// What names the device out in the graph.
+    ///
+    /// Kept here rather than read back out of the config table every pass, so
+    /// the link reconciliation — which runs whenever the *graph* moves, which
+    /// is often — takes no lock. `reconcile_ears` is what keeps it current, and
+    /// it runs whenever the setting behind it changes.
+    pub(super) rule: api::Rule,
+    /// The link to each external port the rule currently names, by that port's
+    /// global id.
+    ///
+    /// Per external port because a rule matches *properties*, and a device that
+    /// presents two MIDI ports matches twice; the same fan-out
+    /// `GraphLinkReconciler::created` keeps for a stored rule.
+    pub(super) links: HashMap<GlobalId, GraphLinkObjectId>,
+}
 
 impl Bridge {
     /// Make the ears match the devices in the **Surface** role.
@@ -61,7 +81,6 @@ impl Bridge {
             shared
                 .midi_surfaces()
                 .into_iter()
-                .map(|(id, device)| (id, device.name))
                 .collect::<HashMap<_, _>>()
         };
 
@@ -79,12 +98,12 @@ impl Bridge {
 
         // Gone first, so a desk that swapped one surface for another does not
         // hold both sets of ports for a moment.
-        self.ears.retain(|device, local| {
+        self.ears.retain(|device, ear| {
             if wanted.contains_key(device) {
                 return true;
             }
 
-            if node.ports.remove(Direction::Input, *local) {
+            if node.ports.remove(Direction::Input, ear.local) {
                 changed = true;
             }
 
@@ -92,10 +111,16 @@ impl Bridge {
             false
         });
 
-        for (device, name) in wanted {
-            if self.ears.contains_key(&device) {
+        for (device, settings) in wanted {
+            // A device that is already listened to may still have moved: the
+            // rule is what finds it in the graph, and editing one is how
+            // somebody points the desk at a surface it could not name before.
+            if let Some(ear) = self.ears.get_mut(&device) {
+                ear.rule = settings.rule;
                 continue;
             }
+
+            let name = settings.name;
 
             let port = node.ports.insert(Direction::Input)?;
             port.props
@@ -117,7 +142,15 @@ impl Bridge {
             // The transport index is the local port's, exactly as it is for
             // every other port on this node; see `Bridge::transport_index`.
             mixer.attach_ear(device, PortIndex::new(local.index() as u32));
-            self.ears.insert(device, local);
+
+            self.ears.insert(
+                device,
+                EarPort {
+                    local,
+                    rule: settings.rule,
+                    links: HashMap::new(),
+                },
+            );
 
             tracing::debug!(%device, ?local, "Listening to a control surface");
         }
@@ -127,5 +160,93 @@ impl Bridge {
         self.graph.dirty = true;
 
         Ok(changed)
+    }
+}
+
+impl Bridge {
+    /// Link each control surface to its ear, wherever the rule naming it
+    /// currently points.
+    ///
+    /// **Livemix's own wiring, not a stored rule**, which is why this is here
+    /// rather than in the desired set `GraphLinkReconciler` walks. Nobody drew
+    /// this link in the patchbay: it follows from a device having been given the
+    /// Surface role, and it is remade whenever the device comes back — which is
+    /// the whole argument for a device being a [`api::Rule`] rather than a port
+    /// name. The device reconciler beside it makes exactly the same case.
+    ///
+    /// Asked again whenever the graph moves rather than once when the ear is
+    /// built, for the reason `reconcile_device_links` gives: a link names its
+    /// ends by *global* id, and a global is something the registry answers with
+    /// a moment later.
+    pub(super) fn reconcile_ear_links(
+        &mut self,
+        node_id: ClientNodeId,
+        stream: &mut Stream,
+    ) -> Result<()> {
+        let Some(our_node) = stream.node_global(node_id) else {
+            return Ok(());
+        };
+
+        // What every ear should be connected to, resolved before anything is
+        // created: the loop below hands the stream a mutable borrow, and the map
+        // it was read from cannot be held across one.
+        let mut make = Vec::new();
+        let mut drop = Vec::new();
+
+        for (&device, ear) in &self.ears {
+            let Some(own) = stream.own_port_global(node_id, Direction::Input, ear.local) else {
+                // Not named by the registry yet. Left exactly as it is: reading
+                // "not told yet" as "not there" would take the links down and
+                // answer the question, and nothing would ask again.
+                continue;
+            };
+
+            let matches = self.matching_ports(&ear.rule, api::Direction::Input);
+
+            for (node, port) in &matches {
+                if ear.links.contains_key(port) {
+                    continue;
+                }
+
+                make.push((device, *node, *port, own));
+            }
+
+            // A surface that has been unplugged, or a rule that has been
+            // narrowed until it no longer names what it did.
+            for &port in ear.links.keys() {
+                if !matches.iter().any(|&(_, matched)| matched == port) {
+                    drop.push((device, port));
+                }
+            }
+        }
+
+        for (device, port) in drop {
+            let Some(link) = self
+                .ears
+                .get_mut(&device)
+                .and_then(|ear| ear.links.remove(&port))
+            else {
+                continue;
+            };
+
+            stream.destroy_graph_link(link)?;
+            tracing::debug!(%device, ?port, "Unlinked a control surface");
+        }
+
+        for (device, node, port, own) in make {
+            // Into livemix and never out of it: an ear listens. Sending to a
+            // surface is a different feature with a different owner — see the
+            // feedback item — and wiring it here would make every surface echo
+            // whatever it sent the moment it was named.
+            let link = stream.create_graph_link(node, port, our_node, own)?;
+
+            if let Some(ear) = self.ears.get_mut(&device) {
+                ear.links.insert(port, link);
+            }
+
+            tracing::debug!(%device, ?port, ?link, "Linked a control surface to its ear");
+        }
+
+        Ok(())
     }
 }

@@ -144,6 +144,32 @@ impl Bridge {
 
             return;
         }
+
+        // And a control surface's, kept on the ear for the same reason and
+        // searched here for the same one. A handful of entries: a desk has a
+        // surface or two.
+        for (&device, ear) in self.ears.iter_mut() {
+            let found = ear
+                .links
+                .iter()
+                .find(|&(_, &link)| link == object)
+                .map(|(&port, _)| port);
+
+            let Some(port) = found else {
+                continue;
+            };
+
+            ear.links.remove(&port);
+            self.graph.dirty = true;
+
+            tracing::debug!(
+                %device,
+                ?object,
+                "A control surface's link was removed from under it; relinking"
+            );
+
+            return;
+        }
     }
 
     /// Record that a link we asked for was refused, so the next pass asks for
@@ -215,6 +241,11 @@ impl Bridge {
         // links do: a link is asked for by global id, and this pass is what runs
         // again each time the registry answers with one.
         self.reconcile_device_links(node_id, stream)?;
+
+        // And each control surface to the ear livemix listens to it on, which is
+        // the same kind of wiring for the same reason: nobody drew it, it
+        // follows from a setting, and it is remade when the device comes back.
+        self.reconcile_ear_links(node_id, stream)?;
 
         // Last, so what is published is the wiring left over once every rule has
         // taken the pairings it names: a link a rule has just been asked to

@@ -77,7 +77,7 @@ pub(super) struct Bridge {
     /// it has no row in `ports`, no strip, no slot, and nothing that walks the
     /// desk can reach it. What it has in common with a port is only that it is a
     /// port on this node.
-    pub(super) ears: HashMap<MidiDeviceId, PortId>,
+    pub(super) ears: HashMap<MidiDeviceId, super::ear::EarPort>,
     /// Whether the set of surfaces has moved since the ears were last built.
     ///
     /// Coalesced for the reason the graph reconciler's own flag is: naming three
