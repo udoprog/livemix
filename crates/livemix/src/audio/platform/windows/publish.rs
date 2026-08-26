@@ -200,8 +200,6 @@ fn describe(
     // of the device in exactly the sense `audio.rate` beside it is, and the
     // inspector then shows it without being taught anything.
     if let Some(periods) = endpoint.periods {
-        let periods = periods.published();
-
         props.insert(api::graph::period::DEFAULT, periods.default.to_string());
         props.insert(
             api::graph::period::FUNDAMENTAL,
@@ -706,7 +704,7 @@ mod tests {
             );
 
             if let (Some(published), Some(read)) = (endpoint.periods, node.periods()) {
-                assert_eq!(published.published(), read);
+                assert_eq!(published, read);
             }
 
             let (class, direction) = match endpoint.flow {

@@ -26,6 +26,12 @@ use std::ptr;
 use std::slice;
 
 use anyhow::{Context, Result, anyhow, bail};
+// The periods one endpoint will run its shared-mode engine at, in frames — the
+// `api` type and not a copy of it, because the same four numbers are published
+// to every client so a buffer-size menu can offer sizes the device will take,
+// and that is only true if the menu and the stream round the same way. One
+// implementation of `fit` is what makes it so.
+use api::Periods;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
@@ -116,110 +122,6 @@ enum Service {
 /// Overridden by a stored quantum, which is somebody having said. See
 /// [`Attempt::all`].
 const LOW_LATENCY_MS: u32 = 3;
-
-/// The periods one endpoint will run its shared-mode engine at, in frames.
-///
-/// **The whole of what a wanted quantum can be answered with here.** PipeWire
-/// reports the same four numbers about the graph as a whole (`clock.quantum`,
-/// `clock.min-quantum`, `clock.max-quantum`, `clock.quantum-limit`); these are
-/// one device's, because on Windows there is no graph for them to be anything
-/// else's. See `Stream::open` for how a wanted size is brought inside them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Periods {
-    /// What the engine runs at when nobody asks otherwise.
-    pub(super) default: u32,
-    /// Everything asked for has to be a multiple of this.
-    fundamental: u32,
-    pub(super) min: u32,
-    pub(super) max: u32,
-}
-
-impl Periods {
-    /// What an endpoint answered, where it answered with something usable.
-    ///
-    /// **`None` is a device that has not really answered.** A fundamental of
-    /// zero, a minimum of zero, or a range the wrong way round are all shapes
-    /// nothing can be fitted inside — and a device that says one of them is one
-    /// to leave at its own period rather than one to argue with.
-    ///
-    /// Checked here so that a `Periods` in hand is one [`Periods::fit`] can
-    /// answer against without a second opinion.
-    ///
-    /// `pub(super)` to match the rest of the type, whose fields are already
-    /// reachable from the backend: everything but `fundamental` could be written
-    /// by hand there, so a private constructor was narrowing nothing except what
-    /// a test can say a device answered.
-    pub(super) fn new(default: u32, fundamental: u32, min: u32, max: u32) -> Option<Self> {
-        if fundamental == 0 || min == 0 || max < min {
-            return None;
-        }
-
-        Some(Self {
-            default,
-            fundamental,
-            min,
-            max,
-        })
-    }
-
-    /// The period this endpoint will actually take, given the one that was
-    /// wanted.
-    ///
-    /// A rule about numbers rather than about devices, and separated for the
-    /// reason [`super::transport::ready_for`] is: the cases worth stating — a
-    /// quantum below what the device allows, one that is not a multiple of the
-    /// fundamental — are ones no particular sound card can be relied on to
-    /// produce.
-    ///
-    /// **Rounded down, not to nearest**, so a quantum is never quietly turned
-    /// into more latency than was asked for.
-    /// **Answered by `api`, and that is the point.** These four numbers are
-    /// published to every client (see [`Periods::published`]) so that a buffer
-    /// size menu can offer sizes the device will take — which is only true if
-    /// the menu and the stream round the same way. One implementation is what
-    /// makes that so; two would be a menu offering 384 and a device opening at
-    /// 256 the week after somebody edited one of them.
-    fn fit(self, quantum: u32) -> u32 {
-        self.published().fit(quantum)
-    }
-
-    /// The same four numbers in the shape every client reads them in.
-    #[inline]
-    pub(super) fn published(self) -> api::graph::Periods {
-        api::graph::Periods {
-            default: self.default,
-            fundamental: self.fundamental,
-            min: self.min,
-            max: self.max,
-        }
-    }
-
-    /// The smallest period this endpoint will take that is still at least
-    /// `frames` long.
-    ///
-    /// [`Periods::fit`] the other way up, and for the other kind of question: a
-    /// quantum somebody asked for is never quietly made larger, but a *floor*
-    /// livemix picked for itself is a lower bound and rounding it down would be
-    /// asking for less than was meant. See [`LOW_LATENCY_MS`].
-    fn at_least(self, frames: u32) -> u32 {
-        let period = frames.clamp(self.min, self.max);
-
-        let over = period % self.fundamental;
-
-        if over == 0 {
-            return period;
-        }
-
-        let up = period + (self.fundamental - over);
-
-        // Past what this endpoint takes, so the multiple below is the only one
-        // left — which is exactly `fit`.
-        match up > self.max {
-            true => self.fit(period),
-            false => up,
-        }
-    }
-}
 
 /// What one open stream was actually given, as the settings page reads it off
 /// the device's own row.
@@ -1077,7 +979,7 @@ impl Attempt {
     ///
     /// Takes what the endpoint said rather than the endpoint, because the order
     /// is a rule about preferences rather than about devices — the same
-    /// separation [`Periods::fit`] and [`super::transport::ready_for`] are
+    /// separation [`api::Periods::fit`] and [`super::transport::ready_for`] are
     /// written for, and for the same reason: no particular sound card can be
     /// relied on to produce the cases worth stating.
     fn all(raw: bool, quantum: Option<u32>, loopback: bool, retune: Retune) -> Vec<Self> {
@@ -1530,7 +1432,7 @@ unsafe fn shared_period(
 
     // An endpoint that answered with nothing usable has not really answered, so
     // it is not one that can be asked either.
-    let Some(periods) = Periods::new(default, fundamental, min, max) else {
+    let Some(periods) = Periods::checked(default, fundamental, min, max) else {
         return (None, None);
     };
 
@@ -1693,66 +1595,7 @@ mod tests {
 
     use super::super::com::{Apartment, Threading};
     use super::super::device::{Devices, Flow};
-    use super::{Ask, Attempt, Periods, Rate, Retune, Stream, Which};
-
-    /// **What is asked for is not what is granted**, and every way it can be
-    /// refused is a stream that does not open at all: a period outside the range
-    /// or off the fundamental is `AUDCLNT_E_INVALID_DEVICE_PERIOD`.
-    #[test]
-    fn a_wanted_period_is_brought_within_what_the_endpoint_takes() {
-        // The ordinary shape: a 480-frame fundamental, so 128 is not on offer and
-        // the smallest thing that is comes back instead.
-        let ordinary = Periods::new(480, 480, 480, 4800).expect("a usable answer");
-
-        assert_eq!(ordinary.fit(128), 480);
-        assert_eq!(ordinary.fit(480), 480);
-        assert_eq!(ordinary.fit(1024), 960);
-        assert_eq!(ordinary.fit(999_999), 4800);
-
-        // **Down, not to nearest.** 1024 is nearer 1080 than 960 on a 120-frame
-        // fundamental, and answering 1080 would be quietly handing back more
-        // latency than was asked for.
-        let fine = Periods::new(480, 120, 120, 4800).expect("a usable answer");
-        assert_eq!(fine.fit(1024), 960);
-
-        // A minimum that is not itself a multiple of the fundamental: rounding
-        // down lands under it, so the multiple above is the first one that fits.
-        let awkward = Periods::new(512, 128, 400, 4800).expect("a usable answer");
-        assert_eq!(awkward.fit(500), 512);
-
-        // An endpoint that answered with nothing usable is one that has not
-        // really answered, and is left to open at its own period.
-        assert_eq!(Periods::new(480, 0, 480, 4800), None);
-        assert_eq!(Periods::new(480, 480, 0, 4800), None);
-        assert_eq!(Periods::new(480, 480, 4800, 480), None);
-    }
-
-    /// **A floor rounds the other way from a request**, which is the whole
-    /// reason there are two of these: `fit` must never hand back more latency
-    /// than was asked for, and `at_least` must never hand back less time than the
-    /// mixer was promised.
-    #[test]
-    fn a_floor_rounds_up_where_a_request_rounds_down() {
-        let fine = Periods::new(480, 128, 128, 4800).expect("a usable answer");
-
-        // 144 frames is three milliseconds at 48k, and 128 is under it.
-        assert_eq!(fine.at_least(144), 256);
-        assert_eq!(fine.fit(144), 128);
-
-        // Already on a multiple, so there is nothing to round.
-        assert_eq!(fine.at_least(256), 256);
-
-        // Under the minimum is the minimum; over the maximum is the largest
-        // multiple that is still inside it, which 4800 is not.
-        assert_eq!(fine.at_least(1), 128);
-        assert_eq!(fine.at_least(999_999), 4736);
-
-        // **A maximum that is not itself a multiple** is the one case where
-        // rounding up leaves the range: the multiple below is then all there is,
-        // which is `fit`'s answer.
-        let awkward = Periods::new(512, 128, 128, 500).expect("a usable answer");
-        assert_eq!(awkward.at_least(400), 384);
-    }
+    use super::{Ask, Attempt, Rate, Retune, Stream, Which};
 
     /// **Every preference livemix has is one an endpoint may refuse**, so what
     /// matters is that the list ends somewhere an endpoint cannot refuse: the

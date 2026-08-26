@@ -206,6 +206,29 @@ impl Periods {
         period
     }
 
+    /// What a device answered, where it answered with something usable.
+    ///
+    /// **`None` is a device that has not really answered.** A fundamental of
+    /// zero, a minimum of zero, or a range the wrong way round are all shapes
+    /// nothing can be fitted inside — and a device that says one of them is one
+    /// to leave at its own period rather than one to argue with. Checked here
+    /// so that a `Periods` in hand is one [`Periods::fit`] can answer against
+    /// without a second opinion, and so that a backend and a page hold the
+    /// same four numbers to the same standard.
+    #[inline]
+    pub fn checked(default: u32, fundamental: u32, min: u32, max: u32) -> Option<Self> {
+        if fundamental == 0 || min == 0 || max < min {
+            return None;
+        }
+
+        Some(Self {
+            default,
+            fundamental,
+            min,
+            max,
+        })
+    }
+
     /// Whether a size is one this device would run at exactly.
     ///
     /// Which is the question a menu is really asking, and it is not "is it
@@ -214,6 +237,34 @@ impl Periods {
     #[inline]
     pub fn reaches(self, wanted: u32) -> bool {
         self.fit(wanted) == wanted
+    }
+
+    /// The smallest period this device will take that is still at least
+    /// `frames` long.
+    ///
+    /// [`Periods::fit`] the other way up, and for the other kind of question: a
+    /// size somebody asked for is never quietly made larger, but a *floor*
+    /// somebody picked is a lower bound and rounding it down would be asking
+    /// for less than was meant. A backend opening an endpoint with nobody
+    /// having chosen a size asks this for the smallest period worth having;
+    /// a page offering a floor would ask the same.
+    pub fn at_least(self, frames: u32) -> u32 {
+        let period = frames.clamp(self.min, self.max);
+
+        let over = period % self.fundamental;
+
+        if over == 0 {
+            return period;
+        }
+
+        let up = period + (self.fundamental - over);
+
+        // Past what this device takes, so the multiple below is the only one
+        // left — which is exactly `fit`.
+        match up > self.max {
+            true => self.fit(period),
+            false => up,
+        }
     }
 
     /// Every size this device will run at, shortest first.
@@ -660,6 +711,66 @@ impl GraphPort {
 mod tests {
     use super::{BACKEND, Periods, period};
     use crate::{AudioBackendKind, Direction, GlobalId, GraphNode, GraphPort, Props, Rule};
+
+    /// **What is asked for is not what is granted**, and every way it can be
+    /// refused is a stream that does not open at all: a period outside the
+    /// range or off the fundamental is `AUDCLNT_E_INVALID_DEVICE_PERIOD`.
+    #[test]
+    fn a_wanted_period_is_brought_within_what_the_device_takes() {
+        // The ordinary shape: a 480-frame fundamental, so 128 is not on offer
+        // and the smallest thing that is comes back instead.
+        let ordinary = Periods::checked(480, 480, 480, 4800).expect("a usable answer");
+
+        assert_eq!(ordinary.fit(128), 480);
+        assert_eq!(ordinary.fit(480), 480);
+        assert_eq!(ordinary.fit(1024), 960);
+        assert_eq!(ordinary.fit(999_999), 4800);
+
+        // **Down, not to nearest.** 1024 is nearer 1080 than 960 on a 120-frame
+        // fundamental, and answering 1080 would be quietly handing back more
+        // latency than was asked for.
+        let fine = Periods::checked(480, 120, 120, 4800).expect("a usable answer");
+        assert_eq!(fine.fit(1024), 960);
+
+        // A minimum that is not itself a multiple of the fundamental: rounding
+        // down lands under it, so the multiple above is the first one that
+        // fits.
+        let awkward = Periods::checked(512, 128, 400, 4800).expect("a usable answer");
+        assert_eq!(awkward.fit(500), 512);
+
+        // A device that answered with nothing usable is one that has not
+        // really answered, and is left to open at its own period.
+        assert_eq!(Periods::checked(480, 0, 480, 4800), None);
+        assert_eq!(Periods::checked(480, 480, 0, 4800), None);
+        assert_eq!(Periods::checked(480, 480, 4800, 480), None);
+    }
+
+    /// **A floor rounds the other way from a request**, which is the whole
+    /// reason there are two of these: `fit` must never hand back more latency
+    /// than was asked for, and `at_least` must never hand back less time than
+    /// was meant.
+    #[test]
+    fn a_floor_rounds_up_where_a_request_rounds_down() {
+        let fine = Periods::checked(480, 128, 128, 4800).expect("a usable answer");
+
+        // 144 frames is three milliseconds at 48k, and 128 is under it.
+        assert_eq!(fine.at_least(144), 256);
+        assert_eq!(fine.fit(144), 128);
+
+        // Already on a multiple, so there is nothing to round.
+        assert_eq!(fine.at_least(256), 256);
+
+        // Under the minimum is the minimum; over the maximum is the largest
+        // multiple that is still inside it, which 4800 is not.
+        assert_eq!(fine.at_least(1), 128);
+        assert_eq!(fine.at_least(999_999), 4736);
+
+        // **A maximum that is not itself a multiple** is the one case where
+        // rounding up leaves the range: the multiple below is then all there
+        // is, which is `fit`'s answer.
+        let awkward = Periods::checked(512, 128, 128, 500).expect("a usable answer");
+        assert_eq!(awkward.at_least(400), 384);
+    }
 
     fn node() -> GraphNode {
         GraphNode {
