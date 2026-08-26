@@ -100,11 +100,11 @@ const MAXIMUM_WAIT: usize = 64;
 
 /// What to run at when there is no render endpoint to take a clock from.
 ///
-/// Only reached on a machine with no playback device at all, where the desk
-/// still has to run: strips still meter, tracks still record, and a rate has to
-/// be some number for any of that to be true. Nothing signals on such a desk, so
-/// these two are also what the wait times out at and what paces the cycles it
-/// wakes for — see [`transport::Endpoints::timeout`].
+/// A desk with nothing patched to a playback device, or a machine with none,
+/// where the desk still has to run: strips still meter, tracks still record,
+/// and a rate has to be some number for any of that to be true. Where nothing
+/// signals on such a desk these two are also what the wait times out at and
+/// what paces the cycles it wakes for — see [`transport::Endpoints::timeout`].
 const FALLBACK_RATE: u32 = 48_000;
 const FALLBACK_DURATION: usize = 480;
 
@@ -556,8 +556,8 @@ impl<'a> AudioBackend<'a> {
 
         // The render endpoint owns the clock, so one has to be picked before
         // anything can be opened at its rate. Whichever the desk is patched to;
-        // failing that the default, so a desk with nothing patched still runs
-        // cycles at a sensible rate rather than at none.
+        // with none, the desk runs on the wall clock rather than on a device
+        // nobody asked for. See `clock_candidates`.
         //
         // **Tried in turn, and none of them is fatal.** The clock is the one
         // endpoint that matters most and it used to be the only one whose
@@ -670,8 +670,11 @@ impl<'a> AudioBackend<'a> {
                 publish_desk(self.client, true);
                 (rate, duration, Some((endpoint.id.clone(), carried)))
             }
-            // No render endpoint that would open. The desk still runs, for the
-            // same reason the null backend does; it simply has nowhere to play.
+            // No render endpoint the desk is patched to that would open. The
+            // desk still runs, for the same reason the null backend does; it
+            // simply has nowhere to play. Paced by its capture endpoints where
+            // it has any, and by the wall clock otherwise — see
+            // `Endpoints::ready`.
             None => {
                 publish_desk(self.client, false);
                 (FALLBACK_RATE, FALLBACK_DURATION, None)
@@ -884,10 +887,19 @@ impl<'a> AudioBackend<'a> {
 
     /// Every render endpoint the cycle could take its clock from, best first.
     ///
-    /// The endpoints the desk is patched to, in binding order, and the system
-    /// default after them. One that the machine does not have is left out
-    /// rather than stopping the walk: a rule naming an interface that is not
-    /// plugged in today is not a reason to give the clock to nothing.
+    /// **Only the endpoints the desk is patched to.** The system default used
+    /// to be appended, so a desk with nothing patched to an output opened the
+    /// speakers anyway, clocked itself from them, wrote silence to them every
+    /// cycle and stamped a running period onto their node — a device held in
+    /// use, awake and listed as running, for nothing to be played to it. That
+    /// is exactly what `bind`'s own rule says livemix has no business doing,
+    /// and the wall clock already runs a desk with no device at all; an
+    /// unpatched desk runs on it, and takes a clock the moment an output is
+    /// patched.
+    ///
+    /// One that the machine does not have is left out rather than stopping the
+    /// walk: a rule naming an interface that is not plugged in today is not a
+    /// reason to give the clock to nothing.
     fn clock_candidates(&self, bindings: &[Binding]) -> Vec<Endpoint> {
         let mut candidates: Vec<Endpoint> = Vec::new();
         let mut seen = HashSet::new();
@@ -902,12 +914,6 @@ impl<'a> AudioBackend<'a> {
             }
 
             if let Ok(endpoint) = self.devices.by_id(&binding.endpoint, Flow::Render) {
-                candidates.push(endpoint);
-            }
-        }
-
-        if let Ok(endpoint) = self.devices.default(Flow::Render) {
-            if !seen.contains(endpoint.id.as_str()) {
                 candidates.push(endpoint);
             }
         }
