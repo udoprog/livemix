@@ -736,6 +736,29 @@ startup-hint-detail = Your session's own startup settings can change it too; whi
 startup-unsupported = livemix cannot install itself to start with the session here.
 startup-unsupported-detail = This system has no mechanism livemix knows how to write to, so starting with the session can only be set up by hand.
 
+## Peers (settings.rs)
+
+peers-title = Peers
+peers-hint = Other livemix instances this one is joined to.
+peers-hint-detail = A link is one link and it is set up from one side: type the other machine's address and paste its key, and once it is up both ends can route to each other. The far end needs no entry for this one.
+# Said on the page rather than only in the manual. A credential trusted for more
+# than it is worth is worse than none: nobody puts a lock on a door they know is
+# open, and nobody leaves one open they think is locked.
+peers-trust = A key keeps the wrong mixer out. It does not make the link private.
+peers-trust-detail = It stops another livemix joining by accident and stops a stray process on the network feeding you signal. It travels in the clear, so anything that can watch the network can read what crosses the link. livemix is built for a local network you trust, such as a stage or a studio, and not for the open internet.
+peers-own-key = This machine's key
+peers-own-key-hint = What another livemix has to present to join this one. Copy it and paste it into that machine's peer list, beside this machine's address.
+peers-copy-key = Copy
+peers-joined = Joined to
+peers-remove = Stop being joined to this one
+peers-add-address = Address
+peers-add-address-hint = Where the other livemix is listening, as host and port. It is the address shown on that machine's own Address page.
+peers-add-key = Its key
+peers-add-key-hint = The other machine's key, copied from its own peer page.
+peers-add-name = What to call it
+peers-add-name-hint = What this desk calls it, or leave it empty to use whatever it calls itself. Two names for one link is ordinary: "the stage box" is what it is from here.
+peers-add = Add
+
 ## Server address (settings.rs)
 
 server-title = Address

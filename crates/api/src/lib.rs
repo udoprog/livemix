@@ -93,6 +93,9 @@ mod peer_config;
 pub use self::peer_config::generate_key;
 pub use self::peer_config::{KEY_BYTES, PeerConfig};
 
+mod peer;
+pub use self::peer::Peer;
+
 api::define! {
     pub type UpdateState;
     impl Endpoint for UpdateState {
@@ -936,6 +939,13 @@ id! {
     ///
     /// Opaque and drawn at random for the reason a [`MidiDeviceId`] is.
     pub struct MidiBindingId;
+    /// One livemix instance this one is joined to.
+    ///
+    /// This machine's own name for a link, and only this machine's: a peer is
+    /// configured on one side and the far end has no row for this one. Drawn at
+    /// random rather than derived from the address, so that a desk moved to
+    /// another port is the same peer.
+    pub struct PeerId;
     /// One box of the workspace that several windows take turns in.
     ///
     /// A region is *found* rather than stored (it is the set of windows naming

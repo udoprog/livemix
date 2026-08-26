@@ -88,6 +88,14 @@ pub(crate) enum SettingsTab {
     /// to undo: an arrangement is made by moving windows, not by filling in a
     /// form, so the page for it is where you go to give that up.
     Layout,
+    /// Which other livemix instances this one is joined to, and the key one has
+    /// to present to join this one.
+    ///
+    /// Beside the server page, because both are about how this machine is
+    /// reached across a network rather than about what it does to a signal —
+    /// and because the address a peer is given is the address the server page
+    /// is about, read from the other side.
+    Peers,
     /// Which MIDI devices this desk listens to, and as what.
     ///
     /// Beside the audio page rather than among the mixing ones: both are about
@@ -97,7 +105,7 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Meters,
         // Beside the meters: both are about how a level is *read*, and the one
         // answer they share — the headroom — is on the page above.
@@ -115,6 +123,10 @@ impl SettingsTab {
         // server is reached and run rather than about what it does to audio,
         // and both are settings livemix does not own alone.
         Self::Server,
+        // And beside it, for the reason it is: one is where this machine
+        // listens and the other is what it dials, which are one subject read
+        // from two ends.
+        Self::Peers,
         Self::Startup,
         Self::Layout,
     ];
@@ -136,6 +148,7 @@ impl SettingsTab {
             Self::Audio => "audio-title",
             Self::Startup => "startup-title",
             Self::Server => "server-title",
+            Self::Peers => "peers-title",
             Self::Midi => "midi-title",
             Self::Tracks => "tracks-title",
             Self::Layout => "layout-title",
@@ -155,6 +168,7 @@ impl SettingsTab {
             Self::Audio => "audio",
             Self::Startup => "startup",
             Self::Server => "server",
+            Self::Peers => "peers",
             Self::Midi => "midi",
             Self::Tracks => "tracks",
             Self::Layout => "layout",
@@ -177,6 +191,10 @@ impl SettingsTab {
             Self::Audio => "cpu-chip",
             Self::Startup => "power",
             Self::Server => "globe-alt",
+            // Two of something joined, which is what a link is. The server page
+            // beside it wears the globe: one machine on a network, and this is
+            // two of them.
+            Self::Peers => "link",
             // The glyph a MIDI strip wears on the desk, so the page and the
             // channels it is about are recognizable as one subject.
             Self::Midi => "musical-note",
@@ -219,6 +237,15 @@ pub(crate) enum Msg {
     SetMidiRole(api::MidiDeviceId, api::MidiRole),
     /// Whether livemix tells one device where its controls are.
     SetMidiFeedback(api::MidiDeviceId, bool),
+    /// One field of the peer being typed in.
+    SetPeerDraft(PeerField, String),
+    /// Write the peer being typed in, and clear the fields.
+    AddPeer,
+    /// Stop being joined to one.
+    RemovePeer(api::PeerId),
+    /// Put this machine's own key on the clipboard, which is what joining takes:
+    /// it is pasted into the *other* machine.
+    CopyPeerKey,
     /// Stop listening to one.
     RemoveMidiDevice(api::MidiDeviceId),
     /// Change which strips the mixer shows, or how many of each at a time.
@@ -425,6 +452,59 @@ pub(crate) struct Settings {
     /// drawn instead of the apply button, and `ui::follow` is what watches for
     /// the new address on its own.
     restarting: Option<Restarting>,
+    /// The peer being typed in, before there is one.
+    ///
+    /// A draft rather than a row written as it is typed, which is the one place
+    /// on these pages that needs one: every other setting is a control that
+    /// commits on its own, and a peer is *three* fields that only mean anything
+    /// together — an address with no key is a knock that will be refused, and
+    /// writing one as soon as an address was typed would put a row in the list
+    /// that could never connect and that somebody would have to go and delete.
+    peer_draft: PeerDraft,
+}
+
+/// Which of the three fields under the peer list moved.
+///
+/// One message with a field rather than three messages, because they are one
+/// draft: what they are for is the row that is written when all of it is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PeerField {
+    Address,
+    Key,
+    Name,
+}
+
+/// What is in the fields under the peer list, before Add is pressed.
+#[derive(Default, PartialEq, Eq)]
+struct PeerDraft {
+    address: String,
+    key: String,
+    name: String,
+}
+
+impl PeerDraft {
+    /// What would be stored, or `None` while it is not yet a peer.
+    ///
+    /// The address has to parse and the key has to be there. The *name* is
+    /// optional for the reason it is optional on a device: the far end says what
+    /// it calls itself, and a name here is only for when that is not what this
+    /// desk calls it.
+    fn peer(&self) -> Option<api::Peer> {
+        let address = self.address.trim().parse().ok()?;
+        let key = self.key.trim();
+
+        if key.is_empty() {
+            return None;
+        }
+
+        Some(api::Peer {
+            address,
+            key: key.to_owned(),
+            name: Some(self.name.trim())
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned),
+        })
+    }
 }
 
 impl Component for Settings {
@@ -487,6 +567,7 @@ impl Component for Settings {
             narrow: false,
             custom_host: false,
             restarting: None,
+            peer_draft: PeerDraft::default(),
         }
     }
 
@@ -829,6 +910,57 @@ impl Component for Settings {
                 device.feedback = feedback;
                 true
             }),
+            Msg::SetPeerDraft(field, value) => {
+                let draft = &mut self.peer_draft;
+
+                match field {
+                    PeerField::Address => draft.address = value,
+                    PeerField::Key => draft.key = value,
+                    PeerField::Name => draft.name = value,
+                }
+
+                true
+            }
+            // Cleared on the way out, so the fields are ready for the next one
+            // rather than still holding the last: adding two peers is the case
+            // where a form that kept its contents would have somebody editing a
+            // key they had already used.
+            Msg::AddPeer => {
+                let Some(peer) = self.peer_draft.peer() else {
+                    return false;
+                };
+
+                if let Some(payload) = peer.encode() {
+                    self.global.set_config(
+                        api::Peer::key_of(api::PeerId::new(crate::ui::random_u64())),
+                        payload,
+                        api::Peer::SCOPE,
+                    );
+                }
+
+                self.peer_draft = PeerDraft::default();
+                true
+            }
+            Msg::RemovePeer(id) => {
+                self.global
+                    .remove_config(api::Peer::key_of(id), api::Peer::SCOPE);
+                true
+            }
+            Msg::CopyPeerKey => {
+                let key = self
+                    .global
+                    .configs()
+                    .borrow()
+                    .get(&api::PeerConfig::KEY)
+                    .and_then(api::PeerConfig::decode)
+                    .and_then(|config| config.key);
+
+                if let Some(key) = key {
+                    crate::ui::copy(&key);
+                }
+
+                false
+            }
             Msg::RemoveMidiDevice(id) => {
                 self.global
                     .remove_config(api::MidiDevice::key(id), api::MidiDevice::SCOPE);
@@ -915,6 +1047,7 @@ impl Component for Settings {
             SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
             SettingsTab::Server => self.server_page(ctx),
+            SettingsTab::Peers => self.peers_page(ctx),
             SettingsTab::Midi => self.midi_page(ctx),
             SettingsTab::Tracks => self.tracks_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
@@ -1590,6 +1723,194 @@ impl Settings {
     /// The apply button is therefore separate, it only appears once what is
     /// stored differs from what is running, and it says where it will leave you
     /// before it is pressed.
+    /// The peers this machine is joined to, and the key one has to present to
+    /// join it.
+    ///
+    /// **Both halves on one page**, because joining two mixers is one gesture
+    /// read from two screens: somebody copies this machine's key, walks to the
+    /// other one, and pastes it beside this machine's address. A page that
+    /// showed only the peers would be a page that never explains where the key
+    /// somebody is being asked for comes from.
+    fn peers_page(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let peers = self.peers();
+
+        // What this machine answers with. Absent only in the moment between a
+        // fresh database and the write that seeds one, which nobody will see:
+        // the server makes a key at startup because it is what somebody goes
+        // looking for. See `livemix::shared::peer`.
+        let mine = self
+            .global
+            .configs()
+            .borrow()
+            .get(&api::PeerConfig::KEY)
+            .and_then(api::PeerConfig::decode)
+            .unwrap_or_default();
+
+        let key = mine.key.clone().unwrap_or_default();
+
+        let own_key = self.field(
+            "peers-own-key",
+            "peers-own-key-hint",
+            html! {
+                <div class="form-reading-row">
+                    // Monospace and shown in full, for the reason a path is:
+                    // this is read off one screen and typed into another, and a
+                    // credential elided in the middle is one nobody can check
+                    // they copied.
+                    <span class="form-reading" data-test="peers-own-key">{key.clone()}</span>
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test="peers-copy-key"
+                        disabled={key.is_empty()}
+                        onclick={link.callback(move |_: MouseEvent| Msg::CopyPeerKey)}
+                    >
+                        <span class="icon clipboard" aria-hidden="true" />
+                        <span>{self.l10n.text("peers-copy-key")}</span>
+                    </button>
+                </div>
+            },
+        );
+
+        let rows = peers.into_iter().map(|(id, peer)| {
+            let remove = link.callback(move |_: MouseEvent| Msg::RemovePeer(id));
+
+            let address = peer.address.to_string();
+
+            // The address is what tells one row from another until somebody
+            // names it, so an unnamed peer is *headed* by its address rather
+            // than drawn with the same string twice — which is what a name and
+            // a reading that were both the address looked like.
+            let (name, reading) = match &peer.name {
+                Some(name) => (name.clone(), Some(address)),
+                None => (address, None),
+            };
+
+            html! {
+                <div class="form-field" data-test="peer">
+                    <span class="form-label">{name}</span>
+
+                    <span class="form-value form-reading-row">
+                        if let Some(address) = reading {
+                            <span class="form-reading" data-test="peer-address">{address}</span>
+                        }
+
+                        <button
+                            class="btn danger"
+                            data-test="peer-remove"
+                            title={self.l10n.text("peers-remove")}
+                            onclick={remove}
+                        >
+                            <span class="icon trash" />
+                        </button>
+                    </span>
+                </div>
+            }
+        });
+
+        let draft = &self.peer_draft;
+        let ready = draft.peer().is_some();
+
+        let onaddress = link.callback(|e: Event| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            Msg::SetPeerDraft(PeerField::Address, input.value())
+        });
+
+        let onkey = link.callback(|e: Event| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            Msg::SetPeerDraft(PeerField::Key, input.value())
+        });
+
+        let onname = link.callback(|e: Event| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            Msg::SetPeerDraft(PeerField::Name, input.value())
+        });
+
+        html! {
+            <div class="form">
+                <Note
+                    text={self.l10n.text("peers-hint")}
+                    detail={self.l10n.text("peers-hint-detail")}
+                />
+
+                // Said on the page and not only in the manual, because a
+                // credential trusted for more than it is worth is worse than
+                // none: nobody puts a lock on a door they know is open, and
+                // nobody leaves one open they think is locked.
+                <div class="banner banner-warning form-wide" data-test="peers-trust">
+                    {self.l10n.text("peers-trust")}
+                    <Help text={self.l10n.text("peers-trust-detail")} />
+                </div>
+
+                {own_key}
+
+                <div class="form-heading">{self.l10n.text("peers-joined")}</div>
+                {for rows}
+
+                {self.field("peers-add-address", "peers-add-address-hint", html! {
+                    <input
+                        class="input-text"
+                        type="text"
+                        data-test="peer-add-address"
+                        placeholder="mixer:8140"
+                        value={draft.address.clone()}
+                        onchange={onaddress}
+                    />
+                })}
+
+                {self.field("peers-add-key", "peers-add-key-hint", html! {
+                    <input
+                        class="input-text"
+                        type="text"
+                        data-test="peer-add-key"
+                        value={draft.key.clone()}
+                        onchange={onkey}
+                    />
+                })}
+
+                {self.field("peers-add-name", "peers-add-name-hint", html! {
+                    <div class="form-reading-row">
+                        <input
+                            class="input-text"
+                            type="text"
+                            data-test="peer-add-name"
+                            value={draft.name.clone()}
+                            onchange={onname}
+                        />
+
+                        <button
+                            type="button"
+                            class="btn btn-primary"
+                            data-test="peer-add"
+                            disabled={!ready}
+                            onclick={link.callback(|_: MouseEvent| Msg::AddPeer)}
+                        >
+                            <span class="icon plus" aria-hidden="true" />
+                            <span>{self.l10n.text("peers-add")}</span>
+                        </button>
+                    </div>
+                })}
+            </div>
+        }
+    }
+
+    /// Every peer this machine is joined to, in a stable order.
+    fn peers(&self) -> Vec<(api::PeerId, api::Peer)> {
+        let mut peers = self
+            .global
+            .configs()
+            .borrow()
+            .iter()
+            .filter_map(|(key, payload)| {
+                Some((api::Peer::id_of(key)?, api::Peer::decode(payload)?))
+            })
+            .collect::<Vec<_>>();
+
+        peers.sort_by_key(|(id, _)| *id);
+        peers
+    }
+
     fn server_page(&self, ctx: &Context<Self>) -> Html {
         let props = ctx.props();
         let link = ctx.link();
