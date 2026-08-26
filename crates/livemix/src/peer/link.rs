@@ -42,6 +42,7 @@ use tracing::Instrument;
 use crate::{Shared, SharedClient};
 
 use super::offering::Offering;
+use super::sharing::Sharing;
 
 /// Keep one link per configured peer, for as long as this runs.
 ///
@@ -264,18 +265,24 @@ async fn dial(
             engine,
             link,
             far,
-            machine,
             // What this end has to offer, which is this desk's own MIDI ports.
             offering: Offering::new(link),
+            sharing: Sharing::new(machine),
             carried: handle.on_broadcast::<peer::Carried>(),
             // And what the far end offers, which arrives the other way round for
             // the reason a run does.
             offered: handle.on_broadcast::<peer::Offered>(),
+            advertised: handle.on_broadcast::<peer::Shared>(),
+            subscribed: handle.on_broadcast::<peer::Subscribes>(),
         };
 
         // Up, and carrying. Everything below this is signal; the link is done
         // deciding anything.
         carry(&handle, &mut states, &mut live).await;
+
+        // What the far end was sharing goes with the link, which is what makes
+        // it live: what survives is the subscription over here.
+        live.sharing.gone(&shared.shared());
 
         engine.close(link);
         shared.shared().set_peer_state(id, PeerState::Down);
@@ -321,14 +328,14 @@ struct Live<'a> {
     /// What the far end calls itself, which is what its box in the patchbay is
     /// drawn as.
     far: String,
-    /// And what it *is*, which is what anything stored against the far machine
-    /// is keyed by; see `peer::MachineId`. `None` for a build or a machine that
-    /// has none, which is a link that works and cannot be subscribed to.
-    #[allow(dead_code, reason = "read once a subscription is stored against it")]
-    machine: Option<api::MachineId>,
     offering: Offering,
+    /// What this end shares and what it wants of what the far end shares, keyed
+    /// by the machine the greeting named.
+    sharing: Sharing,
     carried: ws::Listener<peer::Carried>,
     offered: ws::Listener<peer::Offered>,
+    advertised: ws::Listener<peer::Shared>,
+    subscribed: ws::Listener<peer::Subscribes>,
 }
 
 /// Carry what the engine has for this link, until the link goes.
@@ -338,10 +345,12 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         engine,
         link,
         far,
-        machine: _,
         offering,
+        sharing,
         carried,
         offered,
+        advertised,
+        subscribed,
     } = live;
 
     let link = *link;
@@ -365,29 +374,48 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         if restate {
             restate = false;
 
-            if let Some(made) = offering.restate(&shared.shared(), engine) {
-                // Answered with nothing and not waited on for anything but the
-                // socket: an offer is a statement, and what is offered is
-                // already leaving. See `peer::Offering`.
-                if handle
-                    .request()
-                    .body(super::offering::wire(made))
-                    .send()
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
+            // Answered with nothing and not waited on for anything but the
+            // socket: each of these is a statement rather than a question, and
+            // what is offered is already leaving. See `peer::Offering`.
+            let offers = offering
+                .restate(&shared.shared(), engine)
+                .map(super::offering::wire);
+
+            if let Some(offers) = offers
+                && handle.request().body(offers).send().await.is_err()
+            {
+                return;
+            }
+
+            let devices = sharing
+                .restate_shared(&shared.shared())
+                .map(super::sharing::shared_wire);
+
+            if let Some(devices) = devices
+                && handle.request().body(devices).send().await.is_err()
+            {
+                return;
+            }
+
+            let wanted = sharing
+                .restate_wanted(&shared.shared())
+                .map(super::sharing::wanted_wire);
+
+            if let Some(wanted) = wanted
+                && handle.request().body(wanted).send().await.is_err()
+            {
+                return;
             }
         }
 
         tokio::select! {
             _ = ticks.tick() => {}
-            // One of this desk's ports moved, which is the only thing that moves
-            // what a machine offers. Drained rather than inspected: what has to
-            // be true afterwards is that the offers match the ports, and that is
-            // answered by comparing them — a pass woken by something unrelated
-            // compares, finds nothing changed, and says nothing.
+            // One of this desk's ports moved, or one of its devices, or what
+            // this desk wants of the far end's. Drained rather than inspected:
+            // what has to be true afterwards is that what was said matches what
+            // is stored, and that is answered by comparing them — a pass woken
+            // by something unrelated compares, finds nothing changed, and says
+            // nothing.
             () = client.notified() => {
                 while client.next().is_some() {}
                 restate = true;
@@ -426,6 +454,31 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
 
                 if let Ok(offers) = packet.decode() {
                     engine.offered_from(&shared.shared(), link, far, &offers);
+                }
+
+                continue;
+            }
+            // What the far end shares, and what it wants of what this end
+            // shares. Both restated whole and both handled exactly as the
+            // answering end handles them; see `peer::sharing`.
+            packet = advertised.recv() => {
+                let Some(Ok(packet)) = packet else {
+                    continue;
+                };
+
+                if let Ok(devices) = packet.decode() {
+                    sharing.heard(&shared.shared(), &devices);
+                }
+
+                continue;
+            }
+            packet = subscribed.recv() => {
+                let Some(Ok(packet)) = packet else {
+                    continue;
+                };
+
+                if let Ok(wanted) = packet.decode() {
+                    sharing.asked(&shared.shared(), &wanted);
                 }
 
                 continue;

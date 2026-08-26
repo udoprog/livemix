@@ -1,0 +1,157 @@
+//! One device on another machine that this one listens to.
+//!
+//! # Why the subscriber stores it and the sharer does not
+//!
+//! Sharing a device says *whoever wants it may have it*. It names no machine, so
+//! there is nothing for the sharing end to keep — and a machine that kept a list
+//! of who had taken it up would have to notice them going away, keep that list
+//! across restarts on both sides, and answer what a subscription means while the
+//! subscriber is unreachable. None of those questions has a good answer, and none
+//! of them has to be asked: what is stored is a flag over there and this over
+//! here, and what is on the wire is the two ends restating both while a link is
+//! up.
+//!
+//! # A device that is not currently shared is still subscribed
+//!
+//! A subscription outlives the link, exactly as a [`Rule`](crate::Rule) naming an
+//! unplugged interface outlives the cable. The row stays and the device is drawn
+//! greyed — the same greyed row a named-but-absent local device already is, for
+//! the same reason. Pruning it would be a desk forgetting a control surface
+//! because somebody restarted the machine it is plugged into.
+
+use musli::{Decode, Encode};
+
+use crate::{ConfigField, ConfigKey, ConfigScope, MachineId, MidiDeviceId, Value, ValueExt};
+
+/// Bumped only if the shape changes incompatibly. An unrecognized row reads as
+/// nothing rather than as a half-understood subscription, for the reason a
+/// half-understood device row does: a control surface livemix has misread is one
+/// sending the mixer messages nobody asked for.
+const VERSION: u32 = 1;
+
+/// JSON envelope for [`Subscription`].
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+struct Stored {
+    version: u32,
+    #[musli(default, skip_encoding_if = crate::is_default)]
+    driving: bool,
+}
+
+/// What this machine wants of one device on another.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Subscription {
+    /// Whether this machine is asking to *drive* the device as well as hear it.
+    ///
+    /// **A separate thing to want, and only one machine may have it.** Hearing a
+    /// surface and moving its faders are different: two mixers with different
+    /// mixes both feeding one motorised surface is the monitor engineer's desk,
+    /// which is the reason to want two subscribers in the first place, and the
+    /// faders visibly fight.
+    ///
+    /// Asking is not having. Which machine actually holds it is the sharing
+    /// end's to say, and it says so in what it shares — so every subscriber
+    /// reads the same answer rather than each believing it won.
+    pub driving: bool,
+}
+
+impl Subscription {
+    /// Global, because which hardware the mixer listens to is a fact about the
+    /// machine rather than about who is looking at it — whichever machine the
+    /// hardware is plugged into.
+    pub const SCOPE: ConfigScope = ConfigScope::Global;
+
+    /// The key one subscription is stored under: `shared[0x1f][0x2c]`.
+    ///
+    /// **Both identifiers, because neither is enough.** A device's number is the
+    /// *sharing* machine's, and two machines number theirs separately — so a key
+    /// naming only the device would have one machine's surface answering to
+    /// another's row the first time two numbers collided.
+    pub fn key(machine: MachineId, device: MidiDeviceId) -> ConfigKey {
+        ConfigKey::field(ConfigField::Shared)
+            .with_id(machine.into())
+            .with_id(device.into())
+    }
+
+    /// Which device a key names, if it names one at all. The inverse of
+    /// [`Subscription::key`].
+    pub fn id_of(key: &ConfigKey) -> Option<(MachineId, MidiDeviceId)> {
+        match key.as_slice() {
+            [
+                crate::ConfigSegment::Field(ConfigField::Shared),
+                crate::ConfigSegment::Id(machine),
+                crate::ConfigSegment::Id(device),
+            ] => Some(((*machine).into(), (*device).into())),
+            _ => None,
+        }
+    }
+
+    /// Read one back, or `None` for a row this build cannot understand.
+    pub fn decode(value: &Value) -> Option<Self> {
+        let stored: Stored = value.decode()?;
+
+        if stored.version != VERSION {
+            return None;
+        }
+
+        Some(Self {
+            driving: stored.driving,
+        })
+    }
+
+    pub fn encode(&self) -> Option<Value> {
+        crate::value_of(&Stored {
+            version: VERSION,
+            driving: self.driving,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A subscription round-trips, and its key names both halves of what it is
+    /// about.
+    #[test]
+    fn a_subscription_round_trips_through_its_row() {
+        let subscription = Subscription { driving: true };
+
+        let value = subscription.encode().unwrap();
+        assert_eq!(Subscription::decode(&value), Some(subscription));
+    }
+
+    /// **The key names the machine as well as the device.** A device's number is
+    /// the sharing machine's own, so two machines number theirs separately: read
+    /// by the device alone, one machine's control surface would answer to
+    /// another's row the first time two numbers happened to agree.
+    #[test]
+    fn a_key_names_the_machine_as_well() {
+        let one = MachineId::new(1);
+        let two = MachineId::new(2);
+        let device = MidiDeviceId::new(7);
+
+        assert_ne!(
+            Subscription::key(one, device),
+            Subscription::key(two, device)
+        );
+
+        assert_eq!(
+            Subscription::id_of(&Subscription::key(one, device)),
+            Some((one, device))
+        );
+    }
+
+    /// A row from a build this one does not understand reads as nothing, for the
+    /// reason a device row does.
+    #[test]
+    fn a_row_from_another_build_is_not_half_read() {
+        let value = crate::value_of(&Stored {
+            version: VERSION + 1,
+            driving: true,
+        })
+        .unwrap();
+
+        assert_eq!(Subscription::decode(&value), None);
+    }
+}

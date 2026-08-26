@@ -957,6 +957,13 @@ async fn handler(
                         api::ForeignLinksEvent { links },
                     ))?;
                 }
+                ClientEvent::SharedDevicesChanged => {
+                    let devices = shared.shared_devices().lock().clone();
+
+                    server.broadcast(api::StateEvent::SharedDevicesUpdated(
+                        api::SharedDevicesEvent { devices },
+                    ))?;
+                }
                 ClientEvent::PluginsChanged(host) => {
                     let plugins = shared.plugins().lock();
 

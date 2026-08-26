@@ -210,6 +210,14 @@ midi-feedback-hint = Tell this surface where the controls it drives actually are
 # device, and advertise reads as marketing.
 midi-advertise = Share
 midi-advertise-hint = Let livemix on other machines listen to this device. They subscribe to it themselves and it arrives with its name still on it, so a control surface shared this way can be mapped over there exactly as it is here. Nothing is carried for a device nobody has taken up.
+# The run of devices other machines on the network are sharing.
+midi-shared-title = Shared by other machines
+midi-none-shared = No machine you are joined to is sharing a device. Sharing one is a press on its row, on the machine it is plugged into.
+midi-shared-listen = Listen
+midi-shared-listen-hint = Take this device up. It joins the list above with its name still on it, so you can give it a role and map it exactly as if it were plugged in here.
+midi-shared-drive = Drive
+midi-shared-drive-hint = Also tell this device where the controls it drives actually are, so its motorised faders follow this mix. Only one machine can, because two mixes feeding one surface make its faders fight.
+midi-shared-drive-taken = Another machine is driving this device. Only one can.
 midi-role-surface = Control surface
 midi-role-port = Instrument
 mix-add-signal = What does it carry?

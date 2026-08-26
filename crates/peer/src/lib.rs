@@ -418,6 +418,112 @@ pub struct Offers<'de> {
     pub offers: Vec<Offer<'de>>,
 }
 
+/// One device this end is sharing.
+///
+/// **A device, not a stream.** What crosses for one of these keeps its identity:
+/// the far end holds it in the same list its own devices are in, gives it a
+/// role, and learns mappings against it — which is the whole reason sharing
+/// exists beside wiring. A wire carries the events and nothing about where they
+/// came from, and nothing can be learned against a wire.
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Advert<'de> {
+    /// Which device it is, in the *sharing* machine's numbering.
+    ///
+    /// Its own stored row's identifier, so it survives a restart at that end and
+    /// a subscription against it survives with it. Meaningful only together with
+    /// [`MachineId`], which is why a subscription is keyed by the pair.
+    pub device: DeviceId,
+    /// What the sharing end calls it, which is what the far end draws. A label:
+    /// what is keyed by is the pair above.
+    pub name: &'de str,
+    /// Whether it is a control surface over there rather than an instrument.
+    ///
+    /// Carried because it is what the far end would otherwise have to guess, and
+    /// guessing wrongly puts a keyboard in the list of things the mixer answers
+    /// to. What the far end does with it is still the far end's: a shared device
+    /// is given a role there like a local one, and this is only what it arrives
+    /// suggesting.
+    pub surface: bool,
+    /// Whether it has anything to be told — motorised faders, lit buttons.
+    ///
+    /// `false` is a device nothing may drive, so a subscriber does not offer to
+    /// take a claim on it. See [`Advertised`] for who holds one.
+    pub feedback: bool,
+    /// Which machine currently drives it, if any.
+    ///
+    /// **Exactly one subscriber may.** Two mixers with different mixes both
+    /// feeding one motorised surface is not a rare edge — it is the monitor
+    /// engineer's desk, which is the reason to want two subscribers at all — and
+    /// the faders visibly fight. So it is a thing you hold and can see you hold,
+    /// said here so that every subscriber draws the same answer.
+    pub driven_by: Option<MachineId>,
+}
+
+/// Everything this end is sharing, restated whole.
+///
+/// Whole rather than a change, for the reason [`Offers`] is. **Live rather than
+/// stored at the far end**: it goes out when a link comes up and again whenever
+/// it moves, and a device that stops being shared simply stops being in it. What
+/// is stored is the flag here and the subscription over there.
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Advertised<'de> {
+    pub devices: Vec<Advert<'de>>,
+}
+
+/// One device, in the numbering of the machine sharing it.
+///
+/// A number of its own rather than `api`'s, for the reason [`MachineId`] is.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(transparent)]
+#[repr(transparent)]
+pub struct DeviceId(u64);
+
+impl DeviceId {
+    #[inline]
+    pub const fn new(id: u64) -> Self {
+        Self(id)
+    }
+
+    #[inline]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for DeviceId {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// What this end wants of what the far end is sharing, restated whole.
+///
+/// **The subscriber's, and stored on the subscriber's side.** The sharing end
+/// offers and forgets: it keeps no list of who wanted what, so a subscriber that
+/// goes away takes its subscription with it and nothing has to be cleaned up
+/// over there. What it keeps for the length of a link is this message.
+///
+/// Nothing is carried for a device nobody has asked for, which is what makes
+/// sharing free on a machine whose devices nobody uses.
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Subscribed {
+    /// Which of the shared devices to send.
+    pub devices: Vec<DeviceId>,
+    /// Which of them this end is asking to *drive* as well as hear.
+    ///
+    /// A separate claim, because hearing a surface and moving its faders are
+    /// different things to want and only one of them may be had at a time. A
+    /// claim on a device somebody else already holds is refused by simply not
+    /// appearing in the next [`Advertised`], which is the same way every other
+    /// disagreement here is settled: the sharing end restates and both
+    /// subscribers read the same answer.
+    pub driving: Vec<DeviceId>,
+}
+
 api::define! {
     pub type Greet;
     impl Endpoint for Greet {
@@ -470,6 +576,32 @@ api::define! {
     pub type Offered;
     impl Broadcast for Offered {
         impl<'de> Event for Offers<'de>;
+    }
+
+    /// What the end that *dialled* is sharing, restated whole.
+    pub type Sharing;
+    impl Endpoint for Sharing {
+        impl<'de> Request for Advertised<'de>;
+        type Response<'de> = Sent;
+    }
+
+    /// What the end that *answered* is sharing; see [`Sharing`].
+    pub type Shared;
+    impl Broadcast for Shared {
+        impl<'de> Event for Advertised<'de>;
+    }
+
+    /// What the end that *dialled* wants of it, restated whole.
+    pub type Subscribing;
+    impl Endpoint for Subscribing {
+        impl<'de> Request for Subscribed;
+        type Response<'de> = Sent;
+    }
+
+    /// What the end that *answered* wants; see [`Subscribing`].
+    pub type Subscribes;
+    impl Broadcast for Subscribes {
+        impl<'de> Event for Subscribed;
     }
 }
 

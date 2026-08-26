@@ -239,6 +239,10 @@ pub(crate) enum Msg {
     SetMidiFeedback(api::MidiDeviceId, bool),
     /// Whether a machine on the far end of a link may listen to one device.
     SetMidiAdvertise(api::MidiDeviceId, bool),
+    /// Whether this desk listens to one device on another machine.
+    Subscribe(api::MachineId, api::MidiDeviceId, bool),
+    /// And whether it is asking to drive it as well as hear it.
+    Drive(api::MachineId, api::MidiDeviceId, bool),
     /// One field of the peer being typed in.
     SetPeerDraft(PeerField, String),
     /// Write the peer being typed in, and clear the fields.
@@ -395,6 +399,7 @@ pub(crate) struct Settings {
     /// Where the links to other livemix instances stand, which is the one thing
     /// on the peers page that moves without anybody touching it.
     _peers: Listener<()>,
+    _shared_devices: Listener<()>,
     _ports: Listener<crate::state::Change<api::PortId>>,
     /// The patchbay, which is where every reading about a *device* lives: what
     /// it will take, and what livemix has it open at.
@@ -528,6 +533,9 @@ impl Component for Settings {
         // or a tunnel comes up, and where the server actually ended up.
         let _server = global.on_server(ctx.link().callback(|()| Msg::Changed));
         let _peers = global.on_peers(ctx.link().callback(|()| Msg::Changed));
+        // What the joined machines are sharing, which moves when one of them is
+        // edited or when a link comes up or goes.
+        let _shared_devices = global.on_shared_devices(ctx.link().callback(|()| Msg::Changed));
         // The solo page lists which output ports are monitors, so it follows
         // the ports as well as the setting it edits.
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
@@ -554,6 +562,7 @@ impl Component for Settings {
             _autostart,
             _server,
             _peers,
+            _shared_devices,
             _ports,
             _graph,
             l10n,
@@ -914,6 +923,44 @@ impl Component for Settings {
                 device.role = role;
                 true
             }),
+            // **Taking a device up is a row, and letting it go is its absence.**
+            // The same shape a graph link has: what is stored is that this desk
+            // wants it, and a device that stops being shared leaves the row
+            // exactly where it was — for the reason a rule naming an unplugged
+            // device stays a rule.
+            Msg::Subscribe(machine, device, listening) => {
+                let key = api::Subscription::key(machine, device);
+
+                match listening {
+                    true => {
+                        let Some(payload) = api::Subscription::default().encode() else {
+                            return false;
+                        };
+
+                        self.global
+                            .set_config(key, payload, api::Subscription::SCOPE);
+                    }
+                    // Which takes the claim with it: driving something this desk
+                    // is not listening to is not a state to be in.
+                    false => self.global.remove_config(key, api::Subscription::SCOPE),
+                }
+
+                true
+            }
+            // Asking is not having: which machine drives a device is the sharing
+            // end's answer, and this only says that this one would like to. What
+            // is drawn is what came back.
+            Msg::Drive(machine, device, driving) => {
+                let key = api::Subscription::key(machine, device);
+
+                let Some(payload) = api::Subscription { driving }.encode() else {
+                    return false;
+                };
+
+                self.global
+                    .set_config(key, payload, api::Subscription::SCOPE);
+                true
+            }
             Msg::SetMidiAdvertise(id, advertise) => self.edit_midi_device(id, |device| {
                 if device.advertise == advertise {
                     return false;
@@ -2614,6 +2661,17 @@ impl Settings {
             })
             .collect::<Vec<_>>();
 
+        // And everything another machine is sharing, which is a device like the
+        // ones above rather than a second kind of thing: it is taken up here,
+        // given a role there, and learned against exactly as a local one is.
+        let shared = self
+            .global
+            .shared_devices()
+            .borrow()
+            .iter()
+            .map(|device| self.shared_device(ctx, device))
+            .collect::<Vec<_>>();
+
         html! {
             <div class="form">
                 <Note
@@ -2634,6 +2692,107 @@ impl Settings {
                 } else {
                     {for offered}
                 }
+
+                <h3 class="form-heading">{self.l10n.text("midi-shared-title")}</h3>
+
+                if shared.is_empty() {
+                    <Note text={self.l10n.text("midi-none-shared")} />
+                } else {
+                    {for shared}
+                }
+            </div>
+        }
+    }
+
+    /// What this machine *is*, as the machines it is joined to know it.
+    ///
+    /// Read out of the same row the key is in, because that is where the server
+    /// puts it: what a shared device says about who drives it is one of these,
+    /// and this is how the page tells "somebody" from "you".
+    fn machine(&self) -> Option<api::MachineId> {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::PeerConfig::KEY)
+            .and_then(api::PeerConfig::decode)?
+            .machine
+    }
+
+    /// One device another machine is sharing.
+    ///
+    /// Two presses, because they are two things to want: **listen**, which any
+    /// number of machines may do, and **drive**, which exactly one may — two
+    /// mixers with different mixes both feeding one motorised surface is the
+    /// monitor engineer's desk, and the faders visibly fight. Who holds the
+    /// second is the sharing end's answer, restated to everybody, so this draws
+    /// what it was told rather than what it asked for.
+    fn shared_device(&self, ctx: &Context<Self>, device: &api::SharedDevice) -> Html {
+        let link = ctx.link();
+        let key = api::Subscription::key(device.machine, device.device);
+
+        let subscription = self
+            .global
+            .configs()
+            .borrow()
+            .get(&key)
+            .and_then(api::Subscription::decode);
+
+        let machine = device.machine;
+        let id = device.device;
+
+        let listening = subscription.is_some();
+        let listen = link.callback(move |_: MouseEvent| Msg::Subscribe(machine, id, !listening));
+
+        // Whether *this* machine is the one driving it, which is what the far
+        // end said and not what this one asked for.
+        let driving = subscription.is_some_and(|subscription| subscription.driving);
+        let drive = link.callback(move |_: MouseEvent| Msg::Drive(machine, id, !driving));
+
+        // Held by somebody else, which is a state rather than a refusal: the
+        // press is there and it is not this machine's to press. Read off what
+        // was shared, so both subscribers draw the same thing.
+        let taken = device
+            .driven_by
+            .is_some_and(|held| Some(held) != self.machine());
+
+        html! {
+            <div class="form-field" data-test="midi-shared">
+                <span class="form-label">{device.name.clone()}</span>
+
+                <span class="form-value segmented">
+                    <button
+                        class={classes!("btn", listening.then_some("pressed"))}
+                        data-test="midi-shared-listen"
+                        aria-pressed={listening.to_string()}
+                        title={self.l10n.text("midi-shared-listen-hint")}
+                        onclick={listen}
+                    >
+                        {self.l10n.text("midi-shared-listen")}
+                    </button>
+
+                    // Only where there is anything to drive. A device with no
+                    // motors has nothing to be told, so a press on it would do
+                    // nothing whoever held it.
+                    if device.feedback {
+                        <button
+                            class={classes!(
+                                "btn",
+                                driving.then_some("pressed"),
+                                taken.then_some("disabled"),
+                            )}
+                            data-test="midi-shared-drive"
+                            aria-pressed={driving.to_string()}
+                            disabled={taken || !listening}
+                            title={self.l10n.text(match taken {
+                                true => "midi-shared-drive-taken",
+                                false => "midi-shared-drive-hint",
+                            })}
+                            onclick={drive}
+                        >
+                            {self.l10n.text("midi-shared-drive")}
+                        </button>
+                    }
+                </span>
             </div>
         }
     }

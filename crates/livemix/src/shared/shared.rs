@@ -254,6 +254,8 @@ impl Shared {
                 graph_nodes: Mutex::new(BTreeMap::new()),
                 graph_ports: Mutex::new(BTreeMap::new()),
                 foreign_links: Mutex::new(Vec::new()),
+                shared_devices: Mutex::new(Vec::new()),
+                driving: Mutex::new(HashMap::new()),
                 plugins: Mutex::new(plugins),
                 analyzer_views: Mutex::new(HashMap::new()),
                 plugin_out_views: Mutex::new(HashMap::new()),
@@ -531,6 +533,19 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn foreign_links(&self) -> &Mutex<Vec<api::ForeignLink>> {
         &self.inner.foreign_links
+    }
+
+    /// What every joined machine is currently sharing.
+    #[inline]
+    pub(crate) fn shared_devices(&self) -> &Mutex<Vec<api::SharedDevice>> {
+        &self.inner.shared_devices
+    }
+
+    /// Which machine drives each of this desk's shared devices; see
+    /// [`SharedState::set_driving`].
+    #[inline]
+    pub(crate) fn inner_driving(&self) -> &Mutex<HashMap<api::MidiDeviceId, api::MachineId>> {
+        &self.inner.driving
     }
 
     /// Get the plugin chains, keyed by what they are attached to.
@@ -868,6 +883,43 @@ impl<'a> SharedState<'a> {
     }
 
     /// Replace the set of foreign links, notifying observers if it changed.
+    /// Say what one machine is sharing, replacing whatever it said before.
+    ///
+    /// **Per machine and restated whole**, which is what arrives: a machine that
+    /// is sharing nothing says so with an empty list, and one whose link has
+    /// gone is taken out by the link. Everything else is left exactly as it is,
+    /// because what another machine shares is none of this one's business.
+    pub(crate) fn set_shared_devices(
+        &self,
+        machine: api::MachineId,
+        devices: Vec<api::SharedDevice>,
+    ) {
+        {
+            let mut held = self.inner.shared_devices.lock();
+
+            let mut wanted = held
+                .iter()
+                .filter(|device| device.machine != machine)
+                .cloned()
+                .collect::<Vec<_>>();
+
+            wanted.extend(devices);
+
+            // Stable, so an unmoved set is one comparison and no event: the two
+            // ends restate on a clock, and a browser told about it every time
+            // would redraw the settings page while somebody was typing in it.
+            wanted.sort_by_key(|device| (device.machine, device.device));
+
+            if *held == wanted {
+                return;
+            }
+
+            *held = wanted;
+        }
+
+        self.notify(ClientEvent::SharedDevicesChanged);
+    }
+
     pub(crate) fn set_foreign_links(&self, links: Vec<api::ForeignLink>) {
         {
             let mut foreign_links = self.inner.foreign_links.lock();
@@ -5328,6 +5380,20 @@ pub(super) struct Inner {
     // what is stored is the rule, and this is the wiring a rule was not asked
     // for.
     foreign_links: Mutex<Vec<api::ForeignLink>>,
+    /// What every joined machine is currently sharing.
+    ///
+    /// **Live rather than stored**, which is what tells it apart from the
+    /// `shared[…]` rows beside it: this is what the far ends said while their
+    /// links were up, and it goes when they do. What survives is the
+    /// subscription. See `api::SharedDevice`.
+    shared_devices: Mutex<Vec<api::SharedDevice>>,
+    /// Which machine currently drives each of *this* desk's shared devices.
+    ///
+    /// Live, and this end's to decide: only one subscriber may drive a device,
+    /// and every subscriber is told which by what this machine shares. A claim
+    /// is held rather than granted, so a link going away releases it — see
+    /// `SharedState::set_driving`.
+    driving: Mutex<HashMap<api::MidiDeviceId, api::MachineId>>,
     // Plugin chains, keyed by what they are attached to. Each host's chain is
     // kept in processing order.
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,

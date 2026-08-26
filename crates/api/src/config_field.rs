@@ -324,6 +324,18 @@ fields! {
     // because a link is a fact about the machine rather than about who is
     // looking at it.
     Peers = "peers",
+    // One device on another machine that this one listens to, addressed by the
+    // machine sharing it and that machine's own identifier for it:
+    // `shared[0x1f][0x2c]`. Two identifiers because neither is enough on its own
+    // — a device's number is the sharing machine's, and two machines number
+    // theirs separately.
+    //
+    // **Stored on the subscriber's side and nowhere else.** The sharing end
+    // offers and forgets, so a subscriber that goes away takes its subscription
+    // with it and there is nothing over there to clean up. Global, because which
+    // hardware the mixer listens to is a fact about the machine whichever machine
+    // the hardware is plugged into.
+    Shared = "shared",
     // Where recorded audio is kept. Global rather than session-scoped: every
     // session is looking at the same tape, and where it is written is the
     // machine's business. Plural because it names the whole store rather than

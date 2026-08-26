@@ -1880,6 +1880,14 @@ struct GlobalState {
     /// peer is in it, including one nothing has tried yet, so a reader never has
     /// to decide what an absence means.
     peers: RefCell<Vec<(api::PeerId, api::PeerState)>>,
+    /// What every joined machine is currently sharing.
+    ///
+    /// **Live rather than stored**, unlike the subscriptions beside it in the
+    /// config: this is what the far ends said while their links were up. A
+    /// subscribed device that is not in here is one whose machine is not
+    /// currently reachable, which is drawn greyed exactly as an unplugged local
+    /// device is.
+    shared_devices: RefCell<Vec<api::SharedDevice>>,
     autostart: RefCell<GlobalAutostart>,
     server: RefCell<GlobalServer>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
@@ -1960,6 +1968,7 @@ struct GlobalState {
     clock_changed: Rc<Topic<()>>,
     midi_learn_changed: Rc<Topic<()>>,
     peers_changed: Rc<Topic<()>>,
+    shared_devices_changed: Rc<Topic<()>>,
     autostart_changed: Rc<Topic<()>>,
     server_changed: Rc<Topic<()>>,
     timings_changed: Rc<Topic<()>>,
@@ -2040,6 +2049,7 @@ impl GlobalState {
             clock_changed: Topic::new(),
             midi_learn_changed: Topic::new(),
             peers_changed: Topic::new(),
+            shared_devices_changed: Topic::new(),
             autostart_changed: Topic::new(),
             server_changed: Topic::new(),
             timings_changed: Topic::new(),
@@ -2064,6 +2074,7 @@ impl GlobalState {
             clock: RefCell::new(GlobalClock::default()),
             midi_learn: RefCell::new(None),
             peers: RefCell::new(Vec::new()),
+            shared_devices: RefCell::new(Vec::new()),
             autostart: RefCell::new(GlobalAutostart::default()),
             server: RefCell::new(GlobalServer::default()),
             graph_links: RefCell::new(BTreeMap::new()),
@@ -2268,6 +2279,12 @@ impl Global {
         self.state.peers_changed.listen(callback)
     }
 
+    /// Watch what the joined machines are sharing.
+    #[inline]
+    pub(crate) fn on_shared_devices(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.shared_devices_changed.listen(callback)
+    }
+
     /// Where every configured link stands.
     #[inline]
     pub(crate) fn peers(&self) -> &RefCell<Vec<(api::PeerId, api::PeerState)>> {
@@ -2401,6 +2418,18 @@ impl Global {
     #[inline]
     pub(crate) fn peers_changed(&self) {
         self.state.peers_changed.emit(());
+    }
+
+    /// Report that what the joined machines are sharing moved.
+    #[inline]
+    pub(crate) fn shared_devices_changed(&self) {
+        self.state.shared_devices_changed.emit(());
+    }
+
+    /// What every joined machine is currently sharing.
+    #[inline]
+    pub(crate) fn shared_devices(&self) -> &RefCell<Vec<api::SharedDevice>> {
+        &self.state.shared_devices
     }
 
     /// Report that autostart moved.

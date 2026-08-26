@@ -137,6 +137,8 @@ enum Changed {
     MidiLearn,
     /// Where the links to other livemix instances stand.
     Peers,
+    /// What the joined machines are sharing.
+    SharedDevices,
 }
 
 impl Changed {
@@ -196,6 +198,7 @@ impl Changed {
             | api::StateEvent::ForeignLinksUpdated(..) => Changed::Graph,
             api::StateEvent::MidiLearn(..) => Changed::MidiLearn,
             api::StateEvent::Peers(..) => Changed::Peers,
+            api::StateEvent::SharedDevicesUpdated(..) => Changed::SharedDevices,
             api::StateEvent::GraphClockUpdated(..) => Changed::Clock,
             api::StateEvent::AutostartUpdated(..) => Changed::Autostart,
             api::StateEvent::ServerUpdated(..) => Changed::Server,
@@ -259,6 +262,7 @@ impl Changed {
             Changed::Timings => global.timings_changed(),
             Changed::MidiLearn => global.midi_learn_changed(),
             Changed::Peers => global.peers_changed(),
+            Changed::SharedDevices => global.shared_devices_changed(),
         }
     }
 }
@@ -1667,6 +1671,9 @@ impl Component for App {
                     }
                     api::StateEvent::Peers(api::PeersEvent { peers }) => {
                         *self.global.peers().borrow_mut() = peers;
+                    }
+                    api::StateEvent::SharedDevicesUpdated(api::SharedDevicesEvent { devices }) => {
+                        *self.global.shared_devices().borrow_mut() = devices;
                     }
                     api::StateEvent::ServerUpdated(server) => {
                         *self.global.server().borrow_mut() = server;

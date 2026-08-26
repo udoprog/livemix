@@ -897,6 +897,11 @@ impl Pending {
                 // what it says.
                 | ClientEvent::GraphLinkReapplied(_)
                 | ClientEvent::ForeignLinksChanged
+                // Live rather than stored, which is the whole of what tells it
+                // apart from the `shared[…]` rows: what another machine is
+                // sharing is that machine's to say, and it says it again the
+                // moment a link comes back.
+                | ClientEvent::SharedDevicesChanged
                 | ClientEvent::AnalyzerSettingChanged { .. }
                 | ClientEvent::AnalyzerViewRemoved { .. }
                 | ClientEvent::PluginOutViewChanged { .. }

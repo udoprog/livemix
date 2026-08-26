@@ -24,11 +24,11 @@
 use std::time::{Duration, Instant};
 
 use api::{
-    ControlAddress, MidiBindingId, MidiDevice, MidiDeviceId, MidiMapping, MidiMode, MidiRole,
-    Takeover, Trigger,
+    ControlAddress, MachineId, MidiBindingId, MidiDevice, MidiDeviceId, MidiMapping, MidiMode,
+    MidiRole, Subscription, Takeover, Trigger,
 };
 
-use super::SharedState;
+use super::{ClientEvent, SharedState};
 
 /// How long an arming lasts before it lapses.
 ///
@@ -211,6 +211,73 @@ impl SharedState<'_> {
         devices.retain(|(_, d)| d.role == MidiRole::Surface);
         devices
     }
+
+    /// Every device this desk has subscribed to on one other machine.
+    ///
+    /// Decoded on the way out for the reason the devices above are: the list
+    /// moves when a person edits it, which is rarely.
+    pub(crate) fn subscriptions(&self, machine: MachineId) -> Vec<(MidiDeviceId, Subscription)> {
+        self.config()
+            .lock()
+            .iter()
+            .filter_map(|(key, value)| {
+                let (held, device) = Subscription::id_of(key)?;
+                (held == machine).then_some((device, Subscription::decode(value)?))
+            })
+            .collect()
+    }
+
+    /// Which machine currently drives one of *this* desk's devices, if any.
+    ///
+    /// **The sharing end's answer, and the only one.** Every subscriber is told
+    /// it in what this machine shares, so all of them draw the same thing rather
+    /// than each believing it won the claim.
+    pub(crate) fn driver_of(&self, device: MidiDeviceId) -> Option<MachineId> {
+        self.inner_driving().lock().get(&device).copied()
+    }
+
+    /// Settle what one machine is asking to drive.
+    ///
+    /// **First come, and it is held rather than granted forever**: a device
+    /// somebody else already drives is not taken, and every device this machine
+    /// held and no longer asks for is let go — so a subscriber that stops asking
+    /// releases it without anybody pressing anything, and so does one whose link
+    /// went away (`peer::sharing::Sharing::gone` asks for nothing).
+    ///
+    /// Only devices this desk actually shares can be claimed, which is what
+    /// stops a claim outliving the flag that made it possible.
+    pub(crate) fn set_driving(&self, machine: MachineId, wanted: &[MidiDeviceId]) {
+        let shared = self
+            .midi_devices()
+            .into_iter()
+            .filter(|(_, device)| device.advertise && device.feedback)
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+
+        {
+            let mut driving = self.inner_driving().lock();
+            let before = driving.clone();
+
+            // What this machine holds and no longer wants.
+            driving.retain(|device, held| *held != machine || wanted.contains(device));
+
+            // And what it wants and nobody else holds.
+            for &device in wanted {
+                if shared.contains(&device) {
+                    driving.entry(device).or_insert(machine);
+                }
+            }
+
+            if *driving == before {
+                return;
+            }
+        }
+
+        // What a claim moving changes is what every subscriber is told, which is
+        // the shared list — so this is the event that makes the next restatement
+        // differ and go out.
+        self.notify(ClientEvent::SharedDevicesChanged);
+    }
 }
 
 /// The message this is, if it is one a control could be bound to.
@@ -332,6 +399,101 @@ mod tests {
         assert_eq!(mapping.trigger.channel, 2);
         assert_eq!(mapping.trigger.controller, 7);
         assert_eq!(mapping.mode, api::MidiMode::Absolute);
+    }
+
+    /// **Exactly one machine drives a device, and it is the one that asked
+    /// first.** Two mixers with different mixes both feeding one motorised
+    /// surface is the case that makes two subscribers worth having, and the
+    /// faders visibly fight — so the second ask is not granted, and every
+    /// subscriber is told the same answer rather than each believing it won.
+    #[test]
+    fn one_machine_drives_a_device() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let device = MidiDeviceId::new(7);
+        let one = MachineId::new(1);
+        let two = MachineId::new(2);
+
+        let payload = api::MidiDevice {
+            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
+            name: None,
+            role: MidiRole::Surface,
+            feedback: true,
+            advertise: true,
+        }
+        .encode()
+        .unwrap();
+
+        state.set_config(api::MidiDevice::key(device), payload);
+
+        state.set_driving(one, &[device]);
+        assert_eq!(state.driver_of(device), Some(one));
+
+        state.set_driving(two, &[device]);
+        assert_eq!(state.driver_of(device), Some(one), "the second ask won");
+
+        // And it is *held*, not granted: a machine that stops asking lets it go,
+        // which is also what a link going away does — that end asks for nothing.
+        state.set_driving(one, &[]);
+        state.set_driving(two, &[device]);
+        assert_eq!(state.driver_of(device), Some(two));
+    }
+
+    /// **A device nobody shares cannot be driven**, whoever asks. The claim is
+    /// what the sharing end hands out, so one that outlived the flag that made
+    /// it possible would be a machine driving hardware its owner had stopped
+    /// offering.
+    #[test]
+    fn a_device_that_is_not_shared_cannot_be_driven() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let device = MidiDeviceId::new(7);
+
+        let payload = api::MidiDevice {
+            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
+            name: None,
+            role: MidiRole::Surface,
+            // It has motors, and it is not shared.
+            feedback: true,
+            advertise: false,
+        }
+        .encode()
+        .unwrap();
+
+        state.set_config(api::MidiDevice::key(device), payload);
+
+        state.set_driving(MachineId::new(1), &[device]);
+        assert_eq!(state.driver_of(device), None);
+    }
+
+    /// And neither can one with nothing to drive: a device with no motors has
+    /// nothing to be told, so a claim on it is a press that would do nothing.
+    #[test]
+    fn a_device_with_no_motors_cannot_be_driven() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let device = MidiDeviceId::new(7);
+
+        let payload = api::MidiDevice {
+            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
+            name: None,
+            role: MidiRole::Surface,
+            feedback: false,
+            advertise: true,
+        }
+        .encode()
+        .unwrap();
+
+        state.set_config(api::MidiDevice::key(device), payload);
+
+        state.set_driving(MachineId::new(1), &[device]);
+        assert_eq!(state.driver_of(device), None);
     }
 
     /// **The message that made the mapping does not also act on it.**

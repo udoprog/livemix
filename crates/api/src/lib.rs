@@ -88,6 +88,9 @@ pub use self::midi_binding::{Grip, MidiMode, Takeover};
 mod midi_mapping;
 pub use self::midi_mapping::{MidiMapping, Trigger};
 
+mod subscription;
+pub use self::subscription::Subscription;
+
 mod peer_config;
 #[cfg(feature = "rand")]
 pub use self::peer_config::generate_key;
@@ -7261,6 +7264,47 @@ pub struct ForeignLinksEvent {
     pub links: Vec<ForeignLink>,
 }
 
+/// One device another machine is sharing, as this one currently sees it.
+///
+/// **Live, not stored.** It is what the far end said while the link was up, and
+/// it goes when the link does — what survives is the [`Subscription`] over here
+/// and the flag over there. A subscribed device that is not currently shared is
+/// the same greyed row a named-but-absent local device is, for the same reason,
+/// and it is drawn from the subscription rather than from this.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct SharedDevice {
+    /// Which machine is sharing it, and that machine's own name for it. The
+    /// pair, because a device's number is the sharing machine's own and two
+    /// machines number theirs separately.
+    pub machine: MachineId,
+    pub device: MidiDeviceId,
+    /// What that machine calls it, which is what this one draws.
+    pub name: String,
+    /// Whether it is a control surface over there rather than an instrument.
+    /// What it is *here* is this machine's to say; this is what it arrived
+    /// suggesting.
+    pub surface: bool,
+    /// Whether it has anything to be told, and so whether driving it is
+    /// something to offer at all.
+    pub feedback: bool,
+    /// Which machine currently drives it, if any — possibly this one.
+    ///
+    /// Said by the sharing end so that every subscriber draws the same answer
+    /// rather than each believing it won the claim.
+    pub driven_by: Option<MachineId>,
+}
+
+/// Every device every joined machine is currently sharing, as one set.
+///
+/// Sent whole rather than diffed, for the reason [`ForeignLinksEvent`] is: what
+/// is worth knowing is the shape of the set, and it is restated whole on the
+/// wire it arrived on anyway.
+#[derive(Debug, Encode, Decode)]
+pub struct SharedDevicesEvent {
+    pub devices: Vec<SharedDevice>,
+}
+
 /// An object has left the PipeWire graph.
 ///
 /// One shape for nodes and for ports, since the variant that carries it says
@@ -7365,6 +7409,8 @@ pub enum StateEvent {
     /// The set of links somebody else made onto livemix's ports has changed.
     #[musli(Text, name = "foreign-links-updated")]
     ForeignLinksUpdated(ForeignLinksEvent),
+    /// What every joined machine is currently sharing, restated whole.
+    SharedDevicesUpdated(SharedDevicesEvent),
     /// A plugin has been added or changed.
     PluginUpdated(PluginUpdatedEvent),
     /// A plugin has been removed.
@@ -7482,6 +7528,7 @@ impl StateEvent {
             StateEvent::GraphPortUpdated(_) => "graph-port-updated",
             StateEvent::GraphPortRemoved(_) => "graph-port-removed",
             StateEvent::ForeignLinksUpdated(_) => "foreign-links-updated",
+            StateEvent::SharedDevicesUpdated(_) => "shared-devices-updated",
             StateEvent::PluginUpdated(_) => "plugin-updated",
             StateEvent::PluginRemoved(_) => "plugin-removed",
             StateEvent::ConfigUpdated(_) => "config-updated",

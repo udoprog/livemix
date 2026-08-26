@@ -15,6 +15,8 @@
 mod link;
 // What this machine offers a peer, which is one of its own ports per offer.
 mod offering;
+// What this machine hands to whoever is on a link, and what it takes back.
+mod sharing;
 pub(crate) use self::link::supervise;
 
 mod serve;

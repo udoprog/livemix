@@ -191,6 +191,8 @@ pub enum ClientEvent {
     GraphPortRemoved(GlobalId),
     /// The set of links somebody else made onto livemix's ports has changed.
     ForeignLinksChanged,
+    /// The set of devices joined machines are sharing has changed.
+    SharedDevicesChanged,
     /// A host's plugin chain changed structurally: a plugin added, moved,
     /// bypassed, or shifted between the pre-fader and post-fader chains.
     ///
@@ -629,6 +631,10 @@ impl SharedClient {
         // told what a link lands on before it is told the link is there.
         if !shared.foreign_links().lock().is_empty() {
             push(ClientEvent::ForeignLinksChanged);
+        }
+
+        if !shared.shared_devices().lock().is_empty() {
+            push(ClientEvent::SharedDevicesChanged);
         }
 
         // Existing chains need the same structural event as a newly changed
