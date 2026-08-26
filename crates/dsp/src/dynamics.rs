@@ -123,11 +123,28 @@ pub fn compressor_out_db(input_db: f32, threshold: f32, ratio: f32, knee: f32) -
 /// ratios this is a noise gate. `range` caps how much attenuation can ever be
 /// applied, which is what keeps a gate from slamming fully shut and instead
 /// leaves the noise floor merely pushed down.
+///
+/// **At [`crate::INFINITE_RATIO`] the slope is gone and the curve is a step**:
+/// everything under the top of the knee drops the whole of the range at once.
+/// That is the limit the arithmetic below is already approaching — at a
+/// thousand to one the knee's parabola falls through the range inside a
+/// fraction of a decibel — and taking the branch says it exactly rather than
+/// leaving the drawing of it to a slope no plot can resolve. **The knee goes
+/// with the slope**, which is not a case being dropped: a knee is how gently
+/// the slope arrives, and there is no slope for it to soften.
 pub fn expander_out_db(input_db: f32, threshold: f32, ratio: f32, knee: f32, range: f32) -> f32 {
     let ratio = ratio.max(1.0);
     let knee = knee.max(0.0);
     let range = range.max(0.0);
     let under = input_db - threshold;
+
+    if ratio >= crate::INFINITE_RATIO {
+        return if 2.0 * under >= knee {
+            input_db
+        } else {
+            input_db - range
+        };
+    }
 
     let out = if knee > 0.0 && 2.0 * under > -knee && 2.0 * under < knee {
         let x = under - knee * 0.5;
@@ -186,6 +203,35 @@ mod tests {
         assert!((expander_out_db(0.0, -40.0, 2.0, 6.0, 60.0)).abs() < 1e-4);
         // 20 dB under at 2:1 becomes 40 dB under.
         assert!((expander_out_db(-60.0, -40.0, 2.0, 0.0, 60.0) + 80.0).abs() < 1e-4);
+    }
+
+    /// **An infinite ratio is a gate**: unity at the top of the knee, the whole
+    /// range under it, and nothing in between for a signal to sit on.
+    #[test]
+    fn an_expander_at_an_infinite_ratio_is_a_step() {
+        let gate = |x| expander_out_db(x, -40.0, crate::INFINITE_RATIO, 6.0, 60.0);
+
+        // The knee's own top is where a signal stops being touched, exactly as
+        // it is at any other ratio.
+        assert!((gate(-37.0) + 37.0).abs() < 1e-4);
+        assert!((gate(0.0)).abs() < 1e-4);
+
+        // And a hair under it is already all the way down, where at 20:1 it
+        // would have been a decibel or two.
+        assert!((gate(-37.1) - (-37.1 - 60.0)).abs() < 1e-4);
+        assert!((gate(-90.0) - (-90.0 - 60.0)).abs() < 1e-4);
+    }
+
+    /// **A range as deep as the silence floor is infinite, and not nearly so.**
+    /// It is what says the gate shuts rather than leaving a trickle: the whole
+    /// point of the control's top end, and the one thing a number a decibel
+    /// short of it cannot do.
+    #[test]
+    fn an_expanders_deepest_range_reaches_exact_silence() {
+        let range = -crate::SILENCE_DB;
+        let out = expander_out_db(-90.0, -40.0, crate::INFINITE_RATIO, 6.0, range);
+
+        assert_eq!(crate::from_db(out - (-90.0)), 0.0);
     }
 
     #[test]

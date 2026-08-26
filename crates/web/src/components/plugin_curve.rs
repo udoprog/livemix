@@ -581,7 +581,7 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
         PluginKind::Expander => {
             let (threshold, ratio, knee, range) = (
                 plugin.at(exp::THRESHOLD),
-                plugin.at(exp::RATIO),
+                exp::ratio_of(plugin.at(exp::RATIO), plugin.at(exp::GATE) >= 0.5),
                 plugin.at(exp::KNEE),
                 plugin.at(exp::RANGE),
             );

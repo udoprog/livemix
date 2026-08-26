@@ -185,6 +185,10 @@ fields! {
     Hold = "hold",
     Range = "range",
     LowCut = "low_cut",
+    // Whether an expander has a slope at all, which is what a ratio of its own
+    // cannot say: the top of that control's travel is 20:1, and the answer this
+    // holds is the one past every ratio there is.
+    Gate = "gate",
 
     // Equalizer: the band count, one group per band, and the filters either end.
     Bands = "bands",

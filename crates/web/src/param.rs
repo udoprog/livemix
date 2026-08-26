@@ -101,15 +101,24 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
             .to_owned(),
         Unit::Hz if value >= 1000.0 => format!("{:.2} kHz", value / 1000.0),
         Unit::Hz => format!("{value:.0} Hz"),
+        // No slope left is a step, which is a gate and not a very steep
+        // expander; see `dsp::INFINITE_RATIO`. Nothing *stores* this — the
+        // expander's gate is a switch of its own — but the row reading beside
+        // that switch is this same function asked what the ratio now is.
+        Unit::Ratio if value >= dsp::INFINITE_RATIO => "∞:1".to_owned(),
         Unit::Ratio => format!("{value:.1}:1"),
         Unit::Ms if value < 10.0 => format!("{value:.1} ms"),
         Unit::Ms => format!("{value:.0} ms"),
         Unit::Q => format!("Q {value:.2}"),
         Unit::Percent => format!("{value:.0} %"),
-        // At the bottom of a gain's travel the signal is gone rather than very
-        // quiet, and reading it as a number invites the question of whether a
-        // little more would remove it.
+        // **Both ends of what a decibel can say.** At the bottom of a gain's
+        // travel the signal is gone rather than very quiet; a *depth* as deep as
+        // that floor is one that takes the signal away entirely, which is an
+        // expander's range shutting rather than leaving a trickle. Reading
+        // either as a number invites the question of whether a little more would
+        // do it.
         Unit::Db if value <= dsp::SILENCE_DB => "-∞ dB".to_owned(),
+        Unit::Db if value >= -dsp::SILENCE_DB => "∞ dB".to_owned(),
         Unit::Db => format!("{value:.1} dB"),
     }
 }
@@ -185,7 +194,7 @@ pub(crate) fn label_of(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use api::PluginKind;
-    use dsp::{ParamDesc, Unit, compressor, descriptor, eq};
+    use dsp::{ParamDesc, Unit, compressor, descriptor, eq, expander};
 
     use super::{DEEP_SHARE, STEPS, format_value, from_slider, is_deep_db, label_of, to_slider};
 
@@ -276,6 +285,25 @@ mod tests {
         assert_eq!(format_value(p, p.min), "-24.0 dB");
         assert_eq!(format_value(p, 0.0), "0.0 dB");
         assert_eq!(format_value(&DEEP, dsp::SILENCE_DB), "-∞ dB");
+    }
+
+    /// **Both ends of an expander read as infinite, and neither is a number
+    /// somebody would rather see.** Its range reaches the floor `from_db` gives
+    /// exactly zero at, so the gate shuts rather than leaving a trickle — `144.0
+    /// dB` is that said in a way that invites the question of whether a little
+    /// more would do it. Its ratio is the one past every ratio there is, which
+    /// nothing stores: it is what the row reads while the switch beside it is
+    /// on.
+    #[test]
+    fn what_takes_a_signal_away_entirely_reads_as_infinite() {
+        let range = param(PluginKind::Expander, expander::RANGE);
+        assert_eq!(format_value(range, range.max), "∞ dB");
+        assert_eq!(format_value(range, 40.0), "40.0 dB");
+
+        let ratio = param(PluginKind::Expander, expander::RATIO);
+        assert_eq!(format_value(ratio, dsp::INFINITE_RATIO), "∞:1");
+        assert_eq!(format_value(ratio, ratio.max), "20.0:1");
+        assert_eq!(format_value(ratio, ratio.default), "2.0:1");
     }
 
     /// The punctuation a key is stored with is what makes the label, so a key

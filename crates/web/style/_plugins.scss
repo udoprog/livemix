@@ -594,6 +594,42 @@
     width: 100%;
 }
 
+// **A control and the press that answers for it, in the one cell.** The row's
+// three columns are the panel's grid, so a press given a cell of its own would
+// have moved one row's reading out of the column the rest are read down; and a
+// press *under* the slider would have been the one row of the panel two lines
+// tall. See `Extra`, which is the whole of what stands here: the expander's
+// gate, against the ratio it takes away.
+.plugin-param-run {
+    display: flex;
+    align-items: center;
+    gap: $padding-sm;
+    min-width: 0;
+
+    > input[type='range'] {
+        flex: 1 1 auto;
+    }
+}
+
+// Sized down to the row it stands in, which is the detail size: a `.chip` is
+// drawn at the size of the run it belongs to, and this one belongs to a
+// parameter rather than to a bar of them.
+.plugin-param-gate {
+    flex: 0 0 auto;
+    padding: 0 $padding-sm;
+    font-size: $font-size-note;
+    font-variant-numeric: tabular-nums;
+}
+
+// A slider whose answer is being given by the press beside it. Dimmed and out
+// of the way rather than hidden: what it is holding is the ratio that comes
+// back the moment the gate is let go, and a control that disappeared would take
+// that with it.
+.plugin-param input[type='range']:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
 
 // One button per section of an equalizer, each saying what it is and where it
 // sits, so the panel below only has to hold one section's controls. They are

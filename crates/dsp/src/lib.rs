@@ -79,6 +79,23 @@ const _: () = assert!(
 /// range costs the useful region none of the resolution it had.
 pub const DEEP_CUT_DB: f32 = -30.0;
 
+/// The ratio at which a dynamics curve stops being a slope and is a step, which
+/// is what an expander at the top of its travel is: a gate.
+///
+/// **A finite number, because a parameter is stored as one** —
+/// `ParamDesc::decode` answers the default for anything that is not finite, and
+/// a slider has to be able to land on it. It does not need to be an infinity to
+/// behave as one: at a thousand to one, a signal a seventh of a decibel under
+/// the threshold is already at the floor [`SILENCE_DB`] puts under everything,
+/// and every position of the control below this one is a real ratio. What
+/// naming it buys is that the curve and the *reading* say so — a step rather
+/// than a slope too steep to draw, and `∞:1` rather than a number nobody chose.
+///
+/// A ratio control is laid out in *slope* (`1 / ratio`), which is what puts this
+/// at the end of the travel rather than filling nine tenths of it; see
+/// `web::param::to_slider`.
+pub const INFINITE_RATIO: f32 = 1000.0;
+
 /// `20 / log2(10)`, for expressing a base-10 decibel conversion in base 2.
 const DB_PER_LOG2: f32 = 6.020_6;
 /// The inverse: `log2(10) / 20`.

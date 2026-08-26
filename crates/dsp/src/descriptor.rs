@@ -10,7 +10,8 @@ use api::{PluginKind, Value, ValueExt};
 
 use crate::SILENCE_DB;
 
-/// The deepest attenuation an expander offers.
+/// The deepest attenuation an expander offers, which is total: a range at this
+/// depth is read and applied as *infinite*.
 ///
 /// A gate that cannot close all the way is not a gate, so this reaches silence:
 /// [`crate::from_db`] returns exactly zero at [`crate::SILENCE_DB`], and this is
@@ -565,8 +566,22 @@ pub mod expander {
     pub const MAKEUP: usize = 7;
     pub const DETECTOR: usize = 8;
     pub const STEREO_LINK: usize = 9;
+    pub const GATE: usize = 10;
 
-    pub const PARAMS: usize = 10;
+    pub const PARAMS: usize = 11;
+
+    /// The ratio the curve is actually evaluated at, which is [`GATE`]'s answer
+    /// where it is on and [`RATIO`]'s where it is not.
+    ///
+    /// **One place, because three of them ask.** The audio thread configures a
+    /// shaper with it, the browser plots the very same curve beside the
+    /// controls, and the reading under the ratio slider is this number put
+    /// through `format_value`. Two of those agreeing and the third not is a
+    /// picture of a processor that is not the one running.
+    #[inline]
+    pub fn ratio_of(ratio: f32, gate: bool) -> f32 {
+        if gate { crate::INFINITE_RATIO } else { ratio }
+    }
 }
 
 static EXPANDER_PARAMS: &[ParamDesc] = &[
@@ -582,6 +597,14 @@ static EXPANDER_PARAMS: &[ParamDesc] = &[
     ParamDesc::db("makeup", 0.0, MAX_MAKEUP_DB, 0.0),
     ParamDesc::choice("detector", DETECTORS, 0),
     ParamDesc::toggle("stereo_link", true),
+    // **A switch beside the ratio rather than the top of its travel.** An
+    // infinite ratio is where an expander stops being one and is a gate, and it
+    // is the answer somebody wants outright rather than by aiming: a slider
+    // whose far end had to reach it would spend its whole useful half — 1:1 to
+    // 6:1, which is everything anybody dials — inside its first inch. So the
+    // slope is what the slider sets and *whether there is a slope at all* is
+    // this. Off, and the ratio the slider is holding is the one that comes back.
+    ParamDesc::toggle("gate", false),
 ];
 
 static EXPANDER: PluginDescriptor = PluginDescriptor {

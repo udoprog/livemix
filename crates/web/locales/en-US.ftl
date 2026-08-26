@@ -888,6 +888,10 @@ fx-gone = This effect has been removed.
 fx-slot-hint = Drag to reorder or move across the fader
 fx-bypass = Bypass
 fx-engage = Engage
+# The press beside an expander's ratio, which takes the slope away and leaves a
+# gate. It says the ratio it becomes, because the reading beside it is a ratio.
+fx-gate = ∞:1
+fx-gate-hint = Gate: shut all the way under the threshold, rather than a slope down to it. The ratio comes back when this is off.
 fx-sidechain = Key from
 fx-sidechain-none = Its own input
 fx-sidechain-missing = Port unavailable

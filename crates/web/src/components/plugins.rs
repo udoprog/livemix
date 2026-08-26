@@ -7,7 +7,7 @@
 use api::{
     ChainHost, Direction, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain, Style,
 };
-use dsp::{ParamDesc, Unit, eq, generator};
+use dsp::{ParamDesc, Unit, eq, expander, generator};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Document, Element, HtmlInputElement};
@@ -157,6 +157,28 @@ pub(crate) enum PluginsMode {
     Chain,
     /// The controls of the one effect the window is named after.
     Editor,
+}
+
+/// What a parameter's row carries beyond the parameter itself.
+///
+/// One row wants this and it is worth the type: the expander's ratio, which has
+/// a switch beside it saying whether there is a slope at all. Everything else
+/// takes [`Extra::default`] and is a name, a control and a reading, which is
+/// what `.plugin-params` is a three-column grid for.
+#[derive(Default)]
+struct Extra {
+    /// A press standing beside the control, inside the control's own cell.
+    beside: Option<Html>,
+    /// **The parameter, answered by something else on the row.** What the
+    /// reading says instead of the parameter's own value, and — the other half
+    /// of the same fact — why the control itself is out of play: a slider still
+    /// answering the hand while something beside it decides the number is a
+    /// control that does nothing, said twice over.
+    ///
+    /// Its own `disabled` and not the `aria-` spelling the patchbay's inert
+    /// press uses: what says *why* is the switch next to it, so there is no
+    /// sentence here that a hand needs to reach.
+    taken: Option<f32>,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -1098,10 +1120,31 @@ impl Plugins {
         let body = match plugin.kind {
             PluginKind::Eq => self.equalizer(ctx, plugin, rate),
             PluginKind::Compressor | PluginKind::Expander => {
+                // **The gate is not a row; it is the ratio's other half.**
+                // Whether there is a slope at all belongs beside the control
+                // that sets one, so it is drawn in that row's own cell and taken
+                // out of the run — a line of its own would have put the answer
+                // to *this control* under the two below it. `None` for a
+                // compressor, which has neither the parameter nor the question.
+                let gated = matches!(plugin.kind, PluginKind::Expander)
+                    .then(|| plugin.at(expander::GATE) >= 0.5);
+
                 let controls = plugin
                     .params()
                     .iter()
-                    .map(|param| self.control(ctx, plugin, param, label_of(param.key)));
+                    .enumerate()
+                    .filter(move |(index, _)| gated.is_none() || *index != expander::GATE)
+                    .map(|(index, param)| {
+                        let extra = match gated {
+                            Some(on) if index == expander::RATIO => Extra {
+                                beside: Some(self.gate(ctx, plugin, on)),
+                                taken: on.then_some(dsp::INFINITE_RATIO),
+                            },
+                            _ => Extra::default(),
+                        };
+
+                        self.control_with(ctx, plugin, param, label_of(param.key), extra)
+                    });
 
                 html! {
                     <>
@@ -1685,6 +1728,51 @@ impl Plugins {
         }
     }
 
+    /// The switch that takes an expander's slope away, which is what makes it a
+    /// gate.
+    ///
+    /// **A press and not the checkbox every other toggle in here is**, because
+    /// of where it stands: a checkbox in the middle of a row reads as belonging
+    /// to that row's *name*, and this one belongs to the slider it is against.
+    /// A `.chip` is the application's small pressable label — one band of an
+    /// equalizer, one attack time on the analyzer — and it says which it is by
+    /// being chosen, which is exactly the state being shown.
+    ///
+    /// It says `∞:1` rather than "Gate": the reading beside it is a ratio, and
+    /// this is the ratio it becomes.
+    fn gate(&self, ctx: &Context<Self>, plugin: &Plugin, on: bool) -> Html {
+        let id = plugin.id;
+
+        let Some(param) = plugin.params().get(expander::GATE) else {
+            return Html::default();
+        };
+
+        let onclick = ctx.link().callback(move |event: MouseEvent| {
+            // The row is a `<label>` that resets on a double-click, and a press
+            // in here is not a press on the parameter it stands beside.
+            event.stop_propagation();
+            Msg::SetParam(id, param, f32::from(u8::from(!on)))
+        });
+
+        html! {
+            <button
+                type="button"
+                class={classes!("chip", "plugin-param-gate", on.then_some("selected"))}
+                aria-pressed={on.to_string()}
+                data-test="plugin-gate"
+                // Its own address, because it is its own parameter: a menu opened
+                // on a control walks up to the nearest thing that says what it
+                // is, and without this the press standing in the ratio's row
+                // would have offered a surface the ratio.
+                data-control={ControlAddress::Param(ctx.props().host, id, param.key).to_token()}
+                title={self.l10n.text("fx-gate-hint")}
+                {onclick}
+            >
+                {self.l10n.text("fx-gate")}
+            </button>
+        }
+    }
+
     /// One parameter's control, chosen by what the parameter means.
     fn control(
         &self,
@@ -1693,9 +1781,26 @@ impl Plugins {
         param: &'static ParamDesc,
         name: String,
     ) -> Html {
+        self.control_with(ctx, plugin, param, name, Extra::default())
+    }
+
+    /// The same, for a row that is not only its own parameter. See [`Extra`].
+    fn control_with(
+        &self,
+        ctx: &Context<Self>,
+        plugin: &Plugin,
+        param: &'static ParamDesc,
+        name: String,
+        extra: Extra,
+    ) -> Html {
         let id = plugin.id;
         let link = ctx.link();
         let value = plugin.value(param);
+
+        // What the row *reads*, which is the parameter's own value until
+        // something on the row has taken it over.
+        let shown = extra.taken.unwrap_or(value);
+        let taken = extra.taken.is_some();
         let onreset = link.callback(move |event: MouseEvent| {
             event.prevent_default();
             Msg::SetParam(id, param, param.default)
@@ -1790,11 +1895,21 @@ impl Plugins {
                         min="0"
                         max={STEPS.to_string()}
                         value={position.to_string()}
+                        disabled={taken}
                         {oninput}
                         {onwheel}
                     />
                 }
             }
+        };
+
+        // Beside the control and inside its cell, so the row keeps the three
+        // columns every other row has: `.plugin-params` is one grid and a fourth
+        // cell on one line of it would move that line's reading out of the
+        // column the rest are read down.
+        let body = match extra.beside {
+            Some(beside) => html! { <div class="plugin-param-run">{body}{beside}</div> },
+            None => body,
         };
 
         // A cycle button already reads as its own value, so the reading beside
@@ -1807,7 +1922,7 @@ impl Plugins {
                 <span class="plugin-param-name">{name}</span>
                 {body}
                 <span class="plugin-param-value">
-                    { if cycling { String::new() } else { format_value(param, value) } }
+                    { if cycling { String::new() } else { format_value(param, shown) } }
                 </span>
             </>
         };

@@ -25,7 +25,10 @@ impl Plugin for Expander {
         self.config = Config {
             curve: Curve::Expander {
                 threshold: get(param::THRESHOLD),
-                ratio: get(param::RATIO),
+                // The switch beside the slider, resolved where both ends
+                // resolve it: what the shaper is handed is a ratio, not a
+                // ratio and a question about it.
+                ratio: param::ratio_of(get(param::RATIO), get(param::GATE) >= 0.5),
                 knee: get(param::KNEE),
                 range: get(param::RANGE),
             },
