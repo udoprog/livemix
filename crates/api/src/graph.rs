@@ -59,6 +59,46 @@ const AUDIO_CHANNEL: &str = "audio.channel";
 /// is a rule that silently widens the day a third backend arrives.
 pub const BACKEND: &str = "livemix.backend";
 
+/// What a loopback node's name has appended to the device's own.
+///
+/// **A render device is published twice** by a backend that opens its own
+/// devices: once as the sink audio is played into, and once as a source
+/// carrying what *was* played into it. They are one device and two things to
+/// patch, so they need two names — a link is written against `node.name`, and
+/// one name would be a rule that matched both ends of the same device.
+///
+/// **Here rather than in the backend that writes it, because it is a
+/// compatibility surface.** The decorated name is the key of a stored
+/// [`DevicePeriods`](crate::DevicePeriods) row, the `device` of a
+/// [`DeviceHealth`](crate::DeviceHealth), and the name a settings page matches
+/// a row by; a spelling that lived inside one backend was one the rest of
+/// livemix could only copy, and a test in this crate once copied it wrongly.
+/// Like [`AudioBackendKind::name`], it is written into rows and has to go on
+/// reading as it is.
+///
+/// `#` because no Windows endpoint identifier contains one: they are of the form
+/// `{0.0.0.00000000}.{guid}`, so nothing real can collide with a decorated name
+/// and the decoration can be taken off again without ambiguity. See
+/// [`loopback_of`] and [`loopback_name`].
+pub const LOOPBACK_SUFFIX: &str = "#loopback";
+
+/// The name a device's loopback is published under.
+#[inline]
+pub fn loopback_name(id: &str) -> String {
+    format!("{id}{LOOPBACK_SUFFIX}")
+}
+
+/// The device a loopback node's name is decorating, or `None` where it is not
+/// one.
+///
+/// The inverse of [`loopback_name`], and the reason it is a suffix rather than
+/// a property: what arrives back from the control plane is a `node.name` out
+/// of a stored rule, and it has to name the device again.
+#[inline]
+pub fn loopback_of(name: &str) -> Option<&str> {
+    name.strip_suffix(LOOPBACK_SUFFIX)
+}
+
 /// The `livemix.period.*` properties: what one device says it will run at.
 ///
 /// **livemix's own, like [`BACKEND`], and for a related reason.** A graph
@@ -709,8 +749,32 @@ impl GraphPort {
 
 #[cfg(test)]
 mod tests {
-    use super::{BACKEND, Periods, period};
+    use super::{BACKEND, LOOPBACK_SUFFIX, Periods, loopback_name, loopback_of, period};
     use crate::{AudioBackendKind, Direction, GlobalId, GraphNode, GraphPort, Props, Rule};
+
+    /// **The decoration has to come off again exactly.** What arrives back
+    /// from the control plane is a `node.name` out of a stored rule, and it
+    /// has to name a device the machine can be asked for — so a name that
+    /// decorates and a name that is undecorated must not be confusable either
+    /// way round.
+    #[test]
+    fn a_loopback_name_says_which_device_it_is() {
+        // The shape a Windows endpoint identifier actually has.
+        let id = "{0.0.0.00000000}.{a1b2c3d4-0000-0000-0000-000000000000}";
+
+        let decorated = loopback_name(id);
+
+        assert_eq!(decorated, format!("{id}{LOOPBACK_SUFFIX}"));
+        assert_eq!(loopback_of(&decorated), Some(id));
+
+        // And the device's own name is not one: the sink and the source are
+        // two things to patch, and reading one as the other would open the
+        // wrong half of the device.
+        assert_eq!(loopback_of(id), None);
+
+        // Nothing real can collide, because no endpoint identifier holds a `#`.
+        assert!(!id.contains('#'), "the decoration would be ambiguous");
+    }
 
     /// **What is asked for is not what is granted**, and every way it can be
     /// refused is a stream that does not open at all: a period outside the

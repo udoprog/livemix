@@ -45,38 +45,18 @@ use crate::SharedClient;
 use super::device::Flow;
 use super::stream::{Described, Granted};
 
-/// What a loopback node's name has appended to the endpoint's own.
-///
-/// **A render endpoint is published twice**: once as the sink audio is played
-/// into, and once as a source carrying what *was* played into it. They are one
-/// device and two things to patch, so they need two names — a link is written
-/// against `node.name`, and one name would be a rule that matched both ends of
-/// the same device.
-///
-/// `#` because no Windows endpoint identifier contains one: they are of the form
-/// `{0.0.0.00000000}.{guid}`, so nothing real can collide with a decorated name
-/// and the decoration can be taken off again without ambiguity. See
-/// [`loopback_of`].
-///
-/// **A loopback carries livemix's own output too.** It is everything played
-/// to the device, and where the desk is one of the things playing to it, a
-/// strip fed by the loopback feeds the desk its own output a cycle later,
-/// for ever. The binding pass refuses that pairing (see `AudioBackend::bind`)
-/// rather than opening it. What would lift the refusal is subtracting what
-/// the desk wrote from what it reads — the render FIFO knows exactly what it
-/// handed the device — or per-application capture, which the module doc
-/// lists as the next answer.
-pub(super) const LOOPBACK_SUFFIX: &str = "#loopback";
-
-/// The endpoint a loopback node's name is decorating, or `None` where it is not
-/// one.
-///
-/// The inverse of the decoration above, and the reason it is a suffix rather
-/// than a property: what arrives back from the control plane is a `node.name`
-/// out of a stored rule, and it has to name the device again.
-pub(super) fn loopback_of(name: &str) -> Option<&str> {
-    name.strip_suffix(LOOPBACK_SUFFIX)
-}
+// **A render endpoint is published twice**: once as the sink audio is played
+// into, and once as a source carrying what *was* played into it — under the
+// name `api::graph::loopback_name` gives it, which is defined there rather than
+// here because it is written into stored rows and read by every page.
+//
+// **A loopback carries livemix's own output too.** It is everything played to
+// the device, and where the desk is one of the things playing to it, a strip
+// fed by the loopback feeds the desk its own output a cycle later, for ever.
+// The binding pass refuses that pairing (see `AudioBackend::bind`) rather than
+// opening it. What would lift the refusal is subtracting what the desk wrote
+// from what it reads — the render FIFO knows exactly what it handed the device
+// — or per-application capture, which the module doc lists as the next answer.
 
 /// Every speaker position WASAPI can name, in the order a channel mask assigns
 /// them, paired with what PipeWire calls the same position.
@@ -165,9 +145,9 @@ fn describe(
     };
 
     // Two names for one device where it is published twice, so a rule can name
-    // either without naming both. See `LOOPBACK_SUFFIX`.
+    // either without naming both. See `api::graph::LOOPBACK_SUFFIX`.
     let name = match loopback {
-        true => format!("{}{LOOPBACK_SUFFIX}", endpoint.id),
+        true => api::graph::loopback_name(&endpoint.id),
         false => endpoint.id.clone(),
     };
 
@@ -493,7 +473,7 @@ impl Publisher {
 mod tests {
     use api::AudioBackendKind;
 
-    use super::{Granted, LOOPBACK_SUFFIX, channels, loopback_of, stamp_running};
+    use super::{Granted, channels, stamp_running};
 
     /// What a stream was granted, as the transport reports it: a period, and the
     /// buffer that period is served out of.
@@ -561,27 +541,6 @@ mod tests {
         assert!(!stamp_running(&mut idle, None));
     }
 
-    /// **The decoration has to come off again exactly.** What arrives back from
-    /// the control plane is a `node.name` out of a stored rule, and it has to
-    /// name a device this machine can be asked for — so a name that decorates and
-    /// a name that is undecorated must not be confusable either way round.
-    #[test]
-    fn a_loopback_name_says_which_device_it_is() {
-        // The shape a Windows endpoint identifier actually has.
-        let id = "{0.0.0.00000000}.{a1b2c3d4-0000-0000-0000-000000000000}";
-
-        let decorated = format!("{id}{LOOPBACK_SUFFIX}");
-
-        assert_eq!(loopback_of(&decorated), Some(id));
-
-        // And the device's own name is not one: the sink and the source are two
-        // things to patch, and reading one as the other would open the wrong half
-        // of the device.
-        assert_eq!(loopback_of(id), None);
-
-        // Nothing real can collide, because no endpoint identifier holds a `#`.
-        assert!(!id.contains('#'), "the decoration would be ambiguous");
-    }
     use windows_sys::Win32::Media::KernelStreaming::{
         SPEAKER_BACK_LEFT, SPEAKER_BACK_RIGHT, SPEAKER_FRONT_CENTER, SPEAKER_FRONT_LEFT,
         SPEAKER_FRONT_RIGHT, SPEAKER_LOW_FREQUENCY,

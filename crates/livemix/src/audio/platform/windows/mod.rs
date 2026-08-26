@@ -34,7 +34,7 @@
 //!
 //! - Loopback capture (`AUDCLNT_STREAMFLAGS_LOOPBACK`) takes what is being played
 //!   to an endpoint. **Done**: every render endpoint is published a second time
-//!   as a source (see `publish::LOOPBACK_SUFFIX`), so a strip can be fed by
+//!   as a source (see `api::graph::LOOPBACK_SUFFIX`), so a strip can be fed by
 //!   whatever the desktop is playing, with no driver. What it does not do is
 //!   separate one application from another — it is all of it, as one stream per
 //!   device.
@@ -884,7 +884,7 @@ impl<'a> AudioBackend<'a> {
             // played to the endpoint, livemix's contribution included, and a
             // strip fed by it would feed it straight back. Refused rather than
             // opened, until the desk can read what it wrote back out of what it
-            // reads — see `LOOPBACK_SUFFIX`.
+            // reads — see the note at the top of `publish`.
             if loopback && played_into.contains(id) {
                 tracing::warn!(
                     endpoint = %binding.endpoint,
@@ -1373,12 +1373,16 @@ struct Prepared {
 ///
 /// **A loopback names a render device and is read**, which is the one case
 /// where the name has to be undecorated before the machine is asked for it and
-/// the flow does not follow the direction. See `publish::LOOPBACK_SUFFIX`. An
-/// output of the desk is played into a render endpoint, and an input of it is
-/// fed by a capture one — or by a render one that is being listened to rather
-/// than played into.
+/// the flow does not follow the direction. See `api::graph::LOOPBACK_SUFFIX`.
+/// An output of the desk is played into a render endpoint, and an input of it
+/// is fed by a capture one — or by a render one that is being listened to
+/// rather than played into.
+///
+/// **The one place the decoration is read**, so the tuple every map in this
+/// backend is keyed on — the published name and the desk's side — stays what
+/// a binding names, and what it stands for is asked here.
 fn resolve(name: &str, direction: api::Direction) -> (&str, Flow, bool) {
-    let loopback = publish::loopback_of(name);
+    let loopback = api::graph::loopback_of(name);
     let id = loopback.unwrap_or(name);
 
     let flow = match (direction, loopback.is_some()) {

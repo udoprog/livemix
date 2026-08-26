@@ -164,7 +164,13 @@ mod tests {
     fn what_was_asked_of_each_device_survives_the_round_trip() {
         let mut periods = DevicePeriods::default();
         periods.set("{0.0.1.00000000}.{aaaa}", Some(480));
-        periods.set("{0.0.0.00000000}.{bbbb}-loopback", Some(144));
+        // Spelled by the one function that spells it, rather than copied: a
+        // copy here once said `-loopback`, and nothing caught it because
+        // nothing outside the backend knew the spelling.
+        periods.set(
+            &crate::graph::loopback_name("{0.0.0.00000000}.{bbbb}"),
+            Some(144),
+        );
 
         let payload = periods.encode().expect("a payload");
         assert_eq!(DevicePeriods::decode(&payload), Some(periods));
