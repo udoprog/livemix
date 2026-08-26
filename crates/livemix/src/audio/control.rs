@@ -758,6 +758,24 @@ pub(crate) fn restate_dcas(
     }
 }
 
+/// Act on everything livemix's ears heard last cycle.
+///
+/// **The seam between the two halves of a control surface.** The cycle hears
+/// and may lock nothing; this decides, and needs the model for every part of
+/// it: which mappings answer to the message, what the control they move is
+/// worth now, whether a learn is armed. See [`crate::mixer::Ear`].
+///
+/// Here rather than in the backend that calls it because there is nothing about
+/// it that is PipeWire's, and because a seam nothing can reach without a graph
+/// is a seam nothing can test.
+#[cfg_attr(
+    not(any(unix, test, feature = "bench")),
+    allow(dead_code, reason = "only a graph has an ear to listen with")
+)]
+pub(crate) fn deliver_surfaces(mixer: &mut Processor, shared: &SharedState<'_>) {
+    mixer.drain_ears(&mut |device, data| shared.on_midi_message(device, data));
+}
+
 /// Everything that has to be true again once a pass has finished changing things.
 ///
 /// Called at the end of a control-plane pass rather than after each change: every
@@ -1273,5 +1291,66 @@ mod tests {
 
         assert!(update.count > 0, "the rig's transport times every cycle");
         assert!(update.min <= update.max);
+    }
+    /// **A knob on a control surface moves a fader, with nobody watching.**
+    ///
+    /// The whole arc, and the one test that crosses the seam: a mapping is
+    /// stored, a message arrives on livemix's ear in a cycle, the pass between
+    /// cycles delivers it, and the mix moves. No browser is connected and none
+    /// has to be — that is the argument the address moved into `api` for, and
+    /// this is what it bought.
+    ///
+    /// Everything but PipeWire itself. What is left uncovered is one call in
+    /// the backend's loop, which is why [`super::deliver_surfaces`] is a
+    /// function here rather than a closure there.
+    #[test]
+    fn a_knob_on_a_surface_moves_a_fader() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let device = api::MidiDeviceId::new(7);
+
+        // The desk, as the model holds it: one audio input with a fader.
+        state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        let control = api::ControlAddress::Strip(
+            api::ControlStrip::Port(api::Direction::Input, port),
+            api::StripControl::Gain,
+        );
+
+        // Learned the way somebody learns one: arm the control, turn the knob.
+        state.arm_midi_learn(control);
+        state.on_midi_message(device, &[0xb0, 7, 64]);
+        assert_eq!(state.midi_mappings().len(), 1, "nothing was learned");
+
+        // Put the fader somewhere that is not where it ships, so that what is
+        // asserted below is a move and not the default.
+        state.apply_control(control, 500);
+        assert_eq!(state.ports().lock()[&port].state.gain, 0.25);
+
+        // And the same desk as the cycle holds it. Two models on purpose: the
+        // rig is the mixer, `shared` is what the control plane writes, and the
+        // point of this test is the message crossing between them.
+        let mut rig = Rig::builder().duration(64).surface(device).build();
+        let ear = rig.ear(device);
+
+        let turn = |rig: &mut Rig, value: u8| {
+            rig.transport.feed_events(ear, 0, &[(0, &[0xb0, 7, value])]);
+            rig.cycle().expect("cycle");
+            super::deliver_surfaces(&mut rig.mixer, &state);
+            state.ports().lock()[&port].state.gain
+        };
+
+        // The knob is at the top and the fader is half way, so the first
+        // message moves nothing: a knob that has not been touched since the
+        // mapping was made says where it *is*, not where the fader should go,
+        // and honouring it would throw the fader across its travel.
+        assert_eq!(turn(&mut rig, 127), 0.25, "the fader jumped to the knob");
+
+        // Turning it down crosses the fader, and from there it is driving.
+        assert_eq!(turn(&mut rig, 0), 0.0, "the knob crossed and nothing moved");
+        assert_eq!(turn(&mut rig, 127), 1.0);
     }
 }

@@ -180,11 +180,7 @@ impl<'a> AudioBackend<'a> {
             //
             // Unconditional and cheap: a desk with no control surface has no
             // ears, and the walk is over an empty vector.
-            {
-                let shared = self.client.shared();
-                self.inner
-                    .drain_ears(&mut |device, data| shared.on_midi_message(device, data));
-            }
+            control::deliver_surfaces(&mut self.inner, &self.client.shared());
 
             // Bounded only while the diagnostic is on, and by exactly its
             // period, so an idle desk still reports and a busy one is not woken
