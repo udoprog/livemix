@@ -59,10 +59,15 @@ fn slot(kind: &str) -> String {
     format!("[data-test='plugin-slot'][data-kind='{kind}']")
 }
 
-/// The press that opens the link, the sources it offers, and the points on a
-/// source a key can be taken from.
+/// The press that opens the link, the sources it offers, and the tap point
+/// under them.
+///
+/// The point is a `TapSelect` like every other tap point in the application, so
+/// it is one button in the link's menu with the four points behind *it* — which
+/// is why `TAP_PICK` and `TAP` are two selectors rather than one.
 const SIDECHAIN: &str = "[data-test='plugin-sidechain']";
 const SOURCE: &str = "[data-test='plugin-source']";
+const TAP_PICK: &str = "[data-test='plugin-sidechain-tap']";
 const TAP: &str = "[data-test='select-option']";
 
 /// The routing window, where an effect is a line inside its host channel's
@@ -319,7 +324,7 @@ pub async fn a_link_carries_where_it_is_tapped(
     open_link(driver).await?;
 
     // Nothing is keyed, so there is no point on a source to speak of.
-    driver.wait_count(TAP, 0).await?;
+    driver.wait_count(TAP_PICK, 0).await?;
 
     driver
         .find_one_by_xpath("//*[@data-test='plugin-source'][.='input2']")
@@ -327,22 +332,32 @@ pub async fn a_link_carries_where_it_is_tapped(
         .click()
         .await?;
 
-    // Reopen, now that there is a link, and the tap points are there.
+    // Reopen, now that there is a link, and the point it is tapped at is there
+    // to be set — as one button, with the four points behind it.
     driver.find_one_by(SIDECHAIN).await?.click().await?;
+    driver.wait_count(TAP_PICK, 1).await?;
+    driver.wait_count(TAP, 0).await?;
+
+    driver.find_one_by(TAP_PICK).await?.click().await?;
     driver.wait_count(TAP, 4).await?;
 
     let pre = "[data-test='select-option'][data-choice='pre']";
     driver.find_one_by(pre).await?.click().await?;
+
+    // Choosing puts the four points down and leaves the *link's* menu standing:
+    // where the key is taken is a second decision about the link that was just
+    // made, read against the source it names.
+    driver.wait_count(TAP, 0).await?;
+    driver.wait_count(SOURCE, 2).await?;
+
+    // And what it took is what is lit when the points are asked for again.
+    driver.find_one_by(TAP_PICK).await?.click().await?;
 
     driver
         .wait_until("the pre-fader tap to be the one chosen", async || {
             driver.find_one_by(pre).await?.pressed().await
         })
         .await?;
-
-    // Moving the tap does not dismiss the menu: it is a second decision
-    // about the link that was just made, read against the source it names.
-    driver.wait_count(TAP, 4).await?;
 
     Ok(())
 }

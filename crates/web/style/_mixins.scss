@@ -479,7 +479,14 @@ $variants: (
     // mean danger, warning and so on wherever they are, and that outranks the
     // surface they happen to be standing on. Written with `:where` so the
     // exception costs no specificity.
-    .icon:where(:not(.primary, .success, .danger, .warning)) {
+    //
+    // **A tap glyph is one of these too.** It is mechanically an `.icon` — a
+    // mask painted in `--icon-color` — and only wears a class of its own
+    // because livemix draws these four itself, so a rule naming `.icon` alone
+    // walked straight past the one glyph a strip's own colour is most likely to
+    // be behind. It carries no meaning in its colour, so it has no exception.
+    .icon:where(:not(.primary, .success, .danger, .warning)),
+    .tap {
         --icon-color: currentColor;
     }
 }

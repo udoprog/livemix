@@ -415,6 +415,15 @@
         min-width: 0;
 
         @include port-colour;
+
+        // The point the key is taken at, said beside the source rather than
+        // only inside the menu: a link read as "input1" alone is half a link.
+        // Sized off the line it stands on, as the tap in a menu's heading is,
+        // and tinted by `port-colour` along with every other glyph here.
+        > .tap {
+            flex: 0 0 auto;
+            height: 1.5em;
+        }
     }
 }
 
@@ -502,13 +511,6 @@
     > .icon {
         height: 1em;
     }
-}
-
-// The point on the source the key is taken from, said beside the source rather
-// than only inside the menu: a link read as "input1" alone is half a link.
-.plugin-sidechain-tap {
-    flex: 0 0 auto;
-    opacity: 0.7;
 }
 
 // A source *is* its strip's colour rather than carrying a swatch of it, the

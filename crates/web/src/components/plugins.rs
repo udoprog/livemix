@@ -14,9 +14,9 @@ use web_sys::{Document, Element, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
-use crate::components::insertion_toggle;
 use crate::components::{
-    Channel, ControlAddress, PluginOutsWatch, PluginPicker, SampleSource, plugin_curve, plugin_icon,
+    Channel, ControlAddress, PluginOutsWatch, PluginPicker, SampleSource, TapSelect, plugin_curve,
+    plugin_icon, tap_glyph,
 };
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
@@ -1616,23 +1616,27 @@ impl Plugins {
 
         // Where on the source the key is taken. Only once there is a source: an
         // insertion point on nothing is a control that cannot be read.
-        // Where on the source the key is taken. Only once there is a source: an
-        // insertion point on nothing is a control that cannot be read.
         //
-        // Drawn by `insertion_toggle`, which is where the four points are drawn
-        // for everything else: this was the same four buttons written out again,
-        // which is how a tap point here comes to look like a different control
-        // from a tap point anywhere else. A *run* is right here because this is
-        // already inside a menu — it is the list `Select` would have opened.
+        // `TapSelect`, which is what a tap point is everywhere it is a setting —
+        // the routing window's own effect menu included, and that is the menu
+        // this one is the other half of. It was a *run* of the four points, on
+        // the argument that a menu is already the list `Select` would have
+        // opened; what that missed is that the run is here beneath a *port*
+        // list, so the two questions were a column of colours and then a row of
+        // glyphs, and the tap point read as part of picking a source rather than
+        // as its own answer.
         let taps = current.is_keyed().then(|| {
             let on_change = link.callback(move |insertion| Msg::SetSidechainTap(id, insertion));
 
             html! {
                 <>
-                    <div class="context-menu-header">
-                        {self.l10n.text("fx-sidechain-tap")}
-                    </div>
-                    {insertion_toggle(current.insertion, on_change)}
+                    <span class="form-hint">{self.l10n.text("fx-sidechain-tap")}</span>
+                    <TapSelect
+                        current={current.insertion}
+                        prompt={self.l10n.text("fx-sidechain-tap")}
+                        help={self.l10n.text("fx-sidechain-tap-hint")}
+                        test="plugin-sidechain-tap"
+                        onchange={on_change} />
                 </>
             }
         });
@@ -1650,8 +1654,14 @@ impl Plugins {
                     onclick={link.callback(|_: MouseEvent| Msg::ToggleSidechain(true))}
                 >
                     <span class="fill">{label}</span>
+                    // The point, as the picture of itself every other tap point
+                    // is drawn as. Spelled out it was the one tap point in the
+                    // application reading as words, and the words are long
+                    // enough ("After the post-fader effects") to leave no room
+                    // for the source's own name beside them — which is what this
+                    // button is for.
                     if current.is_keyed() {
-                        <span class="plugin-sidechain-tap">{current.insertion.label()}</span>
+                        {tap_glyph(current.insertion)}
                     }
                     <span class="icon chevron-down" aria-hidden="true" />
                 </button>

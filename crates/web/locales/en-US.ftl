@@ -894,6 +894,7 @@ fx-sidechain-missing = Port unavailable
 fx-sidechain-hint = Which strip this detector listens to
 fx-sidechain-prompt = Key this detector from
 fx-sidechain-tap = Tapped at
+fx-sidechain-tap-hint = Where on the source strip this detector listens
 fx-output = Chain carries
 fx-output-hint = Which of this plugin's outputs the rest of the strip reads
 fx-outs = Outputs
