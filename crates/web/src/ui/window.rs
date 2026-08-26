@@ -309,14 +309,6 @@ fn shown() -> bool {
 }
 
 impl RoutingSide {
-    /// Whether this side would draw nothing at all, which is the one thing the
-    /// bar will not let a press arrive at: an axis with no kinds on it is a
-    /// matrix with one axis, and the way back would be a bar that has stopped
-    /// saying anything about what is on screen.
-    pub(crate) fn is_empty(self) -> bool {
-        !self.ports && !self.buses
-    }
-
     fn of(&mut self, kind: RoutingKind) -> &mut bool {
         match kind {
             RoutingKind::Ports => &mut self.ports,
@@ -387,6 +379,52 @@ impl RoutingKinds {
     pub(crate) fn shows(self, axis: RoutingAxis, kind: RoutingKind) -> bool {
         let mut side = self.side(axis);
         *side.of(kind)
+    }
+}
+
+/// Part of one channel's group in a routing window that can be opened out.
+///
+/// Beside [`RoutingKinds`] rather than in the component that draws the presses,
+/// for the reason [`RoutingKind`] is here: the *set* is stored here, on the
+/// window's own row, so what one of them is called is this module's word.
+///
+/// **Named by the channel, not by the axis or the line.** A bus opened as a
+/// destination is opened as a source too, and a channel's effects come out on
+/// both sides at once, because what somebody opened is a *thing* they are asking
+/// about rather than a row they are looking at. An effect has no answer of its
+/// own: it is the host strip's width in the host strip's colours, so opening a
+/// strip's channels opens its effects' with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) enum Opened {
+    /// The channels of a strip, and of every effect on it.
+    Channels { host: ChainHost },
+    /// The effects running on a strip.
+    Effects { host: ChainHost },
+}
+
+impl Opened {
+    /// The glyph the press wears and the sentence on it.
+    ///
+    /// The channels press swaps its glyph because opening and closing are two
+    /// gestures with two pictures; the effects press keeps one and is *lit*,
+    /// because what it says is whether a part of the strip is on show, which is
+    /// the shape every other eye-toggle in the application has.
+    pub(crate) fn look(self, open: bool) -> (&'static str, &'static str) {
+        match (self, open) {
+            (Opened::Channels { .. }, false) => ("arrows-pointing-out", "routing-open"),
+            (Opened::Channels { .. }, true) => ("arrows-pointing-in", "routing-close"),
+            (Opened::Effects { .. }, false) => ("puzzle-piece", "routing-show-fx"),
+            (Opened::Effects { .. }, true) => ("puzzle-piece", "routing-hide-fx"),
+        }
+    }
+
+    /// What a browser test finds the press by.
+    pub(crate) fn test(self) -> &'static str {
+        match self {
+            Opened::Channels { .. } => "routing-open",
+            Opened::Effects { .. } => "routing-fx",
+        }
     }
 }
 
@@ -1713,6 +1751,18 @@ struct WinUi {
     session_target: Option<SessionId>,
     /// Which kinds of thing a routing window is showing; see [`RoutingKinds`].
     routing_kinds: RoutingKinds,
+    /// What a routing window has opened out: which strips it routes a channel
+    /// at a time, and which are showing the effects that run on them.
+    ///
+    /// Here rather than in the component, like the kinds above it and like an
+    /// inspecting window's `toggled`: the layout is the session's, and a session
+    /// is one arrangement looked at from however many screens are on it. Somebody
+    /// opening a stereo bus out on one screen is opening it on the screen beside
+    /// them, which is the whole reason any of this is stored at all.
+    ///
+    /// A strip that has since been removed simply opens nothing, exactly as a
+    /// filter naming a port that has gone draws the whole matrix.
+    routing_open: BTreeSet<Opened>,
     /// What stretch of its history the DSP chart is showing, and how much of it
     /// at a time.
     dsp_view: DspView,
@@ -1762,6 +1812,7 @@ impl Default for WinUi {
             config_target: None,
             session_target: None,
             routing_kinds: RoutingKinds::default(),
+            routing_open: BTreeSet::new(),
             dsp_view: DspView::default(),
             rta_attack: Attack::default(),
             rta_release: Release::default(),
@@ -2151,6 +2202,14 @@ struct StoredWindow {
     /// before this existed meant.
     #[musli(default, skip_encoding_if = is_default)]
     routing_kinds: RoutingKinds,
+    /// What a routing window has opened out; see [`WinUi::routing_open`]. Stored
+    /// as the live type itself, for the reason `rta_hidden` below is: every
+    /// variant of it is a spelled-out name over an identifier that writes itself
+    /// out, so the row says what it holds. Absent is a matrix with nothing
+    /// opened, which is what a row written before this existed meant and what a
+    /// window that has never been pressed shows.
+    #[musli(default, skip_encoding_if = is_default)]
+    routing_open: BTreeSet<Opened>,
     #[musli(default, skip_encoding_if = is_default)]
     dsp_view: DspView,
     #[musli(default, skip_encoding_if = is_default)]
@@ -2306,6 +2365,7 @@ impl StoredWindow {
             config_target: ui.config_target.map(StoredConfigTarget::from_target),
             session_target: ui.session_target.map(|id| id.to_string()),
             routing_kinds: ui.routing_kinds,
+            routing_open: ui.routing_open,
             dsp_view: ui.dsp_view,
             rta_attack: ui.rta_attack,
             rta_release: ui.rta_release,
@@ -2440,6 +2500,7 @@ impl StoredWindow {
                     config_target: self.config_target.and_then(StoredConfigTarget::into_target),
                     session_target: self.session_target.and_then(|id| id.parse().ok()),
                     routing_kinds: self.routing_kinds,
+                    routing_open: self.routing_open,
                     dsp_view: self.dsp_view,
                     rta_attack: self.rta_attack,
                     rta_release: self.rta_release,
@@ -3343,6 +3404,9 @@ pub(crate) enum Msg {
     SetToggled(api::WindowId, Rc<BTreeSet<GlobalId>>),
     /// Draw more or less of the graph in one routing window.
     SetRoutingKinds(api::WindowId, RoutingKinds),
+    /// Remember what one routing window has opened out: which strips are routed
+    /// a channel at a time, and which are showing their effects.
+    SetRoutingOpen(api::WindowId, Rc<BTreeSet<Opened>>),
     /// Replace one window with another, in its place. See [`Press::Retarget`].
     Retarget(WindowKind, WindowKind),
     /// Any press this manager makes on a window, forwarded as-is.
@@ -3562,6 +3626,10 @@ pub(crate) struct WindowManager {
     /// rather than by host: there is one inspector, but a links window per part
     /// of the graph, and each has its own answer.
     window_toggled: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<GlobalId>>>>>,
+    /// The same again, for what a routing window has opened out. Keyed by
+    /// window, since there is a routing window per part of the graph anybody has
+    /// asked about and each is unfolded as far as its own hand has taken it.
+    window_routing_open: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<Opened>>>>>,
     /// The name each window is drawn under, made once per window.
     ///
     /// [`WindowKind::key`] spells out what a window is showing, filter and all,
@@ -3860,6 +3928,23 @@ impl WindowManager {
             .or_insert_with(|| {
                 ctx.link()
                     .callback(move |toggled| Msg::SetToggled(id, toggled))
+            })
+            .clone()
+    }
+
+    /// One routing window's "this is what I have opened out" callbacks, made
+    /// once each, for the reason above.
+    fn window_routing_open(
+        &self,
+        ctx: &Context<Self>,
+        id: api::WindowId,
+    ) -> Callback<Rc<BTreeSet<Opened>>> {
+        self.window_routing_open
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(|| {
+                ctx.link()
+                    .callback(move |open| Msg::SetRoutingOpen(id, open))
             })
             .clone()
     }
@@ -5263,6 +5348,8 @@ impl WindowManager {
                     // window per part of the graph anybody has asked about, and
                     // how much of it each is drawing is each one's answer.
                     onkinds={link.callback(move |kinds| Msg::SetRoutingKinds(id, kinds))}
+                    open={Rc::new(ui.routing_open.clone())}
+                    onopen={self.window_routing_open(ctx, id)}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
@@ -6622,6 +6709,7 @@ impl Component for WindowManager {
             plugin_selects: RefCell::new(HashMap::new()),
             plugin_sections: RefCell::new(HashMap::new()),
             window_toggled: RefCell::new(HashMap::new()),
+            window_routing_open: RefCell::new(HashMap::new()),
             window_keys: RefCell::new(HashMap::new()),
             on_rta_attack: link.callback(Msg::SetRtaAttack),
             on_rta_release: link.callback(Msg::SetRtaRelease),
@@ -7150,6 +7238,23 @@ impl Component for WindowManager {
                 }
 
                 ui.routing_kinds = kinds;
+                self.persist_dirty();
+                true
+            }
+            // And what it has unfolded, on the same row. How far a matrix has
+            // been opened out used to be the component's alone, which meant a
+            // stereo bus opened on one screen stayed collapsed on the screen
+            // beside it, and closing the window forgot the lot.
+            Msg::SetRoutingOpen(id, open) => {
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
+
+                if ui.routing_open == *open {
+                    return false;
+                }
+
+                ui.routing_open = (*open).clone();
                 self.persist_dirty();
                 true
             }
@@ -8273,7 +8378,7 @@ mod tests {
 
     use super::{
         Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
-        GraphFilter, Release, ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab,
+        GraphFilter, Opened, Release, ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab,
         SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, centered, contained,
         decode_dock, decode_layout, decode_window, dock_insertion_index, dock_window_at,
         encode_dock, encode_layout, encode_window, order_in_stack, resized, resized_dock,
@@ -8536,6 +8641,44 @@ mod tests {
 
         let stored = decode_window(&payload).unwrap();
         assert_eq!(stored.ui.toggled, ui.toggled);
+    }
+
+    /// How far a routing window has been unfolded, which used to be the
+    /// component's alone: a stereo bus opened on one screen stayed collapsed on
+    /// the screen beside it, and closing the window forgot the lot.
+    #[test]
+    fn a_window_row_keeps_what_a_routing_window_has_opened_out() {
+        let open = BTreeSet::from([
+            Opened::Channels {
+                host: ChainHost::Bus { id: BusId::new(3) },
+            },
+            Opened::Effects {
+                host: ChainHost::Port { id: PortId::new(9) },
+            },
+        ]);
+
+        let payload = encode_window(&Window {
+            kind: WindowKind::Routing(RoutingFilter::default()),
+            ui: WinUi {
+                routing_open: open.clone(),
+                ..window()
+            },
+            open: true,
+        })
+        .unwrap();
+
+        // Written as what it is rather than as a pair of numbers: a row naming
+        // `bus` and the identifier it prints as is one that can be read against
+        // the desk it describes.
+        let json = payload.to_json().unwrap();
+
+        assert!(
+            json.contains("\"channels\"") && json.contains("\"effects\""),
+            "an opened part is written as anything but the word for it: {json}"
+        );
+
+        let stored = decode_window(&payload).unwrap();
+        assert_eq!(stored.ui.routing_open, open);
     }
 
     /// A closed window keeps its row, which is what lets reopening one put it

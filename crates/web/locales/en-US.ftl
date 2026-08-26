@@ -1109,6 +1109,11 @@ routing-void-tap = An effect cannot deliver into the port it runs on, which woul
 routing-show-inputs = Inputs
 routing-show-outputs = Outputs
 routing-show-buses = Buses
+# A side may be emptied outright: the bar refuses nothing, and a window can be
+# narrowed to something that has since gone. What that draws is this, where the
+# grid would have been — the press that emptied it is directly above.
+routing-empty = Nothing to cross here: one side of this matrix has nothing on it.
+routing-empty-hint = A route is a pairing, so an axis with nothing standing on it has nothing to join. Show a kind on each side above, and the crosspoints come back with it.
 # What one effect is called where it is named away from the channel it runs on,
 # which is the menu alone: on an axis the head above it already says the strip.
 routing-effect = { $kind } on { $host }

@@ -1,5 +1,6 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use api::{
     BusId, ChainHost, ChannelMap, Direction, Insertion, PluginId, PluginKind, PluginTap, PortId,
@@ -10,10 +11,12 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Channel, PluginOutsWatch, SampleSource, TapSelect, Toggle};
+use crate::components::{Channel, Note, PluginOutsWatch, SampleSource, TapSelect, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, Listener, Port};
-use crate::ui::{ContextMenu, OpenWindows, RoutingAxis, RoutingFilter, RoutingKind, RoutingKinds};
+use crate::ui::{
+    ContextMenu, OpenWindows, Opened, RoutingAxis, RoutingFilter, RoutingKind, RoutingKinds,
+};
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
 /// `None` for the whole of an end that has not been opened out.
@@ -251,47 +254,6 @@ impl RunKind {
         match self {
             RunKind::Port => "port",
             RunKind::Bus => "bus",
-        }
-    }
-}
-
-/// Part of one channel's group that can be opened out.
-///
-/// **Named by the channel, not by the axis or the line.** A bus opened as a
-/// destination is opened as a source too, and a channel's effects come out on
-/// both sides at once, because what somebody opened is a *thing* they are asking
-/// about rather than a row they are looking at. An effect has no answer of its
-/// own: it is the host strip's width in the host strip's colours, so opening a
-/// strip's channels opens its effects' with it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Opened {
-    /// The channels of a strip, and of every effect on it.
-    Channels(ChainHost),
-    /// The effects running on a strip.
-    Effects(ChainHost),
-}
-
-impl Opened {
-    /// The glyph the press wears and the sentence on it.
-    ///
-    /// The channels press swaps its glyph because opening and closing are two
-    /// gestures with two pictures; the effects press keeps one and is *lit*,
-    /// because what it says is whether a part of the strip is on show, which is
-    /// the shape every other eye-toggle in the application has.
-    fn look(self, open: bool) -> (&'static str, &'static str) {
-        match (self, open) {
-            (Opened::Channels(_), false) => ("arrows-pointing-out", "routing-open"),
-            (Opened::Channels(_), true) => ("arrows-pointing-in", "routing-close"),
-            (Opened::Effects(_), false) => ("puzzle-piece", "routing-show-fx"),
-            (Opened::Effects(_), true) => ("puzzle-piece", "routing-hide-fx"),
-        }
-    }
-
-    /// What a browser test finds the press by.
-    fn test(self) -> &'static str {
-        match self {
-            Opened::Channels(_) => "routing-open",
-            Opened::Effects(_) => "routing-fx",
         }
     }
 }
@@ -553,10 +515,10 @@ pub(crate) enum Msg {
     ToggleKind(RoutingAxis, RoutingKind),
     /// Open one thing on an axis out into its channels, or put them back.
     ///
-    /// **Kept here and stored nowhere**, unlike the kinds beside it: what a
-    /// window is *drawing* travels with the session, where how far one of them
-    /// has been unfolded is working state. Same answer the DSP panel's groups
-    /// and the analyzer's sections give, and for the same reason.
+    /// Reported up exactly like the kinds beside it, and for the same reason:
+    /// the layout is the session's, so a stereo bus opened here is opened on
+    /// every screen looking through this window, and it is still open the next
+    /// time the window is.
     ToggleOpen(Opened),
 }
 
@@ -578,6 +540,17 @@ pub(crate) struct Props {
     /// Reports what the bar was set to, so the window can remember it.
     #[prop_or_default]
     pub(crate) onkinds: Callback<RoutingKinds>,
+    /// What is opened out; see [`Opened`].
+    ///
+    /// A starting point rather than a controlled value (what is unfolded is this
+    /// matrix's own business while it is up), but every change is reported back
+    /// through [`Self::onopen`], so what the window remembers is what the matrix
+    /// decided — which is what puts it on the screen beside this one.
+    #[prop_or_default]
+    pub(crate) open: Rc<BTreeSet<Opened>>,
+    /// Reports what is opened out now, so the window can remember it.
+    #[prop_or_default]
+    pub(crate) onopen: Callback<Rc<BTreeSet<Opened>>>,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
@@ -613,7 +586,12 @@ pub(crate) struct Routing {
     /// avoid.
     presses: RefCell<HashMap<Cell, Callback<()>>>,
     /// What has been opened out into its channels; see [`Msg::ToggleOpen`].
-    open: HashSet<Opened>,
+    ///
+    /// Held here as well as reported up, the way the inspector holds its
+    /// triangles: this is what the matrix draws itself from, and the window's
+    /// row is what it is adopted from whenever that moves — another screen
+    /// opening a strip, or this window being rebuilt from a stored arrangement.
+    open: BTreeSet<Opened>,
     /// The effect whose menu is up, and where the pointer was when it was asked
     /// for. Placed at the pointer rather than anchored, for the reason a lane's
     /// menu is: a matrix is scrolled, so a row's *layout* box can be a long way
@@ -657,7 +635,7 @@ impl Component for Routing {
             open_windows,
             _open_windows_handle,
             presses: RefCell::new(HashMap::new()),
-            open: HashSet::new(),
+            open: (*ctx.props().open).clone(),
             menu: None,
         }
     }
@@ -674,10 +652,23 @@ impl Component for Routing {
             filter_effect,
             kinds,
             onkinds: _,
+            open,
+            onopen: _,
             onwebsocketerror: _,
         } = ctx.props();
 
-        *ready != old.ready
+        // Adopted rather than reported back: it is already what the window
+        // recorded. This is how a strip opened on another screen arrives, and
+        // how a window rebuilt from a stored arrangement comes up unfolded as
+        // far as it was left.
+        let opened = *open != old.open;
+
+        if opened {
+            self.open = (**open).clone();
+        }
+
+        opened
+            || *ready != old.ready
             || *filter_from != old.filter_from
             || *filter_to != old.filter_to
             || *filter_bus != old.filter_bus
@@ -742,21 +733,14 @@ impl Component for Routing {
                 true
             }
             Msg::ToggleKind(axis, kind) => {
-                let kinds = ctx.props().kinds.toggled(axis, kind);
-
-                // **One kind on each side, always.** A route is a pairing, so a
-                // side that gave up its last kind would be a matrix with one
-                // axis — and the way back from it would be the very bar that is
-                // no longer saying anything about what is on screen. The rule is
-                // now per side, which is what makes the bar answer at all: it
-                // used to be arithmetic across both ends of every matrix in a
-                // stack, and with exactly two kinds showing neither of them
-                // could be turned off.
-                if kinds.side(axis).is_empty() {
-                    return false;
-                }
-
-                ctx.props().onkinds.emit(kinds);
+                // **Every press answers.** A side may be emptied outright: what
+                // that draws is a matrix with one axis, which is a bar and a
+                // note saying so, and the way back is the very press that did
+                // it. Refusing the last kind on a side meant a button that was
+                // either on and disabled or off — a control that has stopped
+                // saying anything about what is on screen, which is worse than
+                // the empty grid it was guarding against.
+                ctx.props().onkinds.emit(ctx.props().kinds.toggled(axis, kind));
                 false
             }
             Msg::ToggleOpen(what) => {
@@ -764,6 +748,7 @@ impl Component for Routing {
                     self.open.insert(what);
                 }
 
+                ctx.props().onopen.emit(Rc::new(self.open.clone()));
                 true
             }
             // What the assignment *is* is read here rather than carried here:
@@ -1059,19 +1044,35 @@ impl Component for Routing {
             })
             .collect::<Vec<_>>();
 
+        // **A side may be empty, and what that draws is a sentence.** A route is
+        // a pairing, so an axis with nothing on it has no crosspoints to offer:
+        // the grid would be the two corner chips and a great deal of nothing,
+        // which reads as a matrix that has failed rather than as one nobody has
+        // asked anything of. The bar that emptied it is directly above, and it
+        // is also how it is filled again.
+        let empty = sources.is_empty() || destinations.is_empty();
+
         html! {
             <div class="rows">
                 {self.filter_bar(ctx)}
 
-                <section
-                    class="matrix"
-                    data-test="routing-matrix"
-                    style={format!("grid-template-columns: repeat({width}, max-content);")}
-                >
-                    {heads}
-                    {corner}
-                    {for rows}
-                </section>
+                if empty {
+                    <Note
+                        text={self.l10n.text("routing-empty")}
+                        detail={self.l10n.text("routing-empty-hint")}
+                        test="routing-empty"
+                    />
+                } else {
+                    <section
+                        class="matrix"
+                        data-test="routing-matrix"
+                        style={format!("grid-template-columns: repeat({width}, max-content);")}
+                    >
+                        {heads}
+                        {corner}
+                        {for rows}
+                    </section>
+                }
 
                 // The ask behind the meters on an effect's output lines: while
                 // they are on screen the backend renders every output, so a bar
@@ -1225,7 +1226,7 @@ impl Routing {
             ChainHost::Bus { id } => End::Bus(id),
         };
 
-        if !self.opened(Opened::Channels(host)) || width < 2 {
+        if !self.opened(Opened::Channels { host }) || width < 2 {
             return vec![Line {
                 end,
                 channel: None,
@@ -1308,11 +1309,11 @@ impl Routing {
             head: own_lines > 1 || !has_own,
             filter: Some(filter),
             channels: (has_own && width > 1).then_some(Opener {
-                what: Opened::Channels(host),
-                open: self.opened(Opened::Channels(host)),
+                what: Opened::Channels { host },
+                open: self.opened(Opened::Channels { host }),
             }),
             effects: (!hosted.is_empty()).then_some(Opener {
-                what: Opened::Effects(host),
+                what: Opened::Effects { host },
                 open: showing,
             }),
             lines,
@@ -1327,7 +1328,7 @@ impl Routing {
     /// having both, so they are two things rather than two channels of one.
     /// Opening a channel opens the *channels* of everything in it.
     fn effect_lines(&self, effect: &Effect, axis: RoutingAxis) -> Vec<Line> {
-        let opened = self.opened(Opened::Channels(effect.host)) && effect.width > 1;
+        let opened = self.opened(Opened::Channels { host: effect.host }) && effect.width > 1;
         let channels = if opened { effect.width } else { 1 };
 
         let slot = |controls| Slot {
@@ -1405,7 +1406,7 @@ impl Routing {
     /// window is *about* that effect, and everything else has already left.
     fn showing_effects(&self, host: ChainHost, only: Option<(ChainHost, PluginId)>) -> bool {
         only.is_some_and(|(narrowed, _)| narrowed == host)
-            || self.open.contains(&Opened::Effects(host))
+            || self.open.contains(&Opened::Effects { host })
     }
 
     /// One crosspoint: the route it makes, or the grey saying there is none.
@@ -2005,10 +2006,6 @@ impl Routing {
                     class={classes!("form-toggle", shown.then_some("active"))}
                     data-test={which.test(axis)}
                     aria-pressed={shown.to_string()}
-                    // The last one standing on a side cannot be turned off: two
-                    // ends make a route, and a matrix with one of them is a
-                    // column of names. See `Msg::ToggleKind`.
-                    disabled={shown && kinds.toggled(axis, which).side(axis).is_empty()}
                     {onclick}
                 >
                     <span class={classes!("icon", if shown { "eye" } else { "eye-slash" })} />

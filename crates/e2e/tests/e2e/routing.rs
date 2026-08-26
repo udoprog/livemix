@@ -37,6 +37,10 @@ const DELIVER_CELL: &str = "[data-test='routing-deliver-cell'] .link-toggle";
 /// into a bus, an effect's output into a detector.
 const VOID_CELL: &str = "[data-test='routing-void']";
 
+/// What stands where the grid would be when an axis has nothing on it: a route
+/// is a pairing, so a side emptied by the bar has no crosspoints to offer.
+const EMPTY: &str = "[data-test='routing-empty']";
+
 /// The press on a run's name that opens it out into its channels. Scoped by axis
 /// and kind, since one thing is one press wherever it stands and a bus stands on
 /// both axes.
@@ -178,6 +182,46 @@ pub async fn a_stereo_thing_is_one_row_until_it_is_opened(
     Ok(())
 }
 
+/// **How far a matrix has been unfolded is the session's, not the page's.**
+///
+/// It was the component's alone, which is two things wrong at once: a stereo bus
+/// opened on one screen stayed collapsed on the screen beside it, and closing
+/// the window forgot the lot. It is on the window's own row now, beside the
+/// kinds the bar decides, so a reload — the only way to ask what the *server*
+/// holds — brings the window back opened exactly as far as it was left.
+#[tracing::instrument(skip_all)]
+pub async fn what_the_matrix_has_opened_out_is_the_sessions(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+    make_stereo(driver, 2).await?;
+
+    driver.open_window("toolbar-routing").await?;
+
+    // One row against one column until either end is opened out.
+    driver.wait_count(DIRECT_CELL, 1).await?;
+
+    driver.press_nth(OPEN_SOURCE_PORT, 0).await?;
+    driver.press_nth(OPEN_DEST_PORT, 0).await?;
+    driver.wait_count(DIRECT_CELL, 4).await?;
+
+    driver.reload().await?;
+    driver.wait_count(DIRECT_CELL, 4).await?;
+
+    // And putting them back is stored too: a window that only ever remembered
+    // being opened would be one that could not be tidied.
+    driver.press_nth(OPEN_SOURCE_PORT, 0).await?;
+    driver.press_nth(OPEN_DEST_PORT, 0).await?;
+    driver.wait_count(DIRECT_CELL, 1).await?;
+
+    driver.reload().await?;
+    driver.wait_count(DIRECT_CELL, 1).await?;
+
+    Ok(())
+}
+
 /// A stereo port opened out is routed a channel at a time on both axes, so two
 /// stereo ports meet in four crosspoints and each is its own decision.
 ///
@@ -261,7 +305,7 @@ const FROM_BUSES: &str = "[data-test='routing-from-buses']";
 const TO_PORTS: &str = "[data-test='routing-to-ports']";
 const TO_BUSES: &str = "[data-test='routing-to-buses']";
 
-/// **Each side of the matrix answers on its own.**
+/// **Each side of the matrix answers on its own, and every press answers.**
 ///
 /// Every route in the mixer in one matrix is the whole of what the window is
 /// for, and it is also the reason it can be more than a screenful: a hand
@@ -269,9 +313,12 @@ const TO_BUSES: &str = "[data-test='routing-to-buses']";
 /// bar was one set of kinds answering for *both* ends of every matrix in a
 /// stack, so with exactly two showing neither of them could be turned off and
 /// every button was either on and disabled or off. It is two runs now, one per
-/// axis, each refusing only to give up its own last kind — and a bus can be a
-/// source without being a destination, which the single answer could not say at
-/// all.
+/// axis — and a bus can be a source without being a destination, which the
+/// single answer could not say at all.
+///
+/// A side may be emptied outright: a route is a pairing, so an axis with nothing
+/// on it has no crosspoints to offer, and what the window draws there is a note
+/// saying so. The press that emptied it is the way back.
 #[tracing::instrument(skip_all)]
 pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     driver: &mut TestDriver,
@@ -310,36 +357,40 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     driver.wait_count(DELIVER_CELL, 0).await?;
     driver.wait_count(DIRECT_CELL, 1).await?;
 
-    // A side down to its last kind refuses to give that one up: a matrix with
-    // one axis is a column of names, and the way back would be this bar. The To
-    // side gave up its buses above, so the ports are all it has left.
-    driver
-        .wait_until("the bar to refuse the last kind on a side", async || {
-            Ok(!driver.find_one_by(TO_PORTS).await?.enabled().await?)
-        })
-        .await?;
-
-    // The other side is its own answer and is in the same state, which is the
-    // point: neither refusal reaches across the bar.
+    // A side down to its last kind gives that one up like any other: the To side
+    // gave up its buses above, so this empties it. Nothing is refused, and every
+    // button on the bar goes on saying what it says.
     ensure!(
-        !driver.find_one_by(FROM_PORTS).await?.enabled().await?,
-        "a side with one kind left offered to give it up"
+        driver.find_one_by(TO_PORTS).await?.enabled().await?,
+        "the bar refused a side's last kind"
     );
 
-    // And putting a kind back on a side frees its last one again.
+    driver.press_nth(TO_PORTS, 0).await?;
+
+    // What an axis with nothing on it draws is a sentence, not a grid: there are
+    // no crosspoints to offer, and the press that emptied it is right above the
+    // note.
+    driver.wait_count(EMPTY, 1).await?;
+    driver.wait_count(MATRIX, 0).await?;
+    driver.wait_count(DIRECT_CELL, 0).await?;
+
+    driver.snapshot("routing-empty").await?;
+
+    // It is the window's, like every other thing the bar decides: the note is
+    // what comes back.
+    driver.reload().await?;
+    driver.wait_count(EMPTY, 1).await?;
+
+    // And the same press fills it again, which is the whole of the way back.
+    driver.press_nth(TO_PORTS, 0).await?;
+    driver.wait_count(EMPTY, 0).await?;
+    driver.wait_count(DIRECT_CELL, 1).await?;
+
+    // Putting a kind back on a side is the other end of it, and neither side
+    // reaches across the bar: the From side is still down to its ports.
     driver.press_nth(TO_BUSES, 0).await?;
     driver.wait_count(SEND_CELL, 1).await?;
-
-    driver
-        .wait_until("the bar to offer the kind back", async || {
-            driver.find_one_by(TO_PORTS).await?.enabled().await
-        })
-        .await?;
-
-    ensure!(
-        !driver.find_one_by(FROM_PORTS).await?.enabled().await?,
-        "one side's kind coming back freed the other side's last one"
-    );
+    driver.wait_count(DELIVER_CELL, 0).await?;
 
     Ok(())
 }
@@ -454,11 +505,12 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
     driver.press_nth(TAP_CELL, 0).await?;
     driver.wait_count(TAP_ON, 1).await?;
 
-    // Both are the server's, not the page's. The showing is *not*: how far a
-    // panel has been unfolded is working state, so it comes back put away.
+    // All three are the server's: the two routes, and that this channel's
+    // effects are on show at all. The layout is the session's, so the window
+    // comes back unfolded exactly as far as it was left rather than put away.
     driver.reload().await?;
-    driver.wait_count(EFFECT, 0).await?;
-    driver.press_nth(SHOW_FX, 0).await?;
+    driver.wait_count(EFFECT, 1).await?;
+    driver.wait_count(EFFECT_COLUMN, 1).await?;
     driver.wait_count(KEY_ON, 1).await?;
     driver.wait_count(TAP_ON, 1).await?;
 
@@ -520,10 +572,10 @@ pub async fn an_effects_slot_carries_the_rails_own_controls(
         .wait_count("[data-test='routing-line'] chain-slot.bypassed", 2)
         .await?;
 
-    // And both are the server's: a reload is the only way to ask what was
-    // stored rather than what this browser last drew.
+    // And all of it is the server's: a reload is the only way to ask what was
+    // stored rather than what this browser last drew, and the slot is still
+    // there to be read because the showing is stored too.
     driver.reload().await?;
-    driver.press_nth(SHOW_FX, 0).await?;
 
     driver
         .wait_count("[data-test='routing-line'] chain-slot.bypassed", 2)
