@@ -121,6 +121,45 @@ pub mod period {
     pub const BUFFER: &str = "livemix.period.buffer";
 }
 
+/// What a node *is* to the audio around it: somewhere audio is sent, or
+/// somewhere it comes from.
+///
+/// **Not a [`Direction`], and that is the whole reason it exists.** A direction
+/// is a side of the desk: an `Input` of livemix is fed, an `Output` plays. A
+/// node's class is a fact about the device — a sink is played *into*, a source
+/// is read — and read as a direction it comes out backwards: a sink's ports
+/// are inputs, so a render device was `Input` and a microphone was `Output`,
+/// and every reader had a paragraph explaining the inversion before it could
+/// draw a label. Ten paragraphs defending one enum was the enum being wrong
+/// for half its uses. Where a binding has to be matched against a node, ask
+/// [`Role::faces`]; everywhere a person reads it, this is the word.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Role {
+    /// Something audio is played into: speakers, headphones, a render endpoint.
+    #[musli(Text, name = "sink")]
+    Sink,
+    /// Something audio comes from: a microphone, a line in, a loopback.
+    #[musli(Text, name = "source")]
+    Source,
+}
+
+impl Role {
+    /// The direction of the ports on a node of this role: a sink is played
+    /// into, so its ports are inputs; a source is read, so its ports are
+    /// outputs.
+    ///
+    /// The one place the inversion is written down. A desk `Input` is fed by a
+    /// source, whose ports are `Output` — see [`Direction::opposite`], which is
+    /// how a rule on a strip is matched against a port.
+    #[inline]
+    pub fn faces(self) -> Direction {
+        match self {
+            Role::Sink => Direction::Input,
+            Role::Source => Direction::Output,
+        }
+    }
+}
+
 /// What one device says it will run at: a range, and the unit it counts in.
 ///
 /// **The unit is what turns a range into a list.** A device answering "128 to
@@ -467,20 +506,19 @@ impl GraphNode {
         self.backend()?.parse().ok()
     }
 
-    /// Which way audio goes through this node, as its `media.class` says.
+    /// What this node is to the audio around it, as its `media.class` says.
     ///
-    /// **A sink is something you play *into*, so its direction is `Input`** —
-    /// the same inversion the rest of livemix makes, and the reason it is worth
-    /// answering here rather than at each reader: a node's class is a word about
-    /// the device and every caller wants it as a direction.
+    /// Answered here rather than at each reader because a node's class is a
+    /// word about the device and every caller wants the same two answers from
+    /// it. See [`Role`] for why it is not a [`Direction`].
     ///
     /// `None` for a node that publishes no class, or one whose class is neither
     /// — a MIDI node, a video node, something a newer server invented.
     #[inline]
-    pub fn direction(&self) -> Option<Direction> {
+    pub fn role(&self) -> Option<Role> {
         match self.props.get(MEDIA_CLASS)? {
-            class if class.contains("Sink") => Some(Direction::Input),
-            class if class.contains("Source") => Some(Direction::Output),
+            class if class.contains("Sink") => Some(Role::Sink),
+            class if class.contains("Source") => Some(Role::Source),
             _ => None,
         }
     }

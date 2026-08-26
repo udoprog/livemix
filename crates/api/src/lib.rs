@@ -70,7 +70,7 @@ pub use self::audio_backend_kind::{
 };
 
 pub mod graph;
-pub use self::graph::{GlobalId, GraphNode, GraphPort, Periods, Props};
+pub use self::graph::{GlobalId, GraphNode, GraphPort, Periods, Props, Role};
 
 pub mod fader;
 
@@ -4412,9 +4412,8 @@ pub struct DeviceHealth {
     /// The name the device is published under, which is what ties this reading
     /// to the row that names it on the settings page and in the patchbay.
     pub device: String,
-    /// Which way audio goes through it. A sink is played *into*, so it is the
-    /// `Input`; the inversion is the graph's own.
-    pub direction: Direction,
+    /// What it is: played into, or read from. See [`Role`].
+    pub role: Role,
     /// What livemix opened it at, in frames. The same number
     /// [`graph::period::RUNNING`] carries, repeated here so a reading and the
     /// size it is about arrive together.
@@ -4493,9 +4492,8 @@ pub struct DeviceWindow {
     /// column here to the device it is about, across a merge and across windows
     /// in which the endpoint was not open at all.
     pub device: String,
-    /// Which way audio goes through it. A sink is played *into*, so it is the
-    /// `Input`; the inversion is the graph's own.
-    pub direction: Direction,
+    /// What it is: played into, or read from. See [`Role`].
+    pub role: Role,
     /// What it was open at over this window, in frames, and how much the buffer
     /// audio moves through holds. Carried rather than differenced: a size is a
     /// state and not a count, so a merge takes the **later** of two rather than
@@ -4530,7 +4528,7 @@ impl DeviceWindow {
     pub fn total(&self) -> u64 {
         let DeviceWindow {
             device: _,
-            direction: _,
+            role: _,
             period: _,
             buffer: _,
             slack: _,
@@ -4560,7 +4558,7 @@ impl DeviceWindow {
         // then already the window's own: it counted nothing before it existed.
         let zero = DeviceHealth {
             device: health.device.clone(),
-            direction: health.direction,
+            role: health.role,
             period: health.period,
             buffer: health.buffer,
             short: 0,
@@ -4576,7 +4574,7 @@ impl DeviceWindow {
 
         DeviceWindow {
             device: health.device.clone(),
-            direction: health.direction,
+            role: health.role,
             period: health.period,
             buffer: health.buffer,
             slack: health.slack,
@@ -4611,7 +4609,7 @@ impl DeviceWindow {
         // the honest answer to a reading labelled with its size.
         self.period = other.period;
         self.buffer = other.buffer;
-        self.direction = other.direction;
+        self.role = other.role;
 
         // The worst moment in a stretch is the worst moment in one of its
         // halves; a window in which it was never served has no worst moment and

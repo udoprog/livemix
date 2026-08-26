@@ -717,16 +717,10 @@ impl Trouble {
     ///
     /// The one place the two vocabularies meet, so a counter added here is added
     /// to the page in the same edit or not at all.
-    fn health(
-        self,
-        device: &str,
-        direction: api::Direction,
-        period: usize,
-        buffer: u32,
-    ) -> api::DeviceHealth {
+    fn health(self, device: &str, role: api::Role, period: usize, buffer: u32) -> api::DeviceHealth {
         api::DeviceHealth {
             device: device.to_owned(),
-            direction,
+            role,
             period: u32::try_from(period).unwrap_or(u32::MAX),
             buffer,
             short: self.short,
@@ -1552,29 +1546,17 @@ impl Endpoints {
     /// here: it answers every call with `AUDCLNT_E_DEVICE_INVALIDATED` and is
     /// about to be dropped.
     pub(super) fn device_health(&self) -> Vec<api::DeviceHealth> {
-        // **The node's direction, not the binding's**, because this is read
-        // beside the rows the settings page draws from the node: a capture
-        // endpoint publishes a `Source`, and a source is `Output`; a render
-        // endpoint publishes a `Sink`, which is played into, so `Input`. The
-        // two conventions are opposite and each is internally consistent — a
-        // binding's `Input` is an input *of the desk*, which is fed by a
-        // capture device. See `api::graph::GraphNode::direction`.
+        // What the device *is*, which is what the row it is read beside says:
+        // an input of the desk is fed by a source, and an output of it plays
+        // into a sink. See `api::Role`.
         let inputs = self.inputs.iter().filter(|i| !i.lost).map(|i| {
-            i.trouble.health(
-                &i.endpoint,
-                api::Direction::Output,
-                i.packet,
-                i.stream.frames(),
-            )
+            i.trouble
+                .health(&i.endpoint, api::Role::Source, i.packet, i.stream.frames())
         });
 
         let outputs = self.outputs.iter().filter(|o| !o.lost).map(|o| {
-            o.trouble.health(
-                &o.endpoint,
-                api::Direction::Input,
-                o.packet,
-                o.stream.frames(),
-            )
+            o.trouble
+                .health(&o.endpoint, api::Role::Sink, o.packet, o.stream.frames())
         });
 
         inputs.chain(outputs).collect()

@@ -514,7 +514,7 @@ fn counters(health: &api::HealthEvent) -> [Counter; 12] {
 /// An **exhaustive destructure** with no `..`, for the reason [`counters`] is
 /// one: a counter added to [`api::DeviceHealth`] fails to compile here until it
 /// has been given a name and a side.
-fn device_counters(direction: api::Direction, counts: DeviceCounts) -> Vec<Counter> {
+fn device_counters(role: api::Role, counts: DeviceCounts) -> Vec<Counter> {
     let DeviceCounts {
         short,
         late,
@@ -532,11 +532,11 @@ fn device_counters(direction: api::Direction, counts: DeviceCounts) -> Vec<Count
         family: Family::Mix,
     };
 
-    // A sink is played into, so `Input` is the playback side. The inversion is
-    // the graph's; see `api::graph::GraphNode::direction`.
-    let mut counters = match direction {
-        api::Direction::Input => vec![mix("dsp-device-short", short), mix("dsp-device-late", late)],
-        api::Direction::Output => vec![
+    // A sink is played into, so it is the side that can be short or late; a
+    // source is read, so it is the side that can drop or miss.
+    let mut counters = match role {
+        api::Role::Sink => vec![mix("dsp-device-short", short), mix("dsp-device-late", late)],
+        api::Role::Source => vec![
             mix("dsp-device-discontinuities", discontinuities),
             mix("dsp-device-missed", missed),
         ],
@@ -587,7 +587,7 @@ impl DeviceCounts {
     fn of_health(health: &api::DeviceHealth) -> Self {
         let api::DeviceHealth {
             device: _,
-            direction: _,
+            role: _,
             period: _,
             buffer: _,
             short,
@@ -619,7 +619,7 @@ impl DeviceCounts {
         // matched by, so it is not `Copy`.
         let api::DeviceWindow {
             device: _,
-            direction: _,
+            role: _,
             period: _,
             buffer: _,
             slack: _,
@@ -1495,16 +1495,12 @@ impl Dsp {
                 .unwrap_or_else(|| health.device.clone());
 
             // A sound card is published twice under one friendly name — once to
-            // play into and once to read from — so the direction is part of
+            // play into and once to read from — so what it is is part of
             // naming it and not decoration. The same two phrasings the settings
             // page picks a device by.
-            let title = match health.direction {
-                api::Direction::Input => {
-                    l10n.msg("clock-device-playback", &args([("device", label)]))
-                }
-                api::Direction::Output => {
-                    l10n.msg("clock-device-capture", &args([("device", label)]))
-                }
+            let title = match health.role {
+                api::Role::Sink => l10n.msg("clock-device-playback", &args([("device", label)])),
+                api::Role::Source => l10n.msg("clock-device-capture", &args([("device", label)])),
             };
 
             // **This device's own rate, not the desk's.** Every number below is
@@ -1529,7 +1525,7 @@ impl Dsp {
                 });
 
                 device_counters(
-                    health.direction,
+                    health.role,
                     window.map(DeviceCounts::of_window).unwrap_or_default(),
                 )
             });
@@ -1570,7 +1566,7 @@ impl Dsp {
             };
 
             let counts = DeviceCounts::of_health(health);
-            let faults = device_counters(health.direction, counts)
+            let faults = device_counters(health.role, counts)
                 .into_iter()
                 .map(|counter| counter.value)
                 .fold(0u64, u64::saturating_add);

@@ -1512,15 +1512,15 @@ impl Session {
         const FAULT_AT: u64 = WINDOWS - 20;
         const DISK_FAULT_AT: u64 = WINDOWS - 10;
 
-        let device = |name: &str, direction, at: u64| api::DeviceWindow {
+        let device = |name: &str, role, at: u64| api::DeviceWindow {
             device: name.to_owned(),
-            direction,
+            role,
             period: 480,
             buffer: 960,
             // Ratchets down over the run, which is what a minimum since the last
             // service does.
             slack: Some(320 - (at.min(200) as u32)),
-            short: u64::from(direction == api::Direction::Input && at == FAULT_AT),
+            short: u64::from(role == api::Role::Sink && at == FAULT_AT),
             late: 0,
             discontinuities: 0,
             missed: 0,
@@ -1544,8 +1544,8 @@ impl Session {
                     ..api::HealthEvent::default()
                 },
                 devices: vec![
-                    device(Self::PLAYBACK, api::Direction::Input, at),
-                    device(Self::CAPTURE, api::Direction::Output, at),
+                    device(Self::PLAYBACK, api::Role::Sink, at),
+                    device(Self::CAPTURE, api::Role::Source, at),
                 ],
             })
             .collect::<Vec<_>>();
@@ -1570,15 +1570,15 @@ impl Session {
     /// these, the charts inside them from the history. A fixture with only one
     /// half would be a panel whose charts describe endpoints it does not list.
     fn devices() -> Vec<api::DeviceHealth> {
-        let device = |device: &str, direction| api::DeviceHealth {
+        let device = |device: &str, role| api::DeviceHealth {
             device: device.to_owned(),
-            direction,
+            role,
             period: 480,
             buffer: 960,
             // The one that has anything wrong with it, so that a device with
             // faults and a device without are both on the panel: telling those
             // apart at a glance is what the summaries are condensed for.
-            short: u64::from(direction == api::Direction::Input),
+            short: u64::from(role == api::Role::Sink),
             late: 0,
             discontinuities: 0,
             missed: 0,
@@ -1588,8 +1588,8 @@ impl Session {
         };
 
         vec![
-            device(Self::PLAYBACK, api::Direction::Input),
-            device(Self::CAPTURE, api::Direction::Output),
+            device(Self::PLAYBACK, api::Role::Sink),
+            device(Self::CAPTURE, api::Role::Source),
         ]
     }
 

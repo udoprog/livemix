@@ -2688,21 +2688,17 @@ impl Settings {
         let stored = self.device_periods();
 
         for device in &devices {
-            // **Which way audio goes through it, because the name does not say.**
-            // A sound card is published twice — once to play into and once to
-            // read from — and Windows gives both the same friendly name, so a
-            // list of descriptions alone has the same row twice with nothing
-            // choosing between them.
-            //
-            // A sink is played into, so its direction is `Input`; that inversion
-            // is the graph's and is why this reads backwards until it is said
-            // out loud.
-            let label = match device.direction {
-                Some(api::Direction::Input) => AttrValue::from(self.l10n.msg(
+            // **What it is, because the name does not say.** A sound card is
+            // published twice — once to play into and once to read from — and
+            // Windows gives both the same friendly name, so a list of
+            // descriptions alone has the same row twice with nothing choosing
+            // between them.
+            let label = match device.role {
+                Some(api::Role::Sink) => AttrValue::from(self.l10n.msg(
                     "clock-device-playback",
                     &args([("device", device.label.clone())]),
                 )),
-                Some(api::Direction::Output) => AttrValue::from(self.l10n.msg(
+                Some(api::Role::Source) => AttrValue::from(self.l10n.msg(
                     "clock-device-capture",
                     &args([("device", device.label.clone())]),
                 )),
@@ -3169,7 +3165,7 @@ fn devices_of<'a>(
             Some(Device {
                 name: node.name()?.to_owned(),
                 label: node.label(),
-                direction: node.direction(),
+                role: node.role(),
                 periods: node.periods(),
                 running: node.running_period(),
                 buffer: node.buffer_frames(),
@@ -3246,8 +3242,9 @@ struct Device {
     name: String,
     /// What a person calls it.
     label: String,
-    /// Which way audio goes through it, or `None` for a node that did not say.
-    direction: Option<api::Direction>,
+    /// What it is — played into, or read from — or `None` for a node that did
+    /// not say.
+    role: Option<api::Role>,
     /// What it says it will run at: its default, its range and the unit it
     /// counts in. **This device's own**, asked of it by name — the range on
     /// screen used to be whichever endpoint the cycle was paced by, printed
@@ -3547,12 +3544,11 @@ mod tests {
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].label, listed[1].label, "one name, two devices");
 
-        let directions = listed.iter().map(|d| d.direction).collect::<Vec<_>>();
+        let roles = listed.iter().map(|d| d.role).collect::<Vec<_>>();
 
         assert!(
-            directions.contains(&Some(api::Direction::Input))
-                && directions.contains(&Some(api::Direction::Output)),
-            "the two are not told apart: {directions:?}"
+            roles.contains(&Some(api::Role::Sink)) && roles.contains(&Some(api::Role::Source)),
+            "the two are not told apart: {roles:?}"
         );
     }
 

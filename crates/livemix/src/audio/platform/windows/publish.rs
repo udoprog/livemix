@@ -23,14 +23,13 @@
 //!   instead.
 //! - [`api::graph::BACKEND`] is the one key livemix owns rather than observes.
 //!
-//! # Direction is inverted here, and it is not a mistake
+//! # A render endpoint is a sink, and a sink's ports face inwards
 //!
-//! A *render* endpoint is one audio is played into, so it is a **sink**, and a
-//! sink's ports are **inputs** — things you send to. A *capture* endpoint is a
-//! **source**, and its ports are **outputs**. This is the same inversion the rest
-//! of the backend makes (see [`Stream::open`](super::stream::Stream::open)), and
-//! it is what makes a link drawn in the patchbay mean the same thing on both
-//! platforms.
+//! A *render* endpoint is one audio is played into, so it is published as a
+//! [`api::Role::Sink`]; a *capture* endpoint is a [`api::Role::Source`]. Which
+//! way each one's ports face follows from that and is answered in one place,
+//! [`api::Role::faces`], which is what makes a link drawn in the patchbay mean
+//! the same thing on both platforms.
 
 use std::collections::BTreeMap;
 
@@ -148,14 +147,21 @@ fn describe(
 ) -> (api::GraphNode, Vec<api::GraphPort>) {
     let layout = endpoint.layout;
 
-    let (class, direction, prefix) = match (endpoint.flow, loopback) {
-        // A render endpoint is a sink, and a sink is something you send to —
-        // except when it is being read, which is the whole of what a loopback is:
-        // the same device, offered as somewhere audio comes *from*.
-        (Flow::Render, false) => ("Audio/Sink", api::Direction::Input, "playback"),
-        (Flow::Capture, _) | (Flow::Render, true) => {
-            ("Audio/Source", api::Direction::Output, "capture")
-        }
+    // A render endpoint is a sink, something audio is sent to — except when it
+    // is being read, which is the whole of what a loopback is: the same
+    // device, offered as somewhere audio comes *from*.
+    let role = match (endpoint.flow, loopback) {
+        (Flow::Render, false) => api::Role::Sink,
+        (Flow::Capture, _) | (Flow::Render, true) => api::Role::Source,
+    };
+
+    // The ports face the way the role says — a sink's are sent to, a source's
+    // are read — which is the one place that inversion is written down.
+    let direction = role.faces();
+
+    let (class, prefix) = match role {
+        api::Role::Sink => ("Audio/Sink", "playback"),
+        api::Role::Source => ("Audio/Source", "capture"),
     };
 
     // Two names for one device where it is published twice, so a rule can name
