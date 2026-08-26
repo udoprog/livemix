@@ -46,3 +46,8 @@ pub(crate) use self::stream::{Arriving, LinkId, Sending, Stream};
 #[allow(dead_code, reason = "opened once a link offers something")]
 mod engine;
 pub(crate) use self::engine::Engine;
+
+// What a peer offers, as something the patchbay can see. The design argument for
+// it being *that* rather than a strip is in the module itself.
+#[allow(dead_code, reason = "published once a link offers something")]
+mod remote;

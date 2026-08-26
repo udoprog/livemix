@@ -156,6 +156,17 @@ impl ws::Handler for Handler {
                 outgoing.write(peer::Sent);
                 Ok(())
             }
+            // What the far end is sending, restated whole. Nothing is answered
+            // because there is nothing to answer: an offer is a statement, and
+            // what is offered is already leaving.
+            peer::Request::Offering => {
+                if let Some(offers) = incoming.read::<peer::Offers>() {
+                    self.engine.offered(self.link, &offers);
+                }
+
+                outgoing.write(peer::Sent);
+                Ok(())
+            }
             // A request from a build that speaks more than this one. Ignored
             // rather than refused: the greeting is what decides whether there is
             // a link, and everything after it is additive by the minor-version

@@ -283,6 +283,47 @@ pub struct Frame<'de> {
 #[derive(Debug, Encode, Decode)]
 pub struct Sent;
 
+/// One thing this end is sending, or is ready to.
+///
+/// **An offer is a statement, not a request.** The end that made a route says
+/// what it is sending and on which stream; the far end draws it and may wire it
+/// to something or not. Nothing is negotiated, because there is nothing to
+/// negotiate: what is offered is already leaving.
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Offer<'de> {
+    /// Which stream carries it. Allocated by the end that offers, and meaningful
+    /// only on this socket.
+    pub stream: StreamId,
+    /// What to call it where it arrives.
+    ///
+    /// The offering end's own word for what it is sending — a port's name, a
+    /// device's — because that is what somebody on the far end would recognise.
+    /// It is a label and not a name a rule matches: what a rule matches is the
+    /// properties the far end publishes it under, which is that end's business.
+    pub name: &'de str,
+    /// Whether it carries a sequence of MIDI events rather than samples.
+    ///
+    /// A `bool` and not `api::Signal`, because this crate shares nothing with
+    /// `api` but identifiers and because a wire has to be explicit about what it
+    /// carries rather than borrowing another crate's default. Audio is `false`
+    /// and does not cross a link yet; see phase 6.
+    pub midi: bool,
+}
+
+/// Everything this end is sending, restated whole.
+///
+/// **Whole rather than a change**, for the reason every restating message in
+/// livemix is whole: what has to be true afterwards is that the far end's list
+/// matches this one, and a stream of additions and removals is a list that
+/// drifts the first time one is missed. A link that offers nothing sends an
+/// empty one, which is how withdrawing the last route is said.
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Offers<'de> {
+    pub offers: Vec<Offer<'de>>,
+}
+
 api::define! {
     pub type Greet;
     impl Endpoint for Greet {
@@ -318,6 +359,23 @@ api::define! {
     pub type Carried;
     impl Broadcast for Carried {
         impl<'de> Event for Frame<'de>;
+    }
+
+    /// What the end that *dialled* is sending, restated whole.
+    ///
+    /// A request rather than a broadcast for the reason [`Carry`] is one, and
+    /// answered with nothing for the same reason: the far end has no opinion
+    /// about what it is being sent.
+    pub type Offering;
+    impl Endpoint for Offering {
+        impl<'de> Request for Offers<'de>;
+        type Response<'de> = Sent;
+    }
+
+    /// What the end that *answered* is sending; see [`Offering`].
+    pub type Offered;
+    impl Broadcast for Offered {
+        impl<'de> Event for Offers<'de>;
     }
 }
 

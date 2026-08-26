@@ -239,7 +239,7 @@ async fn dial(
 
         // Up, and carrying. Everything below this is signal; the link is done
         // deciding anything.
-        carry(&handle, &engine, link, &mut states).await;
+        carry(&handle, engine, link, &mut states).await;
 
         engine.close(link);
         shared.shared().set_peer_state(id, PeerState::Down);
@@ -305,7 +305,7 @@ async fn carry(
                 .body(peer::Frame {
                     stream,
                     seq,
-                    messages: &messages,
+                    messages: &messages[..],
                 })
                 .send()
                 .await;

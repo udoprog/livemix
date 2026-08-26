@@ -57,6 +57,13 @@ pub(crate) struct Engine {
     /// offers or withdraws something — rarely, and never in a cycle.
     inbound: Mutex<HashMap<Stream, Inbound>>,
     outbound: Mutex<HashMap<Stream, Outbound>>,
+    /// The reading end of each inbound handover, until something claims it.
+    ///
+    /// An offer arrives on the socket and the thing that will *read* it is
+    /// whatever gets wired to it, which happens later and elsewhere. Held here
+    /// in between rather than handed to the socket, which has nothing to do with
+    /// it, and taken by [`Engine::claim`].
+    claimed: Mutex<HashMap<Stream, Receiver>>,
 }
 
 impl Engine {
@@ -94,6 +101,14 @@ impl Engine {
         tx
     }
 
+    /// Take the reading end of an inbound stream, if nothing has yet.
+    ///
+    /// `None` for a stream nobody offered, and for one already claimed: there is
+    /// one reader, and two would each get half the messages.
+    pub(crate) fn claim(&self, link: LinkId, stream: StreamId) -> Option<Receiver> {
+        self.claimed.lock().remove(&Stream { link, stream })
+    }
+
     /// Forget every stream on one link.
     ///
     /// Called when a link goes, because a stream is only meaningful on the
@@ -103,6 +118,58 @@ impl Engine {
     pub(crate) fn close(&self, link: LinkId) {
         self.inbound.lock().retain(|stream, _| stream.link != link);
         self.outbound.lock().retain(|stream, _| stream.link != link);
+        self.claimed.lock().retain(|stream, _| stream.link != link);
+    }
+
+    /// Take what a link says it is sending, and open a handover for each.
+    ///
+    /// **Restated whole**, so what has to be true afterwards is that this end's
+    /// streams for the link are exactly the ones named: anything else it was
+    /// carrying has been withdrawn, and its handover goes with it rather than
+    /// waiting for signal that is not coming.
+    ///
+    /// Answers what the patchbay should now show for this link, which the caller
+    /// publishes: what belongs in shared state is not this module's to decide,
+    /// and answering it is what makes the deciding testable.
+    pub(crate) fn offered(
+        &self,
+        link: LinkId,
+        offers: &peer::Offers<'_>,
+    ) -> Vec<(StreamId, String, bool)> {
+        let mut inbound = self.inbound.lock();
+        let mut shown = Vec::with_capacity(offers.offers.len());
+
+        for offer in &offers.offers {
+            let key = Stream {
+                link,
+                stream: offer.stream,
+            };
+
+            // Left alone where it is already open, because re-opening would
+            // throw away whatever is waiting in it — a restatement that named
+            // the same streams would drop a chord for saying nothing new.
+            inbound.entry(key).or_insert_with(|| {
+                let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
+                self.claimed.lock().insert(key, rx);
+
+                Inbound {
+                    arriving: Arriving::default(),
+                    tx,
+                }
+            });
+
+            shown.push((offer.stream, offer.name.to_owned(), offer.midi));
+        }
+
+        inbound.retain(|stream, _| {
+            stream.link != link
+                || offers
+                    .offers
+                    .iter()
+                    .any(|offer| offer.stream == stream.stream)
+        });
+
+        shown
     }
 
     /// Take one run that arrived from `peer`.
@@ -210,6 +277,95 @@ mod tests {
         // And a quiet wakeup says nothing at all.
         sender.outgoing(far, &mut runs);
         assert!(runs.is_empty());
+    }
+
+    /// **An offer opens a handover, and a restatement that drops one closes it.**
+    /// What has to be true after a restatement is that this end's streams are
+    /// exactly the ones named — anything else has been withdrawn, and holding
+    /// its handover open would be waiting for signal that is not coming.
+    #[test]
+    fn an_offer_opens_a_stream_and_withdrawing_it_closes_one() {
+        let engine = Engine::default();
+        let link = LinkId::next();
+
+        let one = StreamId::new(1);
+        let two = StreamId::new(2);
+
+        let shown = engine.offered(
+            link,
+            &peer::Offers {
+                offers: vec![
+                    peer::Offer {
+                        stream: one,
+                        name: "keys",
+                        midi: true,
+                    },
+                    peer::Offer {
+                        stream: two,
+                        name: "vocal",
+                        midi: false,
+                    },
+                ],
+            },
+        );
+
+        assert_eq!(shown.len(), 2);
+
+        let mut first = engine.claim(link, one).expect("stream one was offered");
+        assert!(engine.claim(link, two).is_some());
+
+        // One reader, because two would each get half the messages.
+        assert!(engine.claim(link, one).is_none());
+
+        // What arrives on a stream that is open reaches its reader.
+        engine.carried(
+            link,
+            &peer::Frame {
+                stream: one,
+                seq: 1,
+                messages: &[3, 0, 0x90, 60, 100],
+            },
+        );
+
+        assert_eq!(drained(&mut first), [vec![0x90, 60, 100]]);
+
+        // Restated without the second: the first is left exactly as it was —
+        // re-opening it would throw away whatever is waiting — and the second is
+        // gone.
+        engine.offered(
+            link,
+            &peer::Offers {
+                offers: vec![peer::Offer {
+                    stream: one,
+                    name: "keys",
+                    midi: true,
+                }],
+            },
+        );
+
+        engine.carried(
+            link,
+            &peer::Frame {
+                stream: two,
+                seq: 1,
+                messages: &[3, 0, 0x90, 60, 100],
+            },
+        );
+
+        engine.carried(
+            link,
+            &peer::Frame {
+                stream: one,
+                seq: 2,
+                messages: &[3, 0, 0x80, 60, 0],
+            },
+        );
+
+        assert_eq!(
+            drained(&mut first),
+            [vec![0x80, 60, 0]],
+            "the stream that stayed offered lost its reader"
+        );
     }
 
     /// A frame for a stream this end has not claimed is dropped rather than

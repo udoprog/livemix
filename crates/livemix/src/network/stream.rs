@@ -117,6 +117,15 @@ impl LinkId {
     }
 }
 
+impl LinkId {
+    /// This link's own number, for the identifiers a peer's ports are published
+    /// under; see [`super::remote`].
+    #[inline]
+    pub(crate) fn index(self) -> u64 {
+        self.0
+    }
+}
+
 impl core::fmt::Display for LinkId {
     #[inline]
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
