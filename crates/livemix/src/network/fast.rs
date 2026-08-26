@@ -225,6 +225,12 @@ impl Sending {
     /// block that is lost, which is what this path is: the far end's sequence
     /// notices, and the alternative — trying again — is the latency this mode
     /// was chosen to avoid.
+    ///
+    /// A run too long for one datagram answers `false` and is **not** lost: the
+    /// caller sends it the reliable way instead. Fragmenting it is refused for
+    /// the reason [`MAX`] gives — a fragmented datagram is lost whenever any
+    /// fragment is — and dropping it would make a block of audio at a large
+    /// quantum something this mode silently could not carry.
     pub(crate) async fn send(&mut self, run: &super::engine::Outgoing) -> bool {
         let datagram = Datagram {
             token: self.token,
@@ -239,9 +245,8 @@ impl Sending {
         };
 
         if !datagram.write(&mut self.out) {
-            // Too long for one datagram. Dropped rather than fragmented, for the
-            // reason `datagram::MAX` gives: a fragmented datagram is one that is
-            // lost whenever any fragment is.
+            // Too long for one datagram, so it takes the reliable path: the
+            // caller reads this answer as "not sent" and sends it as a frame.
             tracing::trace!(len = run.messages.len(), "A run too long for a datagram");
             return false;
         }

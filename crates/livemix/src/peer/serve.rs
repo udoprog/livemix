@@ -220,9 +220,12 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
             for run in runs.drain(..) {
                 // The fast path where there is one, and nothing is answered on
                 // it: a run that could not be sent is a block that is lost,
-                // which is what this mode is.
-                if let Some(sending) = sending.as_mut() {
-                    sending.send(&run).await;
+                // which is what this mode is. **Except one too long for a
+                // datagram**, which falls through to the reliable path rather
+                // than being dropped.
+                if let Some(sending) = sending.as_mut()
+                    && sending.send(&run).await
+                {
                     continue;
                 }
 

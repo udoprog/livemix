@@ -724,9 +724,12 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         for run in runs.drain(..) {
             // The fast path where there is one, and nothing is answered on it: a
             // run that could not be sent is a block that is lost, which is what
-            // this mode is.
-            if let Some(sending) = sending.as_mut() {
-                sending.send(&run).await;
+            // this mode is. **Except one too long for a datagram**, which falls
+            // through to the reliable path rather than being dropped — see
+            // `network::fast::Sending::send`.
+            if let Some(sending) = sending.as_mut()
+                && sending.send(&run).await
+            {
                 continue;
             }
 

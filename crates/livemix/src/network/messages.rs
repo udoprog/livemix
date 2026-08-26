@@ -29,13 +29,18 @@ use std::cell::UnsafeCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-/// The largest message this carries, in bytes.
+/// The largest message a ring carrying *MIDI* holds, in bytes.
 ///
 /// A sysex dump is kilobytes and does not belong here: what crosses a link is
 /// what a *route* carries, and the spill mechanism a port already has is where a
 /// message too big for one cycle is dealt with. This is sized for the messages a
 /// link actually carries — three bytes, nearly all of them — with room for a
 /// short sysex rather than for a patch bank.
+///
+/// **A default rather than a limit.** A ring carrying blocks of audio holds one
+/// block per message and is built with that size instead; see
+/// [`Messages::with_message`]. What is fixed for every ring is the *framing*,
+/// which is two bytes of length and therefore tops out at sixty-five kilobytes.
 pub(crate) const MAX_MESSAGE: usize = 256;
 
 /// One end of a ring, and everything both ends share.
@@ -51,6 +56,8 @@ struct Inner {
     /// its own counter gives it; see the `Send`/`Sync` impls below.
     data: Box<[UnsafeCell<u8>]>,
     mask: usize,
+    /// The largest message this ring holds; see [`MAX_MESSAGE`].
+    max: usize,
     /// How many bytes have been written, ever. The sender writes this and the
     /// receiver reads it.
     head: AtomicUsize,
@@ -90,14 +97,29 @@ impl Messages {
     /// rather than a division on the audio path. Control plane only: this is the
     /// one allocation the whole mechanism makes.
     pub(crate) fn with_bytes(bytes: usize) -> (Sender, Receiver) {
+        Self::with_message(bytes, MAX_MESSAGE)
+    }
+
+    /// A ring whose messages are up to `max` bytes each.
+    ///
+    /// **What a block of audio needs**, and the reason the size is a property of
+    /// the ring rather than a constant: a MIDI message is three bytes and a
+    /// block is thousands, and one number cannot be right for both without being
+    /// wasteful for one of them — the reader's scratch is that size.
+    ///
+    /// Capped at what the framing can express, which is two bytes of length.
+    pub(crate) fn with_message(bytes: usize, max: usize) -> (Sender, Receiver) {
+        let max = max.clamp(1, u16::MAX as usize);
+
         // At least one whole message however little was asked for: a ring that
         // cannot hold one would drop every message and report a fault that was
         // its own.
-        let capacity = bytes.max(MAX_MESSAGE + HEADER).next_power_of_two();
+        let capacity = bytes.max(max + HEADER).next_power_of_two();
 
         let inner = Arc::new(Inner {
             data: (0..capacity).map(|_| UnsafeCell::new(0)).collect(),
             mask: capacity - 1,
+            max,
             head: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
             dropped: AtomicU32::new(0),
@@ -107,8 +129,31 @@ impl Messages {
             Sender {
                 inner: inner.clone(),
             },
-            Receiver { inner },
+            Receiver {
+                // Allocated once, here, because the reader is the audio thread:
+                // what a message is copied into cannot be asked for in a cycle.
+                scratch: vec![0; max].into(),
+                inner,
+            },
         )
+    }
+}
+
+/// Copy out of a ring at an absolute position, wrapping.
+///
+/// A function rather than a method for one reason: the reader copies *into* its
+/// own scratch, and both live on the same value — so as a method the two would
+/// be one borrow and could not be taken at once.
+fn take(inner: &Inner, at: usize, out: &mut [u8]) {
+    for (offset, byte) in out.iter_mut().enumerate() {
+        let index = (at + offset) & inner.mask;
+
+        // SAFETY: the range from `tail` to `head` is the receiver's alone, and
+        // the acquire load in the caller is what makes the sender's writes
+        // visible.
+        unsafe {
+            *byte = *inner.data[index].get();
+        }
     }
 }
 
@@ -147,7 +192,7 @@ impl Sender {
     /// refused rather than truncated, because half a message is not a shorter
     /// one — it is a status byte followed by somebody else's data.
     pub(crate) fn send(&mut self, message: &[u8]) -> bool {
-        if message.is_empty() || message.len() > MAX_MESSAGE {
+        if message.is_empty() || message.len() > self.inner.max {
             self.inner.dropped.fetch_add(1, Ordering::Relaxed);
             return false;
         }
@@ -229,6 +274,13 @@ impl Sender {
 /// The reading end.
 pub(crate) struct Receiver {
     inner: Arc<Inner>,
+    /// Where a message is copied to before it is handed over.
+    ///
+    /// **Allocated once, on the control plane**, because the reader is the audio
+    /// thread: a message may wrap the ring, so it has to be made contiguous
+    /// somewhere, and asking for that somewhere in a cycle is the one thing that
+    /// path may not do.
+    scratch: Box<[u8]>,
 }
 
 impl Receiver {
@@ -238,8 +290,6 @@ impl Receiver {
     /// a message is a borrow of the ring's own storage, and an iterator handing
     /// those out would be an iterator borrowing what it walks.
     pub(crate) fn drain(&mut self, sink: &mut dyn FnMut(&[u8])) {
-        let mut scratch = [0u8; MAX_MESSAGE];
-
         loop {
             let tail = self.inner.tail.load(Ordering::Relaxed);
             let head = self.inner.head.load(Ordering::Acquire);
@@ -256,12 +306,15 @@ impl Receiver {
             // message is published by one store, after both halves are written.
             // Answered rather than trusted, because the alternative is reading
             // somebody else's bytes as a message.
-            if len == 0 || len > MAX_MESSAGE || head - tail < HEADER + len {
+            if len == 0 || len > self.inner.max || head - tail < HEADER + len {
                 self.inner.tail.store(head, Ordering::Release);
                 return;
             }
 
-            self.take(tail + HEADER, &mut scratch[..len]);
+            // Split so that the ring and the scratch are two borrows rather
+            // than one: `take` reads the ring and writes what it read, and both
+            // halves live on `self`.
+            take(&self.inner, tail + HEADER, &mut self.scratch[..len]);
 
             // Advanced *before* the message is handed over, so a sink that
             // panics does not leave the ring holding a message it will hand over
@@ -270,22 +323,13 @@ impl Receiver {
                 .tail
                 .store(tail + HEADER + len, Ordering::Release);
 
-            sink(&scratch[..len]);
+            sink(&self.scratch[..len]);
         }
     }
 
     /// Copy out of the ring at an absolute position, wrapping.
     fn take(&self, at: usize, out: &mut [u8]) {
-        for (offset, byte) in out.iter_mut().enumerate() {
-            let index = (at + offset) & self.inner.mask;
-
-            // SAFETY: the range from `tail` to `head` is the receiver's alone,
-            // and the acquire load above is what makes the sender's writes
-            // visible.
-            unsafe {
-                *byte = *self.inner.data[index].get();
-            }
-        }
+        take(&self.inner, at, out);
     }
 
     /// Append everything waiting to `out`, framed as it is framed here.

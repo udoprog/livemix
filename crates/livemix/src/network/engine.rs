@@ -675,7 +675,7 @@ mod tests {
 
         let mut rx = engine.open_inbound(theirs(link, stream));
 
-        let mut carried = |seq: u64, note: u8| {
+        let carried = |seq: u64, note: u8| {
             engine.carried(
                 link,
                 &peer::Frame {
@@ -706,7 +706,7 @@ mod tests {
         let link = LinkId::next();
         let mut rx = engine.open_inbound(theirs(link, stream));
 
-        let mut carried = |seq: u64, note: u8| {
+        let carried = |seq: u64, note: u8| {
             engine.carried(
                 link,
                 &peer::Frame {
