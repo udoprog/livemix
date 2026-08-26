@@ -389,8 +389,15 @@ impl Port {
                     self.desktop = desktop;
                 }
             }
+            // Read the way a monitor on an input is, and for the same reason: a
+            // device node describes itself to the desktop as a sink or a source,
+            // which a MIDI port is neither of. A row carrying the flag anyway
+            // stays stored and is read as off. See `shared::Port::set_config`,
+            // which refuses to *set* it for the same reason.
             ConfigField::Device => {
-                if let Some(device) = value.as_bool() {
+                if let Some(device) = value.as_bool()
+                    && !self.signal.is_midi()
+                {
                     self.device = device;
                 }
             }

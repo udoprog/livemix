@@ -402,8 +402,8 @@ fn finish_output(
 /// cycle, given the driver clock's sample rate.
 ///
 /// Everything else about the format was settled when it was accepted on the
-/// control plane (a [`Format`] only exists for one channel of f32), so the rate
-/// is the only thing that can still disagree once a cycle is running.
+/// control plane (a [`Format`] only exists for something livemix can carry), so
+/// the rate is the only thing that can still disagree once a cycle is running.
 ///
 /// It must equal the graph rate: the whole graph runs on a single negotiated
 /// clock, and rate conversion is the job of dedicated adapter nodes at the graph
@@ -412,13 +412,19 @@ fn finish_output(
 /// rather than played back at the wrong pitch. Deliberately silent: this is
 /// checked per port per cycle, and the control plane already warns once when it
 /// accepts a format that disagrees. See [`Processor::set_format`].
+///
+/// **A sequence matches by existing.** The rate question is about a signal
+/// sampled against a clock, and a MIDI event is placed against the cycle it
+/// arrived in — so there is nothing here that could be at the wrong rate, and
+/// nothing to skip a port for. A MIDI channel that has negotiated at all is one
+/// that can be carried.
 #[inline]
 pub(crate) fn format_matches(format: Option<Format>, graph_rate: u32) -> bool {
-    let Some(f) = format else {
-        return false;
-    };
-
-    graph_rate == 0 || f.rate == graph_rate
+    match format {
+        Some(Format::Audio { rate }) => graph_rate == 0 || rate == graph_rate,
+        Some(Format::Midi) => true,
+        None => false,
+    }
 }
 
 impl Processor {
@@ -479,13 +485,16 @@ impl Processor {
         port: PortIndex,
         format: Option<Format>,
     ) {
-        if let Some(f) = format
+        // Only an audio channel has a rate to disagree about; a sequence is
+        // placed against the cycle rather than sampled against a clock. See
+        // [`format_matches`], which is the per-cycle half of this.
+        if let Some(Format::Audio { rate }) = format
             && self.graph_rate != 0
-            && f.rate != self.graph_rate
+            && rate != self.graph_rate
         {
             tracing::warn!(
                 port = port.index(),
-                port_rate = f.rate,
+                port_rate = rate,
                 graph_rate = self.graph_rate,
                 "Port format rate disagrees with graph clock rate, skipping port"
             );
@@ -887,7 +896,13 @@ impl Processor {
                     mixes,
                     delivered,
                     duration,
-                    fmt_rate = d.format.map(|f| f.rate).unwrap_or(0),
+                    fmt_rate = match d.format {
+                        Some(Format::Audio { rate }) => rate,
+                        // Zero for a sequence as much as for a channel with no
+                        // format at all: the line is about a rate deficit, and
+                        // neither of those has a rate to be in deficit of.
+                        Some(Format::Midi) | None => 0,
+                    },
                     "input port cycle"
                 );
             }

@@ -24,7 +24,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 // `client::PortId` (a pipewire buffer/port index) and the api port identifier
 // share the bare `PortId` name, so the api one is aliased here.
-use api::{Kind, PortId as ApiPortId};
+use api::{Kind, PortId as ApiPortId, Signal};
 use client::events::ObjectKind;
 use client::{ClientNode, ClientNodeId, Direction, GlobalId, GraphLinkObjectId, PortId, Stream};
 use pod::{ChoiceType, Type};
@@ -36,7 +36,8 @@ use crate::shared::{AtomicState, Health, SharedState, State};
 
 use super::Bridge;
 use super::format::{
-    LIVEMIX_PORT, WANTED_DEFAULT_RATE, add_port_params, channel_props, write_audio_format,
+    LIVEMIX_PORT, WANTED_DEFAULT_RATE, add_port_params, channel_props, format_dsp,
+    write_audio_format,
 };
 use super::graph::Endpoint;
 
@@ -598,7 +599,7 @@ impl Bridge {
                 port.props.insert(key, &value);
             }
 
-            add_port_params(port, rate)?;
+            add_port_params(port, rate, Signal::Audio)?;
             rebuilt.push(port.id);
         }
 
@@ -908,16 +909,21 @@ impl Bridge {
         {
             let node = stream.node_mut(node_id)?;
 
+            // **Audio throughout this file, and not a signal passed in.** What is
+            // built here is a node the desktop can pick from a list of sinks and
+            // sources, which is a thing only an audio strip has to offer — so a
+            // MIDI port is refused the `device` flag at the model rather than
+            // arriving here to be turned away. See `shared::Port::set_config`.
             let port = node.ports.insert(direction)?;
             port.props
-                .insert(prop::FORMAT_DSP, "32 bit float mono audio");
-            add_port_params(port, rate)?;
+                .insert(prop::FORMAT_DSP, format_dsp(Signal::Audio));
+            add_port_params(port, rate, Signal::Audio)?;
             let local = port.id;
 
             let aux = node.ports.insert(aux_direction)?;
             aux.props
-                .insert(prop::FORMAT_DSP, "32 bit float mono audio");
-            add_port_params(aux, rate)?;
+                .insert(prop::FORMAT_DSP, format_dsp(Signal::Audio));
+            add_port_params(aux, rate, Signal::Audio)?;
             let aux_local = aux.id;
 
             let Some(device) = self.device_mut(index) else {
@@ -951,11 +957,16 @@ impl Bridge {
         let node = stream.node_mut(node_id)?;
 
         for (channel, &local) in channels.iter().enumerate() {
-            let (name, audio_channel) = channel_props(&p.name, p.channel, p.kind, channel);
+            let (name, audio_channel) =
+                channel_props(&p.name, p.channel, p.kind, Signal::Audio, channel);
             let port = node.ports.get_mut(direction, local)?;
             changed |= port.props.insert(prop::PORT_NAME, &name);
             changed |= port.props.insert(prop::PORT_ALIAS, &name);
-            changed |= port.props.insert(prop::AUDIO_CHANNEL, audio_channel);
+
+            // Always `Some` here: only an audio strip is ever a device.
+            if let Some(audio_channel) = audio_channel {
+                changed |= port.props.insert(prop::AUDIO_CHANNEL, audio_channel);
+            }
         }
 
         for (channel, &local) in aux.iter().enumerate() {

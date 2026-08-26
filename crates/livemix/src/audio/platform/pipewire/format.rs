@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::mem;
 
 use anyhow::Result;
-use api::Kind;
+use api::{Kind, Signal};
 use client::{Direction, Port, Stream};
 use pod::{ChoiceType, Id, Type};
 use protocol::ffi;
@@ -27,6 +27,22 @@ pub(super) const WANTED_DEFAULT_RATE: u32 = 48000;
 /// `clock.quantum-limit`. Buffer sizes are advertised against this so a
 /// negotiated buffer always holds a whole cycle.
 pub(super) const QUANTUM_LIMIT: u32 = crate::MAX_BLOCK_FRAMES as u32;
+/// How many bytes of sequence a MIDI port advertises room for per cycle.
+///
+/// **A flat number, because the quantum is not a bound on it.** An audio buffer
+/// holds one cycle of samples and is sized from the largest cycle livemix will
+/// run; a cycle of MIDI holds whatever arrived, which is nearly always nothing
+/// and is occasionally a system-exclusive dump of several kilobytes. There is no
+/// arithmetic that turns one into the other.
+///
+/// Four kilobytes is chosen against what actually passes: a controller moving
+/// every one of its faders at once is a few hundred bytes, and a patch dump is
+/// larger than any number that could be picked here — which is why the answer to
+/// overrunning it is the spill rather than a bigger buffer. A message longer
+/// than a whole buffer is carried across as many cycles as it takes, so this
+/// bounds how *fast* a dump crosses and never whether it does.
+pub(super) const CONTROL_BUFFER_BYTES: u32 = 4096;
+
 /// The processing latency livemix adds, in quanta.
 ///
 /// The node is async, so a block read in one cycle is handed to consumers in
@@ -192,7 +208,51 @@ pub(super) fn audio_format(f: &object::AudioFormat) -> Option<Format> {
         return None;
     }
 
-    Some(Format { rate: f.rate })
+    Some(Format::Audio { rate: f.rate })
+}
+
+/// What livemix tells the graph a MIDI port carries.
+///
+/// The counterpart of [`write_audio_format`], and shorter for the reason the
+/// signal itself is: everything that makes an audio format an argument — the
+/// sample layout, the rate, how many channels there are and where each one sits
+/// — is a question about samples. A sequence has none of them. What is left is
+/// the pair that says which kind of thing this is at all.
+///
+/// `application/control` rather than `application/midi`: the control subtype is
+/// the one carried as a `SPA_TYPE_Sequence` of timestamped items, which is what
+/// a DSP-side MIDI port in PipeWire actually hands over. The `midi` subtype
+/// names a raw byte stream at the graph's edge, and nothing inside the graph
+/// speaks it.
+pub(super) fn write_control_format<W, P>(
+    obj: &mut pod::builder::ObjectBuilder<W, P>,
+) -> Result<(), pod::Error>
+where
+    W: pod::Writer,
+    P: pod::BuildPod,
+{
+    obj.property(id::Format::MEDIA_TYPE)
+        .write(id::MediaType::APPLICATION)?;
+    obj.property(id::Format::MEDIA_SUB_TYPE)
+        .write(id::MediaSubType::CONTROL)?;
+    Ok(())
+}
+
+/// Accept a negotiated control format, which is to say: notice that there is
+/// one.
+///
+/// The counterpart of [`audio_format`], and it has nothing to check. That
+/// function exists because a negotiated audio format can still be something the
+/// mixer cannot process — the wrong sample layout, more than one channel, no
+/// rate at all — and a channel is better left silent than played back wrongly.
+/// A control format is the media type and the subtype and nothing else, and
+/// both were matched to get here.
+///
+/// Written as a function all the same, so the two paths through
+/// [`super::AudioBackend`] read alike and the day this grows a condition there
+/// is somewhere for it to go.
+pub(super) fn control_format() -> Option<Format> {
+    Some(Format::Midi)
 }
 
 /// The PipeWire `port.name` and `audio.channel` for one channel of a livemix
@@ -202,23 +262,47 @@ pub(super) fn audio_format(f: &object::AudioFormat) -> Option<Format> {
 /// PipeWire ports, so each side is suffixed and pinned to front left/right,
 /// the convention peers use to recognize a stereo pair, regardless of the
 /// channel configured on the port itself.
+///
+/// A MIDI port is always one PipeWire port and carries no `audio.channel` at
+/// all, which is why that half of the answer is optional: the key names which
+/// speaker a signal is destined for, and a sequence is not destined for one.
+/// Writing `MONO` there instead would put a MIDI port in front of every tool
+/// that lists channels by looking for it.
 pub(super) fn channel_props(
     name: &str,
     channel: api::Channel,
     kind: Kind,
+    signal: Signal,
     index: usize,
-) -> (String, Cow<'static, str>) {
+) -> (String, Option<Cow<'static, str>>) {
+    if signal.is_midi() {
+        return (name.to_owned(), None);
+    }
+
     if !kind.is_stereo() {
-        return (name.to_owned(), channel.as_prop_value());
+        return (name.to_owned(), Some(channel.as_prop_value()));
     }
 
     match index {
-        0 => (format!("{name}_FL"), Cow::Borrowed("FL")),
-        _ => (format!("{name}_FR"), Cow::Borrowed("FR")),
+        0 => (format!("{name}_FL"), Some(Cow::Borrowed("FL"))),
+        _ => (format!("{name}_FR"), Some(Cow::Borrowed("FR"))),
     }
 }
 
-pub(super) fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
+/// The `format.dsp` a port publishes, which is what tells a patchbay what it is
+/// looking at before any format has been negotiated.
+///
+/// Both strings are PipeWire's own vocabulary rather than livemix's — they are
+/// what `pipewire-jack` and the session managers match on, so a port that spelled
+/// its own would be one nothing recognises as MIDI at all.
+pub(super) fn format_dsp(signal: Signal) -> &'static str {
+    match signal {
+        Signal::Audio => "32 bit float mono audio",
+        Signal::Midi => "8 bit raw midi",
+    }
+}
+
+pub(super) fn add_port_params(port: &mut Port, rate: u32, signal: Signal) -> Result<()> {
     port.params.clear();
 
     let mut pod = pod::array();
@@ -227,6 +311,10 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
         id::ObjectType::FORMAT,
         id::Param::ENUM_FORMAT,
         |obj| {
+            if signal.is_midi() {
+                return write_control_format(obj);
+            }
+
             obj.property(id::Format::MEDIA_TYPE)
                 .write(id::MediaType::AUDIO)?;
             obj.property(id::Format::MEDIA_SUB_TYPE)
@@ -310,6 +398,37 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
 
             obj.property(id::ParamBuffers::BLOCKS).write(1i32)?;
 
+            // **A sequence is sized in bytes, and the quantum has nothing to
+            // say about how many.** Everything below reasons from the largest
+            // block livemix could be asked to run, because an audio buffer has
+            // to hold one cycle of samples. A cycle of MIDI is however many
+            // events happened to arrive in it, which is usually none and is
+            // occasionally a patch dump — so the budget is a flat one, stated
+            // here, and what happens when a cycle wants more than it is the
+            // spill in `Processor`: the tail waits for the next cycle rather
+            // than being dropped or the buffer being grown. See
+            // `CONTROL_BUFFER_BYTES`.
+            if signal.is_midi() {
+                obj.property(id::ParamBuffers::SIZE).write_choice(
+                    ChoiceType::RANGE,
+                    Type::INT,
+                    |choice| {
+                        choice.write((
+                            CONTROL_BUFFER_BYTES as i32,
+                            CONTROL_BUFFER_BYTES as i32,
+                            i32::MAX,
+                        ))
+                    },
+                )?;
+
+                // One byte, which is what a sequence's stride means: the buffer
+                // is a run of bytes a `SPA_TYPE_Sequence` is written into, not
+                // an array of fixed-width frames. A stride of four here would
+                // have peers round every event payload up to a sample.
+                obj.property(id::ParamBuffers::STRIDE).write(1)?;
+                return Ok(());
+            }
+
             // A SPA range choice is written (default, min, max) and the default
             // has to lie inside the range -- this previously advertised a
             // default of 512 against a minimum of 8192, which is not a range
@@ -362,4 +481,70 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
 
     port.params.set_writable(id::Param::FORMAT);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **The pair a peer matches on, and the only thing a control format
+    /// says.** A MIDI port that offered `application/midi`, or that carried an
+    /// `audio.` property alongside these, is one PipeWire will not link to
+    /// anything — and the failure is a port that simply never connects, with
+    /// nothing logged anywhere to say why.
+    #[test]
+    fn a_midi_port_offers_application_control() {
+        let mut pod = pod::array();
+
+        // Read back as `Param::FORMAT` rather than the `ENUM_FORMAT` a port
+        // advertises under, because `object::Format` is pinned to that id and
+        // the id is not this function's to choose: it writes two properties into
+        // whichever object its caller opened. Those two properties are the
+        // whole of what is under test, and they are the same in both — which is
+        // what makes "what livemix offers" and "what came back negotiated"
+        // comparable at all.
+        let object = pod
+            .as_mut()
+            .embed_object(id::ObjectType::FORMAT, id::Param::FORMAT, |obj| {
+                write_control_format(obj)
+            })
+            .unwrap();
+
+        let format = object.as_ref().read::<object::Format>().unwrap();
+
+        assert_eq!(format.media_type, id::MediaType::APPLICATION);
+        assert_eq!(format.media_sub_type, id::MediaSubType::CONTROL);
+    }
+
+    /// A MIDI port is one PipeWire port with no side, and publishes no
+    /// `audio.channel` — the key names which speaker a signal is bound for, and
+    /// a sequence is bound for none.
+    ///
+    /// Asserted beside the stereo answer, because what makes this right is that
+    /// it is *different*: the same call on an audio strip is what splits a pair
+    /// into front left and front right.
+    #[test]
+    fn a_midi_port_has_a_name_and_no_channel() {
+        let midi = channel_props("keys", api::Channel::Mono, Kind::Mono, Signal::Midi, 0);
+        assert_eq!(midi, ("keys".to_owned(), None));
+
+        // Stereo asked for, and still one unsuffixed port: a sequence has no
+        // sides to split into, whatever the layout says.
+        let wide = channel_props("keys", api::Channel::Mono, Kind::Stereo, Signal::Midi, 0);
+        assert_eq!(wide, ("keys".to_owned(), None));
+
+        let (name, channel) =
+            channel_props("mic", api::Channel::Mono, Kind::Stereo, Signal::Audio, 1);
+        assert_eq!(name, "mic_FR");
+        assert_eq!(channel.as_deref(), Some("FR"));
+    }
+
+    /// Both `format.dsp` strings are PipeWire's own vocabulary. A port that
+    /// spelled its own is one no patchbay recognises as MIDI, which is a port
+    /// that looks connectable and quietly is not.
+    #[test]
+    fn a_ports_dsp_format_is_pipewires_word_for_it() {
+        assert_eq!(format_dsp(Signal::Audio), "32 bit float mono audio");
+        assert_eq!(format_dsp(Signal::Midi), "8 bit raw midi");
+    }
 }

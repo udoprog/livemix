@@ -53,17 +53,38 @@ pub(crate) struct Clock {
     pub(crate) nanos: Option<u64>,
 }
 
-/// The audio format the control plane negotiated for one channel.
+/// The format the control plane negotiated for one channel.
 ///
 /// A channel either has one of these or is not processed at all, so its mere
-/// presence already means "one channel of f32". The only thing that can still
-/// disagree at cycle time is the rate, which is why that is all this carries.
+/// presence already means "something livemix can carry". What can still
+/// disagree at cycle time depends on which of the two it is, which is why this
+/// is a choice rather than a rate: an audio channel and the graph can be at
+/// different rates, and a sequence has no rate to be at.
 /// See [`super::Processor::set_format`].
+///
+/// **Only a graph carries MIDI**, which is the same shape [`Delivery`]'s note
+/// below describes: a MIDI port is a port on the livemix node negotiating
+/// `application/control`, and WASAPI has no such thing to open — an endpoint is
+/// a rendering or capture device and nothing else. So [`Format::Midi`] is
+/// constructed on some targets and not others, which is a fact about the
+/// platform rather than dead code.
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "only a graph has a port that carries MIDI")
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Format {
-    /// Sample rate in Hz. Never zero; a format that had no rate never became
-    /// one of these.
-    pub(crate) rate: u32,
+pub(crate) enum Format {
+    /// One channel of `f32`, at this rate in Hz. Never zero; a format that had
+    /// no rate never became one of these.
+    Audio { rate: u32 },
+    /// A sequence of MIDI events, timestamped within whichever cycle carries
+    /// them.
+    ///
+    /// Carries nothing, and that is the whole of what it says: the events are
+    /// placed against the cycle they arrive in rather than against a clock of
+    /// their own, so there is no second rate for this to disagree with the
+    /// graph about. See [`super::format_matches`].
+    Midi,
 }
 
 /// Why a cycle could not obtain a buffer for an output channel.

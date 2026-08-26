@@ -3435,7 +3435,7 @@ fn two_devices_on_one_input_channel_are_summed() {
     rig.mixer.set_format(
         api::Direction::Input,
         PortIndex::new(second as u32),
-        Some(super::Format { rate: 48_000 }),
+        Some(super::Format::Audio { rate: 48_000 }),
     );
 
     let a = [1.0f32; 8];
@@ -3447,4 +3447,36 @@ fn two_devices_on_one_input_channel_are_summed() {
 
     // Straight through a unity fader, so what leaves is what arrived: both.
     assert_eq!(rig.published(0, 0), &[1.25f32; 8][..]);
+}
+
+/// **A sequence matches by existing, and audio still has to agree on a rate.**
+///
+/// The rate check is what keeps a source that negotiated at 44100 from being
+/// read at the graph's 48000 and starving by the ratio. A MIDI event is placed
+/// against the cycle that carried it rather than sampled against a clock, so
+/// there is no second rate for it to be wrong about — and a MIDI port skipped
+/// for failing a rate comparison it has no answer to would be a channel that is
+/// patched, drawn, and silent, with nothing saying why.
+#[test]
+fn a_sequence_has_no_rate_to_disagree_about() {
+    use super::Format;
+    use super::processor::format_matches;
+
+    assert!(format_matches(Some(Format::Midi), 48_000));
+    assert!(format_matches(Some(Format::Midi), 44_100));
+    // Including before the first cycle has established one.
+    assert!(format_matches(Some(Format::Midi), 0));
+
+    assert!(format_matches(Some(Format::Audio { rate: 48_000 }), 48_000));
+    assert!(!format_matches(
+        Some(Format::Audio { rate: 44_100 }),
+        48_000
+    ));
+    // An unknown graph rate takes what it is given, which is what lets a port
+    // work before the first cycle has run.
+    assert!(format_matches(Some(Format::Audio { rate: 44_100 }), 0));
+
+    // And a channel that never negotiated is skipped whatever the rate.
+    assert!(!format_matches(None, 48_000));
+    assert!(!format_matches(None, 0));
 }

@@ -1185,7 +1185,7 @@ impl Builder {
 
     pub fn build(self) -> Rig {
         let mut mixer = Processor::new();
-        let format = Some(Format { rate: self.rate });
+        let format = Some(Format::Audio { rate: self.rate });
 
         let mut transport = Fake {
             rate: self.rate,

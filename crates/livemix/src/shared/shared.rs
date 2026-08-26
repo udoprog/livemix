@@ -7426,6 +7426,13 @@ impl Port {
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
+            // **Both of these are ways of meeting the desktop, and the desktop
+            // deals in audio.** A device node carries a media class saying it is
+            // a sink or a source; a strip offered as a volume control is a
+            // slider over a gain. A MIDI port has neither to give, so a row that
+            // carries either flag is read as off rather than standing up a node
+            // that describes itself as something it cannot be.
+            ConfigField::Device if self.signal.is_midi() => false,
             ConfigField::Device => set_flag(&mut self.device, value),
             // Anything else is not a port's configuration.
             _ => false,
@@ -8129,7 +8136,11 @@ mod tests {
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
-        state.add_port(api::Direction::Output, api::Kind::Stereo, api::Signal::Audio);
+        state.add_port(
+            api::Direction::Output,
+            api::Kind::Stereo,
+            api::Signal::Audio,
+        );
 
         let mut ports = state.ports().lock().keys().copied().collect::<Vec<_>>();
         ports.sort();

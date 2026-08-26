@@ -20,7 +20,9 @@ use crate::mixer::{PortIndex, Processor};
 use crate::shared::{AtomicState, ClientEvent};
 
 use super::device::Device;
-use super::format::{WANTED_DEFAULT_RATE, add_port_params, channel_props, enforce_quantum};
+use super::format::{
+    WANTED_DEFAULT_RATE, add_port_params, channel_props, enforce_quantum, format_dsp,
+};
 use super::graph::{DesiredLink, GraphLinkReconciler};
 
 /// The PipeWire-side state of the backend.
@@ -285,7 +287,17 @@ impl Bridge {
                     let is_new = !self.to_port.contains_key(&id);
 
                     let direction = api_direction(p.direction);
-                    let wanted = p.kind.channels();
+                    // One PipeWire port per channel, and a MIDI port has one
+                    // whatever its layout says: the fan-out below is how a
+                    // stereo strip becomes a front-left/front-right pair, and a
+                    // sequence has no sides to split into. `add_port` already
+                    // holds a MIDI port at mono, so this agrees with the model
+                    // rather than correcting it.
+                    let wanted = if p.signal.is_midi() {
+                        1
+                    } else {
+                        p.kind.channels()
+                    };
 
                     let mut mapping = match self.to_port.remove(&id) {
                         Some(mapping) => mapping,
@@ -346,9 +358,8 @@ impl Bridge {
                         host_changed = true;
 
                         let port = node.ports.insert(direction)?;
-                        port.props
-                            .insert(prop::FORMAT_DSP, "32 bit float mono audio");
-                        add_port_params(port, rate)?;
+                        port.props.insert(prop::FORMAT_DSP, format_dsp(p.signal));
+                        add_port_params(port, rate, p.signal)?;
 
                         mapping.channels.push(port.id);
                     }
@@ -358,7 +369,7 @@ impl Bridge {
                     // so peers auto-connect it as one stereo device.
                     for (channel, &local) in mapping.channels.iter().enumerate() {
                         let (name, audio_channel) =
-                            channel_props(&p.name, p.channel, p.kind, channel);
+                            channel_props(&p.name, p.channel, p.kind, p.signal, channel);
                         let port = node.ports.get_mut(direction, local)?;
 
                         if port.props.insert(prop::PORT_NAME, &name) {
@@ -369,7 +380,11 @@ impl Bridge {
                             host_changed = true;
                         }
 
-                        if port.props.insert(prop::AUDIO_CHANNEL, audio_channel) {
+                        // A MIDI port publishes no `audio.channel`; see
+                        // `channel_props`.
+                        if let Some(audio_channel) = audio_channel
+                            && port.props.insert(prop::AUDIO_CHANNEL, audio_channel)
+                        {
                             host_changed = true;
                         }
                     }

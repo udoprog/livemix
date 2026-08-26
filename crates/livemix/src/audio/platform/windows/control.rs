@@ -428,7 +428,12 @@ impl Control {
                 //
                 // After the insert, since the format is reached through the index
                 // the insert just made.
-                mixer.set_format(mapping.direction, index, Some(Format { rate }));
+                // Audio, and only audio: WASAPI opens endpoints, and an endpoint
+                // is a rendering or capture device. A MIDI port has no endpoint
+                // to be opened as one, so this backend never stands one up and
+                // a strip carrying `Signal::Midi` is simply not among the
+                // mappings here. See `api::Signal`.
+                mixer.set_format(mapping.direction, index, Some(Format::Audio { rate }));
             }
         }
     }
@@ -506,7 +511,7 @@ pub(super) mod binding_tests {
         PortId as ApiPortId, Rule,
     };
 
-    use super::{Control, Mapping};
+    use super::{Control, Format, Mapping};
     use crate::audio::platform::windows::publish::CHANNEL;
     use crate::config::{Config, GraphLink};
     use crate::shared::Shared;
@@ -715,8 +720,8 @@ pub(super) mod binding_tests {
         // it and leaving the format unset is a strip that is patched, drawn, and
         // silent — which is what this asserts against.
         assert_eq!(
-            mixer.inputs[0].channels[0].format.map(|f| f.rate),
-            Some(48_000),
+            mixer.inputs[0].channels[0].format,
+            Some(Format::Audio { rate: 48_000 }),
             "a bound channel was left without a format, which the mixer skips"
         );
 

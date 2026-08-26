@@ -36,7 +36,9 @@ use crate::{SharedClient, Wake};
 
 use self::bridge::Bridge;
 use self::device::cross_channel;
-use self::format::{audio_format, enforce_quantum, format_name, publish_graph_clock};
+use self::format::{
+    audio_format, control_format, enforce_quantum, format_name, publish_graph_clock,
+};
 use self::graph::client_direction;
 use self::transport::PipeWire;
 
@@ -499,6 +501,20 @@ impl<'a> AudioBackend<'a> {
                                         client_direction(direction),
                                         index,
                                         audio_format(&negotiated),
+                                    );
+                                }
+                            }
+                            // A sequence, which is the whole of what it says.
+                            // There is no graph-wide reading to publish the way
+                            // an audio format's name is: `application/control`
+                            // is one thing, and a port either negotiated it or
+                            // has no format at all.
+                            id::MediaType::APPLICATION => {
+                                if let Some(index) = self.bridge.transport_index(node_id, port_id) {
+                                    self.inner.set_format(
+                                        client_direction(direction),
+                                        index,
+                                        control_format(),
                                     );
                                 }
                             }
