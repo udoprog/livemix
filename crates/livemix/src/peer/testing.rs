@@ -669,4 +669,100 @@ mod tests {
 
         drop(link);
     }
+
+    /// **A socket that has gone takes its box out of the patchbay; a peer that
+    /// is merely down keeps it.**
+    ///
+    /// Two rules that look alike and are opposite, and the difference is which
+    /// end is asking. The end that *dialled* keeps the ports, because it has a
+    /// row: a rule naming one has to survive the far end being switched off, or
+    /// a network hiccup silently unpatches a desk. The end that *answered* never
+    /// configured anything, so when the socket goes there is nothing left for
+    /// its ports to belong to.
+    #[tokio::test]
+    async fn a_socket_that_has_gone_takes_its_box_with_it() {
+        let answering = super::Machine::start().await.expect("a machine");
+        let mut dialling = super::Machine::start().await.expect("a machine");
+
+        // Offered by the end that dialled, so it is the *answering* end that
+        // draws a box for it — the end with no row.
+        let name = dialling.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        let drawn = |machine: &super::Machine, name: String| {
+            let state = machine.shared.shared();
+            let ports = state.graph_ports().lock();
+            ports
+                .values()
+                .any(|port| port.name() == Some(name.as_str()))
+        };
+
+        until("the answering end to draw the box", {
+            let answering = &answering;
+            let name = name.clone();
+            move || drawn(answering, name.clone())
+        })
+        .await;
+
+        // The dialling end goes. Its socket is the one the answering end was
+        // holding, so that end is the one that has to notice.
+        dialling.stop();
+        drop(link);
+
+        until("the answering end to take the box down", {
+            let answering = &answering;
+            let name = name.clone();
+            move || !drawn(answering, name.clone())
+        })
+        .await;
+
+        // And nothing of that link is left being carried: a stream is only
+        // meaningful on the socket it was offered on.
+        assert!(
+            answering.heard_as(&name).is_none(),
+            "a stream outlived the conversation it was offered in"
+        );
+    }
+
+    /// **A peer that is down keeps its ports**, which is the other half of the
+    /// rule above and the one a desk depends on: what is stored is the name, not
+    /// the connection, so a rule naming a peer's port has to still be naming
+    /// something when the far end is switched off.
+    #[tokio::test]
+    async fn a_peer_that_is_down_keeps_its_ports() {
+        let mut answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        let name = answering.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the offer to be heard", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        })
+        .await;
+
+        answering.stop();
+
+        until("the link to report it is down", || {
+            dialling.state_of(&link) == Some(api::PeerState::Down)
+        })
+        .await;
+
+        // Still there, and still named the same thing — which is what a stored
+        // rule matches on.
+        let state = dialling.shared.shared();
+        let ports = state.graph_ports().lock();
+
+        assert!(
+            ports
+                .values()
+                .any(|port| port.name() == Some(name.as_str())),
+            "a peer being switched off unpatched the desk"
+        );
+
+        drop(ports);
+        drop(link);
+    }
 }
