@@ -508,6 +508,128 @@ mod tests {
         assert_eq!(mappings[0].1.device, local);
     }
 
+    /// **The whole arc, with both machines held at once.** A surface plugged
+    /// into one desk, shared; taken up on another; learned onto a control there;
+    /// and the control moves when somebody turns the knob. That is what the
+    /// first five phases are for, and it is asserted here rather than in the
+    /// browser suite because that one runs its servers without audio — no cycle
+    /// runs, so there is no device to plug in and nothing to press.
+    ///
+    /// What is left out is the socket, which the browser suite does assert: two
+    /// real livemixes exchanging what they share. Between the two, every part of
+    /// the path is held by something.
+    #[test]
+    fn a_control_moves_from_a_surface_on_another_machine() {
+        let config = crate::config::Config::new();
+
+        // The machine with the hardware on it.
+        let there = crate::shared::Shared::from_config(&config).unwrap();
+        let there = there.shared();
+        let theirs = MachineId::new(0x1f);
+
+        let device = MidiDeviceId::new(7);
+
+        let payload = api::MidiDevice {
+            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
+            name: Some("Keys".to_owned()),
+            role: api::MidiRole::Surface,
+            feedback: false,
+            advertise: true,
+        }
+        .encode()
+        .unwrap();
+
+        there.set_config(api::MidiDevice::key(device), payload);
+
+        // And the desk that wants it.
+        let here = crate::shared::Shared::from_config(&config).unwrap();
+        let here = here.shared();
+
+        let mut mine = Sharing::new(Some(theirs));
+
+        // What that machine says it is sharing, read by this one exactly as it
+        // arrives off the socket.
+        let mut theirs_sharing = Sharing::new(Some(MachineId::new(0x2c)));
+        let made = theirs_sharing.restate_shared(&there).expect("an advert");
+        mine.heard(&here, &super::shared_wire(made));
+
+        let shown = here.shared_devices().lock().clone();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].name, "Keys");
+
+        // Taken up, which is what gives it a name this desk can use.
+        let local = MidiDeviceId::new(0x33);
+
+        let payload = Subscription {
+            local,
+            driving: false,
+        }
+        .encode()
+        .unwrap();
+
+        here.set_config(Subscription::key(theirs, device), payload);
+
+        // What this desk then asks for, read by the machine with the hardware.
+        let wanted = mine.restate_wanted(&here).expect("an ask");
+        theirs_sharing.asked(&there, &super::wanted_wire(wanted));
+
+        // A control to learn onto, and a knob to learn it with.
+        here.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *here.ports().lock().keys().next().unwrap();
+
+        let control = api::ControlAddress::Strip(
+            api::ControlStrip::Port(api::Direction::Input, port),
+            api::StripControl::Gain,
+        );
+
+        here.arm_midi_learn(control);
+
+        let mut run = Vec::new();
+
+        let mut turn = |value: u8| {
+            let seq = theirs_sharing
+                .says(device)
+                .expect("the far end asked for this device");
+
+            frame(&mut run, &[0xb0, 7, value]);
+
+            said(
+                &here,
+                &mut mine,
+                &peer::Says {
+                    device: peer::DeviceId::new(device.get()),
+                    seq,
+                    messages: &run[..],
+                },
+            );
+        };
+
+        // The press that makes the mapping, which deliberately does not also act
+        // on it.
+        turn(64);
+        assert_eq!(here.midi_mappings().len(), 1, "nothing was learned");
+
+        // Put the fader somewhere that is not where it ships, so what is
+        // asserted below is a move and not the default.
+        here.apply_control(control, 500);
+        assert_eq!(here.ports().lock()[&port].state.gain, 0.25);
+
+        // The knob is at the top and the fader is half way, so the first message
+        // moves nothing: a knob untouched since the mapping was made says where
+        // it *is*, and honouring that would throw the fader across its travel.
+        turn(127);
+        assert_eq!(
+            here.ports().lock()[&port].state.gain,
+            0.25,
+            "the fader jumped to the knob"
+        );
+
+        // And turning it down crosses the fader, from which point a knob in
+        // another room is driving a fader here.
+        turn(0);
+        assert_eq!(here.ports().lock()[&port].state.gain, 0.0);
+    }
+
     /// A run for a device nobody here has taken up is dropped, which is ordinary
     /// rather than an error: two builds either side of a link do not agree about
     /// what is shared at the same instant.
