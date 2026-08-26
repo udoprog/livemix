@@ -275,6 +275,14 @@ pub struct Frame<'de> {
     pub messages: &'de [u8],
 }
 
+/// Nothing to say back.
+///
+/// A carried run is answered so that the socket's own machinery has something to
+/// close the exchange with, and the answer is deliberately empty: there is no
+/// question in a frame. See [`Sent`] for what the answer is actually worth.
+#[derive(Debug, Encode, Decode)]
+pub struct Sent;
+
 api::define! {
     pub type Greet;
     impl Endpoint for Greet {
@@ -282,13 +290,33 @@ api::define! {
         type Response<'de> = Greeting<'de>;
     }
 
-    /// What a link carries, in the direction it is sent.
+    /// A run of signal from the end that *dialled*.
     ///
-    /// A broadcast rather than a request, because signal is not asked for: it
-    /// arrives, and there is nothing to answer. A request per run would put a
-    /// round trip in the path of every chord.
-    pub type Signal;
-    impl Broadcast for Signal {
+    /// # Why this is a request and its opposite is a broadcast
+    ///
+    /// The link is one socket, and on a websocket the two ends are not the same
+    /// shape however symmetric the link is: the answering end can broadcast and
+    /// the dialling end can only ask. So a run travels one way as a request
+    /// nobody is waiting on the answer to, and the other way as a broadcast.
+    ///
+    /// **That difference must not leak.** It is a fact about websockets, not
+    /// about links: nothing above this decides anything by which end it is, and
+    /// what a stream carries, who may offer one, and what a gap means are the
+    /// same in both directions. Two sockets would have made the mechanisms match
+    /// and would have made the link two links, which is worse.
+    ///
+    /// The answer is not waited for before the next run is *built* — only before
+    /// it is sent, which is the coalescing this path wants anyway: a link under
+    /// load sends bigger runs less often rather than queueing more of them.
+    pub type Carry;
+    impl Endpoint for Carry {
+        impl<'de> Request for Frame<'de>;
+        type Response<'de> = Sent;
+    }
+
+    /// A run of signal from the end that *answered*; see [`Carry`].
+    pub type Carried;
+    impl Broadcast for Carried {
         impl<'de> Event for Frame<'de>;
     }
 }
