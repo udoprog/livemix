@@ -34,4 +34,15 @@ mod messages;
 mod stream;
 
 #[allow(unused_imports, reason = "reached once a link carries a port")]
-pub(crate) use self::stream::{Arriving, Sending, Stream};
+pub(crate) use self::stream::{Arriving, LinkId, Sending, Stream};
+
+// The table of what a link is carrying, and the handover each stream is read
+// through.
+//
+// Opening a stream is what nothing calls yet: *deciding* one exists is offering,
+// which is the item after this. What is here is what an offer fills in, and it
+// is tested on its own — a run put in one side comes out the other, which is the
+// half a socket cannot fix.
+#[allow(dead_code, reason = "opened once a link offers something")]
+mod engine;
+pub(crate) use self::engine::Engine;

@@ -30,11 +30,13 @@
 //! which is exactly the person the refusal was for.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use anyhow::Result;
 use api::{Peer, PeerId, PeerState};
 use musli_web::tungstenite029::prelude::*;
 use tokio::task::JoinHandle;
+use tokio::time::{Duration, MissedTickBehavior, interval};
 use tracing::Instrument;
 
 use crate::{Shared, SharedClient};
@@ -43,8 +45,15 @@ use crate::{Shared, SharedClient};
 ///
 /// Woken by the client queue, which is how every other pass in livemix hears
 /// that a setting moved.
-pub(crate) async fn supervise(shared: Shared, client: SharedClient) -> Result<()> {
-    let mut links = Links::default();
+pub(crate) async fn supervise(
+    shared: Shared,
+    engine: Arc<crate::network::Engine>,
+    client: SharedClient,
+) -> Result<()> {
+    let mut links = Links {
+        live: HashMap::new(),
+        engine,
+    };
 
     loop {
         links.reconcile(&shared);
@@ -60,9 +69,11 @@ pub(crate) async fn supervise(shared: Shared, client: SharedClient) -> Result<()
 }
 
 /// The tasks, and the row each was started from.
-#[derive(Default)]
 struct Links {
     live: HashMap<PeerId, Link>,
+    /// What every link carries, shared with the sockets this machine *answers*
+    /// as well: one table per machine, keyed by link rather than by peer.
+    engine: Arc<crate::network::Engine>,
 }
 
 struct Link {
@@ -102,11 +113,12 @@ impl Links {
 
             let task = tokio::spawn({
                 let shared = shared.clone();
+                let engine = self.engine.clone();
                 let peer = peer.clone();
                 let span = tracing::info_span!("peer", %id);
 
                 async move {
-                    if let Err(error) = dial(&shared, id, &peer).await {
+                    if let Err(error) = dial(&shared, &engine, id, &peer).await {
                         tracing::warn!(?error, "Link failed");
                         shared.shared().set_peer_state(id, PeerState::Down);
                     }
@@ -123,7 +135,12 @@ impl Links {
 ///
 /// Returns only on a refusal or on the service going away; everything else is a
 /// reconnection, which [`ws::Service`] does under this loop.
-async fn dial(shared: &Shared, id: PeerId, peer: &Peer) -> Result<()> {
+async fn dial(
+    shared: &Shared,
+    engine: &Arc<crate::network::Engine>,
+    id: PeerId,
+    peer: &Peer,
+) -> Result<()> {
     // Plain `ws` and no TLS, which is what the credential's own documentation
     // says this is: a box on a stage has no hostname and nothing to get a
     // certificate for. See `api::PeerConfig`.
@@ -164,6 +181,11 @@ async fn dial(shared: &Shared, id: PeerId, peer: &Peer) -> Result<()> {
     let _abort = AbortOnDrop(driver);
 
     loop {
+        // A new conversation each time round, which is what a link coming back
+        // is: whatever a stream meant on the socket that dropped, it does not
+        // mean it now. See `network::LinkId`.
+        let link = crate::network::LinkId::next();
+
         shared.shared().set_peer_state(id, PeerState::Connecting);
 
         if !states.wait_until(ws::State::Open).await {
@@ -215,13 +237,11 @@ async fn dial(shared: &Shared, id: PeerId, peer: &Peer) -> Result<()> {
             }
         }
 
-        // Up. Nothing else is said on a peer socket yet, so this waits for it to
-        // go and starts over — which is where phase 4 puts everything a link
-        // actually carries.
-        if !states.wait_until(ws::State::Closed).await {
-            return Ok(());
-        }
+        // Up, and carrying. Everything below this is signal; the link is done
+        // deciding anything.
+        carry(&handle, &engine, link, &mut states).await;
 
+        engine.close(link);
         shared.shared().set_peer_state(id, PeerState::Down);
     }
 }
@@ -235,5 +255,66 @@ struct AbortOnDrop(JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
+    }
+}
+
+/// How often a link looks for something to send.
+///
+/// **A clock, and it should not be one.** What produces signal is a cycle, which
+/// knows exactly when it has something — so the right shape is a doorbell, and
+/// livemix already has the one it would be (`Wake`, which is how the audio
+/// thread wakes the main loop). It is a clock here because nothing feeds a
+/// stream from the audio thread yet: the item that puts a port on one is where
+/// the doorbell belongs, and a poll that is wrong by two milliseconds until then
+/// is honest about being temporary in a way that a wrong doorbell would not be.
+///
+/// Two milliseconds rather than a quantum: what is carried is coalesced anyway,
+/// so a busy link sends bigger runs rather than more of them.
+const SEND_INTERVAL: Duration = Duration::from_millis(2);
+
+/// Carry what the engine has for this link, until the link goes.
+async fn carry(
+    handle: &ws::Handle,
+    engine: &Arc<crate::network::Engine>,
+    link: crate::network::LinkId,
+    states: &mut ws::StateListener,
+) {
+    let mut runs = Vec::new();
+    let mut ticks = interval(SEND_INTERVAL);
+
+    // A tick missed while a send was in flight is not a tick to make up: what
+    // did not go then is still waiting and goes now, in one bigger run.
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            _ = ticks.tick() => {}
+            open = states.changed() => match open {
+                Some(state) if state.is_open() => continue,
+                // Closed, or the service is gone. Either way this link is over
+                // and the loop above it decides what happens next.
+                _ => return,
+            },
+        }
+
+        engine.outgoing(link, &mut runs);
+
+        for (stream, seq, messages) in runs.drain(..) {
+            let sent = handle
+                .request()
+                .body(peer::Frame {
+                    stream,
+                    seq,
+                    messages: &messages,
+                })
+                .send()
+                .await;
+
+            // The socket went. Not reported here: the state listener above is
+            // what says so, and it says it once rather than once per stream.
+            if sent.is_err() {
+                return;
+            }
+        }
     }
 }

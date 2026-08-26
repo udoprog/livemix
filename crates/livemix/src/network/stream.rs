@@ -93,6 +93,37 @@ impl Sending {
     }
 }
 
+/// One live socket between this machine and another.
+///
+/// **Not [`api::PeerId`]**, and the difference is the whole reason this exists.
+/// A `PeerId` is *this machine's name for a link it was configured to make*, and
+/// the end that answered has no such row — it was never configured, it was
+/// dialled. Keying anything below this by a peer would work on one side of every
+/// link and be unanswerable on the other.
+///
+/// Allocated locally per socket, so it also says the right thing when a link
+/// drops and comes back: that is a new conversation, and whatever a stream meant
+/// on the old one it does not mean now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct LinkId(u64);
+
+impl LinkId {
+    /// The next one, which is only ever compared against others from here.
+    pub(crate) fn next() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl core::fmt::Display for LinkId {
+    #[inline]
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// Which stream a run belongs to, on which link.
 ///
 /// A stream identifier is only meaningful on the socket it was offered on, so
@@ -101,7 +132,7 @@ impl Sending {
 /// which link a stream was on would deliver one link's signal down the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Stream {
-    pub(crate) peer: api::PeerId,
+    pub(crate) link: LinkId,
     pub(crate) stream: StreamId,
 }
 

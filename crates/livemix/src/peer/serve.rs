@@ -27,6 +27,8 @@ use musli_web::axum08;
 use musli_web::ws;
 use tracing::Instrument;
 
+use std::sync::Arc;
+
 use crate::Shared;
 use crate::web::PeerState;
 
@@ -45,9 +47,27 @@ pub(crate) async fn handler(ws: WebSocketUpgrade, State(state): State<PeerState>
 }
 
 async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
-    let PeerState { shared, mut closed } = state;
+    let PeerState {
+        shared,
+        engine,
+        mut closed,
+    } = state;
 
-    let mut server = axum08::server(socket, Handler { shared }).connect().await?;
+    // This socket's own name for itself, which is what everything it carries is
+    // keyed by. **Not a peer**: the end that answered was never configured with
+    // one, it was dialled — see `network::LinkId`.
+    let link = crate::network::LinkId::next();
+
+    let mut server = axum08::server(
+        socket,
+        Handler {
+            shared,
+            engine: engine.clone(),
+            link,
+        },
+    )
+    .connect()
+    .await?;
 
     // **Closed when this server is**, which the router cannot do for it: an
     // upgraded socket runs in a task of its own, so a server that has stopped
@@ -59,17 +79,23 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     // Nothing is broadcast on a peer socket yet, which is why the other arm is a
     // plain drain: a link that has been welcomed has nothing to say until phase
     // 4 gives it something.
-    tokio::select! {
-        result = server.run() => result?,
-        _ = closed.wait_for(|closed| *closed) => {}
-    }
+    let result = tokio::select! {
+        result = server.run() => result.map_err(anyhow::Error::from),
+        _ = closed.wait_for(|closed| *closed) => Ok(()),
+    };
 
-    Ok(())
+    // Whatever this socket was carrying belongs to a conversation that has
+    // ended: a stream only means anything on the link it was offered on.
+    engine.close(link);
+    result
 }
 
 #[derive(Clone)]
 struct Handler {
     shared: Shared,
+    engine: Arc<crate::network::Engine>,
+    /// This socket's own name for itself; see [`crate::network::LinkId`].
+    link: crate::network::LinkId,
 }
 
 impl ws::Handler for Handler {
@@ -113,6 +139,21 @@ impl ws::Handler for Handler {
                     name: &name,
                 });
 
+                Ok(())
+            }
+            // Signal, from the end that dialled. Answered with nothing, because
+            // there is no question in a frame; see `peer::Carry`.
+            //
+            // A frame that cannot be read is answered anyway rather than left
+            // hanging: the far end is waiting before it sends the next run, and
+            // a run this build could not decode must not become a link that
+            // stops carrying.
+            peer::Request::Carry => {
+                if let Some(frame) = incoming.read::<peer::Frame>() {
+                    self.engine.carried(self.link, &frame);
+                }
+
+                outgoing.write(peer::Sent);
                 Ok(())
             }
             // A request from a build that speaks more than this one. Ignored

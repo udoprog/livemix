@@ -581,8 +581,15 @@ where
         // startup, and answered by the loop below like any other way out.
         let stopping = Stopping::new();
 
+        // What every link carries, and the one thing both the sockets and the
+        // audio thread hold: the network's side of the handover is here, and the
+        // mixer's side is a port with something to deliver. See
+        // `crate::network`.
+        let engine = Arc::new(crate::network::Engine::default());
+
         let mut serve = pin!(crate::web::serve(
             shared.clone(),
+            engine.clone(),
             autostart,
             self.launched,
             stopping.clone(),
@@ -759,9 +766,10 @@ where
         let peers = tokio::spawn({
             let shared = shared.clone();
             let client = shared.notify_client();
+            let engine = engine.clone();
 
             async move {
-                if let Err(error) = crate::peer::supervise(shared, client).await {
+                if let Err(error) = crate::peer::supervise(shared, engine, client).await {
                     tracing::warn!(?error, "Peer links stopped");
                 }
             }

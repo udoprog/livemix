@@ -50,6 +50,10 @@ pub(crate) struct WebState {
     /// Trips when this server is going away, so a socket the router does not own
     /// can go with it. See [`Closing`].
     closed: tokio::sync::watch::Receiver<bool>,
+    /// What a link carries. Handed to the peer sockets and to nothing else: a
+    /// browser has no business reaching it, which is the same rule the whole of
+    /// `/peer` is kept apart under.
+    engine: Arc<crate::network::Engine>,
 }
 
 /// What a peer socket is served from. The mixer's state and the one signal that
@@ -58,6 +62,9 @@ pub(crate) struct WebState {
 #[derive(Clone)]
 pub(crate) struct PeerState {
     pub(crate) shared: Shared,
+    /// What a link carries, which is the network's business rather than the
+    /// model's; see [`crate::network`].
+    pub(crate) engine: Arc<crate::network::Engine>,
     pub(crate) closed: tokio::sync::watch::Receiver<bool>,
 }
 
@@ -72,6 +79,7 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
             "/peer",
             any(crate::peer::handler).with_state(PeerState {
                 shared: state.shared.clone(),
+                engine: state.engine.clone(),
                 closed: state.closed.clone(),
             }),
         )
@@ -383,6 +391,7 @@ impl Drop for Closing {
 /// Set up the server that interacts with livemix.
 pub async fn serve(
     shared: Shared,
+    engine: Arc<crate::network::Engine>,
     autostart: Option<Arc<autostart::Autostart>>,
     launched: Option<api::Bind>,
     stopping: crate::application::Stopping,
@@ -405,6 +414,7 @@ pub async fn serve(
         Router::new(),
         WebState {
             shared,
+            engine,
             autostart,
             closed,
             bound: bound.clone(),
@@ -485,9 +495,12 @@ async fn handler(
     State(WebState {
         shared,
         autostart,
-        // The browser socket does not need it: a page goes when the server it
-        // was served from does, so there is nobody left to tell.
+        // Neither is the browser socket's. It does not need the closing signal —
+        // a page goes when the server it was served from does, so there is
+        // nobody left to tell — and it has no business reaching what a link
+        // carries.
         closed: _,
+        engine: _,
         bound,
         stopping,
         peaks,
