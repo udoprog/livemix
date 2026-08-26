@@ -40,6 +40,9 @@ const OBJECT_PATH: &str = "object.path";
 const MEDIA_CLASS: &str = "media.class";
 /// The `audio.channel` property, which only audio ports carry.
 const AUDIO_CHANNEL: &str = "audio.channel";
+/// The `format.dsp` property: what a DSP-side port carries, in PipeWire's own
+/// words — `32 bit float mono audio`, `8 bit raw midi`, `32 bit raw UMP`.
+const FORMAT_DSP: &str = "format.dsp";
 
 /// The `livemix.backend` property: which audio backend a node came out of.
 ///
@@ -722,6 +725,26 @@ impl GraphPort {
     #[inline]
     pub fn object_path(&self) -> Option<&str> {
         self.props.get(OBJECT_PATH)
+    }
+
+    /// Whether this port carries MIDI.
+    ///
+    /// Read off `format.dsp`, which is what every DSP-side port in the graph
+    /// says it carries and what a patchbay reads to tell them apart. Both
+    /// spellings are PipeWire's own: `8 bit raw midi` for MIDI 1.0 and `32 bit
+    /// raw UMP` for the packet form that replaces it. livemix carries either
+    /// without reading it, so both answer yes here.
+    ///
+    /// **Not the inverse of [`GraphPort::is_audio`].** A port that says nothing
+    /// about itself is neither, and answering "not audio" would make every
+    /// video port, every unannounced port and every port still negotiating into
+    /// a MIDI one — which on a settings page listing devices to listen to is a
+    /// list of things that are not devices.
+    #[inline]
+    pub fn is_midi(&self) -> bool {
+        self.props
+            .get(FORMAT_DSP)
+            .is_some_and(|f| f.contains("midi") || f.contains("UMP"))
     }
 
     /// What to put on screen for this port: its name, or its id if it has none.

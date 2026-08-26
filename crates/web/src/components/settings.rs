@@ -88,16 +88,26 @@ pub(crate) enum SettingsTab {
     /// to undo: an arrangement is made by moving windows, not by filling in a
     /// form, so the page for it is where you go to give that up.
     Layout,
+    /// Which MIDI devices this desk listens to, and as what.
+    ///
+    /// Beside the audio page rather than among the mixing ones: both are about
+    /// which of the machine's hardware livemix has a claim on, and neither is
+    /// about what happens to a signal once it is in.
+    Midi,
 }
 
 impl SettingsTab {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Meters,
         // Beside the meters: both are about how a level is *read*, and the one
         // answer they share — the headroom — is on the page above.
         Self::Analyzer,
         Self::Solo,
         Self::Audio,
+        // Beside the audio page for the reason tracks is, and ahead of it: both
+        // name hardware the mixer has a claim on, where where a take is written
+        // is a directory.
+        Self::Midi,
         // Beside the audio page: both are about what livemix does with the
         // machine it is running on rather than with the mix.
         Self::Tracks,
@@ -126,6 +136,7 @@ impl SettingsTab {
             Self::Audio => "audio-title",
             Self::Startup => "startup-title",
             Self::Server => "server-title",
+            Self::Midi => "midi-title",
             Self::Tracks => "tracks-title",
             Self::Layout => "layout-title",
         }
@@ -144,6 +155,7 @@ impl SettingsTab {
             Self::Audio => "audio",
             Self::Startup => "startup",
             Self::Server => "server",
+            Self::Midi => "midi",
             Self::Tracks => "tracks",
             Self::Layout => "layout",
         }
@@ -165,6 +177,9 @@ impl SettingsTab {
             Self::Audio => "cpu-chip",
             Self::Startup => "power",
             Self::Server => "globe-alt",
+            // The glyph a MIDI strip wears on the desk, so the page and the
+            // channels it is about are recognizable as one subject.
+            Self::Midi => "musical-note",
             // The same picture the tracks window wears, so a tab is
             // recognizable from whatever led here.
             Self::Tracks => "film",
@@ -192,6 +207,18 @@ pub(crate) enum Msg {
     /// Show another page. Nothing moves here: it is the layout that decides,
     /// and it comes back as a prop.
     Pick(SettingsTab),
+    /// Listen to one of the MIDI devices the graph is offering, by writing a
+    /// rule that names it.
+    ///
+    /// The node's own `node.name`, which is what a device says about itself and
+    /// what survives a replug. Written as a rule rather than as a name so that
+    /// what is stored is in the same language the rules window edits, and so
+    /// that somebody who needs a broader one can widen it there.
+    AddMidiDevice(String),
+    /// What livemix does with what one device sends.
+    SetMidiRole(api::MidiDeviceId, api::MidiRole),
+    /// Stop listening to one.
+    RemoveMidiDevice(api::MidiDeviceId),
     /// Change which strips the mixer shows, or how many of each at a time.
     /// Where a soloed strip is tapped.
     SetSolo(Insertion),
@@ -753,6 +780,64 @@ impl Component for Settings {
                 self.store_tracks(ctx, next);
                 true
             }
+            Msg::AddMidiDevice(name) => {
+                // Named by what the node calls itself, exactly. A rule that
+                // *matched* on a prefix would be livemix guessing which part of
+                // a name is the device and which part is the session — and the
+                // rules window is where somebody who knows the answer widens it.
+                let Ok(rule) = api::Rule::parse(&format!("node.name = {name:?}")) else {
+                    return false;
+                };
+
+                let device = api::MidiDevice {
+                    rule,
+                    // Unnamed: the page draws what the node calls itself, which
+                    // is what somebody just pressed. Storing a copy would be a
+                    // second name to keep in step with the first.
+                    name: None,
+                    role: api::MidiRole::default(),
+                };
+
+                if let Some(payload) = device.encode() {
+                    self.global.set_config(
+                        api::MidiDevice::key(api::MidiDeviceId::new(crate::ui::random_u64())),
+                        payload,
+                        api::MidiDevice::SCOPE,
+                    );
+                }
+
+                true
+            }
+            Msg::SetMidiRole(id, role) => {
+                let key = api::MidiDevice::key(id);
+
+                let Some(mut device) = self
+                    .global
+                    .configs()
+                    .borrow()
+                    .get(&key)
+                    .and_then(api::MidiDevice::decode)
+                else {
+                    return false;
+                };
+
+                if device.role == role {
+                    return false;
+                }
+
+                device.role = role;
+
+                if let Some(payload) = device.encode() {
+                    self.global.set_config(key, payload, api::MidiDevice::SCOPE);
+                }
+
+                true
+            }
+            Msg::RemoveMidiDevice(id) => {
+                self.global
+                    .remove_config(api::MidiDevice::key(id), api::MidiDevice::SCOPE);
+                true
+            }
             Msg::SetZoomFocus(zoom_focus) => {
                 let next = api::TracksConfig {
                     zoom_focus,
@@ -834,6 +919,7 @@ impl Component for Settings {
             SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
             SettingsTab::Server => self.server_page(ctx),
+            SettingsTab::Midi => self.midi_page(ctx),
             SettingsTab::Tracks => self.tracks_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
         };
@@ -2004,6 +2090,197 @@ impl Settings {
     /// against this machine. A page that showed only the first would leave the
     /// default a mystery; one that showed only the second would make a choice
     /// look like a fact.
+    /// Which MIDI devices this desk listens to, and as what.
+    ///
+    /// **Two lists, and the order matters.** What is already named comes first,
+    /// because that is what somebody arriving here is usually coming to change;
+    /// what the graph is currently offering comes second, as the thing to add
+    /// from. A device that is named *and* present appears once, in the first
+    /// list, marked as being there.
+    ///
+    /// A named device whose rule matches nothing stays in the first list, drawn
+    /// as absent. That is the whole point of naming one by rule: coiling the
+    /// cable is not the mixer forgetting a control surface.
+    fn midi_page(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let devices = self.midi_devices();
+
+        // Which of the graph's MIDI nodes some named device already matches, so
+        // a device is offered to add exactly once and never when it is already
+        // there.
+        let nodes = self.midi_nodes();
+
+        let named = devices.iter().map(|(id, device)| {
+            let id = *id;
+
+            // What it is called: whatever it was named, else what the node it
+            // matches calls itself, else the rule. The last is not a name and
+            // reads like what it is — but a row with nothing in it is worse.
+            let present = nodes.iter().find(|(_, props)| device.rule.is_match(props));
+
+            let name = device
+                .name
+                .clone()
+                .or_else(|| present.map(|(label, _)| label.clone()))
+                .unwrap_or_else(|| device.rule.to_string());
+
+            let role = link.callback(move |role| Msg::SetMidiRole(id, role));
+            let remove = link.callback(move |_: MouseEvent| Msg::RemoveMidiDevice(id));
+
+            let roles = api::MidiRole::ALL.into_iter().map(|which| {
+                let role = role.clone();
+
+                html! {
+                    <button
+                        class={classes!("btn", (device.role == which).then_some("pressed"))}
+                        data-test={format!("midi-role-{which}")}
+                        onclick={role.reform(move |_: MouseEvent| which)}
+                    >
+                        {self.l10n.text(match which {
+                            api::MidiRole::Surface => "midi-role-surface",
+                            api::MidiRole::Port => "midi-role-port",
+                        })}
+                    </button>
+                }
+            });
+
+            html! {
+                <div class="form-field" data-test="midi-device">
+                    <span class="form-label">
+                        {name}
+                        if present.is_none() {
+                            <span
+                                class="icon exclamation-triangle warning"
+                                title={self.l10n.text("midi-device-absent")}
+                            />
+                        }
+                    </span>
+
+                    <span class="form-value segmented">
+                        {for roles}
+
+                        <button
+                            class="btn"
+                            data-test="midi-device-remove"
+                            title={self.l10n.text("midi-device-remove")}
+                            onclick={remove}
+                        >
+                            <span class="icon trash" />
+                        </button>
+                    </span>
+                </div>
+            }
+        });
+
+        // Everything the graph is offering that nothing already names.
+        let offered = nodes
+            .iter()
+            .filter(|(_, props)| !devices.iter().any(|(_, d)| d.rule.is_match(props)))
+            .map(|(label, props)| {
+                // The node's own name, which is what a rule is written against.
+                // A node with none cannot be named by one, so it is offered
+                // unpressable rather than left out: what is on the machine is
+                // what this list is for.
+                let name = props.get("node.name").map(str::to_owned);
+                let label = label.clone();
+
+                let onclick = name.clone().map(|name| {
+                    link.callback(move |_: MouseEvent| Msg::AddMidiDevice(name.clone()))
+                });
+
+                html! {
+                    <div class="form-field" data-test="midi-offered">
+                        <span class="form-label">{label}</span>
+
+                        <span class="form-value">
+                            <button
+                                class="btn"
+                                data-test="midi-device-add"
+                                disabled={onclick.is_none()}
+                                onclick={onclick.unwrap_or_default()}
+                            >
+                                {self.l10n.text("midi-device-add")}
+                            </button>
+                        </span>
+                    </div>
+                }
+            })
+            .collect::<Vec<_>>();
+
+        html! {
+            <div class="form">
+                <Note
+                    text={self.l10n.text("midi-hint")}
+                    detail={self.l10n.text("midi-hint-detail")}
+                />
+
+                if devices.is_empty() {
+                    <Note text={self.l10n.text("midi-none-named")} />
+                } else {
+                    {for named}
+                }
+
+                <h3 class="form-heading">{self.l10n.text("midi-offered-title")}</h3>
+
+                if offered.is_empty() {
+                    <Note text={self.l10n.text("midi-none-offered")} />
+                } else {
+                    {for offered}
+                }
+            </div>
+        }
+    }
+
+    /// Every device this desk has been told about, in a stable order.
+    ///
+    /// Read out of the stored rows each time rather than kept decoded, for the
+    /// reason the other pages read theirs: a settings page is drawn when
+    /// somebody opens it, and a device is a row that changes when a person
+    /// changes it.
+    fn midi_devices(&self) -> Vec<(api::MidiDeviceId, api::MidiDevice)> {
+        self.global
+            .configs()
+            .borrow()
+            .iter()
+            .filter_map(|(key, payload)| {
+                Some((
+                    api::MidiDevice::id_of(key)?,
+                    api::MidiDevice::decode(payload)?,
+                ))
+            })
+            .collect()
+    }
+
+    /// Every node in the graph with a MIDI port on it, labelled as a person
+    /// would recognise it.
+    ///
+    /// By *node* rather than by port: a keyboard with a port each way is one
+    /// device, and a list that offered both would be asking somebody to name
+    /// their keyboard twice.
+    fn midi_nodes(&self) -> Vec<(String, api::Props)> {
+        let ports = self.global.graph_ports().borrow();
+        let nodes = self.global.graph_nodes().borrow();
+
+        let mut out = Vec::new();
+
+        for node in nodes.values() {
+            if !ports.values().any(|p| p.node == node.id && p.is_midi()) {
+                continue;
+            }
+
+            let label = node
+                .description()
+                .or_else(|| node.name())
+                .map(str::to_owned)
+                .unwrap_or_else(|| node.id.to_string());
+
+            out.push((label, node.props.clone()));
+        }
+
+        out.sort_by(|(a, _), (b, _)| a.cmp(b));
+        out
+    }
+
     fn tracks_page(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
         let stored = ctx.props().tracks.directory.clone();
