@@ -13,6 +13,10 @@
 //! reachable on `/ws` is reachable by a page in a browser, and this is not that.
 
 mod link;
+// Two mixers in one process, joined by a real socket: what tests the
+// conversation rather than the pieces it is made of.
+#[cfg(test)]
+pub(crate) mod testing;
 // What this machine offers a peer, which is one of its own ports per offer.
 mod offering;
 // What this machine hands to whoever is on a link, and what it takes back.

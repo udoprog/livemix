@@ -144,7 +144,7 @@ impl Links {
 ///
 /// Returns only on a refusal or on the service going away; everything else is a
 /// reconnection, which [`ws::Service`] does under this loop.
-async fn dial(
+pub(super) async fn dial(
     shared: &Shared,
     engine: &Arc<crate::network::Engine>,
     id: PeerId,
