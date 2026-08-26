@@ -125,7 +125,7 @@ pub async fn the_health_chart_opens_into_a_lane_per_counter(
     // that never moved — what opening this is *for* is completeness, and a list
     // that quietly left out its zeroes would be one where a counter reading zero
     // and a counter that is not reported look the same.
-    driver.wait_count(HEALTH_LANE, 12).await?;
+    driver.wait_count(HEALTH_LANE, 13).await?;
 
     // And the way back is an x-mark rather than the same glyph turned round.
     driver.wait_count(CLOSES, 1).await?;

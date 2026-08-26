@@ -95,6 +95,7 @@ e2e::harness! {
         an_input_ports_sends_survive_the_lock,
         one_mixer_shows_whichever_routes_were_asked_for,
         a_route_says_where_it_is_taken_from,
+        a_midi_channel_is_made_and_drawn_without_a_fader,
         a_strips_settings_are_behind_its_menu,
         a_long_name_is_fitted_to_the_strip,
         hiding_a_strip_shows_on_the_surface_that_asked,

@@ -3475,3 +3475,90 @@ pub async fn a_tabs_close_button_is_inset_alike_on_every_side(
 
     Ok(())
 }
+
+/// **A MIDI channel is made, drawn as one, and will not cross with audio.**
+///
+/// The whole of what a MIDI strip is, from the surface: it is added by the same
+/// slot every other channel is, it is drawn with everything a sequence has no
+/// use for taken away, and the matrix will not join it to an audio end.
+///
+/// The absences are the assertions. What tells a MIDI strip apart is that it has
+/// no fader, no trim and no record arm — so a test that only looked for the
+/// glyph would pass on a strip carrying a full set of controls that mean
+/// nothing, which is exactly the thing this is drawn to avoid.
+#[tracing::instrument(skip_all)]
+pub async fn a_midi_channel_is_made_and_drawn_without_a_fader(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // Adding a channel is behind the lock, like every other edit to what the
+    // surface holds.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(EDIT_BAR, 1).await?;
+
+    let inputs_before = driver
+        .find_all(By::Css("strip[data-target-type='port']"))
+        .await?
+        .len();
+
+    // The press adds audio; the choice is a right-click away. See `Mix::add_menu`.
+    driver
+        .find_one_by("[data-test='add-input']")
+        .await?
+        .context_click()
+        .await?;
+
+    driver.wait_count("[data-test='add-signal']", 1).await?;
+    driver.snapshot("midi-add-menu").await?;
+
+    driver
+        .find_one_by("[data-test='add-signal-midi']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("strip[data-target-type='port']", inputs_before + 1)
+        .await?;
+
+    // The one strip on the desk carrying MIDI.
+    const MIDI_STRIP: &str = "strip[data-signal='midi']";
+
+    driver.wait_count(MIDI_STRIP, 1).await?;
+    driver.snapshot("midi-strip").await?;
+
+    // **What it has not got**, which is the distinction itself. Named by the
+    // control address each one carries (`data-control`), which is the DOM hook
+    // every control in the application already has.
+    for absent in [
+        "[data-control$='/gain']",
+        "[data-control$='/trim']",
+        "[data-control$='/record']",
+        "[data-control$='/analyze']",
+        "[data-test='position']",
+    ] {
+        driver
+            .wait_count(&format!("{MIDI_STRIP} {absent}"), 0)
+            .await?;
+    }
+
+    // And what it has: a meter drawn as a MIDI one, and a mute, because muting
+    // is the path closing and that means something here.
+    driver
+        .wait_count(&format!("{MIDI_STRIP} .meter.midi"), 1)
+        .await?;
+
+    driver
+        .wait_count(&format!("{MIDI_STRIP} [data-control$='/mute']"), 1)
+        .await?;
+
+    // An audio strip still has one, which is what makes the absences above a
+    // fact about this strip rather than about the selectors.
+    driver
+        .find_one_by("strip:not([data-signal]) [data-control$='/gain']")
+        .await?;
+
+    Ok(())
+}

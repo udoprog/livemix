@@ -774,11 +774,15 @@ impl Look {
                     feeds: None,
                     channels: port.kind.channels(),
                     midi,
-                    // No fader: there is no gain to apply to a note, and a fader
-                    // over one would have to mean velocity, which is a different
-                    // thing wearing the same word. The mute survives, because
-                    // muting is the path closing and that means something.
-                    fader: (!midi).then_some(port.fader),
+                    // **Kept even for MIDI**, because `fader` is the strip's
+                    // fader *state* — gain, mute and solo — and the mute
+                    // survives: muting a MIDI path closes it, and closing it is
+                    // what finishes the notes it left sounding. What a MIDI
+                    // strip does not draw is the fader *widget* and the gain
+                    // beside it, which is `look.midi`'s business at the point
+                    // they are drawn rather than a `None` here that would take
+                    // the mute with it.
+                    fader: Some(port.fader),
                     // Nothing to transform, so nothing to analyse.
                     analyze: !midi && port.analyze,
                     // A tap point names where on a channel strip to read, and a
@@ -2256,8 +2260,10 @@ impl Component for Strip {
         });
 
         // A fader with no chain host has no inserts to open: a bus route is a
-        // signal passing through, not somewhere processing can sit.
-        let plugins = target.host().map(|_| {
+        // signal passing through, not somewhere processing can sit. Nor is a
+        // MIDI strip: every effect livemix has runs over samples, and a chain on
+        // a sequence would be a rail nothing could ever be put in.
+        let plugins = target.host().filter(|_| !look.midi).map(|_| {
             let count = look.enabled_plugins;
 
             Block::new(
@@ -2284,7 +2290,18 @@ impl Component for Strip {
         // **Both go with the fader**, which is what makes them an `Option`: a
         // route has none of the three, and a control that cannot act is removed
         // rather than drawn inert. See [`Look::fader`].
-        let switches = look.fader.map(|fader| {
+        // A MIDI strip keeps the mute and loses the solo: muting closes the path,
+        // which means something, while soloing is *listening to one thing* and
+        // there is nothing to listen to. So the pair is not always a pair.
+        let midi_switches = look.midi.then(|| {
+            [Block::new("mute", "mute", self.l10n.text("strip-mute"))
+                .body(html! { { self.l10n.text("strip-mute-label") } })
+                .pressed(look.fader.is_some_and(|f| f.mute))
+                .address(ControlAddress::Strip(target, StripControl::Mute))
+                .onclick(presses.mute.clone())]
+        });
+
+        let switches = look.fader.filter(|_| !look.midi).map(|fader| {
             let mute = Block::new("mute", "mute", self.l10n.text("strip-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(fader.mute)
@@ -2450,7 +2467,7 @@ impl Component for Strip {
         // Always on show: an effect nobody can see is one nobody remembers is
         // on, and the count on the FX button says how many without saying
         // which.
-        let chain = if let Some(host) = target.host() {
+        let chain = if let Some(host) = target.host().filter(|_| !look.midi) {
             // The one being carried, if it came out of *this* rail. A copy is
             // not taken out of anything, so nothing is dimmed for one.
             let carried = self.carry.get();
@@ -3070,7 +3087,18 @@ impl Component for Strip {
 
         html! {
             <>
-            <strip data-test="strip" data-target-type={target.kind()} class={classes} {ondragover} {ondrop}>
+            <strip
+                data-test="strip"
+                data-target-type={target.kind()}
+                // What it carries, so a test can name a MIDI strip and a
+                // stylesheet could reach one. Only where it *is* one: an
+                // attribute saying `audio` on every strip on an audio desk is
+                // noise on every one of them.
+                data-signal={look.midi.then_some("midi")}
+                class={classes}
+                {ondragover}
+                {ondrop}
+            >
                 {name_band}
                 {row(link_row)}
                 {row([menu])}
@@ -3086,6 +3114,7 @@ impl Component for Strip {
                 {row(plugins)}
                 {chain}
                 {row(switches.into_iter().flatten())}
+                {row(midi_switches.into_iter().flatten())}
                 {row(record)}
 
                 // The reading and the fader itself go together, and go together
@@ -3099,7 +3128,7 @@ impl Component for Strip {
                 // read as part of the run of buttons above them rather than as a
                 // caption that happens to have been put there — which is what a
                 // bare bold number between two rows of blocks was.
-                if look.fader.is_some() {
+                if look.fader.is_some() && !look.midi {
                     <readouts>
                         <readout
                             class="clickable"
@@ -3154,7 +3183,7 @@ impl Component for Strip {
                     // and the scale are the control's own, so a fader here and
                     // the same fader on a control surface are one control and
                     // not two drawings of one number.
-                    if look.fader.is_some() {
+                    if look.fader.is_some() && !look.midi {
                         <Slider
                             value={self.gain.get() as i32}
                             min={0}
@@ -3172,7 +3201,11 @@ impl Component for Strip {
                 // route reads from is one press further in, on the menu, because
                 // it is a point set once and left where a strip's own controls
                 // are the ones a hand goes to while a mix is running.
-                {row([analyze])}
+                // Nothing to transform, so nothing to analyse: a spectrum of a
+                // note-on is not a picture of anything.
+                if !look.midi {
+                    {row([analyze])}
+                }
             </strip>
 
             // The prompt is armed from a row *inside* the menu now, so both are
