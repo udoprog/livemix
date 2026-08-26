@@ -398,7 +398,7 @@ input[type='range']::-moz-range-thumb {
 // menu, since it is raised from inside one and explains what is under it.
 .form-help-bubble {
     position: fixed;
-    z-index: $layer-overlay;
+    z-index: $layer-bubble;
     left: var(--pop-left);
     top: var(--pop-top);
     visibility: hidden;
