@@ -1866,13 +1866,13 @@ struct GlobalState {
     /// zoomed into off the edge within a minute of arriving at it.
     timings_first: Cell<u64>,
     clock: RefCell<GlobalClock>,
-    /// The control livemix is waiting to learn a MIDI mapping onto, as its
-    /// token, or `None` for nothing.
+    /// The control livemix is waiting to learn a MIDI mapping onto, or `None`
+    /// for nothing.
     ///
     /// Held rather than asked for, and *the server's answer* rather than this
     /// browser's own: arming is a mode the server is in, so a second browser
     /// draws the same control as waiting. See `livemix::shared::midi`.
-    midi_learn: RefCell<Option<String>>,
+    midi_learn: RefCell<Option<api::ControlAddress>>,
     autostart: RefCell<GlobalAutostart>,
     server: RefCell<GlobalServer>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
@@ -2252,26 +2252,21 @@ impl Global {
         self.state.midi_learn_changed.listen(callback)
     }
 
-    /// What livemix is waiting to learn, as a token.
+    /// What livemix is waiting to learn.
     #[inline]
-    pub(crate) fn midi_learn(&self) -> &RefCell<Option<String>> {
+    pub(crate) fn midi_learn(&self) -> &RefCell<Option<api::ControlAddress>> {
         &self.state.midi_learn
     }
 
-    /// Wait for the next thing a control surface sends and map it onto the
-    /// control named by `token`, or stop waiting.
+    /// Wait for the next thing a control surface sends and map it onto
+    /// `control`, or stop waiting.
     ///
-    /// A token rather than an address, because the address type that spells one
-    /// is a component's — this layer is under those — and because the token is
-    /// what the server parses anyway. Nothing here is modelled optimistically:
-    /// arming is a mode the *server* is in, and it says so in an event, so
-    /// guessing at it would only be something to be corrected a moment later.
+    /// Nothing here is modelled optimistically: arming is a mode the *server* is
+    /// in, and it says so in an event, so guessing at it would only be something
+    /// to be corrected a moment later.
     #[inline]
-    pub(crate) fn set_midi_learn(&self, token: Option<String>) {
-        self.send(
-            Message::UpdatingMix,
-            api::SetMidiLearnRequest { control: token },
-        );
+    pub(crate) fn set_midi_learn(&self, control: Option<api::ControlAddress>) {
+        self.send(Message::UpdatingMix, api::SetMidiLearnRequest { control });
     }
 
     /// Watch whether livemix starts with the desktop session.

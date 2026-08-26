@@ -212,7 +212,7 @@ impl Block {
                     unavailable.then_some("unavailable"),
                 )}
                 data-test={test}
-                data-control={address.map(|a| a.to_token())}
+                data-control={address.map(|a| a.to_string())}
                 role={pressable.then_some("button")}
                 tabindex={pressable.then_some("0")}
                 aria-pressed={toggle.then(|| active.to_string())}

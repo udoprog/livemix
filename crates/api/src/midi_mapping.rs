@@ -15,13 +15,17 @@
 //! watches, and — the real argument — puts both halves of "what this desk does
 //! with MIDI" in one place rather than two.
 //!
-//! # The address is a token
+//! # The address is the address
 //!
-//! Not columns, and not a second encoding. It is one string that round-trips, it
-//! is the same string the context menu copies and the DOM carries, and a mapping
-//! whose token this build cannot read is dropped on load rather than taking the
-//! rest of them with it — the reading [`ControlAddress::from_token`] already
-//! documents.
+//! Not columns, and not a spelling of one: the row holds a [`ControlAddress`],
+//! encoded the way everything else in a config row is. It held the address's
+//! *text* for a while, on the reasoning that one word doing every job cannot
+//! drift from itself, and the word turned out to be hand-parsed at both ends.
+//! See [`crate::control`].
+//!
+//! A mapping this build cannot read is still dropped on load rather than taking
+//! the rest of them with it, which is the reading every stored setting here
+//! gets.
 
 use crate::{
     ConfigField, ConfigKey, ConfigScope, ControlAddress, MidiBindingId, MidiDeviceId, MidiMode,
@@ -95,8 +99,13 @@ struct Stored<'de> {
     /// mapping that listened to *anything* would be every knob on the machine
     /// moving the mix.
     device: Option<&'de str>,
-    /// The control it moves, as its token.
-    control: Option<&'de str>,
+    /// The control it moves.
+    ///
+    /// The address itself and not a spelling of one. It was text, on the
+    /// reasoning that one word doing every job cannot drift from itself — and
+    /// the word was hand-parsed in two places, which did. See
+    /// [`crate::control`].
+    control: Option<ControlAddress>,
     #[musli(default, skip_encoding_if = is_default)]
     trigger: Trigger,
     #[musli(default, skip_encoding_if = is_default)]
@@ -137,24 +146,16 @@ impl MidiMapping {
     }
 
     /// Read one back.
-    ///
-    /// `keys` interns a plugin parameter name; see
-    /// [`ControlAddress::from_token`]. The server has no descriptor tables and
-    /// passes one that answers `None`, so a mapping onto a plugin parameter does
-    /// not load there — which is honest, since it could not act on one either.
-    pub fn decode(value: &Value, keys: impl Fn(&str) -> Option<&'static str>) -> Option<Self> {
+    pub fn decode(value: &Value) -> Option<Self> {
         let stored: Stored<'_> = value.decode()?;
 
         if stored.version != VERSION {
             return None;
         }
 
-        let device = stored.device?.parse().ok()?;
-        let control = ControlAddress::from_token(stored.control?, keys)?;
-
         Some(Self {
-            device,
-            control,
+            device: stored.device?.parse().ok()?,
+            control: stored.control?,
             trigger: stored.trigger,
             mode: stored.mode,
             takeover: stored.takeover,
@@ -163,12 +164,11 @@ impl MidiMapping {
 
     pub fn encode(&self) -> Option<Value> {
         let device = self.device.to_string();
-        let control = self.control.to_token();
 
         crate::value_of(&Stored {
             version: VERSION,
             device: Some(device.as_str()),
-            control: Some(control.as_str()),
+            control: Some(self.control),
             trigger: self.trigger,
             mode: self.mode,
             takeover: self.takeover,
@@ -180,10 +180,6 @@ impl MidiMapping {
 mod tests {
     use super::*;
     use crate::{ControlStrip, Direction, PortId, StripControl};
-
-    fn no_keys(_: &str) -> Option<&'static str> {
-        None
-    }
 
     fn mapping() -> MidiMapping {
         MidiMapping {
@@ -206,7 +202,7 @@ mod tests {
     #[test]
     fn a_mapping_round_trips_through_its_row() {
         let value = mapping().encode().unwrap();
-        assert_eq!(MidiMapping::decode(&value, no_keys), Some(mapping()));
+        assert_eq!(MidiMapping::decode(&value), Some(mapping()));
     }
 
     /// **A mapping that has lost either half is not a mapping.** One with no
@@ -214,7 +210,12 @@ mod tests {
     /// would move nothing. Both read as nothing rather than as half a row.
     #[test]
     fn a_mapping_missing_either_half_is_dropped() {
-        for (device, control) in [(None, Some("p:12/gain")), (Some("31"), None)] {
+        let address = ControlAddress::Strip(
+            ControlStrip::Port(Direction::Input, PortId::new(12)),
+            StripControl::Gain,
+        );
+
+        for (device, control) in [(None, Some(address)), (Some("31"), None)] {
             let value = crate::value_of(&Stored {
                 version: VERSION,
                 device,
@@ -225,7 +226,7 @@ mod tests {
             })
             .unwrap();
 
-            assert_eq!(MidiMapping::decode(&value, no_keys), None);
+            assert_eq!(MidiMapping::decode(&value), None);
         }
     }
 

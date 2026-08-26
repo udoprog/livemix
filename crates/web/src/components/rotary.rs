@@ -365,7 +365,7 @@ impl Component for Rotary {
                 )}
                 style={size}
                 data-test="rotary"
-                data-control={props.address.map(|a| a.to_token())}
+                data-control={props.address.map(|a| a.to_string())}
                 title={self.l10n.msg(
                     "rotary-hint",
                     &args([

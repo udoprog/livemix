@@ -5,9 +5,12 @@ mod rotary;
 pub(crate) use self::rotary::{Readout, Rotary};
 
 mod control;
-pub(crate) use self::control::{
-    Control, ControlAddress, StripControl, Widget, channel_name, named,
-};
+// `ControlAddress` and `StripControl` are `api`'s, re-exported here because
+// every caller of them is a component and this is where components look. The
+// naming of a control is shared with the server; only the *drawing* of one,
+// which is `ControlAddressExt`, is the browser's.
+pub(crate) use self::control::{Control, ControlAddressExt, Widget, channel_name, named};
+pub(crate) use api::{ControlAddress, StripControl};
 
 mod block;
 pub(crate) use self::block::{Block, row};

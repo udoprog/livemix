@@ -34,7 +34,9 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
-use crate::components::{ControlAddress, SurfaceId, SurfaceView, Swatch, Widget, named};
+use crate::components::{
+    ControlAddress, ControlAddressExt, SurfaceId, SurfaceView, Swatch, Widget, named,
+};
 use crate::l10n::{L10n, args};
 use crate::ui::{ContextMenu, OpenWindows, WindowKind, copy};
 
@@ -157,7 +159,7 @@ impl Component for ControlMenu {
                 .and_then(|target| target.dyn_into::<Element>().ok())
                 .and_then(|element| element.closest("[data-control]").ok().flatten())
                 .and_then(|element| element.get_attribute("data-control"))
-                .and_then(|token| ControlAddress::from_token(&token));
+                .and_then(|token| token.parse::<ControlAddress>().ok());
 
             // Not over a control: the browser's menu, exactly as before this
             // existed. `prevent_default` is reached on one path and one only.
@@ -295,7 +297,7 @@ impl ControlMenu {
             }
             Msg::Copy => {
                 if let Some(address) = aimed {
-                    copy(&address.to_token());
+                    copy(&address.to_string());
                 }
 
                 self.aim = None;
@@ -306,8 +308,7 @@ impl ControlMenu {
             // for the desk is in the way of the only thing left to do.
             Msg::Learn(armed) => {
                 if let Some(address) = aimed {
-                    self.global
-                        .set_midi_learn((!armed).then(|| address.to_token()));
+                    self.global.set_midi_learn((!armed).then_some(address));
                 }
 
                 self.aim = None;
@@ -333,10 +334,7 @@ impl ControlMenu {
         // Read at render rather than watched: the menu is opened by a press, so
         // what it draws is only ever a moment old, and it closes on the press
         // that would change this.
-        let armed = matches!(
-            &*self.global.midi_learn().borrow(),
-            Some(token) if *token == address.to_token()
-        );
+        let armed = *self.global.midi_learn().borrow() == Some(address);
 
         // **What the control is, then which strip it is on** — in that order,
         // because the menu is about the control and the strip is which one of
@@ -368,7 +366,7 @@ impl ControlMenu {
 
                 (label, Some(named.hint))
             }
-            None => (AttrValue::from(address.to_token()), None),
+            None => (AttrValue::from(address.to_string()), None),
         };
 
         let current = holders
@@ -450,7 +448,7 @@ impl ControlMenu {
             // measured size changes, so a menu moved to a new point at the same
             // size would otherwise stay where it was.
             <ContextMenu
-                key={address.to_token()}
+                key={address.to_string()}
                 icon="squares-2x2"
                 class="control-menu"
                 prompt={self.l10n.text("control-menu")}
@@ -522,7 +520,7 @@ impl ControlMenu {
 
                     <button
                         class="btn"
-                        title={address.to_token()}
+                        title={address.to_string()}
                         data-test="control-copy-address"
                         onclick={link.callback(|_: MouseEvent| Msg::Copy)}
                     >

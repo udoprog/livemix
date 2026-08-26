@@ -4,18 +4,17 @@
 //! own fader, an effects window draws its own parameters. A control *surface*
 //! draws controls that belong somewhere else, so it needs a way to name one that
 //! survives being written to the database and read back by another browser an
-//! hour later. That name is [`ControlAddress`], and its token spelling
-//! ([`ControlAddress::to_token`]) is the only spelling there is: it is what a
-//! stored cell holds, what the right-click menu copies, and what rides the DOM
-//! as `data-control` so a press can be resolved back to the control under it.
-//! One word doing three jobs, for the reason [`crate::l10n`]'s keys are one set:
-//! three spellings of one control is two of them drifting.
+//! hour later. That name is [`api::ControlAddress`], and it lives in `api`
+//! because the server has to act on one too: a MIDI mapping is a stored address
+//! moved with no browser necessarily connected. Its text spelling is
+//! [`fmt::Display`], and it is what a stored cell holds, what the right-click
+//! menu copies, and what rides the DOM as `data-control` so a press can be
+//! resolved back to the control under it.
 //!
-//! **This is deliberately not in `api`.** The server stores a surface's payload
-//! as opaque JSON and never resolves an address in it; every identifier inside
-//! one is already `api`'s, and it is only the *composition* that is a browser
-//! concern. It is the same rule that puts a stored envelope in the component
-//! owning its key, with `graph` the exception because the server acts on it.
+//! **What is here is the drawing of one**, which is [`ControlAddressExt`]: what
+//! a control is worth, what it is called, which widget it wears, which notices
+//! it has to listen to. None of that is needed to move a fader, and all of it
+//! needs the browser's model.
 //!
 //! The resolver below is one exhaustive match rather than a trait with an impl
 //! per control. A control added later must then be a compile error at every arm
@@ -23,14 +22,15 @@
 //! `Level::ALL` are written under — where a trait would let one be added and
 //! quietly answer for nothing.
 
-use api::{BusId, ChainHost, DcaId, Direction, Insertion, PluginId, PluginKind, PortId};
+use api::{
+    BusId, ChainHost, ControlAddress, ControlStrip, DcaId, Direction, Insertion, PluginKind,
+    PortId, StripControl,
+};
 use dsp::Unit;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
-use crate::components::{
-    Block, Meter, Readout, Rotary, Scale, Slider, StripKey, StripTarget, tap_glyph,
-};
+use crate::components::{Block, Meter, Readout, Rotary, Scale, Slider, StripTarget, tap_glyph};
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
@@ -51,72 +51,6 @@ const STEP_NOTCH: Notch = Notch::new(1);
 /// whole one — the same distance the strip's own trim knob travels per notch.
 /// The ten is [`gain::TRIM_PER_DB`], which is a float and cannot be cast here.
 const TRIM_NOTCH: Notch = Notch::new(10);
-
-/// Which control of a strip, given the strip.
-///
-/// Split from the strip itself rather than spelled out per strip kind, because
-/// every one of these means the same thing on all four: a mute is a mute whether
-/// it is a port's, a send's, a bus's or a DCA's, and it is the *strip* that says
-/// which of them have one at all (see [`ControlAddress::read`], which answers
-/// `None` for a control its strip does not carry).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum StripControl {
-    Gain,
-    Mute,
-    Solo,
-    SoloSafe,
-    Trim,
-    Balance,
-    /// One channel's polarity. Only an input port has any.
-    Polarity(usize),
-    Analyze,
-    /// Where the meter and the analyzer read. Named for the tap rather than for
-    /// the meter, because [`Widget::Meter`] is the bar itself and the two are
-    /// not the same thing: one is a reading, this is where it is taken.
-    Tap,
-    Monitor,
-    /// Whether this strip is armed for recording. Only a port and a bus have
-    /// one: a send is a route rather than a strip, and a DCA carries no signal.
-    Record,
-}
-
-impl StripControl {
-    /// The tail of a token, after the `/`.
-    fn to_token(self) -> String {
-        match self {
-            StripControl::Gain => "gain".to_owned(),
-            StripControl::Mute => "mute".to_owned(),
-            StripControl::Solo => "solo".to_owned(),
-            StripControl::SoloSafe => "safe".to_owned(),
-            StripControl::Trim => "trim".to_owned(),
-            StripControl::Balance => "bal".to_owned(),
-            StripControl::Polarity(channel) => format!("pol:{channel}"),
-            StripControl::Analyze => "analyze".to_owned(),
-            StripControl::Tap => "tap".to_owned(),
-            StripControl::Monitor => "monitor".to_owned(),
-            StripControl::Record => "record".to_owned(),
-        }
-    }
-
-    fn from_token(token: &str) -> Option<Self> {
-        Some(match token {
-            "gain" => StripControl::Gain,
-            "mute" => StripControl::Mute,
-            "solo" => StripControl::Solo,
-            "safe" => StripControl::SoloSafe,
-            "trim" => StripControl::Trim,
-            "bal" => StripControl::Balance,
-            "analyze" => StripControl::Analyze,
-            "tap" => StripControl::Tap,
-            "monitor" => StripControl::Monitor,
-            "record" => StripControl::Record,
-            other => {
-                let channel = other.strip_prefix("pol:")?.parse().ok()?;
-                StripControl::Polarity(channel)
-            }
-        })
-    }
-}
 
 /// What a control is drawn as.
 ///
@@ -202,86 +136,19 @@ impl Widget {
     }
 }
 
-/// Every control livemix has, named so that it survives storage.
+/// Everything the browser does with an address that the server has no use for.
 ///
-/// `Copy`, which is why the parameter key is an interned `&'static str` rather
-/// than a `String`: an address is carried by callbacks, held in cells and
-/// compared inside a redraw check, and none of those want an allocation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum ControlAddress {
-    /// One control of one strip.
-    Strip(StripTarget, StripControl),
-    /// One parameter of one effect.
-    ///
-    /// The descriptor is deliberately *not* held: which one a key means is a
-    /// fact about the plugin's kind, and two plugins share the word `freq` while
-    /// meaning different ranges by it. So the key is carried and the descriptor
-    /// resolved against the live plugin every read. Carrying the descriptor
-    /// instead would put a reverb's range on an equalizer's knob the first time
-    /// a cell outlived the plugin it was made from.
-    Param(ChainHost, PluginId, &'static str),
-    /// One control of the desk, standing on no strip.
-    ///
-    /// [`api::GlobalControl`] itself rather than a copy of it, unlike
-    /// [`StripControl`] beside it. There is nothing to draw that the server does
-    /// not already know — no range, no unit, no strip to read it against — so a
-    /// second spelling here would be a list to keep in step for no reading it
-    /// could give that the shared one cannot.
-    Global(api::GlobalControl),
-}
-
-impl ControlAddress {
-    /// The one spelling of this address. See the module docs for its three jobs.
-    ///
-    /// Colon-separated, raw decimal identifiers, and a single `/` between *what*
-    /// and *which control of it*. Raw decimal for the reason [`StripKey`] gives:
-    /// this is a storage format, and one that reads back as a number can be
-    /// checked by eye against the tables the controls came from.
-    ///
-    /// `/` is safe as the splitter because a parameter key may hold `.`, `[` and
-    /// `]` but never `/`, and it is the tail, so one `split_once` is enough
-    /// however the key is spelled.
-    pub(crate) fn to_token(self) -> String {
-        match self {
-            ControlAddress::Strip(target, control) => {
-                format!("{}/{}", strip_token(target), control.to_token())
-            }
-            ControlAddress::Global(control) => format!("g/{}", control.to_token()),
-            ControlAddress::Param(host, plugin, key) => {
-                format!("fx:{}:{}/{key}", host_token(host), plugin.get())
-            }
-        }
-    }
-
-    /// A token this build cannot read answers `None`, and the cell holding it is
-    /// dropped rather than the whole surface being refused — the reading
-    /// [`StripKey::from_token`] already gets, for the same reason: a control
-    /// added later must not make an older build throw away an arrangement.
-    pub(crate) fn from_token(token: &str) -> Option<Self> {
-        let (head, tail) = token.split_once('/')?;
-
-        // The desk itself, which is the one head with no identifier after it —
-        // there being only one desk.
-        if head == "g" {
-            return Some(ControlAddress::Global(api::GlobalControl::from_token(tail)?));
-        }
-
-        let Some(head) = head.strip_prefix("fx:") else {
-            return Some(ControlAddress::Strip(
-                strip_from_token(head)?,
-                StripControl::from_token(tail)?,
-            ));
-        };
-
-        let (host, plugin) = head.rsplit_once(':')?;
-
-        Some(ControlAddress::Param(
-            host_from_token(host)?,
-            PluginId::new(plugin.parse().ok()?),
-            param_key(tail)?,
-        ))
-    }
-
+/// The address itself is [`api::ControlAddress`] — one type, one codec, one
+/// spelling, because two copies of a grammar kept in step by hand is one of them
+/// drifting and one of them already had. What is here is the half that never
+/// crossed the boundary in the first place: what a control is *worth*, what it
+/// is called, which widgets it can honestly wear, and which notices it has to
+/// listen to. None of that is needed to move a fader, and all of it needs the
+/// browser's model.
+///
+/// A trait because the address is another crate's. It reads as a method, which
+/// is what it was.
+pub(crate) trait ControlAddressExt {
     /// Read everything a cell drawing this control needs, or `None` when what it
     /// names is not there — a port removed, a plugin deleted, or a control its
     /// strip does not carry (a DCA has no trim, an input has no monitor).
@@ -290,9 +157,48 @@ impl ControlAddress {
     /// cell's redraw check compares: a field read separately at render time is
     /// one the comparison cannot see, and that is the documented bug where a
     /// control goes on showing a value that has changed.
-    pub(crate) fn read(self, global: &Global) -> Option<Reading> {
+    fn read(self, global: &Global) -> Option<Reading>;
+
+    /// Move it, in the same integer steps [`Self::read`] answers with.
+    fn write(self, global: &Global, position: i32);
+
+    /// What this control wears when the cell holding it says nothing.
+    fn default_widget(self) -> Widget;
+
+    /// The widgets this control can honestly wear, which is what the menu
+    /// offers.
+    fn widgets(self) -> &'static [Widget];
+
+    /// How far one notch of the wheel moves it.
+    fn notch(self) -> Notch;
+
+    /// The strip this control sits on, when it sits on one. What the meter
+    /// beside a fader reads, and what a cell's tint is taken from.
+    fn strip(self) -> Option<StripTarget>;
+
+    /// Whether a change naming one port is one this control draws from.
+    fn watches_port(self, change: Change<PortId>) -> bool;
+
+    /// Whether a change naming one bus is one this control draws from.
+    fn watches_bus(self, change: Change<BusId>) -> bool;
+
+    /// Whether a change naming one DCA is one this control draws from.
+    fn watches_dca(self, change: Change<DcaId>) -> bool;
+
+    /// Whether a change to one chain is one this control draws from.
+    fn watches_plugins(self, change: Change<ChainHost>) -> bool;
+
+    /// What a plugin parameter is measured in, where this is one. What decides
+    /// which widgets it can wear and how far a notch of the wheel moves it.
+    fn unit(self) -> Option<Unit>;
+}
+
+impl ControlAddressExt for ControlAddress {
+    fn read(self, global: &Global) -> Option<Reading> {
         match self {
-            ControlAddress::Strip(target, control) => read_strip(global, target, control),
+            ControlAddress::Strip(strip, control) => {
+                read_strip(global, strip_target(strip), control)
+            }
             // Always there, and never lit. A panic is a press rather than a
             // state: what it puts right is on the far side of a MIDI cable and
             // livemix cannot see it, so there is nothing for the button to
@@ -319,7 +225,7 @@ impl ControlAddress {
             ControlAddress::Param(host, plugin_id, key) => {
                 let plugins = global.plugins().borrow();
                 let plugin = plugins.chain(host).iter().find(|p| p.id == plugin_id)?;
-                let desc = plugin.params().iter().find(|p| p.key == key)?;
+                let desc = plugin.params().iter().find(|p| key.matches(p.key))?;
                 let value = plugin.value(desc);
 
                 Some(Reading {
@@ -329,7 +235,7 @@ impl ControlAddress {
                     detent: param::position_of(desc, desc.default),
                     text: param::format_value(desc, value),
                     on: value >= 0.5,
-                    label: param::label_of(key),
+                    label: param::label_of(&key.to_string()),
                     // A parameter is inside a chain rather than on a strip, so
                     // there is no signal of its own to meter beside it.
                     channels: 0,
@@ -352,10 +258,10 @@ impl ControlAddress {
     /// mute and solo travel together in one request, so a mute written against
     /// a gain the hand has since moved past would put the fader back — the
     /// documented failure where pressing solo restates a stale gain.
-    pub(crate) fn write(self, global: &Global, position: i32) {
+    fn write(self, global: &Global, position: i32) {
         match self {
-            ControlAddress::Strip(target, control) => {
-                write_strip(global, target, control, position)
+            ControlAddress::Strip(strip, control) => {
+                write_strip(global, strip_target(strip), control, position)
             }
             // On the way down and not on the way back up, which is the same
             // rule the server applies to a pad's note-off: see
@@ -377,7 +283,7 @@ impl ControlAddress {
                         return;
                     };
 
-                    let Some(desc) = plugin.params().iter().find(|p| p.key == key) else {
+                    let Some(desc) = plugin.params().iter().find(|p| key.matches(p.key)) else {
                         return;
                     };
 
@@ -385,7 +291,7 @@ impl ControlAddress {
                 };
 
                 let value = param::value_at(desc, position);
-                global.set_plugin_setting(host, plugin_id, key, desc.encode(value));
+                global.set_plugin_setting(host, plugin_id, desc.key, desc.encode(value));
             }
         }
     }
@@ -394,7 +300,7 @@ impl ControlAddress {
     ///
     /// Pure: it depends on what the control *is*, never on what it is worth, so
     /// a cell does not change shape as the mix moves.
-    pub(crate) fn default_widget(self) -> Widget {
+    fn default_widget(self) -> Widget {
         match self {
             ControlAddress::Strip(_, control) => match control {
                 StripControl::Gain => Widget::Fader,
@@ -422,7 +328,7 @@ impl ControlAddress {
     /// The widgets this control can honestly wear, which is what the menu
     /// offers. A switch has no travel for a fader to sweep, and a fader is not a
     /// thing to be pressed, so neither is on the other's list.
-    pub(crate) fn widgets(self) -> &'static [Widget] {
+    fn widgets(self) -> &'static [Widget] {
         const SWEEPING: &[Widget] = &[Widget::Fader, Widget::Knob, Widget::Readout, Widget::Meter];
         const SWEEPING_DRY: &[Widget] = &[Widget::Fader, Widget::Knob, Widget::Readout];
         const SWITCHING: &[Widget] = &[Widget::Toggle, Widget::Button, Widget::Readout];
@@ -456,7 +362,7 @@ impl ControlAddress {
 
     /// How far one notch of the wheel moves it. Shift is the fine pass over the
     /// same travel, which [`Notch`] answers for every caller alike.
-    pub(crate) fn notch(self) -> Notch {
+    fn notch(self) -> Notch {
         match self {
             ControlAddress::Strip(_, StripControl::Gain | StripControl::Balance) => FINE_NOTCH,
             ControlAddress::Strip(_, StripControl::Trim) => TRIM_NOTCH,
@@ -471,9 +377,9 @@ impl ControlAddress {
 
     /// The strip this control sits on, when it sits on one. What the meter
     /// beside a fader reads, and what a cell's tint is taken from.
-    pub(crate) fn strip(self) -> Option<StripTarget> {
+    fn strip(self) -> Option<StripTarget> {
         match self {
-            ControlAddress::Strip(target, _) => Some(target),
+            ControlAddress::Strip(strip, _) => Some(strip_target(strip)),
             ControlAddress::Param(..) | ControlAddress::Global(_) => None,
         }
     }
@@ -495,7 +401,7 @@ impl ControlAddress {
         PluginKind::ALL
             .iter()
             .flat_map(|&kind| dsp::descriptor(kind).params)
-            .find(|p| p.key == key)
+            .find(|p| key.matches(p.key))
             .map(|p| p.unit)
     }
 
@@ -505,14 +411,14 @@ impl ControlAddress {
     /// notice fires for every send feeding it, so a surface of cells that all
     /// re-read on every notice is the twenty-four-rereads-per-tick problem
     /// [`crate::components::Strip`] already avoids this way.
-    pub(crate) fn watches_port(self, change: Change<PortId>) -> bool {
+    fn watches_port(self, change: Change<PortId>) -> bool {
         let Change::One(id) = change else {
             return true;
         };
 
         match self {
-            ControlAddress::Strip(StripTarget::Port(_, port), _) => port == id,
-            ControlAddress::Strip(StripTarget::Send(_, port), _) => port == id,
+            ControlAddress::Strip(ControlStrip::Port(_, port), _) => port == id,
+            ControlAddress::Strip(ControlStrip::Send(_, port), _) => port == id,
             ControlAddress::Strip(..) => false,
             ControlAddress::Param(ChainHost::Port { id: host }, ..) => host == id,
             ControlAddress::Param(..) | ControlAddress::Global(_) => false,
@@ -521,14 +427,14 @@ impl ControlAddress {
 
     /// Whether a change naming one bus is one this control draws from. See
     /// [`Self::watches_port`].
-    pub(crate) fn watches_bus(self, change: Change<BusId>) -> bool {
+    fn watches_bus(self, change: Change<BusId>) -> bool {
         let Change::One(id) = change else {
             return true;
         };
 
         match self {
-            ControlAddress::Strip(StripTarget::Send(bus, _), _) => bus == id,
-            ControlAddress::Strip(StripTarget::Bus(bus), _) => bus == id,
+            ControlAddress::Strip(ControlStrip::Send(bus, _), _) => bus == id,
+            ControlAddress::Strip(ControlStrip::Bus(bus), _) => bus == id,
             ControlAddress::Strip(..) => false,
             ControlAddress::Param(ChainHost::Bus { id: host }, ..) => host == id,
             ControlAddress::Param(..) | ControlAddress::Global(_) => false,
@@ -537,17 +443,17 @@ impl ControlAddress {
 
     /// Whether a change naming one DCA is one this control draws from. See
     /// [`Self::watches_port`].
-    pub(crate) fn watches_dca(self, change: Change<DcaId>) -> bool {
+    fn watches_dca(self, change: Change<DcaId>) -> bool {
         let Change::One(id) = change else {
             return true;
         };
 
-        matches!(self, ControlAddress::Strip(StripTarget::Dca(dca), _) if dca == id)
+        matches!(self, ControlAddress::Strip(ControlStrip::Dca(dca), _) if dca == id)
     }
 
     /// Whether a change to one chain is one this control draws from. Only a
     /// parameter is: a strip's own controls are not in its chain.
-    pub(crate) fn watches_plugins(self, change: Change<ChainHost>) -> bool {
+    fn watches_plugins(self, change: Change<ChainHost>) -> bool {
         let Change::One(host) = change else {
             return matches!(self, ControlAddress::Param(..));
         };
@@ -591,67 +497,20 @@ pub(crate) struct Reading {
     pub(crate) readout: Option<Readout>,
 }
 
-/// The head of a strip control's token. Three of the four *are* their
-/// [`StripKey`], so those letters are spelled once and only a send says itself.
-fn strip_token(target: StripTarget) -> String {
-    match target {
-        StripTarget::Send(bus, port) => format!("s:{}:{}", bus.get(), port.get()),
-        other => other.key().to_token(),
-    }
-}
-
-fn strip_from_token(token: &str) -> Option<StripTarget> {
-    if let Some(rest) = token.strip_prefix("s:") {
-        let (bus, port) = rest.split_once(':')?;
-
-        return Some(StripTarget::Send(
-            BusId::new(bus.parse().ok()?),
-            PortId::new(port.parse().ok()?),
-        ));
-    }
-
-    Some(match StripKey::from_token(token)? {
-        StripKey::Port(direction, id) => StripTarget::Port(direction, id),
-        StripKey::Bus(id) => StripTarget::Bus(id),
-        StripKey::Dca(id) => StripTarget::Dca(id),
-    })
-}
-
-fn host_token(host: ChainHost) -> String {
-    match host {
-        ChainHost::Port { id } => format!("p:{}", id.get()),
-        ChainHost::Bus { id } => format!("b:{}", id.get()),
-    }
-}
-
-fn host_from_token(token: &str) -> Option<ChainHost> {
-    let (kind, raw) = token.split_once(':')?;
-    let raw = raw.parse::<u64>().ok()?;
-
-    Some(match kind {
-        "p" => ChainHost::Port {
-            id: PortId::new(raw),
-        },
-        "b" => ChainHost::Bus {
-            id: BusId::new(raw),
-        },
-        _ => return None,
-    })
-}
-
-/// The `&'static str` one parameter key is spelled with, or `None` for a key no
-/// plugin in this build has.
+/// The surface's name for a strip an address names.
 ///
-/// The set is closed — it is every key in every shipped descriptor — so this is
-/// the reading a [`api::ConfigField`] gets: a name that is not one of these does
-/// not parse, and a stored cell naming a parameter this build has never heard of
-/// is dropped at load rather than carried around as something nothing can draw.
-fn param_key(key: &str) -> Option<&'static str> {
-    PluginKind::ALL
-        .iter()
-        .flat_map(|&kind| dsp::descriptor(kind).params)
-        .map(|p| p.key)
-        .find(|&k| k == key)
+/// The other half of [`StripTarget::strip`], and total in this direction too:
+/// every strip an address can name is one the surface draws. What it cannot say
+/// is which *route* was pressed to reach it, and it does not have to — a control
+/// on a direct out is the source strip's control, which is the normalizing
+/// `StripTarget::strip` already did on the way in.
+fn strip_target(strip: ControlStrip) -> StripTarget {
+    match strip {
+        ControlStrip::Port(direction, id) => StripTarget::Port(direction, id),
+        ControlStrip::Send(bus, port) => StripTarget::Send(bus, port),
+        ControlStrip::Bus(id) => StripTarget::Bus(id),
+        ControlStrip::Dca(id) => StripTarget::Dca(id),
+    }
 }
 
 /// The tap points this strip offers.
@@ -1128,7 +987,7 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
     // to keep apart, and a menu that borrowed the meter's wording would put them
     // back together.
     let hint = match (control, target) {
-        (StripControl::Tap, StripTarget::Send(..)) => "control-source-tap-hint",
+        (StripControl::Tap, ControlStrip::Send(..)) => "control-source-tap-hint",
         _ => hint,
     };
 
@@ -1260,7 +1119,7 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
         StripControl::Tap => Face {
             class: "meter-tap",
             title,
-            body: match tap_points(target).get(look.position.max(0) as usize) {
+            body: match tap_points(strip_target(target)).get(look.position.max(0) as usize) {
                 Some(&insertion) => tap_glyph(insertion),
                 None => html! { <span class="control-value">{&look.text}</span> },
             },
@@ -1524,7 +1383,7 @@ impl Component for Control {
         let Some(look) = &self.look else {
             return html! {
                 <cell class="control control-missing" data-test="control-missing">
-                    <span class="control-label">{address.to_token()}</span>
+                    <span class="control-label">{address.to_string()}</span>
                 </cell>
             };
         };
@@ -1661,7 +1520,7 @@ impl Component for Control {
                 data-test="control"
                 data-learning={self.learning.then(|| "true".to_string())}
                 data-widget={props.widget.name()}
-                data-control={address.to_token()}
+                data-control={address.to_string()}
             >
                 <span class="control-label">{&look.label}</span>
                 {body}
@@ -1702,15 +1561,8 @@ impl Control {
 }
 
 /// Whether what livemix is waiting to learn is this control.
-///
-/// Compared as tokens, which is the one spelling a control has on the wire, and
-/// the address is spelled out only when something is actually armed — a cell
-/// rereads on every model notice, and this must not allocate on the way past.
 fn learning(global: &Global, address: ControlAddress) -> bool {
-    match &*global.midi_learn().borrow() {
-        Some(token) => *token == address.to_token(),
-        None => false,
-    }
+    *global.midi_learn().borrow() == Some(address)
 }
 
 /// What a control of the desk is called.
@@ -1734,173 +1586,27 @@ fn readout_of(look: &Reading) -> Html {
 mod tests {
     use api::{BusId, ChainHost, DcaId, Direction, PluginId, PluginKind, PortId};
 
-    use super::{ControlAddress, StripControl, StripTarget, Widget, param_key};
+    use super::{ControlAddress, ControlAddressExt, ControlStrip, StripControl, Widget};
 
-    /// Every address spells itself one way and reads back as itself. This is the
-    /// whole contract: the token is what a stored cell holds, what the menu
-    /// copies and what rides the DOM, so a round trip that loses anything loses
-    /// it in all three places at once.
+    /// **Every parameter a shipped plugin declares is a key an address can
+    /// name.** A descriptor key is parsed as a [`api::ConfigKey`] — the same
+    /// path type this project already stores a plugin setting under — so a
+    /// plugin declaring a key that is not a `ConfigField` is a row that cannot
+    /// be right-clicked and a parameter that cannot be learned. That is
+    /// tolerable for a plugin loaded later and would be a bug in a shipped one,
+    /// so this is where it is caught.
     #[test]
-    fn an_address_round_trips_through_its_token() {
-        let key = param_key("mix").expect("every build has a reverb");
-
-        for (address, token) in [
-            (
-                ControlAddress::Strip(
-                    StripTarget::Port(Direction::Input, PortId::new(7)),
-                    StripControl::Gain,
-                ),
-                "pi:7/gain",
-            ),
-            (
-                ControlAddress::Strip(
-                    StripTarget::Port(Direction::Output, PortId::new(7)),
-                    StripControl::Monitor,
-                ),
-                "po:7/monitor",
-            ),
-            (
-                ControlAddress::Strip(
-                    StripTarget::Send(BusId::new(3), PortId::new(7)),
-                    StripControl::Gain,
-                ),
-                "s:3:7/gain",
-            ),
-            (
-                ControlAddress::Strip(StripTarget::Bus(BusId::new(3)), StripControl::Balance),
-                "b:3/bal",
-            ),
-            (
-                ControlAddress::Strip(StripTarget::Dca(DcaId::new(2)), StripControl::SoloSafe),
-                "d:2/safe",
-            ),
-            (
-                ControlAddress::Strip(
-                    StripTarget::Port(Direction::Input, PortId::new(7)),
-                    StripControl::Polarity(1),
-                ),
-                "pi:7/pol:1",
-            ),
-            (
-                ControlAddress::Global(api::GlobalControl::MidiPanic),
-                "g/midi-panic",
-            ),
-            (
-                ControlAddress::Param(
-                    ChainHost::Port { id: PortId::new(7) },
-                    PluginId::new(12),
-                    key,
-                ),
-                "fx:p:7:12/mix",
-            ),
-            (
-                ControlAddress::Param(ChainHost::Bus { id: BusId::new(4) }, PluginId::new(1), key),
-                "fx:b:4:1/mix",
-            ),
-        ] {
-            assert_eq!(address.to_token(), token);
-            assert_eq!(ControlAddress::from_token(token), Some(address), "{token}");
-        }
-    }
-
-    /// **The server spells a control the same way**, which is the whole of what
-    /// makes a MIDI mapping work: the browser writes the token, the server
-    /// parses it to move the mix with nobody watching, and the server writes it
-    /// back for the browser to recognize. Three hand-offs, one word, and two
-    /// copies of the codec — [`ControlAddress`] here, [`api::ControlAddress`]
-    /// there — which is the pair this keeps in step.
-    ///
-    /// Both directions, because both happen. A token that parses one way and
-    /// spells itself another is a mapping learned onto a fader and stored
-    /// against nothing.
-    #[test]
-    fn the_server_reads_and_writes_the_same_token() {
-        let strips = [
-            StripTarget::Port(Direction::Input, PortId::new(7)),
-            StripTarget::Port(Direction::Output, PortId::new(7)),
-            StripTarget::Send(BusId::new(3), PortId::new(7)),
-            StripTarget::Bus(BusId::new(3)),
-            StripTarget::Dca(DcaId::new(2)),
-        ];
-
-        let controls = [
-            StripControl::Gain,
-            StripControl::Mute,
-            StripControl::Solo,
-            StripControl::SoloSafe,
-            StripControl::Trim,
-            StripControl::Balance,
-            StripControl::Polarity(1),
-            StripControl::Analyze,
-            StripControl::Tap,
-            StripControl::Monitor,
-            StripControl::Record,
-        ];
-
-        let addresses = strips
-            .into_iter()
-            .flat_map(|strip| controls.map(move |control| ControlAddress::Strip(strip, control)))
-            .chain([ControlAddress::Global(api::GlobalControl::MidiPanic)]);
-
-        for address in addresses {
-            let token = address.to_token();
-
-            let there = api::ControlAddress::from_token(&token, |_| None)
-                .unwrap_or_else(|| panic!("the server cannot read {token}"));
-
-            assert_eq!(there.to_token(), token, "the server respells {token}");
-        }
-    }
-
-    /// A parameter key holds punctuation, and one of them holds a bracketed
-    /// index. `/` is the one character it never holds, which is what makes a
-    /// single split enough however the key is spelled.
-    #[test]
-    fn a_bracketed_parameter_key_survives_the_split() {
-        let key = param_key("band[0].gain").expect("the equalizer has bands");
-
-        let address = ControlAddress::Param(
-            ChainHost::Port { id: PortId::new(7) },
-            PluginId::new(12),
-            key,
-        );
-
-        assert_eq!(address.to_token(), "fx:p:7:12/band[0].gain");
-        assert_eq!(
-            ControlAddress::from_token("fx:p:7:12/band[0].gain"),
-            Some(address)
-        );
-    }
-
-    /// A token this build cannot read is dropped rather than refused, so a
-    /// control added in a later build costs its own cell and not the surface.
-    #[test]
-    fn an_unreadable_token_is_dropped() {
-        for token in [
-            "",
-            "pi:7",
-            "pi:7/nonesuch",
-            "nonesuch:7/gain",
-            "pi:seven/gain",
-            "fx:p:7:12/nonesuch",
-            "fx:x:7:12/mix",
-            "fx:p:7/mix",
-            "g/nonesuch",
-            "g:1/midi-panic",
-        ] {
-            assert_eq!(ControlAddress::from_token(token), None, "{token}");
-        }
-    }
-
-    /// A key belonging to no shipped plugin has no interned spelling, which is
-    /// what stops a cell naming one from being carried around undrawable.
-    #[test]
-    fn only_a_shipped_parameter_key_interns() {
-        assert_eq!(param_key("nonesuch"), None);
+    fn every_shipped_parameter_key_is_an_address() {
+        assert!("nonesuch".parse::<api::ConfigKey>().is_err());
 
         for &kind in PluginKind::ALL {
             for p in dsp::descriptor(kind).params {
-                assert_eq!(param_key(p.key), Some(p.key), "{}", p.key);
+                let key = p
+                    .key
+                    .parse::<api::ConfigKey>()
+                    .unwrap_or_else(|_| panic!("{kind:?} declares {}, which is not a key", p.key));
+
+                assert!(key.matches(p.key));
             }
         }
     }
@@ -1944,14 +1650,14 @@ mod tests {
     /// would open with nothing lit.
     #[test]
     fn a_default_widget_is_one_the_control_offers() {
-        let key = param_key("mix").expect("every build has a reverb");
+        let key: api::ConfigKey = "mix".parse().expect("every build has a reverb");
 
         let strips = [
-            StripTarget::Port(Direction::Input, PortId::new(1)),
-            StripTarget::Port(Direction::Output, PortId::new(2)),
-            StripTarget::Send(BusId::new(1), PortId::new(1)),
-            StripTarget::Bus(BusId::new(1)),
-            StripTarget::Dca(DcaId::new(1)),
+            ControlStrip::Port(Direction::Input, PortId::new(1)),
+            ControlStrip::Port(Direction::Output, PortId::new(2)),
+            ControlStrip::Send(BusId::new(1), PortId::new(1)),
+            ControlStrip::Bus(BusId::new(1)),
+            ControlStrip::Dca(DcaId::new(1)),
         ];
 
         let controls = [
@@ -1986,8 +1692,7 @@ mod tests {
 
             assert!(
                 address.widgets().contains(&default),
-                "{} defaults to {} it does not offer",
-                address.to_token(),
+                "{address} defaults to {} it does not offer",
                 default.name()
             );
         }

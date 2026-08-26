@@ -179,7 +179,7 @@ where
                 class="btn value-select fill"
                 aria-haspopup="menu"
                 aria-expanded={open.to_string()}
-                data-control={props.address.map(|a| a.to_token())}
+                data-control={props.address.map(|a| a.to_string())}
                 data-test={props.test.clone()}
                 title={props.prompt.clone()}
                 {onclick}

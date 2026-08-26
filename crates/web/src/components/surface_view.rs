@@ -18,7 +18,7 @@ use api::ValueExt;
 use musli::{Decode, Encode};
 use yew::prelude::*;
 
-use crate::components::{ControlAddress, Widget, auto_color};
+use crate::components::{ControlAddress, ControlAddressExt, Widget, auto_color};
 use crate::l10n::L10n;
 use crate::stored::is_default;
 
@@ -376,7 +376,7 @@ impl SurfaceConfig {
                 .cells
                 .iter()
                 .map(|cell| StoredCell {
-                    address: cell.address.to_token(),
+                    address: cell.address.to_string(),
                     col: cell.col,
                     row: cell.row,
                     w: cell.w,
@@ -402,7 +402,7 @@ impl SurfaceConfig {
                         // with it, because there is nothing left to draw. A
                         // *widget* it has no name for does not: the control is
                         // still there, and it falls back to its own default.
-                        address: ControlAddress::from_token(&cell.address)?,
+                        address: cell.address.parse().ok()?,
                         col: cell.col.min(MAX_SPAN),
                         row: cell.row,
                         w: cell.w.clamp(1, MAX_SPAN),
@@ -481,7 +481,12 @@ struct StoredSurface {
 #[musli(Text, name_all = "kebab-case")]
 struct StoredCell {
     /// The one field with nothing sensible to default to: a cell naming no
-    /// control is not a cell. See [`ControlAddress::to_token`].
+    /// control is not a cell.
+    ///
+    /// Text rather than the address itself, which is the one place that is still
+    /// true. A surface is stored as a payload the server never looks inside, and
+    /// the arrangements already out there hold text — so this reads what is
+    /// written and `FromStr` forgives the older spelling. See [`api::control`].
     address: String,
     #[musli(default, skip_encoding_if = is_default)]
     col: usize,
@@ -760,7 +765,8 @@ mod tests {
     use api::ValueExt;
 
     use super::{Cell, DEFAULT_COLUMNS, DEFAULT_ROWS, SurfaceConfig, SurfaceConfigs, SurfaceId};
-    use crate::components::{ControlAddress, StripControl, StripTarget, Widget, auto_color};
+    use crate::components::{ControlAddress, StripControl, Widget, auto_color};
+    use api::ControlStrip;
 
     /// A stored payload, as the column holds it. Written out as JSON in these
     /// tests because that is what livemix left behind and what this has to go on
@@ -772,7 +778,7 @@ mod tests {
 
     fn gain(port: u64) -> ControlAddress {
         ControlAddress::Strip(
-            StripTarget::Port(Direction::Input, PortId::new(port)),
+            ControlStrip::Port(Direction::Input, PortId::new(port)),
             StripControl::Gain,
         )
     }
@@ -782,7 +788,7 @@ mod tests {
     /// its own size is the other half.
     fn mute(port: u64) -> ControlAddress {
         ControlAddress::Strip(
-            StripTarget::Port(Direction::Input, PortId::new(port)),
+            ControlStrip::Port(Direction::Input, PortId::new(port)),
             StripControl::Mute,
         )
     }

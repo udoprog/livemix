@@ -75,7 +75,9 @@ pub use self::graph::{GlobalId, GraphNode, GraphPort, Periods, Props, Role};
 pub mod fader;
 
 mod control;
-pub use self::control::{ControlAddress, ControlStrip, GlobalControl, StripControl};
+pub use self::control::{
+    ControlAddress, ControlStrip, GlobalControl, ParseControlError, StripControl,
+};
 
 mod midi_device;
 pub use self::midi_device::{MidiDevice, MidiRole};
@@ -6492,15 +6494,10 @@ pub struct ForceQuantumRequest {
 
 /// Wait for the next thing a control surface sends, and map it onto a control.
 ///
-/// **The address is its token**, which is the one spelling of a control
-/// everywhere else too: what a stored mapping holds, what the DOM carries, and
-/// what the menu copies. Sending a `ControlAddress` instead would be a second
-/// encoding of the same thing, and a plugin parameter's interned key is not
-/// something that survives a wire anyway.
-/// Owned rather than borrowed, unlike the other requests that carry a string:
-/// those carry a `&'static str` the caller had all along, while this one is
-/// built at the moment of arming, and a request the browser hands off to be
-/// sent when the socket next opens cannot borrow from the call that made it.
+/// The address itself. It was the address's *text* for a while, on the argument
+/// that one spelling doing every job cannot drift from itself — which was
+/// exactly backwards, since the spelling was hand-parsed at both ends and the
+/// two ends drifted. See [`crate::control`].
 #[derive(Debug, Encode, Decode)]
 #[musli(global)]
 pub struct SetMidiLearnRequest {
@@ -6510,7 +6507,7 @@ pub struct SetMidiLearnRequest {
     /// control has changed their mind, and two things waiting for one message is
     /// one of them getting it for reasons nobody could predict.
     #[musli(default)]
-    pub control: Option<String>,
+    pub control: Option<ControlAddress>,
 }
 
 /// What livemix is waiting to learn, if anything.
@@ -6520,9 +6517,9 @@ pub struct SetMidiLearnRequest {
 /// all. See `livemix::shared::midi`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct MidiLearnEvent {
-    /// The control being learned, as its token, or `None` for nothing.
+    /// The control being learned, or `None` for nothing.
     #[musli(default)]
-    pub control: Option<String>,
+    pub control: Option<ControlAddress>,
 }
 
 /// Tell every MIDI destination to stop, now.

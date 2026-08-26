@@ -192,13 +192,7 @@ impl SharedState<'_> {
             .lock()
             .iter()
             .filter_map(|(key, value)| {
-                // No parameter keys: the server has no plugin descriptor tables,
-                // so a mapping onto a plugin parameter does not load here. See
-                // `ControlAddress::from_token`.
-                Some((
-                    MidiMapping::id_of(key)?,
-                    MidiMapping::decode(value, |_| None)?,
-                ))
+                Some((MidiMapping::id_of(key)?, MidiMapping::decode(value)?))
             })
             .collect()
     }

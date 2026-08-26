@@ -24,8 +24,8 @@
 //! of the fields worth watching.
 
 use api::{
-    BusId, ChainHost, ChannelMap, ControlTarget, DcaId, DcaTarget, Direction, Insertion, PluginId,
-    PluginKind, Polarity, PortId, Style, Transfer,
+    BusId, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget, Direction,
+    Insertion, PluginId, PluginKind, Polarity, PortId, Style, Transfer,
 };
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -172,15 +172,31 @@ impl StripTarget {
     /// control a surface already holds.
     #[inline]
     pub(crate) fn control(self) -> Option<ControlTarget> {
+        Some(self.strip().target())
+    }
+
+    /// The same answer as an *address*: which strip a control drawn on this one
+    /// belongs to.
+    ///
+    /// **A route resolves to the strip at the far end of it**, which is what
+    /// [`Self::control`] above already says about the fader: a direct out rides
+    /// the source strip's own fader, so a control drawn on it is that strip's
+    /// control and not a second one. Doing that here rather than only when the
+    /// address is written down is the point — an address that normalized itself
+    /// on the way to storage but not in memory is two addresses that compare
+    /// unequal and store identically, so a surface would hold both and think it
+    /// held one.
+    #[inline]
+    pub(crate) fn strip(self) -> ControlStrip {
         match self {
-            StripTarget::Port(_, id) => Some(ControlTarget::Port { id }),
-            StripTarget::Send(bus, port) => Some(ControlTarget::BusInput { bus, port }),
-            StripTarget::Bus(id) => Some(ControlTarget::Bus { id }),
-            StripTarget::Dca(id) => Some(ControlTarget::Dca { id }),
+            StripTarget::Port(direction, id) => ControlStrip::Port(direction, id),
+            StripTarget::Send(bus, port) => ControlStrip::Send(bus, port),
+            StripTarget::Bus(id) => ControlStrip::Bus(id),
+            StripTarget::Dca(id) => ControlStrip::Dca(id),
             StripTarget::BusOut(..) | StripTarget::Direct(..) => match self.key() {
-                StripKey::Port(_, id) => Some(ControlTarget::Port { id }),
-                StripKey::Bus(id) => Some(ControlTarget::Bus { id }),
-                StripKey::Dca(id) => Some(ControlTarget::Dca { id }),
+                StripKey::Port(direction, id) => ControlStrip::Port(direction, id),
+                StripKey::Bus(id) => ControlStrip::Bus(id),
+                StripKey::Dca(id) => ControlStrip::Dca(id),
             },
         }
     }
@@ -2297,7 +2313,7 @@ impl Component for Strip {
             [Block::new("mute", "mute", self.l10n.text("strip-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(look.fader.is_some_and(|f| f.mute))
-                .address(ControlAddress::Strip(target, StripControl::Mute))
+                .address(ControlAddress::Strip(target.strip(), StripControl::Mute))
                 .onclick(presses.mute.clone())]
         });
 
@@ -2305,13 +2321,13 @@ impl Component for Strip {
             let mute = Block::new("mute", "mute", self.l10n.text("strip-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(fader.mute)
-                .address(ControlAddress::Strip(target, StripControl::Mute))
+                .address(ControlAddress::Strip(target.strip(), StripControl::Mute))
                 .onclick(presses.mute.clone());
 
             let solo = Block::new("solo", "solo", self.l10n.text("strip-solo"))
                 .body(html! { { self.l10n.text("strip-solo-label") } })
                 .pressed(fader.solo)
-                .address(ControlAddress::Strip(target, StripControl::Solo))
+                .address(ControlAddress::Strip(target.strip(), StripControl::Solo))
                 .onclick(presses.solo.clone());
 
             [mute, solo]
@@ -2343,7 +2359,7 @@ impl Component for Strip {
                 // rather than two pictures of one value.
                 .icon("record-circle")
                 .pressed(record)
-                .address(ControlAddress::Strip(target, StripControl::Record))
+                .address(ControlAddress::Strip(target.strip(), StripControl::Record))
                 .onclick(presses.record.clone())
         });
 
@@ -2355,7 +2371,7 @@ impl Component for Strip {
             let block = Block::new("analyze", "analyze", self.l10n.text("strip-analyze"))
                 .icon("chart-bar")
                 .pressed(look.analyze && signal)
-                .address(ControlAddress::Strip(target, StripControl::Analyze))
+                .address(ControlAddress::Strip(target.strip(), StripControl::Analyze))
                 .unavailable(!signal);
 
             if signal {
@@ -2388,7 +2404,7 @@ impl Component for Strip {
                     } else {
                         "config-meter-hint"
                     })}
-                    address={ControlAddress::Strip(target, StripControl::Tap)}
+                    address={ControlAddress::Strip(target.strip(), StripControl::Tap)}
                     test="meter-tap"
                     onchange={presses.set_meter.clone()} />
             }
@@ -2444,7 +2460,7 @@ impl Component for Strip {
                         } else {
                             "config-meter-hint"
                         })}
-                        address={ControlAddress::Strip(target, StripControl::Tap)}
+                        address={ControlAddress::Strip(target.strip(), StripControl::Tap)}
                         purpose="meter-tap"
                         onchange={presses.set_meter.clone()} />
                 }
@@ -2832,7 +2848,7 @@ impl Component for Strip {
                     name={self.l10n.text("strip-trim")}
                     label={self.l10n.text("strip-trim-label")}
                     readout={Readout::TrimDb}
-                    address={Some(ControlAddress::Strip(target, StripControl::Trim))}
+                    address={Some(ControlAddress::Strip(target.strip(), StripControl::Trim))}
                     value={gain::trim_from_gain(value)}
                     min={gain::TRIM_MIN}
                     max={gain::TRIM_MAX}
@@ -2850,7 +2866,7 @@ impl Component for Strip {
                     name={self.l10n.text("strip-balance")}
                     label={self.l10n.text("strip-balance-label")}
                     readout={Readout::Balance}
-                    address={Some(ControlAddress::Strip(target, StripControl::Balance))}
+                    address={Some(ControlAddress::Strip(target.strip(), StripControl::Balance))}
                     value={gain::balance_from_value(value)}
                     min={gain::BALANCE_MIN}
                     max={gain::BALANCE_MAX}
@@ -2913,7 +2929,7 @@ impl Component for Strip {
                     })
                     .pressed(inverted)
                     .address(ControlAddress::Strip(
-                        target,
+                        target.strip(),
                         StripControl::Polarity(channel),
                     ))
                     .onclick(
@@ -3192,7 +3208,7 @@ impl Component for Strip {
                             scale={Scale::Fader}
                             notch={NOTCH}
                             disabled={ctx.props().disabled}
-                            address={Some(ControlAddress::Strip(target, StripControl::Gain))}
+                            address={Some(ControlAddress::Strip(target.strip(), StripControl::Gain))}
                             onchange={presses.set_gain.clone()} />
                     }
                 </controls>

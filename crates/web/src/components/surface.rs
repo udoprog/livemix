@@ -406,7 +406,7 @@ impl Component for Surface {
 
                 html! {
                     <div
-                        key={cell.address.to_token()}
+                        key={cell.address.to_string()}
                         class={classes!(
                             "surface-cell",
                             editing.then_some("arranging"),

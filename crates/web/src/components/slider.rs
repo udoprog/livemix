@@ -806,7 +806,7 @@ impl Component for Slider {
                 aria-disabled={props.disabled.then_some("true")}
                 tabindex={(!props.disabled).then_some("0")}
                 title={props.title.clone()}
-                data-control={props.address.map(|a| a.to_token())}
+                data-control={props.address.map(|a| a.to_string())}
                 ondblclick={presses.reset.clone()}
                 onwheel={presses.wheel.clone()}
                 onkeydown={presses.key.clone()}

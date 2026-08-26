@@ -576,7 +576,7 @@ async fn handler(
                 // surface reads the same answer.
                 ClientEvent::MidiLearnChanged => {
                     server.broadcast(api::StateEvent::MidiLearn(api::MidiLearnEvent {
-                        control: shared.midi_learning().map(|c| c.to_token()),
+                        control: shared.midi_learning(),
                     }))?;
                 }
                 ClientEvent::JoinSession(session_id) => {
@@ -2376,16 +2376,7 @@ impl ws::Handler for MyHandler {
                 };
 
                 match request.control {
-                    // The server has no plugin descriptor tables, so a token
-                    // naming a parameter does not parse here — and a control
-                    // this build cannot read is one it could not move either.
-                    // Refused by doing nothing, which leaves the arming as it
-                    // was rather than aiming it somewhere nobody asked for.
-                    Some(token) => {
-                        if let Some(control) = api::ControlAddress::from_token(&token, |_| None) {
-                            shared.arm_midi_learn(control);
-                        }
-                    }
+                    Some(control) => shared.arm_midi_learn(control),
                     None => shared.disarm_midi_learn(),
                 }
 

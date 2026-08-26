@@ -1936,7 +1936,16 @@ impl Plugins {
         // it: a right-click lands wherever the pointer happens to be — the name,
         // the reading, the slider — and the menu walks up to the nearest thing
         // that says what it is. One attribute answers for the whole row.
-        let address = ControlAddress::Param(ctx.props().host, id, param.key).to_token();
+        // A key a `ConfigKey` cannot read is a key no menu could resolve either,
+        // so the row simply carries nothing and is not right-clickable. It
+        // cannot happen for a shipped plugin — every descriptor key is a
+        // `ConfigField`, which a test says out loud — and a plugin loaded later
+        // is exactly the case worth being quiet about rather than panicking in.
+        let address = param
+            .key
+            .parse()
+            .ok()
+            .map(|key| ControlAddress::Param(ctx.props().host, id, key).to_string());
 
         if cycling {
             return html! {

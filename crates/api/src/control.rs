@@ -21,46 +21,104 @@
 //! of `api` is on — this says what a thing *is*, and the surface says what it
 //! looks like.
 //!
-//! # The token
+//! # An address is a value
 //!
-//! [`ControlAddress::to_token`] is the one spelling. It is what a stored surface
-//! cell holds, what a stored MIDI mapping holds, what the right-click menu
-//! copies, and what rides the DOM as `data-control` so a press can be resolved
-//! back to the control under it. One word doing four jobs, because four
-//! spellings of one control is three of them drifting.
+//! [`ControlAddress`] is `Encode`/`Decode`, and that is what a request, an event
+//! and a stored mapping carry. It was text for a while, on the reasoning that
+//! one spelling doing every job cannot drift from itself — which had it exactly
+//! backwards, because the spelling was hand-written in two places and the two
+//! did drift: one wrote `pi:7` where the other read `p:7`, so every port
+//! control's address silently failed to parse on the server.
 //!
-//! Colon-separated, raw decimal identifiers, and a single `/` between *what* and
-//! *which control of it*. Raw decimal because this is a storage format, and one
-//! that reads back as a number can be checked by eye against the tables the
-//! controls came from. `/` is safe as the splitter because a parameter key may
-//! hold `.`, `[` and `]` but never `/`, and it is the tail — so one `split_once`
-//! is enough however the key is spelled.
+//! # And the text is how a person reads one
+//!
+//! There is still one text form, because the DOM carries an address as
+//! `data-control` so a right-click can be resolved back to the control under it,
+//! and because the menu's *copy address* has to put something on a clipboard.
+//! That form is [`fmt::Display`] and [`FromStr`], and it is built out of the
+//! parts' own: an identifier prints as the URL-safe base64 this project calls it
+//! everywhere a person reads one, and a plugin parameter prints as the
+//! [`ConfigKey`] it is.
+//!
+//! `/` is the splitter between *what* and *which control of it*, and it is safe
+//! because none of the parts can contain one: base64 is URL-safe, and a
+//! configuration key holds `.`, `[` and `]` and never a slash.
 
 use core::fmt;
+use core::str::FromStr;
 
 use musli::{Decode, Encode};
 
-use crate::{BusId, ChainHost, ControlTarget, DcaId, Direction, PluginId, PortId};
+use crate::{BusId, ChainHost, ConfigKey, ControlTarget, DcaId, Direction, PluginId, PortId};
 
-/// The strip an address names, as the *token* spells one.
+/// Why a control address could not be read.
+///
+/// Opaque, and there is one of it. Everything that reads an address reads one
+/// somebody else wrote down — a stored surface cell, a DOM attribute, a mapping
+/// row — and the only useful answer to a spelling this build does not know is to
+/// drop the one thing that held it. Nothing branches on *why*, so there is
+/// nothing for a kind to tell it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseControlError;
+
+impl fmt::Display for ParseControlError {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not a control address")
+    }
+}
+
+impl core::error::Error for ParseControlError {}
+
+/// One identifier, however it is written down.
+///
+/// The URL-safe base64 every identifier in this project prints as, and — for a
+/// surface stored by a build that spelled them in decimal — a plain number. A
+/// surface arrangement is somebody's work, and a build that has moved on does
+/// not get to throw one away.
+///
+/// Base64 is tried first and decimal only where that fails, which leaves one
+/// ambiguity: a decimal identifier of exactly eleven digits is also a valid
+/// eleven-character base64 word, and would be read as the number that spells.
+/// Identifiers here are random 64-bit numbers, so about one in two hundred
+/// million falls in that range — and only one *already written down by an older
+/// build* can, since nothing writes decimal any more. A cell that lands on it is
+/// a cell that draws as missing, which is the reading a cell naming a removed
+/// port already gets.
+fn id(input: &str) -> Option<u64> {
+    use base64::Engine as _;
+
+    let mut bytes = [0u8; 8];
+
+    let written = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode_slice(input.as_bytes(), &mut bytes)
+        .unwrap_or(0);
+
+    if written == bytes.len() {
+        return Some(u64::from_be_bytes(bytes));
+    }
+
+    input.parse().ok()
+}
+
+/// The strip an address names.
 ///
 /// **Not [`ControlTarget`], and the difference is the direction a port is on.**
 /// A `PortId` is unique across both sides of the graph, so a fader does not need
-/// the side to be moved, and `ControlTarget` rightly does not carry one. A
-/// *token* does, because a token has to read back into an address without asking
-/// the model anything — the surface holding one has to draw the cell before the
-/// port it names has necessarily arrived, and one that could not say which side
-/// it was on would be a cell dropped from a stored arrangement.
+/// the side to be moved, and `ControlTarget` rightly does not carry one. An
+/// *address* does, because the surface holding one has to draw the cell before
+/// the port it names has necessarily arrived, and one that could not say which
+/// side it was on would be a cell dropped from a stored arrangement.
 ///
 /// So this is the addressing type and `ControlTarget` is the acting one, and
-/// [`ControlStrip::target`] is the one-way door between them. It is also what
-/// keeps the browser's copy of this codec spelling the same words: the surface's
-/// own strip type carries the direction, and a mapping learned in a browser and
-/// acted on by the server is one token crossing between the two.
-/// Not `Encode`/`Decode`, for the reason [`ControlAddress`] is not: the token is
-/// this type's wire and storage form, and a second encoding beside it would be
-/// a second spelling to keep in step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// [`ControlStrip::target`] is the one-way door between them.
+/// Externally tagged — `{"port": …}` — rather than carrying a `"type"` field
+/// the way the request types beside it do. That is not a style choice: a mapping
+/// row stores an address through `musli::value`, and an internally tagged enum
+/// encodes there and does not read back. One shape for both jobs, and this is
+/// the one that does both.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, name_all = "kebab-case")]
 pub enum ControlStrip {
     Port(Direction, PortId),
     /// One port's send into one bus.
@@ -80,36 +138,51 @@ impl ControlStrip {
             ControlStrip::Dca(id) => ControlTarget::Dca { id },
         }
     }
+}
 
-    /// The head of a token, before the `/`.
-    pub fn to_token(self) -> String {
-        match self {
-            ControlStrip::Port(Direction::Input, id) => format!("pi:{}", id.get()),
-            ControlStrip::Port(Direction::Output, id) => format!("po:{}", id.get()),
-            ControlStrip::Send(bus, port) => format!("s:{}:{}", bus.get(), port.get()),
-            ControlStrip::Bus(id) => format!("b:{}", id.get()),
-            ControlStrip::Dca(id) => format!("d:{}", id.get()),
+impl fmt::Display for ControlStrip {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            ControlStrip::Port(Direction::Input, id) => write!(f, "pi:{id}"),
+            ControlStrip::Port(Direction::Output, id) => write!(f, "po:{id}"),
+            ControlStrip::Send(bus, port) => write!(f, "s:{bus}:{port}"),
+            ControlStrip::Bus(id) => write!(f, "b:{id}"),
+            ControlStrip::Dca(id) => write!(f, "d:{id}"),
         }
     }
+}
 
-    pub fn from_token(token: &str) -> Option<Self> {
-        let (kind, rest) = token.split_once(':')?;
+impl FromStr for ControlStrip {
+    type Err = ParseControlError;
 
-        Some(match kind {
-            "pi" => ControlStrip::Port(Direction::Input, PortId::new(rest.parse().ok()?)),
-            "po" => ControlStrip::Port(Direction::Output, PortId::new(rest.parse().ok()?)),
-            "b" => ControlStrip::Bus(BusId::new(rest.parse().ok()?)),
-            "d" => ControlStrip::Dca(DcaId::new(rest.parse().ok()?)),
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let Some((kind, rest)) = input.split_once(':') else {
+            return Err(ParseControlError);
+        };
+
+        let strip = match kind {
+            "pi" => ControlStrip::Port(
+                Direction::Input,
+                PortId::new(id(rest).ok_or(ParseControlError)?),
+            ),
+            "po" => ControlStrip::Port(
+                Direction::Output,
+                PortId::new(id(rest).ok_or(ParseControlError)?),
+            ),
+            "b" => ControlStrip::Bus(BusId::new(id(rest).ok_or(ParseControlError)?)),
+            "d" => ControlStrip::Dca(DcaId::new(id(rest).ok_or(ParseControlError)?)),
             "s" => {
-                let (bus, port) = rest.split_once(':')?;
+                let (bus, port) = rest.split_once(':').ok_or(ParseControlError)?;
 
                 ControlStrip::Send(
-                    BusId::new(bus.parse().ok()?),
-                    PortId::new(port.parse().ok()?),
+                    BusId::new(id(bus).ok_or(ParseControlError)?),
+                    PortId::new(id(port).ok_or(ParseControlError)?),
                 )
             }
-            _ => return None,
-        })
+            _ => return Err(ParseControlError),
+        };
+
+        Ok(strip)
     }
 }
 
@@ -119,25 +192,30 @@ impl ControlStrip {
 /// for in a hurry, and the whole point of it being an address is that it can be
 /// learned onto a physical button — which is where a panic actually wants to be,
 /// rather than behind a pointer and a menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, name_all = "kebab-case")]
 pub enum GlobalControl {
     /// Silence every open MIDI destination and forget what was playing.
     MidiPanic,
 }
 
-impl GlobalControl {
-    /// The tail of a token, after the `/`.
-    pub fn to_token(self) -> &'static str {
+impl fmt::Display for GlobalControl {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            GlobalControl::MidiPanic => "midi-panic",
+            GlobalControl::MidiPanic => f.write_str("midi-panic"),
         }
     }
+}
 
-    pub fn from_token(token: &str) -> Option<Self> {
-        Some(match token {
-            "midi-panic" => GlobalControl::MidiPanic,
-            _ => return None,
-        })
+impl FromStr for GlobalControl {
+    type Err = ParseControlError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        match input {
+            "midi-panic" => Ok(GlobalControl::MidiPanic),
+            _ => Err(ParseControlError),
+        }
     }
 }
 
@@ -179,29 +257,32 @@ pub enum StripControl {
     Record,
 }
 
-impl StripControl {
-    /// The tail of a token, after the `/`.
-    pub fn to_token(self) -> String {
-        match self {
-            StripControl::Gain => "gain".to_owned(),
-            StripControl::Mute => "mute".to_owned(),
-            StripControl::Solo => "solo".to_owned(),
-            StripControl::SoloSafe => "safe".to_owned(),
-            StripControl::Trim => "trim".to_owned(),
-            StripControl::Balance => "bal".to_owned(),
-            StripControl::Polarity(channel) => format!("pol:{channel}"),
-            StripControl::Analyze => "analyze".to_owned(),
-            StripControl::Tap => "tap".to_owned(),
-            StripControl::Monitor => "monitor".to_owned(),
-            StripControl::Record => "record".to_owned(),
+impl fmt::Display for StripControl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            StripControl::Gain => f.write_str("gain"),
+            StripControl::Mute => f.write_str("mute"),
+            StripControl::Solo => f.write_str("solo"),
+            StripControl::SoloSafe => f.write_str("safe"),
+            StripControl::Trim => f.write_str("trim"),
+            StripControl::Balance => f.write_str("bal"),
+            StripControl::Polarity(channel) => write!(f, "pol:{channel}"),
+            StripControl::Analyze => f.write_str("analyze"),
+            StripControl::Tap => f.write_str("tap"),
+            StripControl::Monitor => f.write_str("monitor"),
+            StripControl::Record => f.write_str("record"),
         }
     }
+}
 
-    /// A tail this build has no control for answers `None`, and whatever held
-    /// the token is dropped rather than the whole arrangement being refused: a
-    /// control added later must not make an older build throw away a surface.
-    pub fn from_token(token: &str) -> Option<Self> {
-        Some(match token {
+impl FromStr for StripControl {
+    type Err = ParseControlError;
+
+    /// A control this build does not have is refused, and whatever held it is
+    /// dropped rather than the whole arrangement being: a control added later
+    /// must not make an older build throw away a surface.
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        Ok(match input {
             "gain" => StripControl::Gain,
             "mute" => StripControl::Mute,
             "solo" => StripControl::Solo,
@@ -213,34 +294,22 @@ impl StripControl {
             "monitor" => StripControl::Monitor,
             "record" => StripControl::Record,
             other => {
-                let channel = other.strip_prefix("pol:")?.parse().ok()?;
-                StripControl::Polarity(channel)
+                let channel = other.strip_prefix("pol:").ok_or(ParseControlError)?;
+                StripControl::Polarity(channel.parse().map_err(|_| ParseControlError)?)
             }
         })
     }
 }
 
-/// Every control livemix has, named so that it survives storage.
+/// Every control livemix has, named so that it survives storage and a socket.
 ///
-/// **Built on [`ControlTarget`]**, which is what the mixer already names a
-/// fader by, rather than on the surface's own notion of a strip. Those are not
-/// the same set and should not be: a bus's destination and a direct out are
-/// *strips on a surface* but not controls of their own — what either rides is
-/// the fader at the far end of it, which is a `ControlTarget` like any other. An
-/// address built on the drawing would have carried the difference between a
-/// route seen from one end and the same route seen from the other into a stored
-/// mapping, where it means nothing at all.
-///
-/// `Copy`, which is why a parameter key is an interned `&'static str` rather
-/// than a `String`: an address is carried by callbacks, held in cells and
-/// compared inside a redraw check, and none of those want an allocation.
-/// **Not `Encode`/`Decode`, on purpose.** The token above is this type's wire
-/// and storage form — it is what a surface cell holds, what a MIDI mapping
-/// holds, and what crosses the socket — so a second encoding would be a second
-/// spelling, which is the one thing the token exists to prevent. It also could
-/// not be derived: the interned parameter key is `&'static str`, which a
-/// borrowing decode has nowhere to borrow from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// `Copy`, and everything in it is: an address is carried by callbacks, held in
+/// cells and compared inside a redraw check, and none of those want an
+/// allocation. That is also why a plugin parameter's key is a [`ConfigKey`] and
+/// not a `String` — and it would be one anyway, since a `ConfigKey` is already
+/// what this project stores a plugin parameter under.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, name_all = "kebab-case")]
 pub enum ControlAddress {
     /// One control of one strip.
     Strip(ControlStrip, StripControl),
@@ -252,57 +321,12 @@ pub enum ControlAddress {
     /// resolved against the live plugin every read; carrying the descriptor
     /// instead would put a reverb's range on an equalizer's knob the first time
     /// a mapping outlived the plugin it was made from.
-    Param(ChainHost, PluginId, &'static str),
+    Param(ChainHost, PluginId, ConfigKey),
     /// One control of the desk, standing on nothing.
     Global(GlobalControl),
 }
 
 impl ControlAddress {
-    /// The one spelling of this address; see the module docs for its jobs.
-    pub fn to_token(self) -> String {
-        match self {
-            ControlAddress::Strip(strip, control) => {
-                format!("{}/{}", strip.to_token(), control.to_token())
-            }
-            ControlAddress::Param(host, plugin, key) => {
-                format!("fx:{}:{}/{key}", host_token(host), plugin.get())
-            }
-            ControlAddress::Global(control) => format!("g/{}", control.to_token()),
-        }
-    }
-
-    /// A token this build cannot read answers `None`, and whatever held it is
-    /// dropped rather than the whole arrangement being refused.
-    ///
-    /// `keys` is asked to intern a parameter name, because an address is `Copy`
-    /// and so cannot own one. A caller with no table of keys — the server, which
-    /// stores mappings but never resolves a parameter's descriptor — passes one
-    /// that answers `None`, and a parameter address simply does not parse there.
-    pub fn from_token(token: &str, keys: impl Fn(&str) -> Option<&'static str>) -> Option<Self> {
-        let (head, tail) = token.split_once('/')?;
-
-        // The desk itself, which is the one head with no identifier after it —
-        // there being only one desk.
-        if head == "g" {
-            return Some(ControlAddress::Global(GlobalControl::from_token(tail)?));
-        }
-
-        let Some(head) = head.strip_prefix("fx:") else {
-            return Some(ControlAddress::Strip(
-                ControlStrip::from_token(head)?,
-                StripControl::from_token(tail)?,
-            ));
-        };
-
-        let (host, plugin) = head.rsplit_once(':')?;
-
-        Some(ControlAddress::Param(
-            host_from_token(host)?,
-            PluginId::new(plugin.parse().ok()?),
-            keys(tail)?,
-        ))
-    }
-
     /// The strip this names, where it names one.
     #[inline]
     pub fn target(self) -> Option<ControlTarget> {
@@ -314,30 +338,65 @@ impl ControlAddress {
 }
 
 impl fmt::Display for ControlAddress {
-    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.to_token())
+        match *self {
+            ControlAddress::Strip(strip, control) => write!(f, "{strip}/{control}"),
+            ControlAddress::Param(host, plugin, key) => {
+                write!(f, "fx:{}:{plugin}/{key}", host_of(host))
+            }
+            ControlAddress::Global(control) => write!(f, "g/{control}"),
+        }
     }
 }
 
-fn host_token(host: ChainHost) -> String {
+impl FromStr for ControlAddress {
+    type Err = ParseControlError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let (head, tail) = input.split_once('/').ok_or(ParseControlError)?;
+
+        // The desk itself, which is the one head with no identifier after it —
+        // there being only one desk.
+        if head == "g" {
+            return Ok(ControlAddress::Global(tail.parse()?));
+        }
+
+        let Some(head) = head.strip_prefix("fx:") else {
+            return Ok(ControlAddress::Strip(head.parse()?, tail.parse()?));
+        };
+
+        let (host, plugin) = head.rsplit_once(':').ok_or(ParseControlError)?;
+
+        Ok(ControlAddress::Param(
+            host_from(host)?,
+            PluginId::new(id(plugin).ok_or(ParseControlError)?),
+            tail.parse().map_err(|_| ParseControlError)?,
+        ))
+    }
+}
+
+/// A chain host, as the middle of an address. Written by hand rather than by
+/// `Display`, because a `ChainHost` prints itself for a person to read and this
+/// is being parsed back.
+fn host_of(host: ChainHost) -> String {
     match host {
-        ChainHost::Port { id } => format!("p:{}", id.get()),
-        ChainHost::Bus { id } => format!("b:{}", id.get()),
+        ChainHost::Port { id } => format!("p:{id}"),
+        ChainHost::Bus { id } => format!("b:{id}"),
     }
 }
 
-fn host_from_token(token: &str) -> Option<ChainHost> {
-    let (kind, id) = token.split_once(':')?;
+fn host_from(input: &str) -> Result<ChainHost, ParseControlError> {
+    let (kind, raw) = input.split_once(':').ok_or(ParseControlError)?;
+    let raw = id(raw).ok_or(ParseControlError)?;
 
-    Some(match kind {
+    Ok(match kind {
         "p" => ChainHost::Port {
-            id: PortId::new(id.parse().ok()?),
+            id: PortId::new(raw),
         },
         "b" => ChainHost::Bus {
-            id: BusId::new(id.parse().ok()?),
+            id: BusId::new(raw),
         },
-        _ => return None,
+        _ => return Err(ParseControlError),
     })
 }
 
@@ -345,24 +404,18 @@ fn host_from_token(token: &str) -> Option<ChainHost> {
 mod tests {
     use super::*;
 
-    /// No parameter keys, which is what the server passes: it stores a mapping
-    /// and never resolves a plugin descriptor.
-    fn no_keys(_: &str) -> Option<&'static str> {
-        None
-    }
-
-    /// **Every address round-trips through its token.** The token is what a
-    /// stored surface cell and a stored MIDI mapping both hold, so one that did
-    /// not come back is an arrangement silently losing controls on load.
+    /// **Every address round-trips through its text.** That text is what a
+    /// stored surface cell holds and what the DOM carries, so one that did not
+    /// come back is an arrangement silently losing controls on load.
     #[test]
-    fn an_address_round_trips_through_its_token() {
+    fn an_address_round_trips_through_its_text() {
         let cases = [
             ControlAddress::Strip(
                 ControlStrip::Port(Direction::Input, PortId::new(17)),
                 StripControl::Gain,
             ),
             // The same port on the other side of the graph, which is a
-            // different token: the identifier alone would be the same word for
+            // different address: the identifier alone would be the same word for
             // both, and the surface that stored one has to know which side to
             // draw before the port itself has arrived.
             ControlAddress::Strip(
@@ -380,22 +433,82 @@ mod tests {
                 StripControl::Polarity(1),
             ),
             ControlAddress::Global(GlobalControl::MidiPanic),
+            ControlAddress::Param(
+                ChainHost::Port { id: PortId::new(2) },
+                PluginId::new(7),
+                "freq".parse().unwrap(),
+            ),
+            // The deepest key anything has, which is the one that exercises
+            // every part of the grammar `ConfigKey` brings with it.
+            ControlAddress::Param(
+                ChainHost::Bus { id: BusId::new(2) },
+                PluginId::new(7),
+                "band[0].gain".parse().unwrap(),
+            ),
         ];
 
         for address in cases {
-            let token = address.to_token();
+            let text = address.to_string();
 
             assert_eq!(
-                ControlAddress::from_token(&token, no_keys),
-                Some(address),
-                "{token} did not come back as what it was written from"
+                text.parse(),
+                Ok(address),
+                "{text} did not come back as what it was written from"
             );
         }
     }
 
-    /// **A send and a bus are told apart by their tokens**, which is the pair
-    /// most easily confused: both name a bus, and one of them also names the
-    /// port feeding it.
+    /// **An identifier is spelled the way this project spells one**, which is
+    /// the URL-safe base64 it prints as everywhere a person reads one — not a
+    /// decimal number this file invented for itself.
+    #[test]
+    fn an_identifier_is_spelled_as_an_identifier() {
+        let address = ControlAddress::Strip(
+            ControlStrip::Port(Direction::Input, PortId::new(17)),
+            StripControl::Gain,
+        );
+
+        assert_eq!(
+            address.to_string(),
+            format!("pi:{}/gain", PortId::new(17)),
+            "an identifier in an address is not the identifier"
+        );
+    }
+
+    /// **A surface stored by an older build still reads**, decimal identifiers
+    /// and all. An arrangement is somebody's work, and it is not thrown away by
+    /// a build that has changed its mind about spelling.
+    #[test]
+    fn a_decimal_identifier_still_reads() {
+        assert_eq!(
+            "pi:7/gain".parse(),
+            Ok(ControlAddress::Strip(
+                ControlStrip::Port(Direction::Input, PortId::new(7)),
+                StripControl::Gain,
+            ))
+        );
+
+        assert_eq!(
+            "s:3:9/mute".parse(),
+            Ok(ControlAddress::Strip(
+                ControlStrip::Send(BusId::new(3), PortId::new(9)),
+                StripControl::Mute,
+            ))
+        );
+
+        assert_eq!(
+            "fx:p:7:12/mix".parse(),
+            Ok(ControlAddress::Param(
+                ChainHost::Port { id: PortId::new(7) },
+                PluginId::new(12),
+                "mix".parse().unwrap(),
+            ))
+        );
+    }
+
+    /// **A send and a bus are told apart**, which is the pair most easily
+    /// confused: both name a bus, and one of them also names the port feeding
+    /// it.
     #[test]
     fn a_send_is_not_the_bus_it_feeds() {
         let bus = ControlAddress::Strip(ControlStrip::Bus(BusId::new(4)), StripControl::Gain);
@@ -405,17 +518,14 @@ mod tests {
             StripControl::Gain,
         );
 
-        assert_ne!(bus.to_token(), send.to_token());
-        assert_eq!(
-            ControlAddress::from_token(&send.to_token(), no_keys),
-            Some(send)
-        );
+        assert_ne!(bus.to_string(), send.to_string());
+        assert_eq!(send.to_string().parse(), Ok(send));
     }
 
-    /// A token this build cannot read is dropped rather than guessed at.
+    /// Text this build cannot read is refused rather than guessed at.
     #[test]
-    fn an_unreadable_token_is_dropped() {
-        for token in [
+    fn unreadable_text_is_refused() {
+        for text in [
             "",
             "pi:1",
             "pi:1/nonesuch",
@@ -429,34 +539,15 @@ mod tests {
             "/gain",
             "g/nonesuch",
             "g:1/midi-panic",
+            "fx:p:7:12/nonesuch",
+            "fx:x:7:12/mix",
+            "fx:p:7/mix",
         ] {
             assert_eq!(
-                ControlAddress::from_token(token, no_keys),
-                None,
-                "{token} was read as an address"
+                text.parse::<ControlAddress>(),
+                Err(ParseControlError),
+                "{text} was read as an address"
             );
         }
-    }
-
-    /// **A parameter needs a key table, and the server has none.** It stores a
-    /// mapping naming a plugin parameter and never resolves one, so the address
-    /// simply does not parse there — which is the honest answer, rather than an
-    /// address carrying a key nothing can look up.
-    #[test]
-    fn a_parameter_address_needs_somewhere_to_intern_its_key() {
-        let address = ControlAddress::Param(
-            ChainHost::Port { id: PortId::new(2) },
-            PluginId::new(7),
-            "freq",
-        );
-
-        let token = address.to_token();
-
-        assert_eq!(ControlAddress::from_token(&token, no_keys), None);
-
-        assert_eq!(
-            ControlAddress::from_token(&token, |key| (key == "freq").then_some("freq")),
-            Some(address)
-        );
     }
 }
