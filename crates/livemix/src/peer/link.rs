@@ -237,9 +237,21 @@ async fn dial(
             }
         }
 
+        // **What the far end sends, which arrives the other way round.** A
+        // request travels dialling→answering and a broadcast travels back, and
+        // that difference is a fact about websockets rather than about links —
+        // both ends hand the engine the same frame, and nothing under this point
+        // can tell which of the two it came from. See `peer::Carried`.
+        //
+        // Registered per connection rather than once, because `link` is what a
+        // stream is keyed by and a reconnection is a new one: a listener kept
+        // across the gap would file the new socket's runs under the old
+        // conversation.
+        let mut carried = handle.on_broadcast::<peer::Carried>();
+
         // Up, and carrying. Everything below this is signal; the link is done
         // deciding anything.
-        carry(&handle, engine, link, &mut states).await;
+        carry(&handle, engine, link, &mut states, &mut carried).await;
 
         engine.close(link);
         shared.shared().set_peer_state(id, PeerState::Down);
@@ -270,7 +282,7 @@ impl Drop for AbortOnDrop {
 ///
 /// Two milliseconds rather than a quantum: what is carried is coalesced anyway,
 /// so a busy link sends bigger runs rather than more of them.
-const SEND_INTERVAL: Duration = Duration::from_millis(2);
+pub(super) const SEND_INTERVAL: Duration = Duration::from_millis(2);
 
 /// Carry what the engine has for this link, until the link goes.
 async fn carry(
@@ -278,6 +290,7 @@ async fn carry(
     engine: &Arc<crate::network::Engine>,
     link: crate::network::LinkId,
     states: &mut ws::StateListener,
+    carried: &mut ws::Listener<peer::Carried>,
 ) {
     let mut runs = Vec::new();
     let mut ticks = interval(SEND_INTERVAL);
@@ -289,6 +302,29 @@ async fn carry(
     loop {
         tokio::select! {
             _ = ticks.tick() => {}
+            // **What the far end sends, which arrives the other way round.** A
+            // run travels dialling→answering as a request and back as a
+            // broadcast, and that difference is a fact about websockets rather
+            // than about links: both ends hand the engine the same frame, and
+            // nothing under this point can tell which of the two it came from.
+            // See `peer::Carried`.
+            packet = carried.recv() => {
+                let Some(Ok(packet)) = packet else {
+                    // The service is gone, or the socket errored; the state
+                    // listener above is what says which.
+                    continue;
+                };
+
+                // A frame this build cannot read is dropped rather than ending
+                // the link, for the reason the answering end drops one: a run
+                // that could not be decoded must not become a link that stops
+                // carrying.
+                if let Ok(frame) = packet.decode() {
+                    engine.carried(link, &frame);
+                }
+
+                continue;
+            }
             open = states.changed() => match open {
                 Some(state) if state.is_open() => continue,
                 // Closed, or the service is gone. Either way this link is over

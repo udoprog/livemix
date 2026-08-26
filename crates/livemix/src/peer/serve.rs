@@ -25,6 +25,7 @@ use axum::extract::{State, WebSocketUpgrade};
 use axum::response::Response;
 use musli_web::axum08;
 use musli_web::ws;
+use tokio::time::{MissedTickBehavior, interval};
 use tracing::Instrument;
 
 use std::sync::Arc;
@@ -70,19 +71,44 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     .connect()
     .await?;
 
+    // What this end has to send, on the clock the dialling end sends on. **The
+    // same loop seen from the other side**: a websocket's two ends are not the
+    // same shape, so what travels one way as a request travels the other as a
+    // broadcast — and that is the whole of the difference. See `peer::Carried`.
+    let mut runs = Vec::new();
+    let mut ticks = interval(super::link::SEND_INTERVAL);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
     // **Closed when this server is**, which the router cannot do for it: an
     // upgraded socket runs in a task of its own, so a server that has stopped
     // does not take one with it. Invisible for a browser, since the page goes
     // when the server does — and the opposite of invisible for a peer, which
     // went on being told the link was up long after there was nothing at the
     // other end of it. See `web::Closing`.
-    //
-    // Nothing is broadcast on a peer socket yet, which is why the other arm is a
-    // plain drain: a link that has been welcomed has nothing to say until phase
-    // 4 gives it something.
-    let result = tokio::select! {
-        result = server.run() => result.map_err(anyhow::Error::from),
-        _ = closed.wait_for(|closed| *closed) => Ok(()),
+    let result = loop {
+        tokio::select! {
+            result = server.run() => break result.map_err(anyhow::Error::from),
+            _ = closed.wait_for(|closed| *closed) => break Ok(()),
+            _ = ticks.tick() => {
+                engine.outgoing(link, &mut runs);
+
+                for (stream, seq, messages) in runs.drain(..) {
+                    // A socket that has gone is not reported here: `server.run()`
+                    // is the arm that says so, and it says it once rather than
+                    // once per stream.
+                    if server
+                        .broadcast(peer::Frame {
+                            stream,
+                            seq,
+                            messages: &messages[..],
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
     };
 
     // Whatever this socket was carrying belongs to a conversation that has
