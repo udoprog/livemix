@@ -1169,6 +1169,18 @@ impl<'a> SharedState<'a> {
     /// ask again next second rather than to make the mixer wait on it. The
     /// one field, rather than a clone of the clock with its list and its
     /// string in it, because one field is all that thread reads.
+    ///
+    /// **Dead on every platform but one, by construction**, exactly as
+    /// [`SharedState::device_periods`] is: the only reader is
+    /// `windows::Scheduling`, because MMCSS registers whoever *calls* it and so
+    /// is the one grant a thread has to take for itself. Everywhere else the
+    /// control plane promotes the tid it was handed and this is never asked. So
+    /// the `expect` says which platform it is for rather than leaving a warning
+    /// that is always there and therefore never read.
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "read by the MMCSS scheduler alone")
+    )]
     #[inline]
     pub(crate) fn realtime_wanted(&self) -> Option<bool> {
         self.inner
