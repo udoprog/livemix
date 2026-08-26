@@ -179,7 +179,7 @@ impl MidiMapping {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ControlTarget, PortId, StripControl};
+    use crate::{ControlStrip, Direction, PortId, StripControl};
 
     fn no_keys(_: &str) -> Option<&'static str> {
         None
@@ -189,9 +189,7 @@ mod tests {
         MidiMapping {
             device: MidiDeviceId::new(0x1f),
             control: ControlAddress::Strip(
-                ControlTarget::Port {
-                    id: PortId::new(12),
-                },
+                ControlStrip::Port(Direction::Input, PortId::new(12)),
                 StripControl::Gain,
             ),
             trigger: Trigger {

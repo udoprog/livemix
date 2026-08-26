@@ -1718,6 +1718,52 @@ mod tests {
         }
     }
 
+    /// **The server spells a control the same way**, which is the whole of what
+    /// makes a MIDI mapping work: the browser writes the token, the server
+    /// parses it to move the mix with nobody watching, and the server writes it
+    /// back for the browser to recognize. Three hand-offs, one word, and two
+    /// copies of the codec — [`ControlAddress`] here, [`api::ControlAddress`]
+    /// there — which is the pair this keeps in step.
+    ///
+    /// Both directions, because both happen. A token that parses one way and
+    /// spells itself another is a mapping learned onto a fader and stored
+    /// against nothing.
+    #[test]
+    fn the_server_reads_and_writes_the_same_token() {
+        let strips = [
+            StripTarget::Port(Direction::Input, PortId::new(7)),
+            StripTarget::Port(Direction::Output, PortId::new(7)),
+            StripTarget::Send(BusId::new(3), PortId::new(7)),
+            StripTarget::Bus(BusId::new(3)),
+            StripTarget::Dca(DcaId::new(2)),
+        ];
+
+        let controls = [
+            StripControl::Gain,
+            StripControl::Mute,
+            StripControl::Solo,
+            StripControl::SoloSafe,
+            StripControl::Trim,
+            StripControl::Balance,
+            StripControl::Polarity(1),
+            StripControl::Analyze,
+            StripControl::Tap,
+            StripControl::Monitor,
+            StripControl::Record,
+        ];
+
+        for strip in strips {
+            for control in controls {
+                let token = ControlAddress::Strip(strip, control).to_token();
+
+                let there = api::ControlAddress::from_token(&token, |_| None)
+                    .unwrap_or_else(|| panic!("the server cannot read {token}"));
+
+                assert_eq!(there.to_token(), token, "the server respells {token}");
+            }
+        }
+    }
+
     /// A parameter key holds punctuation, and one of them holds a bracketed
     /// index. `/` is the one character it never holds, which is what makes a
     /// single split enough however the key is spelled.

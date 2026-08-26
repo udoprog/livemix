@@ -40,7 +40,78 @@ use core::fmt;
 
 use musli::{Decode, Encode};
 
-use crate::{BusId, ChainHost, ControlTarget, DcaId, PluginId, PortId};
+use crate::{BusId, ChainHost, ControlTarget, DcaId, Direction, PluginId, PortId};
+
+/// The strip an address names, as the *token* spells one.
+///
+/// **Not [`ControlTarget`], and the difference is the direction a port is on.**
+/// A `PortId` is unique across both sides of the graph, so a fader does not need
+/// the side to be moved, and `ControlTarget` rightly does not carry one. A
+/// *token* does, because a token has to read back into an address without asking
+/// the model anything — the surface holding one has to draw the cell before the
+/// port it names has necessarily arrived, and one that could not say which side
+/// it was on would be a cell dropped from a stored arrangement.
+///
+/// So this is the addressing type and `ControlTarget` is the acting one, and
+/// [`ControlStrip::target`] is the one-way door between them. It is also what
+/// keeps the browser's copy of this codec spelling the same words: the surface's
+/// own strip type carries the direction, and a mapping learned in a browser and
+/// acted on by the server is one token crossing between the two.
+/// Not `Encode`/`Decode`, for the reason [`ControlAddress`] is not: the token is
+/// this type's wire and storage form, and a second encoding beside it would be
+/// a second spelling to keep in step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ControlStrip {
+    Port(Direction, PortId),
+    /// One port's send into one bus.
+    Send(BusId, PortId),
+    Bus(BusId),
+    Dca(DcaId),
+}
+
+impl ControlStrip {
+    /// What the mixer knows this strip as.
+    #[inline]
+    pub fn target(self) -> ControlTarget {
+        match self {
+            ControlStrip::Port(_, id) => ControlTarget::Port { id },
+            ControlStrip::Send(bus, port) => ControlTarget::BusInput { bus, port },
+            ControlStrip::Bus(id) => ControlTarget::Bus { id },
+            ControlStrip::Dca(id) => ControlTarget::Dca { id },
+        }
+    }
+
+    /// The head of a token, before the `/`.
+    pub fn to_token(self) -> String {
+        match self {
+            ControlStrip::Port(Direction::Input, id) => format!("pi:{}", id.get()),
+            ControlStrip::Port(Direction::Output, id) => format!("po:{}", id.get()),
+            ControlStrip::Send(bus, port) => format!("s:{}:{}", bus.get(), port.get()),
+            ControlStrip::Bus(id) => format!("b:{}", id.get()),
+            ControlStrip::Dca(id) => format!("d:{}", id.get()),
+        }
+    }
+
+    pub fn from_token(token: &str) -> Option<Self> {
+        let (kind, rest) = token.split_once(':')?;
+
+        Some(match kind {
+            "pi" => ControlStrip::Port(Direction::Input, PortId::new(rest.parse().ok()?)),
+            "po" => ControlStrip::Port(Direction::Output, PortId::new(rest.parse().ok()?)),
+            "b" => ControlStrip::Bus(BusId::new(rest.parse().ok()?)),
+            "d" => ControlStrip::Dca(DcaId::new(rest.parse().ok()?)),
+            "s" => {
+                let (bus, port) = rest.split_once(':')?;
+
+                ControlStrip::Send(
+                    BusId::new(bus.parse().ok()?),
+                    PortId::new(port.parse().ok()?),
+                )
+            }
+            _ => return None,
+        })
+    }
+}
 
 /// Which control of a strip, given the strip.
 ///
@@ -144,7 +215,7 @@ impl StripControl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ControlAddress {
     /// One control of one strip.
-    Strip(ControlTarget, StripControl),
+    Strip(ControlStrip, StripControl),
     /// One parameter of one effect.
     ///
     /// The descriptor is deliberately *not* held: which one a key means is a
@@ -160,8 +231,8 @@ impl ControlAddress {
     /// The one spelling of this address; see the module docs for its jobs.
     pub fn to_token(self) -> String {
         match self {
-            ControlAddress::Strip(target, control) => {
-                format!("{}/{}", target_token(target), control.to_token())
+            ControlAddress::Strip(strip, control) => {
+                format!("{}/{}", strip.to_token(), control.to_token())
             }
             ControlAddress::Param(host, plugin, key) => {
                 format!("fx:{}:{}/{key}", host_token(host), plugin.get())
@@ -181,7 +252,7 @@ impl ControlAddress {
 
         let Some(head) = head.strip_prefix("fx:") else {
             return Some(ControlAddress::Strip(
-                target_from_token(head)?,
+                ControlStrip::from_token(head)?,
                 StripControl::from_token(tail)?,
             ));
         };
@@ -199,7 +270,7 @@ impl ControlAddress {
     #[inline]
     pub fn target(self) -> Option<ControlTarget> {
         match self {
-            ControlAddress::Strip(target, _) => Some(target),
+            ControlAddress::Strip(strip, _) => Some(strip.target()),
             ControlAddress::Param(..) => None,
         }
     }
@@ -210,46 +281,6 @@ impl fmt::Display for ControlAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.to_token())
     }
-}
-
-/// A strip, as the head of a token.
-///
-/// The direction a port is on is deliberately absent. A `PortId` is unique
-/// across both sides of the graph, so carrying the side as well would be a
-/// second spelling of the same port — and two spellings is one of them being
-/// wrong the day something is looked up by the other.
-fn target_token(target: ControlTarget) -> String {
-    match target {
-        ControlTarget::Port { id } => format!("p:{}", id.get()),
-        ControlTarget::BusInput { bus, port } => format!("s:{}:{}", bus.get(), port.get()),
-        ControlTarget::Bus { id } => format!("b:{}", id.get()),
-        ControlTarget::Dca { id } => format!("d:{}", id.get()),
-    }
-}
-
-fn target_from_token(token: &str) -> Option<ControlTarget> {
-    let (kind, rest) = token.split_once(':')?;
-
-    Some(match kind {
-        "p" => ControlTarget::Port {
-            id: PortId::new(rest.parse().ok()?),
-        },
-        "b" => ControlTarget::Bus {
-            id: BusId::new(rest.parse().ok()?),
-        },
-        "d" => ControlTarget::Dca {
-            id: DcaId::new(rest.parse().ok()?),
-        },
-        "s" => {
-            let (bus, port) = rest.split_once(':')?;
-
-            ControlTarget::BusInput {
-                bus: BusId::new(bus.parse().ok()?),
-                port: PortId::new(port.parse().ok()?),
-            }
-        }
-        _ => return None,
-    })
 }
 
 fn host_token(host: ChainHost) -> String {
@@ -290,25 +321,25 @@ mod tests {
     fn an_address_round_trips_through_its_token() {
         let cases = [
             ControlAddress::Strip(
-                ControlTarget::Port {
-                    id: PortId::new(17),
-                },
+                ControlStrip::Port(Direction::Input, PortId::new(17)),
+                StripControl::Gain,
+            ),
+            // The same port on the other side of the graph, which is a
+            // different token: the identifier alone would be the same word for
+            // both, and the surface that stored one has to know which side to
+            // draw before the port itself has arrived.
+            ControlAddress::Strip(
+                ControlStrip::Port(Direction::Output, PortId::new(17)),
                 StripControl::Gain,
             ),
             ControlAddress::Strip(
-                ControlTarget::BusInput {
-                    bus: BusId::new(3),
-                    port: PortId::new(9),
-                },
+                ControlStrip::Send(BusId::new(3), PortId::new(9)),
                 StripControl::Mute,
             ),
+            ControlAddress::Strip(ControlStrip::Bus(BusId::new(2)), StripControl::Record),
+            ControlAddress::Strip(ControlStrip::Dca(DcaId::new(5)), StripControl::Solo),
             ControlAddress::Strip(
-                ControlTarget::Bus { id: BusId::new(2) },
-                StripControl::Record,
-            ),
-            ControlAddress::Strip(ControlTarget::Dca { id: DcaId::new(5) }, StripControl::Solo),
-            ControlAddress::Strip(
-                ControlTarget::Port { id: PortId::new(1) },
+                ControlStrip::Port(Direction::Input, PortId::new(1)),
                 StripControl::Polarity(1),
             ),
         ];
@@ -329,14 +360,10 @@ mod tests {
     /// port feeding it.
     #[test]
     fn a_send_is_not_the_bus_it_feeds() {
-        let bus =
-            ControlAddress::Strip(ControlTarget::Bus { id: BusId::new(4) }, StripControl::Gain);
+        let bus = ControlAddress::Strip(ControlStrip::Bus(BusId::new(4)), StripControl::Gain);
 
         let send = ControlAddress::Strip(
-            ControlTarget::BusInput {
-                bus: BusId::new(4),
-                port: PortId::new(4),
-            },
+            ControlStrip::Send(BusId::new(4), PortId::new(4)),
             StripControl::Gain,
         );
 
@@ -352,10 +379,14 @@ mod tests {
     fn an_unreadable_token_is_dropped() {
         for token in [
             "",
-            "p:1",
-            "p:1/nonesuch",
+            "pi:1",
+            "pi:1/nonesuch",
             "q:1/gain",
-            "p:notanumber/gain",
+            "pi:notanumber/gain",
+            // A port with no side to it. There is no such thing here, and
+            // guessing at one would be a mapping onto whichever port happened
+            // to share the number.
+            "p:1/gain",
             "s:1/gain",
             "/gain",
         ] {

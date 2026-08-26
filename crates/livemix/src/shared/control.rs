@@ -60,12 +60,13 @@ impl SharedState<'_> {
     /// that has since been removed, or against one that never carried that
     /// control. It moves nothing rather than moving something else.
     pub(crate) fn control_position(&self, address: ControlAddress) -> Option<(i32, (i32, i32))> {
-        let ControlAddress::Strip(target, control) = address else {
+        let ControlAddress::Strip(strip, control) = address else {
             // See `apply_control`: a plugin parameter's range is a fact about
             // its descriptor, and the descriptor tables are the browser's.
             return None;
         };
 
+        let target = strip.target();
         let fader = self.fader_of(target)?;
 
         Some(match control {
@@ -135,12 +136,14 @@ impl SharedState<'_> {
     /// made against a strip that has since changed, and there is nobody at the
     /// far end of a MIDI cable to tell.
     pub(crate) fn apply_control(&self, address: ControlAddress, position: i32) {
-        let ControlAddress::Strip(target, control) = address else {
+        let ControlAddress::Strip(strip, control) = address else {
             // A plugin parameter is not resolvable here yet: what a key means is
             // a fact about the plugin's *descriptor*, and the descriptor tables
             // live in the browser. See the module docs.
             return;
         };
+
+        let target = strip.target();
 
         match control {
             StripControl::Gain => {
@@ -263,7 +266,7 @@ fn trim_to_gain(knob: i32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use api::{ControlAddress, ControlTarget, StripControl};
+    use api::{ControlAddress, ControlStrip, StripControl};
 
     use crate::config::Config;
     use crate::shared::Shared;
@@ -279,7 +282,7 @@ mod tests {
 
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
-        let target = ControlTarget::Port { id: port };
+        let target = ControlStrip::Port(api::Direction::Input, port);
 
         // Full travel, which is unity.
         state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 1000);
@@ -309,7 +312,7 @@ mod tests {
 
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
-        let target = ControlTarget::Port { id: port };
+        let target = ControlStrip::Port(api::Direction::Input, port);
 
         state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 500);
         state.apply_control(ControlAddress::Strip(target, StripControl::Mute), 1);
@@ -340,7 +343,7 @@ mod tests {
 
         state.add_bus(api::Kind::Stereo, api::Signal::Audio);
         let bus = *state.buses().lock().keys().next().unwrap();
-        let target = ControlTarget::Bus { id: bus };
+        let target = ControlStrip::Bus(bus);
 
         let before = state.buses().lock()[&bus].state.gain;
 

@@ -75,7 +75,7 @@ pub use self::graph::{GlobalId, GraphNode, GraphPort, Periods, Props, Role};
 pub mod fader;
 
 mod control;
-pub use self::control::{ControlAddress, StripControl};
+pub use self::control::{ControlAddress, ControlStrip, StripControl};
 
 mod midi_device;
 pub use self::midi_device::{MidiDevice, MidiRole};
