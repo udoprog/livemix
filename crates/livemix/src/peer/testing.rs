@@ -120,6 +120,69 @@ impl Machine {
         })
     }
 
+    /// Put a MIDI port on this desk, and answer what it is called.
+    ///
+    /// The name rather than the identifier, because the name is what crosses: an
+    /// offer carries the offering end's own word for a port, and the far end has
+    /// no way to say anything about the identifier behind it. Which is the whole
+    /// point — a test that looked one up by identifier would be reaching across
+    /// a boundary the feature does not have.
+    pub(crate) fn add_midi_port(&self, direction: api::Direction) -> String {
+        let state = self.shared.shared();
+        state.add_port(direction, api::Kind::Mono, api::Signal::Midi);
+
+        let ports = state.ports().lock();
+
+        ports
+            .values()
+            .filter(|port| port.direction == direction)
+            .max_by_key(|port| port.order)
+            .map(|port| port.name.clone())
+            .expect("a port that was just added")
+    }
+
+    /// Which stream one of *this* machine's own ports is offered on, by name.
+    ///
+    /// `None` until the offer has been made, which is what a test waits on: an
+    /// offer goes out on the link's own clock rather than when the port appears.
+    pub(crate) fn offered_as(&self, name: &str) -> Option<crate::network::Stream> {
+        let state = self.shared.shared();
+        let ports = state.ports().lock();
+
+        let port = ports
+            .values()
+            .find(|port| port.name == name)
+            .map(|port| port.id)?;
+
+        drop(ports);
+
+        self.engine
+            .own()
+            .into_iter()
+            .find(|&(_, held, _)| held == port)
+            .map(|(stream, ..)| stream)
+    }
+
+    /// Which stream a port the *far* end offered arrived on, by the name it was
+    /// offered under.
+    ///
+    /// Found the way the thing that wires one finds it: a port in the patchbay,
+    /// matched on what it says about itself, turned into a stream by the engine.
+    /// A test that reached into the tables directly would be testing a lookup
+    /// nothing uses.
+    pub(crate) fn heard_as(&self, name: &str) -> Option<crate::network::Stream> {
+        let state = self.shared.shared();
+        let ports = state.graph_ports().lock();
+
+        let id = ports
+            .values()
+            .find(|port| port.name() == Some(name))
+            .map(|port| port.id)?;
+
+        drop(ports);
+        self.engine.stream_at(id)
+    }
+
     /// What this machine is, as the machines it is joined to know it.
     pub(crate) fn machine(&self) -> Option<api::MachineId> {
         self.shared.shared().peer_config().machine
@@ -255,7 +318,14 @@ impl Joined {
 
 #[cfg(test)]
 mod tests {
-    use super::Joined;
+    use super::{Joined, until};
+
+    /// Everything one handover has to hand over.
+    fn drained(rx: &mut crate::network::Receiver) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        rx.drain(&mut |message| out.push(message.to_vec()));
+        out
+    }
 
     /// **Two machines greet each other over a real socket.** The harness's own
     /// test, and the floor everything else here stands on: if this fails,
@@ -271,5 +341,133 @@ mod tests {
         assert!(joined.dialling.machine().is_some());
         assert!(joined.answering.machine().is_some());
         assert_ne!(joined.dialling.machine(), joined.answering.machine());
+    }
+
+    /// **A run put in one end comes out the other, over a socket.** The
+    /// conversation rather than the pieces: the pieces are covered, and what
+    /// this says is that they happen in an order that works — which is the only
+    /// thing a socket adds and the only thing a direct call cannot get wrong.
+    ///
+    /// Read through the seam the bridge reads through, deliberately. The sending
+    /// end takes the writing half of its own offer and the receiving end claims
+    /// the reading half of what it heard, which is what the control plane does
+    /// on each side; a test that reached into the tables would be asserting a
+    /// path nothing takes.
+    #[tokio::test]
+    async fn a_run_crosses_a_real_socket() {
+        let joined = Joined::start().await.expect("two machines");
+
+        // Something to offer. A port on the desk is the whole gesture: an offer
+        // is one of this desk's own ports, so nothing else has to be said.
+        let name = joined.dialling.add_midi_port(api::Direction::Output);
+
+        // The offer goes out on the link's own clock rather than when the port
+        // appears, so both ends are waited for.
+        let mine = {
+            let machine = &joined.dialling;
+            let name = name.clone();
+            move || machine.offered_as(&name).is_some()
+        };
+
+        until("the port to be offered", mine).await;
+
+        let theirs = {
+            let machine = &joined.answering;
+            let name = name.clone();
+            move || machine.heard_as(&name).is_some()
+        };
+
+        until("the offer to be heard", theirs).await;
+
+        let ours = joined.dialling.offered_as(&name).expect("an offer");
+        let far = joined.answering.heard_as(&name).expect("what was heard");
+
+        // **The two ends name the same pipe differently and that is correct.**
+        // Each numbers what it offers, so the receiving end holds it under
+        // "theirs" — and reading the two as one number is the failure the flag
+        // on every frame exists to prevent.
+        assert_eq!(ours.offered, crate::network::Offered::Here);
+        assert_eq!(far.offered, crate::network::Offered::There);
+        assert_eq!(ours.stream, far.stream);
+
+        let mut tx = joined
+            .dialling
+            .engine
+            .write(ours)
+            .expect("somewhere to write");
+        let mut rx = joined
+            .answering
+            .engine
+            .claim(far)
+            .expect("something to read");
+
+        assert!(tx.send(&[0x90, 60, 100]));
+        assert!(tx.send(&[0x80, 60, 0]));
+
+        let mut got = Vec::new();
+
+        until("the run to arrive", || {
+            got.extend(drained(&mut rx));
+            got.len() == 2
+        })
+        .await;
+
+        assert_eq!(got, [vec![0x90, 60, 100], vec![0x80, 60, 0]]);
+    }
+
+    /// **And the other way round, with neither end configured as the sender.** A
+    /// link is symmetric once it is up, and a test that carried one direction is
+    /// one a half-built implementation passes — which is the whole risk on a
+    /// path where the two ends are not the same shape underneath.
+    #[tokio::test]
+    async fn a_run_crosses_the_other_way() {
+        let joined = Joined::start().await.expect("two machines");
+
+        // Offered by the end that *answered*, which is the end with no row for
+        // the machine it is talking to and the end that can only broadcast.
+        let name = joined.answering.add_midi_port(api::Direction::Output);
+
+        let mine = {
+            let machine = &joined.answering;
+            let name = name.clone();
+            move || machine.offered_as(&name).is_some()
+        };
+
+        until("the port to be offered", mine).await;
+
+        let theirs = {
+            let machine = &joined.dialling;
+            let name = name.clone();
+            move || machine.heard_as(&name).is_some()
+        };
+
+        until("the offer to be heard", theirs).await;
+
+        let ours = joined.answering.offered_as(&name).expect("an offer");
+        let far = joined.dialling.heard_as(&name).expect("what was heard");
+
+        let mut tx = joined
+            .answering
+            .engine
+            .write(ours)
+            .expect("somewhere to write");
+
+        let mut rx = joined
+            .dialling
+            .engine
+            .claim(far)
+            .expect("something to read");
+
+        assert!(tx.send(&[0xb0, 7, 64]));
+
+        let mut got = Vec::new();
+
+        until("the run to arrive", || {
+            got.extend(drained(&mut rx));
+            !got.is_empty()
+        })
+        .await;
+
+        assert_eq!(got, [vec![0xb0, 7, 64]]);
     }
 }

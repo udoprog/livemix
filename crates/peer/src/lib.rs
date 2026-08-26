@@ -345,6 +345,13 @@ pub struct Frame<'de> {
     /// disagreement instead.
     pub seq: u64,
     /// The messages, length-prefixed and back to back.
+    ///
+    /// **Bytes, said out loud.** Without this a slice of `u8` encodes as a
+    /// *sequence* of numbers and decodes expecting bytes, which is a frame that
+    /// never reads back — and one that fails at the far end, where nothing was
+    /// looking. It also costs a tag per byte on a path whose whole purpose is
+    /// that what crosses is what is already in the buffer.
+    #[musli(bytes)]
     pub messages: &'de [u8],
 }
 
@@ -555,6 +562,7 @@ pub struct Says<'de> {
     /// what a counter is for and what a clock is not.
     pub seq: u64,
     /// The messages, length-prefixed and back to back, exactly as a frame's are.
+    #[musli(bytes)]
     pub messages: &'de [u8],
 }
 
@@ -570,6 +578,7 @@ pub struct Tells<'de> {
     /// driving it is naming something over there.
     pub device: DeviceId,
     pub seq: u64,
+    #[musli(bytes)]
     pub messages: &'de [u8],
 }
 
@@ -790,6 +799,61 @@ mod tests {
         // joined and cannot be subscribed to, which is the honest answer rather
         // than a name invented here that would change on the next reconnection.
         assert_eq!(hello.machine, None);
+    }
+
+    /// **A run reads back as the bytes that went into it.**
+    ///
+    /// This is the test that was missing, and what was missing with it was a
+    /// link that could carry anything at all: without `#[musli(bytes)]` a slice
+    /// of `u8` encodes as a *sequence of numbers* and decodes expecting bytes,
+    /// so every frame failed to read at the far end — where nothing was looking,
+    /// because a message that will not decode is dropped rather than answered.
+    ///
+    /// It survived the whole feature because nothing ever carried signal over a
+    /// real socket: the pieces were tested by handing one end's output to the
+    /// other end's input, and the browser suite runs without a cycle to produce
+    /// any. Asserted here, on the type, so that the next field carrying a run
+    /// cannot quietly acquire the same fault.
+    #[test]
+    fn a_run_reads_back_as_the_bytes_that_went_in() {
+        let messages: &[u8] = &[3, 0, 0x90, 60, 100];
+
+        let frame = Frame {
+            stream: StreamId::new(7),
+            mine: true,
+            seq: 1,
+            messages,
+        };
+
+        let bytes = musli::descriptive::to_vec(&frame).expect("a frame encodes");
+        let back: Frame<'_> = musli::descriptive::from_slice(&bytes).expect("a frame decodes");
+
+        assert_eq!(back.stream, frame.stream);
+        assert_eq!(back.mine, frame.mine);
+        assert_eq!(back.seq, frame.seq);
+        assert_eq!(back.messages, messages);
+
+        // The other two that carry one, for the same reason: a device's run and
+        // what a driver tells it are the same shape and the same trap.
+        let says = Says {
+            device: DeviceId::new(2),
+            seq: 4,
+            messages,
+        };
+
+        let bytes = musli::descriptive::to_vec(&says).expect("it encodes");
+        let back: Says<'_> = musli::descriptive::from_slice(&bytes).expect("it decodes");
+        assert_eq!(back.messages, messages);
+
+        let tells = Tells {
+            device: DeviceId::new(2),
+            seq: 4,
+            messages,
+        };
+
+        let bytes = musli::descriptive::to_vec(&tells).expect("it encodes");
+        let back: Tells<'_> = musli::descriptive::from_slice(&bytes).expect("it decodes");
+        assert_eq!(back.messages, messages);
     }
 
     /// A version round-trips through what a person reads and types, which is
