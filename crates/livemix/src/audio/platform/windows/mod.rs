@@ -146,6 +146,11 @@ pub(crate) struct AudioBackend<'a> {
     /// answered, so a run of device events is one question rather than one
     /// each.
     describing: bool,
+    /// Whether the answer, when it comes, is a reason to patch the desk again
+    /// whatever it says: an endpoint arrived, went, or became the default. A
+    /// property change is not, unless the answer shows something moved. See
+    /// [`notify::Change`].
+    describe_repatch: bool,
     /// As [`AudioBackend::quantum`], for what each device was asked for in its
     /// own right.
     ///
@@ -203,6 +208,7 @@ impl<'a> AudioBackend<'a> {
             client,
             opener,
             describing: false,
+            describe_repatch: false,
             // Nothing has been opened, so nothing has been opened at a size or a
             // rate.
             quantum: None,
@@ -333,9 +339,11 @@ impl<'a> AudioBackend<'a> {
                 // what it is now is a round of activations and is the opener's,
                 // and publishing the answer allocates and takes locks and
                 // happens here when it arrives.
-                if changed.take() {
-                    tracing::debug!("Audio devices changed");
-                    repatch |= self.describe();
+                let change = changed.take();
+
+                if change.any() {
+                    tracing::debug!(?change, "Audio devices changed");
+                    repatch |= self.describe(change.endpoints);
                 }
 
                 // What the opener has finished since the last wake: a stream
@@ -369,15 +377,18 @@ impl<'a> AudioBackend<'a> {
                         }
                         Response::Described(Ok(described)) => {
                             self.describing = false;
-                            self.publisher.publish(self.client, &described);
+                            let moved = self.publisher.publish(self.client, &described);
 
                             // A device arriving is a rule that may now match
                             // something, and one leaving is a binding that has
-                            // to come down.
-                            repatch = true;
+                            // to come down; a property that changed is neither
+                            // unless the patchbay shows something a rule could
+                            // see has moved.
+                            repatch |= moved || std::mem::take(&mut self.describe_repatch);
                         }
                         Response::Described(Err(error)) => {
                             self.describing = false;
+                            self.describe_repatch = false;
 
                             // Reported, not fatal: the patchbay being briefly
                             // out of date is worth less than the cycle that is
@@ -1110,10 +1121,14 @@ impl<'a> AudioBackend<'a> {
     ///
     /// One question at a time: a run of device events — plugging in a headset
     /// is several — is answered by one walk, since the walk reads the machine
-    /// as it stands when it runs. Where the helper has gone the walk is done
-    /// here, as it was before there was one, and the caller is told so it can
-    /// repatch at once rather than on an answer that is not coming.
-    fn describe(&mut self) -> bool {
+    /// as it stands when it runs. `repatch` is whether the answer is a reason
+    /// to patch the desk again whatever it shows, which any event in the run
+    /// can make true. Where the helper has gone the walk is done here, as it
+    /// was before there was one, and the caller is told so it can repatch at
+    /// once rather than on an answer that is not coming.
+    fn describe(&mut self, repatch: bool) -> bool {
+        self.describe_repatch |= repatch;
+
         if self.describing {
             return false;
         }
@@ -1128,12 +1143,12 @@ impl<'a> AudioBackend<'a> {
 
                 match Stream::describe_all(&self.devices) {
                     Ok(described) => {
-                        self.publisher.publish(self.client, &described);
-                        true
+                        let moved = self.publisher.publish(self.client, &described);
+                        moved || std::mem::take(&mut self.describe_repatch)
                     }
                     Err(error) => {
                         tracing::warn!("Could not describe the endpoints: {error:#}");
-                        false
+                        std::mem::take(&mut self.describe_repatch)
                     }
                 }
             }

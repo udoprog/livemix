@@ -389,7 +389,9 @@ impl Publisher {
     /// them is a round of activations and RPCs per endpoint and is done off the
     /// audio thread; see `Stream::describe_all` and `opener`. Publishing is the
     /// half that touches shared state, and stays here.
-    pub(super) fn publish(&mut self, client: &SharedClient, endpoints: &[Described]) {
+    ///
+    /// Answers whether anything in the patchbay is different for it.
+    pub(super) fn publish(&mut self, client: &SharedClient, endpoints: &[Described]) -> bool {
         let shared = client.shared();
 
         let mut nodes = BTreeMap::new();
@@ -418,7 +420,21 @@ impl Publisher {
             };
 
             for &loopback in published {
-                let (node, described) = describe(endpoint, loopback, &mut self.ids);
+                let (mut node, described) = describe(endpoint, loopback, &mut self.ids);
+
+                // **What the device is running carries across a republish.**
+                // It was put on the node by the binding pass, and a device
+                // event does not close the stream it is about — so a node
+                // rebuilt without it would take the reading off the page until
+                // the next repatch, and would count as a change on every
+                // republish whether or not the machine had moved.
+                if let Some(was) = self.nodes.get(&node.id) {
+                    for key in [api::graph::period::RUNNING, api::graph::period::BUFFER] {
+                        if let Some(value) = was.props.get(key) {
+                            node.props.insert(key, value);
+                        }
+                    }
+                }
 
                 nodes.insert(node.id, node.clone());
 
@@ -447,8 +463,16 @@ impl Publisher {
             shared.remove_graph_node(*id);
         }
 
+        // Whether the patchbay is any different for the walk, which is what
+        // decides whether the desk has to be patched again: a device event
+        // that changed nothing a rule could see — a property somebody's driver
+        // rewrites on a timer — is not a reason to rebuild the set.
+        let moved = nodes != self.nodes || ports != self.ports;
+
         self.nodes = nodes;
         self.ports = ports;
+
+        moved
     }
 }
 

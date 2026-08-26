@@ -34,7 +34,7 @@
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use anyhow::{Context, Result};
 use windows_sys::Win32::Foundation::{HANDLE, PROPERTYKEY, S_OK};
@@ -48,25 +48,61 @@ const IID: GUID = GUID::from_u128(0x7991eec9_7e89_4d85_8390_6c703cec60c0);
 
 /// What a callback leaves behind for the audio thread to find.
 ///
-/// One flag rather than a queue of what changed: every one of the five
-/// notifications means the same thing to livemix — *the set of endpoints is not
-/// what you last looked at* — and the answer to all of them is to look again. A
-/// queue would let livemix act on a device that had already gone by the time the
-/// entry was read.
+/// Two bits rather than a queue of what changed. Every notification means *the
+/// machine is not what you last looked at* and is answered by looking again; a
+/// queue would let livemix act on a device that had already gone by the time
+/// the entry was read. But not every one of them means the *set of endpoints*
+/// moved: a property changing is a name edited or a format moved, and on some
+/// USB drivers a steady trickle of neither, and answering each of those with a
+/// whole repatch — every binding worked out again, the wait rebuilt — was
+/// rebuilding the desk for a device that had not gone anywhere. So what is
+/// remembered is which kind, and a property change repatches only where the
+/// look shows something a rule could see has moved.
 #[derive(Default)]
 pub(super) struct Changed {
-    flag: AtomicBool,
+    bits: AtomicU8,
+}
+
+/// What kind of change was noticed since the last look. See [`Changed`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Change {
+    /// An endpoint arrived, went, changed state, or became the default: the
+    /// set is different and the desk has to be patched again.
+    pub(super) endpoints: bool,
+    /// A property of an endpoint changed. A format changed under a running
+    /// stream is one of these, and it is why it is not ignored: an endpoint
+    /// that is still there but is now mixing at another rate is a stream that
+    /// has to be reopened — which the look, and only the look, can tell.
+    pub(super) properties: bool,
+}
+
+impl Change {
+    /// Whether anything at all was noticed.
+    pub(super) fn any(self) -> bool {
+        self.endpoints || self.properties
+    }
 }
 
 impl Changed {
-    /// Take the flag, answering whether anything had happened since it was last
-    /// taken.
+    const ENDPOINTS: u8 = 1;
+    const PROPERTIES: u8 = 2;
+
+    /// Take what has happened since it was last taken.
     ///
     /// Cleared before the caller acts on it, never after: a notification landing
     /// mid-pass then costs one extra look rather than being swallowed by the pass
     /// that had already read past it.
-    pub(super) fn take(&self) -> bool {
-        self.flag.swap(false, Ordering::AcqRel)
+    pub(super) fn take(&self) -> Change {
+        let bits = self.bits.swap(0, Ordering::AcqRel);
+
+        Change {
+            endpoints: bits & Self::ENDPOINTS != 0,
+            properties: bits & Self::PROPERTIES != 0,
+        }
+    }
+
+    fn mark(&self, bit: u8) {
+        self.bits.fetch_or(bit, Ordering::Release);
     }
 }
 
@@ -216,11 +252,11 @@ unsafe extern "system" fn release(this: *mut c_void) -> u32 {
 /// # Safety
 ///
 /// `this` must be a live [`Client`].
-unsafe fn disturbed(this: *mut c_void) -> HRESULT {
+unsafe fn disturbed(this: *mut c_void, bit: u8) -> HRESULT {
     // SAFETY: The caller promises a live object.
     let client = unsafe { client(this) };
 
-    client.changed.flag.store(true, Ordering::Release);
+    client.changed.mark(bit);
 
     // Ordered after the flag, so a backend woken by this cannot look before the
     // reason to look is visible to it.
@@ -236,17 +272,17 @@ unsafe fn disturbed(this: *mut c_void) -> HRESULT {
 
 unsafe extern "system" fn on_device_state_changed(this: *mut c_void, _: PCWSTR, _: u32) -> HRESULT {
     // SAFETY: Reached through the vtable of a live object.
-    unsafe { disturbed(this) }
+    unsafe { disturbed(this, Changed::ENDPOINTS) }
 }
 
 unsafe extern "system" fn on_device_added(this: *mut c_void, _: PCWSTR) -> HRESULT {
     // SAFETY: As above.
-    unsafe { disturbed(this) }
+    unsafe { disturbed(this, Changed::ENDPOINTS) }
 }
 
 unsafe extern "system" fn on_device_removed(this: *mut c_void, _: PCWSTR) -> HRESULT {
     // SAFETY: As above.
-    unsafe { disturbed(this) }
+    unsafe { disturbed(this, Changed::ENDPOINTS) }
 }
 
 unsafe extern "system" fn on_default_device_changed(
@@ -255,8 +291,11 @@ unsafe extern "system" fn on_default_device_changed(
     _: i32,
     _: PCWSTR,
 ) -> HRESULT {
+    // The set is the same, but which of them the desk prefers as its clock is
+    // not; see `AudioBackend::clock_candidates`.
+    //
     // SAFETY: As above.
-    unsafe { disturbed(this) }
+    unsafe { disturbed(this, Changed::ENDPOINTS) }
 }
 
 unsafe extern "system" fn on_property_value_changed(
@@ -265,11 +304,12 @@ unsafe extern "system" fn on_property_value_changed(
     _: PROPERTYKEY,
 ) -> HRESULT {
     // A format changed under a running stream is one of these, and it is why this
-    // is not filtered down to arrivals and removals: an endpoint that is still
-    // there but is now mixing at another rate is a stream that has to be reopened.
+    // is not ignored: an endpoint that is still there but is now mixing at
+    // another rate is a stream that has to be reopened. See [`Change`] for why
+    // it is told apart from an arrival.
     //
     // SAFETY: As above.
-    unsafe { disturbed(this) }
+    unsafe { disturbed(this, Changed::PROPERTIES) }
 }
 
 /// A registration, unregistered when it goes.
@@ -508,8 +548,15 @@ mod tests {
             },
         ];
 
-        for (at, call) in calls.iter().enumerate() {
-            assert!(!changed.take(), "slot {at} began with the flag already set");
+        // Which kind each slot is: the first four move the set of endpoints,
+        // the last is a property of one.
+        let kinds = [true, true, true, true, false];
+
+        for (at, (call, endpoints)) in calls.iter().zip(kinds).enumerate() {
+            assert!(
+                !changed.take().any(),
+                "slot {at} began with the flag already set"
+            );
 
             // SAFETY: The event is ours and live for this test.
             unsafe {
@@ -518,7 +565,10 @@ mod tests {
 
             call();
 
-            assert!(changed.take(), "slot {at} did not mark the flag");
+            let change = changed.take();
+            assert!(change.any(), "slot {at} did not mark the flag");
+            assert_eq!(change.endpoints, endpoints, "slot {at} marked the wrong kind");
+            assert_eq!(change.properties, !endpoints, "slot {at} marked the wrong kind");
 
             // Rung, and rung *without waiting*: a zero timeout is a test of the
             // state rather than a wait for it.
@@ -543,11 +593,13 @@ mod tests {
     fn a_change_is_reported_once() {
         let changed = Changed::default();
 
-        assert!(!changed.take());
+        assert!(!changed.take().any());
 
-        changed.flag.store(true, Ordering::Release);
+        changed.mark(Changed::ENDPOINTS);
+        changed.mark(Changed::PROPERTIES);
 
-        assert!(changed.take());
-        assert!(!changed.take());
+        let both = changed.take();
+        assert!(both.endpoints && both.properties, "both kinds should be reported together");
+        assert!(!changed.take().any());
     }
 }
