@@ -29,6 +29,7 @@ properties! {
     AUDIO_CHANNELS = "audio.channels";
     AUDIO_POSITION = "audio.position";
     DEVICE_ICON_NAME = "device.icon-name";
+    DEVICE_NICK = "device.nick";
     FORMAT_DSP = "format.dsp";
     MEDIA_CATEGORY = "media.category";
     MEDIA_CLASS = "media.class";

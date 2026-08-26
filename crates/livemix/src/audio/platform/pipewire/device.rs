@@ -184,7 +184,21 @@ pub(super) fn device_props(
 
     let mut props = vec![
         (prop::NODE_NAME.as_str(), device_node_name(port, port_name)),
-        (prop::NODE_DESCRIPTION.as_str(), description),
+        (prop::NODE_DESCRIPTION.as_str(), description.clone()),
+        // **A nick is a property of a *card*, and a device here has none.**
+        // `pipewire-pulse` fills a source's `device.nick` from the device object
+        // a node hangs off; livemix's device nodes hang off nothing, so the
+        // pulse layer synthesises `device.description` from the line above and
+        // leaves the nick unset. Which is fine until something keys on it — and
+        // things do, because on a machine of nothing but sound cards it is
+        // always there. StreamController's MicMute enumerates microphones by it
+        // and by nothing else, so a livemix channel published as a source was a
+        // blank row in its device list and could not be picked at all.
+        //
+        // Same string as the description rather than a shorter one: a nick is
+        // meant to be the card's short name where the description is the long
+        // one, and a strip has only the name it was given.
+        (prop::DEVICE_NICK.as_str(), description),
         (
             prop::MEDIA_CLASS.as_str(),
             match direction {
@@ -1367,6 +1381,44 @@ mod tests {
 
         assert!(props.contains(&(prop::AUDIO_CHANNELS.as_str(), "2".to_owned())));
         assert!(props.contains(&(prop::AUDIO_POSITION.as_str(), "FL,FR".to_owned())));
+    }
+
+    /// **A device says its name twice, and both have to be there.** A node
+    /// hanging off no card gets no `device.nick` from `pipewire-pulse`, which
+    /// fills one from the device object and finds none — and a nick is what a
+    /// surprising amount of software keys a microphone on, because on a machine
+    /// of nothing but sound cards it is never missing. A livemix channel without
+    /// one is a blank row rather than an absent one, which is worse: it is
+    /// offered and cannot be picked.
+    ///
+    /// The two agreeing is the point. A nick that lagged the description would
+    /// be a device list naming a channel by what it used to be called, and
+    /// `device_props` is restated on every rename precisely so that cannot
+    /// happen — so a test that pinned one string would not catch the half of it
+    /// that matters.
+    #[test]
+    fn a_device_carries_a_nick_a_card_would_have_given_it() {
+        let props =
+            |name| device_props(ApiPortId::new(9), Direction::Output, name, Kind::Mono, None);
+
+        let value = |props: &[(&'static str, String)], key: &str| {
+            props
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.clone())
+                .expect("a device says what it is called")
+        };
+
+        for name in ["to discord", ""] {
+            let props = props(name);
+
+            assert_eq!(
+                value(&props, prop::DEVICE_NICK.as_str()),
+                value(&props, prop::NODE_DESCRIPTION.as_str()),
+                "a nick is the name the strip was given, and the same one the \
+                 description carries"
+            );
+        }
     }
 
     /// **The identifier is the mixer's name and the strip's**, folded to what a
