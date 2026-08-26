@@ -107,6 +107,26 @@ impl Fifo {
         self.samples.len() / self.channels
     }
 
+    /// Put `frames` frames of silence in front of whatever arrives first.
+    ///
+    /// **The fill the loop is going to hold anyway, paid up front rather than
+    /// built up.** [`Drift`] aims a FIFO at [`pacing::target`], and it is a
+    /// gentle loop by design — at its gain the fastest it can *build* fill is a
+    /// few hundred parts per million of the rate, tens of frames a second. A
+    /// FIFO that started empty spent the seconds until it got there missing
+    /// cycles whenever a wake fell between two packets, which on a desk clocked
+    /// by a render endpoint is a gap in the audio and an input xrun on the panel
+    /// — on every open, and so on every buffer-size change, which is precisely
+    /// when somebody is watching the counters. Started at the target, the loop
+    /// has only drift to correct, which is the job its gain was tuned for.
+    ///
+    /// Not trimmed: this is the one push that is meant to reach the target, and
+    /// the target sits below the bound by construction.
+    fn prime(&mut self, frames: usize) {
+        self.samples
+            .extend(std::iter::repeat_n(0.0, frames * self.channels));
+    }
+
     /// Trim to the bound, dropping the *oldest* frames, and answer how many
     /// went.
     ///
@@ -381,10 +401,12 @@ struct Drift {
     target: f64,
     /// The filtered fill, in frames.
     ///
-    /// `None` until the first reading, which it then *starts* from rather than
-    /// walking up to from zero — an average that began at nothing would spend
-    /// its first window telling the loop the FIFO was empty when it was not.
-    average: Option<f64>,
+    /// Starts *at* the target rather than at zero or at the first reading: the
+    /// FIFO is primed to the target before anything is read (see
+    /// [`Fifo::prime`]), so that is where the fill genuinely is — and an
+    /// average that began anywhere else would spend its first window telling
+    /// the loop about a fill that was not there.
+    average: f64,
 }
 
 impl Drift {
@@ -421,7 +443,7 @@ impl Drift {
         Self {
             ratio: 1.0,
             target: target as f64,
-            average: None,
+            average: target as f64,
         }
     }
 
@@ -432,13 +454,8 @@ impl Drift {
         }
 
         let fill = fill as f64;
-
-        let average = match self.average {
-            Some(average) => average + (fill - average) * Self::SMOOTHING,
-            None => fill,
-        };
-
-        self.average = Some(average);
+        let average = self.average + (fill - self.average) * Self::SMOOTHING;
+        self.average = average;
 
         // Positive when the FIFO is fuller than wanted, which means the input
         // side is running fast and should be read faster to match.
@@ -980,13 +997,17 @@ impl Endpoints {
         // what every endpoint was assumed to be until now.
         let packet = packet_of(&stream, self.duration);
 
+        let target = pacing::target(self.duration, packet);
+
         // **Whatever was standing in front of the stream, still standing.** The
         // frames waiting came off the same device and are still the next ones
         // due; the loop is still where it had converged to; and the record is
         // one stream's since it was opened, which this stream still is. A
-        // stream that has only just been opened starts all three from nothing,
+        // stream that has only just been opened starts the record from nothing,
         // which is the honest reading for a size that was changed to see
-        // whether it glitches.
+        // whether it glitches — and its FIFO from the fill the loop is going to
+        // hold it at, which is where it would end up anyway, minus the seconds
+        // of missed cycles on the way there. See [`Fifo::prime`].
         let Buffering {
             fifo,
             drift,
@@ -994,11 +1015,16 @@ impl Endpoints {
             reported,
         } = buffering
             .filter(|buffering| fits(&buffering.fifo, channels))
-            .unwrap_or_else(|| Buffering {
-                fifo: Fifo::new(channels, self.duration.max(packet)),
-                drift: None,
-                trouble: Trouble::default(),
-                reported: Trouble::default(),
+            .unwrap_or_else(|| {
+                let mut fifo = Fifo::new(channels, self.duration.max(packet));
+                fifo.prime(target);
+
+                Buffering {
+                    fifo,
+                    drift: None,
+                    trouble: Trouble::default(),
+                    reported: Trouble::default(),
+                }
             });
 
         self.inputs.push(Input {
@@ -1007,7 +1033,7 @@ impl Endpoints {
             channels,
             packet,
             fifo,
-            drift: drift.unwrap_or_else(|| Drift::new(pacing::target(self.duration, packet))),
+            drift: drift.unwrap_or_else(|| Drift::new(target)),
             blocks: vec![vec![0.0; self.duration]; channels],
             loopback,
             short: false,
@@ -1035,9 +1061,13 @@ impl Endpoints {
         // need not agree with even on the endpoint the clock is taken from.
         let packet = packet_of(&stream, self.duration);
 
+        let target = pacing::target(self.duration, packet);
+
         // As on the way in: what has been mixed but not yet handed to the
         // device is still owed to it, and the record is still the same
-        // stream's.
+        // stream's. A fresh FIFO is primed only where a loop is going to hold
+        // it — the clock endpoint is written 1:1 and gated by `ready`, so it
+        // has no target and silence in front of it would only be latency.
         let Buffering {
             fifo,
             drift,
@@ -1045,11 +1075,19 @@ impl Endpoints {
             reported,
         } = buffering
             .filter(|buffering| fits(&buffering.fifo, channels))
-            .unwrap_or_else(|| Buffering {
-                fifo: Fifo::new(channels, self.duration.max(packet)),
-                drift: None,
-                trouble: Trouble::default(),
-                reported: Trouble::default(),
+            .unwrap_or_else(|| {
+                let mut fifo = Fifo::new(channels, self.duration.max(packet));
+
+                if !clock {
+                    fifo.prime(target);
+                }
+
+                Buffering {
+                    fifo,
+                    drift: None,
+                    trouble: Trouble::default(),
+                    reported: Trouble::default(),
+                }
             });
 
         self.outputs.push(Output {
@@ -1062,9 +1100,7 @@ impl Endpoints {
                 true => None,
                 // Carried over where there was one, so an endpoint nobody
                 // touched keeps the correction it had converged to.
-                false => {
-                    Some(drift.unwrap_or_else(|| Drift::new(pacing::target(self.duration, packet))))
-                }
+                false => Some(drift.unwrap_or_else(|| Drift::new(target))),
             },
             blocks: vec![vec![0.0; self.duration]; channels],
             trouble,
@@ -2270,6 +2306,36 @@ mod tests {
         assert!(fits(&stereo, 2));
         assert!(!fits(&stereo, 1), "a stereo FIFO is not a mono one");
         assert!(!fits(&stereo, 6), "nor a surround one");
+    }
+
+    /// **A fresh FIFO starts at the fill the loop is going to hold it at.**
+    ///
+    /// Started empty, the loop had to build the fill itself, and at its gain
+    /// that is tens of frames a second — so for the seconds until it got there
+    /// every wake that fell between two packets was a missed cycle, an input
+    /// xrun on the panel and a gap in the audio, on every open and reopen.
+    #[test]
+    fn a_fresh_fifo_is_primed_to_its_target() {
+        let duration = 480;
+        let target = pacing::target(duration, duration);
+
+        let mut fifo = Fifo::new(2, duration);
+        fifo.prime(target);
+        assert_eq!(fifo.frames(), target);
+
+        // Ready on the rule a cycle starts on before a single packet has
+        // arrived, which is the whole of the point.
+        assert!(ready_for(duration, [fifo.frames()].into_iter(), empty()));
+
+        // What is in it is silence and not whatever the allocator left.
+        let mut blocks = vec![vec![1.0; duration]; 2];
+        fifo.take_resampled(duration, 1.0, &mut blocks);
+        assert!(blocks.iter().flatten().all(|&sample| sample == 0.0));
+
+        // And the loop starts where the fill is, so it has nothing to correct
+        // until a crystal gives it something.
+        let mut drift = Drift::new(target);
+        assert_eq!(drift.ratio(target), 1.0);
     }
 
     /// **A repatch must not empty the buffering it did not touch.**
