@@ -224,6 +224,73 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Take what a link says it is sending, and put it where the patchbay looks.
+    ///
+    /// The two halves of hearing an offer: the handover, which is this module's,
+    /// and the node the far end appears as, which is shared state's. Joined here
+    /// rather than in the socket, so that neither end of a link has to remember
+    /// to do both.
+    pub(crate) fn offered_from(
+        &self,
+        shared: &crate::shared::SharedState<'_>,
+        link: LinkId,
+        name: &str,
+        offers: &peer::Offers<'_>,
+    ) {
+        let shown = self.offered(link, offers);
+        let (node, ports) = super::remote::publish(link, name, &shown);
+
+        // The node first, because a port names one: a patchbay handed a port
+        // whose node it has never heard of has half of something to draw.
+        let live = ports.iter().map(|port| port.id).collect::<Vec<_>>();
+        shared.upsert_graph_node(node);
+
+        for port in ports {
+            shared.upsert_graph_port(port);
+        }
+
+        // And what this link used to offer and no longer does. By the identifier
+        // rather than by a table, which is what putting the link in it bought.
+        let stale = shared
+            .graph_ports()
+            .lock()
+            .keys()
+            .copied()
+            .filter(|&id| super::remote::belongs_to(id, link) && !live.contains(&id))
+            .collect::<Vec<_>>();
+
+        for id in stale {
+            shared.remove_graph_port(id);
+        }
+    }
+
+    /// Take down everything a link had in the patchbay, and everything it was
+    /// carrying.
+    ///
+    /// **Removed here and nowhere else.** A peer that is *down* keeps its ports,
+    /// because a rule naming one has to survive that — what is stored is the
+    /// name, not the connection. What this is for is a link that has *gone*: the
+    /// row was deleted, or livemix is stopping.
+    pub(crate) fn withdraw(&self, shared: &crate::shared::SharedState<'_>, link: LinkId) {
+        self.close(link);
+
+        let stale = shared
+            .graph_ports()
+            .lock()
+            .keys()
+            .copied()
+            .filter(|&id| super::remote::belongs_to(id, link))
+            .collect::<Vec<_>>();
+
+        for id in stale {
+            shared.remove_graph_port(id);
+        }
+
+        shared.remove_graph_node(super::remote::node_of(link));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use peer::StreamId;
@@ -383,6 +450,68 @@ mod tests {
                 messages: &[3, 0, 0x90, 60, 100],
             },
         );
+    }
+
+    /// **A peer's ports arrive in the patchbay and leave with the link.**
+    ///
+    /// The patchbay is livemix's model of *things out there you can wire to*,
+    /// and a peer's offers are exactly that — so what this asserts is that they
+    /// land in the same place an interface's ports do, which is what makes every
+    /// mechanism already there work on them unchanged.
+    #[test]
+    fn what_a_peer_offers_is_something_the_patchbay_can_see() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let engine = Engine::default();
+        let link = LinkId::next();
+
+        engine.offered_from(
+            &state,
+            link,
+            "stage left",
+            &peer::Offers {
+                offers: vec![
+                    peer::Offer {
+                        stream: StreamId::new(1),
+                        name: "keys",
+                        midi: true,
+                    },
+                    peer::Offer {
+                        stream: StreamId::new(2),
+                        name: "pads",
+                        midi: true,
+                    },
+                ],
+            },
+        );
+
+        assert_eq!(state.graph_nodes().lock().len(), 1);
+        assert_eq!(state.graph_ports().lock().len(), 2);
+
+        // Restated without one: that port goes and the other stays, because a
+        // restatement is the whole list.
+        engine.offered_from(
+            &state,
+            link,
+            "stage left",
+            &peer::Offers {
+                offers: vec![peer::Offer {
+                    stream: StreamId::new(1),
+                    name: "keys",
+                    midi: true,
+                }],
+            },
+        );
+
+        assert_eq!(state.graph_ports().lock().len(), 1);
+
+        // And the link going takes the rest with it, node and all.
+        engine.withdraw(&state, link);
+
+        assert!(state.graph_ports().lock().is_empty());
+        assert!(state.graph_nodes().lock().is_empty());
     }
 
     /// **A link going takes its streams with it.** What is waiting in a handover

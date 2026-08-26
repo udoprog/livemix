@@ -61,9 +61,10 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     let mut server = axum08::server(
         socket,
         Handler {
-            shared,
+            shared: shared.clone(),
             engine: engine.clone(),
             link,
+            name: Arc::new(parking_lot::Mutex::new(None)),
         },
     )
     .connect()
@@ -85,8 +86,12 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     };
 
     // Whatever this socket was carrying belongs to a conversation that has
-    // ended: a stream only means anything on the link it was offered on.
-    engine.close(link);
+    // ended: a stream only means anything on the link it was offered on, and the
+    // node it appeared as goes with it. **Withdrawn rather than left dimmed**,
+    // which is the opposite of what a peer merely being *down* does — this end
+    // never configured the far one, so there is no row here for its ports to
+    // survive against.
+    engine.withdraw(&shared.shared(), link);
     result
 }
 
@@ -96,6 +101,13 @@ struct Handler {
     engine: Arc<crate::network::Engine>,
     /// This socket's own name for itself; see [`crate::network::LinkId`].
     link: crate::network::LinkId,
+    /// What the far end called itself in its greeting.
+    ///
+    /// Learned rather than configured: the end that answered has no row for the
+    /// end that dialled, so the only name it has is the one it was told. Behind
+    /// a lock because the greeting and the offers are two messages on one
+    /// socket, and the handler is shared between them.
+    name: Arc<parking_lot::Mutex<Option<String>>>,
 }
 
 impl ws::Handler for Handler {
@@ -131,6 +143,10 @@ impl ws::Handler for Handler {
                     }
                 };
 
+                // Remembered, because the offers that follow are drawn under
+                // it and this is the only place it is ever said.
+                *self.name.lock() = Some(hello.name.to_owned());
+
                 let name = config.name.unwrap_or_else(super::hostname);
                 tracing::info!(name = hello.name, %version, "A peer joined");
 
@@ -161,7 +177,18 @@ impl ws::Handler for Handler {
             // what is offered is already leaving.
             peer::Request::Offering => {
                 if let Some(offers) = incoming.read::<peer::Offers>() {
-                    self.engine.offered(self.link, &offers);
+                    // What this end calls the machine that dialled, which is
+                    // what the patchbay draws its node as. The greeting is where
+                    // it said so; until then it is the link's own number, which
+                    // is at least stable.
+                    let name = self
+                        .name
+                        .lock()
+                        .clone()
+                        .unwrap_or_else(|| format!("peer {}", self.link));
+
+                    self.engine
+                        .offered_from(&self.shared.shared(), self.link, &name, &offers);
                 }
 
                 outgoing.write(peer::Sent);
