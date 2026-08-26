@@ -113,6 +113,34 @@ impl ControlStrip {
     }
 }
 
+/// A control of the desk itself, standing on no strip.
+///
+/// There is one so far, and it earns the variant it costs: a panic is reached
+/// for in a hurry, and the whole point of it being an address is that it can be
+/// learned onto a physical button — which is where a panic actually wants to be,
+/// rather than behind a pointer and a menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GlobalControl {
+    /// Silence every open MIDI destination and forget what was playing.
+    MidiPanic,
+}
+
+impl GlobalControl {
+    /// The tail of a token, after the `/`.
+    pub fn to_token(self) -> &'static str {
+        match self {
+            GlobalControl::MidiPanic => "midi-panic",
+        }
+    }
+
+    pub fn from_token(token: &str) -> Option<Self> {
+        Some(match token {
+            "midi-panic" => GlobalControl::MidiPanic,
+            _ => return None,
+        })
+    }
+}
+
 /// Which control of a strip, given the strip.
 ///
 /// Split from the strip itself rather than spelled out per strip kind, because
@@ -225,6 +253,8 @@ pub enum ControlAddress {
     /// instead would put a reverb's range on an equalizer's knob the first time
     /// a mapping outlived the plugin it was made from.
     Param(ChainHost, PluginId, &'static str),
+    /// One control of the desk, standing on nothing.
+    Global(GlobalControl),
 }
 
 impl ControlAddress {
@@ -237,6 +267,7 @@ impl ControlAddress {
             ControlAddress::Param(host, plugin, key) => {
                 format!("fx:{}:{}/{key}", host_token(host), plugin.get())
             }
+            ControlAddress::Global(control) => format!("g/{}", control.to_token()),
         }
     }
 
@@ -249,6 +280,12 @@ impl ControlAddress {
     /// that answers `None`, and a parameter address simply does not parse there.
     pub fn from_token(token: &str, keys: impl Fn(&str) -> Option<&'static str>) -> Option<Self> {
         let (head, tail) = token.split_once('/')?;
+
+        // The desk itself, which is the one head with no identifier after it —
+        // there being only one desk.
+        if head == "g" {
+            return Some(ControlAddress::Global(GlobalControl::from_token(tail)?));
+        }
 
         let Some(head) = head.strip_prefix("fx:") else {
             return Some(ControlAddress::Strip(
@@ -271,7 +308,7 @@ impl ControlAddress {
     pub fn target(self) -> Option<ControlTarget> {
         match self {
             ControlAddress::Strip(strip, _) => Some(strip.target()),
-            ControlAddress::Param(..) => None,
+            ControlAddress::Param(..) | ControlAddress::Global(_) => None,
         }
     }
 }
@@ -342,6 +379,7 @@ mod tests {
                 ControlStrip::Port(Direction::Input, PortId::new(1)),
                 StripControl::Polarity(1),
             ),
+            ControlAddress::Global(GlobalControl::MidiPanic),
         ];
 
         for address in cases {
@@ -389,6 +427,8 @@ mod tests {
             "p:1/gain",
             "s:1/gain",
             "/gain",
+            "g/nonesuch",
+            "g:1/midi-panic",
         ] {
             assert_eq!(
                 ControlAddress::from_token(token, no_keys),

@@ -347,6 +347,9 @@ control-copy-address = Copy address
 # Arming, and the same button once it is armed. Learning waits for a control
 # surface to send something and binds that to this control; it times out on its
 # own, so "cancel" is a way to stop early rather than the only way out.
+# The panic, as the control menu heads it. The bar's own hint says the same
+# thing at length; this is the one line a menu has room for.
+control-midi-panic-hint = Tells every MIDI destination to stop. It is a control like any other, so it can go on a surface or under a button on a desk, which is where a panic is most use.
 control-midi-learn = MIDI learn
 control-midi-learn-cancel = Stop MIDI learn
 # What a cell draws the control as. "Default" is not a seventh kind: it clears

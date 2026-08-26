@@ -26,7 +26,7 @@
 //! not anybody has a tab open, so resolving an address cannot be something only
 //! a browser can do.
 
-use api::{ControlAddress, ControlTarget, StripControl, TrackTarget};
+use api::{ControlAddress, ControlTarget, GlobalControl, StripControl, TrackTarget};
 
 use super::SharedState;
 
@@ -60,6 +60,13 @@ impl SharedState<'_> {
     /// that has since been removed, or against one that never carried that
     /// control. It moves nothing rather than moving something else.
     pub(crate) fn control_position(&self, address: ControlAddress) -> Option<(i32, (i32, i32))> {
+        // A panic is a press rather than a place. Read as off, which is what a
+        // button on a control surface does with it either way: a momentary one
+        // ignores what is reported, and a toggle flips away from it and fires.
+        if let ControlAddress::Global(GlobalControl::MidiPanic) = address {
+            return Some((0, (0, 1)));
+        }
+
         let ControlAddress::Strip(strip, control) = address else {
             // See `apply_control`: a plugin parameter's range is a fact about
             // its descriptor, and the descriptor tables are the browser's.
@@ -136,6 +143,18 @@ impl SharedState<'_> {
     /// made against a strip that has since changed, and there is nobody at the
     /// far end of a MIDI cable to tell.
     pub(crate) fn apply_control(&self, address: ControlAddress, position: i32) {
+        // On the way down and not on the way back up. A pad sends a note-on and
+        // then a note-off, and a panic fired twice a press would be one of them
+        // arriving after whatever the first one was reaching for had been put
+        // right.
+        if let ControlAddress::Global(GlobalControl::MidiPanic) = address {
+            if position != 0 {
+                self.midi_panic();
+            }
+
+            return;
+        }
+
         let ControlAddress::Strip(strip, control) = address else {
             // A plugin parameter is not resolvable here yet: what a key means is
             // a fact about the plugin's *descriptor*, and the descriptor tables

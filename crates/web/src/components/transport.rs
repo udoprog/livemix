@@ -26,7 +26,7 @@ use yew::prelude::*;
 use api::TransportCommand;
 
 use crate::Global;
-use crate::components::{Block, GridMenu, row};
+use crate::components::{Block, ControlAddress, GridMenu, row};
 use crate::l10n::L10n;
 use crate::state::{GlobalSamples, Listener};
 use crate::ui::is_typing;
@@ -608,12 +608,18 @@ impl TransportBar {
             return Html::default();
         }
 
+        // An address, which is what puts it on a surface and under MIDI learn —
+        // and a panic on a physical button is where a panic actually wants to
+        // be. It is also the argument for the address existing at all: this is
+        // the one control somebody reaches for without looking, and looking is
+        // what a pointer costs.
         row([Block::new(
             "panic",
             "midi-panic",
             self.l10n.text("transport-panic-hint"),
         )
         .icon("hand-raised")
+        .address(ControlAddress::Global(api::GlobalControl::MidiPanic))
         .onclick(ctx.link().callback(|_: MouseEvent| Msg::Panic))])
     }
 

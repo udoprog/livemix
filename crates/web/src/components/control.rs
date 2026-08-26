@@ -220,6 +220,14 @@ pub(crate) enum ControlAddress {
     /// instead would put a reverb's range on an equalizer's knob the first time
     /// a cell outlived the plugin it was made from.
     Param(ChainHost, PluginId, &'static str),
+    /// One control of the desk, standing on no strip.
+    ///
+    /// [`api::GlobalControl`] itself rather than a copy of it, unlike
+    /// [`StripControl`] beside it. There is nothing to draw that the server does
+    /// not already know — no range, no unit, no strip to read it against — so a
+    /// second spelling here would be a list to keep in step for no reading it
+    /// could give that the shared one cannot.
+    Global(api::GlobalControl),
 }
 
 impl ControlAddress {
@@ -238,6 +246,7 @@ impl ControlAddress {
             ControlAddress::Strip(target, control) => {
                 format!("{}/{}", strip_token(target), control.to_token())
             }
+            ControlAddress::Global(control) => format!("g/{}", control.to_token()),
             ControlAddress::Param(host, plugin, key) => {
                 format!("fx:{}:{}/{key}", host_token(host), plugin.get())
             }
@@ -250,6 +259,12 @@ impl ControlAddress {
     /// added later must not make an older build throw away an arrangement.
     pub(crate) fn from_token(token: &str) -> Option<Self> {
         let (head, tail) = token.split_once('/')?;
+
+        // The desk itself, which is the one head with no identifier after it —
+        // there being only one desk.
+        if head == "g" {
+            return Some(ControlAddress::Global(api::GlobalControl::from_token(tail)?));
+        }
 
         let Some(head) = head.strip_prefix("fx:") else {
             return Some(ControlAddress::Strip(
@@ -278,6 +293,29 @@ impl ControlAddress {
     pub(crate) fn read(self, global: &Global) -> Option<Reading> {
         match self {
             ControlAddress::Strip(target, control) => read_strip(global, target, control),
+            // Always there, and never lit. A panic is a press rather than a
+            // state: what it puts right is on the far side of a MIDI cable and
+            // livemix cannot see it, so there is nothing for the button to
+            // report back — and a light that could not be put out would be the
+            // control lying about itself.
+            //
+            // It reads the same whether or not livemix believes a note is
+            // playing, which is the one thing about it that has to be true. It
+            // is reached for when the desk is already wrong, and a control that
+            // dimmed itself when the tracker said there was nothing to stop
+            // would be inert in exactly the case where the tracker is what
+            // broke.
+            ControlAddress::Global(control) => Some(Reading {
+                position: 0,
+                min: 0,
+                max: 1,
+                detent: 0,
+                text: String::new(),
+                on: false,
+                label: global_label(control).to_owned(),
+                channels: 0,
+                readout: None,
+            }),
             ControlAddress::Param(host, plugin_id, key) => {
                 let plugins = global.plugins().borrow();
                 let plugin = plugins.chain(host).iter().find(|p| p.id == plugin_id)?;
@@ -318,6 +356,14 @@ impl ControlAddress {
         match self {
             ControlAddress::Strip(target, control) => {
                 write_strip(global, target, control, position)
+            }
+            // On the way down and not on the way back up, which is the same
+            // rule the server applies to a pad's note-off: see
+            // `livemix::shared::control`.
+            ControlAddress::Global(api::GlobalControl::MidiPanic) => {
+                if position != 0 {
+                    global.midi_panic();
+                }
             }
             ControlAddress::Param(host, plugin_id, key) => {
                 // The descriptor tables are `'static`, so this outlives the
@@ -362,6 +408,9 @@ impl ControlAddress {
                 | StripControl::Record
                 | StripControl::Monitor => Widget::Toggle,
             },
+            // A press, so a button. A toggle would draw a state it does not
+            // have; see [`Self::read`].
+            ControlAddress::Global(_) => Widget::Button,
             ControlAddress::Param(..) => match self.unit() {
                 Some(Unit::Bool) => Widget::Toggle,
                 Some(Unit::Choice(_)) => Widget::Button,
@@ -381,6 +430,9 @@ impl ControlAddress {
         /// Places with names rather than a travel, so no dial: a pointer aimed
         /// at "Pre-fader + FX" says less than the words already do.
         const NAMED: &[Widget] = &[Widget::Button, Widget::Readout];
+        /// A press with nothing to report back, so there is one honest way to
+        /// draw it and the menu offers no choice at all.
+        const PRESSING: &[Widget] = &[Widget::Button];
 
         match self {
             // A fader is the one control with a meter to be read against, which
@@ -389,6 +441,9 @@ impl ControlAddress {
             ControlAddress::Strip(_, StripControl::Trim | StripControl::Balance) => SWEEPING_DRY,
             ControlAddress::Strip(_, StripControl::Tap) => NAMED,
             ControlAddress::Strip(..) => SWITCHING,
+            // Pressed and nothing else. A readout of a control that never
+            // reports anything would be a cell drawn permanently blank.
+            ControlAddress::Global(_) => PRESSING,
             ControlAddress::Param(..) => match self.unit() {
                 Some(Unit::Bool) => SWITCHING,
                 // A choice has names too, but a count is a number on a travel.
@@ -406,7 +461,7 @@ impl ControlAddress {
             ControlAddress::Strip(_, StripControl::Gain | StripControl::Balance) => FINE_NOTCH,
             ControlAddress::Strip(_, StripControl::Trim) => TRIM_NOTCH,
             // A switch and a tap point count places, and there are never many.
-            ControlAddress::Strip(..) => STEP_NOTCH,
+            ControlAddress::Strip(..) | ControlAddress::Global(_) => STEP_NOTCH,
             ControlAddress::Param(..) => match self.unit() {
                 Some(Unit::Bool | Unit::Choice(_) | Unit::Count) => STEP_NOTCH,
                 _ => FINE_NOTCH,
@@ -419,7 +474,7 @@ impl ControlAddress {
     pub(crate) fn strip(self) -> Option<StripTarget> {
         match self {
             ControlAddress::Strip(target, _) => Some(target),
-            ControlAddress::Param(..) => None,
+            ControlAddress::Param(..) | ControlAddress::Global(_) => None,
         }
     }
 
@@ -460,7 +515,7 @@ impl ControlAddress {
             ControlAddress::Strip(StripTarget::Send(_, port), _) => port == id,
             ControlAddress::Strip(..) => false,
             ControlAddress::Param(ChainHost::Port { id: host }, ..) => host == id,
-            ControlAddress::Param(..) => false,
+            ControlAddress::Param(..) | ControlAddress::Global(_) => false,
         }
     }
 
@@ -476,7 +531,7 @@ impl ControlAddress {
             ControlAddress::Strip(StripTarget::Bus(bus), _) => bus == id,
             ControlAddress::Strip(..) => false,
             ControlAddress::Param(ChainHost::Bus { id: host }, ..) => host == id,
-            ControlAddress::Param(..) => false,
+            ControlAddress::Param(..) | ControlAddress::Global(_) => false,
         }
     }
 
@@ -1010,6 +1065,20 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
                 caption: Some(name.clone()),
                 name,
                 hint: l10n.text("control-param-hint"),
+            };
+        }
+        // Named the way a parameter is — out of the reading rather than out of
+        // the string table — so the word is spelled once, where the control is
+        // read. See [`global_label`].
+        ControlAddress::Global(control) => {
+            let name = AttrValue::from(look.label.clone());
+
+            return Named {
+                caption: Some(name.clone()),
+                name,
+                hint: l10n.text(match control {
+                    api::GlobalControl::MidiPanic => "control-midi-panic-hint",
+                }),
             };
         }
     };
@@ -1644,6 +1713,18 @@ fn learning(global: &Global, address: ControlAddress) -> bool {
     }
 }
 
+/// What a control of the desk is called.
+///
+/// Not out of the string table, which is the arrangement a plugin parameter is
+/// already on and for the same reason: the name goes into a [`Reading`], and a
+/// reading is taken where there is no localizer to hand. One word, spelled here,
+/// so the cell label and the menu heading cannot come to disagree.
+pub(crate) fn global_label(control: api::GlobalControl) -> &'static str {
+    match control {
+        api::GlobalControl::MidiPanic => "Panic",
+    }
+}
+
 /// The value, and nothing else.
 fn readout_of(look: &Reading) -> Html {
     html! { <readout class="control-readout">{&look.text}</readout> }
@@ -1701,6 +1782,10 @@ mod tests {
                 "pi:7/pol:1",
             ),
             (
+                ControlAddress::Global(api::GlobalControl::MidiPanic),
+                "g/midi-panic",
+            ),
+            (
                 ControlAddress::Param(
                     ChainHost::Port { id: PortId::new(7) },
                     PluginId::new(12),
@@ -1752,15 +1837,18 @@ mod tests {
             StripControl::Record,
         ];
 
-        for strip in strips {
-            for control in controls {
-                let token = ControlAddress::Strip(strip, control).to_token();
+        let addresses = strips
+            .into_iter()
+            .flat_map(|strip| controls.map(move |control| ControlAddress::Strip(strip, control)))
+            .chain([ControlAddress::Global(api::GlobalControl::MidiPanic)]);
 
-                let there = api::ControlAddress::from_token(&token, |_| None)
-                    .unwrap_or_else(|| panic!("the server cannot read {token}"));
+        for address in addresses {
+            let token = address.to_token();
 
-                assert_eq!(there.to_token(), token, "the server respells {token}");
-            }
+            let there = api::ControlAddress::from_token(&token, |_| None)
+                .unwrap_or_else(|| panic!("the server cannot read {token}"));
+
+            assert_eq!(there.to_token(), token, "the server respells {token}");
         }
     }
 
@@ -1797,6 +1885,8 @@ mod tests {
             "fx:p:7:12/nonesuch",
             "fx:x:7:12/mix",
             "fx:p:7/mix",
+            "g/nonesuch",
+            "g:1/midi-panic",
         ] {
             assert_eq!(ControlAddress::from_token(token), None, "{token}");
         }
