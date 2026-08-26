@@ -41,6 +41,8 @@ use tracing::Instrument;
 
 use crate::{Shared, SharedClient};
 
+use super::offering::Offering;
+
 /// Keep one link per configured peer, for as long as this runs.
 ///
 /// Woken by the client queue, which is how every other pass in livemix hears
@@ -223,10 +225,15 @@ async fn dial(
             }
         };
 
-        match packet.decode()? {
+        // What the far end calls itself, which is what its box in the patchbay
+        // is drawn as. Its own name rather than the one stored in the row here:
+        // the row is what *this* desk calls it, and a machine that has been
+        // renamed should say so without anybody editing two places.
+        let far = match packet.decode()? {
             peer::Greeting::Welcome { version, name } => {
                 tracing::info!(%version, name, "Joined a peer");
                 shared.shared().set_peer_state(id, PeerState::Connected);
+                name.to_owned()
             }
             // Permanent, and the task ends here. What starts it again is
             // somebody editing the row, which is the person a refusal is for.
@@ -235,7 +242,7 @@ async fn dial(
                 shared.shared().set_peer_state(id, PeerState::Refused);
                 return Ok(());
             }
-        }
+        };
 
         // **What the far end sends, which arrives the other way round.** A
         // request travels dialling→answering and a broadcast travels back, and
@@ -247,11 +254,22 @@ async fn dial(
         // stream is keyed by and a reconnection is a new one: a listener kept
         // across the gap would file the new socket's runs under the old
         // conversation.
-        let mut carried = handle.on_broadcast::<peer::Carried>();
+        let mut live = Live {
+            shared,
+            engine,
+            link,
+            far,
+            // What this end has to offer, which is this desk's own MIDI ports.
+            offering: Offering::new(link),
+            carried: handle.on_broadcast::<peer::Carried>(),
+            // And what the far end offers, which arrives the other way round for
+            // the reason a run does.
+            offered: handle.on_broadcast::<peer::Offered>(),
+        };
 
         // Up, and carrying. Everything below this is signal; the link is done
         // deciding anything.
-        carry(&handle, engine, link, &mut states, &mut carried).await;
+        carry(&handle, &mut states, &mut live).await;
 
         engine.close(link);
         shared.shared().set_peer_state(id, PeerState::Down);
@@ -284,24 +302,85 @@ impl Drop for AbortOnDrop {
 /// so a busy link sends bigger runs rather than more of them.
 pub(super) const SEND_INTERVAL: Duration = Duration::from_millis(2);
 
-/// Carry what the engine has for this link, until the link goes.
-async fn carry(
-    handle: &ws::Handle,
-    engine: &Arc<crate::network::Engine>,
+/// One conversation, for as long as the socket under it lasts.
+///
+/// **Everything here is per connection**, which is the whole reason it is a
+/// struct: a stream is keyed by link and a reconnection is a new link, so a
+/// listener or a numbering kept across the gap would file the new socket's runs
+/// under the old conversation.
+struct Live<'a> {
+    shared: &'a Shared,
+    engine: &'a Arc<crate::network::Engine>,
     link: crate::network::LinkId,
-    states: &mut ws::StateListener,
-    carried: &mut ws::Listener<peer::Carried>,
-) {
+    /// What the far end calls itself, which is what its box in the patchbay is
+    /// drawn as.
+    far: String,
+    offering: Offering,
+    carried: ws::Listener<peer::Carried>,
+    offered: ws::Listener<peer::Offered>,
+}
+
+/// Carry what the engine has for this link, until the link goes.
+async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut Live<'_>) {
+    let Live {
+        shared,
+        engine,
+        link,
+        far,
+        offering,
+        carried,
+        offered,
+    } = live;
+
+    let link = *link;
     let mut runs = Vec::new();
     let mut ticks = interval(SEND_INTERVAL);
+
+    // What moves an offer is one of this desk's ports moving, and this is how
+    // that is heard. Its own subscriber rather than the supervisor's, because
+    // what each link has to restate is its own numbering.
+    let client = shared.notify_client();
 
     // A tick missed while a send was in flight is not a tick to make up: what
     // did not go then is still waiting and goes now, in one bigger run.
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
+    // Said once as soon as the link is up, because an offer is a statement and
+    // the far end has nothing to draw until it has been made.
+    let mut restate = true;
+
     loop {
+        if restate {
+            restate = false;
+
+            if let Some(made) = offering.restate(&shared.shared(), engine) {
+                // Answered with nothing and not waited on for anything but the
+                // socket: an offer is a statement, and what is offered is
+                // already leaving. See `peer::Offering`.
+                if handle
+                    .request()
+                    .body(super::offering::wire(made))
+                    .send()
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+
         tokio::select! {
             _ = ticks.tick() => {}
+            // One of this desk's ports moved, which is the only thing that moves
+            // what a machine offers. Drained rather than inspected: what has to
+            // be true afterwards is that the offers match the ports, and that is
+            // answered by comparing them — a pass woken by something unrelated
+            // compares, finds nothing changed, and says nothing.
+            () = client.notified() => {
+                while client.next().is_some() {}
+                restate = true;
+                continue;
+            }
             // **What the far end sends, which arrives the other way round.** A
             // run travels dialling→answering as a request and back as a
             // broadcast, and that difference is a fact about websockets rather
@@ -321,6 +400,20 @@ async fn carry(
                 // carrying.
                 if let Ok(frame) = packet.decode() {
                     engine.carried(link, &frame);
+                }
+
+                continue;
+            }
+            // What the far end is sending, restated whole. Handed to the
+            // engine exactly as the answering end hands it: what a machine
+            // offers is the same statement whichever shape it arrived in.
+            packet = offered.recv() => {
+                let Some(Ok(packet)) = packet else {
+                    continue;
+                };
+
+                if let Ok(offers) = packet.decode() {
+                    engine.offered_from(&shared.shared(), link, far, &offers);
                 }
 
                 continue;

@@ -49,17 +49,47 @@ impl Bridge {
 
         let shared = client.shared();
 
-        let wanted = {
+        let index = |port: ApiPortId, channel: u32| -> Option<PortIndex> {
+            self.to_port.get(&port)?.index(channel as usize)
+        };
+
+        // **What a rule names**, which is one of the far end's offers: it was
+        // published as a port in the patchbay, so it is matched exactly as an
+        // interface is, and what comes back is a global id the engine turns into
+        // a stream.
+        let mut wanted = {
             let nodes = shared.graph_nodes().lock();
             let ports = shared.graph_ports().lock();
 
-            wanted_feeds(
-                &nodes,
-                &ports,
-                self.graph.desired.values(),
-                |port, channel| self.to_port.get(&port)?.index(channel as usize),
-            )
+            wanted_feeds(&nodes, &ports, self.graph.desired.values(), index)
+                .into_iter()
+                .filter_map(|(id, port)| Some((self.engine.stream_at(id)?, port)))
+                .collect::<Vec<_>>()
         };
+
+        // **And what this end offered**, which is not a rule at all. An offer
+        // names one of this desk's own ports, so what a stream carries is
+        // settled by the offer itself and there is nothing to match: a peer
+        // sending into it is sending into that port. See `peer::offering`.
+        for (stream, port, accepts) in self.engine.own() {
+            // Only the ones pointing inwards. The others are this desk's own
+            // output, and what writes them is the cycle rather than a link.
+            if !accepts {
+                continue;
+            }
+
+            // Channel zero, because a MIDI port is mono: what a message is on is
+            // the message's own channel and no part of how the port is laid out.
+            let Some(port) = index(port, 0) else {
+                continue;
+            };
+
+            let pair = (stream, port);
+
+            if !wanted.contains(&pair) {
+                wanted.push(pair);
+            }
+        }
 
         // What is no longer wanted, given back rather than dropped: the writing
         // end is still in the engine's table and still being fed by the link, so
@@ -73,7 +103,7 @@ impl Bridge {
                 continue;
             }
 
-            tracing::debug!(?port, at = ?feed.at(), "A peer's stream is no longer wired here");
+            tracing::debug!(?port, at = ?feed.at(), "A link's stream is no longer wired here");
             self.engine.release(feed.at(), feed.into_receiver());
         }
 
@@ -90,12 +120,12 @@ impl Bridge {
                 continue;
             }
 
-            let Some(rx) = self.engine.claim_at(at) else {
-                tracing::debug!(?port, ?at, "Nothing to claim for a peer's stream");
+            let Some(rx) = self.engine.claim(at) else {
+                tracing::debug!(?port, ?at, "Nothing to claim for a link's stream");
                 continue;
             };
 
-            tracing::debug!(?port, ?at, "A peer's stream now feeds a port");
+            tracing::debug!(?port, ?at, "A link's stream now feeds a port");
             self.feeds.push((port, Feed::new(at, rx)));
         }
     }

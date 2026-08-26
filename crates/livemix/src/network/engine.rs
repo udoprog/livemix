@@ -73,6 +73,12 @@ pub(crate) struct Engine {
     /// its writer is the port it was offered for, and that is settled where the
     /// offer is made.
     writing: Mutex<HashMap<Stream, Sender>>,
+    /// Which of this desk's ports each stream *this end* offered belongs to.
+    ///
+    /// An offer names a port, so a stream this end made has nothing to be wired
+    /// to and nothing to be drawn as: what reads or writes it is the port it was
+    /// offered for. See `peer::offering`.
+    own: Mutex<HashMap<Stream, (api::PortId, bool)>>,
 }
 
 /// One run, ready to go on the wire.
@@ -145,20 +151,25 @@ impl Engine {
         self.claimed.lock().remove(&key)
     }
 
-    /// The same, named the way the thing that wires it knows the stream.
+    /// Which stream a port in the patchbay is, if it is one at all.
     ///
-    /// **By the global id the port was published under**, because that is what
-    /// the other end of this has: a rule matches a port in the patchbay, and
-    /// what it comes back with is an [`api::GlobalId`] and nothing about links
-    /// or streams. Walked rather than reversed — a link carries a handful of
-    /// streams and this runs when somebody edits a rule, so the map is short and
-    /// the pass is rare.
-    pub(crate) fn claim_at(&self, id: api::GlobalId) -> Option<Receiver> {
-        let mut claimed = self.claimed.lock();
+    /// **The one place a global id becomes a stream**, because that is what the
+    /// thing doing the wiring has: a rule matches a port and comes back with an
+    /// [`api::GlobalId`], knowing nothing about links or streams. Walked rather
+    /// than reversed — a link carries a handful of streams and this runs when
+    /// somebody edits a rule, so the map is short and the pass is rare.
+    pub(crate) fn stream_at(&self, id: api::GlobalId) -> Option<Stream> {
+        let inbound = self.inbound.lock();
 
-        let key = *claimed.keys().find(|key| published_as(**key) == id)?;
+        if let Some(key) = inbound.keys().find(|key| published_as(**key) == id) {
+            return Some(*key);
+        }
 
-        claimed.remove(&key)
+        let outbound = self.outbound.lock();
+        outbound
+            .keys()
+            .find(|key| published_as(**key) == id)
+            .copied()
     }
 
     /// Give one back, for a port that is no longer wired to it.
@@ -174,18 +185,16 @@ impl Engine {
     /// rule was untied belongs to the moment it arrived, and the next reader
     /// starts from wherever the ring is — which is the same thing that happens
     /// to a port nobody drained for a few cycles.
-    pub(crate) fn release(&self, id: api::GlobalId, rx: Receiver) {
-        let inbound = self.inbound.lock();
-
+    pub(crate) fn release(&self, key: Stream, rx: Receiver) {
         // Only where the stream is still one this link carries. A rule untied at
         // the same moment the peer withdrew the offer has nothing to give back
         // to, and putting it in `claimed` would leave an entry `close` has
         // already been past.
-        let Some(key) = inbound.keys().find(|key| published_as(**key) == id) else {
+        if !self.inbound.lock().contains_key(&key) {
             return;
-        };
+        }
 
-        self.claimed.lock().insert(*key, rx);
+        self.claimed.lock().insert(key, rx);
     }
 
     /// Forget every stream on one link.
@@ -199,6 +208,7 @@ impl Engine {
         self.outbound.lock().retain(|stream, _| stream.link != link);
         self.claimed.lock().retain(|stream, _| stream.link != link);
         self.writing.lock().retain(|stream, _| stream.link != link);
+        self.own.lock().retain(|stream, _| stream.link != link);
     }
 
     /// Take what a link says it is sending, and open a handover for each.
@@ -352,26 +362,92 @@ impl Engine {
 
     /// Take the writing end of an outbound stream, if nothing has yet.
     ///
-    /// The mirror of [`Engine::claim_at`], and held for the same reason: an
-    /// offer arrives on the socket and the thing that will *write* to it is
-    /// whatever gets wired to it, which happens later and elsewhere.
-    pub(crate) fn write_at(&self, id: api::GlobalId) -> Option<Sender> {
-        let mut writing = self.writing.lock();
-
-        let key = *writing.keys().find(|key| published_as(**key) == id)?;
-
-        writing.remove(&key)
+    /// The mirror of [`Engine::claim`], and held for the same reason: an offer
+    /// arrives on the socket and the thing that will *write* to it is whatever
+    /// gets wired to it, which happens later and elsewhere.
+    pub(crate) fn write(&self, key: Stream) -> Option<Sender> {
+        self.writing.lock().remove(&key)
     }
 
     /// Give one back; see [`Engine::release`].
-    pub(crate) fn release_writing(&self, id: api::GlobalId, tx: Sender) {
-        let outbound = self.outbound.lock();
-
-        let Some(key) = outbound.keys().find(|key| published_as(**key) == id) else {
+    pub(crate) fn release_writing(&self, key: Stream, tx: Sender) {
+        if !self.outbound.lock().contains_key(&key) {
             return;
+        }
+
+        self.writing.lock().insert(key, tx);
+    }
+
+    /// Open a stream this end offered for one of its own ports.
+    ///
+    /// **The other half of `offered`**, and the reason it is a different
+    /// function: an offer this end *made* names one of this desk's ports, so
+    /// what reads or writes it is settled by the offer itself and there is
+    /// nothing for a rule to say. See `peer::offering`.
+    ///
+    /// Left alone where it is already open, so a restatement that named the same
+    /// streams does not throw away a chord for saying nothing new.
+    pub(crate) fn open_own(&self, key: Stream, port: api::PortId, accepts: bool) {
+        self.own.lock().insert(key, (port, accepts));
+
+        match accepts {
+            true => {
+                let mut inbound = self.inbound.lock();
+
+                inbound.entry(key).or_insert_with(|| {
+                    let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
+                    self.claimed.lock().insert(key, rx);
+
+                    Inbound {
+                        arriving: Arriving::default(),
+                        tx,
+                    }
+                });
+            }
+            false => {
+                let mut outbound = self.outbound.lock();
+
+                outbound.entry(key).or_insert_with(|| {
+                    let (tx, rx) = Messages::with_bytes(STREAM_BYTES);
+                    self.writing.lock().insert(key, tx);
+
+                    Outbound {
+                        sending: Sending::default(),
+                        rx,
+                    }
+                });
+            }
+        }
+    }
+
+    /// Forget every stream this end offered on `link` that `kept` does not name.
+    ///
+    /// The mirror of the retention in [`Engine::offered`], and separate for the
+    /// same reason `open_own` is: the two restatements are two conversations,
+    /// and one is not allowed to take the other's streams down.
+    pub(crate) fn withdraw_own(&self, link: LinkId, kept: &[Stream]) {
+        let kept = |stream: &Stream| {
+            stream.link != link || stream.offered != Offered::Here || kept.contains(stream)
         };
 
-        self.writing.lock().insert(*key, tx);
+        self.inbound.lock().retain(|stream, _| kept(stream));
+        self.outbound.lock().retain(|stream, _| kept(stream));
+        self.claimed.lock().retain(|stream, _| kept(stream));
+        self.writing.lock().retain(|stream, _| kept(stream));
+        self.own.lock().retain(|stream, _| kept(stream));
+    }
+
+    /// Which of this desk's ports each stream this end offered was offered for.
+    ///
+    /// What the control plane wires them by: an offer names a port, so there is
+    /// no rule to match and nothing to decide — the pass reads this and binds
+    /// them.
+    pub(crate) fn own(&self) -> Vec<(Stream, api::PortId, bool)> {
+        self.own
+            .lock()
+            .iter()
+            .map(|(&stream, &(port, accepts))| (stream, port, accepts))
+            .collect()
     }
 }
 
@@ -549,12 +625,16 @@ mod tests {
 
         let at = crate::network::remote::port_of(link, StreamId::new(4));
 
-        let Some(mut rx) = engine.claim_at(at) else {
+        let Some(mut rx) = engine.claim(engine.stream_at(at).expect("a published stream")) else {
             panic!("nothing to claim at the port it was published as");
         };
 
         // And once: two readers would each get half the messages.
-        assert!(engine.claim_at(at).is_none());
+        assert!(
+            engine
+                .claim(engine.stream_at(at).expect("a published stream"))
+                .is_none()
+        );
 
         // What arrives on the link comes out of the end that was claimed, which
         // is the whole of what a claim is for.
@@ -597,10 +677,16 @@ mod tests {
 
         let at = crate::network::remote::port_of(link, StreamId::new(4));
 
-        let rx = engine.claim_at(at).expect("a stream to claim");
-        engine.release(at, rx);
+        let rx = engine
+            .claim(engine.stream_at(at).expect("a published stream"))
+            .expect("a stream to claim");
+        engine.release(engine.stream_at(at).expect("a published stream"), rx);
 
-        assert!(engine.claim_at(at).is_some());
+        assert!(
+            engine
+                .claim(engine.stream_at(at).expect("a published stream"))
+                .is_some()
+        );
     }
 
     /// And a link that has gone takes its streams with it, so what is given back
@@ -623,13 +709,13 @@ mod tests {
             },
         );
 
-        let at = crate::network::remote::port_of(link, StreamId::new(4));
-        let rx = engine.claim_at(at).expect("a stream to claim");
+        let key = theirs(link, StreamId::new(4));
+        let rx = engine.claim(key).expect("a stream to claim");
 
         engine.close(link);
-        engine.release(at, rx);
+        engine.release(key, rx);
 
-        assert!(engine.claim_at(at).is_none());
+        assert!(engine.claim(key).is_none());
     }
 
     /// **A run put in one end comes out the other**, which is the whole of what

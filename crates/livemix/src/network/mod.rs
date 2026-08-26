@@ -34,7 +34,7 @@ mod messages;
 mod stream;
 
 #[allow(unused_imports, reason = "reached once a link carries a port")]
-pub(crate) use self::stream::{Arriving, LinkId, Sending, Stream};
+pub(crate) use self::stream::{Arriving, LinkId, Offered, Sending, Stream};
 
 // The table of what a link is carrying, and the handover each stream is read
 // through.

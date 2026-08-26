@@ -13,6 +13,8 @@
 //! reachable on `/ws` is reachable by a page in a browser, and this is not that.
 
 mod link;
+// What this machine offers a peer, which is one of its own ports per offer.
+mod offering;
 pub(crate) use self::link::supervise;
 
 mod serve;

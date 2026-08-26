@@ -59,13 +59,18 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     // one, it was dialled — see `network::LinkId`.
     let link = crate::network::LinkId::next();
 
+    // What the far end called itself, which is also the one signal this loop has
+    // that a greeting was accepted: it is set where the welcome is written, and
+    // nowhere else. See `Handler::name`.
+    let name = Arc::new(parking_lot::Mutex::new(None));
+
     let mut server = axum08::server(
         socket,
         Handler {
             shared: shared.clone(),
             engine: engine.clone(),
             link,
-            name: Arc::new(parking_lot::Mutex::new(None)),
+            name: name.clone(),
         },
     )
     .connect()
@@ -79,6 +84,19 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     let mut ticks = interval(super::link::SEND_INTERVAL);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
+    // What this end has to offer, which is this desk's own MIDI ports, and how
+    // it hears that one of them moved. Both are per socket, because the
+    // numbering is.
+    let mut offering = super::offering::Offering::new(link);
+    let client = shared.notify_client();
+
+    // **Nothing is offered before a greeting is accepted.** What is on this desk
+    // is not a caller's to know until they have shown a key, which is the same
+    // reason `greet` checks the credential before it says what this build
+    // speaks.
+    let mut welcomed = false;
+    let mut restate = false;
+
     // **Closed when this server is**, which the router cannot do for it: an
     // upgraded socket runs in a task of its own, so a server that has stopped
     // does not take one with it. Invisible for a browser, since the page goes
@@ -89,7 +107,30 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
         tokio::select! {
             result = server.run() => break result.map_err(anyhow::Error::from),
             _ = closed.wait_for(|closed| *closed) => break Ok(()),
+            // One of this desk's ports moved, which is the only thing that
+            // moves what a machine offers. Drained rather than inspected, for
+            // the reason the dialling end drains it.
+            () = client.notified() => {
+                while client.next().is_some() {}
+                restate = true;
+            }
             _ = ticks.tick() => {
+                // Checked on the clock rather than woken on, because it happens
+                // once and immediately: the greeting is the first message a
+                // caller sends, and until it lands there is nothing here to do
+                // anyway.
+                if !welcomed && name.lock().is_some() {
+                    welcomed = true;
+                    restate = true;
+                }
+
+                if welcomed && core::mem::take(&mut restate)
+                    && let Some(made) = offering.restate(&shared.shared(), &engine)
+                    && server.broadcast(super::offering::wire(made)).is_err()
+                {
+                    continue;
+                }
+
                 engine.outgoing(link, &mut runs);
 
                 for run in runs.drain(..) {

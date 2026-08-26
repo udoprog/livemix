@@ -23,24 +23,24 @@ use super::messages::Receiver;
 
 /// One link's stream, read as a source of events.
 pub(crate) struct Feed {
-    /// The port in the patchbay this stream arrived as.
+    /// Which stream it is.
     ///
     /// Carried so that the pass which wires these can be run again without
     /// tearing down what it already did: a feed that is still wanted is one
     /// already standing, and a receiver taken and dropped is a stream nothing
     /// can read again. Nothing in a cycle looks at it.
-    at: api::GlobalId,
+    at: super::Stream,
     rx: Receiver,
 }
 
 impl Feed {
-    pub(crate) fn new(at: api::GlobalId, rx: Receiver) -> Self {
+    pub(crate) fn new(at: super::Stream, rx: Receiver) -> Self {
         Self { at, rx }
     }
 
-    /// The port in the patchbay this stream arrived as.
+    /// Which stream it is.
     #[inline]
-    pub(crate) fn at(&self) -> api::GlobalId {
+    pub(crate) fn at(&self) -> super::Stream {
         self.at
     }
 
@@ -91,7 +91,15 @@ mod tests {
     #[test]
     fn a_stream_reads_as_a_source_of_events() {
         let (mut tx, rx) = Messages::with_bytes(1024);
-        let mut feed = Feed::new(api::GlobalId::new(1), rx);
+
+        let mut feed = Feed::new(
+            crate::network::Stream {
+                link: crate::network::LinkId::next(),
+                offered: crate::network::Offered::There,
+                stream: peer::StreamId::new(1),
+            },
+            rx,
+        );
 
         assert!(feed.is_empty());
 
