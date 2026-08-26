@@ -473,12 +473,24 @@ mod tests {
     #[test]
     fn the_surface_is_written_in_ascii_punctuation() {
         const TYPOGRAPHIC: [(char, &str); 6] = [
-            ('\u{2014}', "an em dash, which is a clause wanting a conjunction"),
+            (
+                '\u{2014}',
+                "an em dash, which is a clause wanting a conjunction",
+            ),
             ('\u{2013}', "an en dash; a range reads \"x to y\""),
             ('\u{2026}', "an ellipsis; three full stops read the same"),
-            ('\u{201c}', "a curly quote; the straight one is the same quote"),
-            ('\u{201d}', "a curly quote; the straight one is the same quote"),
-            ('\u{00b7}', "a middot; a title takes a colon and a summary a comma"),
+            (
+                '\u{201c}',
+                "a curly quote; the straight one is the same quote",
+            ),
+            (
+                '\u{201d}',
+                "a curly quote; the straight one is the same quote",
+            ),
+            (
+                '\u{00b7}',
+                "a middot; a title takes a colon and a summary a comma",
+            ),
         ];
 
         let mut found = 0;

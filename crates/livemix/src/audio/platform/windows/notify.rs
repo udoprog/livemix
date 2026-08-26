@@ -410,7 +410,7 @@ impl Drop for Notifications {
 mod tests {
     use std::ptr;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::AtomicU32;
 
     use windows_sys::Win32::Foundation::S_OK;
     use windows_sys::core::GUID;

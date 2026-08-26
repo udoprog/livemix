@@ -3025,8 +3025,7 @@ pub async fn a_menu_carrying_a_sentence_is_not_as_wide_as_the_sentence(
     /// The menu holding the cost line, which is the confirmation's own and not
     /// the run it was armed from: the two are siblings, since a question opened
     /// over the row it is about cannot be laid out by it.
-    const COST_MENU: &str =
-        "//*[contains(concat(' ', @class, ' '), ' context-menu ')][.//*[@data-test='confirm-cost']]";
+    const COST_MENU: &str = "//*[contains(concat(' ', @class, ' '), ' context-menu ')][.//*[@data-test='confirm-cost']]";
 
     /// 28rem at a 16px root, and a couple of pixels for the ring around it.
     const CAP: f64 = 28.0 * 16.0 + 4.0;

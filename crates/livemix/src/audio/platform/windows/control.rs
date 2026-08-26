@@ -782,7 +782,7 @@ mod initialize_tests {
             .expect("draining a fresh client");
 
         assert!(
-            control.bindings(&nodes, &ports).is_empty(),
+            control.bindings(&cold, &nodes, &ports).is_empty(),
             "a client that was not initialized cannot know about a stored patch"
         );
 
@@ -795,7 +795,7 @@ mod initialize_tests {
             .expect("draining an initialized client");
 
         assert_eq!(
-            control.bindings(&nodes, &ports).len(),
+            control.bindings(&warm, &nodes, &ports).len(),
             1,
             "the stored patch should bind once the desk has been restated"
         );
