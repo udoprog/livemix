@@ -255,21 +255,27 @@ pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
     Ok(())
 }
 
-/// The bar over the matrix, and the axes it decides.
-const SHOW_BUSES: &str = "[data-test='routing-show-buses']";
-const SHOW_INPUTS: &str = "[data-test='routing-show-inputs']";
-const SHOW_OUTPUTS: &str = "[data-test='routing-show-outputs']";
+/// The bar over the matrix: one run of toggles per side.
+const FROM_PORTS: &str = "[data-test='routing-from-ports']";
+const FROM_BUSES: &str = "[data-test='routing-from-buses']";
+const FROM_EFFECTS: &str = "[data-test='routing-from-effects']";
+const TO_PORTS: &str = "[data-test='routing-to-ports']";
+const TO_BUSES: &str = "[data-test='routing-to-buses']";
+const TO_EFFECTS: &str = "[data-test='routing-to-effects']";
 
-/// **How much of the graph a routing window draws is that window's own answer.**
+/// **Each side of the matrix answers on its own.**
 ///
 /// Every route in the mixer in one matrix is the whole of what the window is
 /// for, and it is also the reason it can be more than a screenful: a hand
 /// looking at where the inputs go has to read past every bus to find them. The
-/// bar is independent answers, it cannot be turned all the way off — a route is
-/// a pairing, and one end of one is a column of names — and what it is set to
-/// comes back with the window.
+/// bar was one set of kinds answering for *both* ends of every matrix in a
+/// stack, so with exactly two showing neither of them could be turned off and
+/// every button was either on and disabled or off. It is two runs now, one per
+/// axis, each refusing only to give up its own last kind — and a bus can be a
+/// source without being a destination, which the single answer could not say at
+/// all.
 #[tracing::instrument(skip_all)]
-pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
+pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -287,35 +293,55 @@ pub async fn a_routing_window_draws_the_kinds_it_is_asked_for(
 
     driver.snapshot("routing-filters").await?;
 
-    // Buses off takes them off *both* axes, which leaves the shortest path
-    // there is.
-    driver.press_nth(SHOW_BUSES, 0).await?;
+    // **The bus taken off the destinations alone.** Nothing is sent into it any
+    // more and it still delivers, which is the answer one set of kinds had
+    // nowhere to put.
+    driver.press_nth(TO_BUSES, 0).await?;
     driver.wait_count(SEND_CELL, 0).await?;
+    driver.wait_count(DELIVER_CELL, 1).await?;
+    driver.wait_count(DIRECT_CELL, 1).await?;
+
+    // And off the sources too, which leaves the shortest path there is.
+    driver.press_nth(FROM_BUSES, 0).await?;
     driver.wait_count(DELIVER_CELL, 0).await?;
     driver.wait_count(DIRECT_CELL, 1).await?;
 
-    // And it is the window's, not the page's: it comes back with the window.
+    // It is the window's, not the page's: it comes back with the window.
     driver.reload().await?;
     driver.wait_count(SEND_CELL, 0).await?;
+    driver.wait_count(DELIVER_CELL, 0).await?;
     driver.wait_count(DIRECT_CELL, 1).await?;
 
-    // With the buses back, either end can go instead — and the direct
-    // crosspoint goes with the destinations, since it is the two of them
-    // meeting.
-    driver.press_nth(SHOW_BUSES, 0).await?;
-    driver.wait_count(SEND_CELL, 1).await?;
+    // A side down to its last kind refuses to give that one up: a matrix with
+    // one axis is a column of names, and the way back would be this bar.
+    driver.press_nth(TO_EFFECTS, 0).await?;
 
-    driver.press_nth(SHOW_OUTPUTS, 0).await?;
-    driver.wait_count(DIRECT_CELL, 0).await?;
-    driver.wait_count(DELIVER_CELL, 0).await?;
-    driver.wait_count(SEND_CELL, 1).await?;
+    driver
+        .wait_until("the bar to refuse the last kind on a side", async || {
+            Ok(!driver.find_one_by(TO_PORTS).await?.enabled().await?)
+        })
+        .await?;
 
-    // Two ends make a route, so the last two cannot both be given up: with the
-    // outputs already off, the bar refuses to take the inputs as well.
+    // The other side is still its own answer, and still has two to give up.
     ensure!(
-        !driver.find_one_by(SHOW_INPUTS).await?.enabled().await?,
-        "the bar offered to leave the window with nothing in it"
+        driver.find_one_by(FROM_PORTS).await?.enabled().await?,
+        "one side's last kind disabled the other side's"
     );
+
+    ensure!(
+        driver.find_one_by(FROM_EFFECTS).await?.enabled().await?,
+        "a side with two kinds left refused to give one up"
+    );
+
+    // And putting a kind back on the narrowed side frees its last one again.
+    driver.press_nth(TO_BUSES, 0).await?;
+    driver.wait_count(SEND_CELL, 1).await?;
+
+    driver
+        .wait_until("the bar to offer the kind back", async || {
+            driver.find_one_by(TO_PORTS).await?.enabled().await
+        })
+        .await?;
 
     Ok(())
 }
@@ -329,7 +355,6 @@ const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
 const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
 const TAP_CELL: &str = "[data-test='routing-tap-cell'] .link-toggle";
 const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
-const SHOW_EFFECTS: &str = "[data-test='routing-show-effects']";
 
 /// **An effect is routed in the routing map, like everything else in the mixer.**
 ///
@@ -417,11 +442,20 @@ pub async fn an_effect_is_routed_in_the_matrix(
         })
         .await?;
 
-    // And the bar takes the whole of it off both axes, like every other kind.
-    driver.press_nth(SHOW_EFFECTS, 0).await?;
+    // And the bar takes it off one axis at a time, like every other kind: off
+    // the sources, its outputs go and its detector stays.
+    driver.press_nth(FROM_EFFECTS, 0).await?;
     driver.wait_count(EFFECT, 0).await?;
-    driver.wait_count(KEY_CELL, 0).await?;
     driver.wait_count(TAP_CELL, 0).await?;
+    driver.wait_count(KEY_CELL, 1).await?;
+
+    // Which leaves the detector's column as the only place the effect is named,
+    // so that is where its own controls are: they follow the one head there is.
+    driver.wait_count(IN_CHAIN, 1).await?;
+
+    driver.press_nth(TO_EFFECTS, 0).await?;
+    driver.wait_count(KEY_CELL, 0).await?;
+    driver.wait_count(IN_CHAIN, 0).await?;
 
     Ok(())
 }

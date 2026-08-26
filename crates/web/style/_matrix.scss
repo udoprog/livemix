@@ -57,6 +57,20 @@
 // where this is about the page.
 .matrix-filters {
     @include toolbar;
+
+    // **Two runs, and they have to read as two.** Each side of the matrix
+    // answers on its own, so the bar is a From run and a To run; at the
+    // toolbar's own gap the six toggles read as one run of six, which is the
+    // bar the split was meant to take apart.
+    column-gap: $padding-xl;
+}
+
+// One side's run: the word for that axis, and what it is drawing.
+.matrix-filter-side {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $padding;
 }
 
 // A row is a grouping and not a box: its cells are the grid's own items, which

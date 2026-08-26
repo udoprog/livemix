@@ -211,47 +211,135 @@ pub(crate) struct RoutingFilter {
     pub(crate) effect: Option<(ChainHost, PluginId)>,
 }
 
+/// Which side of the routing matrix a filter is about: what runs down the left,
+/// or what runs across the top.
+///
+/// **The two are independent**, which is the whole point of them being two. A
+/// bus is on both axes, so it can be a source without being a destination, and a
+/// single answer could not say that at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoutingAxis {
+    From,
+    To,
+}
+
+impl RoutingAxis {
+    /// Both of them, in the order the bar names them, which is the order a route
+    /// runs in.
+    pub(crate) const ALL: [Self; 2] = [Self::From, Self::To];
+
+    /// What the run of toggles for this side is headed by. The same two words
+    /// the matrix's own corner is labelled with, since they name the same two
+    /// axes.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            RoutingAxis::From => "matrix-from",
+            RoutingAxis::To => "matrix-to",
+        }
+    }
+}
+
 /// One of the things a route has an end on, which is what the filter bar over a
 /// routing window names.
 ///
 /// Beside [`RoutingKinds`] rather than in the component that draws the bar,
 /// because the *set* is stored here: a window remembers how much of the graph it
 /// is drawing, so what one of them is called is this module's word.
+///
+/// **A port and not an input or an output.** Which of the two a port is is the
+/// axis's answer, not the port's — livemix's inputs are sources and its outputs
+/// are destinations — so one kind covers both sides and only the *word* differs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RoutingKind {
-    Inputs,
-    Outputs,
+    Ports,
     Buses,
     Effects,
 }
 
 impl RoutingKind {
     /// Every one of them, in the order the bar names them, which is the order a
-    /// route runs in: out of an input, through a bus, into an output.
-    pub(crate) const ALL: [Self; 4] = [Self::Inputs, Self::Buses, Self::Effects, Self::Outputs];
+    /// route runs in: out of an input, through a bus or an effect, into an
+    /// output.
+    pub(crate) const ALL: [Self; 3] = [Self::Ports, Self::Buses, Self::Effects];
 
-    /// What this is called on the bar.
-    pub(crate) fn key(self) -> &'static str {
-        match self {
-            RoutingKind::Inputs => "routing-show-inputs",
-            RoutingKind::Outputs => "routing-show-outputs",
-            RoutingKind::Buses => "routing-show-buses",
-            RoutingKind::Effects => "routing-show-effects",
+    /// What this is called on the bar, which depends on the side: a port on the
+    /// way in is an input and on the way out an output, where a bus and an
+    /// effect are the same word either way.
+    pub(crate) fn key(self, axis: RoutingAxis) -> &'static str {
+        match (axis, self) {
+            (RoutingAxis::From, RoutingKind::Ports) => "routing-show-inputs",
+            (RoutingAxis::To, RoutingKind::Ports) => "routing-show-outputs",
+            (_, RoutingKind::Buses) => "routing-show-buses",
+            (_, RoutingKind::Effects) => "routing-show-effects",
         }
     }
 
-    /// What a browser test finds it by.
-    pub(crate) fn test(self) -> &'static str {
-        match self {
-            RoutingKind::Inputs => "routing-show-inputs",
-            RoutingKind::Outputs => "routing-show-outputs",
-            RoutingKind::Buses => "routing-show-buses",
-            RoutingKind::Effects => "routing-show-effects",
+    /// What a browser test finds it by. Named after the side and the kind rather
+    /// than after the word on it, since two of the three wear the same word on
+    /// both sides.
+    pub(crate) fn test(self, axis: RoutingAxis) -> &'static str {
+        match (axis, self) {
+            (RoutingAxis::From, RoutingKind::Ports) => "routing-from-ports",
+            (RoutingAxis::From, RoutingKind::Buses) => "routing-from-buses",
+            (RoutingAxis::From, RoutingKind::Effects) => "routing-from-effects",
+            (RoutingAxis::To, RoutingKind::Ports) => "routing-to-ports",
+            (RoutingAxis::To, RoutingKind::Buses) => "routing-to-buses",
+            (RoutingAxis::To, RoutingKind::Effects) => "routing-to-effects",
         }
     }
 }
 
-/// Which kinds of thing a routing window is showing the routes of.
+/// What one side of a routing window is drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) struct RoutingSide {
+    /// Each of them defaults to *shown* rather than to `bool`'s own false: the
+    /// set is written whole or not at all, so a field is only ever missing from
+    /// a payload written before that kind existed — and what such a payload
+    /// meant is a window drawing everything there was.
+    #[musli(default = shown)]
+    pub(crate) ports: bool,
+    #[musli(default = shown)]
+    pub(crate) buses: bool,
+    #[musli(default = shown)]
+    pub(crate) effects: bool,
+}
+
+/// See [`RoutingSide`]: what a kind nobody has stored an answer for is.
+fn shown() -> bool {
+    true
+}
+
+impl RoutingSide {
+    /// Whether this side would draw nothing at all, which is the one thing the
+    /// bar will not let a press arrive at: an axis with no kinds on it is a
+    /// matrix with one axis, and the way back would be a bar that has stopped
+    /// saying anything about what is on screen.
+    pub(crate) fn is_empty(self) -> bool {
+        !self.ports && !self.buses && !self.effects
+    }
+
+    fn of(&mut self, kind: RoutingKind) -> &mut bool {
+        match kind {
+            RoutingKind::Ports => &mut self.ports,
+            RoutingKind::Buses => &mut self.buses,
+            RoutingKind::Effects => &mut self.effects,
+        }
+    }
+}
+
+impl Default for RoutingSide {
+    fn default() -> Self {
+        Self {
+            ports: true,
+            buses: true,
+            effects: true,
+        }
+    }
+}
+
+/// Which kinds of thing a routing window is showing the routes of, a side at a
+/// time.
 ///
 /// **Not part of the window's identity**, unlike the filter beside it. What a
 /// window is *aimed at* is what tells one routing window from another; this is
@@ -262,90 +350,47 @@ impl RoutingKind {
 ///
 /// All of them until somebody says otherwise: a matrix that came up hiding
 /// something would be one whose first question is what it is not showing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+///
+/// It was one flat set of four answering for *both* ends of every matrix in a
+/// stack of them, which is what made the bar unusable: with exactly two kinds
+/// showing, neither could be turned off, so every button was either on and
+/// disabled or off. A window stored before the split reads both sides as
+/// missing and comes up drawing everything, which is what a set nobody has an
+/// answer for means here.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) struct RoutingKinds {
-    /// Each of them defaults to *shown* rather than to `bool`'s own false: the
-    /// set is written whole or not at all, so a field is only ever missing from
-    /// a payload written before that kind existed — and what such a payload
-    /// meant is a window drawing everything there was.
-    #[musli(default = shown)]
-    pub(crate) inputs: bool,
-    #[musli(default = shown)]
-    pub(crate) outputs: bool,
-    #[musli(default = shown)]
-    pub(crate) buses: bool,
-    #[musli(default = shown)]
-    pub(crate) effects: bool,
-}
-
-/// See [`RoutingKinds`]: what a kind nobody has stored an answer for is.
-fn shown() -> bool {
-    true
+    #[musli(default)]
+    pub(crate) from: RoutingSide,
+    #[musli(default)]
+    pub(crate) to: RoutingSide,
 }
 
 impl RoutingKinds {
-    /// Whether anything at all would be drawn. Two of the three have to be on
-    /// for a route to have both its ends: a matrix is a pairing, and a run of
-    /// sources with nowhere to go is a column of names.
-    pub(crate) fn is_empty(self) -> bool {
-        self.shown() < 2
+    /// One side of it.
+    pub(crate) fn side(self, axis: RoutingAxis) -> RoutingSide {
+        match axis {
+            RoutingAxis::From => self.from,
+            RoutingAxis::To => self.to,
+        }
     }
 
-    /// The same set with one kind turned off.
-    pub(crate) fn without(mut self, kind: RoutingKind) -> Self {
-        *self.of(kind) = false;
-        self
-    }
+    /// The same set with one kind on one side turned the other way.
+    pub(crate) fn toggled(mut self, axis: RoutingAxis, kind: RoutingKind) -> Self {
+        let side = match axis {
+            RoutingAxis::From => &mut self.from,
+            RoutingAxis::To => &mut self.to,
+        };
 
-    /// The same set with one kind turned the other way.
-    pub(crate) fn toggled(mut self, kind: RoutingKind) -> Self {
-        let shown = self.of(kind);
+        let shown = side.of(kind);
         *shown = !*shown;
         self
     }
 
-    /// Whether this kind is being drawn.
-    pub(crate) fn shows(mut self, kind: RoutingKind) -> bool {
-        *self.of(kind)
-    }
-
-    fn of(&mut self, kind: RoutingKind) -> &mut bool {
-        match kind {
-            RoutingKind::Inputs => &mut self.inputs,
-            RoutingKind::Outputs => &mut self.outputs,
-            RoutingKind::Buses => &mut self.buses,
-            RoutingKind::Effects => &mut self.effects,
-        }
-    }
-
-    /// Whether anything at all would be drawn.
-    ///
-    /// **The two ends, not a count of four**: buses and effects are both middles
-    /// — sources come into them and destinations lead out of them — so either of
-    /// them on its own is a matrix with no other axis. What has to be there is
-    /// an input or an output, and a middle for it to meet, or the two of them
-    /// meeting each other.
-    fn shown(self) -> usize {
-        let ends = usize::from(self.inputs) + usize::from(self.outputs);
-        let middles = usize::from(self.buses) + usize::from(self.effects);
-
-        match (ends, middles) {
-            (0, _) => 0,
-            (_, 0) => ends,
-            (ends, _) => ends + 1,
-        }
-    }
-}
-
-impl Default for RoutingKinds {
-    fn default() -> Self {
-        Self {
-            inputs: true,
-            outputs: true,
-            buses: true,
-            effects: true,
-        }
+    /// Whether this kind is being drawn on this side.
+    pub(crate) fn shows(self, axis: RoutingAxis, kind: RoutingKind) -> bool {
+        let mut side = self.side(axis);
+        *side.of(kind)
     }
 }
 

@@ -13,7 +13,7 @@ use crate::Global;
 use crate::components::{Channel, PluginOutsWatch, SampleSource, TapSelect, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, Listener, Port};
-use crate::ui::{ContextMenu, OpenWindows, RoutingFilter, RoutingKind, RoutingKinds};
+use crate::ui::{ContextMenu, OpenWindows, RoutingAxis, RoutingFilter, RoutingKind, RoutingKinds};
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
 /// `None` for the whole of an end that has not been opened out.
@@ -555,10 +555,10 @@ pub(crate) enum Msg {
     ToggleMenu(Option<(ChainHost, PluginId, f64, f64)>),
     /// Move where one effect's key is tapped, leaving its source alone.
     SetKeyInsertion(ChainHost, PluginId, Insertion),
-    /// Show or hide one kind of thing. Reported up rather than kept here: how
-    /// much of the graph a window is drawing is the window's, so it survives
-    /// being closed and comes back with it.
-    ToggleKind(RoutingKind),
+    /// Show or hide one kind of thing on one side of the matrix. Reported up
+    /// rather than kept here: how much of the graph a window is drawing is the
+    /// window's, so it survives being closed and comes back with it.
+    ToggleKind(RoutingAxis, RoutingKind),
     /// Open one thing on an axis out into its channels, or put them back.
     ///
     /// **Kept here and stored nowhere**, unlike the kinds beside it: what a
@@ -740,15 +740,18 @@ impl Component for Routing {
                     .set_plugin_in_chain(host, plugin, !effect.in_chain);
                 true
             }
-            Msg::ToggleKind(kind) => {
-                let kinds = ctx.props().kinds.toggled(kind);
+            Msg::ToggleKind(axis, kind) => {
+                let kinds = ctx.props().kinds.toggled(axis, kind);
 
-                // **Two of the three, always.** A route is a pairing, so a bar
-                // that let the last two be turned off would be a window whose
-                // answer to every press is a blank panel — and the way back
-                // from it would be the very bar that is no longer saying
-                // anything about what is on screen.
-                if kinds.is_empty() {
+                // **One kind on each side, always.** A route is a pairing, so a
+                // side that gave up its last kind would be a matrix with one
+                // axis — and the way back from it would be the very bar that is
+                // no longer saying anything about what is on screen. The rule is
+                // now per side, which is what makes the bar answer at all: it
+                // used to be arithmetic across both ends of every matrix in a
+                // stack, and with exactly two kinds showing neither of them
+                // could be turned off.
+                if kinds.side(axis).is_empty() {
                     return false;
                 }
 
@@ -944,28 +947,26 @@ impl Component for Routing {
         let buses = self.global.buses().borrow();
         let props = ctx.props();
 
-        // Every effect on screen, settled ahead of the axes because an effect
-        // has an end on both of them.
-        let effects = if props.kinds.shows(RoutingKind::Effects) {
-            self.effects()
-        } else {
-            Vec::new()
-        }
-        .into_iter()
-        // A window narrowed to one bus shows the effects *on* that bus, which
-        // are as much its routing as its sends are.
-        .filter(|effect| match props.filter_bus {
-            Some(bus) => effect.host == ChainHost::Bus { id: bus },
-            None => true,
-        })
-        // A window narrowed to one effect shows that effect and nothing else —
-        // which is what the filter *is*, and what every press that opens the
-        // routing through an effect asks for.
-        .filter(|effect| match props.filter_effect {
-            Some((host, id)) => effect.host == host && effect.id == id,
-            None => true,
-        })
-        .collect::<Vec<_>>();
+        // Every effect the *filters* leave, settled ahead of the axes because an
+        // effect has an end on both of them and each side answers for itself:
+        // an effect can be a source of taps without being a detector to key.
+        let effects = self
+            .effects()
+            .into_iter()
+            // A window narrowed to one bus shows the effects *on* that bus, which
+            // are as much its routing as its sends are.
+            .filter(|effect| match props.filter_bus {
+                Some(bus) => effect.host == ChainHost::Bus { id: bus },
+                None => true,
+            })
+            // A window narrowed to one effect shows that effect and nothing else
+            // — which is what the filter *is*, and what every press that opens
+            // the routing through an effect asks for.
+            .filter(|effect| match props.filter_effect {
+                Some((host, id)) => effect.host == host && effect.id == id,
+                None => true,
+            })
+            .collect::<Vec<_>>();
 
         let sources = self.sources(ctx, &ports, &buses, &effects);
         let destinations = self.destinations(ctx, &ports, &buses, &effects);
@@ -1068,10 +1069,14 @@ impl Component for Routing {
                 // reads what its output is producing whether or not anything is
                 // routed from it yet — which is exactly when somebody is here to
                 // wire it. Withdrawn with the rows, so an unwatched output goes
-                // back to costing nothing.
-                {for effects.iter().map(|effect| html! {
-                    <PluginOutsWatch host={effect.host} plugin={effect.id} />
-                })}
+                // back to costing nothing — including when the bar has taken
+                // the effects off the source axis, which is where those rows
+                // are.
+                if props.kinds.shows(RoutingAxis::From, RoutingKind::Effects) {
+                    {for effects.iter().map(|effect| html! {
+                        <PluginOutsWatch host={effect.host} plugin={effect.id} />
+                    })}
+                }
 
                 {self.effect_menu(ctx)}
             </div>
@@ -1092,7 +1097,7 @@ impl Routing {
         let props = ctx.props();
         let mut runs = Vec::new();
 
-        if props.kinds.shows(RoutingKind::Inputs) {
+        if props.kinds.shows(RoutingAxis::From, RoutingKind::Ports) {
             for port in ports.values() {
                 if port.direction != Direction::Input {
                     continue;
@@ -1112,7 +1117,9 @@ impl Routing {
 
         // Left off entirely while the window is narrowed to one effect, which is
         // the one filter a bus has no end in.
-        if props.kinds.shows(RoutingKind::Buses) && props.filter_effect.is_none() {
+        if props.kinds.shows(RoutingAxis::From, RoutingKind::Buses)
+            && props.filter_effect.is_none()
+        {
             for bus in buses.values() {
                 if props.filter_bus.is_some_and(|only| bus.id != only) {
                     continue;
@@ -1122,8 +1129,10 @@ impl Routing {
             }
         }
 
-        for effect in effects {
-            runs.push(self.effect_outs(effect, self.opened(Opened::Effect(effect.id))));
+        if props.kinds.shows(RoutingAxis::From, RoutingKind::Effects) {
+            for effect in effects {
+                runs.push(self.effect_outs(effect, self.opened(Opened::Effect(effect.id))));
+            }
         }
 
         runs
@@ -1141,7 +1150,7 @@ impl Routing {
         let props = ctx.props();
         let mut runs = Vec::new();
 
-        if props.kinds.shows(RoutingKind::Buses) && props.filter_effect.is_none() {
+        if props.kinds.shows(RoutingAxis::To, RoutingKind::Buses) && props.filter_effect.is_none() {
             for bus in buses.values() {
                 if props.filter_bus.is_some_and(|only| bus.id != only) {
                     continue;
@@ -1151,13 +1160,25 @@ impl Routing {
             }
         }
 
-        for effect in effects {
-            if dsp::descriptor(effect.kind).takes_sidechain() {
-                runs.push(self.effect_key(effect, self.opened(Opened::Effect(effect.id))));
+        if props.kinds.shows(RoutingAxis::To, RoutingKind::Effects) {
+            // **The controls an effect carries live on the one head there is.**
+            // They belong to its outputs' head, which every effect has; a bar
+            // that has taken the effects off the *source* axis leaves the
+            // detector's column as the only place the effect is named at all.
+            let actions = !props.kinds.shows(RoutingAxis::From, RoutingKind::Effects);
+
+            for effect in effects {
+                if dsp::descriptor(effect.kind).takes_sidechain() {
+                    runs.push(self.effect_key(
+                        effect,
+                        self.opened(Opened::Effect(effect.id)),
+                        actions,
+                    ));
+                }
             }
         }
 
-        if props.kinds.shows(RoutingKind::Outputs) {
+        if props.kinds.shows(RoutingAxis::To, RoutingKind::Ports) {
             for port in ports.values() {
                 if port.direction != Direction::Output {
                     continue;
@@ -1229,7 +1250,11 @@ impl Routing {
     }
 
     /// An effect's detector, which is a destination.
-    fn effect_key(&self, effect: &Effect, opened: bool) -> Run {
+    ///
+    /// `actions` says whether this head is the one carrying the effect's own
+    /// controls, which is true only where its outputs are not on screen to carry
+    /// them; see [`Routing::destinations`].
+    fn effect_key(&self, effect: &Effect, opened: bool, actions: bool) -> Run {
         let opened = opened && effect.width > 1;
 
         let lines = if opened {
@@ -1262,11 +1287,15 @@ impl Routing {
             filter: Some(RoutingFilter::effect(effect.host, effect.id)),
             // Opened out with its outputs, and by the one press on their head:
             // an effect is one thing, and its detector and its outputs are the
-            // same channels of it. The press is on the head every effect has;
-            // see [`Run::open`].
-            open: None,
+            // same channels of it. Which leaves this head with no press of its
+            // own unless it is the only head the effect has.
+            open: (actions && effect.width > 1).then_some(Opened::Effect(effect.id)),
             opened,
-            actions: None,
+            actions: actions.then_some(Actions {
+                host: effect.host,
+                plugin: effect.id,
+                in_chain: effect.in_chain,
+            }),
             lines,
         }
     }
@@ -1795,31 +1824,39 @@ impl Routing {
         let kinds = ctx.props().kinds;
         let link = ctx.link();
 
-        let kind = |which: RoutingKind| {
-            let shown = kinds.shows(which);
-            let onclick = link.callback(move |_: MouseEvent| Msg::ToggleKind(which));
+        let kind = move |axis: RoutingAxis, which: RoutingKind| {
+            let shown = kinds.shows(axis, which);
+            let onclick = link.callback(move |_: MouseEvent| Msg::ToggleKind(axis, which));
 
             html! {
                 <button
                     type="button"
                     class={classes!("form-toggle", shown.then_some("active"))}
-                    data-test={which.test()}
+                    data-test={which.test(axis)}
                     aria-pressed={shown.to_string()}
-                    // The last one standing cannot be turned off: two ends make
-                    // a route, and a matrix with one of them is a column of
-                    // names. See `Msg::ToggleKind`.
-                    disabled={shown && kinds.without(which).is_empty()}
+                    // The last one standing on a side cannot be turned off: two
+                    // ends make a route, and a matrix with one of them is a
+                    // column of names. See `Msg::ToggleKind`.
+                    disabled={shown && kinds.toggled(axis, which).side(axis).is_empty()}
                     {onclick}
                 >
                     <span class={classes!("icon", if shown { "eye" } else { "eye-slash" })} />
-                    <span>{self.l10n.text(which.key())}</span>
+                    <span>{self.l10n.text(which.key(axis))}</span>
                 </button>
             }
         };
 
         html! {
             <div class="matrix-filters">
-                {for RoutingKind::ALL.into_iter().map(kind)}
+                {for RoutingAxis::ALL.into_iter().map(|axis| html! {
+                    // Headed by the same word the matrix's own corner uses for
+                    // that axis, since the run under it decides exactly what
+                    // stands there.
+                    <div class="matrix-filter-side" data-test="routing-filter-side">
+                        <span class="matrix-axis">{self.l10n.text(axis.key())}</span>
+                        {for RoutingKind::ALL.into_iter().map(|which| kind(axis, which))}
+                    </div>
+                })}
             </div>
         }
     }
