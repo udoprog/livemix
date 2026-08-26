@@ -80,6 +80,9 @@ pub use self::control::{ControlAddress, StripControl};
 mod midi_device;
 pub use self::midi_device::{MidiDevice, MidiRole};
 
+pub mod midi_binding;
+pub use self::midi_binding::{Grip, MidiMode, Takeover};
+
 api::define! {
     pub type UpdateState;
     impl Endpoint for UpdateState {
