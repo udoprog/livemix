@@ -725,13 +725,6 @@ pub(super) struct Drained {
     pub(super) outputs: Trouble,
 }
 
-impl Drained {
-    /// Whether nothing on either side has anything to say.
-    pub(super) fn is_quiet(self) -> bool {
-        self.inputs.is_quiet() && self.outputs.is_quiet()
-    }
-}
-
 /// One capture endpoint, and the block each of its channels holds for the cycle
 /// being run.
 struct Input {
@@ -1565,17 +1558,42 @@ impl Endpoints {
     ///
     /// A lost endpoint is asked like any other: what it went through before it
     /// went is still what the desk went through.
+    ///
+    /// **Said in the log here, per endpoint, and nowhere else.** The caller
+    /// asks once a second, so this is at most one line per endpoint per second
+    /// — and one that names the device, where the desk-wide line it replaces
+    /// could only say that *something* had been in trouble.
     pub(super) fn drain_trouble(&mut self) -> Drained {
         let mut drained = Drained::default();
 
         for input in &mut self.inputs {
-            drained.inputs.add(input.trouble.since(input.reported));
+            let climbed = input.trouble.since(input.reported);
             input.reported = input.trouble;
+
+            if !climbed.is_quiet() {
+                tracing::warn!(
+                    endpoint = %input.endpoint,
+                    ?climbed,
+                    "Capture endpoint has been in trouble"
+                );
+            }
+
+            drained.inputs.add(climbed);
         }
 
         for output in &mut self.outputs {
-            drained.outputs.add(output.trouble.since(output.reported));
+            let climbed = output.trouble.since(output.reported);
             output.reported = output.trouble;
+
+            if !climbed.is_quiet() {
+                tracing::warn!(
+                    endpoint = %output.endpoint,
+                    ?climbed,
+                    "Render endpoint has been in trouble"
+                );
+            }
+
+            drained.outputs.add(climbed);
         }
 
         drained

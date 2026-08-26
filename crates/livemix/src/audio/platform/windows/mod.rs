@@ -386,68 +386,76 @@ impl<'a> AudioBackend<'a> {
                     .shared()
                     .set_graph_quantum(self.inner.duration as u32);
 
-                // What the DSP panel and the tray read. Published from here for
-                // the same reason the rate is: it is a window the cycle filled,
-                // and this is the first moment after it that is allowed to lock.
+                // **Once a second, on the timings' own tick**, and read before
+                // the line below consumes the flag. Polled rather than woken
+                // because a doorbell would be one more thing that has to be
+                // rung from every place the setting can move, and a second is
+                // far quicker than anybody can read the reading it changes.
                 //
-                // The endpoints' troubles are folded in first, so what is
-                // published is the window the cycles above filled *including*
-                // what the FIFOs in front of them had to do to keep up. Each
-                // endpoint answers with what climbed since it was last asked,
-                // which is what makes this safe to do however often and across
-                // however many repatches; see `Endpoints::drain_trouble`.
-                let drained = endpoints.drain_trouble();
-
-                // **The two sides go to two readings.** The clock pair is a
-                // *capture* reading — its own words on the panel are "a capture
-                // device's clock" — and a render endpoint's numbers were being
-                // added to it, so half of what it could ever report named the
-                // wrong side of the desk.
-                self.inner.window.drift_dropped += drained.inputs.dropped;
-                self.inner.window.drift_starved += drained.inputs.starved;
-
-                // And frames the engine overwrote because livemix did not read
-                // them in time. Windows is the only thing that can see this, and
-                // it says so on the packet that follows the gap. A cycle the
-                // device had no block for is *not* added: the mixer was told
-                // through `Delivery::Missed` and has counted it already.
-                self.inner.window.input_xruns += drained.inputs.discontinuities;
-
-                // A render FIFO that could not answer the device is an output
-                // xrun in exactly the sense the panel already means: the device
-                // asked for a block and got nothing. One that filled instead is
-                // the mixer having outrun `ready_for`'s output half, which is
-                // the same fault seen from the other end. `short` is the mixer
-                // not keeping the device fed and `late` is this thread not being
-                // scheduled before the device ran out — the two a render device
-                // is actually caught by, since the drain is never asked for more
-                // than the FIFO holds. All four belong in one counter rather
-                // than in a vocabulary of their own.
-                self.inner.window.output_xruns += drained.outputs.starved;
-                self.inner.window.output_xruns += drained.outputs.dropped;
-                self.inner.window.output_xruns += drained.outputs.short;
-                self.inner.window.output_xruns += drained.outputs.late;
-
-                if !drained.is_quiet() {
-                    tracing::warn!(?drained, "Endpoints have been in trouble");
-                }
-
-                // On the same one-second tick, and read before the line below
-                // consumes the flag. Polled rather than woken because a doorbell
-                // would be one more thing that has to be rung from every place
-                // the setting can move, and a second is far quicker than anybody
-                // can read the reading it changes.
+                // Everything in here is what the DSP panel and the tray read,
+                // published from here for the same reason the rate is: it is a
+                // window the cycle filled, and this is the first moment after
+                // it that is allowed to lock — or to allocate, or to write a
+                // line to the log. The endpoints' troubles used to be folded
+                // and reported on *every wake*, and the report was a `warn!`
+                // whenever any counter had moved, which on a device that is
+                // chronically behind is every cycle: a format of eight numbers
+                // and a write to the log, hundreds of times a second, on the
+                // audio thread, in exactly the situation where it was already
+                // late.
                 if self.inner.publish_timings {
                     scheduling.sync(self.client);
+
+                    // What the endpoints have been through since the last
+                    // tick, folded into the window the cycles filled so that
+                    // what is published includes what the FIFOs in front of
+                    // them had to do to keep up. Each endpoint answers with what
+                    // climbed since it was last asked and says so in the log if
+                    // it is anything, which is what makes this safe to do
+                    // however often and across however many repatches; see
+                    // `Endpoints::drain_trouble`. The window this lands in is
+                    // the fresh one the report cycle just opened, so it is
+                    // merged a second from now — the same lag it always had.
+                    let drained = endpoints.drain_trouble();
+
+                    // **The two sides go to two readings.** The clock pair is a
+                    // *capture* reading — its own words on the panel are "a
+                    // capture device's clock" — and a render endpoint's numbers
+                    // were being added to it, so half of what it could ever
+                    // report named the wrong side of the desk.
+                    self.inner.window.drift_dropped += drained.inputs.dropped;
+                    self.inner.window.drift_starved += drained.inputs.starved;
+
+                    // And frames the engine overwrote because livemix did not
+                    // read them in time. Windows is the only thing that can see
+                    // this, and it says so on the packet that follows the gap.
+                    // A cycle the device had no block for is *not* added: the
+                    // mixer was told through `Delivery::Missed` and has counted
+                    // it already.
+                    self.inner.window.input_xruns += drained.inputs.discontinuities;
+
+                    // A render FIFO that could not answer the device is an
+                    // output xrun in exactly the sense the panel already means:
+                    // the device asked for a block and got nothing. One that
+                    // filled instead is the mixer having outrun `ready_for`'s
+                    // output half, which is the same fault seen from the other
+                    // end. `short` is the mixer not keeping the device fed and
+                    // `late` is this thread not being scheduled before the
+                    // device ran out — the two a render device is actually
+                    // caught by, since the drain is never asked for more than
+                    // the FIFO holds. All four belong in one counter rather
+                    // than in a vocabulary of their own.
+                    self.inner.window.output_xruns += drained.outputs.starved;
+                    self.inner.window.output_xruns += drained.outputs.dropped;
+                    self.inner.window.output_xruns += drained.outputs.short;
+                    self.inner.window.output_xruns += drained.outputs.late;
 
                     // **Which device, which is what the desk-wide counters
                     // above cannot say.** They add every endpoint's troubles
                     // together and report a machine that is glitching; this
                     // says which endpoint could not keep up and whether livemix
                     // was late to it or it to livemix, which are different
-                    // faults with different remedies. On the timings' own tick,
-                    // because it is the same kind of reading and there is no
-                    // reason for a second clock.
+                    // faults with different remedies.
                     self.client
                         .shared()
                         .set_device_health(endpoints.device_health());
