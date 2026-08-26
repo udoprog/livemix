@@ -250,12 +250,6 @@ impl Bus {
         }
     }
 
-    /// The bus channels, as indices.
-    #[inline]
-    pub(crate) fn channels(&self) -> std::ops::Range<usize> {
-        0..self.kind.channels()
-    }
-
     /// The label for one channel of this bus: the side alone, since wherever a
     /// bus is read a channel at a time it is named once over the run of them.
     ///

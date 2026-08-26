@@ -249,42 +249,42 @@ impl RoutingAxis {
 /// **A port and not an input or an output.** Which of the two a port is is the
 /// axis's answer, not the port's — livemix's inputs are sources and its outputs
 /// are destinations — so one kind covers both sides and only the *word* differs.
+///
+/// **And no effects.** An effect is not a kind of thing on an axis any more, it
+/// is a detail of the channel it runs on: it is drawn inside that channel's
+/// group and revealed by a press on that channel. A master switch over a
+/// per-channel press is two switches in series, which is how "the button does
+/// nothing" happens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RoutingKind {
     Ports,
     Buses,
-    Effects,
 }
 
 impl RoutingKind {
-    /// Every one of them, in the order the bar names them, which is the order a
-    /// route runs in: out of an input, through a bus or an effect, into an
-    /// output.
-    pub(crate) const ALL: [Self; 3] = [Self::Ports, Self::Buses, Self::Effects];
+    /// Both of them, in the order the bar names them, which is the order a route
+    /// runs in: out of an input, through a bus, into an output.
+    pub(crate) const ALL: [Self; 2] = [Self::Ports, Self::Buses];
 
     /// What this is called on the bar, which depends on the side: a port on the
-    /// way in is an input and on the way out an output, where a bus and an
-    /// effect are the same word either way.
+    /// way in is an input and on the way out an output, where a bus is the same
+    /// word either way.
     pub(crate) fn key(self, axis: RoutingAxis) -> &'static str {
         match (axis, self) {
             (RoutingAxis::From, RoutingKind::Ports) => "routing-show-inputs",
             (RoutingAxis::To, RoutingKind::Ports) => "routing-show-outputs",
             (_, RoutingKind::Buses) => "routing-show-buses",
-            (_, RoutingKind::Effects) => "routing-show-effects",
         }
     }
 
     /// What a browser test finds it by. Named after the side and the kind rather
-    /// than after the word on it, since two of the three wear the same word on
-    /// both sides.
+    /// than after the word on it, since a bus wears the same word on both sides.
     pub(crate) fn test(self, axis: RoutingAxis) -> &'static str {
         match (axis, self) {
             (RoutingAxis::From, RoutingKind::Ports) => "routing-from-ports",
             (RoutingAxis::From, RoutingKind::Buses) => "routing-from-buses",
-            (RoutingAxis::From, RoutingKind::Effects) => "routing-from-effects",
             (RoutingAxis::To, RoutingKind::Ports) => "routing-to-ports",
             (RoutingAxis::To, RoutingKind::Buses) => "routing-to-buses",
-            (RoutingAxis::To, RoutingKind::Effects) => "routing-to-effects",
         }
     }
 }
@@ -301,8 +301,6 @@ pub(crate) struct RoutingSide {
     pub(crate) ports: bool,
     #[musli(default = shown)]
     pub(crate) buses: bool,
-    #[musli(default = shown)]
-    pub(crate) effects: bool,
 }
 
 /// See [`RoutingSide`]: what a kind nobody has stored an answer for is.
@@ -316,14 +314,13 @@ impl RoutingSide {
     /// matrix with one axis, and the way back would be a bar that has stopped
     /// saying anything about what is on screen.
     pub(crate) fn is_empty(self) -> bool {
-        !self.ports && !self.buses && !self.effects
+        !self.ports && !self.buses
     }
 
     fn of(&mut self, kind: RoutingKind) -> &mut bool {
         match kind {
             RoutingKind::Ports => &mut self.ports,
             RoutingKind::Buses => &mut self.buses,
-            RoutingKind::Effects => &mut self.effects,
         }
     }
 }
@@ -333,7 +330,6 @@ impl Default for RoutingSide {
         Self {
             ports: true,
             buses: true,
-            effects: true,
         }
     }
 }

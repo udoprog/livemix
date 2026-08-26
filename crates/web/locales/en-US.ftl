@@ -1096,6 +1096,10 @@ routing-only = Open a window showing only the routes related to `{ $name }`
 # tick routes the whole thing the obvious way.
 routing-open = Route each channel of this on its own
 routing-close = Route this as one thing again
+# And the press beside it that reveals the effects running on that channel,
+# which are drawn as the strip's own effects rail draws them.
+routing-show-fx = Show the effects on this channel
+routing-hide-fx = Hide the effects on this channel
 # A crosspoint where there is no route to be made. The first is the general
 # case; the other two are the two the model refuses outright.
 routing-void = No route joins these. An input feeds a bus, an output or a detector; a bus and an effect's output reach an output port.
@@ -1104,11 +1108,11 @@ routing-void-tap = An effect cannot deliver into the port it runs on, which woul
 routing-show-inputs = Inputs
 routing-show-outputs = Outputs
 routing-show-buses = Buses
-routing-show-effects = Effects
+# What one effect is called where it is named away from the channel it runs on,
+# which is the menu alone: on an axis the head above it already says the strip.
 routing-effect = { $kind } on { $host }
 routing-only-effect = Open a window showing only this effect's routes
 routing-in-chain = In the chain
-routing-open-effect = Open this effect
 routing-effect-menu = Everything else about this effect
 routing-key-tap = Key taken from
 routing-key-tap-hint = Where on the source strip this detector listens

@@ -65,12 +65,13 @@ const SIDECHAIN: &str = "[data-test='plugin-sidechain']";
 const SOURCE: &str = "[data-test='plugin-source']";
 const TAP: &str = "[data-test='select-option']";
 
-/// The routing window, where an effect stands on both axes of the one matrix:
-/// its detector is a column, its outputs are rows. What names it is the head
-/// over its outputs, which is the run every effect has. `.on` and `.off` are the
-/// toggle's own classes, which is how a made link is told from an offered one.
-const ROUTING_EFFECT: &str =
-    "[data-test='routing-head'][data-kind='effect'][data-axis='from']";
+/// The routing window, where an effect is a line inside its host channel's
+/// group, hidden until that channel is asked to show its effects. Its outputs
+/// run down the source axis and its detector stands across the destination one.
+/// `.on` and `.off` are the toggle's own classes, which is how a made link is
+/// told from an offered one.
+const SHOW_FX: &str = "[data-test='routing-fx']";
+const ROUTING_EFFECT: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from']";
 const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
 const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
 const KEY_OFF: &str = "[data-test='routing-key-cell'] .link-toggle.off";
@@ -368,9 +369,11 @@ pub async fn the_matrix_makes_and_breaks_a_link(
 
     driver.open_window("toolbar-routing").await?;
 
-    // One section for the one effect, and a row per input port — except the
-    // strip it runs on, whose row carries no cell at all: a detector reading the
-    // signal it is placed in is what it reads when it is not keyed.
+    // One line for the one effect, inside the group of the channel it runs on,
+    // and a row per input port — except the strip it runs on, whose row carries
+    // no cell at all: a detector reading the signal it is placed in is what it
+    // reads when it is not keyed.
+    driver.press_nth(SHOW_FX, 0).await?;
     driver.wait_count(ROUTING_EFFECT, 1).await?;
     driver.wait_count(KEY_CELL, 1).await?;
     driver.wait_count(KEY_ON, 0).await?;
@@ -424,6 +427,7 @@ pub async fn the_matrix_taps_a_plugin_output_into_ports(
     driver.wait_count(EDITOR, 1).await?;
 
     driver.open_window("toolbar-routing").await?;
+    driver.press_nth(SHOW_FX, 0).await?;
 
     // Three outputs against two destinations, and nothing routed yet.
     driver.wait_count(TAP_OFF, 6).await?;
@@ -550,6 +554,7 @@ pub async fn the_routing_window_follows_an_effects_own_switch(
     // The editor stands in a side dock and the routing window in the centre,
     // so both switches are on screen at once.
     driver.open_window("toolbar-routing").await?;
+    driver.press_nth(SHOW_FX, 0).await?;
 
     driver
         .wait_until("the matrix to show the effect in its chain", async || {
@@ -604,6 +609,7 @@ pub async fn an_effects_window_reads_its_outputs_and_links(
     // Tap the main output into the one destination, from the window links are
     // made in. Three outputs against one port is three cells, main first.
     driver.open_window("toolbar-routing").await?;
+    driver.press_nth(SHOW_FX, 0).await?;
     driver.wait_count(TAP_OFF, 3).await?;
     driver.press_nth(TAP_OFF, 0).await?;
     driver.wait_count(TAP_ON, 1).await?;

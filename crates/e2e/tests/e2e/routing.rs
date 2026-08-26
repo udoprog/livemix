@@ -41,8 +41,7 @@ const VOID_CELL: &str = "[data-test='routing-void']";
 /// and kind, since one thing is one press wherever it stands and a bus stands on
 /// both axes.
 const OPEN: &str = "[data-test='routing-open']";
-const OPEN_SOURCE_PORT: &str =
-    "[data-axis='from'][data-kind='port'] [data-test='routing-open']";
+const OPEN_SOURCE_PORT: &str = "[data-axis='from'][data-kind='port'] [data-test='routing-open']";
 const OPEN_DEST_PORT: &str = "[data-axis='to'][data-kind='port'] [data-test='routing-open']";
 
 /// Make `inputs` input ports and `outputs` output ports, leaving the surface
@@ -255,13 +254,12 @@ pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
     Ok(())
 }
 
-/// The bar over the matrix: one run of toggles per side.
+/// The bar over the matrix: one run of toggles per side. Two kinds each, since
+/// an effect is not a kind of thing on an axis but a detail of a channel.
 const FROM_PORTS: &str = "[data-test='routing-from-ports']";
 const FROM_BUSES: &str = "[data-test='routing-from-buses']";
-const FROM_EFFECTS: &str = "[data-test='routing-from-effects']";
 const TO_PORTS: &str = "[data-test='routing-to-ports']";
 const TO_BUSES: &str = "[data-test='routing-to-buses']";
-const TO_EFFECTS: &str = "[data-test='routing-to-effects']";
 
 /// **Each side of the matrix answers on its own.**
 ///
@@ -313,27 +311,22 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     driver.wait_count(DIRECT_CELL, 1).await?;
 
     // A side down to its last kind refuses to give that one up: a matrix with
-    // one axis is a column of names, and the way back would be this bar.
-    driver.press_nth(TO_EFFECTS, 0).await?;
-
+    // one axis is a column of names, and the way back would be this bar. The To
+    // side gave up its buses above, so the ports are all it has left.
     driver
         .wait_until("the bar to refuse the last kind on a side", async || {
             Ok(!driver.find_one_by(TO_PORTS).await?.enabled().await?)
         })
         .await?;
 
-    // The other side is still its own answer, and still has two to give up.
+    // The other side is its own answer and is in the same state, which is the
+    // point: neither refusal reaches across the bar.
     ensure!(
-        driver.find_one_by(FROM_PORTS).await?.enabled().await?,
-        "one side's last kind disabled the other side's"
+        !driver.find_one_by(FROM_PORTS).await?.enabled().await?,
+        "a side with one kind left offered to give it up"
     );
 
-    ensure!(
-        driver.find_one_by(FROM_EFFECTS).await?.enabled().await?,
-        "a side with two kinds left refused to give one up"
-    );
-
-    // And putting a kind back on the narrowed side frees its last one again.
+    // And putting a kind back on a side frees its last one again.
     driver.press_nth(TO_BUSES, 0).await?;
     driver.wait_count(SEND_CELL, 1).await?;
 
@@ -343,38 +336,46 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
         })
         .await?;
 
+    ensure!(
+        !driver.find_one_by(FROM_PORTS).await?.enabled().await?,
+        "one side's kind coming back freed the other side's last one"
+    );
+
     Ok(())
 }
 
 /// An effect on the axes of the matrix, and the two kinds of tick it brings.
 ///
-/// The head over its *outputs* is what names it: every plugin has outputs, where
-/// only some have a detector to be a column of.
-const EFFECT: &str = "[data-test='routing-head'][data-kind='effect'][data-axis='from']";
+/// It is a line *inside its host channel's group*, drawn as the strip's own
+/// effects rail draws a slot — the same `chain-slot`, the same power button, the
+/// same pre-fader tint. Its outputs run down the source axis and its detector
+/// stands across the destination one, so `EFFECT` counts the rows.
+const EFFECT: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from']";
+const EFFECT_COLUMN: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='to']";
+const SLOT: &str = "[data-test='routing-line'][data-kind='effect'] chain-slot";
 const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
 const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
 const TAP_CELL: &str = "[data-test='routing-tap-cell'] .link-toggle";
 const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
 
-/// **An effect is routed in the routing map, like everything else in the mixer.**
+/// The press on a channel that reveals the effects running on it.
 ///
-/// It was two grids in a window of their own — one of them keys, the other taps
-/// — and neither of them routed a *channel*: a stereo strip could key a mono
-/// detector and there was nowhere to say how, which is the whole of what "you
-/// cannot downmix a sidechain" was. An effect stands on both axes of the one
-/// matrix now: its detector is a column, and each of its outputs is a row.
-#[tracing::instrument(skip_all)]
-pub async fn an_effect_is_routed_in_the_matrix(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-    add_ports(driver, 2, 1).await?;
+/// One press, both axes: a channel showing its effects grows a *group* on the
+/// far side too — an input port has no destination line of its own, but its
+/// detectors are destinations — and that group offers the same press. So a test
+/// pressing more than one of these has to say which side it is reading, or the
+/// second press lands on the far half of the first channel.
+const SHOW_FX: &str = "[data-test='routing-fx']";
+const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']";
 
-    // A compressor on the first input, which is the one effect here with a
-    // detector to key.
+/// Add `kind` to the chain of the `index`th port strip, from that strip's own
+/// effects rail.
+async fn add_plugin(driver: &TestDriver, index: usize, kind: &str) -> Result<()> {
     driver
-        .press_nth("strip[data-target-type='port'] [data-test='plugins']", 0)
+        .press_nth(
+            "strip[data-target-type='port'] [data-test='plugins']",
+            index,
+        )
         .await?;
     driver
         .find_one_by("[data-test='plugin-add']")
@@ -385,14 +386,58 @@ pub async fn an_effect_is_routed_in_the_matrix(
         .press_nth(".plugin-chains.adding [data-test='plugin-drop-zone']", 0)
         .await?;
     driver
-        .press_nth(
-            "[data-test='plugin-pick'][data-kind='builtin:compressor']",
-            0,
-        )
+        .press_nth(&format!("[data-test='plugin-pick'][data-kind='{kind}']"), 0)
         .await?;
 
+    Ok(())
+}
+
+/// **An effect belongs to the channel it runs on, and is hidden until asked
+/// for.**
+///
+/// It was a top-level run named "Compressor on input1", standing wherever the
+/// effects happened to fall in the order — the one thing on an axis that was not
+/// a channel, named after a channel already three rows above it. It is a line
+/// inside that channel's group now, revealed by a press on the channel, and the
+/// press shows it on **both** axes at once: its outputs down the source side,
+/// its detector across the destination one. Which is what makes keying a
+/// compressor that lives on an input strip possible at all, since an input port
+/// has no column of its own to hang a detector from.
+#[tracing::instrument(skip_all)]
+pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 1).await?;
+
+    // A compressor on the first input, which is the one effect here with a
+    // detector to key.
+    add_plugin(driver, 0, "builtin:compressor").await?;
+
     driver.open_window("toolbar-routing").await?;
+
+    // Nothing of it on screen until it is asked for, on either axis.
+    driver.wait_count(EFFECT, 0).await?;
+    driver.wait_count(EFFECT_COLUMN, 0).await?;
+    driver.wait_count(KEY_CELL, 0).await?;
+    driver.wait_count(TAP_CELL, 0).await?;
+
+    // And exactly one channel offers the press: the one hosting it.
+    driver.wait_count(SHOW_FX, 1).await?;
+    driver.press_nth(SHOW_FX, 0).await?;
+
+    // One press, both sides: an output row and a detector column.
     driver.wait_count(EFFECT, 1).await?;
+    driver.wait_count(EFFECT_COLUMN, 1).await?;
+
+    // Drawn as the strip's own rail draws a slot, so it is recognisable as the
+    // thing the effects rail shows without being read — down to the mark saying
+    // which side of the fader it sits on.
+    driver.wait_count(SLOT, 2).await?;
+    driver
+        .wait_count(&format!("{SLOT}.pre-fader, {SLOT}.post-fader"), 2)
+        .await?;
 
     // Two inputs down the side, and the row for the strip the effect runs on is
     // not a decision: a detector reading the signal it is placed in is what it
@@ -409,17 +454,51 @@ pub async fn an_effect_is_routed_in_the_matrix(
     driver.press_nth(TAP_CELL, 0).await?;
     driver.wait_count(TAP_ON, 1).await?;
 
-    // Both are the server's, not the page's.
+    // Both are the server's, not the page's. The showing is *not*: how far a
+    // panel has been unfolded is working state, so it comes back put away.
     driver.reload().await?;
+    driver.wait_count(EFFECT, 0).await?;
+    driver.press_nth(SHOW_FX, 0).await?;
     driver.wait_count(KEY_ON, 1).await?;
     driver.wait_count(TAP_ON, 1).await?;
 
-    // Whether the strip carries on with what the effect produced, which is the
-    // one thing about an effect here that is not a routing: it decides what the
-    // *chain* reads, where the ticks are about what feeds it and what leaves
-    // it. On the head beside its name, and on until somebody says otherwise.
-    const IN_CHAIN: &str = "[data-test='routing-in-chain']";
+    // Putting it away takes it off both axes again.
+    driver.press_nth(SHOW_FX, 0).await?;
+    driver.wait_count(EFFECT, 0).await?;
+    driver.wait_count(EFFECT_COLUMN, 0).await?;
 
+    Ok(())
+}
+
+/// **The slot carries what the rail's does, and what only the matrix can say.**
+///
+/// The power button is the rail's own, and it is the same fact: a bypassed
+/// effect keeps its place in the order. Beside it is the one thing about an
+/// effect here that is not a routing — whether the strip carries on with what it
+/// produced — and the `⋯` holding what is set once and left.
+#[tracing::instrument(skip_all)]
+pub async fn an_effects_slot_carries_the_rails_own_controls(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const IN_CHAIN: &str = "[data-test='routing-in-chain']";
+    const POWER: &str = "[data-test='routing-power']";
+
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+    add_plugin(driver, 0, "builtin:compressor").await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.press_nth(SHOW_FX, 0).await?;
+    driver.wait_count(EFFECT, 1).await?;
+
+    // The controls are on the *output* line, which every effect has: a detector
+    // is a column, and a column is turned and has no row to put them in.
+    driver.wait_count(IN_CHAIN, 1).await?;
+    driver.wait_count(POWER, 2).await?;
+
+    // Engaged, and on until somebody says otherwise, which is what a plugin in
+    // a chain means.
     ensure!(
         driver.find_one_by(IN_CHAIN).await?.pressed().await?,
         "an effect came up already taken out of the chain it is in"
@@ -433,29 +512,28 @@ pub async fn an_effect_is_routed_in_the_matrix(
         })
         .await?;
 
-    // And it is the server's: a reload is the only way to ask what was stored.
+    // The power button is the rail's own, and bypassing marks the slot rather
+    // than taking it out of the order.
+    driver.press_nth(POWER, 0).await?;
+
+    driver
+        .wait_count("[data-test='routing-line'] chain-slot.bypassed", 2)
+        .await?;
+
+    // And both are the server's: a reload is the only way to ask what was
+    // stored rather than what this browser last drew.
     driver.reload().await?;
+    driver.press_nth(SHOW_FX, 0).await?;
+
+    driver
+        .wait_count("[data-test='routing-line'] chain-slot.bypassed", 2)
+        .await?;
 
     driver
         .wait_until("the effect to come back out of its chain", async || {
             Ok(!driver.find_one_by(IN_CHAIN).await?.pressed().await?)
         })
         .await?;
-
-    // And the bar takes it off one axis at a time, like every other kind: off
-    // the sources, its outputs go and its detector stays.
-    driver.press_nth(FROM_EFFECTS, 0).await?;
-    driver.wait_count(EFFECT, 0).await?;
-    driver.wait_count(TAP_CELL, 0).await?;
-    driver.wait_count(KEY_CELL, 1).await?;
-
-    // Which leaves the detector's column as the only place the effect is named,
-    // so that is where its own controls are: they follow the one head there is.
-    driver.wait_count(IN_CHAIN, 1).await?;
-
-    driver.press_nth(TO_EFFECTS, 0).await?;
-    driver.wait_count(KEY_CELL, 0).await?;
-    driver.wait_count(IN_CHAIN, 0).await?;
 
     Ok(())
 }
@@ -485,40 +563,32 @@ pub async fn a_routing_window_narrows_to_one_effect(
     add_ports(driver, 2, 1).await?;
 
     // Two effects on two strips, so narrowing has something to leave out.
-    for (index, kind) in [(0, "builtin:compressor"), (1, "builtin:reverb")] {
-        driver
-            .press_nth(
-                "strip[data-target-type='port'] [data-test='plugins']",
-                index,
-            )
-            .await?;
-        driver
-            .find_one_by("[data-test='plugin-add']")
-            .await?
-            .click()
-            .await?;
-        driver
-            .press_nth(".plugin-chains.adding [data-test='plugin-drop-zone']", 0)
-            .await?;
-        driver
-            .press_nth(&format!("[data-test='plugin-pick'][data-kind='{kind}']"), 0)
-            .await?;
-    }
+    add_plugin(driver, 0, "builtin:compressor").await?;
+    add_plugin(driver, 1, "builtin:reverb").await?;
 
     driver.open_window("toolbar-routing").await?;
 
     // Everything: the direct crosspoints, both sides of the bus, and both
-    // effects.
+    // channels offering their effects.
     driver.wait_count(DIRECT_CELL, 2).await?;
     driver.wait_count(SEND_CELL, 2).await?;
-    driver.wait_count(EFFECT, 2).await?;
+    driver.wait_count(SHOW_FX, 2).await?;
 
-    // Which effect the first head is about, read before narrowing: the order
-    // the runs come up in is the model's business, not this test's.
-    const TITLE: &str = "[data-test='routing-head'][data-kind='effect'][data-axis='from'] channel";
+    // Both effects out where they can be reached, pressed on the source side so
+    // the second press is the second *channel* and not the far half of the
+    // first. The reverb has three outputs, so it is three lines: an output is a
+    // thing rather than a channel of one.
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
+    driver.press_nth(SHOW_FX_FROM, 1).await?;
+    driver.wait_count(EFFECT, 4).await?;
+
+    // Which effect the first slot is about, read before narrowing: the order
+    // the strips come up in is the model's business, not this test's.
+    const NAME: &str =
+        "[data-test='routing-line'][data-kind='effect'][data-axis='from'] .chain-name";
 
     let first = driver
-        .find_all(By::Css(TITLE))
+        .find_all(By::Css(NAME))
         .await?
         .first()
         .ok_or_else(|| anyhow!("no effect to narrow to"))?
@@ -533,12 +603,13 @@ pub async fn a_routing_window_narrows_to_one_effect(
     driver.wait_count(EFFECT, 1).await?;
     driver.wait_count(SEND_CELL, 0).await?;
     driver.wait_count(DELIVER_CELL, 0).await?;
-    driver.wait_texts(TITLE, [first.as_str()]).await?;
+    driver.wait_texts(NAME, [first.as_str()]).await?;
 
-    // And the titlebar's clear widens it back to the whole graph.
+    // And the titlebar's clear widens it back to the whole graph, with both
+    // channels still showing what they were asked to show.
     driver.press_nth(CLEAR, 0).await?;
-    driver.wait_count(EFFECT, 2).await?;
     driver.wait_count(SEND_CELL, 2).await?;
+    driver.wait_count(EFFECT, 4).await?;
 
     Ok(())
 }
@@ -546,12 +617,11 @@ pub async fn a_routing_window_narrows_to_one_effect(
 /// **What an effect is wired to is the matrix; what it *does* is its own
 /// window.**
 ///
-/// One matrix has no section titles to hang a name from, so the way to that
-/// window is a row of the menu behind the `⋯` on the effect's own head — the
-/// same place a strip keeps everything about it that is set once and left. There
-/// is one such setting: where on the source strip a key is taken from, which is
-/// the third thing a key carries and the one a cell in the grid has nowhere to
-/// say.
+/// The way to that window is a **press on the slot**, which is what a press on a
+/// slot does on the strip's own rail too — the same object, the same gesture.
+/// What is left behind the `⋯` is what only the matrix can say: where on the
+/// source strip a key is taken from, which is the third thing a key carries and
+/// the one a cell in the grid has nowhere to say.
 #[tracing::instrument(skip_all)]
 pub async fn an_effects_own_window_and_settings_are_one_press_away(
     driver: &mut TestDriver,
@@ -559,30 +629,13 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
 ) -> Result<()> {
     const MENU: &str = "[data-test='routing-effect-menu']";
     const TAP: &str = "[data-test='routing-key-tap']";
-    const OPEN: &str = "[data-test='routing-open-effect']";
 
     driver.wait_page("page-mix").await?;
     add_ports(driver, 2, 0).await?;
-
-    driver
-        .press_nth("strip[data-target-type='port'] [data-test='plugins']", 0)
-        .await?;
-    driver
-        .find_one_by("[data-test='plugin-add']")
-        .await?
-        .click()
-        .await?;
-    driver
-        .press_nth(".plugin-chains.adding [data-test='plugin-drop-zone']", 0)
-        .await?;
-    driver
-        .press_nth(
-            "[data-test='plugin-pick'][data-kind='builtin:compressor']",
-            0,
-        )
-        .await?;
+    add_plugin(driver, 0, "builtin:compressor").await?;
 
     driver.open_window("toolbar-routing").await?;
+    driver.press_nth(SHOW_FX, 0).await?;
     driver.wait_count(EFFECT, 1).await?;
 
     // Unkeyed, so there is no point on a source strip to take a key from: the
@@ -599,10 +652,12 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
 
     driver.press_nth(MENU, 0).await?;
     driver.wait_count(TAP, 1).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(".context-menu", 0).await?;
 
-    // And the first row of that menu opens the effect's own window, which is
-    // where what it does is set.
-    driver.press_nth(OPEN, 0).await?;
+    // And a press on the slot itself opens the effect's own window, which is
+    // where what it does is set. The same gesture the strip's rail answers to.
+    driver.press_nth(&format!("{SLOT} .chain-name"), 0).await?;
     driver.wait_count("[data-test='plugin-editor']", 1).await?;
 
     Ok(())

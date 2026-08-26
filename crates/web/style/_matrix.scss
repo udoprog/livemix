@@ -202,6 +202,47 @@
     }
 }
 
+// **An effect on a line of the matrix is the slot its own strip's rail draws.**
+// The same `chain-slot`, down to the power button and the pre-fader/post-fader
+// tint, because it is the same chain: the rail and the plugin editor are
+// already two views of one thing, and a near-copy of the shape here would be a
+// third place for them to drift apart. What is left to say is where it stands.
+//
+// It sits *in* a cell painted in the host channel's colour, where the rail sits
+// on a sunken ground, so the tints are the same 8% over a different ground and
+// that is the whole of the difference.
+.matrix-cell > chain-slot {
+    // The cell is a column and the slot is what fills it, rather than a box
+    // centred in a name column as wide as the longest strip name.
+    align-self: stretch;
+}
+
+// **Stood on its side, which is what a matrix column is.** A detector is a
+// column, and a column here is turned so a long name lengthens the header
+// rather than widening the run of ticks. What the slot gives up is the row of
+// controls: those live on the effect's outputs down the other axis, where there
+// is a row to put them in.
+//
+// Its own 1.35em is across the run either way round, which is `width` once the
+// writing mode has turned it.
+.matrix-col > chain-slot.turned {
+    @include vertical-text;
+
+    align-self: flex-end;
+    height: auto;
+    width: 1.35em;
+    padding: $padding-sm 0;
+
+    // And the glyph in it is sized across the run rather than along it. A slot
+    // sizes its power button as a share of its own height, which is the length
+    // of a turned one and resolves against `auto` to nothing at all: the button
+    // was there and drew no glyph.
+    > .icon {
+        height: auto;
+        width: 80%;
+    }
+}
+
 // The press that opens a run out into its channels. A glyph and not a button
 // with a ground: it stands *inside* a name cell painted in the strip's own
 // colour, and a second rectangle in there is a control competing with the name

@@ -160,7 +160,11 @@ fn toggled(
     // would leave it silent. `NONE` the other way, since off here is a chosen
     // `0` as it is everywhere else.
     if from.is_none() && to.is_none() {
-        return if on { ChannelMap::AUTO } else { ChannelMap::NONE };
+        return if on {
+            ChannelMap::AUTO
+        } else {
+            ChannelMap::NONE
+        };
     }
 
     write(shown, from, to, widths, on)
@@ -199,15 +203,47 @@ struct Line {
     label: String,
     /// What the band on it reads.
     source: SampleSource,
+    /// The effect this line belongs to, where it is one of an effect's rather
+    /// than one of the channel's own. Such a line is drawn as the strip's own
+    /// rail draws a slot; see [`Slot`].
+    slot: Option<Slot>,
+}
+
+/// One of a channel's effects, on a line of the matrix.
+///
+/// **Drawn as the rail on that channel's strip draws it** — the same
+/// `chain-slot`, the same power button, the same pre-fader/post-fader tint —
+/// because it is the same chain. The rail and the plugin editor are already two
+/// views of one thing; this is the third, and a near-copy of the shape would be
+/// three places for them to drift apart.
+#[derive(Debug, Clone, Copy)]
+struct Slot {
+    host: ChainHost,
+    plugin: PluginId,
+    kind: PluginKind,
+    /// Whether the effect is engaged at all, which the power button says. A
+    /// bypassed effect keeps its place in the order: what a chain does is as
+    /// much about what is switched out of it as what is in it.
+    enabled: bool,
+    /// Whether the chain carries on with what it produced; see
+    /// [`api::SetPluginInChainRequest`].
+    in_chain: bool,
+    /// Which side of the fader it sits on, marked the way the rail marks it.
+    post_fader: bool,
+    /// Whether this is the line the effect's own controls stand on.
+    ///
+    /// **Its outputs carry them**, since every plugin has outputs and only some
+    /// have a detector — and because a detector is a *column*, which is turned
+    /// and has no room for a run of controls.
+    controls: bool,
 }
 
 /// What kind of thing a run is about. Drawn nowhere; it is what a browser test
-/// finds a run by, since one axis now holds three kinds at once.
+/// finds a run by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RunKind {
     Port,
     Bus,
-    Effect,
 }
 
 impl RunKind {
@@ -215,25 +251,64 @@ impl RunKind {
         match self {
             RunKind::Port => "port",
             RunKind::Bus => "bus",
-            RunKind::Effect => "effect",
         }
     }
 }
 
-/// A thing on an axis that can be opened out into its channels.
+/// Part of one channel's group that can be opened out.
 ///
-/// An effect is named by its plugin alone, which is enough: a `PluginId` is
-/// drawn at random and is unique across every chain. The answer is the thing's
-/// and not the axis's, so a bus opened as a destination is opened as a source
-/// too — which is what somebody opening a bus is asking about.
+/// **Named by the channel, not by the axis or the line.** A bus opened as a
+/// destination is opened as a source too, and a channel's effects come out on
+/// both sides at once, because what somebody opened is a *thing* they are asking
+/// about rather than a row they are looking at. An effect has no answer of its
+/// own: it is the host strip's width in the host strip's colours, so opening a
+/// strip's channels opens its effects' with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Opened {
-    Port(PortId),
-    Bus(BusId),
-    Effect(PluginId),
+    /// The channels of a strip, and of every effect on it.
+    Channels(ChainHost),
+    /// The effects running on a strip.
+    Effects(ChainHost),
 }
 
-/// One thing on an axis, and the lines it is made of.
+impl Opened {
+    /// The glyph the press wears and the sentence on it.
+    ///
+    /// The channels press swaps its glyph because opening and closing are two
+    /// gestures with two pictures; the effects press keeps one and is *lit*,
+    /// because what it says is whether a part of the strip is on show, which is
+    /// the shape every other eye-toggle in the application has.
+    fn look(self, open: bool) -> (&'static str, &'static str) {
+        match (self, open) {
+            (Opened::Channels(_), false) => ("arrows-pointing-out", "routing-open"),
+            (Opened::Channels(_), true) => ("arrows-pointing-in", "routing-close"),
+            (Opened::Effects(_), false) => ("puzzle-piece", "routing-show-fx"),
+            (Opened::Effects(_), true) => ("puzzle-piece", "routing-hide-fx"),
+        }
+    }
+
+    /// What a browser test finds the press by.
+    fn test(self) -> &'static str {
+        match self {
+            Opened::Channels(_) => "routing-open",
+            Opened::Effects(_) => "routing-fx",
+        }
+    }
+}
+
+/// A press on the cell carrying a run's name that opens part of it out.
+#[derive(Debug, Clone, Copy)]
+struct Opener {
+    what: Opened,
+    open: bool,
+}
+
+/// One channel's group on one axis, and the lines it is made of.
+///
+/// **A group is a channel and everything about it**: its own line or lines, and
+/// then the effects running on it. So the two axes are built by walking the
+/// strips in model order, and what stands over the whole group is the channel's
+/// own name.
 ///
 /// **A thing is one line until it is opened.** Both axes used to be expanded a
 /// channel at a time, so a desk of stereo channels was a matrix with twice as
@@ -257,113 +332,20 @@ struct Run {
     style: Style,
     /// Whether the run is named once over its lines rather than by them.
     ///
-    /// **An effect always is**, where a port or a bus is only once it has been
-    /// opened: an effect is named after the strip it runs on and its kind, which
-    /// an output's own name ("Dry") cannot carry, and it is the one thing on an
-    /// axis with settings of its own.
+    /// A channel standing alone is its own line and needs no head. It grows one
+    /// the moment there is more than one thing under it — its channels opened
+    /// out, or its effects on show — and a group with no line of its own always
+    /// has one, or an effect would be standing on an axis with nothing anywhere
+    /// saying whose it is.
     head: bool,
     /// What a press on the run narrows the window to.
     filter: Option<RoutingFilter>,
-    /// What opening it out would name, or `None` where there is nothing to open:
-    /// one channel.
-    open: Option<Opened>,
-    /// Whether it is opened out at the moment.
-    opened: bool,
-    /// What its head carries besides the name; see [`Routing::effect_actions`].
-    /// Set on an effect's *outputs* alone, so the one effect does not offer the
-    /// same controls twice from two axes.
-    actions: Option<Actions>,
+    /// The press that opens the channel's channels out, where it has more than
+    /// one.
+    channels: Option<Opener>,
+    /// The press that shows the effects running on it, where it hosts any.
+    effects: Option<Opener>,
     lines: Vec<Line>,
-}
-
-/// What an effect's head carries besides its name; see
-/// [`Routing::effect_actions`].
-#[derive(Debug, Clone, Copy)]
-struct Actions {
-    host: ChainHost,
-    plugin: PluginId,
-    /// Whether the chain carries on with what the effect produced.
-    in_chain: bool,
-}
-
-impl Run {
-    /// A port, on the axis its direction puts it on.
-    fn port(port: &Port, direction: Direction, opened: bool) -> Self {
-        let width = port.kind.channels();
-        let opened = opened && width > 1;
-
-        let lines = if opened {
-            port.channels()
-                .map(|channel| Line {
-                    end: End::Port(port.id),
-                    channel: Some(channel),
-                    width,
-                    label: port.channel_side(channel),
-                    source: SampleSource::Port(port.id),
-                })
-                .collect()
-        } else {
-            vec![Line {
-                end: End::Port(port.id),
-                channel: None,
-                width,
-                label: port.name.clone(),
-                source: SampleSource::Port(port.id),
-            }]
-        };
-
-        Self {
-            kind: RunKind::Port,
-            name: port.name.clone(),
-            style: port.style,
-            head: opened,
-            filter: Some(RoutingFilter::port(direction, port.id)),
-            open: (width > 1).then_some(Opened::Port(port.id)),
-            opened,
-            actions: None,
-            lines,
-        }
-    }
-
-    /// A bus, which is the same run on either axis: the mix on the way in, what
-    /// it delivers on the way out. Both sides of it are its own channels, so
-    /// there is one shape to build.
-    fn bus(bus: &Bus, opened: bool) -> Self {
-        let width = bus.kind.channels();
-        let opened = opened && width > 1;
-
-        let lines = if opened {
-            bus.channels()
-                .map(|channel| Line {
-                    end: End::Bus(bus.id),
-                    channel: Some(channel),
-                    width,
-                    label: bus.channel_side(channel),
-                    source: SampleSource::Bus(bus.id),
-                })
-                .collect()
-        } else {
-            vec![Line {
-                end: End::Bus(bus.id),
-                channel: None,
-                width,
-                label: bus.name.clone(),
-                source: SampleSource::Bus(bus.id),
-            }]
-        };
-
-        Self {
-            kind: RunKind::Bus,
-            name: bus.name.clone(),
-            style: bus.style,
-            head: opened,
-            filter: Some(RoutingFilter::bus(bus.id)),
-            open: (width > 1).then_some(Opened::Bus(bus.id)),
-            opened,
-            actions: None,
-            lines,
-        }
-    }
 }
 
 /// Where one source line meets one destination line.
@@ -478,7 +460,6 @@ struct Effect {
     /// What the strip it runs on is called. A plugin's own name is its kind, and
     /// several strips have one of those.
     host_name: String,
-    style: Style,
     width: usize,
     sidechain: Sidechain,
     /// Where each of its outputs is delivered. Carried rather than looked up per
@@ -488,6 +469,14 @@ struct Effect {
     /// Whether the chain carries on with what it produced; see
     /// [`api::SetPluginInChainRequest`].
     in_chain: bool,
+    /// Whether it is engaged at all, which is the power button on its slot.
+    enabled: bool,
+    /// Which side of the fader it sits on. What orders a channel's effects here
+    /// is the chain's own order, pre-fader run then post-fader, exactly as the
+    /// strip's rail lists them: what is being looked at is a signal path, and a
+    /// matrix listing one strip's effects in a different order from its strip
+    /// would be two answers to *what runs first*.
+    post_fader: bool,
 }
 
 impl Effect {
@@ -549,6 +538,9 @@ pub(crate) enum Msg {
     Toggle(Cell),
     /// Say whether the chain carries on with what one effect produced.
     ToggleInChain(ChainHost, PluginId),
+    /// Engage one effect, or switch it out of its chain. The power button on its
+    /// slot, which is the same button the strip's own rail carries.
+    TogglePluginEnabled(ChainHost, PluginId),
     /// Open one effect's own window, which is where what it *does* is set.
     ShowEffect(ChainHost, PluginId),
     /// Put one effect's menu up where the pointer is, or take it down.
@@ -740,6 +732,15 @@ impl Component for Routing {
                     .set_plugin_in_chain(host, plugin, !effect.in_chain);
                 true
             }
+            Msg::TogglePluginEnabled(host, plugin) => {
+                let Some(effect) = self.effect_of(host, plugin) else {
+                    return false;
+                };
+
+                self.global
+                    .set_plugin_enabled(host, plugin, !effect.enabled);
+                true
+            }
             Msg::ToggleKind(axis, kind) => {
                 let kinds = ctx.props().kinds.toggled(axis, kind);
 
@@ -825,7 +826,12 @@ impl Component for Routing {
                     // key: one detector has one source, so this cell is the
                     // whole of the new one. See `Cell::Key`.
                     let channels = if effect.sidechain.port == port {
-                        toggled(effect.sidechain.channels.resolve(width, effect.width), from, to, widths)
+                        toggled(
+                            effect.sidechain.channels.resolve(width, effect.width),
+                            from,
+                            to,
+                            widths,
+                        )
                     } else if from.is_none() && to.is_none() {
                         ChannelMap::AUTO
                     } else {
@@ -968,14 +974,17 @@ impl Component for Routing {
             })
             .collect::<Vec<_>>();
 
-        let sources = self.sources(ctx, &ports, &buses, &effects);
-        let destinations = self.destinations(ctx, &ports, &buses, &effects);
+        let sources = self.axis(ctx, &ports, &buses, &effects, RoutingAxis::From);
+        let destinations = self.axis(ctx, &ports, &buses, &effects, RoutingAxis::To);
 
         // **The whole window is one grid**, so its column count is settled
         // before the first row of it is drawn: two columns of names, then one
         // per destination line. Auto-placement in row flow never *creates* a
         // column, so the count has to be written out.
-        let width = 2 + destinations.iter().map(|run| run.lines.len()).sum::<usize>();
+        let width = 2 + destinations
+            .iter()
+            .map(|run| run.lines.len())
+            .sum::<usize>();
 
         // The heads over the destinations, drawn only where any of them names a
         // run rather than being one line. A run with no head still contributes
@@ -1068,15 +1077,15 @@ impl Component for Routing {
                 // they are on screen the backend renders every output, so a bar
                 // reads what its output is producing whether or not anything is
                 // routed from it yet — which is exactly when somebody is here to
-                // wire it. Withdrawn with the rows, so an unwatched output goes
-                // back to costing nothing — including when the bar has taken
-                // the effects off the source axis, which is where those rows
-                // are.
-                if props.kinds.shows(RoutingAxis::From, RoutingKind::Effects) {
-                    {for effects.iter().map(|effect| html! {
+                // wire it. Withdrawn with the rows, so an effect nobody has
+                // opened out costs nothing at all.
+                {for effects.iter()
+                    .filter(|effect| {
+                        self.showing_effects(effect.host, props.filter_effect)
+                    })
+                    .map(|effect| html! {
                         <PluginOutsWatch host={effect.host} plugin={effect.id} />
                     })}
-                }
 
                 {self.effect_menu(ctx)}
             </div>
@@ -1085,231 +1094,318 @@ impl Component for Routing {
 }
 
 impl Routing {
-    /// Everything that can be the *source* of a route, in signal order: out of
-    /// an input, out of a bus, out of an effect.
-    fn sources(
+    /// One axis of the matrix: a group per channel, in the order the strips are
+    /// read across the mixer, which is the order a route runs in — out of an
+    /// input, through a bus, into an output.
+    ///
+    /// **One function for both sides.** The axes differ in three things and no
+    /// more: which ports stand on them, which filter narrows them, and what an
+    /// effect contributes (its outputs on the way out, its detector on the way
+    /// in). Everything else about a group is the same answer either way round,
+    /// and two builders were two places for that answer to drift.
+    ///
+    /// **A channel's effects stand on *both* axes** whatever its host is, so a
+    /// group can be made of nothing but them: an input port has no destination
+    /// line of its own, and a compressor living on an input strip is exactly the
+    /// sidechain case. Such a group keeps the channel's name as its head, or the
+    /// effect would be standing on an axis with nothing anywhere saying whose it
+    /// is.
+    fn axis(
         &self,
         ctx: &Context<Self>,
         ports: &ById<PortId, Port>,
         buses: &ById<BusId, Bus>,
         effects: &[Effect],
+        axis: RoutingAxis,
     ) -> Vec<Run> {
         let props = ctx.props();
         let mut runs = Vec::new();
 
-        if props.kinds.shows(RoutingAxis::From, RoutingKind::Ports) {
-            for port in ports.values() {
-                if port.direction != Direction::Input {
-                    continue;
-                }
-
-                if !props.filter_from.is_empty() && port.id != props.filter_from {
-                    continue;
-                }
-
-                runs.push(Run::port(
-                    port,
-                    Direction::Input,
-                    self.opened(Opened::Port(port.id)),
-                ));
-            }
-        }
-
-        // Left off entirely while the window is narrowed to one effect, which is
-        // the one filter a bus has no end in.
-        if props.kinds.shows(RoutingAxis::From, RoutingKind::Buses)
-            && props.filter_effect.is_none()
-        {
-            for bus in buses.values() {
-                if props.filter_bus.is_some_and(|only| bus.id != only) {
-                    continue;
-                }
-
-                runs.push(Run::bus(bus, self.opened(Opened::Bus(bus.id))));
-            }
-        }
-
-        if props.kinds.shows(RoutingAxis::From, RoutingKind::Effects) {
-            for effect in effects {
-                runs.push(self.effect_outs(effect, self.opened(Opened::Effect(effect.id))));
-            }
-        }
-
-        runs
-    }
-
-    /// Everything that can be the *destination* of one, in the same order: into
-    /// a bus, into a detector, into an output.
-    fn destinations(
-        &self,
-        ctx: &Context<Self>,
-        ports: &ById<PortId, Port>,
-        buses: &ById<BusId, Bus>,
-        effects: &[Effect],
-    ) -> Vec<Run> {
-        let props = ctx.props();
-        let mut runs = Vec::new();
-
-        if props.kinds.shows(RoutingAxis::To, RoutingKind::Buses) && props.filter_effect.is_none() {
-            for bus in buses.values() {
-                if props.filter_bus.is_some_and(|only| bus.id != only) {
-                    continue;
-                }
-
-                runs.push(Run::bus(bus, self.opened(Opened::Bus(bus.id))));
-            }
-        }
-
-        if props.kinds.shows(RoutingAxis::To, RoutingKind::Effects) {
-            // **The controls an effect carries live on the one head there is.**
-            // They belong to its outputs' head, which every effect has; a bar
-            // that has taken the effects off the *source* axis leaves the
-            // detector's column as the only place the effect is named at all.
-            let actions = !props.kinds.shows(RoutingAxis::From, RoutingKind::Effects);
-
-            for effect in effects {
-                if dsp::descriptor(effect.kind).takes_sidechain() {
-                    runs.push(self.effect_key(
-                        effect,
-                        self.opened(Opened::Effect(effect.id)),
-                        actions,
-                    ));
-                }
-            }
-        }
-
-        if props.kinds.shows(RoutingAxis::To, RoutingKind::Ports) {
-            for port in ports.values() {
-                if port.direction != Direction::Output {
-                    continue;
-                }
-
-                if !props.filter_to.is_empty() && port.id != props.filter_to {
-                    continue;
-                }
-
-                runs.push(Run::port(
-                    port,
-                    Direction::Output,
-                    self.opened(Opened::Port(port.id)),
-                ));
-            }
-        }
-
-        runs
-    }
-
-    /// An effect's outputs, which are sources.
-    ///
-    /// **An output is a line whether or not the effect is opened**: a reverb's
-    /// dry and its wet go to different places, which is the whole reason for
-    /// having both, so they are two things rather than two channels of one.
-    /// Opening an effect is opening its *channels*, exactly as for a port.
-    fn effect_outs(&self, effect: &Effect, opened: bool) -> Run {
-        let outs = dsp::descriptor(effect.kind).outputs;
-        let opened = opened && effect.width > 1;
-
-        let lines = outs
-            .iter()
-            .enumerate()
-            .flat_map(|(index, out)| {
-                let output = index as u8;
-                let channels = if opened { effect.width } else { 1 };
-
-                (0..channels).map(move |channel| (output, out, opened.then_some(channel)))
-            })
-            .map(|(output, out, channel)| Line {
-                end: End::Out(effect.host, effect.id, output),
-                channel,
-                width: effect.width,
-                // What this line is: the output, and which side of it once the
-                // effect has been opened out.
-                label: match channel {
-                    Some(channel) => format!("{} {}", out.name, effect.side(channel)),
-                    None => out.name.to_owned(),
-                },
-                source: SampleSource::PluginOut(effect.host, effect.id, output),
-            })
-            .collect();
-
-        Run {
-            kind: RunKind::Effect,
-            name: self.effect_name(effect),
-            style: effect.style,
-            head: true,
-            filter: Some(RoutingFilter::effect(effect.host, effect.id)),
-            open: (effect.width > 1).then_some(Opened::Effect(effect.id)),
-            opened,
-            actions: Some(Actions {
-                host: effect.host,
-                plugin: effect.id,
-                in_chain: effect.in_chain,
-            }),
-            lines,
-        }
-    }
-
-    /// An effect's detector, which is a destination.
-    ///
-    /// `actions` says whether this head is the one carrying the effect's own
-    /// controls, which is true only where its outputs are not on screen to carry
-    /// them; see [`Routing::destinations`].
-    fn effect_key(&self, effect: &Effect, opened: bool, actions: bool) -> Run {
-        let opened = opened && effect.width > 1;
-
-        let lines = if opened {
-            (0..effect.width)
-                .map(|channel| Line {
-                    end: End::Key(effect.host, effect.id),
-                    channel: Some(channel),
-                    width: effect.width,
-                    label: effect.side(channel),
-                    // A detector is not metered: what it hears is the strip
-                    // feeding it, which has a bar of its own on the row.
-                    source: SampleSource::None,
-                })
-                .collect()
-        } else {
-            vec![Line {
-                end: End::Key(effect.host, effect.id),
-                channel: None,
-                width: effect.width,
-                label: effect.kind.tag().to_owned(),
-                source: SampleSource::None,
-            }]
+        // Which side of the graph a port stands on: livemix's inputs are
+        // sources and its outputs are destinations.
+        let own = match axis {
+            RoutingAxis::From => Direction::Input,
+            RoutingAxis::To => Direction::Output,
         };
 
-        Run {
-            kind: RunKind::Effect,
-            name: self.effect_name(effect),
-            style: effect.style,
-            head: true,
-            filter: Some(RoutingFilter::effect(effect.host, effect.id)),
-            // Opened out with its outputs, and by the one press on their head:
-            // an effect is one thing, and its detector and its outputs are the
-            // same channels of it. Which leaves this head with no press of its
-            // own unless it is the only head the effect has.
-            open: (actions && effect.width > 1).then_some(Opened::Effect(effect.id)),
-            opened,
-            actions: actions.then_some(Actions {
-                host: effect.host,
-                plugin: effect.id,
-                in_chain: effect.in_chain,
+        let filter = match axis {
+            RoutingAxis::From => props.filter_from,
+            RoutingAxis::To => props.filter_to,
+        };
+
+        let port_run = |port: &Port, direction: Direction| {
+            let host = ChainHost::Port { id: port.id };
+
+            // Its own line only on its own side, and only where the bar is
+            // drawing ports at all — but its *effects* either way, since the
+            // press that revealed them is on the side the port does stand on.
+            let lines = (direction == own
+                && props.kinds.shows(axis, RoutingKind::Ports)
+                && (filter.is_empty() || port.id == filter))
+                .then(|| {
+                    self.channel_lines(
+                        host,
+                        &port.name,
+                        port.kind.channels(),
+                        |channel| port.channel_side(channel),
+                        SampleSource::Port(port.id),
+                    )
+                });
+
+            self.group(
+                RunKind::Port,
+                host,
+                port.name.clone(),
+                port.style,
+                port.kind.channels(),
+                RoutingFilter::port(direction, port.id),
+                lines,
+                effects,
+                axis,
+                self.showing_effects(host, props.filter_effect),
+            )
+        };
+
+        for port in ports.values().filter(|p| p.direction == Direction::Input) {
+            runs.extend(port_run(port, Direction::Input));
+        }
+
+        for bus in buses.values() {
+            let host = ChainHost::Bus { id: bus.id };
+
+            // A bus stands on both axes: the mix on the way in, what it delivers
+            // on the way out. Left off entirely while the window is narrowed to
+            // one effect, which is the one filter a bus has no end in.
+            let lines = (props.kinds.shows(axis, RoutingKind::Buses)
+                && props.filter_effect.is_none()
+                && !props.filter_bus.is_some_and(|only| bus.id != only))
+            .then(|| {
+                self.channel_lines(
+                    host,
+                    &bus.name,
+                    bus.kind.channels(),
+                    |channel| bus.channel_side(channel),
+                    SampleSource::Bus(bus.id),
+                )
+            });
+
+            runs.extend(self.group(
+                RunKind::Bus,
+                host,
+                bus.name.clone(),
+                bus.style,
+                bus.kind.channels(),
+                RoutingFilter::bus(bus.id),
+                lines,
+                effects,
+                axis,
+                self.showing_effects(host, props.filter_effect),
+            ));
+        }
+
+        for port in ports.values().filter(|p| p.direction == Direction::Output) {
+            runs.extend(port_run(port, Direction::Output));
+        }
+
+        runs
+    }
+
+    /// A channel's own lines: one for the whole of it, or one per channel once
+    /// it has been opened out.
+    fn channel_lines(
+        &self,
+        host: ChainHost,
+        name: &str,
+        width: usize,
+        side: impl Fn(usize) -> String,
+        source: SampleSource,
+    ) -> Vec<Line> {
+        let end = match host {
+            ChainHost::Port { id } => End::Port(id),
+            ChainHost::Bus { id } => End::Bus(id),
+        };
+
+        if !self.opened(Opened::Channels(host)) || width < 2 {
+            return vec![Line {
+                end,
+                channel: None,
+                width,
+                label: name.to_owned(),
+                source,
+                slot: None,
+            }];
+        }
+
+        (0..width)
+            .map(|channel| Line {
+                end,
+                channel: Some(channel),
+                width,
+                label: side(channel),
+                source,
+                slot: None,
+            })
+            .collect()
+    }
+
+    /// One channel's group: its own lines, where it has any on this axis, and
+    /// then the effects running on it.
+    #[allow(clippy::too_many_arguments)]
+    fn group(
+        &self,
+        kind: RunKind,
+        host: ChainHost,
+        name: String,
+        style: Style,
+        width: usize,
+        filter: RoutingFilter,
+        own: Option<Vec<Line>>,
+        effects: &[Effect],
+        axis: RoutingAxis,
+        showing: bool,
+    ) -> Option<Run> {
+        let hosted = effects
+            .iter()
+            .filter(|effect| effect.host == host)
+            .collect::<Vec<_>>();
+
+        let has_own = own.is_some();
+        let own_lines = own.as_ref().map_or(0, Vec::len);
+        let mut lines = own.unwrap_or_default();
+
+        if showing {
+            // **The chain's own order, pre-fader run then post-fader**, which is
+            // the order the strip's rail lists them in. What is being looked at
+            // is a signal path, and a matrix listing one strip's effects in a
+            // different order from its strip would be two answers to *what runs
+            // first*.
+            for post_fader in [false, true] {
+                for effect in hosted.iter().filter(|e| e.post_fader == post_fader) {
+                    lines.extend(self.effect_lines(effect, axis));
+                }
+            }
+        }
+
+        if lines.is_empty() {
+            return None;
+        }
+
+        Some(Run {
+            kind,
+            name,
+            style,
+            // **A head names what its lines cannot name for themselves**, which
+            // is why the count is of the channel's *own* lines and not of all of
+            // them. A collapsed channel showing its effects reads
+            // `input1 / Comp` down the column of names, and a head over that
+            // would be `input1` written twice on two lines — the very thing a
+            // head is for saying once. What the group is is then said by the
+            // rectangle it is painted in and by the channel standing at the top
+            // of it, which is what a rail looks like anyway.
+            //
+            // A group with no line of its own always has one, or an effect would
+            // be standing on an axis with nothing saying whose it is.
+            head: own_lines > 1 || !has_own,
+            filter: Some(filter),
+            channels: (has_own && width > 1).then_some(Opener {
+                what: Opened::Channels(host),
+                open: self.opened(Opened::Channels(host)),
+            }),
+            effects: (!hosted.is_empty()).then_some(Opener {
+                what: Opened::Effects(host),
+                open: showing,
             }),
             lines,
+        })
+    }
+
+    /// What one effect contributes to one axis: its outputs on the way out, its
+    /// detector on the way in.
+    ///
+    /// **An output is a line whether or not the channel is opened**: a reverb's
+    /// dry and its wet go to different places, which is the whole reason for
+    /// having both, so they are two things rather than two channels of one.
+    /// Opening a channel opens the *channels* of everything in it.
+    fn effect_lines(&self, effect: &Effect, axis: RoutingAxis) -> Vec<Line> {
+        let opened = self.opened(Opened::Channels(effect.host)) && effect.width > 1;
+        let channels = if opened { effect.width } else { 1 };
+
+        let slot = |controls| Slot {
+            host: effect.host,
+            plugin: effect.id,
+            kind: effect.kind,
+            enabled: effect.enabled,
+            in_chain: effect.in_chain,
+            post_fader: effect.post_fader,
+            controls,
+        };
+
+        // The name is the effect's kind and nothing else: what strip it is on is
+        // the head standing over the group, three characters above it.
+        let named = |label: &str, channel: Option<usize>| match channel {
+            Some(channel) => format!("{label} {}", effect.side(channel)),
+            None => label.to_owned(),
+        };
+
+        match axis {
+            RoutingAxis::To => {
+                if !dsp::descriptor(effect.kind).takes_sidechain() {
+                    return Vec::new();
+                }
+
+                (0..channels)
+                    .map(|channel| Line {
+                        end: End::Key(effect.host, effect.id),
+                        channel: opened.then_some(channel),
+                        width: effect.width,
+                        label: named(effect.kind.tag(), opened.then_some(channel)),
+                        // A detector is not metered: what it hears is the strip
+                        // feeding it, which has a bar of its own on that row.
+                        source: SampleSource::None,
+                        slot: Some(slot(false)),
+                    })
+                    .collect()
+            }
+            RoutingAxis::From => {
+                let outs = dsp::descriptor(effect.kind).outputs;
+
+                outs.iter()
+                    .enumerate()
+                    .flat_map(|(index, out)| {
+                        let output = index as u8;
+
+                        (0..channels).map(move |channel| (output, out, channel))
+                    })
+                    .map(|(output, out, channel)| {
+                        // Which output, where there is more than one to tell
+                        // apart. A plugin with one is named by its kind alone.
+                        let label = if outs.len() > 1 {
+                            format!("{} {}", effect.kind.tag(), out.name)
+                        } else {
+                            effect.kind.tag().to_owned()
+                        };
+
+                        Line {
+                            end: End::Out(effect.host, effect.id, output),
+                            channel: opened.then_some(channel),
+                            width: effect.width,
+                            label: named(&label, opened.then_some(channel)),
+                            source: SampleSource::PluginOut(effect.host, effect.id, output),
+                            slot: Some(slot(true)),
+                        }
+                    })
+                    .collect()
+            }
         }
     }
 
-    /// What an effect is called on an axis: its kind, and the strip it runs on.
-    /// A plugin's own name is its kind, and several strips have one of those.
-    fn effect_name(&self, effect: &Effect) -> String {
-        self.l10n.msg(
-            "routing-effect",
-            &args([
-                ("kind", effect.kind.label()),
-                ("host", effect.host_name.as_str()),
-            ]),
-        )
+    /// Whether one channel's effects are on show.
+    ///
+    /// A window narrowed to one effect shows it whatever the press says: the
+    /// window is *about* that effect, and everything else has already left.
+    fn showing_effects(&self, host: ChainHost, only: Option<(ChainHost, PluginId)>) -> bool {
+        only.is_some_and(|(narrowed, _)| narrowed == host)
+            || self.open.contains(&Opened::Effects(host))
     }
 
     /// One crosspoint: the route it makes, or the grey saying there is none.
@@ -1502,22 +1598,27 @@ impl Routing {
                 style={run.style.port_style()}
                 data-test="routing-line"
                 data-axis="to"
-                data-kind={run.kind.test()}
+                data-kind={self.line_kind(run, line)}
             >
-                <Channel
-                    vertical=true
-                    // The press belongs to the head wherever there is one, or a
-                    // run of channels would offer the same narrowing twice.
-                    onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
-                    style={run.style}
-                    source={line.source}
-                    channel={line.channel}
-                    title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
-                >
-                    <span class="name">{line.label.clone()}</span>
-                </Channel>
+                if let Some(slot) = line.slot {
+                    {self.slot(ctx, slot, &line.label, true)}
+                } else {
+                    <Channel
+                        vertical=true
+                        // The press belongs to the head wherever there is one,
+                        // or a run of channels would offer the same narrowing
+                        // twice.
+                        onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
+                        style={run.style}
+                        source={line.source}
+                        channel={line.channel}
+                        title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
+                    >
+                        <span class="name">{line.label.clone()}</span>
+                    </Channel>
 
-                {self.extras(ctx, run, false)}
+                    {self.extras(ctx, run, false)}
+                }
             </section>
         }
     }
@@ -1537,140 +1638,218 @@ impl Routing {
                 style={run.style.port_style()}
                 data-test="routing-line"
                 data-axis="from"
-                data-kind={run.kind.test()}
+                data-kind={self.line_kind(run, line)}
             >
-                <Channel
-                    onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
-                    style={run.style}
-                    source={line.source}
-                    channel={line.channel}
-                    title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
-                >
-                    {line.label.clone()}
-                </Channel>
+                if let Some(slot) = line.slot {
+                    {self.slot(ctx, slot, &line.label, false)}
+                } else {
+                    <Channel
+                        onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
+                        style={run.style}
+                        source={line.source}
+                        channel={line.channel}
+                        title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
+                    >
+                        {line.label.clone()}
+                    </Channel>
 
-                {self.extras(ctx, run, false)}
+                    {self.extras(ctx, run, false)}
+                }
             </section>
         }
     }
 
-    /// What an effect's head carries besides its name.
+    /// What a browser test finds one line by: the kind of the thing it is an end
+    /// of, which for an effect's line is the effect rather than its host.
+    fn line_kind(&self, run: &Run, line: &Line) -> &'static str {
+        match line.slot {
+            Some(_) => "effect",
+            None => run.kind.test(),
+        }
+    }
+
+    /// The presses that open parts of a channel's group out: its channels, and
+    /// the effects running on it.
     ///
-    /// **Where its section's title used to be.** One matrix has no titles to
-    /// hang controls from, and an effect is the one thing on an axis that is
-    /// more than a name. Two of them: whether the chain carries on with what it
-    /// produced, and the `⋯` holding everything about it that is set once and
-    /// left.
-    ///
-    /// On its outputs' head alone, since an effect stands on both axes and one
-    /// control offered twice is two ways to one answer. That head is also the
-    /// one every effect has: a plugin without a detector has no column.
-    ///
-    /// Drawn beside the press that opens the run out, which every kind of run
-    /// has; `in_head` says whether this is the cell carrying the run's *name*,
-    /// which is where that press belongs — the head where there is one, the
-    /// line's own band where the run is collapsed to one.
+    /// They stand in the cell carrying the group's *name* — the head where there
+    /// is one, the line's own band where the channel is a group of one — which
+    /// `in_head` says. An effect line never lands here: a group holding one has
+    /// two lines or none of its own, and either way it has a head.
     fn extras(&self, ctx: &Context<Self>, run: &Run, in_head: bool) -> Html {
-        let open = (in_head == run.head).then(|| self.open_press(ctx, run)).flatten();
+        if in_head != run.head {
+            return Html::default();
+        }
 
-        let effect = in_head.then(|| self.effect_actions(ctx, run)).flatten();
+        let presses = [run.channels, run.effects]
+            .into_iter()
+            .flatten()
+            .map(|opener| self.opener(ctx, opener))
+            .collect::<Vec<_>>();
 
-        if open.is_none() && effect.is_none() {
+        if presses.is_empty() {
             return Html::default();
         }
 
         html! {
             <div class="matrix-actions">
-                {open}
-                {effect}
+                {for presses}
             </div>
         }
     }
 
-    /// The press that opens one run out into its channels, or puts them back.
+    /// One of those presses.
     ///
-    /// Nothing at all where there is one channel: a mono port is already the
-    /// whole of itself, and a control that can only say what is already true is
-    /// one more thing in a column of names.
-    fn open_press(&self, ctx: &Context<Self>, run: &Run) -> Option<Html> {
-        let what = run.open?;
+    /// Nothing is drawn where there is nothing to open — a mono channel is
+    /// already the whole of itself, a channel with no effects has none to show —
+    /// because a control that can only say what is already true is one more
+    /// thing standing in a column of names.
+    fn opener(&self, ctx: &Context<Self>, opener: Opener) -> Html {
+        let Opener { what, open } = opener;
+        let (icon, title) = what.look(open);
 
-        let (icon, title) = if run.opened {
-            ("arrows-pointing-in", "routing-close")
-        } else {
-            ("arrows-pointing-out", "routing-open")
-        };
-
-        Some(html! {
+        html! {
             <button
                 type="button"
                 class="matrix-open"
-                data-test="routing-open"
-                aria-pressed={run.opened.to_string()}
+                data-test={what.test()}
+                aria-pressed={open.to_string()}
                 title={self.l10n.text(title)}
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::ToggleOpen(what))}
             >
                 <span class={classes!("icon", icon)} />
             </button>
-        })
+        }
     }
 
-    /// The controls an effect's head carries; see [`Routing::extras`].
-    fn effect_actions(&self, ctx: &Context<Self>, run: &Run) -> Option<Html> {
-        let Actions {
+    /// One effect on a line of the matrix, drawn as the strip's own rail draws
+    /// it.
+    ///
+    /// **The same markup, not a near-copy.** A slot here and a slot on the strip
+    /// are two views of one chain, exactly as the rail and the plugin editor
+    /// already are, so it is `chain-slot` down to the power button and the
+    /// pre-fader/post-fader tint — a near-copy of the shape would be a third
+    /// place for them to drift apart. The press is the same press too: it opens
+    /// the effect's own window, which is what a slot does everywhere.
+    ///
+    /// `turned` is a *column*, and a column cannot be a rail: it keeps the tint,
+    /// the power button and the name, and gives up the row of controls, which
+    /// live on the effect's outputs down the other axis.
+    fn slot(&self, ctx: &Context<Self>, slot: Slot, label: &str, turned: bool) -> Html {
+        let Slot {
             host,
             plugin,
+            kind,
+            enabled,
             in_chain,
-        } = run.actions?;
+            post_fader,
+            controls,
+        } = slot;
 
         let link = ctx.link();
 
-        Some(html! {
-            <>
-                // **Whether the strip carries on with what this effect
-                // produced.** Beside its name rather than among the ticks,
-                // because it is not a routing: it is the one thing about an
-                // effect that decides what the *chain* reads, where every tick
-                // in the matrix is about what feeds it and what leaves it. On
-                // until somebody says otherwise, which is what a plugin in a
-                // chain means. In the head rather than behind the `⋯` because
-                // it is a switch somebody throws while working, and because it
-                // is one fact drawn in two rooms: the effect's own editor shows
-                // the same one, and a switch put away in a menu could not be
-                // watched following it.
-                <button
-                    type="button"
-                    class={classes!("form-toggle", in_chain.then_some("active"))}
-                    data-test="routing-in-chain"
-                    aria-pressed={in_chain.to_string()}
-                    title={self.l10n.text("routing-in-chain-hint")}
-                    onclick={link.callback(move |_: MouseEvent| Msg::ToggleInChain(host, plugin))}
-                >
-                    <span class={classes!("icon", if in_chain {
-                        "link"
-                    } else {
-                        "arrow-turn-down-right"
-                    })} />
-                </button>
+        // A press on a control inside the slot is that control's alone: without
+        // stopping it the slot beneath takes it as well and opens the effect's
+        // window under the hand. The same thing the rail's own power button
+        // does, and for the same reason.
+        let power = link.callback(move |e: MouseEvent| {
+            e.stop_propagation();
+            Msg::TogglePluginEnabled(host, plugin)
+        });
 
+        let chain = link.callback(move |e: MouseEvent| {
+            e.stop_propagation();
+            Msg::ToggleInChain(host, plugin)
+        });
+
+        let menu = link.callback(move |e: MouseEvent| {
+            e.stop_propagation();
+
+            Msg::ToggleMenu(Some((
+                host,
+                plugin,
+                f64::from(e.client_x()),
+                f64::from(e.client_y()),
+            )))
+        });
+
+        let title = self.l10n.msg(
+            if enabled {
+                "strip-chain-slot-engaged"
+            } else {
+                "strip-chain-slot-bypassed"
+            },
+            &args([("effect", kind.label())]),
+        );
+
+        html! {
+            <chain-slot
+                class={classes!(
+                    if post_fader { "post-fader" } else { "pre-fader" },
+                    (!enabled).then_some("bypassed"),
+                    turned.then_some("turned"),
+                )}
+                {title}
+                onclick={link.callback(move |_: MouseEvent| Msg::ShowEffect(host, plugin))}
+            >
                 <button
                     type="button"
-                    class="btn btn-input"
-                    data-test="routing-effect-menu"
-                    title={self.l10n.text("routing-effect-menu")}
-                    onclick={link.callback(move |e: MouseEvent| {
-                        Msg::ToggleMenu(Some((
-                            host,
-                            plugin,
-                            f64::from(e.client_x()),
-                            f64::from(e.client_y()),
-                        )))
-                    })}
-                >
-                    <span class="icon ellipsis-horizontal" />
-                </button>
-            </>
-        })
+                    class="chain-power icon power"
+                    data-test="routing-power"
+                    aria-pressed={enabled.to_string()}
+                    onclick={power}
+                />
+
+                <span class="chain-name">{label.to_owned()}</span>
+
+                if controls {
+                    // **Whether the strip carries on with what this effect
+                    // produced.** In the slot rather than behind the `⋯`
+                    // because it is a switch somebody throws while working, and
+                    // because it is one fact drawn in two rooms: the effect's
+                    // own editor shows the same one, and a switch put away in a
+                    // menu could not be watched following it. Not a routing
+                    // either way — it is the one thing about an effect that
+                    // decides what the *chain* reads, where every tick in the
+                    // matrix is about what feeds it and what leaves it.
+                    <button
+                        type="button"
+                        class={classes!("chain-power", "icon", if in_chain {
+                            "link"
+                        } else {
+                            "arrow-turn-down-right"
+                        })}
+                        data-test="routing-in-chain"
+                        aria-pressed={in_chain.to_string()}
+                        title={self.l10n.text("routing-in-chain-hint")}
+                        onclick={chain}
+                    />
+
+                    <button
+                        type="button"
+                        class="chain-power icon ellipsis-horizontal"
+                        data-test="routing-effect-menu"
+                        title={self.l10n.text("routing-effect-menu")}
+                        onclick={menu}
+                    />
+                }
+            </chain-slot>
+        }
+    }
+
+    /// What one effect is called where it is named on its own, away from the
+    /// group it belongs to: its kind, and the strip it runs on.
+    ///
+    /// **Only the menu.** On an axis the head above it already says which strip,
+    /// so a slot is named by its kind alone; a menu is put up at the pointer
+    /// with nothing around it and has to say both.
+    fn effect_name(&self, effect: &Effect) -> String {
+        self.l10n.msg(
+            "routing-effect",
+            &args([
+                ("kind", effect.kind.label()),
+                ("host", effect.host_name.as_str()),
+            ]),
+        )
     }
 
     /// Every effect there is, in the order the strips holding them are read
@@ -1687,16 +1866,19 @@ impl Routing {
         let mut found = Vec::new();
 
         for (host, chain) in plugins.all() {
+            // No colours of its own: an effect is drawn inside its host
+            // channel's group, in that channel's colour, which the group is
+            // already painted with.
             let named = match host {
-                ChainHost::Port { id } => ports
-                    .get(&id)
-                    .map(|p| (p.name.clone(), p.style, p.kind.channels())),
-                ChainHost::Bus { id } => buses
-                    .get(&id)
-                    .map(|b| (b.name.clone(), b.style, b.kind.channels())),
+                ChainHost::Port { id } => {
+                    ports.get(&id).map(|p| (p.name.clone(), p.kind.channels()))
+                }
+                ChainHost::Bus { id } => {
+                    buses.get(&id).map(|b| (b.name.clone(), b.kind.channels()))
+                }
             };
 
-            let Some((host_name, style, width)) = named else {
+            let Some((host_name, width)) = named else {
                 continue;
             };
 
@@ -1706,11 +1888,12 @@ impl Routing {
                     id: plugin.id,
                     kind: plugin.kind,
                     host_name: host_name.clone(),
-                    style,
                     width,
                     sidechain: plugin.sidechain,
                     taps: plugin.taps.clone(),
                     in_chain: plugin.in_chain,
+                    enabled: plugin.enabled,
+                    post_fader: plugin.insertion.is_post_fader(),
                 });
             }
         }
@@ -1776,23 +1959,11 @@ impl Routing {
             >
                 {tap}
 
+                // **What it is wired to is the matrix; what it *does* is its own
+                // window** — and the way there is a press on the slot, which is
+                // what a slot does on the strip's rail too. So there is no row
+                // for it here: this menu holds what only it can hold.
                 <div class="menu-list">
-                    // **What it is wired to is the matrix; what it *does* is its
-                    // own window.** So the way there is a row of this menu,
-                    // where it used to be the name over the effect's section.
-                    <button
-                        type="button"
-                        class="menu-option"
-                        data-test="routing-open-effect"
-                        onclick={link.batch_callback(move |_: MouseEvent| vec![
-                            Msg::ShowEffect(host, plugin),
-                            Msg::ToggleMenu(None),
-                        ])}
-                    >
-                        <span class="icon puzzle-piece" aria-hidden="true" />
-                        <span>{self.l10n.text("routing-open-effect")}</span>
-                    </button>
-
                     <button
                         type="button"
                         class="menu-option"
