@@ -3945,6 +3945,159 @@ mod tests {
         Ok(())
     }
 
+    /// **A take survives a restart, files and all.**
+    ///
+    /// The whole round trip in one: a take recorded, written down, read back
+    /// into a fresh shared state, and then met by the reaper that runs at
+    /// startup — which deletes every file no take names. So a load that dropped
+    /// the recording (an unreadable row, a key the two halves of the schema
+    /// spell differently) would not merely lose a row: the audio would be gone
+    /// from the disk by the time anybody noticed, and this is the only test that
+    /// puts those two together.
+    #[tokio::test]
+    async fn a_take_survives_a_restart() -> Result<()> {
+        /// Somewhere to write that is not a filesystem; see `tracks::store`'s
+        /// own rig for why these tests do not make a directory.
+        const DIRECTORY: &str = "/takes";
+
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        state.set_storage(storage.clone());
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let stem = crate::tracks::file::stem(0, recording_id);
+        let name = crate::tracks::file::wav_name(&stem);
+        state.name_recording(recording_id, name.clone());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        let files = state.track_files();
+        drop(crate::tracks::file::create(
+            files.storage(),
+            &crate::tracks::file::wav_path(files.directory(), &stem),
+            48_000,
+            2,
+        )?);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        // The restart: a new shared state built from the same database, the
+        // same storage under it, and the reaper that runs at startup.
+        let reloaded = db.load().await?;
+
+        let restarted = Shared::from_config(&reloaded)?;
+        let state = restarted.shared();
+        state.set_storage(storage.clone());
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        assert!(
+            state.recordings().lock().contains_key(&recording_id),
+            "the recording came back with its file, or the load dropped it"
+        );
+
+        crate::tracks::Store::new(restarted.clone()).reap().await?;
+
+        let left = state
+            .track_files()
+            .storage()
+            .list(std::path::Path::new(DIRECTORY))?;
+
+        assert_eq!(left.len(), 1, "the take's audio is still there: {left:?}");
+
+        assert!(
+            state
+                .tracks()
+                .lock()
+                .get(&track_id)
+                .is_some_and(|t| t.snippets.contains_key(&snippet_id)),
+            "and the take that names it"
+        );
+
+        Ok(())
+    }
+
+    /// **A restack is written down, and the disk side is told.**
+    ///
+    /// Which take is on top is an edit like any other, and it used to be
+    /// announced as `TrackUpdated`: an event carrying no takes, keyed by the
+    /// drain as the lane's own row, and invisible to the funnel that restates
+    /// what a lane plays. So no other browser saw the new order, nothing was
+    /// stored, and the disk side went on playing the stack it had already read
+    /// ahead — for the rest of the read-ahead, and then for ever, since the hash
+    /// it compares against had not been recomputed either.
+    #[tokio::test]
+    async fn a_restacked_take_is_stored_and_the_lane_restated() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
+
+        // Two takes on one lane, each finished: a take still being written is
+        // deliberately no part of what a lane plays.
+        let mut takes = Vec::new();
+
+        for at in [0, 4_800] {
+            let (recording_id, snippet_id) = state
+                .begin_recording(track_id, at, 48_000, 2, 0)
+                .expect("a take");
+
+            state.name_recording(recording_id, format!("take-{at}.wav"));
+            state.extend_take(recording_id, snippet_id, 4_800, false);
+            takes.push(snippet_id);
+        }
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let arrangement = |state: &crate::shared::SharedState<'_>| {
+            state
+                .tracks()
+                .lock()
+                .get(&track_id)
+                .map(|t| t.arrangement.load(std::sync::atomic::Ordering::Relaxed))
+                .expect("the lane")
+        };
+
+        let ord = |config: &Config, id| config.tracks[&track_id].snippets[&id].ord;
+
+        let reloaded = db.load().await?;
+        assert_eq!(ord(&reloaded, takes[0]), 0);
+        assert_eq!(ord(&reloaded, takes[1]), 1);
+
+        let was = arrangement(&state);
+
+        // The one underneath, raised over the one on top.
+        state.reorder_snippet(takes[0], 1);
+
+        // **What the audio thread and the disk side read.** Left alone, every
+        // ring already filled goes on being played from the old stack.
+        assert_ne!(arrangement(&state), was, "the lane says what it now plays");
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        assert_eq!(ord(&reloaded, takes[0]), 1);
+        assert_eq!(ord(&reloaded, takes[1]), 0);
+
+        Ok(())
+    }
+
     /// **What a recording's file holds is stored.**
     ///
     /// Everything livemix records is 32-bit float at the graph's rate, so

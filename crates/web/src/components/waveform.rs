@@ -53,6 +53,29 @@ fn per_column(buckets: usize) -> usize {
     per
 }
 
+/// How many of a summary's buckets the take actually plays.
+///
+/// **Only what the take plays, whatever the summary holds.** The two can
+/// disagree, and always in the same direction: a summary describes the stretch
+/// that was asked for, and the take can be cut or pulled in under a reply
+/// already on the wire — or under one that was never asked for again, which is
+/// what the head of a cut used to be. Those extra buckets are clipped by the box
+/// and look harmless, and they are not: [`per_column`] is asked how many buckets
+/// there *are*, so a take cut in half went on being drawn at the whole take's
+/// resolution and the shape inside the box did not change at all.
+///
+/// `from` is signed because the summary's first bucket usually begins *before*
+/// the take does — the bucket a take starts inside began up to a bucket earlier,
+/// which is what `tracks::peaks` truncates to — and that bucket is one the
+/// drawing needs, so the count starts there and not at the take's own zero.
+///
+/// Never more than is held, so a summary that is *short* — a take being
+/// recorded, whose far end has not been written yet — draws what there is.
+fn drawn_buckets(len: u64, from: i64, bucket: u32, held: usize) -> usize {
+    let covers = (len as i64 - from).max(0) as u64;
+    held.min(covers.div_ceil(u64::from(bucket.max(1))) as usize)
+}
+
 pub(crate) struct Waveform;
 
 /// Derived for the builder alone — the comparison beneath it is the point of
@@ -133,7 +156,15 @@ impl Component for Waveform {
             };
         };
 
-        let buckets = peaks.len();
+        let buckets = drawn_buckets(ctx.props().len, ctx.props().from, peaks.bucket, peaks.len());
+
+        if buckets == 0 {
+            return html! {
+                <svg class="tracks-wave" viewBox="0 0 100 100" preserveAspectRatio="none">
+                    <rect x="0" y="45" width="100" height="10" />
+                </svg>
+            };
+        }
 
         // **How many buckets one column stands for, and it is a power of two.**
         //
@@ -254,7 +285,7 @@ impl Component for Waveform {
 
 #[cfg(test)]
 mod tests {
-    use super::{COLUMNS, per_column};
+    use super::{COLUMNS, drawn_buckets, per_column};
 
     /// Where bucket `index` is drawn, in frames from the start of the take —
     /// the quantity the `x` in `view` is a share of.
@@ -398,5 +429,51 @@ mod tests {
                 was = at;
             }
         }
+    }
+
+    /// **A take draws what it plays and no more, however much is held.**
+    ///
+    /// The summary and the take part company the moment one is cut or resized:
+    /// the reply on the wire is about the stretch that was asked for, and the
+    /// head of a cut was never asked about again at all — it matched on every
+    /// other count, so the fetch decided it already had what it needed. Left to
+    /// draw itself from what is held, that take went on being drawn at the whole
+    /// take's resolution, since how many buckets one column stands for is
+    /// decided by how many there are; the shape inside the box did not change.
+    #[test]
+    fn a_take_draws_its_own_stretch_and_not_what_is_held() {
+        const BUCKET: u32 = 512;
+
+        // Two thousand buckets held, which is a take of 1024000 frames.
+        let held = 2_000;
+        let len = held as u64 * u64::from(BUCKET);
+
+        assert_eq!(drawn_buckets(len, 0, BUCKET, held), held);
+
+        // Cut in half: half the buckets, and half of *those* is what the column
+        // count is then chosen from.
+        assert_eq!(drawn_buckets(len / 2, 0, BUCKET, held), held / 2);
+        assert_ne!(
+            per_column(drawn_buckets(len / 2, 0, BUCKET, 200_000)),
+            per_column(200_000),
+            "the resolution follows the take rather than the summary"
+        );
+
+        // A summary that begins before the take — which is every take whose
+        // near edge was pulled in, since the bucket it starts inside began
+        // earlier — needs that bucket as well as the ones the take covers.
+        assert_eq!(drawn_buckets(len, -(BUCKET as i64), BUCKET, held), held);
+        assert_eq!(
+            drawn_buckets(len, -1, BUCKET, held + 1),
+            held + 1,
+            "the bucket the take starts inside is one of the take's"
+        );
+
+        // Short is honest: a take being recorded has been summarised as far as
+        // the disk has got, and draws that much.
+        assert_eq!(drawn_buckets(len, 0, BUCKET, 10), 10);
+
+        // And nothing at all is nothing to draw, whatever is held.
+        assert_eq!(drawn_buckets(0, 0, BUCKET, held), 0);
     }
 }

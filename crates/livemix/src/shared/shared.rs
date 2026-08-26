@@ -3778,7 +3778,7 @@ impl<'a> SharedState<'a> {
     pub(crate) fn reorder_snippet(&self, snippet_id: SnippetId, delta: i32) {
         let step = self.placed(snippet_id);
 
-        let track_id = {
+        let (track_id, restacked) = {
             let mut tracks = self.inner.tracks.lock();
 
             let Some(track) = tracks
@@ -3813,13 +3813,24 @@ impl<'a> SharedState<'a> {
             let moved = order.remove(from);
             order.insert(to, moved);
 
+            // Which of them actually ended up somewhere else, which is what is
+            // reported below. Renumbering from zero moves every take that was
+            // above a gap even when nothing was dragged past it, so this is read
+            // off the write rather than off the two positions.
+            let mut restacked = Vec::with_capacity(order.len());
+
             for (ord, id) in order.into_iter().enumerate() {
                 if let Some(snippet) = track.snippets.get_mut(&id) {
-                    snippet.ord = ord as u32;
+                    let ord = ord as u32;
+
+                    if snippet.ord != ord {
+                        snippet.ord = ord;
+                        restacked.push(id);
+                    }
                 }
             }
 
-            track.id
+            (track.id, restacked)
         };
 
         // The whole lane's stacking, since restacking one take renumbers all of
@@ -3849,9 +3860,25 @@ impl<'a> SharedState<'a> {
             self.remember(Undo::Batch(steps));
         }
 
-        // Every take on the lane may have moved, so the lane is restated rather
-        // than the one take that was pressed.
-        self.notify(ClientEvent::TrackUpdated(track_id));
+        // **Every take that moved, one event each, and not the lane.**
+        //
+        // It used to be `TrackUpdated`, on the argument that restacking one take
+        // renumbers the lane — which is true and is not what that event says.
+        // Three things go through a take's own event and none of them went
+        // through that one: `TrackUpdatedEvent` carries no takes, so no other
+        // browser ever learned the new order; the drain keys it as
+        // `Key::Track`, which writes the lane's row and not one `ord`, so a
+        // restack was never stored and came back undone after a restart; and
+        // `restate_arrangement` answers only to a take's own event, so the disk
+        // side went on playing the stack it had already read ahead — for the
+        // rest of the read-ahead, and then for ever, since `lane.played` still
+        // matched the hash nothing had recomputed.
+        //
+        // Only the ones that moved. A press that shuffles the top two of six
+        // says two takes, not six.
+        for snippet_id in restacked {
+            self.notify(ClientEvent::SnippetUpdated(snippet_id));
+        }
     }
 
     /// Whether any file under the tracks directory is still named by a take.

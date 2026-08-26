@@ -93,6 +93,19 @@ struct Recording {
     /// silence, and a take that counted only what arrived would stay at nothing
     /// while the tape rolled. See [`capture`], which fills the difference.
     at: u64,
+    /// Which seek this take was opened under.
+    ///
+    /// **A take is one contiguous stretch of the transport**, and a seek is the
+    /// playhead ceasing to be contiguous — so it ends the take exactly as
+    /// disarming does, and the pass after it opens another at the new playhead.
+    ///
+    /// It has to, because `at` is the only thing anchoring a take in time and
+    /// the length is measured from it: seek an hour forward while the tape is
+    /// rolling and the gap-filling below would write an hour of silence into the
+    /// file, in one blocking pass, and call the take an hour long. Backwards is
+    /// the same fault the other way round — no gap, and everything captured
+    /// after the seek laid down where the audio before it left off.
+    generation: u32,
 }
 
 /// One track's disk state.
@@ -444,6 +457,17 @@ fn capture(
         let width = usize::from(formats.capture.channels.max(1));
         let available = capture.as_ref().map_or(0, |ring| ring.available());
 
+        // **A seek ends the take, exactly as disarming does.** A take covers one
+        // contiguous stretch of the transport, and the playhead has just stopped
+        // being contiguous; see `Recording::generation`. Read here and used in
+        // three places below — the gap is not filled, nothing new is opened this
+        // pass, and the take is closed at the foot of it — so what is still in
+        // the ring is written into the take it was captured for, and the pass
+        // after this one opens another at the new playhead.
+        let seeked = recording
+            .as_ref()
+            .is_some_and(|take| take.generation != transport.generation);
+
         // A lane armed with no take yet: the press of record made takes for
         // everything armed then, so this is a lane armed *during* a pass — a
         // punch-in. It opens a take anchored where its audio starts rather than
@@ -460,8 +484,8 @@ fn capture(
                 track_id,
                 at,
                 started,
-                formats.capture.rate,
-                formats.capture.channels,
+                formats.capture,
+                transport.generation,
             );
         }
 
@@ -500,10 +524,11 @@ fn capture(
         // which is the honest way to lose audio: everything after the hole stays
         // where it was played.
         //
-        // Only while capturing. A take that has just been disarmed is finished
-        // below at the length it reached, and padding it out to the playhead
-        // would be inventing silence nobody was recording.
-        if capturing {
+        // Only while capturing, and only while the playhead is still where this
+        // take was measured from: a take the transport has seeked out from under
+        // is finished below at the length it reached, and the distance the
+        // playhead jumped is not silence anybody recorded.
+        if capturing && !seeked {
             let elapsed = transport.position.saturating_sub(take.at);
             let want = elapsed.saturating_sub(arriving);
 
@@ -581,8 +606,12 @@ fn capture(
         // off every take.
         //
         // Disarming ends it rather than pausing it, which is what makes arming
-        // again a second take rather than a continuation of the first.
-        if !capturing && let Some(recording) = lane.recording.take() {
+        // again a second take rather than a continuation of the first. A seek is
+        // the same answer for the same reason, one step along: the take stops
+        // here and the next pass opens another where the playhead now is.
+        if (!capturing || seeked)
+            && let Some(recording) = lane.recording.take()
+        {
             finish_take(&state, files, recording);
         }
     }
@@ -643,22 +672,22 @@ fn begin(shared: &Shared, files: &Files, lanes: &mut HashMap<TrackId, Lane>) -> 
     let started = file::now_millis();
     let at = transport.position;
 
-    let armed: Vec<(TrackId, u8, u32)> = {
+    let armed: Vec<(TrackId, super::Format)> = {
         let tracks = state.tracks().lock();
 
         tracks
             .values()
             .filter(|t| t.state.armed)
             .filter_map(|t| {
-                // The *capture* width: a take is what arrived at the tap, and
+                // The *capture* format: a take is what arrived at the tap, and
                 // where the lane is heard has nothing to say about it.
                 let formats = shared.exchange().formats(t.id)?;
-                Some((t.id, formats.capture.channels, formats.capture.rate))
+                Some((t.id, formats.capture))
             })
             .collect()
     };
 
-    for (track_id, channels, rate) in armed {
+    for (track_id, format) in armed {
         let Some(lane) = lanes.get_mut(&track_id) else {
             continue;
         };
@@ -667,7 +696,15 @@ fn begin(shared: &Shared, files: &Files, lanes: &mut HashMap<TrackId, Lane>) -> 
             continue;
         }
 
-        lane.recording = start_take(&state, files, track_id, at, started, rate, channels);
+        lane.recording = start_take(
+            &state,
+            files,
+            track_id,
+            at,
+            started,
+            format,
+            transport.generation,
+        );
     }
 
     Ok(())
@@ -686,9 +723,13 @@ fn start_take(
     track_id: TrackId,
     at: u64,
     started: u64,
-    rate: u32,
-    channels: u8,
+    // The *capture* format, as one value: a take is what arrived at the tap, and
+    // the two halves of that are never asked apart.
+    format: super::Format,
+    generation: u32,
 ) -> Option<Recording> {
+    let super::Format { rate, channels } = format;
+
     // Created before it is named, because the name is built from the identifier
     // and the identifier is the server's to give. Both rows at once: a recording
     // exists to be played, and a take being written has to have somewhere to
@@ -726,6 +767,7 @@ fn start_take(
         frames: 0,
         published: 0,
         at,
+        generation,
     })
 }
 
@@ -736,7 +778,6 @@ fn start_take(
 /// its control-plane pass; see [`play`].
 #[derive(Default)]
 struct LanePlan {
-    mute: bool,
     /// What the lane plays, as the audio thread reads it too.
     arrangement: u64,
     /// What it does with a take that is not as wide as where it feeds.
@@ -913,13 +954,15 @@ fn play(
             lane.read_to = lane.read_to.max(transport.position);
         }
 
-        // A muted track is not read at all. It costs nothing to skip, and a ring
-        // left full of a muted take is a ring holding audio from before whatever
-        // seek happens next.
-        if track.mute {
-            continue;
-        }
-
+        // **A muted lane is filled like any other**, and this is where it used
+        // to be skipped: a `mute` on the plan that nothing ever wrote to, so the
+        // branch had never once been taken. Which is the only reason it was
+        // harmless — the audio thread goes on *draining* the ring while a lane
+        // is muted, because a lane's mute is its fader's target and not a
+        // branch (see `mixer::playback`), so a side that stopped filling would
+        // have run the ring dry and then handed back audio from before the mute
+        // the moment it was let go. A take's own mute is a different question
+        // and is answered above, by not reading the file at all.
         let wanted =
             ((lane.formats.playback.rate as f32 * READAHEAD) as usize * channels).max(channels);
         let room = ring.free().min(wanted);
@@ -1571,6 +1614,79 @@ mod tests {
             Some((48_000, true)),
             "the take covers the second that passed"
         );
+
+        Ok(())
+    }
+
+    /// **A seek ends the take, and the next pass opens another.**
+    ///
+    /// A take covers one contiguous stretch of the transport, and its length is
+    /// measured from where it began: seek an hour forward while the tape is
+    /// rolling and the rule that pads a take to the playhead would write an hour
+    /// of silence into the file — in one blocking pass — and call the take an
+    /// hour long. Backwards is the same fault the other way round: no padding at
+    /// all, and everything captured after the seek laid down where the audio
+    /// before it left off.
+    ///
+    /// So the playhead ceasing to be contiguous ends the take, exactly as
+    /// disarming does, and what follows is a second take where the playhead now
+    /// is. Which is also what a lane already does with what it has *read* ahead;
+    /// see `Lane::generation`.
+    #[tokio::test]
+    async fn a_seek_ends_the_take_it_seeked_out_of() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+        let mut rig = rig;
+
+        rig.shared.shared().set_track_arm(track_id, true);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        // Half a second of tape.
+        rig.at(24_000);
+        rig.store.work().await?;
+        assert_eq!(rig.take(track_id), Some((24_000, true)));
+
+        // And an hour further on, which is a place the tape never covered.
+        rig.shared.shared().transport().seek(48_000 * 3_600);
+        rig.store.work().await?;
+
+        assert_eq!(rig.takes(track_id), 1, "still the one take");
+
+        let takes = rig
+            .shared
+            .shared()
+            .tracks()
+            .lock()
+            .get(&track_id)
+            .map(|t| {
+                t.snippets
+                    .values()
+                    .map(|s| (s.at, s.len, s.recording))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        assert_eq!(
+            takes,
+            vec![(0, 24_000, false)],
+            "closed at what it reached, not padded to the seek"
+        );
+
+        // The pass after it opens another where the playhead now is.
+        rig.store.work().await?;
+        assert_eq!(rig.takes(track_id), 2, "a second take");
+
+        let opened = rig
+            .shared
+            .shared()
+            .tracks()
+            .lock()
+            .get(&track_id)
+            .map(|t| t.snippets.values().map(|s| s.at).max())
+            .unwrap_or_default();
+
+        assert_eq!(opened, Some(48_000 * 3_600), "at the new playhead");
 
         Ok(())
     }

@@ -548,8 +548,22 @@ impl Peaks {
         // somewhere else — *replaces*, because those are the answers to a
         // different question and gluing one onto the other is a waveform whose
         // halves are drawn to two different scales.
-        let carries_on =
-            bucket == self.bucket && channels == self.channels && first == self.first + self.len();
+        //
+        // **In the recording as well as in the take.** The bucket index says
+        // where a reply sits in the *take*, and a take that has been cut or
+        // resized under a request in flight is one whose buckets have been
+        // renumbered: an answer about somewhere else entirely can land on the
+        // index this leaves off at and be glued on, and the drawing then holds
+        // two stretches of the file as though they were one. `origin` is the
+        // frame of the recording the reply begins at, so this is that same
+        // question asked where the audio actually is. Both, because either one
+        // alone can be satisfied by accident.
+        let ends_at = self.origin + self.len() as u64 * u64::from(self.bucket.max(1));
+
+        let carries_on = bucket == self.bucket
+            && channels == self.channels
+            && first == self.first + self.len()
+            && origin == ends_at;
 
         if !carries_on {
             self.bucket = bucket;
@@ -5318,8 +5332,42 @@ impl PartialEq<Global> for Global {
 mod tests {
     use api::{Channel, DcaId, Direction, Insertion, Kind, Polarity, PortId, Style};
 
-    use super::{Dca, Entry, Fader, Global, HashMap, Port};
+    use super::{Dca, Entry, Fader, Global, HashMap, Peaks, Port};
     use crate::error::ErrorSink;
+
+    /// **A summary only ever grows where the audio it holds leaves off.**
+    ///
+    /// A reply is placed by two numbers that mean different things: `first` says
+    /// where it sits in the *take*, and `origin` where it sits in the
+    /// *recording*. A take cut or resized under a request in flight is one whose
+    /// buckets have been renumbered, so an answer about a different stretch
+    /// altogether can land on the index this leaves off at — and glued on, the
+    /// drawing then holds two stretches of the file as though they ran together.
+    /// Both are asked, because either one alone can be satisfied by accident.
+    #[test]
+    fn a_summary_grows_only_where_its_own_audio_ends() {
+        let mut peaks = Peaks::default();
+
+        // The first answer always replaces, which is what puts a summary where
+        // it belongs at all.
+        assert!(!peaks.absorb(0, 64, 1, 640, &[-0.5, -0.5], &[0.5, 0.5]));
+        assert_eq!(peaks.len(), 2);
+        assert_eq!(peaks.origin, 640);
+
+        // The tail of a take being recorded: the next two buckets, at the next
+        // index and the frame where these end.
+        assert!(peaks.absorb(2, 64, 1, 640 + 128, &[-0.5], &[0.5]));
+        assert_eq!(peaks.len(), 3);
+        assert_eq!(peaks.origin, 640, "still placed where it started");
+
+        // And an answer that continues the *index* while naming audio from
+        // somewhere else, which is a take re-cut while the request was out.
+        // Replaced rather than appended: what came back is a summary of a
+        // different stretch, and it says so.
+        assert!(!peaks.absorb(3, 64, 1, 9_999, &[-0.25], &[0.25]));
+        assert_eq!(peaks.len(), 1);
+        assert_eq!(peaks.origin, 9_999);
+    }
 
     fn global() -> Global {
         Global::new(ErrorSink::new(yew::Callback::noop()))

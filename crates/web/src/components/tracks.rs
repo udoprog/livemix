@@ -423,6 +423,33 @@ struct Ask {
     to: u32,
 }
 
+/// Whether `ask` is the same question as `was` reaching further, so what is held
+/// can be kept and only the tail fetched.
+///
+/// That is what a take being recorded does four times a second: the same window
+/// at the same resolution over the same stretch, with the far end moved
+/// *outwards*. Asking for the tail alone is the difference between a tail per
+/// tick and a copy of everything so far, which is quadratic over a long take.
+///
+/// **Growing only, and that is the whole of what this is careful about.** A take
+/// that got *shorter* — the head of a cut, an edge pulled in — matches on every
+/// other count. Read as a continuation, it asked for a tail that was already
+/// held, found there was nothing left to fetch, and recorded the new ask as
+/// satisfied: so the summary went on describing audio the take no longer plays,
+/// and was never asked about again. What that draws is the waveform the take had
+/// *before* it was cut — the buckets past the new end are clipped by the box,
+/// but how many of them one column stands for is decided by how many there are
+/// (`waveform::drawn_buckets` is the other half of this fix), so the shape
+/// inside the box did not change at all. A shrink is a different question: it is
+/// asked from the start of the window, and the answer replaces.
+fn continues(was: &Ask, ask: &Ask) -> bool {
+    was.bucket == ask.bucket
+        && was.from == ask.from
+        && was.offset == ask.offset
+        && was.len <= ask.len
+        && was.to <= ask.to
+}
+
 /// One item of a menu: the button a head wears, carrying its glyph and a word
 /// for what it does.
 ///
@@ -6036,19 +6063,14 @@ impl Tracks {
                         continue;
                     }
 
-                    // Whether this carries on from what is held, which is what a
-                    // take being recorded does four times a second: same window
-                    // start, same resolution, same stretch, and only the far end
-                    // moved. Then the ask is for the tail alone, which is the
-                    // difference between a tail per tick and a copy of
-                    // everything so far — quadratic over a long take.
+                    // Whether this carries on from what is held; see
+                    // [`continues`]. The summary has to be at the asked-for
+                    // resolution as well, which is a fact about what is *held*
+                    // rather than about either ask.
                     let held = self.peaks.get(&snippet.id);
 
                     let carries_on = self.drawn.get(&snippet.id).is_some_and(|was| {
-                        was.from == ask.from
-                            && was.bucket == ask.bucket
-                            && was.offset == ask.offset
-                            && held.is_some_and(|p| p.bucket == ask.bucket)
+                        continues(was, &ask) && held.is_some_and(|p| p.bucket == ask.bucket)
                     });
 
                     let from = match (carries_on, held) {
@@ -6653,6 +6675,72 @@ mod tests {
         // And nothing having moved is the case that must *not* ask, since an
         // answer that came back short leaves this untouched.
         assert_eq!(base, Ask { ..base });
+    }
+
+    /// **A take that got shorter is a different question, not a shorter answer
+    /// to the same one.**
+    ///
+    /// A continuation keeps what is held and fetches the tail, which is what
+    /// makes watching a take grow cost a tail rather than a copy. Everything
+    /// else has to *replace*: the head of a cut and an edge pulled in match on
+    /// every other count, and read as continuations they left the summary
+    /// describing audio the take no longer plays — drawn at the resolution the
+    /// whole take had, so cutting one changed nothing on screen.
+    #[test]
+    fn only_a_take_that_grew_at_its_far_end_carries_on() {
+        use super::{Ask, continues};
+
+        let base = Ask {
+            offset: 100,
+            len: 500,
+            bucket: 64,
+            from: 0,
+            to: 8,
+        };
+
+        // Recording, or an edge pulled outward: the far end alone, outwards.
+        let grown = Ask {
+            len: 900,
+            to: 14,
+            ..base
+        };
+
+        assert!(continues(&base, &grown));
+
+        // Cut in half, or an edge pulled in. The same window, the same
+        // resolution, the same stretch of the recording — and less of it.
+        let cut = Ask {
+            len: 250,
+            to: 4,
+            ..base
+        };
+
+        assert!(!continues(&base, &cut));
+
+        // The tail of a cut, which is a stretch beginning somewhere else.
+        assert!(!continues(
+            &base,
+            &Ask {
+                offset: 350,
+                len: 250,
+                ..base
+            }
+        ));
+
+        // Zoomed, and scrolled: neither is a tail of what is held.
+        assert!(!continues(
+            &base,
+            &Ask {
+                bucket: 512,
+                to: 1,
+                ..base
+            }
+        ));
+        assert!(!continues(&base, &Ask { from: 4, ..base }));
+
+        // Nothing moved at all, which is a continuation of length zero and is
+        // exactly what stops this being a request loop.
+        assert!(continues(&base, &base));
     }
 
     /// **A selection dragged past the start stops as one.**
