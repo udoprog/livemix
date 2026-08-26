@@ -305,6 +305,28 @@ block.record {
     }
 }
 
+// The control livemix is waiting for a surface to move, wherever it is drawn: a
+// block on a strip, a block on the transport bar, or the widget inside a surface
+// cell (`_surface.scss` puts the same outline on the cell around it, since a
+// cell drawn as a bare reading has no block inside it to mark).
+//
+// **An outline and not a colour**, because a block's colour is what it *is* — a
+// mute is red and a solo is amber — and repainting one to say something about
+// the desk would be the block lying about itself for as long as the arming
+// lasts. It pulses because armed is a state with a clock on it: it times out.
+block.learning,
+.control.learning {
+    outline: 1px solid $meter-midi-color;
+    outline-offset: 1px;
+    animation: control-learning 1.4s ease-in-out infinite;
+}
+
+@keyframes control-learning {
+    50% {
+        outline-color: transparent;
+    }
+}
+
 // The record circle: a ring with a disc inside it, the way a transport has
 // always drawn it, and livemix's own because no general set has one — heroicons
 // has `play-circle`, `pause-circle` and `stop-circle`, and stops there.

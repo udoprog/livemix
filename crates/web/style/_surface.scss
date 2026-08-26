@@ -112,28 +112,21 @@ $surface-handle: 20px;
   min-height: 0;
 }
 
-// What the control is called, which is the strip's name or the parameter's. One
-// line: a surface is read by where the controls are, not by reading labels.
-// Waiting for a control surface to send something that will be bound here.
+// A cell waiting for a control surface to send something. The pulse itself is
+// `_controls.scss`, said once for every place an addressed control is drawn;
+// what is here is the two things that are the *cell's*.
 //
-// The cell is the whole of the feedback, which is the argument against a modal:
-// what somebody needs to see is *which* control is armed, and the control is the
-// only thing that can say so. Yellow for the reason the MIDI meter is yellow —
-// it is the colour this project spends on MIDI and on nothing else — and it
-// pulses because armed is a state with a clock on it, not a setting.
+// The outline is drawn inside rather than around it, because a cell is a square
+// of a grid with a neighbour on each side and a ring outside the one being
+// learned would sit on top of them. A cell drawn as a bare reading has no block
+// in it to mark, which is why the cell wears this at all.
 .control.learning {
-  outline: 1px solid $meter-midi-color;
   outline-offset: -1px;
   border-radius: $border-radius-sm;
-  animation: control-learning 1.4s ease-in-out infinite;
 }
 
-@keyframes control-learning {
-  50% {
-    outline-color: transparent;
-  }
-}
-
+// What the control is called, which is the strip's name or the parameter's. One
+// line: a surface is read by where the controls are, not by reading labels.
 .control-label {
   max-width: 100%;
   overflow: hidden;

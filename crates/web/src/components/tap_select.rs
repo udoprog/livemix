@@ -1,6 +1,8 @@
 use api::Insertion;
+use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
+use crate::Global;
 use crate::components::{Block, ControlAddress, Face, Select, insertion_choices, tap_glyph};
 
 #[derive(Properties, Clone, PartialEq)]
@@ -62,6 +64,11 @@ pub(crate) struct Props {
 /// widget, same picture, same menu; only the room differs.
 #[function_component]
 pub(crate) fn TapSelect(props: &Props) -> Html {
+    // Only to ask whether this control is the one being learned; see
+    // `Block::address`. Read during a render the *strip* drove — a tap point is
+    // drawn by its strip, and the strip is what watches the arming.
+    let global = use_context::<Global>().expect_throw("missing global");
+
     // Which of the points this actually is. `Unknown` is a decoding sentinel
     // rather than a fifth point, and a target with no chains has only the two
     // fader-relative ones, so both are resolved before anything is drawn: the
@@ -95,7 +102,7 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
                 .onclick(face.onclick);
 
             if let Some(address) = address {
-                block = block.address(address);
+                block = block.address(address, &global);
             }
 
             block.render()

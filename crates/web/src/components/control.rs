@@ -1482,7 +1482,7 @@ impl Component for Control {
                     .body(face.body)
                     .pressed(look.on)
                     .unavailable(props.disabled)
-                    .address(address)
+                    .address(address, &self.global)
                     .onclick(presses.toggle.clone())
                     .render()
             }
@@ -1492,7 +1492,7 @@ impl Component for Control {
                 Block::new(face.class, "control-step", face.title)
                     .body(face.body)
                     .unavailable(props.disabled)
-                    .address(address)
+                    .address(address, &self.global)
                     .onclick(presses.step.clone())
                     .render()
             }

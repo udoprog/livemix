@@ -11,6 +11,7 @@
 use web_sys::{KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
+use crate::Global;
 use crate::components::ControlAddress;
 
 /// One pressable block, and the whole of what one is.
@@ -68,6 +69,9 @@ pub(crate) struct Block {
     /// control: a button added later is addressable by saying what it is, not by
     /// being remembered in a list somewhere else.
     address: Option<ControlAddress>,
+    /// Whether this is the control livemix is waiting to learn a mapping onto.
+    /// See [`Block::address`], which is the only thing that sets it.
+    learning: bool,
 }
 
 impl Block {
@@ -77,6 +81,7 @@ impl Block {
         title: impl Into<AttrValue>,
     ) -> Self {
         Self {
+            learning: false,
             purpose,
             test,
             title: title.into(),
@@ -146,9 +151,22 @@ impl Block {
         self
     }
 
-    /// Say which control this is, so a right-click on it can be resolved.
-    pub(crate) fn address(mut self, address: ControlAddress) -> Self {
+    /// Say which control this is, so a right-click on it can be resolved — and
+    /// draw it as waiting when it is the one livemix is learning.
+    ///
+    /// **The model is asked here rather than by the caller**, because the two
+    /// answers have to come from one place: the block that says which control it
+    /// is is exactly the block that has to pulse, and a caller passing the
+    /// second separately is a caller that can pass a stale one. The cost is a
+    /// borrow and a comparison of two `Copy` values per addressed block, which
+    /// is nothing beside what a strip already does per render.
+    ///
+    /// The *other* half is the caller's and cannot be taken from it: a block is
+    /// drawn by whatever component is rendering, and a component that does not
+    /// watch [`Global::on_midi_learn`] will not be rendering when this changes.
+    pub(crate) fn address(mut self, address: ControlAddress, global: &Global) -> Self {
         self.address = Some(address);
+        self.learning = *global.midi_learn().borrow() == Some(address);
         self
     }
 
@@ -167,6 +185,7 @@ impl Block {
             extra,
             fill,
             address,
+            learning,
         } = self;
 
         // **A block that can be pressed is reachable by a hand that has no
@@ -210,9 +229,11 @@ impl Block {
                     fill.then_some("fill"),
                     active.then_some("active"),
                     unavailable.then_some("unavailable"),
+                    learning.then_some("learning"),
                 )}
                 data-test={test}
                 data-control={address.map(|a| a.to_string())}
+                data-learning={learning.then(|| "true".to_string())}
                 role={pressable.then_some("button")}
                 tabindex={pressable.then_some("0")}
                 aria-pressed={toggle.then(|| active.to_string())}

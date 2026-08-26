@@ -2261,11 +2261,20 @@ impl Global {
     /// Wait for the next thing a control surface sends and map it onto
     /// `control`, or stop waiting.
     ///
-    /// Nothing here is modelled optimistically: arming is a mode the *server* is
-    /// in, and it says so in an event, so guessing at it would only be something
-    /// to be corrected a moment later.
+    /// The three jobs every mutator here has: applied, announced, and then sent.
+    /// It was written as the third alone, on the reasoning that arming is a mode
+    /// the *server* is in and a browser guessing at it would only be corrected a
+    /// moment later — which is true of every setting in this file and is not how
+    /// any of them work. **A change this client made is never reported back to
+    /// it**: the server stamps every report with the channel that caused it and
+    /// a client drops its own, so a write that only sent left the surface that
+    /// made it as the one place the change never reached. See
+    /// [`crate::App::reload_configs`], which says the same thing about settings.
     #[inline]
     pub(crate) fn set_midi_learn(&self, control: Option<api::ControlAddress>) {
+        *self.state.midi_learn.borrow_mut() = control;
+        self.midi_learn_changed();
+
         self.send(Message::UpdatingMix, api::SetMidiLearnRequest { control });
     }
 

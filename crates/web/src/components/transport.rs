@@ -161,6 +161,10 @@ pub(crate) struct TransportBar {
     /// What the bar draws besides the transport itself lives in a config row, so
     /// it is watched like any other setting.
     _config: Listener<crate::state::Change<api::ConfigKey>>,
+    /// The panic is an address like any other, so it can be the control being
+    /// learned — and a block that knew it was armed and was never redrawn would
+    /// show nothing. See `Block::address`.
+    _midi_learn: Listener<()>,
     /// What is being typed into the readout, while it is being typed into.
     ///
     /// **The text is held here rather than bound to the playhead.** This bar
@@ -223,6 +227,7 @@ impl Component for TransportBar {
 
         let _transport = global.on_transport(ctx.link().callback(|()| Msg::Changed));
         let _config = global.on_config(ctx.link().callback(|_| Msg::Changed));
+        let _midi_learn = global.on_midi_learn(ctx.link().callback(|()| Msg::Changed));
 
         // On the *document*, because a shortcut you have to aim is not a
         // shortcut: space works from anywhere in the application, which is the
@@ -252,6 +257,7 @@ impl Component for TransportBar {
             _l10n_handle,
             _transport,
             _config,
+            _midi_learn,
             editing: None,
             field: NodeRef::default(),
             grid_at: None,
@@ -619,7 +625,10 @@ impl TransportBar {
             self.l10n.text("transport-panic-hint"),
         )
         .icon("hand-raised")
-        .address(ControlAddress::Global(api::GlobalControl::MidiPanic))
+        .address(
+            ControlAddress::Global(api::GlobalControl::MidiPanic),
+            &self.global,
+        )
         .onclick(ctx.link().callback(|_: MouseEvent| Msg::Panic))])
     }
 

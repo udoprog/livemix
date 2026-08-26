@@ -401,6 +401,9 @@ pub(crate) enum Msg {
     BusesChanged(Change<BusId>),
     DcasChanged(Change<DcaId>),
     PluginsChanged(Change<ChainHost>),
+    /// What livemix is waiting to learn moved, which may be a control on this
+    /// strip.
+    MidiLearnChanged,
     SetL10n(L10n),
     SetMixView(MixView),
     SetOpenWindows(OpenWindows),
@@ -1198,6 +1201,13 @@ pub(crate) struct Strip {
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
     _plugins: Listener<Change<ChainHost>>,
+    /// What livemix is waiting to learn a MIDI mapping onto, which is a fact
+    /// about a *control* rather than about this strip — so it is unfiltered,
+    /// unlike the four above. One control at a time is armed, so it fires twice
+    /// a gesture at most, and a strip that did not watch it would draw the
+    /// control somebody just armed exactly as it drew it before. See
+    /// `Block::address`.
+    _midi_learn: Listener<()>,
     /// Everything this strip draws, as it last drew it. `None` for a strip whose
     /// target has gone.
     look: Option<Look>,
@@ -1490,6 +1500,7 @@ impl Component for Strip {
         let _buses = global.on_buses(link.callback(Msg::BusesChanged));
         let _dcas = global.on_dcas(link.callback(Msg::DcasChanged));
         let _plugins = global.on_plugins(link.callback(Msg::PluginsChanged));
+        let _midi_learn = global.on_midi_learn(link.callback(|()| Msg::MidiLearnChanged));
 
         let look = Look::of(
             &global,
@@ -1519,6 +1530,7 @@ impl Component for Strip {
             _buses,
             _dcas,
             _plugins,
+            _midi_learn,
             look,
             gain: Knob::new(gain::from_gain(initial, gain::FADER_STEPS)),
             chain_over: None,
@@ -1545,6 +1557,11 @@ impl Component for Strip {
             Msg::BusesChanged(change) => self.watches_bus(ctx, change) && self.reread(ctx),
             Msg::DcasChanged(change) => self.watches_dca(ctx, change) && self.reread(ctx),
             Msg::PluginsChanged(change) => self.watches_plugins(ctx, change) && self.reread(ctx),
+            // Unconditionally, and without rereading: what moved is not in the
+            // model this strip compares against. `Look` holds what a strip is
+            // *worth*, and being armed is not one of those things — it is a fact
+            // about the desk that this strip happens to draw.
+            Msg::MidiLearnChanged => true,
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
@@ -2313,7 +2330,10 @@ impl Component for Strip {
             [Block::new("mute", "mute", self.l10n.text("strip-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(look.fader.is_some_and(|f| f.mute))
-                .address(ControlAddress::Strip(target.strip(), StripControl::Mute))
+                .address(
+                    ControlAddress::Strip(target.strip(), StripControl::Mute),
+                    &self.global,
+                )
                 .onclick(presses.mute.clone())]
         });
 
@@ -2321,13 +2341,19 @@ impl Component for Strip {
             let mute = Block::new("mute", "mute", self.l10n.text("strip-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(fader.mute)
-                .address(ControlAddress::Strip(target.strip(), StripControl::Mute))
+                .address(
+                    ControlAddress::Strip(target.strip(), StripControl::Mute),
+                    &self.global,
+                )
                 .onclick(presses.mute.clone());
 
             let solo = Block::new("solo", "solo", self.l10n.text("strip-solo"))
                 .body(html! { { self.l10n.text("strip-solo-label") } })
                 .pressed(fader.solo)
-                .address(ControlAddress::Strip(target.strip(), StripControl::Solo))
+                .address(
+                    ControlAddress::Strip(target.strip(), StripControl::Solo),
+                    &self.global,
+                )
                 .onclick(presses.solo.clone());
 
             [mute, solo]
@@ -2359,7 +2385,10 @@ impl Component for Strip {
                 // rather than two pictures of one value.
                 .icon("record-circle")
                 .pressed(record)
-                .address(ControlAddress::Strip(target.strip(), StripControl::Record))
+                .address(
+                    ControlAddress::Strip(target.strip(), StripControl::Record),
+                    &self.global,
+                )
                 .onclick(presses.record.clone())
         });
 
@@ -2371,7 +2400,10 @@ impl Component for Strip {
             let block = Block::new("analyze", "analyze", self.l10n.text("strip-analyze"))
                 .icon("chart-bar")
                 .pressed(look.analyze && signal)
-                .address(ControlAddress::Strip(target.strip(), StripControl::Analyze))
+                .address(
+                    ControlAddress::Strip(target.strip(), StripControl::Analyze),
+                    &self.global,
+                )
                 .unavailable(!signal);
 
             if signal {
@@ -2928,10 +2960,10 @@ impl Component for Strip {
                         "ellipsis-horizontal-circle"
                     })
                     .pressed(inverted)
-                    .address(ControlAddress::Strip(
-                        target.strip(),
-                        StripControl::Polarity(channel),
-                    ))
+                    .address(
+                        ControlAddress::Strip(target.strip(), StripControl::Polarity(channel)),
+                        &self.global,
+                    )
                     .onclick(
                         link.callback(move |_: MouseEvent| Msg::SetPolarity(channel, !inverted)),
                     )
