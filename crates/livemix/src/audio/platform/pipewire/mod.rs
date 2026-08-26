@@ -7,12 +7,14 @@
 //!
 //! - [`bridge`] is the control plane, the pass between cycles.
 //! - [`device`] is a strip standing in the graph as a node of its own.
+//! - [`ear`] is the port livemix listens to a control surface on.
 //! - [`graph`] reconciles stored links against the links that are up.
 //! - [`format`] is what livemix says it carries, and what it accepts.
 //! - [`transport`] is one cycle, seen from the mixer's side.
 
 mod bridge;
 mod device;
+mod ear;
 mod format;
 mod graph;
 mod transport;
@@ -168,6 +170,21 @@ impl<'a> AudioBackend<'a> {
             // them. See `Bridge::sync_device_props`, which is two loads per
             // device when nothing has moved.
             self.bridge.sync_device_props(&mut self.stream)?;
+
+            // **What a control surface said, acted on here rather than in the
+            // cycle that heard it.** Moving a mapped control needs the model —
+            // which mappings answer to the message, what the control is worth
+            // now, whether a learn is armed — and the cycle may not take a lock
+            // to find out. So the cycle copies and this drains, one wakeup
+            // later, on this thread, beside every other control-plane pass.
+            //
+            // Unconditional and cheap: a desk with no control surface has no
+            // ears, and the walk is over an empty vector.
+            {
+                let shared = self.client.shared();
+                self.inner
+                    .drain_ears(&mut |device, data| shared.on_midi_message(device, data));
+            }
 
             // Bounded only while the diagnostic is on, and by exactly its
             // period, so an idle desk still reports and a busy one is not woken

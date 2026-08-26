@@ -10,7 +10,7 @@ use std::sync::Arc;
 use anyhow::Result;
 // `client::PortId` (a pipewire buffer/port index) and the api port identifier
 // share the bare `PortId` name, so the api one is aliased here.
-use api::{ChainHost, PortId as ApiPortId};
+use api::{ChainHost, MidiDeviceId, PortId as ApiPortId};
 use client::{ClientNodeId, Direction, PortId, Stats, Stream};
 use protocol::prop;
 
@@ -70,6 +70,21 @@ pub(super) struct Bridge {
     /// The icon a device names itself by, when livemix has actually installed
     /// one. Resolved once, off this thread; see `device_props`.
     pub(super) icon: Option<String>,
+    /// The port livemix listens to each control surface on; see
+    /// [`crate::mixer::Ear`].
+    ///
+    /// Kept here and not among `to_port`, because an ear is not a livemix port:
+    /// it has no row in `ports`, no strip, no slot, and nothing that walks the
+    /// desk can reach it. What it has in common with a port is only that it is a
+    /// port on this node.
+    pub(super) ears: HashMap<MidiDeviceId, PortId>,
+    /// Whether the set of surfaces has moved since the ears were last built.
+    ///
+    /// Coalesced for the reason the graph reconciler's own flag is: naming three
+    /// devices in one edit is three events and should be one pass. Starts set,
+    /// so a desk that came back up with surfaces already stored gets its ears
+    /// without waiting for somebody to touch one.
+    pub(super) ears_dirty: bool,
 }
 
 /// The local PipeWire ports backing one livemix port.
@@ -162,6 +177,8 @@ impl Bridge {
             dcas: Vec::new(),
             tracks: control::TrackScratch::default(),
             devices: Vec::new(),
+            ears: HashMap::new(),
+            ears_dirty: true,
             to_device: HashMap::new(),
             input_slots: Slots::default(),
             output_slots: Slots::default(),
@@ -526,6 +543,18 @@ impl Bridge {
                 ClientEvent::ConfigChanged(key) if key == api::GraphConfig::KEY => {
                     enforce_quantum(client, stream)?;
                 }
+                // **Which devices are control surfaces decides which ports
+                // this node has.** Naming one, giving one the Surface role, or
+                // taking either away is a port to stand up or take down, and
+                // nothing else here would ever ask. Dirtied rather than acted
+                // on, because what has to be true afterwards is a whole *set*
+                // and three devices named in one edit is one pass; see
+                // `Bridge::reconcile_ears`.
+                ClientEvent::ConfigChanged(key) | ClientEvent::ConfigRemoved(key)
+                    if api::MidiDevice::id_of(&key).is_some() =>
+                {
+                    self.ears_dirty = true;
+                }
                 // Where a soloed strip is tapped, what happens to everything
                 // else, and how loud the cue is, is read by the shared pass on
                 // its way out, so the process path finds it already decided.
@@ -673,6 +702,10 @@ impl Bridge {
             .collect::<HashMap<_, _>>();
 
         pass.finish(mixer, client, &mut self.dcas, &mut self.tracks, &strips);
+
+        // After the strips, because it is a port edit like theirs and folds into
+        // the same one `node_updated` below.
+        node_changed |= self.reconcile_ears(client, mixer, node_id, stream)?;
 
         if node_changed {
             stream.node_updated(node_id);

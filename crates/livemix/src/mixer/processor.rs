@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use api::{
-    BusId as ApiBusId, ChainHost, Direction, Insertion, PluginId, SampleTarget, TrackTarget,
+    BusId as ApiBusId, ChainHost, Direction, Insertion, MidiDeviceId, PluginId, SampleTarget,
+    TrackTarget,
 };
 
 use crate::audio_math::{self as math, FlushDenormals};
@@ -19,7 +20,7 @@ use crate::shared::{Health, Running, Transport as SharedTransport};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
-    Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Format,
+    Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Ear, Format,
     InputPort, Notes, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus, Taps,
     Transport, carries_events, entry, panic_into,
 };
@@ -155,6 +156,13 @@ pub(crate) struct Processor {
     /// is free. Nearly always empty: it holds something only between a channel
     /// being deleted and the next cycle.
     pub(crate) midi_pending: Vec<(usize, Notes)>,
+    /// The ports livemix listens on rather than mixes; see [`Ear`].
+    ///
+    /// A `Vec` walked linearly rather than a second [`ChannelIndex`], because
+    /// the lookup happens only for a port that is *not* a strip's — the index
+    /// answers first, and everything on the desk is answered there. A desk has a
+    /// control surface or two, so what is left to walk is a handful.
+    pub(crate) ears: Vec<Ear>,
     pub(crate) report_diag: bool,
     // Set when the roughly one-second diagnostics window closes. Timing
     // aggregation and its shared-state write happen only then, not per block.
@@ -471,6 +479,7 @@ impl Processor {
             cycle: 0,
             midi_panic: false,
             midi_pending: Vec::new(),
+            ears: Vec::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
             buses: Vec::new(),
@@ -794,6 +803,7 @@ impl Processor {
         let Processor {
             inputs,
             input_channels,
+            ears,
             window,
             bypass,
             solo,
@@ -814,8 +824,24 @@ impl Processor {
             }
         }
 
+        for ear in ears.iter_mut() {
+            ear.begin();
+        }
+
         transport.inputs(cycle, &mut |port, deliveries| {
             let Some((slot, channel)) = input_channels.get(port) else {
+                // Not a strip's. It may be livemix's own ear on a control
+                // surface, which is read here and mixed nowhere: see [`Ear`].
+                // Asked only once the index has answered, so nothing on the desk
+                // pays for the walk.
+                if let Some(ear) = ears.iter_mut().find(|ear| ear.index == port) {
+                    deliveries.carries_events(true);
+
+                    while let Some(Delivery::Events(source)) = deliveries.next() {
+                        source.drain(&mut |event| ear.hear(event));
+                    }
+                }
+
                 return;
             };
 
@@ -1663,6 +1689,70 @@ impl Processor {
     #[inline]
     pub(crate) fn arm_midi_panic(&mut self) {
         self.midi_panic = true;
+    }
+
+    /// Listen to one control surface on the port at `index`, or move an ear
+    /// that is already listening to it.
+    ///
+    /// Moved rather than remade, because a port that widened or was renamed is
+    /// the same desk: the reconnection is the control plane's business and what
+    /// is buffered belongs to the device, not to the port that happened to
+    /// carry it.
+    #[cfg_attr(
+        not(any(unix, test, feature = "bench")),
+        allow(dead_code, reason = "only a graph has a port to listen on")
+    )]
+    pub(crate) fn attach_ear(&mut self, device: MidiDeviceId, index: PortIndex) {
+        match self.ears.iter_mut().find(|ear| ear.device == device) {
+            Some(ear) => ear.index = index,
+            None => self.ears.push(Ear::new(device, index)),
+        }
+    }
+
+    /// Stop listening to one surface.
+    ///
+    /// What it had heard and nobody had drained goes with it, which is right:
+    /// those messages say where a knob was on a desk that is no longer one this
+    /// mixer answers to.
+    #[cfg_attr(
+        not(any(unix, test, feature = "bench")),
+        allow(dead_code, reason = "only a graph has a port to listen on")
+    )]
+    pub(crate) fn remove_ear(&mut self, device: MidiDeviceId) {
+        self.ears.retain(|ear| ear.device != device);
+    }
+
+    /// Hand what every ear heard to the control plane.
+    ///
+    /// **Called between cycles and not in one.** Everything worth doing with a
+    /// control message needs the model — which mappings answer to it, what the
+    /// control it moves is worth now — and the cycle may not take a lock to find
+    /// out. See [`Ear`].
+    ///
+    /// `dropped` is what an ear could not hold. It is reported here rather than
+    /// counted into [`crate::shared::Health`] because it is not an xrun: those
+    /// are signal handed to livemix that did not come out the other side, and
+    /// nothing an ear hears was ever going anywhere. What it means is a surface
+    /// talking faster than the desk is reading, which is a thing to say once and
+    /// out loud rather than a lane on a meter.
+    #[cfg_attr(
+        not(any(unix, test, feature = "bench")),
+        allow(dead_code, reason = "only a graph has a port to listen on")
+    )]
+    pub(crate) fn drain_ears(&mut self, sink: &mut dyn FnMut(MidiDeviceId, &[u8])) {
+        for ear in self.ears.iter_mut() {
+            ear.drain(sink);
+
+            let dropped = ear.take_dropped();
+
+            if dropped > 0 {
+                tracing::warn!(
+                    device = %ear.device,
+                    dropped,
+                    "control surface sent more than an ear could hold"
+                );
+            }
+        }
     }
 
     pub(crate) fn deliver_direct_events(&mut self) {

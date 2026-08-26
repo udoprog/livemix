@@ -1,0 +1,184 @@
+//! A port livemix listens on rather than mixes: what a control surface sends.
+//!
+//! A MIDI device in the **Surface** role is not a channel. What arrives on it
+//! does not go anywhere in the mix — it moves a fader, arms a learn, presses a
+//! mute — so it is read by the cycle and handed to the control plane, and no
+//! strip ever sees it.
+//!
+//! # One ear per device
+//!
+//! Not one shared port that every surface feeds, because a mapping names the
+//! device it listens to and a shared port could say what arrived and never which
+//! desk sent it. Two surfaces sending controller 7 on channel 1 is the ordinary
+//! case rather than the exotic one — that is what a controller number *is* — so
+//! the port is the attribution.
+//!
+//! # Why it is buffered at all
+//!
+//! The cycle may not lock anything, and everything worth doing with a control
+//! message needs the model: which mappings answer to it, what the control it
+//! moves is worth now, whether a learn is armed. So the cycle copies what
+//! arrived and the pass *between* cycles — the one already taking those locks to
+//! attach ports — drains it. No thread and no queue: the two halves are on one
+//! thread, a wakeup apart.
+
+use api::MidiDeviceId;
+
+use super::{Event, Events, PortIndex};
+
+/// One control surface's port, and what it has said this cycle.
+pub(crate) struct Ear {
+    /// Which device this is, which is what a mapping names.
+    pub(crate) device: MidiDeviceId,
+    /// The transport index of the port carrying it.
+    pub(crate) index: PortIndex,
+    /// What arrived, waiting for the pass between cycles.
+    ///
+    /// The same accumulator a channel merges into, which brings the two things
+    /// that matter here for free: it is provisioned rather than allocated, and
+    /// a device dumping a patch it was never asked for is counted rather than
+    /// logged from the audio thread. Offsets are kept because [`Events`] keeps
+    /// them; nothing reads one, since a control message's moment is "this
+    /// wakeup" and the control plane has no finer clock than that.
+    events: Events,
+}
+
+impl Ear {
+    pub(crate) fn new(device: MidiDeviceId, index: PortIndex) -> Self {
+        Self {
+            device,
+            index,
+            events: Events::default(),
+        }
+    }
+
+    /// Start a cycle. Whatever was not drained is dropped, which is the honest
+    /// answer for a control message nobody read: it says where a knob *was*, and
+    /// the knob has since moved.
+    #[inline]
+    pub(crate) fn begin(&mut self) {
+        self.events.begin();
+    }
+
+    /// Take one message off the port.
+    #[inline]
+    pub(crate) fn hear(&mut self, event: Event<'_>) {
+        self.events.push(event);
+    }
+
+    /// Hand everything heard to the control plane, in the order it arrived.
+    ///
+    /// **Only raw MIDI 1.0**, for the reason [`super::notes`] gives: livemix
+    /// carries a message's kind through without interpreting it, and a mapping
+    /// matches on status bytes. A UMP packet is a different encoding, and one
+    /// guessed at would be a fader moving for reasons nobody could reproduce.
+    pub(crate) fn drain(&mut self, sink: &mut dyn FnMut(MidiDeviceId, &[u8])) {
+        let device = self.device;
+
+        for event in self.events.iter() {
+            if event.kind != super::notes::MIDI_1_0 {
+                continue;
+            }
+
+            sink(device, event.data);
+        }
+
+        self.events.begin();
+    }
+
+    /// Messages this ear could not hold, and has not reported yet.
+    #[inline]
+    pub(crate) fn take_dropped(&mut self) -> u32 {
+        self.events.take_dropped()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use api::MidiDeviceId;
+
+    use super::{Ear, Event, PortIndex};
+    use crate::mixer::notes::MIDI_1_0;
+
+    fn ear() -> Ear {
+        Ear::new(MidiDeviceId::new(7), PortIndex::new(3))
+    }
+
+    fn heard(ear: &mut Ear) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        ear.drain(&mut |_, data| out.push(data.to_vec()));
+        out
+    }
+
+    /// What arrived comes back once, in order, and is gone afterwards. Twice
+    /// would be a knob that moved twice, which on a mapping in a relative mode
+    /// is a fader that goes twice as far.
+    #[test]
+    fn what_is_heard_is_said_once() {
+        let mut ear = ear();
+        ear.begin();
+
+        ear.hear(Event {
+            offset: 0,
+            kind: MIDI_1_0,
+            data: &[0xb0, 7, 64],
+        });
+
+        ear.hear(Event {
+            offset: 32,
+            kind: MIDI_1_0,
+            data: &[0xb0, 7, 65],
+        });
+
+        assert_eq!(heard(&mut ear), [vec![0xb0, 7, 64], vec![0xb0, 7, 65]]);
+        assert!(heard(&mut ear).is_empty());
+    }
+
+    /// An encoding this build does not read is passed over rather than guessed
+    /// at. A UMP packet's first bytes are not a status byte, and a mapping
+    /// matching on one would answer to something nobody sent.
+    #[test]
+    fn an_encoding_this_build_cannot_read_says_nothing() {
+        const UMP: u32 = 4;
+
+        let mut ear = ear();
+        ear.begin();
+
+        ear.hear(Event {
+            offset: 0,
+            kind: UMP,
+            data: &[0x20, 0xb0, 7, 64],
+        });
+
+        ear.hear(Event {
+            offset: 1,
+            kind: MIDI_1_0,
+            data: &[0xb0, 7, 64],
+        });
+
+        assert_eq!(heard(&mut ear), [vec![0xb0, 7, 64]]);
+    }
+
+    /// A cycle nobody drained does not pile up. A control message says where a
+    /// knob was, and the next one says where it is now.
+    #[test]
+    fn a_cycle_nobody_read_is_not_carried_into_the_next() {
+        let mut ear = ear();
+
+        ear.begin();
+        ear.hear(Event {
+            offset: 0,
+            kind: MIDI_1_0,
+            data: &[0xb0, 7, 1],
+        });
+
+        ear.begin();
+        ear.hear(Event {
+            offset: 0,
+            kind: MIDI_1_0,
+            data: &[0xb0, 7, 2],
+        });
+
+        assert_eq!(heard(&mut ear), [vec![0xb0, 7, 2]]);
+    }
+}

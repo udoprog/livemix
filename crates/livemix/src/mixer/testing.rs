@@ -15,8 +15,8 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 
 use api::{
-    BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PluginTap, Polarity, PortId as ApiPortId, Sidechain, Signal, Value,
+    BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MeterLevels, MidiDeviceId, PluginId,
+    PluginKind, PluginTap, Polarity, PortId as ApiPortId, Sidechain, Signal, Value,
 };
 
 use crate::plugins::ConfigKey;
@@ -411,6 +411,10 @@ pub struct Rig {
     /// and what keeps the rings already claimed.
     captures: Vec<TestCapture>,
     playbacks: Vec<TestPlayback>,
+    /// Where each control surface's ear was given a transport index, so a test
+    /// can feed the port livemix is listening on without knowing how indices
+    /// are handed out.
+    ears: Vec<(MidiDeviceId, usize)>,
 }
 
 /// One recording track the rig has armed, as `want` needs it restated.
@@ -455,6 +459,7 @@ impl Rig {
             outputs: Vec::new(),
             midi_inputs: std::collections::HashSet::new(),
             midi_outputs: std::collections::HashSet::new(),
+            surfaces: Vec::new(),
             buses: Vec::new(),
             midi_buses: std::collections::HashSet::new(),
             routes: Vec::new(),
@@ -1153,6 +1158,31 @@ impl Rig {
         self.transport.published(self.output_port(index, channel))
     }
 
+    /// The transport port one control surface's ear was given, so a test can
+    /// feed the port livemix is listening on.
+    pub fn ear(&self, device: MidiDeviceId) -> usize {
+        self.ears
+            .iter()
+            .find(|&&(d, _)| d == device)
+            .map(|&(_, index)| index)
+            .expect("no ear for that device")
+    }
+
+    /// Stop listening to one control surface, as taking its Surface role away
+    /// does.
+    pub fn remove_surface(&mut self, device: MidiDeviceId) {
+        self.mixer.remove_ear(device);
+        self.ears.retain(|&(d, _)| d != device);
+    }
+
+    /// Everything every ear heard, as the pass between cycles takes it.
+    pub fn heard(&mut self) -> Vec<(MidiDeviceId, Vec<u8>)> {
+        let mut out = Vec::new();
+        self.mixer
+            .drain_ears(&mut |device, data| out.push((device, data.to_vec())));
+        out
+    }
+
     /// Whether an output port took part in the last cycle: mixed into, metered,
     /// and its chains run.
     ///
@@ -1176,6 +1206,9 @@ pub struct Builder {
     /// `Kind`; see `api::Signal`.
     midi_inputs: std::collections::HashSet<usize>,
     midi_outputs: std::collections::HashSet<usize>,
+    /// Control surfaces livemix is listening to. Not ports of the desk: see
+    /// [`super::Ear`].
+    surfaces: Vec<MidiDeviceId>,
     buses: Vec<Kind>,
     midi_buses: std::collections::HashSet<usize>,
     routes: Vec<(usize, usize, ChannelMap, Insertion)>,
@@ -1224,6 +1257,13 @@ impl Builder {
     pub fn midi_output(mut self) -> Self {
         self.midi_outputs.insert(self.outputs.len());
         self.outputs.push(Kind::Mono);
+        self
+    }
+
+    /// A MIDI device in the Surface role, which livemix listens to on an ear of
+    /// its own rather than on a strip.
+    pub fn surface(mut self, device: MidiDeviceId) -> Self {
+        self.surfaces.push(device);
         self
     }
 
@@ -1579,12 +1619,25 @@ impl Builder {
             inserts.attach(&chain);
         }
 
+        // The ears come after every strip's channels, which is what the graph
+        // does too: a transport index is handed out when the port is made, and
+        // an ear is made after the desk it listens to.
+        let mut ears = Vec::new();
+
+        for &device in &self.surfaces {
+            let index = transport.inputs.len();
+            transport.inputs.push(Vec::new());
+            mixer.attach_ear(device, PortIndex::new(index as u32));
+            ears.push((device, index));
+        }
+
         // Last, once every route and every chain the topology declared is in
         // place; the control plane asks it at the same point for the same
         // reason.
         mixer.refresh_feeds();
 
         Rig {
+            ears,
             mixer,
             transport,
             builtins,

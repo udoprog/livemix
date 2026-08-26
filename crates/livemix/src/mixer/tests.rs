@@ -3768,6 +3768,55 @@ fn muting_a_midi_bus_finishes_every_destination() {
     }
 }
 
+/// **What a control surface sends is heard and mixed nowhere.**
+///
+/// The ear is the delivery every mapping was waiting for: without it a desk
+/// with a device named, a role given and a mapping learned still does nothing
+/// when somebody turns a knob. It is deliberately not a strip — nothing here
+/// routes, meters or publishes it — so what this asserts is the pair: the
+/// control plane hears it, and no output does.
+#[test]
+fn what_a_control_surface_sends_reaches_the_control_plane() {
+    let device = api::MidiDeviceId::new(7);
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_output()
+        .surface(device)
+        .build();
+
+    let ear = rig.ear(device);
+    rig.transport
+        .feed_events(ear, 0, &[(0, &[0xb0, 7, 64]), (8, &[0x90, 60, 100])]);
+
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.heard(),
+        [(device, vec![0xb0, 7, 64]), (device, vec![0x90, 60, 100])],
+        "the desk did not hear its own control surface"
+    );
+
+    // Said once. Twice would be a knob that moved twice, which on a relative
+    // mapping is a fader that goes twice as far.
+    assert!(rig.heard().is_empty());
+
+    // And nowhere near the mix: an ear is not a strip.
+    assert!(rig.transport.published_events(0).is_empty());
+
+    // Taking the role away stops the listening. The port may well go on being
+    // fed for a cycle — the graph does not come down the instant a setting
+    // changes — and what arrives on it is no longer anybody's.
+    rig.remove_surface(device);
+    rig.transport.feed_events(ear, 0, &[(0, &[0xb0, 7, 0])]);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.heard().is_empty(),
+        "a desk that is no longer listening still heard something"
+    );
+}
+
 /// **Unticking a route mid-chord finishes what it started.**
 ///
 /// The third way a path closes, after a mute and a removal, and the one that is
