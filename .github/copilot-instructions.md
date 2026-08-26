@@ -300,6 +300,26 @@ nothing but a codec.
   lately sends an empty datagram, and one that hears nothing for `fast::WINDOW`
   goes back to the control socket and says so on the peer row. Never silently.
 
+## Testing the network (`crates/livemix/src/peer/testing.rs`)
+- **`Joined::start()` stands two machines up in one process with a real socket
+  between them** — router, `/peer` route, websocket, greeting, key, both engines,
+  and the link task with its own reconnection. Not the audio thread: what a cycle
+  would write into a handover, a test writes.
+- **Use it for anything with ordering in it.** Every other test here hands one
+  end's output to the other end's input by calling a function, which cannot get
+  an order wrong. Both bugs this harness found were of that kind, and one of them
+  meant no signal had ever crossed a real link.
+- Read through the seam the bridge reads through — `engine.write` on the sending
+  end, `engine.claim` on the receiving one — rather than reaching into the
+  tables. A test that takes a different path asserts a path nothing takes.
+- **Nothing on a link is acknowledged**, so there is often no handshake to wait
+  on: a surface sends continuously, and a test that has to wait for a
+  subscription to cross should keep sending rather than wait for a signal that
+  does not exist.
+- `network::seeded` is a written-out counter-based generator for the two places
+  livemix reads bytes it did not write (the datagram parser, the handover). Not a
+  fuzzer: it runs with every other test and a failure comes with a seed.
+
 ## Incremental Development Workflow
 Loop for any change:
 1. `cargo check --all-features`
