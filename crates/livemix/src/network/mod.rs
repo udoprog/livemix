@@ -51,3 +51,13 @@ pub(crate) use self::engine::Engine;
 // it being *that* rather than a strip is in the module itself.
 #[allow(dead_code, reason = "published once a link offers something")]
 mod remote;
+
+// The seam: a stream arriving from a link, as the cycle sees it.
+#[allow(dead_code, reason = "read once a link is wired to a port")]
+mod feed;
+// Read by the graph's transport and by nothing else: an endpoint backend has no
+// port for a link to feed, which is the same division `Format::Midi` is under.
+// A `cfg` rather than an `allow`, so that a build which *does* have a graph
+// still says so if this ever stops being reached.
+#[cfg(unix)]
+pub(crate) use self::feed::Feed;

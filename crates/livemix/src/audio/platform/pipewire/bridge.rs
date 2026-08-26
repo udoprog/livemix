@@ -70,6 +70,12 @@ pub(super) struct Bridge {
     /// The icon a device names itself by, when livemix has actually installed
     /// one. Resolved once, off this thread; see `device_props`.
     pub(super) icon: Option<String>,
+    /// The streams a link is feeding into this desk's ports.
+    ///
+    /// Filled by the control-plane pass that knows what is wired to what, and
+    /// read by the cycle, which is handed a port and a lock-free ring and asks
+    /// nothing else. See `network::Feed`, which is the seam.
+    pub(super) feeds: Vec<(PortIndex, crate::network::Feed)>,
     /// The port livemix listens to each control surface on; see
     /// [`crate::mixer::Ear`].
     ///
@@ -180,6 +186,7 @@ impl Bridge {
             dcas: Vec::new(),
             tracks: control::TrackScratch::default(),
             devices: Vec::new(),
+            feeds: Vec::new(),
             ears: HashMap::new(),
             feedback: control::Feedback::default(),
             ears_dirty: true,

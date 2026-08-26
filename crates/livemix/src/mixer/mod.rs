@@ -73,7 +73,7 @@ pub(crate) use self::capture::{Captures, WantedCapture};
 )]
 pub(crate) use self::ear::{Ear, Mouth};
 pub(crate) use self::events::{Event, EventSource, Events, carries_events};
-pub(crate) use self::notes::{Notes, panic_into};
+pub(crate) use self::notes::{MIDI_1_0, Notes, panic_into};
 pub(crate) use self::playback::{Playbacks, WantedPlayback};
 pub(crate) use self::port::{ChannelIndex, DirectOutMix, InputPort, OutputPort};
 pub(crate) use self::processor::Processor;

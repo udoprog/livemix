@@ -45,6 +45,13 @@ pub(super) struct PipeWire<'a, 'arena> {
     /// Where an input port's sequence is read into, likewise reused; see
     /// [`SequenceEvents`].
     pub(super) sequence_events: &'a mut SequenceEvents,
+    /// The streams a link is feeding into this desk's ports.
+    ///
+    /// On the bridge for the reason the scratch above is, and filled by the
+    /// control plane: what is wired to what is a question about stored rules and
+    /// live links, and neither is a thing a cycle may go and ask. What is left
+    /// here is a port and a lock-free ring, which is all the cycle needs.
+    pub(super) feeds: &'a mut [(PortIndex, crate::network::Feed)],
 }
 
 /// The buffer a published sequence is assembled in.
@@ -69,6 +76,7 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
         stats: &'a mut Stats,
         sequence_scratch: &'a mut SequenceScratch,
         sequence_events: &'a mut SequenceEvents,
+        feeds: &'a mut [(PortIndex, crate::network::Feed)],
         alloc: &'arena bumpalo::Bump,
     ) -> Self {
         Self {
@@ -76,6 +84,7 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
             stats,
             sequence_scratch,
             sequence_events,
+            feeds,
             acquired: bumpalo::collections::Vec::new_in(alloc),
         }
     }
@@ -140,6 +149,22 @@ impl Transport for PipeWire<'_, '_> {
             if let Some(e) = deliveries.error {
                 return Err(e);
             }
+        }
+
+        // And the streams a link is feeding in, which are ports of this desk
+        // like any other: a remote source is a `Delivery` and nothing below this
+        // knows where it came from. See `network::Feed`.
+        //
+        // A quiet link costs the emptiness check and nothing else — which is
+        // most wakeups, since the ordinary state of a MIDI port is that nobody
+        // has pressed anything.
+        for (port, feed) in self.feeds.iter_mut() {
+            if feed.is_empty() {
+                continue;
+            }
+
+            let mut deliveries = RemoteDeliveries { feed: Some(feed) };
+            visit(*port, &mut deliveries);
         }
 
         // A port standing as a device of its own needs nothing here. Its node
@@ -540,6 +565,21 @@ impl Deliveries for PipeWireDeliveries<'_> {
         // same one whichever transport delivered it.
         let (_, region) = self.current.insert((ib, region));
         Some(Delivery::Block(region.as_slice()))
+    }
+}
+
+/// The one source a remotely-fed port has this cycle.
+///
+/// One, because a stream is a stream: two links feeding one port would be two
+/// entries in the list above, visited one after the other, and the mixer merges
+/// them exactly as it merges two capture devices patched to one strip.
+struct RemoteDeliveries<'a> {
+    feed: Option<&'a mut crate::network::Feed>,
+}
+
+impl Deliveries for RemoteDeliveries<'_> {
+    fn next(&mut self) -> Option<Delivery<'_>> {
+        Some(Delivery::Events(self.feed.take()?))
     }
 }
 
