@@ -89,9 +89,11 @@ CREATE TABLE ports (
 ) STRICT;
 
 -- A bus is a mix rather than a place in the graph, so it has no side to be on:
--- its row is an identifier. See `ports` for why everything else is keyed.
+-- its row is an identifier and what it carries. See `ports` for why `signal` is
+-- a column rather than a keyed setting, and why everything else is keyed.
 CREATE TABLE buses (
-    id INTEGER PRIMARY KEY
+    id INTEGER PRIMARY KEY,
+    signal INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 -- What a port *is*: its position, its width, its name, its colours, and every

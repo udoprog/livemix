@@ -1115,6 +1115,7 @@ routing-hide-fx = Hide the effects on this channel
 # A crosspoint where there is no route to be made. The first is the general
 # case; the other two are the two the model refuses outright.
 routing-void = No route joins these. An input feeds a bus, an output or a detector; a bus and an effect's output reach an output port.
+routing-void-signal = One of these carries audio and the other carries MIDI. There is nothing that turns a note into a block of samples, so they do not join.
 routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
 routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
 routing-show-inputs = Inputs

@@ -21,7 +21,7 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Format,
     InputPort, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus, Taps, Transport,
-    carries_events, panic_into,
+    carries_events, entry, panic_into,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -1923,10 +1923,108 @@ impl Processor {
         } = self;
 
         for bus in buses.iter_mut() {
+            // A MIDI bus is merged rather than mixed, in a pass of its own after
+            // the direct outs; see `merge_buses`.
+            if bus.signal.is_midi() {
+                continue;
+            }
+
             bus.mix(
                 inputs, outputs, duration, spectrum, bypass, solo, sidechains, taps, captures,
                 playbacks,
             );
+        }
+    }
+
+    /// Every MIDI bus: its sources merged into it, and it merged into its
+    /// destinations.
+    ///
+    /// **A merge point is what a bus already is with the summing taken out.**
+    /// The two halves are the same operation in the two directions the audio
+    /// path also runs in, and neither carries a fader: there is no gain to apply
+    /// to a note, and the balance, the chains, the analyzer and the taps are all
+    /// arithmetic over samples that a sequence has none of.
+    ///
+    /// **Both halves in one pass, and in this order.** A bus is a *point*
+    /// things meet at, so everything routed into it has to have arrived before
+    /// any of it leaves — which is exactly what the audio path's own
+    /// phase order says, and is why a bus cannot be merged one source at a time.
+    ///
+    /// Run after the direct outs so a destination fed by both a route and a bus
+    /// takes them in the order the audio one does.
+    pub(crate) fn merge_buses(&mut self) {
+        let Processor {
+            inputs,
+            outputs,
+            buses,
+            ..
+        } = self;
+
+        for bus in buses.iter_mut() {
+            if !bus.signal.is_midi() {
+                continue;
+            }
+
+            bus.events.begin();
+
+            // **In.** A muted bus takes nothing, which is where a mute on a
+            // merge point means anything at all: there is no fader to fade, so
+            // muting is the path closing and the destinations are finished
+            // below.
+            let muted = bus.dynamics.mute;
+
+            if !muted {
+                for &slot in bus.input_slots.iter() {
+                    let Some(input) = inputs.get(slot) else {
+                        continue;
+                    };
+
+                    // A source that is itself muted contributes nothing, which
+                    // is the rule a send already follows.
+                    if !input.active || input.dynamics.mute {
+                        continue;
+                    }
+
+                    let Some(src) = input.channels.first() else {
+                        continue;
+                    };
+
+                    for event in src.events.iter() {
+                        bus.events.push(event);
+                    }
+                }
+            }
+
+            // **Out.** Every destination gets the whole merged run, tracked per
+            // route so that closing one of them finishes what *it* was sent.
+            for &slot in bus.output_slots.iter() {
+                let Some(output) = outputs.get_mut(slot) else {
+                    continue;
+                };
+
+                let Some(out) = output.channels.first_mut() else {
+                    continue;
+                };
+
+                if !carries_events(out.format) || !output.ready || !out.active {
+                    continue;
+                }
+
+                let notes = entry(&mut bus.notes, slot);
+
+                if muted {
+                    if !notes.is_empty() {
+                        notes.release(&mut out.events);
+                    }
+
+                    continue;
+                }
+
+                for event in bus.events.iter() {
+                    notes.observe(event.kind, event.data);
+                    out.events.push(event);
+                }
+            }
         }
     }
 
@@ -2248,6 +2346,7 @@ impl Processor {
         // one number for "what left a strip without going through a bus",
         // whichever of the two it carried.
         time_it!(deliver_direct, self.deliver_direct_events());
+        time_it!(deliver_direct, self.merge_buses());
         time_it!(deliver_taps, self.deliver_taps());
         time_it!(
             write_outputs,

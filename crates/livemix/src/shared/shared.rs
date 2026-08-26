@@ -1209,6 +1209,31 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::MidiPanic);
     }
 
+    /// What one port carries, or `None` where there is no such port.
+    fn port_signal(&self, port: PortId) -> Option<Signal> {
+        self.inner.ports.lock().get(&port).map(|p| p.signal)
+    }
+
+    /// What one bus carries, or `None` where there is no such bus.
+    fn bus_signal(&self, bus: BusId) -> Option<Signal> {
+        self.inner.buses.lock().get(&bus).map(|b| b.signal)
+    }
+
+    /// Whether a route may join these two ends.
+    ///
+    /// **The server's own copy of the rule the matrix draws** (`Crossing::of`),
+    /// and it is deliberately a second copy rather than a shared one: what a
+    /// browser does not draw and what a server will not store are two different
+    /// promises, and the second has to hold for a client that was never told —
+    /// an older build, a hand-made request, a session that had the port when it
+    /// pressed.
+    ///
+    /// An end that is not there answers `false`: a route naming something that
+    /// has gone is not one to make, whatever the other end carries.
+    fn signals_agree(&self, from: Option<Signal>, to: Option<Signal>) -> bool {
+        matches!((from, to), (Some(from), Some(to)) if from == to)
+    }
+
     /// Set the volume for a port.
     pub(crate) fn update_state(&self, target: ControlTarget, mut f: impl FnMut(&mut State)) {
         let mut changed = false;
@@ -1806,7 +1831,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set the volume for a port.
-    pub(crate) fn add_bus(&self, kind: Kind) {
+    pub(crate) fn add_bus(&self, kind: Kind, signal: Signal) {
         let mut buses = self.inner.buses.lock();
 
         let taken = buses
@@ -1818,7 +1843,19 @@ impl<'a> SharedState<'a> {
 
         let bus_id = BusId::random();
         let order = buses.len() as u32;
-        buses.insert(bus_id, Bus::new(bus_id, order, name, kind));
+        buses.insert(
+            bus_id,
+            // A sequence has no channel layout, so a MIDI bus is mono whatever
+            // was asked for — the same rule `add_port` holds a MIDI port to, and
+            // for the same reason.
+            Bus::new(
+                bus_id,
+                order,
+                name,
+                if signal.is_midi() { Kind::Mono } else { kind },
+                signal,
+            ),
+        );
 
         drop(buses);
 
@@ -4278,6 +4315,10 @@ impl<'a> SharedState<'a> {
     /// its last one takes it back out. That keeps a mono route (a single cell)
     /// behaving as the plain on/off toggle it has always been.
     pub(crate) fn set_bus_input_channels(&self, bus_id: BusId, port: PortId, channels: ChannelMap) {
+        if !self.signals_agree(self.port_signal(port), self.bus_signal(bus_id)) {
+            return;
+        }
+
         // The map runs from the source port's channels to the bus's, which is
         // exactly the grid the input routing matrix presents.
         let from = self
@@ -4312,6 +4353,10 @@ impl<'a> SharedState<'a> {
         port: PortId,
         channels: ChannelMap,
     ) {
+        if !self.signals_agree(self.bus_signal(bus_id), self.port_signal(port)) {
+            return;
+        }
+
         {
             let mut buses = self.inner.buses.lock();
 
@@ -4341,6 +4386,13 @@ impl<'a> SharedState<'a> {
         to_port: PortId,
         channels: ChannelMap,
     ) {
+        // And both have to carry the same thing, which is the rule above said
+        // once more: a pairing the mixer could never act on is one to refuse
+        // rather than store. See `signals_agree`.
+        if !self.signals_agree(self.port_signal(from_port), self.port_signal(to_port)) {
+            return;
+        }
+
         {
             let mut ports = self.inner.ports.lock();
 
@@ -5643,6 +5695,10 @@ pub struct Bus {
     /// routing the links on either side of it take. A link with an explicit
     /// channel map overrides it.
     pub(crate) kind: Kind,
+    /// What the bus carries. Fixed when it was made; see [`api::Signal`]. A
+    /// MIDI bus is a merge point, which is what a bus already is with the
+    /// summing taken out.
+    pub(crate) signal: Signal,
     /// The state of the bus: the gain applied to every route through it,
     /// plus its mute and solo. A bus is a fader like any other, so it
     /// carries the same [`State`] a port or a route does.
@@ -5684,12 +5740,13 @@ pub struct Bus {
 
 impl Bus {
     #[inline]
-    fn new(id: BusId, order: u32, name: String, kind: Kind) -> Self {
+    fn new(id: BusId, order: u32, name: String, kind: Kind, signal: Signal) -> Self {
         Self::from_state(
             id,
             order,
             name,
             kind,
+            signal,
             Style::default(),
             State::default(),
             0.0,
@@ -5747,6 +5804,7 @@ impl Bus {
         order: u32,
         name: String,
         kind: Kind,
+        signal: Signal,
         style: Style,
         state: State,
         balance: f32,
@@ -5759,6 +5817,7 @@ impl Bus {
             name,
             style,
             kind,
+            signal,
             state,
             balance,
             meter_insertion,
@@ -8779,6 +8838,89 @@ mod plugin_levels_tests {
             levels.detector < 0.0,
             "detector wrapped to {}",
             levels.detector
+        );
+    }
+
+    /// **A route between a MIDI end and an audio one is refused, not stored.**
+    ///
+    /// The matrix does not draw the cell (`Crossing::of`), which covers every
+    /// client that is drawing this build's matrix — and covers nothing else. A
+    /// request naming one is the case that matters: an older browser, a hand-made
+    /// call, or a session that still believes a port is what it was. Stored, it
+    /// would be a route the audio thread silently drops, which looks exactly like
+    /// a route that does not work.
+    #[test]
+    fn a_route_between_the_two_signals_is_refused() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Midi);
+        state.add_bus(api::Kind::Mono, api::Signal::Midi);
+
+        // The shipped desk is all audio, so the two added above are found by
+        // what they are rather than by position.
+        let (audio_in, midi_out) = {
+            let ports = state.ports().lock();
+
+            let audio_in = ports
+                .values()
+                .find(|p| p.direction == api::Direction::Input && !p.signal.is_midi())
+                .map(|p| p.id)
+                .unwrap();
+
+            let midi_out = ports
+                .values()
+                .find(|p| p.signal.is_midi())
+                .map(|p| p.id)
+                .unwrap();
+
+            (audio_in, midi_out)
+        };
+
+        let midi_bus = *state
+            .buses()
+            .lock()
+            .iter()
+            .find(|(_, b)| b.signal.is_midi())
+            .map(|(id, _)| id)
+            .unwrap();
+
+        // An audio input into a MIDI bus, and an audio input straight to a MIDI
+        // output: neither is a route.
+        state.set_bus_input_channels(midi_bus, audio_in, api::ChannelMap::AUTO);
+        state.set_port_output_channels(audio_in, midi_out, api::ChannelMap::AUTO);
+
+        assert!(
+            state
+                .buses()
+                .lock()
+                .get(&midi_bus)
+                .is_none_or(|b| b.inputs.is_empty()),
+            "an audio source was stored as a send into a MIDI bus"
+        );
+
+        assert!(
+            state
+                .ports()
+                .lock()
+                .get(&audio_in)
+                .is_none_or(|p| p.outputs.is_empty()),
+            "an audio source was stored as a direct out into a MIDI port"
+        );
+
+        // And the MIDI bus into the MIDI port is, which is what makes the two
+        // above a refusal rather than everything being refused.
+        state.set_bus_output_channels(midi_bus, midi_out, api::ChannelMap::AUTO);
+
+        assert!(
+            state
+                .buses()
+                .lock()
+                .get(&midi_bus)
+                .is_some_and(|b| b.outputs.contains_key(&midi_out)),
+            "a MIDI bus could not reach a MIDI port"
         );
     }
 }

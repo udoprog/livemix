@@ -6,7 +6,7 @@
 
 use api::{
     BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MAX_CHANNELS, PortId as ApiPortId,
-    TrackTarget,
+    Signal, TrackTarget,
 };
 
 use crate::audio_math as math;
@@ -14,8 +14,8 @@ use crate::plugins::{Bypass, Ctx, Inserts};
 use crate::spectrum::SpectrumConfig;
 
 use super::{
-    Analysis, Balance, Captures, Dynamics, InputPort, OutputPort, Playbacks, Scratch, Sidechains,
-    SoloBus, Taps,
+    Analysis, Balance, Captures, Dynamics, Events, InputPort, Notes, OutputPort, Playbacks,
+    Scratch, Sidechains, SoloBus, Taps,
 };
 
 /// The processing state of one source feeding a bus.
@@ -104,6 +104,20 @@ pub(crate) struct BusData {
     // what a link with no channel map of its own folds through: a mono bus sums
     // a stereo source on the way in, a stereo bus keeps both channels apart.
     pub(crate) kind: Kind,
+    /// What this bus carries. A MIDI bus is a merge point — everything a bus
+    /// already is with the summing taken out — and takes the path in
+    /// [`super::Processor::merge_buses`] instead of [`BusData::mix`].
+    pub(crate) signal: Signal,
+    /// This cycle's merged messages, where the bus carries MIDI. The
+    /// counterpart of [`BusData::scratch`], which is the same thing for samples.
+    pub(crate) events: Events,
+    /// What each destination has been left sounding, indexed by output slot.
+    ///
+    /// One per *route out of the bus* rather than one for the bus, for the same
+    /// reason a direct out has its own: muting the bus closes every path leaving
+    /// it, and each destination is holding what it was sent rather than what the
+    /// bus merged. See [`super::DirectOutMix::notes`].
+    pub(crate) notes: Vec<Notes>,
 }
 
 impl BusData {

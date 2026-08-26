@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use api::{
     BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PluginTap, Polarity, PortId as ApiPortId, Sidechain, Value,
+    PluginTap, Polarity, PortId as ApiPortId, Sidechain, Signal, Value,
 };
 
 use crate::plugins::ConfigKey;
@@ -456,6 +456,7 @@ impl Rig {
             midi_inputs: std::collections::HashSet::new(),
             midi_outputs: std::collections::HashSet::new(),
             buses: Vec::new(),
+            midi_buses: std::collections::HashSet::new(),
             routes: Vec::new(),
             sends: Vec::new(),
             directs: Vec::new(),
@@ -1159,6 +1160,7 @@ pub struct Builder {
     midi_inputs: std::collections::HashSet<usize>,
     midi_outputs: std::collections::HashSet<usize>,
     buses: Vec<Kind>,
+    midi_buses: std::collections::HashSet<usize>,
     routes: Vec<(usize, usize, ChannelMap, Insertion)>,
     sends: Vec<(usize, usize, ChannelMap)>,
     /// Direct outs: an input straight to an output, no bus in between.
@@ -1205,6 +1207,13 @@ impl Builder {
     pub fn midi_output(mut self) -> Self {
         self.midi_outputs.insert(self.outputs.len());
         self.outputs.push(Kind::Mono);
+        self
+    }
+
+    /// A bus that merges MIDI rather than summing audio.
+    pub fn midi_bus(mut self) -> Self {
+        self.midi_buses.insert(self.buses.len());
+        self.buses.push(Kind::Mono);
         self
     }
 
@@ -1400,7 +1409,17 @@ impl Builder {
 
         for (index, &kind) in self.buses.iter().enumerate() {
             let id = ApiBusId::new(index as u64 + 1);
-            let controls = attach_bus(&mut mixer, index, id, kind);
+            let controls = attach_bus(
+                &mut mixer,
+                index,
+                id,
+                kind,
+                if self.midi_buses.contains(&index) {
+                    Signal::Midi
+                } else {
+                    Signal::Audio
+                },
+            );
             mixer.to_bus.insert(id, BusId(index));
             buses.push(controls);
         }
@@ -1689,7 +1708,13 @@ fn attach_output(
     }
 }
 
-fn attach_bus(mixer: &mut Processor, index: usize, id: ApiBusId, kind: Kind) -> Controls {
+fn attach_bus(
+    mixer: &mut Processor,
+    index: usize,
+    id: ApiBusId,
+    kind: Kind,
+    signal: Signal,
+) -> Controls {
     let (state, trim, polarity, balance, meter, spectra) = cells();
 
     while mixer.buses.len() <= index {
@@ -1705,12 +1730,16 @@ fn attach_bus(mixer: &mut Processor, index: usize, id: ApiBusId, kind: Kind) -> 
             balance: Balance::default(),
             analysis: Analysis::default(),
             kind,
+            signal,
+            events: Events::default(),
+            notes: Vec::new(),
         });
     }
 
     let bus = &mut mixer.buses[index];
     bus.id = id;
     bus.kind = kind;
+    bus.signal = signal;
     bus.dynamics.attach(&state, State::default(), true);
     bus.balance.attach(&balance, 0.0, true);
     bus.analysis

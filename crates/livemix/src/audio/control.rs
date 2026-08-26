@@ -41,7 +41,8 @@ use api::{BusId as ApiBusId, Direction, GlobalId, TrackId};
 
 use crate::SharedClient;
 use crate::mixer::{
-    Analysis, Balance, BusData, BusId, Dynamics, PortChannel, PortIndex, Processor, Scratch, entry,
+    Analysis, Balance, BusData, BusId, Dynamics, Events, PortChannel, PortIndex, Processor,
+    Scratch, entry,
 };
 use crate::plugins::Inserts;
 use crate::shared::{
@@ -438,6 +439,9 @@ pub(crate) fn attach_bus(
                 balance: Balance::default(),
                 analysis: Analysis::default(),
                 kind: bus.kind,
+                signal: bus.signal,
+                events: Events::default(),
+                notes: Vec::new(),
             });
 
             mixer.to_bus.insert(bus_id, BusId(at));
@@ -465,6 +469,12 @@ pub(crate) fn attach_bus(
     // analyzer toggle is the bus's alone, and each route into the bus carries its
     // own.
     d.kind = bus.kind;
+
+    // Restated rather than set once, for the reason the layout is: this runs on
+    // every reconcile and the alternative is a field that is only right if the
+    // first pass happened to see it. It cannot actually change — a bus's signal
+    // is fixed when it is made — so this is a write of the same value.
+    d.signal = bus.signal;
 }
 
 /// Attach one route *into* a bus, at the slot the backend resolved for its port.

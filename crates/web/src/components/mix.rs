@@ -194,8 +194,9 @@ impl Component for Mix {
             }
             Msg::AddBus => {
                 // A bus is a mix, and a mix is stereo unless there is a reason
-                // for it not to be.
-                self.global.add_bus(Kind::Stereo);
+                // for it not to be. Audio, said out loud for the reason a port's
+                // signal is; see `Msg::AddPort`.
+                self.global.add_bus(Kind::Stereo, Signal::Audio);
                 false
             }
             Msg::AddDca => {

@@ -154,8 +154,8 @@ struct Read {
     select_ports: TypedStatement<(), (PortId, Direction, Signal)>,
     #[sql = "SELECT port_id, key, value FROM port_config"]
     select_port_config: TypedStatement<(), (PortId, ConfigKey, String)>,
-    #[sql = "SELECT id FROM buses"]
-    select_buses: TypedStatement<(), (BusId,)>,
+    #[sql = "SELECT id, signal FROM buses"]
+    select_buses: TypedStatement<(), (BusId, Signal)>,
     #[sql = "SELECT bus_id, key, value FROM bus_config"]
     select_bus_config: TypedStatement<(), (BusId, ConfigKey, String)>,
     // **A link is the two things it joins**; everything else it is comes out of
@@ -318,8 +318,9 @@ struct Write {
     // A bus's row is its identifier. `DO NOTHING` rather than an update, because
     // there is nothing left in the row to update: what a bus *is* is every one
     // of the keyed rows beside it.
-    #[sql = "INSERT INTO buses (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
-    upsert_bus: TypedStatement<(BusId,), ()>,
+    #[sql = "INSERT INTO buses (id, signal) VALUES (?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET signal = excluded.signal"]
+    upsert_bus: TypedStatement<(BusId, Signal), ()>,
 
     #[sql = "INSERT INTO bus_config (bus_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(bus_id, key) DO UPDATE SET value = excluded.value"]
@@ -547,9 +548,10 @@ enum Op {
         value: Value,
     },
     RemovePort(PortId),
-    /// A bus's row, which is nothing but its identifier; see [`Op::UpsertPort`].
+    /// A bus's row: its identifier and what it carries; see [`Op::UpsertPort`].
     UpsertBus {
         id: BusId,
+        signal: Signal,
     },
     UpsertBusConfig {
         id: BusId,
@@ -2061,8 +2063,8 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 // the schema's cascade.
                 w.delete_port.execute((id,))?;
             }
-            Op::UpsertBus { id } => {
-                w.upsert_bus.execute((id,))?;
+            Op::UpsertBus { id, signal } => {
+                w.upsert_bus.execute((id, signal))?;
             }
             Op::RemoveBus(id) => {
                 w.delete_bus.execute((id,))?;
@@ -2433,7 +2435,10 @@ fn port_ops(p: &crate::shared::Port, ops: &mut Vec<Op>) {
 
 /// The same for a bus. See [`port_ops`].
 fn bus_ops(b: &crate::shared::Bus, ops: &mut Vec<Op>) {
-    ops.push(Op::UpsertBus { id: b.id });
+    ops.push(Op::UpsertBus {
+        id: b.id,
+        signal: b.signal,
+    });
 
     for field in ConfigField::BUS_ROW {
         if let Some(value) = bus_value(b, field) {
@@ -2909,11 +2914,12 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut buses = BTreeMap::new();
     let mut q = r.select_buses.query()?;
 
-    while let Some((id,)) = q.next()? {
+    while let Some((id, signal)) = q.next()? {
         buses.insert(
             id,
             Bus {
                 id,
+                signal,
                 name: String::new(),
                 style: Style::default(),
                 order: 0,
@@ -4518,7 +4524,10 @@ mod tests {
             // anything keyed has been read. See `api::Signal`, and
             // `2026-08-26-00-port-signal.sql`, which is the other route to it.
             ("ports", 3),
-            ("buses", 1),
+            // Two, and the second is the port's `signal` said about a bus: not a
+            // setting, since it cannot change once the bus exists, and read
+            // before anything keyed is. See `2026-08-26-01-bus-signal.sql`.
+            ("buses", 2),
             ("dcas", 1),
             // A plugin's chain, and what it is. Where it stands in that chain is
             // keyed in the settings table beside it.
@@ -5322,7 +5331,10 @@ mod tests {
     }
 
     fn test_bus(id: u64) -> Op {
-        Op::UpsertBus { id: BusId::new(id) }
+        Op::UpsertBus {
+            id: BusId::new(id),
+            signal: Signal::Audio,
+        }
     }
 
     /// One row of a plugin's settings table, which holds both its parameters and

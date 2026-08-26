@@ -202,6 +202,9 @@ pub(crate) struct Bus {
     /// routing the links on either side of it take. A link with an explicit
     /// channel map overrides it.
     pub(crate) kind: Kind,
+    /// What the bus carries. Fixed when it was made; see [`api::Signal`] and
+    /// [`Port::signal`], which carries the same note about why it is here.
+    pub(crate) signal: Signal,
     /// Whether spectrum analysis is enabled for the bus itself. Each source
     /// feeding the bus carries its own.
     pub(crate) analyze: bool,
@@ -664,14 +667,8 @@ pub(crate) struct Port {
     /// What the port carries. Fixed when the port was made — see [`api::Signal`]
     /// — so it is read when the strip is built and never written again.
     ///
-    /// Carried now though nothing draws with it yet: the browser's model is what
-    /// the server told it, and a field left out until something needs it is a
-    /// model that disagrees with the wire in the meantime. The matrix is the
-    /// first reader, which is where the allow goes with it.
-    #[allow(
-        dead_code,
-        reason = "read once the matrix refuses to cross audio with MIDI"
-    )]
+    /// Read by the routing matrix, which will not cross a MIDI end with an audio
+    /// one; see `Crossing::of`.
     pub(crate) signal: Signal,
     /// The colours the port is drawn with.
     pub(crate) style: Style,
@@ -3438,8 +3435,8 @@ impl Global {
 
     /// Add a bus, likewise named by the server.
     #[inline]
-    pub(crate) fn add_bus(&self, kind: Kind) {
-        self.send(Message::UpdatingMix, api::AddBusRequest { kind });
+    pub(crate) fn add_bus(&self, kind: Kind, signal: Signal) {
+        self.send(Message::UpdatingMix, api::AddBusRequest { kind, signal });
     }
 
     /// Add a DCA, likewise named by the server. A DCA carries no signal, so

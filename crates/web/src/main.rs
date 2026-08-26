@@ -1042,6 +1042,7 @@ impl Component for App {
                         bus_id,
                         order,
                         kind,
+                        signal,
                         gain,
                         balance,
                         mute,
@@ -1090,6 +1091,10 @@ impl Component for App {
                                     name: String::new(),
                                     style: api::Style::default(),
                                     kind,
+                                    // Read here and nowhere else: fixed when the
+                                    // bus was made, so the arm above neither
+                                    // compares nor re-assigns it.
+                                    signal,
                                     meter,
                                     analyze,
                                     balance,

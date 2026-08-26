@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use api::{
     BusId, ChainHost, ChannelMap, Direction, Insertion, PluginId, PluginKind, PluginTap, PortId,
-    Sidechain, Style,
+    Sidechain, Signal, Style,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
@@ -201,6 +201,11 @@ struct Line {
     /// route to or from it is resolved against. Kept on the line so a cell can
     /// be read without looking either end up again.
     width: usize,
+    /// What this end carries. Kept on the line for the reason the width is: a
+    /// crossing is decided from the two lines alone, and looking either end up
+    /// again to ask would be a lookup per cell of a matrix that is already the
+    /// largest thing on screen. See [`Crossing::of`].
+    signal: Signal,
     /// What this line is called under the head that groups it, or on its own
     /// where its run is one line.
     label: String,
@@ -335,6 +340,18 @@ impl Crossing {
     /// nothing but one ever reaches it.
     fn of(from: &Line, to: &Line) -> Self {
         let (a, b) = (from.channel, to.channel);
+
+        // **Before anything else, and above every rule below it**: samples and
+        // messages do not join. There is no arithmetic that turns a note into a
+        // block or the other way round, so a crossing pair is not a route that
+        // is refused when pressed — it is not a route.
+        //
+        // Voided rather than left out, which is what a `Void` is for: a matrix
+        // with MIDI on it has whole rectangles that cannot be crossed, and a
+        // hole that size reads as the eye having lost its column.
+        if from.signal != to.signal {
+            return Self::Void("routing-void-signal");
+        }
 
         match (from.end, to.end) {
             (End::Port(port), End::Bus(bus)) => Self::Route(Cell::Input {
@@ -1150,6 +1167,7 @@ impl Routing {
                         host,
                         &port.name,
                         port.kind.channels(),
+                        port.signal,
                         |channel| port.channel_side(channel),
                         SampleSource::Port(port.id),
                     )
@@ -1187,6 +1205,7 @@ impl Routing {
                     host,
                     &bus.name,
                     bus.kind.channels(),
+                    bus.signal,
                     |channel| bus.channel_side(channel),
                     SampleSource::Bus(bus.id),
                 )
@@ -1220,6 +1239,7 @@ impl Routing {
         host: ChainHost,
         name: &str,
         width: usize,
+        signal: Signal,
         side: impl Fn(usize) -> String,
         source: SampleSource,
     ) -> Vec<Line> {
@@ -1233,6 +1253,7 @@ impl Routing {
                 end,
                 channel: None,
                 width,
+                signal,
                 label: name.to_owned(),
                 source,
                 slot: None,
@@ -1244,6 +1265,7 @@ impl Routing {
                 end,
                 channel: Some(channel),
                 width,
+                signal,
                 label: side(channel),
                 source,
                 slot: None,
@@ -1361,6 +1383,11 @@ impl Routing {
                         end: End::Key(effect.host, effect.id),
                         channel: opened.then_some(channel),
                         width: effect.width,
+                        // An effect runs over samples, and a MIDI strip carries
+                        // no chain to host one — so an effect's ends are always
+                        // audio, and a crossing with a MIDI line is voided by
+                        // the same rule everything else is.
+                        signal: Signal::Audio,
                         label: named(effect.kind.tag(), opened.then_some(channel)),
                         // A detector is not metered: what it hears is the strip
                         // feeding it, which has a bar of its own on that row.
@@ -1392,6 +1419,8 @@ impl Routing {
                             end: End::Out(effect.host, effect.id, output),
                             channel: opened.then_some(channel),
                             width: effect.width,
+                            // Audio; see the detector above.
+                            signal: Signal::Audio,
                             label: named(&label, opened.then_some(channel)),
                             source: SampleSource::PluginOut(effect.host, effect.id, output),
                             slot: Some(slot(true)),

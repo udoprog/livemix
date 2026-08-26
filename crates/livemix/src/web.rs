@@ -1180,6 +1180,7 @@ async fn handler(
             bus_id,
             order: bus.order,
             kind: bus.kind,
+            signal: bus.signal,
             gain: bus.state.gain,
             balance: bus.balance,
             mute: bus.state.mute,
@@ -1781,7 +1782,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.add_bus(request.kind);
+                shared.add_bus(request.kind, request.signal);
                 outgoing.write(api::Empty);
             }
             api::Request::SetBusConfig => {

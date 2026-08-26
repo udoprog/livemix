@@ -3574,6 +3574,75 @@ fn a_midi_output_that_cannot_take_everything_carries_the_rest() {
     );
 }
 
+/// **A MIDI bus is a merge point**: several keyboards in, one synth out, in the
+/// order things happened.
+///
+/// The counterpart of `two_midi_sources_into_one_output_interleave`, which is
+/// the same shape without the bus in the middle. A bus earns its place here for
+/// the reason it does on the audio side: it is a named thing to route to, with
+/// one mute over everything meeting at it.
+#[test]
+fn a_midi_bus_merges_its_sources_into_every_destination() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_input()
+        .midi_bus()
+        .midi_output()
+        .midi_output()
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
+    rig.transport.feed_events(1, 0, &[(32, &[0x90, 64, 100])]);
+
+    rig.cycle().expect("cycle");
+
+    // Both destinations get the whole merged run, in offset order.
+    for output in [0, 1] {
+        assert_eq!(
+            rig.transport.published_events(output),
+            [(0, vec![0x90, 60, 100]), (32, vec![0x90, 64, 100])],
+            "destination {output} did not get the whole merge"
+        );
+    }
+}
+
+/// **Muting a MIDI bus finishes what each destination was sent**, which is not
+/// the same as what the bus merged: a bus with two synths on it has told each of
+/// them the same notes, and each is holding its own.
+#[test]
+fn muting_a_midi_bus_finishes_every_destination() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_bus()
+        .midi_output()
+        .midi_output()
+        .route(0, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+
+    rig.transport.feed_events(0, 0, &[]);
+    rig.set_mute(Target::Bus(0), 1.0, true);
+    rig.cycle().expect("cycle");
+
+    for output in [0, 1] {
+        assert_eq!(
+            rig.transport.published_events(output),
+            [(0, vec![0x80, 60, 0])],
+            "destination {output} was left holding the note"
+        );
+    }
+}
+
 /// **Muting a MIDI channel mid-chord finishes what it started.**
 ///
 /// The one way a mute can make a desk *louder*: cut the path and every note of

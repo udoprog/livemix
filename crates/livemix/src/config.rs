@@ -104,6 +104,9 @@ impl Config {
             style: Style::default(),
             order: 0,
             kind: Kind::Stereo,
+            // The desk livemix ships with is an audio desk; see the main output
+            // port beside this.
+            signal: Signal::Audio,
             gain: 1.0,
             balance: 0.0,
             mute: false,
@@ -781,6 +784,9 @@ pub(crate) struct Bus {
     /// routing the links on either side of it take. A link with an explicit
     /// channel map overrides it.
     pub(crate) kind: Kind,
+    /// What the bus carries. A column beside the identifier rather than a keyed
+    /// field, and fixed for its life; see [`api::Signal`].
+    pub(crate) signal: Signal,
     /// Gain on the bus.
     pub(crate) gain: f32,
     /// How the finished mix sits between the bus's channels, from -1 (fully
@@ -890,6 +896,7 @@ impl Bus {
             self.order,
             self.name.clone(),
             self.kind,
+            self.signal,
             self.style,
             shared::State {
                 gain: self.gain,

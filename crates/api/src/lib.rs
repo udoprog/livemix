@@ -4222,6 +4222,11 @@ pub struct BusUpdatedEvent {
     /// The channel layout of the bus: how wide its mix is, and the default
     /// routing the links on either side of it take.
     pub kind: Kind,
+    /// What the bus carries. Fixed when it was made, and reported here for the
+    /// reason a port's is: everything drawing a strip has to know which of the
+    /// two before it draws a control.
+    #[musli(default)]
+    pub signal: Signal,
     /// The gain of the bus.
     pub gain: f32,
     /// How the finished mix sits between the bus's channels, from -1 (fully
@@ -5131,6 +5136,12 @@ pub struct ReorderPortRequest {
 pub struct AddBusRequest {
     /// The channel layout of the bus.
     pub kind: Kind,
+    /// What the bus carries. Fixed for its life, exactly as a port's is; see
+    /// [`Signal`]. A MIDI bus is a merge point — a bus with the summing taken
+    /// out — and carries no fader, so nothing about it can be changed into an
+    /// audio one afterwards.
+    #[musli(default)]
+    pub signal: Signal,
 }
 
 /// Remove a bus.
