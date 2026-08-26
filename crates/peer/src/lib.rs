@@ -520,6 +520,41 @@ pub struct Subscribed {
     pub driving: Vec<DeviceId>,
 }
 
+/// A run of what one shared device said.
+///
+/// **Keyed by the device rather than by a stream**, which is the whole
+/// difference between sharing and wiring: what arrives keeps the identity, so
+/// the far end can hold it in the list its own devices are in and learn mappings
+/// against it. A stream would carry the events and lose the one thing that makes
+/// them a device.
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Says<'de> {
+    /// Which device, in the *sharing* machine's numbering; see [`Advert`].
+    pub device: DeviceId,
+    /// How many runs have been sent for this device, counting from one. Read
+    /// exactly as [`Frame::seq`] is: it says *that* something was lost, which is
+    /// what a counter is for and what a clock is not.
+    pub seq: u64,
+    /// The messages, length-prefixed and back to back, exactly as a frame's are.
+    pub messages: &'de [u8],
+}
+
+/// A run of what one shared device is being *told*; see [`Says`].
+///
+/// A type of its own rather than the same one both ways, because an endpoint
+/// binds one body type: what is here is exactly [`Says`] read in the other
+/// direction, and the fields mean the same things.
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Tells<'de> {
+    /// Which device, still in the *sharing* machine's numbering: the machine
+    /// driving it is naming something over there.
+    pub device: DeviceId,
+    pub seq: u64,
+    pub messages: &'de [u8],
+}
+
 api::define! {
     pub type Greet;
     impl Endpoint for Greet {
@@ -598,6 +633,37 @@ api::define! {
     pub type Subscribes;
     impl Broadcast for Subscribes {
         impl<'de> Event for Subscribed;
+    }
+
+    /// What a device shared by the end that *dialled* just said.
+    pub type Saying;
+    impl Endpoint for Saying {
+        impl<'de> Request for Says<'de>;
+        type Response<'de> = Sent;
+    }
+
+    /// What one shared by the end that *answered* said; see [`Saying`].
+    pub type Said;
+    impl Broadcast for Said {
+        impl<'de> Event for Says<'de>;
+    }
+
+    /// What the end that *dialled* is telling a device it drives.
+    ///
+    /// The one thing on this wire that travels *toward* the machine the hardware
+    /// is plugged into: a motorised fader on a surface following a mix being made
+    /// somewhere else. Carried on the same shape as [`Saying`], because it is the
+    /// same thing in the other direction — a run of messages for one device.
+    pub type Telling;
+    impl Endpoint for Telling {
+        impl<'de> Request for Tells<'de>;
+        type Response<'de> = Sent;
+    }
+
+    /// What the end that *answered* is telling one; see [`Telling`].
+    pub type Told;
+    impl Broadcast for Told {
+        impl<'de> Event for Tells<'de>;
     }
 }
 

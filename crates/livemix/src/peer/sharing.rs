@@ -31,8 +31,11 @@
 //! restated to everybody, which is what makes every subscriber draw the same
 //! answer rather than each believing it won.
 
+use std::collections::HashMap;
+
 use api::{MachineId, MidiDeviceId};
 
+use crate::network::{Arriving, Sending};
 use crate::shared::SharedState;
 
 /// One device this end is sharing, as it holds it.
@@ -68,6 +71,17 @@ pub(super) struct Sharing {
     /// or the far end never learns that it asked and was answered.
     shared: Option<Vec<Made>>,
     wanted: Option<Wanted>,
+    /// What the far end asked for, which is what this end carries.
+    ///
+    /// **Nothing is carried for a device nobody has asked for**, which is what
+    /// makes sharing free on a machine whose devices nobody uses — and it is why
+    /// the ask is held rather than only acted on when it arrives.
+    asked: Wanted,
+    /// How many runs have gone out for each device, and what has arrived for
+    /// each, counted exactly as a stream's are: what a gap says is *that*
+    /// something was lost.
+    sending: HashMap<MidiDeviceId, Sending>,
+    arriving: HashMap<MidiDeviceId, Arriving>,
 }
 
 /// What this end wants of what the far end shares.
@@ -83,6 +97,9 @@ impl Sharing {
             machine,
             shared: None,
             wanted: None,
+            asked: Wanted::default(),
+            sending: HashMap::new(),
+            arriving: HashMap::new(),
         }
     }
 
@@ -146,18 +163,128 @@ impl Sharing {
     /// device is the sharing end's to say, so it is decided the moment the ask
     /// arrives and restated to everybody in the next [`peer::Advertised`] — one
     /// answer, read the same way by every subscriber.
-    pub(super) fn asked(&self, shared: &SharedState<'_>, subscribed: &peer::Subscribed) {
+    pub(super) fn asked(&mut self, shared: &SharedState<'_>, subscribed: &peer::Subscribed) {
         let Some(machine) = self.machine else {
             return;
         };
 
-        let driving = subscribed
-            .driving
-            .iter()
-            .map(|device| MidiDeviceId::new(device.get()))
-            .collect::<Vec<_>>();
+        self.asked = Wanted {
+            devices: subscribed
+                .devices
+                .iter()
+                .map(|device| MidiDeviceId::new(device.get()))
+                .collect(),
+            driving: subscribed
+                .driving
+                .iter()
+                .map(|device| MidiDeviceId::new(device.get()))
+                .collect(),
+        };
 
-        shared.set_driving(machine, &driving);
+        shared.set_driving(machine, &self.asked.driving);
+    }
+
+    /// One run for a device the far end asked for, or nothing where it did not.
+    ///
+    /// Answered rather than sent, because which of a socket's two shapes it
+    /// leaves in is the socket's business; see `peer::Carry`.
+    pub(super) fn says(&mut self, device: MidiDeviceId) -> Option<u64> {
+        if !self.asked.devices.contains(&device) {
+            return None;
+        }
+
+        Some(self.sending.entry(device).or_default().next())
+    }
+
+    /// The machine at the far end, if it has a name.
+    #[inline]
+    pub(super) fn machine(&self) -> Option<MachineId> {
+        self.machine
+    }
+
+    /// Count one run that arrived for a device, whichever way it was going.
+    #[inline]
+    pub(super) fn arriving(&mut self, device: MidiDeviceId, seq: u64) {
+        self.arriving.entry(device).or_default().take(seq);
+    }
+
+    /// Take one run that arrived for a device this end has subscribed to, and
+    /// answer what this desk knows it by.
+    ///
+    /// `None` for a device nobody here subscribed to, which is ordinary rather
+    /// than an error: two builds either side of a link do not agree about what
+    /// is shared at the same instant, and a subscription dropped in flight past
+    /// a run is weather.
+    pub(super) fn said(
+        &mut self,
+        shared: &SharedState<'_>,
+        device: MidiDeviceId,
+        seq: u64,
+    ) -> Option<MidiDeviceId> {
+        let machine = self.machine?;
+
+        let local = shared
+            .subscriptions(machine)
+            .into_iter()
+            .find(|&(id, _)| id == device)?
+            .1
+            .local;
+
+        // Counted for the reason a stream's runs are: what a gap says is that
+        // something was lost, which is a note nobody will hear the end of.
+        self.arriving(device, seq);
+        Some(local)
+    }
+
+    /// Which of the far end's devices this desk is driving, by what it knows
+    /// each one by.
+    ///
+    /// **What the far end said, not what this end asked for.** A claim is the
+    /// sharing machine's to grant, so a desk that sent what it was not holding
+    /// would be two mixers fighting over one set of faders — which is exactly
+    /// what the claim exists to stop.
+    pub(super) fn driving(&self, shared: &SharedState<'_>) -> Vec<(MidiDeviceId, MidiDeviceId)> {
+        let Some(machine) = self.machine else {
+            return Vec::new();
+        };
+
+        let Some(mine) = shared.peer_config().machine else {
+            return Vec::new();
+        };
+
+        let held = shared.shared_devices().lock();
+
+        shared
+            .subscriptions(machine)
+            .into_iter()
+            .filter(|(device, _)| {
+                held.iter().any(|shared| {
+                    shared.machine == machine
+                        && shared.device == *device
+                        && shared.driven_by == Some(mine)
+                })
+            })
+            .map(|(device, subscription)| (subscription.local, device))
+            .collect()
+    }
+
+    /// What the far end calls a device this desk drives, and the next run
+    /// number for it.
+    ///
+    /// `None` for one this desk does not hold the claim on, which is what stops
+    /// a mixer telling a surface where its faders are while another mixer is
+    /// doing the same thing.
+    pub(super) fn tells(
+        &mut self,
+        shared: &SharedState<'_>,
+        local: MidiDeviceId,
+    ) -> Option<(MidiDeviceId, u64)> {
+        let (_, remote) = self
+            .driving(shared)
+            .into_iter()
+            .find(|&(held, _)| held == local)?;
+
+        Some((remote, self.sending.entry(remote).or_default().next()))
     }
 
     /// Forget everything this link was carrying about devices.
@@ -253,5 +380,212 @@ pub(super) fn wanted_wire(wanted: &Wanted) -> peer::Subscribed {
             .iter()
             .map(|device| peer::DeviceId::new(device.get()))
             .collect(),
+    }
+}
+
+/// Deliver one run a shared device sent, on whichever end heard it.
+///
+/// **The seam sharing exists for.** What arrives is a device, so what it drives
+/// is decided exactly where a local device's messages are decided — one call,
+/// and everything phase 2 built works with no further word about links. If this
+/// ever needs more than the name, the seam is in the wrong place.
+///
+/// One function for both ends of the link, because which of a websocket's two
+/// shapes it arrived in is a fact about websockets and not about a device.
+pub(super) fn said(shared: &SharedState<'_>, sharing: &mut Sharing, says: &peer::Says<'_>) {
+    let device = MidiDeviceId::new(says.device.get());
+
+    let Some(local) = sharing.said(shared, device, says.seq) else {
+        return;
+    };
+
+    for message in crate::network::messages(says.messages) {
+        shared.on_midi_message(local, message);
+    }
+}
+
+/// Deliver one run a machine driving a device sent it; [`said`] the other way.
+///
+/// Refused unless that machine actually holds the claim, which is the whole of
+/// what a claim is worth: two mixers telling one surface where its faders are is
+/// the thing the claim exists to stop, and a check only on the asking side would
+/// be a check the asking side could be wrong about.
+pub(super) fn told(shared: &SharedState<'_>, sharing: &mut Sharing, tells: &peer::Tells<'_>) {
+    let device = MidiDeviceId::new(tells.device.get());
+
+    let Some(machine) = sharing.machine() else {
+        return;
+    };
+
+    if shared.driver_of(device) != Some(machine) {
+        return;
+    }
+
+    sharing.arriving(device, tells.seq);
+
+    for message in crate::network::messages(tells.messages) {
+        shared.tell_device(device, message);
+    }
+}
+
+/// Frame one message as a run of one.
+///
+/// A run is what crosses a link — length-prefixed messages back to back, the
+/// same framing the handover ring uses — and a device says one message at a
+/// time. Written into a buffer the caller reuses, so a busy surface does not
+/// cost an allocation per press.
+pub(super) fn frame(out: &mut Vec<u8>, message: &[u8]) {
+    out.clear();
+    out.extend_from_slice(&(message.len() as u16).to_le_bytes());
+    out.extend_from_slice(message);
+}
+
+#[cfg(test)]
+mod tests {
+    use api::{MachineId, MidiDeviceId, Subscription};
+
+    use super::{Sharing, frame, said, told};
+
+    /// One machine, and a link to it that has been greeted.
+    fn linked() -> (crate::shared::Shared, MachineId) {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        (shared, MachineId::new(0x1f))
+    }
+
+    /// **A shared device's message drives a mapping exactly as a local one
+    /// does.** The whole of what sharing is for, and the reason it is almost
+    /// nothing to write: what arrives keeps its identity, is given the name this
+    /// desk knows it by, and goes into the one place a device's messages go.
+    /// Nothing below that learns the word "peer".
+    #[test]
+    fn a_shared_devices_message_learns_a_mapping() {
+        let (shared, machine) = linked();
+        let state = shared.shared();
+
+        // Taken up here, which is what gives it a name this desk can use.
+        let local = MidiDeviceId::new(0x2c);
+        let there = MidiDeviceId::new(7);
+
+        let payload = Subscription {
+            local,
+            driving: false,
+        }
+        .encode()
+        .unwrap();
+
+        state.set_config(Subscription::key(machine, there), payload);
+
+        // Something to learn onto.
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        state.arm_midi_learn(api::ControlAddress::Strip(
+            api::ControlStrip::Port(api::Direction::Input, port),
+            api::StripControl::Gain,
+        ));
+
+        let mut sharing = Sharing::new(Some(machine));
+        let mut run = Vec::new();
+        frame(&mut run, &[0xb0, 7, 64]);
+
+        said(
+            &state,
+            &mut sharing,
+            &peer::Says {
+                device: peer::DeviceId::new(there.get()),
+                seq: 1,
+                messages: &run[..],
+            },
+        );
+
+        let mappings = state.midi_mappings();
+        assert_eq!(mappings.len(), 1, "the shared device learned nothing");
+
+        // **Under the name this desk knows it by**, not the sharing machine's:
+        // two machines number their devices separately, so a mapping keyed by
+        // the far one would answer to whichever collided first.
+        assert_eq!(mappings[0].1.device, local);
+    }
+
+    /// A run for a device nobody here has taken up is dropped, which is ordinary
+    /// rather than an error: two builds either side of a link do not agree about
+    /// what is shared at the same instant.
+    #[test]
+    fn a_run_for_a_device_nobody_took_up_is_dropped() {
+        let (shared, machine) = linked();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        state.arm_midi_learn(api::ControlAddress::Strip(
+            api::ControlStrip::Port(api::Direction::Input, port),
+            api::StripControl::Gain,
+        ));
+
+        let mut sharing = Sharing::new(Some(machine));
+        let mut run = Vec::new();
+        frame(&mut run, &[0xb0, 7, 64]);
+
+        said(
+            &state,
+            &mut sharing,
+            &peer::Says {
+                device: peer::DeviceId::new(7),
+                seq: 1,
+                messages: &run[..],
+            },
+        );
+
+        assert!(state.midi_mappings().is_empty());
+    }
+
+    /// **A machine that does not hold the claim cannot drive a device**, and the
+    /// check is on the *sharing* side. One only on the asking side would be a
+    /// check the asking side could be wrong about — and two mixers telling one
+    /// surface where its faders are is exactly what the claim exists to stop.
+    #[test]
+    fn a_machine_without_the_claim_cannot_drive() {
+        let (shared, machine) = linked();
+        let state = shared.shared();
+
+        let device = MidiDeviceId::new(7);
+
+        let payload = api::MidiDevice {
+            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
+            name: None,
+            role: api::MidiRole::Surface,
+            feedback: true,
+            advertise: true,
+        }
+        .encode()
+        .unwrap();
+
+        state.set_config(api::MidiDevice::key(device), payload);
+
+        let mut sharing = Sharing::new(Some(machine));
+        let mut run = Vec::new();
+        frame(&mut run, &[0xb0, 7, 64]);
+
+        let tells = peer::Tells {
+            device: peer::DeviceId::new(device.get()),
+            seq: 1,
+            messages: &run[..],
+        };
+
+        // Nobody holds it, so nothing is passed on.
+        told(&state, &mut sharing, &tells);
+
+        let mut waiting = Vec::new();
+        state.take_told(&mut waiting);
+        assert!(waiting.is_empty(), "a machine drove what it does not hold");
+
+        // And once it does, the same run goes through.
+        state.set_driving(machine, &[device]);
+        told(&state, &mut sharing, &tells);
+
+        state.take_told(&mut waiting);
+        assert_eq!(waiting, [(device, Vec::from([0xb0, 7, 64]))]);
     }
 }

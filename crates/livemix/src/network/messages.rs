@@ -112,6 +112,29 @@ impl Messages {
     }
 }
 
+/// Walk a run of length-prefixed messages, as one crosses a link.
+///
+/// **The one place the framing is read**, so that everything which carries a run
+/// reads it the same way: the ring, which puts one back message by message, and
+/// the two ends of a shared device, which hand each message to the mixer as
+/// though a cable had delivered it.
+///
+/// A run that ends inside a message stops there. The framing is what says where
+/// the next one starts, so guessing would be reading the following messages out
+/// of somebody else's bytes.
+pub(crate) fn messages(run: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut at = 0;
+
+    core::iter::from_fn(move || {
+        let header = run.get(at..at + HEADER)?;
+        let len = u16::from_le_bytes([header[0], header[1]]) as usize;
+
+        let message = run.get(at + HEADER..at + HEADER + len)?;
+        at += HEADER + len;
+        Some(message)
+    })
+}
+
 /// The writing end.
 pub(crate) struct Sender {
     inner: Arc<Inner>,
@@ -165,7 +188,7 @@ impl Sender {
         }
     }
 
-    /// Take a whole run of messages, as one arrived off a link.
+    /// Take a whole run of messages, as one arrived off a link; see [`messages`].
     ///
     /// The run is framed exactly as this ring frames one, which is the point:
     /// what crosses the wire is what is already in the buffer, so neither end
@@ -176,26 +199,22 @@ impl Sender {
     /// on its own, so a run that overruns loses its tail rather than all of it.
     pub(crate) fn send_run(&mut self, run: &[u8]) -> u32 {
         let mut dropped = 0;
-        let mut at = 0;
+        let mut read = 0;
 
-        while let Some(header) = run.get(at..at + HEADER) {
-            let len = u16::from_le_bytes([header[0], header[1]]) as usize;
-            at += HEADER;
-
-            let Some(message) = run.get(at..at + len) else {
-                // A run that ends inside a message is a run this build cannot
-                // read the rest of: the framing is what says where the next one
-                // starts, so guessing would be reading the following messages
-                // out of somebody else's bytes.
-                dropped += 1;
-                break;
-            };
-
-            at += len;
+        for message in messages(run) {
+            read += HEADER + message.len();
 
             if !self.send(message) {
                 dropped += 1;
             }
+        }
+
+        // A run this walk did not reach the end of ended inside a message, which
+        // is one message lost: the framing is what says where the next one
+        // starts, so what is left cannot be read at all. Counted rather than
+        // guessed at.
+        if read < run.len() {
+            dropped += 1;
         }
 
         dropped

@@ -67,7 +67,7 @@ fn keyable(host: ChainHost, sidechain: Sidechain) -> Sidechain {
 fn tappable(host: ChainHost, tap: PluginTap) -> bool {
     !matches!(host, ChainHost::Port { id } if id == tap.port)
 }
-use tokio::sync::Notify;
+use tokio::sync::{Notify, broadcast};
 
 use crate::Wake;
 use crate::config::{self, Config};
@@ -256,6 +256,12 @@ impl Shared {
                 foreign_links: Mutex::new(Vec::new()),
                 shared_devices: Mutex::new(Vec::new()),
                 driving: Mutex::new(HashMap::new()),
+                // Deep enough for a chord and a fader sweep between two wakeups
+                // of a link, and small enough that a link nobody is using costs
+                // nothing to have.
+                heard: broadcast::Sender::new(256),
+                telling: broadcast::Sender::new(256),
+                told: Mutex::new(Vec::new()),
                 plugins: Mutex::new(plugins),
                 analyzer_views: Mutex::new(HashMap::new()),
                 plugin_out_views: Mutex::new(HashMap::new()),
@@ -546,6 +552,70 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn inner_driving(&self) -> &Mutex<HashMap<api::MidiDeviceId, api::MachineId>> {
         &self.inner.driving
+    }
+
+    /// Take a copy of everything this desk's devices say from now on.
+    ///
+    /// One per link, so each subscriber filters the same stream against what it
+    /// asked for; see the field's own docs.
+    #[inline]
+    pub(crate) fn on_heard(&self) -> broadcast::Receiver<(api::MidiDeviceId, Arc<[u8]>)> {
+        self.inner.heard.subscribe()
+    }
+
+    /// Pass one message on to whatever links are listening.
+    ///
+    /// Answers nothing: a send with no receivers is not a failure, it is a desk
+    /// nobody has joined.
+    #[inline]
+    pub(crate) fn heard(&self, device: api::MidiDeviceId, data: &[u8]) {
+        let _ = self.inner.heard.send((device, Arc::from(data)));
+    }
+
+    /// Take a copy of everything this desk tells devices on other machines.
+    #[inline]
+    pub(crate) fn on_telling(&self) -> broadcast::Receiver<(api::MidiDeviceId, Arc<[u8]>)> {
+        self.inner.telling.subscribe()
+    }
+
+    /// Tell a device on another machine where one of its controls is.
+    ///
+    /// By what *this* desk knows it as; the link turns that into the name the
+    /// machine holding the hardware uses, since it is the one that knows which
+    /// machine that is.
+    #[inline]
+    pub(crate) fn tell_shared(&self, device: api::MidiDeviceId, data: &[u8]) {
+        let _ = self.inner.telling.send((device, Arc::from(data)));
+    }
+
+    /// How many messages wait for the audio thread before the oldest are let go.
+    ///
+    /// A fader sweep is a hundred and twenty messages and a link wakes every two
+    /// milliseconds, so this is more than a burst and small enough that a desk
+    /// with no audio thread cannot grow one of these without bound.
+    const TOLD_LIMIT: usize = 512;
+
+    /// Hold one message for a device of this desk, from a machine driving it.
+    pub(crate) fn tell_device(&self, device: api::MidiDeviceId, data: &[u8]) {
+        let mut told = self.inner.told.lock();
+
+        // The oldest goes, which is the honest one to lose: it is telling a
+        // fader where it was, and the newer message says where it is.
+        if told.len() >= Self::TOLD_LIMIT {
+            told.remove(0);
+        }
+
+        told.push((device, data.to_vec()));
+    }
+
+    /// Take everything waiting to be passed on to this desk's own devices.
+    ///
+    /// Drained into the caller's buffer, which is reused across passes: this
+    /// runs on the audio thread's control plane, where allocating once per
+    /// wakeup for a link nobody is driving is exactly the work to avoid.
+    pub(crate) fn take_told(&self, out: &mut Vec<(api::MidiDeviceId, Vec<u8>)>) {
+        out.clear();
+        core::mem::swap(&mut *self.inner.told.lock(), out);
     }
 
     /// Get the plugin chains, keyed by what they are attached to.
@@ -5394,6 +5464,32 @@ pub(super) struct Inner {
     /// is held rather than granted, so a link going away releases it — see
     /// `SharedState::set_driving`.
     driving: Mutex<HashMap<api::MidiDeviceId, api::MachineId>>,
+    /// Everything this desk's own devices have said, for the links to pass on.
+    ///
+    /// **A broadcast, because sharing is one-to-many**: every link that has
+    /// subscribers takes its own copy and filters it against what that
+    /// subscriber asked for, which is the fan-out an advertisement is. A
+    /// subscriber that fell behind loses messages rather than holding the desk
+    /// up, which is the only thing a control surface's traffic may do.
+    ///
+    /// Sent for every message rather than only for a shared device: the check is
+    /// a config read, and doing one per MIDI message on a busy surface would
+    /// cost more than the send it saves — a broadcast nobody is listening to
+    /// does nothing at all.
+    heard: broadcast::Sender<(api::MidiDeviceId, Arc<[u8]>)>,
+    /// What this desk is telling devices on *other* machines.
+    ///
+    /// The mirror of `heard` and a broadcast for the same reason: this desk may
+    /// drive devices on several machines at once, and each link filters the
+    /// stream against the ones it holds a claim on.
+    telling: broadcast::Sender<(api::MidiDeviceId, Arc<[u8]>)>,
+    /// What machines driving *this* desk's devices have told them, waiting for
+    /// the audio thread to pass it on.
+    ///
+    /// A queue rather than a broadcast, because it has exactly one reader: the
+    /// pass that owns the mouths. Bounded, and the oldest goes first — a link
+    /// that got ahead of the desk is telling a fader where it *was*.
+    told: Mutex<Vec<(api::MidiDeviceId, Vec<u8>)>>,
     // Plugin chains, keyed by what they are attached to. Each host's chain is
     // kept in processing order.
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,

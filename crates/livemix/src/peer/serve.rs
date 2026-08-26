@@ -63,7 +63,7 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     // that a greeting was accepted: it is set where the welcome is written, and
     // nowhere else. See `Handler::name`.
     let name = Arc::new(parking_lot::Mutex::new(None));
-    let machine = Arc::new(parking_lot::Mutex::new(None));
+    let sharing = Arc::new(parking_lot::Mutex::new(None));
 
     let mut server = axum08::server(
         socket,
@@ -72,7 +72,7 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
             engine: engine.clone(),
             link,
             name: name.clone(),
-            machine: machine.clone(),
+            sharing: sharing.clone(),
         },
     )
     .connect()
@@ -83,6 +83,9 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     // same shape, so what travels one way as a request travels the other as a
     // broadcast — and that is the whole of the difference. See `peer::Carried`.
     let mut runs = Vec::new();
+    // Where one device's message is framed as a run of one, reused so that a
+    // busy surface does not cost an allocation per press.
+    let mut run = Vec::new();
     let mut ticks = interval(super::link::SEND_INTERVAL);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
@@ -99,10 +102,11 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
     let mut welcomed = false;
     let mut restate = false;
 
-    // What this end shares and what it wants of what the far end shares. Made
-    // when the greeting lands rather than here, because it is keyed by the far
-    // machine and that is where this end is told which one it is.
-    let mut sharing = None;
+    // Everything this desk's own devices say, which is what a subscriber is
+    // carried. One copy per link, filtered against what that one asked for; see
+    // `SharedState::on_heard`.
+    let mut heard = shared.shared().on_heard();
+    let mut telling = shared.shared().on_telling();
 
     // **Closed when this server is**, which the router cannot do for it: an
     // upgraded socket runs in a task of its own, so a server that has stopped
@@ -121,6 +125,67 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
                 while client.next().is_some() {}
                 restate = true;
             }
+            // One of this desk's devices said something, which goes to whoever
+            // asked for it. Filtered here rather than at the source, because a
+            // broadcast is what an advertisement *is*: one stream, and every
+            // link takes what it was asked for.
+            heard = heard.recv() => {
+                let Ok((device, data)) = heard else {
+                    // Lagged, which loses messages rather than holding the desk
+                    // up — the only thing a surface's traffic may do — or the
+                    // sender is gone, which is livemix stopping.
+                    continue;
+                };
+
+                let seq = sharing.lock().as_mut().and_then(|s| s.says(device));
+
+                let Some(seq) = seq else {
+                    continue;
+                };
+
+                super::sharing::frame(&mut run, &data);
+
+                if server
+                    .broadcast(peer::Says {
+                        device: peer::DeviceId::new(device.get()),
+                        seq,
+                        messages: &run[..],
+                    })
+                    .is_err()
+                {
+                    continue;
+                }
+            }
+            // And something this desk is telling a device on the far end, which
+            // goes only where it holds the claim.
+            telling = telling.recv() => {
+                let Ok((device, data)) = telling else {
+                    continue;
+                };
+
+                let tells = {
+                    let state = shared.shared();
+                    let mut held = sharing.lock();
+                    held.as_mut().and_then(|s| s.tells(&state, device))
+                };
+
+                let Some((remote, seq)) = tells else {
+                    continue;
+                };
+
+                super::sharing::frame(&mut run, &data);
+
+                if server
+                    .broadcast(peer::Tells {
+                        device: peer::DeviceId::new(remote.get()),
+                        seq,
+                        messages: &run[..],
+                    })
+                    .is_err()
+                {
+                    continue;
+                }
+            }
             _ = ticks.tick() => {
                 // Checked on the clock rather than woken on, because it happens
                 // once and immediately: the greeting is the first message a
@@ -129,7 +194,6 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
                 if !welcomed && name.lock().is_some() {
                     welcomed = true;
                     restate = true;
-                    sharing = Some(super::sharing::Sharing::new(*machine.lock()));
                 }
 
                 if welcomed && core::mem::take(&mut restate) {
@@ -141,7 +205,7 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
                         continue;
                     }
 
-                    if let Some(sharing) = sharing.as_mut() {
+                    if let Some(sharing) = sharing.lock().as_mut() {
                         if let Some(made) = sharing.restate_shared(&state)
                             && server.broadcast(super::sharing::shared_wire(made)).is_err()
                         {
@@ -188,7 +252,7 @@ async fn run(socket: WebSocket, state: PeerState) -> Result<()> {
 
     // And what the far end was sharing, which is live: what survives a link is
     // the subscription over here and the flag over there.
-    if let Some(sharing) = sharing.as_ref() {
+    if let Some(sharing) = sharing.lock().as_ref() {
         sharing.gone(&shared.shared());
     }
 
@@ -208,21 +272,14 @@ struct Handler {
     /// a lock because the greeting and the offers are two messages on one
     /// socket, and the handler is shared between them.
     name: Arc<parking_lot::Mutex<Option<String>>>,
-    /// What the far end *is*, learned the same way and for the same reason; see
-    /// [`peer::MachineId`]. `None` for a build or a machine that has none, which
-    /// is a link that works and cannot be subscribed to.
-    machine: Arc<parking_lot::Mutex<Option<api::MachineId>>>,
-}
-
-impl Handler {
-    /// This socket's own view of what is shared either way.
+    /// What this socket shares and is asked for, made when the greeting lands
+    /// and shared with the loop that restates it.
     ///
-    /// Made per message rather than held, because what it needs is the far
-    /// machine and nothing else: the restating half is the loop's, which keeps
-    /// what was last said, and this half only reads what arrived.
-    fn sharing(&self) -> super::sharing::Sharing {
-        super::sharing::Sharing::new(*self.machine.lock())
-    }
+    /// **One of them per socket, not one per message.** What the far end asked
+    /// for has to be remembered to be honoured — nothing is carried for a device
+    /// nobody asked for — and so does the run counter, which says whether
+    /// anything was lost.
+    sharing: Arc<parking_lot::Mutex<Option<super::sharing::Sharing>>>,
 }
 
 impl ws::Handler for Handler {
@@ -266,7 +323,9 @@ impl ws::Handler for Handler {
                 // far machine is keyed by. The end that answered has no row for
                 // the end that dialled, so this greeting is the only place it
                 // can learn one. See `peer::MachineId`.
-                *self.machine.lock() = hello.machine.map(super::machine_of);
+                *self.sharing.lock() = Some(super::sharing::Sharing::new(
+                    hello.machine.map(super::machine_of),
+                ));
 
                 let name = config.name.unwrap_or_else(super::hostname);
                 tracing::info!(name = hello.name, %version, "A peer joined");
@@ -320,16 +379,47 @@ impl ws::Handler for Handler {
             // shares. Both restated whole and both answered with nothing, for
             // the reason an offer is: neither is a question.
             peer::Request::Sharing => {
-                if let Some(advertised) = incoming.read::<peer::Advertised>() {
-                    self.sharing().heard(&self.shared.shared(), &advertised);
+                if let Some(advertised) = incoming.read::<peer::Advertised>()
+                    && let Some(sharing) = self.sharing.lock().as_mut()
+                {
+                    sharing.heard(&self.shared.shared(), &advertised);
                 }
 
                 outgoing.write(peer::Sent);
                 Ok(())
             }
             peer::Request::Subscribing => {
-                if let Some(subscribed) = incoming.read::<peer::Subscribed>() {
-                    self.sharing().asked(&self.shared.shared(), &subscribed);
+                if let Some(subscribed) = incoming.read::<peer::Subscribed>()
+                    && let Some(sharing) = self.sharing.lock().as_mut()
+                {
+                    sharing.asked(&self.shared.shared(), &subscribed);
+                }
+
+                outgoing.write(peer::Sent);
+                Ok(())
+            }
+            // What a device the far end shares just said, and what a machine
+            // driving one of this desk's is telling it. Both keyed by the device
+            // rather than by a stream, which is what keeps the identity on them.
+            peer::Request::Saying => {
+                if let Some(says) = incoming.read::<peer::Says>() {
+                    let shared = self.shared.shared();
+
+                    if let Some(sharing) = self.sharing.lock().as_mut() {
+                        super::sharing::said(&shared, sharing, &says);
+                    }
+                }
+
+                outgoing.write(peer::Sent);
+                Ok(())
+            }
+            peer::Request::Telling => {
+                if let Some(tells) = incoming.read::<peer::Tells>() {
+                    let shared = self.shared.shared();
+
+                    if let Some(sharing) = self.sharing.lock().as_mut() {
+                        super::sharing::told(&shared, sharing, &tells);
+                    }
                 }
 
                 outgoing.write(peer::Sent);

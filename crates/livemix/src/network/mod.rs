@@ -24,7 +24,7 @@
 // wrong-proof on its own — which it is, in its own tests, including across a
 // real thread.
 #[allow(unused_imports, reason = "reached once a link carries a port")]
-pub(crate) use self::messages::{MAX_MESSAGE, Messages, Receiver, Sender};
+pub(crate) use self::messages::{MAX_MESSAGE, Messages, Receiver, Sender, messages};
 
 #[allow(dead_code, reason = "reached once a link carries a port")]
 mod messages;

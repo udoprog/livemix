@@ -274,6 +274,8 @@ async fn dial(
             offered: handle.on_broadcast::<peer::Offered>(),
             advertised: handle.on_broadcast::<peer::Shared>(),
             subscribed: handle.on_broadcast::<peer::Subscribes>(),
+            said: handle.on_broadcast::<peer::Said>(),
+            told: handle.on_broadcast::<peer::Told>(),
         };
 
         // Up, and carrying. Everything below this is signal; the link is done
@@ -336,6 +338,8 @@ struct Live<'a> {
     offered: ws::Listener<peer::Offered>,
     advertised: ws::Listener<peer::Shared>,
     subscribed: ws::Listener<peer::Subscribes>,
+    said: ws::Listener<peer::Said>,
+    told: ws::Listener<peer::Told>,
 }
 
 /// Carry what the engine has for this link, until the link goes.
@@ -351,6 +355,8 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         offered,
         advertised,
         subscribed,
+        said,
+        told,
     } = live;
 
     let link = *link;
@@ -361,6 +367,16 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
     // that is heard. Its own subscriber rather than the supervisor's, because
     // what each link has to restate is its own numbering.
     let client = shared.notify_client();
+
+    // Everything this desk's own devices say, and everything it is telling
+    // devices on other machines. One copy per link, filtered against what this
+    // one asked for and what it holds; see `SharedState::on_heard`.
+    let mut heard = shared.shared().on_heard();
+    let mut telling = shared.shared().on_telling();
+
+    // Where one device's message is framed as a run of one, reused so that a
+    // busy surface does not cost an allocation per press.
+    let mut run = Vec::new();
 
     // A tick missed while a send was in flight is not a tick to make up: what
     // did not go then is still waiting and goes now, in one bigger run.
@@ -410,6 +426,90 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
 
         tokio::select! {
             _ = ticks.tick() => {}
+            // One of this desk's devices said something, which goes to whoever
+            // asked for it — and something this desk is telling a device on the
+            // far end, which goes only where it holds the claim. Both the same
+            // way round as the answering end sends them; see `peer::Saying`.
+            packet = heard.recv() => {
+                let Ok((device, data)) = packet else {
+                    // Lagged, which loses messages rather than holding the desk
+                    // up, or the sender is gone, which is livemix stopping.
+                    continue;
+                };
+
+                let Some(seq) = sharing.says(device) else {
+                    continue;
+                };
+
+                super::sharing::frame(&mut run, &data);
+
+                let sent = handle
+                    .request()
+                    .body(peer::Says {
+                        device: peer::DeviceId::new(device.get()),
+                        seq,
+                        messages: &run[..],
+                    })
+                    .send()
+                    .await;
+
+                if sent.is_err() {
+                    return;
+                }
+
+                continue;
+            }
+            packet = telling.recv() => {
+                let Ok((device, data)) = packet else {
+                    continue;
+                };
+
+                let Some((remote, seq)) = sharing.tells(&shared.shared(), device) else {
+                    continue;
+                };
+
+                super::sharing::frame(&mut run, &data);
+
+                let sent = handle
+                    .request()
+                    .body(peer::Tells {
+                        device: peer::DeviceId::new(remote.get()),
+                        seq,
+                        messages: &run[..],
+                    })
+                    .send()
+                    .await;
+
+                if sent.is_err() {
+                    return;
+                }
+
+                continue;
+            }
+            // What a device the far end shares just said, and what a machine
+            // driving one of this desk's is telling it.
+            packet = said.recv() => {
+                let Some(Ok(packet)) = packet else {
+                    continue;
+                };
+
+                if let Ok(says) = packet.decode() {
+                    super::sharing::said(&shared.shared(), sharing, &says);
+                }
+
+                continue;
+            }
+            packet = told.recv() => {
+                let Some(Ok(packet)) = packet else {
+                    continue;
+                };
+
+                if let Ok(tells) = packet.decode() {
+                    super::sharing::told(&shared.shared(), sharing, &tells);
+                }
+
+                continue;
+            }
             // One of this desk's ports moved, or one of its devices, or what
             // this desk wants of the far end's. Drained rather than inspected:
             // what has to be true afterwards is that what was said matches what

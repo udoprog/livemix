@@ -803,6 +803,9 @@ pub(crate) fn deliver_surfaces(
 /// change by looking is still only telling the surface about changes.
 #[derive(Default)]
 pub(crate) struct Feedback {
+    /// What machines driving this desk's devices have told them, reused across
+    /// passes so that a link nobody is driving costs no allocation.
+    pub(crate) told_here: Vec<(api::MidiDeviceId, Vec<u8>)>,
     told: HashMap<api::MidiBindingId, u8>,
 }
 
@@ -825,7 +828,21 @@ pub(crate) fn deliver_feedback(
     mixer: &mut Processor,
     shared: &SharedState<'_>,
 ) {
-    if mixer.mouths.is_empty() {
+    // What machines driving this desk's devices have said, passed on before
+    // anything is worked out: it is somebody else's answer about where a control
+    // is, and it must not be overwritten by this desk's own in the same pass.
+    shared.take_told(&mut feedback.told_here);
+
+    for (device, message) in feedback.told_here.drain(..) {
+        mixer.tell(device, &message);
+    }
+
+    // Which of the devices this desk answers to are on another machine and held
+    // by this one. Asked once per pass rather than per mapping: it is a walk of
+    // the stored rows, and the mappings below are walked anyway.
+    let driven = shared.driven_here();
+
+    if mixer.mouths.is_empty() && driven.is_empty() {
         return;
     }
 
@@ -855,9 +872,25 @@ pub(crate) fn deliver_feedback(
             continue;
         }
 
+        let message = message(&mapping.trigger, value);
+
         // A device with no mouth is one with motors switched off, and `tell`
         // saying so is what stops this remembering a message that never went.
-        if mixer.tell(mapping.device, &message(&mapping.trigger, value)) {
+        //
+        // Or one that is not on this machine at all, which has no mouth here and
+        // is told over the link instead — and only where this desk actually
+        // holds the claim, since driving one it does not hold is the thing the
+        // claim exists to stop.
+        let sent = if mixer.tell(mapping.device, &message) {
+            true
+        } else if driven.contains(&mapping.device) {
+            shared.tell_shared(mapping.device, &message);
+            true
+        } else {
+            false
+        };
+
+        if sent {
             feedback.told.insert(id, value);
         }
     }

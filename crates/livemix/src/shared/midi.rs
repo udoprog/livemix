@@ -92,6 +92,12 @@ impl SharedState<'_> {
     /// great many messages that no mapping wants — so the cheap questions are
     /// asked first: is anything learning, and does any mapping listen for this.
     pub(crate) fn on_midi_message(&self, device: MidiDeviceId, data: &[u8]) {
+        // Passed on before it is acted on, and passed on whatever this desk
+        // makes of it: what a subscriber wants is what the *device* said, and a
+        // message this desk has no mapping for is one the machine over there
+        // may well have.
+        self.heard(device, data);
+
         if let Some(control) = self.midi_learning() {
             // Only something a mapping could act on. A clock tick, an
             // active-sensing byte and a note-off all reach here, and binding a
@@ -225,6 +231,41 @@ impl SharedState<'_> {
                 (held == machine).then_some((device, Subscription::decode(value)?))
             })
             .collect()
+    }
+
+    /// Which devices this desk answers to are on another machine and driven by
+    /// this one.
+    ///
+    /// By the name *this* desk knows each one as, which is what everything
+    /// downstream names a device by; see [`Subscription::local`]. What decides it
+    /// is what the sharing end said, not what this one asked for — a claim is the
+    /// sharing machine's to grant.
+    pub(crate) fn driven_here(&self) -> Vec<MidiDeviceId> {
+        let Some(mine) = self.peer_config().machine else {
+            return Vec::new();
+        };
+
+        let held = self.shared_devices().lock();
+        let mut driven = Vec::new();
+
+        for shared in held.iter() {
+            if shared.driven_by != Some(mine) {
+                continue;
+            }
+
+            let key = Subscription::key(shared.machine, shared.device);
+
+            if let Some(subscription) = self
+                .config()
+                .lock()
+                .get(&key)
+                .and_then(Subscription::decode)
+            {
+                driven.push(subscription.local);
+            }
+        }
+
+        driven
     }
 
     /// Which machine currently drives one of *this* desk's devices, if any.
