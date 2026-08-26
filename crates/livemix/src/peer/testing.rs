@@ -249,6 +249,74 @@ impl Machine {
         self.engine.stream_at(id)
     }
 
+    /// Put a control surface on this desk and share it, answering what it is
+    /// called.
+    pub(crate) fn share_surface(&self, name: &str) -> api::MidiDeviceId {
+        let id = api::MidiDeviceId::random();
+
+        let device = api::MidiDevice {
+            rule: api::Rule::parse(&format!("node.name = {name:?}")).expect("a rule"),
+            name: Some(name.to_owned()),
+            role: api::MidiRole::Surface,
+            feedback: true,
+            advertise: true,
+        };
+
+        let payload = device.encode().expect("a device encodes");
+
+        self.shared
+            .shared()
+            .set_config(api::MidiDevice::key(id), payload);
+
+        id
+    }
+
+    /// What one machine another one is sharing looks like from here.
+    pub(crate) fn shared_device(&self, name: &str) -> Option<api::SharedDevice> {
+        self.shared
+            .shared()
+            .shared_devices()
+            .lock()
+            .iter()
+            .find(|device| device.name == name)
+            .cloned()
+    }
+
+    /// Take up a device another machine is sharing, and answer the name this
+    /// desk will know it by.
+    pub(crate) fn take_up(&self, device: &api::SharedDevice) -> api::MidiDeviceId {
+        let local = api::MidiDeviceId::random();
+
+        let payload = api::Subscription {
+            local,
+            driving: false,
+        }
+        .encode()
+        .expect("a subscription encodes");
+
+        self.shared.shared().set_config(
+            api::Subscription::key(device.machine, device.device),
+            payload,
+        );
+
+        local
+    }
+
+    /// Ask to drive one this desk has taken up.
+    pub(crate) fn drive(&self, device: &api::SharedDevice, local: api::MidiDeviceId) {
+        let payload = api::Subscription {
+            local,
+            driving: true,
+        }
+        .encode()
+        .expect("a subscription encodes");
+
+        self.shared.shared().set_config(
+            api::Subscription::key(device.machine, device.device),
+            payload,
+        );
+    }
+
     /// What this machine is, as the machines it is joined to know it.
     pub(crate) fn machine(&self) -> Option<api::MachineId> {
         self.shared.shared().peer_config().machine
@@ -764,5 +832,222 @@ mod tests {
 
         drop(ports);
         drop(link);
+    }
+
+    /// **A surface on one machine moves a fader on another, over a socket.**
+    ///
+    /// The arc the whole feature is for, with a network in the middle: shared on
+    /// one desk, taken up on the other, learned onto a control there, and moved.
+    /// What crosses is a *device* rather than a signal — the events with the
+    /// identity still on them — which is the only form a mapping can name, and
+    /// the reason sharing exists beside wiring.
+    #[tokio::test]
+    async fn a_surface_on_another_machine_moves_a_fader() {
+        let joined = Joined::start().await.expect("two machines");
+
+        // Plugged into the machine that answered, which is the end with no row
+        // for the one it is talking to: the harder way round.
+        let device = joined.answering.share_surface("Keys");
+
+        until("the share to be heard", {
+            let dialling = &joined.dialling;
+            move || dialling.shared_device("Keys").is_some()
+        })
+        .await;
+
+        let shared = joined
+            .dialling
+            .shared_device("Keys")
+            .expect("a shared device");
+        let local = joined.dialling.take_up(&shared);
+
+        // Something to learn onto, on the machine that took it up.
+        let state = joined.dialling.shared.shared();
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().expect("a port");
+
+        let control = api::ControlAddress::Strip(
+            api::ControlStrip::Port(api::Direction::Input, port),
+            api::StripControl::Gain,
+        );
+
+        state.arm_midi_learn(control);
+
+        // Turned on the machine it is plugged into. Everything from here is the
+        // ordinary path: `on_midi_message` on that end, over the link, and
+        // `on_midi_message` again on this one under the name this desk knows it
+        // by.
+        let turn = |value: u8| {
+            joined
+                .answering
+                .shared
+                .shared()
+                .on_midi_message(device, &[0xb0, 7, value]);
+        };
+
+        // **Turned until it lands, because nothing here is acknowledged.**
+        // Nothing is carried for a device nobody has asked for, and the ask
+        // crosses on the link's own clock — so the first turn may be a moment
+        // early. A surface sends continuously and this is what that looks like;
+        // waiting on a handshake instead would mean inventing one for the test.
+        until("the mapping to be learned", || {
+            turn(64);
+            !state.midi_mappings().is_empty()
+        })
+        .await;
+
+        let mappings = state.midi_mappings();
+        assert_eq!(mappings.len(), 1);
+
+        // **Under the name this desk knows it by**, not the sharing machine's:
+        // two machines number their devices separately.
+        assert_eq!(mappings[0].1.device, local);
+
+        // Put the fader somewhere that is not where it ships, so what is
+        // asserted below is a move and not the default.
+        state.apply_control(control, 500);
+        assert_eq!(state.ports().lock()[&port].state.gain, 0.25);
+
+        // The knob is at the top and the fader is half way, so the first message
+        // moves nothing — a knob untouched since the mapping was made says where
+        // it *is*. Turning it down crosses, and from there it is driving.
+        until("the fader to follow the surface", || {
+            turn(127);
+            turn(0);
+            state.ports().lock()[&port].state.gain == 0.0
+        })
+        .await;
+    }
+
+    /// **Exactly one machine drives a shared surface, and both are told the
+    /// same answer.**
+    ///
+    /// Two mixers with different mixes feeding one motorised surface is the case
+    /// that makes two subscribers worth having, and it is the case where the
+    /// faders visibly fight. The claim is the sharing end's to grant, so what
+    /// each subscriber draws is what it was *told* rather than what it asked
+    /// for — which is the only way two of them agree.
+    #[tokio::test]
+    async fn one_machine_drives_a_shared_surface() {
+        let answering = super::Machine::start().await.expect("a machine");
+        let one = super::Machine::start().await.expect("a machine");
+        let two = super::Machine::start().await.expect("a machine");
+
+        let device = answering.share_surface("Keys");
+
+        let first = one.join(&answering);
+        let second = two.join(&answering);
+
+        let heard = |machine: &super::Machine| machine.shared_device("Keys").is_some();
+
+        until("both to hear the share", || heard(&one) && heard(&two)).await;
+
+        // Both take it up, which any number of machines may do.
+        let shared_one = one.shared_device("Keys").expect("a shared device");
+        let shared_two = two.shared_device("Keys").expect("a shared device");
+
+        let local_one = one.take_up(&shared_one);
+        let local_two = two.take_up(&shared_two);
+
+        // And both ask to drive it, which only one may.
+        one.drive(&shared_one, local_one);
+        two.drive(&shared_two, local_two);
+
+        until("the sharing end to grant the claim", || {
+            answering.shared.shared().driver_of(device).is_some()
+        })
+        .await;
+
+        let holder = answering
+            .shared
+            .shared()
+            .driver_of(device)
+            .expect("somebody holds it");
+
+        // **One holder, and both subscribers are told who.** Read off what each
+        // was told rather than what each asked for: a machine that drew its own
+        // ask would be a machine believing it won.
+        until("both to be told who holds it", || {
+            let one = one
+                .shared_device("Keys")
+                .and_then(|device| device.driven_by);
+            let two = two
+                .shared_device("Keys")
+                .and_then(|device| device.driven_by);
+
+            one == Some(holder) && two == Some(holder)
+        })
+        .await;
+
+        // And it is one of the two that asked, rather than nobody or both.
+        assert!(
+            holder == one.machine().expect("a machine")
+                || holder == two.machine().expect("a machine"),
+            "the claim went to a machine that did not ask for it"
+        );
+
+        drop(first);
+        drop(second);
+    }
+
+    /// **Feedback runs back up the link, and only from the machine holding the
+    /// claim.** The one thing on this wire travelling toward the machine the
+    /// hardware is plugged into: a motorised fader following a mix being made
+    /// somewhere else.
+    ///
+    /// The refusal is checked on the *sharing* side, which is the half that
+    /// matters: a check only where it is asked for is one the asker could be
+    /// wrong about.
+    #[tokio::test]
+    async fn only_the_holder_can_tell_a_shared_surface_anything() {
+        let joined = Joined::start().await.expect("two machines");
+
+        let device = joined.answering.share_surface("Keys");
+
+        until("the share to be heard", {
+            let dialling = &joined.dialling;
+            move || dialling.shared_device("Keys").is_some()
+        })
+        .await;
+
+        let shared = joined
+            .dialling
+            .shared_device("Keys")
+            .expect("a shared device");
+        let local = joined.dialling.take_up(&shared);
+
+        // Told without holding the claim, which is what the check is for.
+        let state = joined.dialling.shared.shared();
+
+        until("nothing to be passed on without the claim", || {
+            state.tell_shared(local, &[0xb0, 7, 64]);
+
+            let mut waiting = Vec::new();
+            joined.answering.shared.shared().take_told(&mut waiting);
+            waiting.is_empty()
+        })
+        .await;
+
+        // And with it.
+        joined.dialling.drive(&shared, local);
+
+        until("the claim to be granted", || {
+            joined.answering.shared.shared().driver_of(device) == joined.dialling.machine()
+        })
+        .await;
+
+        let mut told = Vec::new();
+
+        until("the surface to be told where its fader is", || {
+            state.tell_shared(local, &[0xb0, 7, 64]);
+            joined.answering.shared.shared().take_told(&mut told);
+            !told.is_empty()
+        })
+        .await;
+
+        // Under the *sharing* machine's own name for it, because that is the
+        // machine the hardware is plugged into and the one that will play it.
+        assert_eq!(told[0].0, device);
+        assert_eq!(told[0].1, vec![0xb0, 7, 64]);
     }
 }
