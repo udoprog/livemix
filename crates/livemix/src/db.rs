@@ -41,7 +41,7 @@ use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget, Direction,
     GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId,
-    SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
+    SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
 };
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
@@ -147,10 +147,11 @@ struct Read {
     // own.
     #[sql = "SELECT key, value FROM session_config WHERE session_id = ?1 ORDER BY 1"]
     select_session_settings: TypedStatement<(SessionId,), (ConfigKey, String)>,
-    // **A port is an identifier and a side of the graph.** Everything else it is
-    // comes out of `port_config` below, keyed; see the schema for why.
-    #[sql = "SELECT id, direction FROM ports"]
-    select_ports: TypedStatement<(), (PortId, Direction)>,
+    // **A port is an identifier, a side of the graph, and what it carries.**
+    // Everything else it is comes out of `port_config` below, keyed; see the
+    // schema for why those three are not.
+    #[sql = "SELECT id, direction, signal FROM ports"]
+    select_ports: TypedStatement<(), (PortId, Direction, Signal)>,
     #[sql = "SELECT port_id, key, value FROM port_config"]
     select_port_config: TypedStatement<(), (PortId, ConfigKey, String)>,
     #[sql = "SELECT id FROM buses"]
@@ -303,9 +304,10 @@ struct Write {
     #[sql = "DELETE FROM session_config WHERE session_id = ? AND key = ?"]
     delete_session_setting: TypedStatement<(SessionId, ConfigKey), ()>,
 
-    #[sql = "INSERT INTO ports (id, direction) VALUES (?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET direction = excluded.direction"]
-    upsert_port: TypedStatement<(PortId, Direction), ()>,
+    #[sql = "INSERT INTO ports (id, direction, signal) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET direction = excluded.direction,"]
+    #[sql = "signal = excluded.signal"]
+    upsert_port: TypedStatement<(PortId, Direction, Signal), ()>,
     #[sql = "DELETE FROM ports WHERE id = ?"]
     delete_port: TypedStatement<(PortId,), ()>,
 
@@ -529,12 +531,13 @@ enum Op {
         key: ConfigKey,
     },
     RemoveSession(SessionId),
-    /// A port's row, which is its identifier and the side of the graph it is
-    /// on. What it *is* rides `UpsertPortConfig` beside it, one op per key;
-    /// see [`api::ConfigField::PORT_ROW`].
+    /// A port's row: its identifier, the side of the graph it is on, and what
+    /// it carries. What it *is* rides `UpsertPortConfig` beside it, one op per
+    /// key; see [`api::ConfigField::PORT_ROW`].
     UpsertPort {
         id: PortId,
         direction: Direction,
+        signal: Signal,
     },
     /// One of a port's configuration values. Keyed rather than columned, so
     /// adding a setting adds no variant here.
@@ -2034,8 +2037,12 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 // cascade takes its configuration and its settings with it.
                 w.delete_session.execute((id,))?;
             }
-            Op::UpsertPort { id, direction } => {
-                w.upsert_port.execute((id, direction))?;
+            Op::UpsertPort {
+                id,
+                direction,
+                signal,
+            } => {
+                w.upsert_port.execute((id, direction, signal))?;
             }
             Op::UpsertPortConfig { id, key, value } => {
                 w.upsert_port_config
@@ -2405,6 +2412,7 @@ fn port_ops(p: &crate::shared::Port, ops: &mut Vec<Op>) {
     ops.push(Op::UpsertPort {
         id: p.id,
         direction: p.direction,
+        signal: p.signal,
     });
 
     for field in ConfigField::PORT_ROW {
@@ -2757,14 +2765,16 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
-    // **A port row is its identifier and its side of the graph.** Everything
-    // else starts at its default here and is filled in from `port_config`
-    // below, which means a strip nobody has touched is a row and nothing else —
-    // and a missing key is the default rather than a failed load.
-    while let Some((id, direction)) = q.next()? {
+    // **A port row is its identifier, its side of the graph, and what it
+    // carries.** Everything else starts at its default here and is filled in
+    // from `port_config` below, which means a strip nobody has touched is a row
+    // and nothing else — and a missing key is the default rather than a failed
+    // load.
+    while let Some((id, direction, signal)) = q.next()? {
         ports.push(Port {
             direction,
             id,
+            signal,
             order: 0,
             channel: Channel::default(),
             kind: Kind::Unknown,
@@ -3600,7 +3610,9 @@ mod tests {
         let shared = Shared::from_config(&Config::new()).unwrap();
         let client = shared.notify_client();
 
-        client.shared().add_port(Direction::Input, Kind::Mono);
+        client
+            .shared()
+            .add_port(Direction::Input, Kind::Mono, Signal::Audio);
         let port_id = *client.shared().ports().lock().keys().next().unwrap();
         client.shared().set_port_config(
             port_id,
@@ -3753,7 +3765,9 @@ mod tests {
         let shared = Shared::from_config(&config)?;
         let client = shared.notify_client();
 
-        client.shared().add_port(Direction::Input, Kind::Mono);
+        client
+            .shared()
+            .add_port(Direction::Input, Kind::Mono, Signal::Audio);
         let port_id = *client.shared().ports().lock().keys().next().unwrap();
         client
             .shared()
@@ -3793,7 +3807,7 @@ mod tests {
         let client = shared.notify_client();
         let state = client.shared();
 
-        state.add_port(Direction::Input, Kind::Mono);
+        state.add_port(Direction::Input, Kind::Mono, Signal::Audio);
         let port_id = *state.ports().lock().keys().next().unwrap();
 
         // Tapping a port and heard through a bus, which is the whole point of a
@@ -3840,6 +3854,59 @@ mod tests {
         assert_eq!(
             track.feed, None,
             "and the feed is gone rather than port zero"
+        );
+
+        Ok(())
+    }
+
+    /// **What a port carries survives a restart, and is not a keyed row.**
+    ///
+    /// The two halves of that are one test because the second is what makes the
+    /// first true. A signal is a column on `ports`, so it is written by the row
+    /// op and by nothing else — and a port whose signal came back wrong would be
+    /// a MIDI channel negotiating an audio format on the next start, taking
+    /// every route through it down with it.
+    ///
+    /// A MIDI port is mono whatever was asked for, which is asserted here rather
+    /// than where it is decided: a sequence has no channel layout, and a stereo
+    /// MIDI port would be two graph ports where the format writer stands one up.
+    #[tokio::test]
+    async fn a_port_keeps_what_it_carries_across_a_restart() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        state.add_port(Direction::Input, Kind::Mono, Signal::Audio);
+        // Stereo asked for and not granted; see the doc comment.
+        state.add_port(Direction::Input, Kind::Stereo, Signal::Midi);
+
+        let (audio_id, midi_id) = {
+            let ports = state.ports().lock();
+            let mut by_signal = ports.values().map(|p| (p.signal, p.id)).collect::<Vec<_>>();
+            by_signal.sort();
+            (by_signal[0].1, by_signal[1].1)
+        };
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let loaded = db.load().await?;
+        let port = |id| loaded.ports.iter().find(|p| p.id == id).unwrap();
+
+        assert_eq!(port(audio_id).signal, Signal::Audio);
+        assert_eq!(port(audio_id).kind, Kind::Mono);
+
+        assert_eq!(
+            port(midi_id).signal,
+            Signal::Midi,
+            "a MIDI port comes back carrying MIDI"
+        );
+        assert_eq!(
+            port(midi_id).kind,
+            Kind::Mono,
+            "and mono, whatever layout was asked for"
         );
 
         Ok(())
@@ -4439,7 +4506,13 @@ mod tests {
         // first still declared would be one nothing ever reads and everything
         // that writes the strip leaves at its default.
         for (table, columns) in [
-            ("ports", 2),
+            // Three, and the third is the exception that says what the rule is.
+            // A port's `signal` is not a *setting* — it cannot be changed once
+            // the port exists, so there is no write for the keyed table to
+            // coalesce, and it decides the format the port negotiates before
+            // anything keyed has been read. See `api::Signal`, and
+            // `2026-08-26-00-port-signal.sql`, which is the other route to it.
+            ("ports", 3),
             ("buses", 1),
             ("dcas", 1),
             // A plugin's chain, and what it is. Where it stands in that chain is
@@ -5152,6 +5225,7 @@ mod tests {
                     Op::UpsertPort {
                         id: PortId::new(42),
                         direction: Direction::Input,
+                        signal: Signal::Audio,
                     },
                     // Everything a port *is* beyond its identifier and its side
                     // of the graph is a keyed row, so this is the whole of it.
@@ -5238,6 +5312,7 @@ mod tests {
         Op::UpsertPort {
             id: PortId::new(id),
             direction: Direction::Input,
+            signal: Signal::Audio,
         }
     }
 

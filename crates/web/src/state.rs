@@ -11,7 +11,7 @@ use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget, DcaId, DcaTarget,
     Direction, GlobalId, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
     PluginLevels, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId,
-    Sidechain, SnippetId, Style, TrackId, TrackTarget, TransportState, ValueExt,
+    Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, TransportState, ValueExt,
 };
 // Brings in `ws`, and nothing else. Note that `ws::Channel` and the `api::Channel`
 // above are unrelated: one is this browser's connection, the other is a channel
@@ -661,6 +661,18 @@ pub(crate) struct Port {
     pub(crate) channel: Channel,
     /// The channel layout of the port.
     pub(crate) kind: Kind,
+    /// What the port carries. Fixed when the port was made — see [`api::Signal`]
+    /// — so it is read when the strip is built and never written again.
+    ///
+    /// Carried now though nothing draws with it yet: the browser's model is what
+    /// the server told it, and a field left out until something needs it is a
+    /// model that disagrees with the wire in the meantime. The matrix is the
+    /// first reader, which is where the allow goes with it.
+    #[allow(
+        dead_code,
+        reason = "read once the matrix refuses to cross audio with MIDI"
+    )]
+    pub(crate) signal: Signal,
     /// The colours the port is drawn with.
     pub(crate) style: Style,
     /// Whether spectrum analysis is enabled for this port.
@@ -3389,11 +3401,18 @@ impl Global {
     }
 
     /// Add a port. The server names it: it is what knows which names are taken.
+    ///
+    /// The signal is asked for here and nowhere else, because a port's is fixed
+    /// for its life; see [`api::Signal`].
     #[inline]
-    pub(crate) fn add_port(&self, direction: Direction, kind: Kind) {
+    pub(crate) fn add_port(&self, direction: Direction, kind: Kind, signal: Signal) {
         self.send(
             Message::UpdatingMix,
-            api::AddPortRequest { direction, kind },
+            api::AddPortRequest {
+                direction,
+                kind,
+                signal,
+            },
         );
     }
 
@@ -5330,7 +5349,7 @@ impl PartialEq<Global> for Global {
 
 #[cfg(test)]
 mod tests {
-    use api::{Channel, DcaId, Direction, Insertion, Kind, Polarity, PortId, Style};
+    use api::{Channel, DcaId, Direction, Insertion, Kind, Polarity, PortId, Signal, Style};
 
     use super::{Dca, Entry, Fader, Global, HashMap, Peaks, Port};
     use crate::error::ErrorSink;
@@ -5385,6 +5404,7 @@ mod tests {
                 name: String::new(),
                 channel: Channel::default(),
                 kind: Kind::Mono,
+                signal: Signal::Audio,
                 style: Style::default(),
                 analyze: false,
                 meter: Insertion::default(),

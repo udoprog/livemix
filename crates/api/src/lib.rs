@@ -2818,6 +2818,116 @@ impl ::sqll::BindValue for Kind {
     }
 }
 
+/// What a port carries: blocks of samples, or a sequence of MIDI events.
+///
+/// **Decided when the port is made, and never afterwards.** Widening a mono port
+/// to stereo adds a graph port beside the one that is there; changing what a
+/// port *carries* would renegotiate a format under a running graph and take
+/// every route through the port with it, so there is deliberately no request
+/// that sets this. It rides on [`AddPortRequest`] and on nothing else, and the
+/// honest gesture for changing one's mind is removing the port and making
+/// another.
+///
+/// [`Kind`] is the other half of what a port is, and the two are not
+/// independent: a sequence has no channel layout, so a MIDI port is always
+/// [`Kind::Mono`] and nothing reads it. The sixteen channels inside a MIDI
+/// stream are a property of the *events*, not of the port carrying them, which
+/// is why they are not a layout here.
+///
+/// Serialized to the database as an integer via [`sqll::ty::Integer`], with
+/// `Audio` as the zero: a row written before ports had a signal reads back as
+/// the audio port it has always been, and so does a value from a build that
+/// knows a signal this one does not.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Signal {
+    /// Blocks of `f32` samples, at the graph's rate.
+    #[default]
+    #[musli(Text, name = "audio")]
+    Audio,
+    /// A sequence of MIDI events, timestamped within the cycle that carries
+    /// them.
+    #[musli(Text, name = "midi")]
+    Midi,
+}
+
+impl Signal {
+    /// Whether this is a MIDI signal.
+    ///
+    /// The question is asked far more often than its opposite — every phase of
+    /// a cycle asks it once — so it is the one spelled out.
+    #[inline]
+    pub fn is_midi(self) -> bool {
+        matches!(self, Signal::Midi)
+    }
+
+    /// A short, stable string for the signal.
+    #[inline]
+    pub fn short(self) -> &'static str {
+        match self {
+            Signal::Audio => "audio",
+            Signal::Midi => "midi",
+        }
+    }
+
+    /// How this is stored, as an integer; see [`Insertion::to_stored`] for why
+    /// it is one conversion rather than one per home.
+    #[inline]
+    pub const fn to_stored(self) -> i64 {
+        match self {
+            Signal::Audio => 0,
+            Signal::Midi => 1,
+        }
+    }
+
+    /// And back. A future or corrupt discriminant decodes to audio rather than
+    /// failing the load, which is the same answer an unwritten column gives.
+    #[inline]
+    pub const fn from_stored(value: i64) -> Self {
+        match value {
+            1 => Signal::Midi,
+            _ => Signal::Audio,
+        }
+    }
+}
+
+impl fmt::Display for Signal {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.short())
+    }
+}
+
+impl FromStr for Signal {
+    type Err = ();
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "audio" => Ok(Signal::Audio),
+            "midi" => Ok(Signal::Midi),
+            _ => Err(()),
+        }
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for Signal {
+    type Type = ::sqll::ty::Integer;
+
+    #[inline]
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
+        Ok(Signal::from_stored(i64::from_column(stmt, index)?))
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for Signal {
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        self.to_stored().bind_value(stmt, index)
+    }
+}
+
 /// The largest channel layout a port or bus can have.
 pub const MAX_CHANNELS: usize = 2;
 
@@ -3977,6 +4087,11 @@ pub struct PortUpdatedEvent {
     pub order: u32,
     /// The channel layout of the port.
     pub kind: Kind,
+    /// What the port carries. Fixed when the port was made, and reported here
+    /// because everything drawing a strip has to know which of the two it is
+    /// looking at before it draws a single control.
+    #[musli(default)]
+    pub signal: Signal,
     /// The gain to set.
     pub gain: f32,
     /// The input trim, as a linear gain. Only an input port applies it; an
@@ -4911,6 +5026,15 @@ pub struct AddPortRequest {
     pub direction: Direction,
     /// The channel layout of the port.
     pub kind: Kind,
+    /// What the port carries. **The only request that says so**; see
+    /// [`Signal`] for why a port's signal is not something that can be changed
+    /// afterwards.
+    ///
+    /// `default` so that a client built before ports carried anything but audio
+    /// goes on being understood — its request says nothing here, which is
+    /// exactly what [`Signal::Audio`] is spelled as.
+    #[musli(default)]
+    pub signal: Signal,
 }
 
 /// One of a port's configuration values, as the server now holds it.
@@ -7460,8 +7584,8 @@ mod tests {
         AddGraphLinkRequest, BusId, Channel, ChannelMap, Color, ConfigField,
         DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId, GraphLinkUpdatedEvent, HealthEvent,
         Insertion, MAX_CHANNELS, MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId,
-        PortId, RawId, Rule, SessionId, SessionItem, StateEvent, SurfaceId, ValueExt, WindowId,
-        peak_bucket, peak_level, spectrum_band, value_from_json,
+        PortId, RawId, Rule, SessionId, SessionItem, Signal, StateEvent, SurfaceId, ValueExt,
+        WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
 
     /// **A sendable thing is its row, and the row is read back the one way.**
@@ -8198,5 +8322,44 @@ mod tests {
             assert_eq!(bucket, PEAK_BUCKET << peak_level(want));
             assert!(bucket <= want.max(PEAK_BUCKET), "{want} got {bucket}");
         }
+    }
+
+    /// **A port written before ports had a signal is an audio port**, and so is
+    /// one written by a build that knows a signal this one does not.
+    ///
+    /// The whole reason `Audio` is the zero rather than an `Unknown` sentinel
+    /// beside it: `ALTER TABLE ... DEFAULT 0` has to mean what every existing
+    /// row already is, or the migration is a backfill and every desk in
+    /// existence comes back with its channels carrying nothing.
+    #[test]
+    fn an_unwritten_or_unreadable_signal_is_audio() {
+        assert_eq!(Signal::from_stored(0), Signal::Audio);
+        assert_eq!(Signal::default(), Signal::Audio);
+        assert_eq!(Signal::default().to_stored(), 0);
+
+        for unknown in [2, 3, 99, -1, i64::MIN, i64::MAX] {
+            assert_eq!(
+                Signal::from_stored(unknown),
+                Signal::Audio,
+                "a discriminant this build has no signal for carries audio"
+            );
+        }
+    }
+
+    /// Both spellings of a signal say the same thing, and both survive the round
+    /// trip: the integer is what a `ports` row holds, the word is what the text
+    /// encoding puts on the wire, and a build that disagreed with itself about
+    /// which is which would store a port as one thing and send it as another.
+    #[test]
+    fn a_signal_round_trips_through_both_of_its_spellings() {
+        for signal in [Signal::Audio, Signal::Midi] {
+            assert_eq!(Signal::from_stored(signal.to_stored()), signal);
+            assert_eq!(Signal::from_str(signal.short()), Ok(signal));
+            assert_eq!(signal.to_string(), signal.short());
+        }
+
+        assert!(Signal::from_str("control").is_err());
+        assert!(Signal::Midi.is_midi());
+        assert!(!Signal::Audio.is_midi());
     }
 }

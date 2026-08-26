@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, DcaId, DcaTarget,
     Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
-    RecordingId, Rule, SessionId, Sidechain, SnippetId, Style, TrackId, TrackTarget, Value,
+    RecordingId, Rule, SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, Value,
     ValueExt,
 };
 
@@ -161,6 +161,9 @@ impl Config {
             order: 0,
             channel: Channel::Mono,
             kind: Kind::Stereo,
+            // The desk livemix ships with is an audio desk. A MIDI channel is
+            // something you add, not something you find already there.
+            signal: Signal::Audio,
             style: Style::default(),
             name: String::from("main"),
             gain: 1.0,
@@ -195,6 +198,7 @@ impl Config {
                 // width that costs nothing to narrow is the better default,
                 // and narrowing is one press on the strip's own layout.
                 kind: Kind::Stereo,
+                signal: Signal::Audio,
                 style,
                 name: format!("Ch {}", i + 1),
                 gain: 1.0,
@@ -311,6 +315,9 @@ pub(crate) struct Port {
     pub(crate) channel: Channel,
     /// The channel layout of the port.
     pub(crate) kind: Kind,
+    /// What the port carries. A column beside the direction rather than a keyed
+    /// field, and fixed for the port's life; see [`api::Signal`].
+    pub(crate) signal: Signal,
     /// The colours the port is drawn with.
     pub(crate) style: Style,
     /// The name of the output port.
@@ -475,6 +482,7 @@ impl Port {
             self.name.clone(),
             self.channel,
             self.kind,
+            self.signal,
             self.style,
             shared::State {
                 gain: self.gain,

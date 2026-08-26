@@ -8,7 +8,7 @@ use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget, DcaId, DcaTarget,
     DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels,
     PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId,
-    Sidechain, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
+    Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
 };
 use musli::{Decode, Encode};
 use musli_web::api::ChannelId;
@@ -1334,7 +1334,7 @@ impl<'a> SharedState<'a> {
     /// The name is chosen here rather than by the caller because this is what
     /// knows which names are already taken. Everything else about the port is
     /// configured afterwards, from its own strip.
-    pub(crate) fn add_port(&self, direction: api::Direction, kind: Kind) {
+    pub(crate) fn add_port(&self, direction: api::Direction, kind: Kind, signal: Signal) {
         let mut ports = self.inner.ports.lock();
 
         let taken = ports
@@ -1355,7 +1355,12 @@ impl<'a> SharedState<'a> {
                 order,
                 name,
                 Channel::Mono,
-                kind,
+                // A sequence has no channel layout, so a MIDI port is mono
+                // whatever was asked for and nothing downstream reads it. Held
+                // to here rather than left to the caller, since this is what
+                // decides the rest of the row too.
+                if signal.is_midi() { Kind::Mono } else { kind },
+                signal,
                 Style::default(),
             ),
         );
@@ -7225,6 +7230,11 @@ pub struct Port {
     pub(crate) channel: Channel,
     /// The channel layout of the port.
     pub(crate) kind: Kind,
+    /// What the port carries: samples, or a sequence of MIDI events. Fixed when
+    /// the port was made — see [`api::Signal`] — so nothing here writes it and
+    /// it takes no lock-free mirror: the audio thread learns it once, when the
+    /// port's channels are stood up.
+    pub(crate) signal: Signal,
     /// The colours the port is drawn with.
     pub(crate) style: Style,
     /// The port state.
@@ -7309,6 +7319,7 @@ impl Port {
         name: String,
         channel: Channel,
         kind: Kind,
+        signal: Signal,
         style: Style,
     ) -> Self {
         Self::from_state(
@@ -7318,6 +7329,7 @@ impl Port {
             name,
             channel,
             kind,
+            signal,
             style,
             State::default(),
             1.0,
@@ -7344,6 +7356,7 @@ impl Port {
         name: String,
         channel: Channel,
         kind: Kind,
+        signal: Signal,
         style: Style,
         state: State,
         trim: f32,
@@ -7360,6 +7373,7 @@ impl Port {
             name,
             channel,
             kind,
+            signal,
             style,
             analyze,
             meter_insertion,
@@ -7980,7 +7994,7 @@ mod tests {
         let bus_id = *config.buses.keys().next().unwrap();
         let bus = api::TrackTarget::Bus { id: bus_id };
 
-        state.add_port(api::Direction::Input, api::Kind::Mono);
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port_id = *state.ports().lock().keys().next().unwrap();
         let port = api::TrackTarget::Port { id: port_id };
 
@@ -8045,7 +8059,7 @@ mod tests {
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Stereo);
+        state.add_port(api::Direction::Input, api::Kind::Stereo, api::Signal::Audio);
         let port_id = *state.ports().lock().keys().next().unwrap();
 
         state.add_graph_link(port_id, 0, api::Rule::All { rules: Vec::new() });
@@ -8083,7 +8097,7 @@ mod tests {
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono);
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port_id = *state.ports().lock().keys().next().unwrap();
         let target = api::TrackTarget::Port { id: port_id };
 
@@ -8114,8 +8128,8 @@ mod tests {
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono);
-        state.add_port(api::Direction::Output, api::Kind::Stereo);
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Output, api::Kind::Stereo, api::Signal::Audio);
 
         let mut ports = state.ports().lock().keys().copied().collect::<Vec<_>>();
         ports.sort();

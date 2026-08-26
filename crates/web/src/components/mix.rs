@@ -1,4 +1,4 @@
-use api::{Direction, Kind, PortId};
+use api::{Direction, Kind, PortId, Signal};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -185,7 +185,11 @@ impl Component for Mix {
             // already taken. Everything else about a new port or bus is set
             // afterwards, from its own strip.
             Msg::AddPort(direction) => {
-                self.global.add_port(direction, Kind::Mono);
+                // Audio, said out loud rather than defaulted: a port's signal is
+                // fixed for its life, so the one gesture that makes a port is
+                // the one place it is ever decided. What lets a MIDI one be
+                // asked for from here is the strip work; see `api::Signal`.
+                self.global.add_port(direction, Kind::Mono, Signal::Audio);
                 false
             }
             Msg::AddBus => {

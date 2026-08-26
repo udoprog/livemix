@@ -1033,6 +1033,7 @@ async fn handler(
             port_id,
             order: p.order,
             kind: p.kind,
+            signal: p.signal,
             gain: p.state.gain,
             trim: p.trim,
             polarity: p.polarity,
@@ -1735,7 +1736,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.add_port(request.direction, request.kind);
+                shared.add_port(request.direction, request.kind, request.signal);
                 outgoing.write(api::Empty);
             }
             api::Request::SetPortConfig => {

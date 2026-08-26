@@ -37,7 +37,7 @@ use std::collections::HashMap;
 
 use api::{
     Channel, Direction, GlobalId, Insertion, Kind, MeterLevels, Polarity, PortId, SampleTarget,
-    Style,
+    Signal, Style,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
@@ -268,6 +268,7 @@ fn desk() -> Global {
                     name: name.to_owned(),
                     channel: Channel::default(),
                     kind,
+                    signal: Signal::Audio,
                     style: Style::default(),
                     analyze: false,
                     meter: Insertion::default(),

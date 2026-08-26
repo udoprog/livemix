@@ -935,6 +935,7 @@ impl Component for App {
                         port_id,
                         order,
                         kind,
+                        signal,
                         gain,
                         trim,
                         polarity,
@@ -993,6 +994,10 @@ impl Component for App {
                             Entry::Vacant(e) => {
                                 // Name, channel and colours follow as their own
                                 // events, so a fresh port starts at its defaults.
+                                //
+                                // The signal is read here and nowhere else: it
+                                // is fixed when the port is made, so the arm
+                                // above neither compares nor re-assigns it.
                                 e.insert(Port {
                                     direction,
                                     id: port_id,
@@ -1000,6 +1005,7 @@ impl Component for App {
                                     name: String::new(),
                                     channel: api::Channel::default(),
                                     kind,
+                                    signal,
                                     style: api::Style::default(),
                                     analyze,
                                     meter,
