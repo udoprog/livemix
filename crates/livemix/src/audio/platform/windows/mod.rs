@@ -272,9 +272,6 @@ impl<'a> AudioBackend<'a> {
 
             endpoints.start().context("starting the endpoints")?;
 
-            // Reported once rather than per cycle, and only when it changes.
-            let mut said_drift = transport::Faults::default();
-
             loop {
                 // SAFETY: Every handle is owned by something that outlives this
                 // loop — the two doorbells by the caller, the stream events by
@@ -382,66 +379,46 @@ impl<'a> AudioBackend<'a> {
                 // the same reason the rate is: it is a window the cycle filled,
                 // and this is the first moment after it that is allowed to lock.
                 //
-                // Drift is folded in first, so what is published is the window
-                // the cycles above filled *including* what the FIFOs in front of
-                // them had to do to keep up.
-                let drift = endpoints.faults();
-
-                // **Only what it climbed by.** These counters live on the FIFOs,
-                // and a FIFO goes away with the endpoint it stood in front of —
-                // so the total can fall as well as rise, and a fall is a device
-                // leaving rather than a fault being undone.
-                let climbed = |now: u64, said: u64| now.saturating_sub(said);
+                // The endpoints' troubles are folded in first, so what is
+                // published is the window the cycles above filled *including*
+                // what the FIFOs in front of them had to do to keep up. Each
+                // endpoint answers with what climbed since it was last asked,
+                // which is what makes this safe to do however often and across
+                // however many repatches; see `Endpoints::drain_trouble`.
+                let drained = endpoints.drain_trouble();
 
                 // **The two sides go to two readings.** The clock pair is a
                 // *capture* reading — its own words on the panel are "a capture
                 // device's clock" — and a render endpoint's numbers were being
                 // added to it, so half of what it could ever report named the
                 // wrong side of the desk.
-                //
+                self.inner.window.drift_dropped += drained.inputs.dropped;
+                self.inner.window.drift_starved += drained.inputs.starved;
+
+                // And frames the engine overwrote because livemix did not read
+                // them in time. Windows is the only thing that can see this, and
+                // it says so on the packet that follows the gap. A cycle the
+                // device had no block for is *not* added: the mixer was told
+                // through `Delivery::Missed` and has counted it already.
+                self.inner.window.input_xruns += drained.inputs.discontinuities;
+
                 // A render FIFO that could not answer the device is an output
                 // xrun in exactly the sense the panel already means: the device
                 // asked for a block and got nothing. One that filled instead is
                 // the mixer having outrun `ready_for`'s output half, which is
-                // the same fault seen from the other end and belongs in the same
-                // counter rather than in a reading about capture clocks.
-                self.inner.window.drift_dropped +=
-                    climbed(drift.input_dropped, said_drift.input_dropped);
-                self.inner.window.drift_starved +=
-                    climbed(drift.input_starved, said_drift.input_starved);
+                // the same fault seen from the other end. `short` is the mixer
+                // not keeping the device fed and `late` is this thread not being
+                // scheduled before the device ran out — the two a render device
+                // is actually caught by, since the drain is never asked for more
+                // than the FIFO holds. All four belong in one counter rather
+                // than in a vocabulary of their own.
+                self.inner.window.output_xruns += drained.outputs.starved;
+                self.inner.window.output_xruns += drained.outputs.dropped;
+                self.inner.window.output_xruns += drained.outputs.short;
+                self.inner.window.output_xruns += drained.outputs.late;
 
-                self.inner.window.output_xruns +=
-                    climbed(drift.output_starved, said_drift.output_starved);
-                self.inner.window.output_xruns +=
-                    climbed(drift.output_dropped, said_drift.output_dropped);
-
-                // **The two that a render device can actually be caught by.**
-                // Every render counter above is unreachable in this backend — the
-                // drain is never asked for more than it holds, and the guard that
-                // gates the cycle sits below the bound frames are dropped at — so
-                // until these a device buffer set too small distorted audibly and
-                // the panel read clean. `short` is the mixer not keeping the
-                // device fed; `late` is this thread not being scheduled before
-                // the device ran out. Both are output xruns in exactly the sense
-                // the panel already means, which is why they go here rather than
-                // into a vocabulary of their own.
-                self.inner.window.output_xruns +=
-                    climbed(drift.output_short, said_drift.output_short);
-                self.inner.window.output_xruns +=
-                    climbed(drift.output_late, said_drift.output_late);
-
-                // And its opposite number on the way in: frames the engine
-                // overwrote because livemix did not read them in time. Windows
-                // is the only thing that can see this, and it says so on the
-                // packet that follows the gap.
-                self.inner.window.input_xruns += climbed(
-                    drift.input_discontinuities,
-                    said_drift.input_discontinuities,
-                );
-
-                if drift != said_drift {
-                    tracing::warn!(?drift, "Endpoint clocks have drifted");
-                    said_drift = drift;
+                if !drained.is_quiet() {
+                    tracing::warn!(?drained, "Endpoints have been in trouble");
                 }
 
                 // On the same one-second tick, and read before the line below

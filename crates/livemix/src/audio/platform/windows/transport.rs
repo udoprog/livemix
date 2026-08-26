@@ -34,7 +34,7 @@
 //! [`Fifo::drain_resampled`].
 //!
 //! [`Fifo::LIMIT`] is still there behind it, and still counted through
-//! [`Endpoints::drift`]. It is no longer the mechanism, though: it is the guard
+//! [`Endpoints::drain_trouble`]. It is no longer the mechanism, though: it is the guard
 //! for whatever the loop cannot absorb — a device that stopped, a wake that never
 //! came — and reaching it now means something other than drift is wrong.
 
@@ -56,16 +56,18 @@ use super::stream::{Granted, Stream};
 /// A plain deque rather than a ring of its own: it is touched a handful of times
 /// per cycle with a block at a time, never per sample, and it is allocated to its
 /// bound up front so the cycle itself never asks for memory.
+///
+/// **Counts nothing of its own.** What it had to throw away or invent is
+/// answered by each call that did so, and the endpoint adds it to the one record
+/// it keeps of its troubles — see [`Trouble`], which is what every reading of
+/// them is built from. Kept here as well, the same frames were counted once on
+/// the buffer and once on the device, and folded into the desk twice.
 struct Fifo {
     samples: VecDeque<f32>,
     channels: usize,
     /// Where the next output frame is read from, in input frames, carried
     /// between cycles so a fractional position is not lost at a block boundary.
     position: f64,
-    /// Frames thrown away because the far clock was slower than this one.
-    dropped: u64,
-    /// Frames invented because the far clock was faster.
-    starved: u64,
 }
 
 impl Fifo {
@@ -97,8 +99,6 @@ impl Fifo {
             samples: VecDeque::with_capacity(channels * duration * (Self::LIMIT + 1)),
             channels,
             position: 0.0,
-            dropped: 0,
-            starved: 0,
         }
     }
 
@@ -107,46 +107,52 @@ impl Fifo {
         self.samples.len() / self.channels
     }
 
-    /// Trim to the bound, dropping the *oldest* frames.
+    /// Trim to the bound, dropping the *oldest* frames, and answer how many
+    /// went.
     ///
     /// Deliberate, and the same choice on both sides: what a listener wants after
     /// a stall is the present, not a faithful replay of the past.
-    fn trim(&mut self, limit: usize) {
+    fn trim(&mut self, limit: usize) -> u64 {
         let cap = limit * self.channels;
 
         if self.samples.len() > cap {
             let excess = self.samples.len() - cap;
             self.samples.drain(..excess);
-            self.dropped += (excess / self.channels) as u64;
+            return (excess / self.channels) as u64;
         }
+
+        0
     }
 
-    /// Take interleaved frames on at the tail.
-    fn push(&mut self, samples: &[f32], limit: usize) {
+    /// Take interleaved frames on at the tail, answering how many frames the
+    /// bound then threw away.
+    fn push(&mut self, samples: &[f32], limit: usize) -> u64 {
         self.samples.extend(samples.iter().copied());
-        self.trim(limit);
+        self.trim(limit)
     }
 
-    /// Take `frames` frames of silence on at the tail.
+    /// Take `frames` frames of silence on at the tail, answering as
+    /// [`Fifo::push`] does.
     ///
     /// **A run of zeroes has nothing to materialise**, which is the whole point:
     /// a capture endpoint flags whole packets as silent whenever the input is
     /// idle, and expanding each of them into a buffer first was an allocation
     /// per packet on the audio thread and a copy that carried no information.
-    fn push_silence(&mut self, frames: usize, limit: usize) {
+    fn push_silence(&mut self, frames: usize, limit: usize) -> u64 {
         self.samples
             .extend(std::iter::repeat_n(0.0, frames * self.channels));
-        self.trim(limit);
+        self.trim(limit)
     }
 
-    /// Read `frames` output frames, consuming `ratio` input frames for each.
+    /// Read `frames` output frames, consuming `ratio` input frames for each, and
+    /// answer how many frames had to be invented because the ring ran out.
     ///
     /// **A ratio of exactly 1.0 is not a special case here, and does not need to
     /// be.** The interpolator below is Catmull-Rom, which returns the sample
     /// itself when the fractional position is zero, so a stream that is not
     /// drifting passes through bit-exact and only pays a few multiplies for the
     /// privilege. See [`Drift`] for where the ratio comes from.
-    fn take_resampled(&mut self, frames: usize, ratio: f64, blocks: &mut [Vec<f32>]) {
+    fn take_resampled(&mut self, frames: usize, ratio: f64, blocks: &mut [Vec<f32>]) -> u64 {
         let channels = self.channels;
         let have = self.frames();
 
@@ -201,18 +207,18 @@ impl Fifo {
         let reached = end.floor().max(0.0) as usize;
         let consumed = reached.saturating_sub(1).min(have);
 
-        if reached > have {
-            // Read past the end and held the last sample to get there, which is
-            // the same shortfall a 1:1 read would have counted.
-            self.starved += (reached - have) as u64;
-        }
+        // Read past the end and held the last sample to get there, which is the
+        // same shortfall a 1:1 read would have counted.
+        let starved = reached.saturating_sub(have) as u64;
 
         self.samples.drain(..consumed * self.channels);
         self.position = end - consumed as f64;
+        starved
     }
 
-    /// Fill `out` with `frames` frames, padding with silence if short.
-    fn drain_into(&mut self, frames: usize, out: &mut [f32]) {
+    /// Fill `out` with `frames` frames, padding with silence if short, and
+    /// answer how many frames the padding stood in for.
+    fn drain_into(&mut self, frames: usize, out: &mut [f32]) -> u64 {
         let want = (frames * self.channels).min(out.len());
         let have = self.samples.len().min(want);
 
@@ -231,14 +237,14 @@ impl Fifo {
         // whoever handed the buffer over and is not this FIFO's to write.
         out[have..want].fill(0.0);
 
-        if have < want {
-            self.starved += ((want - have) / self.channels) as u64;
-        }
+        let starved = ((want - have) / self.channels) as u64;
 
         self.samples.drain(..have);
+        starved
     }
 
-    /// Fill `out` with `frames` frames, consuming `ratio` input frames for each.
+    /// Fill `out` with `frames` frames, consuming `ratio` input frames for each,
+    /// and answer how many frames had to be invented.
     ///
     /// **The interleaved twin of [`Fifo::take_resampled`]**, and it exists for
     /// the same reason on the other side of the desk: a render endpoint that is
@@ -250,7 +256,7 @@ impl Fifo {
     /// [`Fifo::drain_into`] is still what the clock endpoint uses. That one is
     /// two `copy_from_slice`s, and there is nothing for a resampler to correct
     /// on the device every other stream is squared against.
-    fn drain_resampled(&mut self, frames: usize, ratio: f64, out: &mut [f32]) {
+    fn drain_resampled(&mut self, frames: usize, ratio: f64, out: &mut [f32]) -> u64 {
         let channels = self.channels;
         let want = (frames * channels).min(out.len());
         let have = self.frames();
@@ -287,13 +293,11 @@ impl Fifo {
         // kept as the interpolator's left-hand tap.
         let reached = at.floor().max(0.0) as usize;
         let consumed = reached.saturating_sub(1).min(have);
-
-        if reached > have {
-            self.starved += (reached - have) as u64;
-        }
+        let starved = reached.saturating_sub(have) as u64;
 
         self.samples.drain(..consumed * channels);
         self.position = at - consumed as f64;
+        starved
     }
 }
 
@@ -526,16 +530,27 @@ impl Pace {
     }
 }
 
-/// What one endpoint's own service has had to do to keep up, as running totals.
+/// What one endpoint has been through since its stream was opened, as running
+/// totals.
 ///
-/// **Beside the FIFO's counters rather than in them, because these are about the
-/// *device* and those are about the buffer.** `Fifo::dropped` and
-/// `Fifo::starved` say what the queue between two clocks had to throw away or
-/// invent; these say what the endpoint at the end of it was given, and the two
-/// disagree in exactly the case worth reporting — a FIFO with audio in it, in
-/// front of a device that had already run out.
+/// **The one record, and every reading is made from it.** The device's own row
+/// on the settings page is this with the sizes beside it
+/// ([`Trouble::health`]); the desk's health window is what climbed here since
+/// it was last asked ([`Endpoints::drain_trouble`]); and a repatch carries it
+/// across with the stream, so a strip nobody touched keeps the history it had.
+/// It used to be three records — the FIFO's own two counters, this, and a
+/// per-side sum of both differenced against a copy the backend kept — and the
+/// three disagreed about when they started: the FIFO's survived a repatch, the
+/// rest did not, and the copy was reset with them, so the FIFO's whole history
+/// was folded into the desk again on every repatch.
+///
+/// Two of these are about the buffer between two clocks (`dropped`, `starved`)
+/// and the rest are about the device at the end of it, and the two disagree in
+/// exactly the case worth reporting — a FIFO with audio in it, in front of a
+/// device that had already run out. They are one record anyway, because they
+/// are read together.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Trouble {
+pub(super) struct Trouble {
     /// Frames a render endpoint will be missing by the time it next wakes.
     ///
     /// **Measured against one period, not against the room in the buffer.** How
@@ -545,16 +560,16 @@ struct Trouble {
     /// design. What matters is whether what it holds after being served will last
     /// it until livemix is next due — a shortfall here is a device that *will*
     /// glitch, seen the wake before it does.
-    short: u64,
+    pub(super) short: u64,
     /// Wakes at which a render endpoint had already run dry.
     ///
     /// The confirmed fault [`Trouble::short`] predicts, and not the same thing as
     /// having been given too little: this is the device having reached the end of
     /// what it had before this thread was scheduled at all. See [`Room::dry`].
-    late: u64,
+    pub(super) late: u64,
     /// Packets a capture endpoint said were discontinuous, each of them frames
     /// the engine overwrote before livemix read them. See [`Stream::capture`].
-    discontinuities: u64,
+    pub(super) discontinuities: u64,
     /// Cycles a capture endpoint could not supply a whole block for, and
     /// contributed silence to instead.
     ///
@@ -563,7 +578,7 @@ struct Trouble {
     /// *livemix* badly, and on a desk clocked by a render endpoint it is the
     /// difference between "something glitched" and "this microphone glitched
     /// and everything else was fine".
-    missed: u64,
+    pub(super) missed: u64,
     /// The least this endpoint has had in hand at a service, in frames.
     ///
     /// **The only reading here that answers before anything has gone wrong.**
@@ -582,7 +597,16 @@ struct Trouble {
     ///
     /// `None` until the first service, which is a device nothing is known about
     /// rather than one with no slack at all.
-    slack: Option<u32>,
+    pub(super) slack: Option<u32>,
+    /// Frames the FIFO in front of this endpoint threw away because it filled:
+    /// on the way in, a capture device running ahead of the desk; on the way
+    /// out, the mixer having outrun a render device. See [`Fifo::trim`].
+    pub(super) dropped: u64,
+    /// Frames the FIFO invented because it ran dry: on the way in, a capture
+    /// device running behind; on the way out, a render device asked for more
+    /// than the mixer had produced. See [`Fifo::take_resampled`] and the two
+    /// drains.
+    pub(super) starved: u64,
 }
 
 impl Trouble {
@@ -592,6 +616,102 @@ impl Trouble {
             Some(slack) => slack.min(frames),
             None => frames,
         });
+    }
+
+    /// What climbed since `said`, which is one reading's worth of trouble.
+    ///
+    /// Saturating rather than exact, so a record that was replaced by a younger
+    /// one — the stream reopened — reads as its own totals rather than as
+    /// nothing until it catches up. The slack is carried, not differenced: it is
+    /// a state and not a count.
+    fn since(self, said: Trouble) -> Trouble {
+        Trouble {
+            short: self.short.saturating_sub(said.short),
+            late: self.late.saturating_sub(said.late),
+            discontinuities: self.discontinuities.saturating_sub(said.discontinuities),
+            missed: self.missed.saturating_sub(said.missed),
+            slack: self.slack,
+            dropped: self.dropped.saturating_sub(said.dropped),
+            starved: self.starved.saturating_sub(said.starved),
+        }
+    }
+
+    /// Fold another endpoint's reading into this one.
+    ///
+    /// Counts add and the slack takes the smaller, which is the arithmetic a
+    /// side of the desk is summed with: the worst moment of several devices is
+    /// the worst moment of one of them.
+    fn add(&mut self, other: Trouble) {
+        self.short = self.short.saturating_add(other.short);
+        self.late = self.late.saturating_add(other.late);
+        self.discontinuities = self.discontinuities.saturating_add(other.discontinuities);
+        self.missed = self.missed.saturating_add(other.missed);
+        self.dropped = self.dropped.saturating_add(other.dropped);
+        self.starved = self.starved.saturating_add(other.starved);
+
+        self.slack = match (self.slack, other.slack) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+
+    /// Whether every counter is zero, which is a reading with nothing to say.
+    fn is_quiet(self) -> bool {
+        let Trouble {
+            short,
+            late,
+            discontinuities,
+            missed,
+            slack: _,
+            dropped,
+            starved,
+        } = self;
+
+        (short | late | discontinuities | missed | dropped | starved) == 0
+    }
+
+    /// This record as the settings and DSP pages read it, beside the sizes it
+    /// is about.
+    ///
+    /// The one place the two vocabularies meet, so a counter added here is added
+    /// to the page in the same edit or not at all.
+    fn health(
+        self,
+        device: &str,
+        direction: api::Direction,
+        period: usize,
+        buffer: u32,
+    ) -> api::DeviceHealth {
+        api::DeviceHealth {
+            device: device.to_owned(),
+            direction,
+            period: u32::try_from(period).unwrap_or(u32::MAX),
+            buffer,
+            short: self.short,
+            late: self.late,
+            discontinuities: self.discontinuities,
+            missed: self.missed,
+            dropped: self.dropped,
+            starved: self.starved,
+            slack: self.slack,
+        }
+    }
+}
+
+/// What one side of the desk has been through since it was last asked. See
+/// [`Endpoints::drain_trouble`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Drained {
+    /// Every capture endpoint's reading, summed.
+    pub(super) inputs: Trouble,
+    /// Every render endpoint's reading, summed.
+    pub(super) outputs: Trouble,
+}
+
+impl Drained {
+    /// Whether nothing on either side has anything to say.
+    pub(super) fn is_quiet(self) -> bool {
+        self.inputs.is_quiet() && self.outputs.is_quiet()
     }
 }
 
@@ -625,8 +745,11 @@ struct Input {
     /// are visited, which are two passes over two different things — the second
     /// walks ports and an endpoint may carry several.
     short: bool,
-    /// What this endpoint's own service has had to do to keep up.
+    /// What this endpoint has been through since its stream was opened.
     trouble: Trouble,
+    /// Where [`Input::trouble`] stood when the desk last asked, so the next ask
+    /// is answered with what climbed since. See [`Endpoints::drain_trouble`].
+    reported: Trouble,
     /// Whether the device said it is not there any more. See [`Endpoints::pump_in`].
     lost: bool,
 }
@@ -659,8 +782,26 @@ struct Output {
     blocks: Vec<Vec<f32>>,
     /// As [`Input::trouble`], and the side most of it is about.
     trouble: Trouble,
+    /// As [`Input::reported`].
+    reported: Trouble,
     /// As [`Input::lost`]. See [`Endpoints::pump_out`].
     lost: bool,
+}
+
+/// Everything standing in front of one stream that is not the stream: the
+/// FIFO, the loop holding it, and the record of what it has been through.
+///
+/// One thing rather than three fields, because they travel together and they
+/// start together — a stream that has only just been opened has none of them,
+/// and one carried across a repatch keeps all of them. Carrying the FIFO
+/// without the record was half a row on the settings page starting over
+/// whenever somebody patched an unrelated strip.
+struct Buffering {
+    fifo: Fifo,
+    /// `None` for the endpoint the clock was taken from, which has no loop.
+    drift: Option<Drift>,
+    trouble: Trouble,
+    reported: Trouble,
 }
 
 /// One endpoint as it crosses a repatch: the stream, and the buffering that was
@@ -672,14 +813,11 @@ struct Output {
 /// different one. Inaudible next to the gap that reopening the device used to
 /// leave, but a discontinuity that need not be there.
 ///
-/// Both are `None` for a stream that has only just been opened and has nothing
-/// behind it yet. See [`Endpoints::into_carried`].
+/// `None` for a stream that has only just been opened and has nothing behind it
+/// yet. See [`Endpoints::into_carried`].
 pub(super) struct Carried {
     pub(super) stream: Stream,
-    fifo: Option<Fifo>,
-    /// `None` for the endpoint the clock was taken from, which has no loop, and
-    /// for a stream that has only just been opened.
-    drift: Option<Drift>,
+    buffering: Option<Buffering>,
 }
 
 impl Carried {
@@ -687,8 +825,7 @@ impl Carried {
     pub(super) fn opened(stream: Stream) -> Self {
         Self {
             stream,
-            fifo: None,
-            drift: None,
+            buffering: None,
         }
     }
 }
@@ -826,11 +963,7 @@ impl Endpoints {
     /// nothing is patched to is opened, clocked and drained without ever being
     /// visited. See [`Endpoints::bind`].
     pub(super) fn add_input(&mut self, endpoint: String, carried: Carried) -> usize {
-        let Carried {
-            stream,
-            fifo,
-            drift,
-        } = carried;
+        let Carried { stream, buffering } = carried;
 
         let channels = usize::from(stream.layout().channels).max(1);
         let loopback = stream.loopback();
@@ -847,28 +980,39 @@ impl Endpoints {
         // what every endpoint was assumed to be until now.
         let packet = packet_of(&stream, self.duration);
 
+        // **Whatever was standing in front of the stream, still standing.** The
+        // frames waiting came off the same device and are still the next ones
+        // due; the loop is still where it had converged to; and the record is
+        // one stream's since it was opened, which this stream still is. A
+        // stream that has only just been opened starts all three from nothing,
+        // which is the honest reading for a size that was changed to see
+        // whether it glitches.
+        let Buffering {
+            fifo,
+            drift,
+            trouble,
+            reported,
+        } = buffering
+            .filter(|buffering| fits(&buffering.fifo, channels))
+            .unwrap_or_else(|| Buffering {
+                fifo: Fifo::new(channels, self.duration.max(packet)),
+                drift: None,
+                trouble: Trouble::default(),
+                reported: Trouble::default(),
+            });
+
         self.inputs.push(Input {
             stream,
             endpoint,
             channels,
             packet,
-            // **Whatever was already waiting, still waiting.** The frames in it
-            // came off the same device and are still the next ones due.
-            fifo: fifo
-                .filter(|fifo| fits(fifo, channels))
-                .unwrap_or_else(|| Fifo::new(channels, self.duration.max(packet))),
-            // And the loop that was holding it against the render clock, still
-            // where it had converged to.
+            fifo,
             drift: drift.unwrap_or_else(|| Drift::new(pacing::target(self.duration, packet))),
             blocks: vec![vec![0.0; self.duration]; channels],
             loopback,
             short: false,
-            // **From zero on a reopen, and that is the honest reading.** These
-            // are what one *stream* was given; the stream in front of this
-            // endpoint a moment ago is not the one behind it now, and a size
-            // that was changed to see whether it glitches must not inherit the
-            // glitches of the size before it.
-            trouble: Trouble::default(),
+            trouble,
+            reported,
             lost: false,
         });
 
@@ -882,31 +1026,38 @@ impl Endpoints {
     /// on. Every other render endpoint gets a drift loop instead. See
     /// [`Output::drift`].
     pub(super) fn add_output(&mut self, endpoint: String, carried: Carried, clock: bool) -> usize {
-        let Carried {
-            stream,
-            fifo,
-            drift,
-        } = carried;
+        let Carried { stream, buffering } = carried;
 
         let channels = usize::from(stream.layout().channels).max(1);
         let at = self.outputs.len();
 
-        // As on the way in. The clock endpoint's own period *is* the cycle, so
-        // this answers with the cycle for it and with something else only for a
-        // second render device — which is exactly the one that has a loop in
-        // front of it.
+        // As on the way in: what this device takes at a time, which the cycle
+        // need not agree with even on the endpoint the clock is taken from.
         let packet = packet_of(&stream, self.duration);
+
+        // As on the way in: what has been mixed but not yet handed to the
+        // device is still owed to it, and the record is still the same
+        // stream's.
+        let Buffering {
+            fifo,
+            drift,
+            trouble,
+            reported,
+        } = buffering
+            .filter(|buffering| fits(&buffering.fifo, channels))
+            .unwrap_or_else(|| Buffering {
+                fifo: Fifo::new(channels, self.duration.max(packet)),
+                drift: None,
+                trouble: Trouble::default(),
+                reported: Trouble::default(),
+            });
 
         self.outputs.push(Output {
             stream,
             endpoint,
             channels,
             packet,
-            // As above: what has been mixed but not yet handed to the device is
-            // still owed to it.
-            fifo: fifo
-                .filter(|fifo| fits(fifo, channels))
-                .unwrap_or_else(|| Fifo::new(channels, self.duration.max(packet))),
+            fifo,
             drift: match clock {
                 true => None,
                 // Carried over where there was one, so an endpoint nobody
@@ -916,8 +1067,8 @@ impl Endpoints {
                 }
             },
             blocks: vec![vec![0.0; self.duration]; channels],
-            // As on the way in: one stream's own record, started when it was.
-            trouble: Trouble::default(),
+            trouble,
+            reported,
             lost: false,
         });
 
@@ -964,6 +1115,7 @@ impl Endpoints {
     ///
     /// What the caller does not take is dropped, which closes it. That is how an
     /// endpoint nothing is patched to any more goes away.
+    ///
     /// A stream whose device said it is gone is not handed on: it would be
     /// carried straight back onto the endpoint that is no longer answering. See
     /// [`Endpoints::retired`].
@@ -973,8 +1125,12 @@ impl Endpoints {
                 (i.endpoint, api::Direction::Input),
                 Carried {
                     stream: i.stream,
-                    fifo: Some(i.fifo),
-                    drift: Some(i.drift),
+                    buffering: Some(Buffering {
+                        fifo: i.fifo,
+                        drift: Some(i.drift),
+                        trouble: i.trouble,
+                        reported: i.reported,
+                    }),
                 },
             )
         });
@@ -984,8 +1140,12 @@ impl Endpoints {
                 (o.endpoint, api::Direction::Output),
                 Carried {
                     stream: o.stream,
-                    fifo: Some(o.fifo),
-                    drift: o.drift,
+                    buffering: Some(Buffering {
+                        fifo: o.fifo,
+                        drift: o.drift,
+                        trouble: o.trouble,
+                        reported: o.reported,
+                    }),
                 },
             )
         });
@@ -1041,17 +1201,18 @@ impl Endpoints {
             // clocks keeping perfect time.
             let limit = pacing::bound(duration, input.packet);
             let fifo = &mut input.fifo;
+            let trouble = &mut input.trouble;
 
             let read = input.stream.capture(|samples, silent| {
-                if silent {
+                trouble.dropped += if silent {
                     // The memory behind a silent packet is undefined rather than
                     // quiet, so what is pushed is the silence it stands for and
                     // not what happens to be there — written straight onto the
                     // tail rather than through a buffer of zeroes.
-                    fifo.push_silence(samples.len() / channels, limit);
+                    fifo.push_silence(samples.len() / channels, limit)
                 } else {
-                    fifo.push(samples, limit);
-                }
+                    fifo.push(samples, limit)
+                };
             });
 
             match read {
@@ -1150,10 +1311,13 @@ impl Endpoints {
             }
 
             let fifo = &mut output.fifo;
+            let trouble = &mut output.trouble;
 
-            let written = output.stream.render(frames, |out| match ratio {
-                Some(ratio) => fifo.drain_resampled(frames as usize, ratio, out),
-                None => fifo.drain_into(frames as usize, out),
+            let written = output.stream.render(frames, |out| {
+                trouble.starved += match ratio {
+                    Some(ratio) => fifo.drain_resampled(frames as usize, ratio, out),
+                    None => fifo.drain_into(frames as usize, out),
+                };
             });
 
             if let Err(error) = written {
@@ -1290,126 +1454,70 @@ impl Endpoints {
     /// here: it answers every call with `AUDCLNT_E_DEVICE_INVALIDATED` and is
     /// about to be dropped.
     pub(super) fn device_health(&self) -> Vec<api::DeviceHealth> {
+        // **The node's direction, not the binding's**, because this is read
+        // beside the rows the settings page draws from the node: a capture
+        // endpoint publishes a `Source`, and a source is `Output`; a render
+        // endpoint publishes a `Sink`, which is played into, so `Input`. The
+        // two conventions are opposite and each is internally consistent — a
+        // binding's `Input` is an input *of the desk*, which is fed by a
+        // capture device. See `api::graph::GraphNode::direction`.
         let inputs = self.inputs.iter().filter(|i| !i.lost).map(|i| {
-            let trouble = i.trouble;
-
-            api::DeviceHealth {
-                device: i.endpoint.clone(),
-                // **The node's direction, not the binding's**, because this is
-                // read beside the rows the settings page draws from the node: a
-                // capture endpoint publishes a `Source`, and a source is
-                // `Output`. The two conventions are opposite and each is
-                // internally consistent — a binding's `Input` is an input *of
-                // the desk*, which is fed by a capture device. See
-                // `api::graph::GraphNode::direction`.
-                direction: api::Direction::Output,
-                period: u32::try_from(i.packet).unwrap_or(u32::MAX),
-                buffer: i.stream.frames(),
-                short: 0,
-                late: 0,
-                discontinuities: trouble.discontinuities,
-                missed: trouble.missed,
-                dropped: i.fifo.dropped,
-                starved: i.fifo.starved,
-                slack: trouble.slack,
-            }
+            i.trouble.health(
+                &i.endpoint,
+                api::Direction::Output,
+                i.packet,
+                i.stream.frames(),
+            )
         });
 
         let outputs = self.outputs.iter().filter(|o| !o.lost).map(|o| {
-            let trouble = o.trouble;
-
-            api::DeviceHealth {
-                device: o.endpoint.clone(),
-                // As above: a render endpoint publishes a `Sink`, and a sink is
-                // something you play into, so it is `Input`.
-                direction: api::Direction::Input,
-                period: u32::try_from(o.packet).unwrap_or(u32::MAX),
-                buffer: o.stream.frames(),
-                short: trouble.short,
-                late: trouble.late,
-                discontinuities: 0,
-                missed: 0,
-                dropped: o.fifo.dropped,
-                starved: o.fifo.starved,
-                slack: trouble.slack,
-            }
+            o.trouble.health(
+                &o.endpoint,
+                api::Direction::Input,
+                o.packet,
+                o.stream.frames(),
+            )
         });
 
         inputs.chain(outputs).collect()
     }
 
-    /// What the FIFOs have had to throw away and invent, per side.
+    /// What every endpoint has been through since this was last asked, summed
+    /// per side, and noted as reported.
+    ///
+    /// **Per endpoint and then summed, never the other way round.** Each
+    /// endpoint keeps its own record and its own note of where that record
+    /// stood at the last ask, both of which travel with it across a repatch —
+    /// so the answer is exactly what climbed, whether the set was rebuilt in
+    /// between, an endpoint left it, or one was reopened. A desk-wide total
+    /// differenced against a desk-wide copy could not say that: the copy was
+    /// reset with the set and the totals were not, so every repatch folded the
+    /// whole history in again, and a device leaving took its share of the total
+    /// with it and masked what the rest climbed by until they caught up.
     ///
     /// **Per side, because the two sides are different faults with different
     /// remedies.** A capture FIFO that filled is a device delivering faster than
     /// the desk consumes; a render FIFO that ran dry is the device asking for
     /// audio and being given silence, which is the one of these anybody *hears*.
-    /// Summed together, as they were, a render endpoint's numbers were reported
-    /// under a reading whose own words are "a capture device's clock" — so the
-    /// panel named the wrong side of the desk for half the faults it could show.
-    pub(super) fn faults(&self) -> Faults {
-        Faults {
-            input_dropped: self.inputs.iter().map(|i| i.fifo.dropped).sum(),
-            input_starved: self.inputs.iter().map(|i| i.fifo.starved).sum(),
-            output_dropped: self.outputs.iter().map(|o| o.fifo.dropped).sum(),
-            output_starved: self.outputs.iter().map(|o| o.fifo.starved).sum(),
-            input_discontinuities: self.inputs.iter().map(|i| i.trouble.discontinuities).sum(),
-            input_missed: self.inputs.iter().map(|i| i.trouble.missed).sum(),
-            output_short: self.outputs.iter().map(|o| o.trouble.short).sum(),
-            output_late: self.outputs.iter().map(|o| o.trouble.late).sum(),
-        }
-    }
-}
+    /// See how [`super::AudioBackend`] folds each into the desk's window.
+    ///
+    /// A lost endpoint is asked like any other: what it went through before it
+    /// went is still what the desk went through.
+    pub(super) fn drain_trouble(&mut self) -> Drained {
+        let mut drained = Drained::default();
 
-/// What the FIFOs on each side of the desk have had to throw away and invent.
-///
-/// Running totals, and they can *fall*: a FIFO goes away with the endpoint it
-/// stood in front of, so a drop is a device leaving rather than a fault being
-/// undone. See how [`super::AudioBackend`] folds them into a window.
-///
-/// Named for what they *are* rather than for drift, which is only one of the
-/// things that produces them — and not, on the evidence, the commonest. See
-/// [`Drift`] for the loop that corrects real drift; reaching these counters
-/// means that loop was not what was needed.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Faults {
-    /// Frames a capture FIFO threw away because it filled: that device is
-    /// running ahead of the desk.
-    pub(super) input_dropped: u64,
-    /// Frames a capture FIFO invented because it ran dry: that device is running
-    /// behind.
-    pub(super) input_starved: u64,
-    /// Frames a render FIFO threw away because it filled, which is the mixer
-    /// having run ahead of the device. `ready_for`'s output half exists to stop
-    /// this, so a count here is that guard having been outrun.
-    pub(super) output_dropped: u64,
-    /// Frames a render FIFO could not supply when the device asked. **The
-    /// audible one**: what the device played instead was whatever the driver
-    /// puts in an unfilled buffer.
-    ///
-    /// **Unreachable in this backend, and left here to say so.**
-    /// [`Endpoints::pump_out`] only ever asks the FIFO for what it holds, so the
-    /// drain is never short and this never climbs. What the device was not given
-    /// is [`Faults::output_short`], which is the same fault measured where it can
-    /// actually be seen.
-    pub(super) output_starved: u64,
-    /// Packets a capture endpoint reported as discontinuous: frames the engine
-    /// overwrote before livemix read them. See [`Stream::capture`].
-    pub(super) input_discontinuities: u64,
-    /// Cycles a capture endpoint had no whole block for. See [`Trouble::missed`].
-    ///
-    /// **Not added to the desk's health here**, unlike everything else in this
-    /// type: the mixer is already told, through [`Delivery::Missed`], and counts
-    /// it as an input xrun on the port the endpoint feeds. Counted anyway
-    /// because *which device* is not something the mixer's own counter can say,
-    /// and that is the reading this whole exercise is for.
-    pub(super) input_missed: u64,
-    /// Frames a render endpoint will be short of by its next wake. See
-    /// [`Trouble::short`].
-    pub(super) output_short: u64,
-    /// Wakes at which a render endpoint had already run dry. See
-    /// [`Trouble::late`].
-    pub(super) output_late: u64,
+        for input in &mut self.inputs {
+            drained.inputs.add(input.trouble.since(input.reported));
+            input.reported = input.trouble;
+        }
+
+        for output in &mut self.outputs {
+            drained.outputs.add(output.trouble.since(output.reported));
+            output.reported = output.trouble;
+        }
+
+        drained
+    }
 }
 
 /// How many frames one endpoint moves at a time, falling back to the cycle's own
@@ -1628,7 +1736,7 @@ impl Transport for Endpoints {
             let limit = pacing::bound(duration, output.packet);
 
             interleave(interleaved, duration, &output.blocks, output.channels);
-            output.fifo.push(interleaved, limit);
+            output.trouble.dropped += output.fifo.push(interleaved, limit);
 
             // Left silent for the next cycle rather than emptied and grown back
             // to the same length: `mix_into` sums onto what is there, so the
@@ -1689,7 +1797,7 @@ impl Transport for Endpoints {
 
             // Measured before the read, since reading is what changes it.
             let ratio = input.drift.ratio(input.fifo.frames());
-            input
+            input.trouble.starved += input
                 .fifo
                 .take_resampled(duration, ratio, &mut input.blocks);
         }
@@ -2390,10 +2498,58 @@ mod tests {
         fifo.push(&[1.0, 2.0], 16);
 
         let mut blocks = vec![vec![0.0; 4]];
-        fifo.take_resampled(4, 1.0, &mut blocks);
+        let starved = fifo.take_resampled(4, 1.0, &mut blocks);
 
         assert_eq!(blocks[0], [1.0, 2.0, 2.0, 2.0]);
-        assert!(fifo.starved > 0, "a short read went uncounted");
+        assert!(starved > 0, "a short read went uncounted");
+    }
+
+    /// **A reading is what climbed since the last one, and a record survives
+    /// the set being rebuilt.** The desk's window used to be fed from a
+    /// desk-wide total differenced against a desk-wide copy, and the copy was
+    /// reset with every repatch while the FIFO's totals were not — so the whole
+    /// history of every carried endpoint was folded in again each time. The
+    /// record and its note of what was last reported now travel together, and
+    /// the difference is taken per endpoint.
+    #[test]
+    fn a_reading_is_only_what_climbed_since_the_last_one() {
+        use super::Trouble;
+
+        let mut trouble = Trouble::default();
+        trouble.dropped = 40;
+        trouble.missed = 3;
+        trouble.had(12);
+
+        let mut reported = Trouble::default();
+
+        // The first reading is everything so far.
+        let first = trouble.since(reported);
+        assert_eq!(first.dropped, 40);
+        assert_eq!(first.missed, 3);
+        assert_eq!(first.slack, Some(12));
+        reported = trouble;
+
+        // Nothing moved, so there is nothing to say — not the history again.
+        assert!(trouble.since(reported).is_quiet());
+
+        // And only the climb is reported once something does move; the slack
+        // is a state, so it is carried rather than differenced.
+        trouble.dropped += 5;
+        trouble.had(4);
+
+        let next = trouble.since(reported);
+        assert_eq!(next.dropped, 5);
+        assert_eq!(next.missed, 0);
+        assert_eq!(next.slack, Some(4));
+        assert!(!next.is_quiet());
+
+        // Summing two endpoints adds the counts and keeps the worse slack.
+        let mut side = Trouble::default();
+        side.add(first);
+        side.add(next);
+        assert_eq!(side.dropped, 45);
+        assert_eq!(side.missed, 3);
+        assert_eq!(side.slack, Some(4));
     }
 
     /// **Reading faster consumes faster, which is the whole mechanism.** A ratio
@@ -2592,14 +2748,11 @@ mod tests {
     fn the_bound_is_held_by_dropping_the_oldest() {
         let mut fifo = Fifo::new(1, 2);
 
-        fifo.push(&[1.0, 2.0, 3.0, 4.0], 4);
+        assert_eq!(fifo.push(&[1.0, 2.0, 3.0, 4.0], 4), 0);
         assert_eq!(fifo.frames(), 4);
-        assert_eq!(fifo.dropped, 0);
 
-        fifo.push(&[5.0, 6.0], 4);
-
+        assert_eq!(fifo.push(&[5.0, 6.0], 4), 2, "two frames should have gone");
         assert_eq!(fifo.frames(), 4);
-        assert_eq!(fifo.dropped, 2);
 
         let mut out = vec![0.0; 4];
         fifo.drain_into(4, &mut out);
@@ -2852,7 +3005,7 @@ mod tests {
         // starved for every frame of every cycle, which is the one way this can
         // pass while moving no audio at all.
         if captures {
-            let starved = endpoints.faults().input_starved;
+            let starved = endpoints.drain_trouble().inputs.starved;
 
             assert!(
                 starved < (cycles * duration) as u64,
