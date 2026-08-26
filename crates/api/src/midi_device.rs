@@ -1,0 +1,254 @@
+//! One MIDI device this desk has been told about.
+//!
+//! # Named by a rule, not by an identifier
+//!
+//! A control surface lives on a cable. Unplug it and plug it back in and the
+//! graph gives it a new node with new identifiers — so anything that named it by
+//! one of those would have to be set up again every time somebody moved a desk.
+//! What survives is what the object *says about itself*, which is exactly what
+//! [`Rule`] was written for, and which the rules window already edits.
+//!
+//! So a device here is a rule and what to do with what it sends. It has an
+//! identifier of its own, but that names *the naming* rather than the hardware:
+//! it is what a stored row is keyed by, and it is drawn at random for the reason
+//! every other stored identifier is.
+//!
+//! # A device that is not there is still a device
+//!
+//! Nothing here is a live object. A row whose rule currently matches nothing is
+//! a device that is unplugged, and it stays in the list — greyed on the surface
+//! — because that is the whole point of naming one by rule. Pruning it would be
+//! the mixer forgetting a control surface because somebody coiled the cable.
+
+use core::fmt;
+use core::str::FromStr;
+
+use musli::{Decode, Encode};
+
+use crate::{ConfigField, ConfigKey, ConfigScope, MidiDeviceId, Rule, Value, ValueExt, is_default};
+
+/// Bumped only if the shape changes incompatibly. An unrecognized version reads
+/// as nothing rather than as a half-understood device: a control surface livemix
+/// has misread is one sending a mixer messages nobody asked for.
+const VERSION: u32 = 1;
+
+/// What livemix does with what a device sends.
+#[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum MidiRole {
+    /// A control surface: its messages drive mappings, and it is never a strip.
+    ///
+    /// This is the "global" device the mixer as a whole listens to. livemix
+    /// links it to a port of its own that is not on the desk — see the note on
+    /// the settings page — so naming it is the whole gesture.
+    #[default]
+    Surface,
+    /// An instrument, or anything else that is simply a source of MIDI: it is
+    /// patched to a MIDI channel like any other node, and livemix has no opinion
+    /// about what is on it.
+    ///
+    /// Named all the same, so that the channel it is patched to comes back to
+    /// the same device after a replug. That is the routing side's business
+    /// rather than this one's; what is stored here is only that the device is
+    /// known.
+    Port,
+}
+
+impl MidiRole {
+    /// Every role, in the order the settings page offers them.
+    pub const ALL: [MidiRole; 2] = [MidiRole::Surface, MidiRole::Port];
+
+    /// A short, stable word for the role.
+    pub fn short(self) -> &'static str {
+        match self {
+            MidiRole::Surface => "surface",
+            MidiRole::Port => "port",
+        }
+    }
+}
+
+impl fmt::Display for MidiRole {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.short())
+    }
+}
+
+impl FromStr for MidiRole {
+    type Err = ();
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "surface" => Ok(MidiRole::Surface),
+            "port" => Ok(MidiRole::Port),
+            _ => Err(()),
+        }
+    }
+}
+
+/// JSON envelope for [`MidiDevice`].
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+struct Stored<'de> {
+    version: u32,
+    /// What names the device, in the language [`Rule`] is written in — the same
+    /// text the rules window edits, so a device named here and a link named
+    /// there are one vocabulary.
+    #[musli(default, skip_encoding_if = is_default)]
+    rule: Option<&'de str>,
+    /// What it is called on the settings page. Absent is a device nobody has
+    /// renamed, which is drawn by what the graph calls it instead.
+    #[musli(default, skip_encoding_if = is_default)]
+    name: Option<&'de str>,
+    #[musli(default, skip_encoding_if = is_default)]
+    role: MidiRole,
+}
+
+/// One device this desk listens to, and as what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MidiDevice {
+    /// What names it. A rule that matches nothing is a device that is not
+    /// plugged in, which is a state rather than an error.
+    pub rule: Rule,
+    /// What to call it, or `None` to use whatever the graph calls it.
+    pub name: Option<String>,
+    pub role: MidiRole,
+}
+
+impl MidiDevice {
+    /// Where devices are stored: globally, because which hardware the mixer
+    /// listens to is a fact about the machine rather than about who is looking
+    /// at it. Two browsers on two screens are one desk with one control surface.
+    pub const SCOPE: ConfigScope = ConfigScope::Global;
+
+    /// The key one device is stored under: `midi-device[0x1f]`.
+    ///
+    /// Beside the type it belongs to rather than among the key builders in
+    /// `config_field`, because unlike those this one has a payload type to sit
+    /// with: a window key is a key and nothing else, and this is one of a pair
+    /// with [`MidiDevice::decode`].
+    pub fn key(id: MidiDeviceId) -> ConfigKey {
+        ConfigKey::field(ConfigField::MidiDevice).with_id(id.into())
+    }
+
+    /// Which device a key names, if it names one at all. The inverse of
+    /// [`MidiDevice::key`].
+    pub fn id_of(key: &ConfigKey) -> Option<MidiDeviceId> {
+        match key.as_slice() {
+            [
+                crate::ConfigSegment::Field(ConfigField::MidiDevice),
+                crate::ConfigSegment::Id(id),
+            ] => Some((*id).into()),
+            _ => None,
+        }
+    }
+
+    /// Read one back, or `None` for a row this build cannot understand.
+    pub fn decode(value: &Value) -> Option<Self> {
+        let stored: Stored<'_> = value.decode()?;
+
+        if stored.version != VERSION {
+            return None;
+        }
+
+        // A device with no rule names nothing, which is not a device: it would
+        // sit in the list matching everything or nothing depending on how the
+        // matcher happened to read an empty expression, and neither is a thing
+        // anybody asked for.
+        let rule = Rule::parse(stored.rule?).ok()?;
+
+        Some(Self {
+            rule,
+            name: stored.name.map(str::to_owned),
+            role: stored.role,
+        })
+    }
+
+    pub fn encode(&self) -> Option<Value> {
+        let rule = self.rule.to_string();
+
+        crate::value_of(&Stored {
+            version: VERSION,
+            rule: Some(rule.as_str()),
+            name: self.name.as_deref(),
+            role: self.role,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device() -> MidiDevice {
+        MidiDevice {
+            rule: Rule::parse("node.name ~ \"^Launchkey\"").unwrap(),
+            name: Some("Keys".to_owned()),
+            role: MidiRole::Surface,
+        }
+    }
+
+    /// **A device survives being written down and read back**, rule and all.
+    /// The rule is the part that matters: it is what makes unplugging the cable
+    /// and plugging it back in the same device, and a rule that did not
+    /// round-trip would be a control surface that forgets itself on a restart.
+    #[test]
+    fn a_device_round_trips_through_its_row() {
+        let value = device().encode().unwrap();
+        assert_eq!(MidiDevice::decode(&value), Some(device()));
+    }
+
+    /// A row with no rule in it is not a device.
+    ///
+    /// It would match everything or nothing depending on how an empty expression
+    /// were read, and a control surface that matched everything is every MIDI
+    /// message on the machine driving the mixer.
+    #[test]
+    fn a_row_naming_nothing_is_not_a_device() {
+        let value = crate::value_of(&Stored {
+            version: VERSION,
+            rule: None,
+            name: Some("Keys"),
+            role: MidiRole::Surface,
+        })
+        .unwrap();
+
+        assert_eq!(MidiDevice::decode(&value), None);
+    }
+
+    /// A row from a build this one does not understand reads as nothing rather
+    /// than as a half-understood device: a surface livemix has misread is one
+    /// sending the mixer messages nobody asked for.
+    #[test]
+    fn a_row_from_another_build_is_not_half_read() {
+        let value = crate::value_of(&Stored {
+            version: VERSION + 1,
+            rule: Some("node.name = \"x\""),
+            name: None,
+            role: MidiRole::Surface,
+        })
+        .unwrap();
+
+        assert_eq!(MidiDevice::decode(&value), None);
+    }
+
+    /// The role defaults to the one that does something. A row written before
+    /// roles existed, or one whose role this build has no word for, is a device
+    /// somebody named on purpose — and naming one is what asking livemix to
+    /// listen to it *is*.
+    #[test]
+    fn a_device_with_no_role_is_a_surface() {
+        assert_eq!(MidiRole::default(), MidiRole::Surface);
+
+        let value = crate::value_of(&Stored {
+            version: VERSION,
+            rule: Some("node.name = \"x\""),
+            name: None,
+            role: MidiRole::default(),
+        })
+        .unwrap();
+
+        assert_eq!(MidiDevice::decode(&value).unwrap().role, MidiRole::Surface);
+    }
+}

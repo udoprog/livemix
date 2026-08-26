@@ -77,6 +77,9 @@ pub mod fader;
 mod control;
 pub use self::control::{ControlAddress, StripControl};
 
+mod midi_device;
+pub use self::midi_device::{MidiDevice, MidiRole};
+
 api::define! {
     pub type UpdateState;
     impl Endpoint for UpdateState {
@@ -901,6 +904,15 @@ id! {
     /// looked at from more than one screen, and a surface numbered one past the
     /// highest is two browsers each taking the other's arrangement for its own.
     pub struct SurfaceId;
+    /// One MIDI device this desk has been told about: a rule naming it, and
+    /// what livemix does with what it sends.
+    ///
+    /// Opaque and drawn at random for the reason a [`SurfaceId`] is, and for one
+    /// of its own: a device is *named by a rule* rather than by anything the
+    /// graph hands out, precisely so that unplugging it and plugging it back in
+    /// is the same device. An identifier derived from what the graph currently
+    /// calls it would undo that on the first replug.
+    pub struct MidiDeviceId;
     /// One box of the workspace that several windows take turns in.
     ///
     /// A region is *found* rather than stored (it is the set of windows naming

@@ -301,6 +301,13 @@ fields! {
     // a reason to restate every other surface the session has. A new word rather
     // than a reuse: nothing else here means a grid of borrowed controls.
     Surface = "surface",
+    // One MIDI device this desk has been told about, addressed by its
+    // identifier: `midi-device[0x1f]`. A row per device for the reason a window
+    // has one — naming a second control surface is not a reason to restate the
+    // first — and global rather than session-scoped, because which hardware the
+    // mixer listens to is a fact about the machine rather than about who is
+    // looking at it.
+    MidiDevice = "midi-device",
     // Where recorded audio is kept. Global rather than session-scoped: every
     // session is looking at the same tape, and where it is written is the
     // machine's business. Plural because it names the whole store rather than
