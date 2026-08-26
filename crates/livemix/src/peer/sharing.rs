@@ -44,7 +44,6 @@ use crate::shared::SharedState;
 pub(super) struct Made {
     pub(super) device: MidiDeviceId,
     pub(super) name: String,
-    pub(super) surface: bool,
     pub(super) feedback: bool,
     pub(super) driven_by: Option<MachineId>,
 }
@@ -133,7 +132,6 @@ impl Sharing {
                 machine,
                 device: MidiDeviceId::new(advert.device.get()),
                 name: advert.name.to_owned(),
-                surface: advert.surface,
                 feedback: advert.feedback,
                 driven_by: advert.driven_by.map(super::machine_of),
             })
@@ -186,7 +184,10 @@ fn made(shared: &SharedState<'_>) -> Vec<Made> {
     let mut made = shared
         .midi_devices()
         .into_iter()
-        .filter(|(_, device)| device.advertise)
+        // **Only a surface.** An instrument crossing a link is what wiring is
+        // for, and one shared this way would arrive with an identity and
+        // nowhere to be. See `api::Subscription`.
+        .filter(|(_, device)| device.advertise && device.role == api::MidiRole::Surface)
         .map(|(id, device)| Made {
             device: id,
             // What this desk calls it, falling back to what names it: a device
@@ -196,7 +197,6 @@ fn made(shared: &SharedState<'_>) -> Vec<Made> {
                 .name
                 .clone()
                 .unwrap_or_else(|| device.rule.to_string()),
-            surface: device.role == api::MidiRole::Surface,
             // Nothing to drive is nothing to claim, and a device with no motors
             // must not offer a press that would do nothing.
             feedback: device.feedback,
@@ -233,7 +233,6 @@ pub(super) fn shared_wire(made: &[Made]) -> peer::Advertised<'_> {
             .map(|made| peer::Advert {
                 device: peer::DeviceId::new(made.device.get()),
                 name: &made.name,
-                surface: made.surface,
                 feedback: made.feedback,
                 driven_by: made.driven_by.map(super::machine),
             })

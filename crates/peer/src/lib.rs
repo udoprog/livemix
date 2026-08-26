@@ -421,10 +421,14 @@ pub struct Offers<'de> {
 /// One device this end is sharing.
 ///
 /// **A device, not a stream.** What crosses for one of these keeps its identity:
-/// the far end holds it in the same list its own devices are in, gives it a
-/// role, and learns mappings against it — which is the whole reason sharing
-/// exists beside wiring. A wire carries the events and nothing about where they
-/// came from, and nothing can be learned against a wire.
+/// the far end holds it in the same list its own devices are in and learns
+/// mappings against it — which is the whole reason sharing exists beside wiring.
+/// A wire carries the events and nothing about where they came from, and nothing
+/// can be learned against a wire.
+///
+/// Only a control surface is ever one of these. An instrument crossing a link is
+/// what a wire is for: its notes are a signal, and a signal has somewhere to
+/// arrive already.
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct Advert<'de> {
@@ -437,14 +441,6 @@ pub struct Advert<'de> {
     /// What the sharing end calls it, which is what the far end draws. A label:
     /// what is keyed by is the pair above.
     pub name: &'de str,
-    /// Whether it is a control surface over there rather than an instrument.
-    ///
-    /// Carried because it is what the far end would otherwise have to guess, and
-    /// guessing wrongly puts a keyboard in the list of things the mixer answers
-    /// to. What the far end does with it is still the far end's: a shared device
-    /// is given a role there like a local one, and this is only what it arrives
-    /// suggesting.
-    pub surface: bool,
     /// Whether it has anything to be told — motorised faders, lit buttons.
     ///
     /// `false` is a device nothing may drive, so a subscriber does not offer to

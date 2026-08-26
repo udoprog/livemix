@@ -933,7 +933,15 @@ impl Component for Settings {
 
                 match listening {
                     true => {
-                        let Some(payload) = api::Subscription::default().encode() else {
+                        let subscription = api::Subscription {
+                            // Drawn here, and this desk's own: everything
+                            // downstream names a device by it, and the sharing
+                            // machine's number is not a name this one can use.
+                            local: api::MidiDeviceId::new(crate::ui::random_u64()),
+                            driving: false,
+                        };
+
+                        let Some(payload) = subscription.encode() else {
                             return false;
                         };
 
@@ -950,17 +958,14 @@ impl Component for Settings {
             // Asking is not having: which machine drives a device is the sharing
             // end's answer, and this only says that this one would like to. What
             // is drawn is what came back.
-            Msg::Drive(machine, device, driving) => {
-                let key = api::Subscription::key(machine, device);
-
-                let Some(payload) = api::Subscription { driving }.encode() else {
+            Msg::Drive(machine, device, driving) => self.edit_subscription(machine, device, |s| {
+                if s.driving == driving {
                     return false;
-                };
+                }
 
-                self.global
-                    .set_config(key, payload, api::Subscription::SCOPE);
+                s.driving = driving;
                 true
-            }
+            }),
             Msg::SetMidiAdvertise(id, advertise) => self.edit_midi_device(id, |device| {
                 if device.advertise == advertise {
                     return false;
@@ -2557,12 +2562,16 @@ impl Settings {
                 }
             });
 
-            // On either role, unlike feedback: what a machine on the far end of
-            // a link may listen to is a question about the device rather than
-            // about what this desk does with it. A port advertised is a keyboard
-            // another mixer can take as a source; a surface advertised is one
-            // another mixer can be driven from.
-            let advertise = {
+            // Only on a surface, and for a different reason than feedback is: a
+            // shared device arrives with its identity on it, which is the one
+            // form a mapping can be learned against, and that is what sharing is
+            // *for*. An instrument crossing a link is what wiring is for — its
+            // notes are a signal, and a signal has somewhere to arrive already.
+            //
+            // Held through a role change rather than cleared, for the reason
+            // feedback is held: switching a device to a port and back is not
+            // changing your mind about who may listen to it.
+            let advertise = (device.role == api::MidiRole::Surface).then(|| {
                 let on = device.advertise;
                 let toggle = link.callback(move |_: MouseEvent| Msg::SetMidiAdvertise(id, !on));
 
@@ -2577,7 +2586,7 @@ impl Settings {
                         {self.l10n.text("midi-advertise")}
                     </button>
                 }
-            };
+            });
 
             let roles = api::MidiRole::ALL.into_iter().map(|which| {
                 let role = role.clone();
@@ -2702,6 +2711,45 @@ impl Settings {
                 }
             </div>
         }
+    }
+
+    /// One editor for every field of a subscription, for the reason
+    /// [`Self::edit_midi_device`] is one: read the row back, move one thing,
+    /// write the whole row. Answers whether anything moved, so a press that
+    /// changes nothing is not a write and not a redraw.
+    ///
+    /// A row that is not there is not written: taking a device up is the press
+    /// above, and moving a field of something nobody has taken up would put a
+    /// subscription there by a side door.
+    fn edit_subscription(
+        &self,
+        machine: api::MachineId,
+        device: api::MidiDeviceId,
+        edit: impl FnOnce(&mut api::Subscription) -> bool,
+    ) -> bool {
+        let key = api::Subscription::key(machine, device);
+
+        let Some(mut subscription) = self
+            .global
+            .configs()
+            .borrow()
+            .get(&key)
+            .and_then(api::Subscription::decode)
+        else {
+            return false;
+        };
+
+        if !edit(&mut subscription) {
+            return false;
+        }
+
+        let Some(payload) = subscription.encode() else {
+            return false;
+        };
+
+        self.global
+            .set_config(key, payload, api::Subscription::SCOPE);
+        true
     }
 
     /// What this machine *is*, as the machines it is joined to know it.

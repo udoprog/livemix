@@ -250,7 +250,9 @@ impl SharedState<'_> {
         let shared = self
             .midi_devices()
             .into_iter()
-            .filter(|(_, device)| device.advertise && device.feedback)
+            .filter(|(_, device)| {
+                device.advertise && device.feedback && device.role == MidiRole::Surface
+            })
             .map(|(id, _)| id)
             .collect::<Vec<_>>();
 

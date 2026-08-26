@@ -7281,10 +7281,6 @@ pub struct SharedDevice {
     pub device: MidiDeviceId,
     /// What that machine calls it, which is what this one draws.
     pub name: String,
-    /// Whether it is a control surface over there rather than an instrument.
-    /// What it is *here* is this machine's to say; this is what it arrived
-    /// suggesting.
-    pub surface: bool,
     /// Whether it has anything to be told, and so whether driving it is
     /// something to offer at all.
     pub feedback: bool,

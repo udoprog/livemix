@@ -132,12 +132,16 @@ pub struct MidiDevice {
     pub feedback: bool,
     /// Whether any machine on the far end of any link may listen to this device.
     ///
-    /// **Not a route, and the difference is the whole reason both exist.**
-    /// Wiring a MIDI port to a peer is a push to one named destination, and what
+    /// **Not a wire, and the difference is the whole reason both exist.** Wiring
+    /// a MIDI port to a peer is a push to one named destination, and what
     /// arrives is a *signal* — the events, and nothing about where they came
     /// from. This says instead that whoever wants it may subscribe, and what
     /// arrives is a *device*: the events with the identity still on them, which
     /// is the only form a mapping can be learned against.
+    ///
+    /// So it means something only on a [`MidiRole::Surface`]. An instrument
+    /// crossing a link is what a wire is for; one shared this way would arrive
+    /// with an identity and nowhere to be.
     ///
     /// It names no peer and no destination, which is what makes it
     /// one-to-many: two mixers listening to one control surface is the monitor

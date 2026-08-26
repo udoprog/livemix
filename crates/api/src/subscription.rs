@@ -11,6 +11,16 @@
 //! here, and what is on the wire is the two ends restating both while a link is
 //! up.
 //!
+//! # Only a control surface is shared
+//!
+//! A shared device arrives with its identity on it, which is the one form a
+//! mapping can be learned against — and that is the whole reason sharing exists
+//! beside wiring. An *instrument* crossing a link is what wiring is for: its
+//! notes are a signal, and a signal has somewhere to arrive already. So there is
+//! no role to choose here: what a shared device is here is what it is over
+//! there, because the only kind that crosses this way is the kind that drives a
+//! mixer.
+//!
 //! # A device that is not currently shared is still subscribed
 //!
 //! A subscription outlives the link, exactly as a [`Rule`](crate::Rule) naming an
@@ -34,13 +44,28 @@ const VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
+    /// What *this* desk knows the device by; see [`Subscription::local`].
+    #[musli(default, skip_encoding_if = crate::is_default)]
+    local: Option<MidiDeviceId>,
     #[musli(default, skip_encoding_if = crate::is_default)]
     driving: bool,
 }
 
 /// What this machine wants of one device on another.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Subscription {
+    /// What *this* desk knows the device by.
+    ///
+    /// **A name of its own, drawn here when the subscription is made**, and it
+    /// is what makes this item almost nothing to write. Everything downstream —
+    /// a mapping, a binding, the message that arrives and moves a fader — names
+    /// a [`MidiDeviceId`], so a shared device given one is a device like any
+    /// other from that point on and nothing below has to learn the word "peer".
+    ///
+    /// It cannot be the sharing machine's own number: two machines number theirs
+    /// separately, so a mapping keyed by that would answer to whichever of them
+    /// collided first.
+    pub local: MidiDeviceId,
     /// Whether this machine is asking to *drive* the device as well as hear it.
     ///
     /// **A separate thing to want, and only one machine may have it.** Hearing a
@@ -94,7 +119,11 @@ impl Subscription {
             return None;
         }
 
+        // A subscription with no local name is not one: everything downstream
+        // names a device by it, so a row without it is a device nothing could
+        // deliver to.
         Some(Self {
+            local: stored.local?,
             driving: stored.driving,
         })
     }
@@ -102,6 +131,7 @@ impl Subscription {
     pub fn encode(&self) -> Option<Value> {
         crate::value_of(&Stored {
             version: VERSION,
+            local: Some(self.local),
             driving: self.driving,
         })
     }
@@ -115,7 +145,10 @@ mod tests {
     /// about.
     #[test]
     fn a_subscription_round_trips_through_its_row() {
-        let subscription = Subscription { driving: true };
+        let subscription = Subscription {
+            local: MidiDeviceId::new(0x2c),
+            driving: true,
+        };
 
         let value = subscription.encode().unwrap();
         assert_eq!(Subscription::decode(&value), Some(subscription));
@@ -148,7 +181,24 @@ mod tests {
     fn a_row_from_another_build_is_not_half_read() {
         let value = crate::value_of(&Stored {
             version: VERSION + 1,
+            local: Some(MidiDeviceId::new(1)),
             driving: true,
+        })
+        .unwrap();
+
+        assert_eq!(Subscription::decode(&value), None);
+    }
+
+    /// **A row with no local name is not a subscription.** Everything
+    /// downstream — a mapping, a binding, the message that moves a fader — names
+    /// a device by that, so a row without one is a device nothing could deliver
+    /// to and a list entry offering presses that would go nowhere.
+    #[test]
+    fn a_row_with_no_local_name_is_not_a_subscription() {
+        let value = crate::value_of(&Stored {
+            version: VERSION,
+            local: None,
+            driving: false,
         })
         .unwrap();
 
