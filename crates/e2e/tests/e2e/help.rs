@@ -1072,18 +1072,19 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
         );
     }
 
-    // And outside the block of names rather than in it: this side reads names
-    // first, so the presses are the leftmost thing on the row.
+    // Beside the block of names rather than in it, and on the side the ticks
+    // are: a press is about the run of ticks it stands next to, and this side
+    // reads names first, so it comes after the name it opens.
     for (cell, name) in acts.iter().zip(&names) {
         let cell = cell.rect().await?;
         let name = name.rect().await?;
 
         ensure!(
-            cell.x + cell.width <= name.x + 1.0,
-            "the press column reaches {}px and the names begin at {}px, so the \
+            name.x + name.width <= cell.x + 1.0,
+            "the names reach {}px and the press column begins at {}px, so the \
              presses are inside the names rather than beside them",
-            cell.x + cell.width,
-            name.x
+            name.x + name.width,
+            cell.x
         );
     }
 

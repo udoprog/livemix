@@ -219,20 +219,37 @@
     }
 }
 
-// **A column of presses, outside the block of names on whichever side of the
-// ticks that block is.** The patchbay's openers stood inside the name cell, so
-// where each of them was drawn was decided by whatever its own device is called
-// — and a name here is capped and wraps, so the run of them was a run of
-// presses scattered across the width of the column. What a column of controls
-// is read by is one edge to run a finger down, which is the same argument the
-// names themselves are set against one edge for.
+// **A column of presses, between the block of names and the ticks.** The
+// patchbay's openers stood inside the name cell, so where each of them was
+// drawn was decided by whatever its own device is called — and a name here is
+// capped and wraps, so the run of them was a run of presses scattered across
+// the width of the column. What a column of controls is read by is one edge to
+// run a finger down, which is the same argument the names themselves are set
+// against one edge for.
+//
+// Against the ticks rather than out at the edge, because a press is read as
+// being about the thing it stands beside and what it opens out is the run of
+// ticks next to it: to the right of the names where they lead the ticks, to the
+// left where they follow. That is where the other axis already puts it — a
+// column head's press stands at the *foot* of its band, which is that band's
+// own edge against the grid — and where the routing matrix puts it, at the end
+// of the name band nearest the ticks.
+//
+// **A column of the grid, drawn as part of the band.** It carries the node's
+// colour and paints the seam between itself and the name (see
+// `GraphLinks::matrix`), so what is read is one rectangle with a press at the
+// end of it, exactly as the other two are; being a cell of its own is what
+// keeps every press on one line down the matrix, where a press *inside* the
+// name cell stood wherever that device's name happened to end.
 //
 // Which column that is is written on the cell, since only the model knows how
-// many columns of names this matrix has; see `GraphLinks::matrix`. The cell
-// carries no colour: the run of names is the rectangle the node's colour draws,
-// and a press standing outside it is a press and not part of the name.
+// many columns of names this matrix has.
 .matrix-acts {
     align-items: center;
+
+    // Off the band's edge on the side the ticks are; on the other side the
+    // grid's own gap and the name cell's padding have already done it.
+    padding-inline-end: $padding-sm;
 }
 
 // **An effect on a line of the matrix is the slot its own strip's rail draws.**
@@ -574,6 +591,12 @@
 
     .matrix-corner {
         align-items: flex-start;
+    }
+
+    // The presses stand against the ticks, so on this side they are the near
+    // end of the band rather than the far one.
+    .matrix-acts {
+        padding-inline: $padding-sm 0;
     }
 }
 
