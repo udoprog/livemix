@@ -28,3 +28,10 @@ pub(crate) use self::messages::{MAX_MESSAGE, Messages, Receiver, Sender};
 
 #[allow(dead_code, reason = "reached once a link carries a port")]
 mod messages;
+
+// What a run of signal is numbered by, and what a gap in the numbering means.
+#[allow(dead_code, reason = "reached once a link carries a port")]
+mod stream;
+
+#[allow(unused_imports, reason = "reached once a link carries a port")]
+pub(crate) use self::stream::{Arriving, Sending, Stream};

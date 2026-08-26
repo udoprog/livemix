@@ -165,6 +165,42 @@ impl Sender {
         }
     }
 
+    /// Take a whole run of messages, as one arrived off a link.
+    ///
+    /// The run is framed exactly as this ring frames one, which is the point:
+    /// what crosses the wire is what is already in the buffer, so neither end
+    /// re-encodes a message it is only carrying. See [`peer::Frame`].
+    ///
+    /// Answers how many were dropped, which is what a ring too small for a burst
+    /// costs. Nothing is refused for the run being long: each message is offered
+    /// on its own, so a run that overruns loses its tail rather than all of it.
+    pub(crate) fn send_run(&mut self, run: &[u8]) -> u32 {
+        let mut dropped = 0;
+        let mut at = 0;
+
+        while let Some(header) = run.get(at..at + HEADER) {
+            let len = u16::from_le_bytes([header[0], header[1]]) as usize;
+            at += HEADER;
+
+            let Some(message) = run.get(at..at + len) else {
+                // A run that ends inside a message is a run this build cannot
+                // read the rest of: the framing is what says where the next one
+                // starts, so guessing would be reading the following messages
+                // out of somebody else's bytes.
+                dropped += 1;
+                break;
+            };
+
+            at += len;
+
+            if !self.send(message) {
+                dropped += 1;
+            }
+        }
+
+        dropped
+    }
+
     /// Messages this ring could not hold, and has not reported yet.
     pub(crate) fn take_dropped(&self) -> u32 {
         self.inner.dropped.swap(0, Ordering::Relaxed)
@@ -231,6 +267,27 @@ impl Receiver {
                 *byte = *self.inner.data[index].get();
             }
         }
+    }
+
+    /// Append everything waiting to `out`, framed as it is framed here.
+    ///
+    /// What goes on a link, and what a link hands to [`Sender::send_run`] at the
+    /// other end. Answers how many messages were taken, so a caller can tell a
+    /// run worth sending from an empty wakeup without looking at the bytes.
+    ///
+    /// `out` is grown as needed, which is allowed: this end of the handover is
+    /// the *network's*, and the audio thread is the other one.
+    pub(crate) fn take_run(&mut self, out: &mut Vec<u8>) -> usize {
+        let mut taken = 0;
+
+        self.drain(&mut |message| {
+            let len = message.len() as u16;
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(message);
+            taken += 1;
+        });
+
+        taken
     }
 
     /// Whether anything is waiting.
@@ -331,6 +388,67 @@ mod tests {
         let message = (0..MAX_MESSAGE).map(|n| n as u8).collect::<Vec<_>>();
         assert!(tx.send(&message));
         assert_eq!(drained(&mut rx), [message]);
+    }
+
+    /// **A run crosses a link and arrives as the same messages.** The wire form
+    /// and the ring's own framing are one shape on purpose, so neither end
+    /// re-encodes what it is only carrying — and this is what says the two
+    /// really are the same shape rather than two that happen to agree today.
+    #[test]
+    fn a_run_survives_the_round_trip() {
+        let (mut tx, mut rx) = Messages::with_bytes(1024);
+        let (mut far_tx, mut far_rx) = Messages::with_bytes(1024);
+
+        assert!(tx.send(&[0x90, 60, 100]));
+        assert!(tx.send(&[0xb0, 7, 64]));
+        assert!(tx.send(&[0x80, 60, 0]));
+
+        let mut run = Vec::new();
+        assert_eq!(rx.take_run(&mut run), 3);
+
+        assert_eq!(far_tx.send_run(&run), 0);
+
+        assert_eq!(
+            drained(&mut far_rx),
+            [vec![0x90, 60, 100], vec![0xb0, 7, 64], vec![0x80, 60, 0]],
+            "the far end did not get what was sent"
+        );
+    }
+
+    /// A wakeup with nothing to send says so, rather than sending an empty run:
+    /// a quiet link should cost nothing at all.
+    #[test]
+    fn an_empty_ring_is_an_empty_run() {
+        let (_tx, mut rx) = Messages::with_bytes(1024);
+
+        let mut run = Vec::new();
+        assert_eq!(rx.take_run(&mut run), 0);
+        assert!(run.is_empty());
+    }
+
+    /// **A run cut short is not read past.** The framing is what says where the
+    /// next message starts, so a truncated one is counted and the rest of the
+    /// buffer is left alone — reading on would be taking the following messages
+    /// out of somebody else's bytes.
+    #[test]
+    fn a_truncated_run_is_not_guessed_at() {
+        let (mut tx, mut rx) = Messages::with_bytes(1024);
+
+        assert!(tx.send(&[0x90, 60, 100]));
+        assert!(tx.send(&[0xb0, 7, 64]));
+
+        let mut run = Vec::new();
+        rx.take_run(&mut run);
+        run.truncate(run.len() - 1);
+
+        let (mut far_tx, mut far_rx) = Messages::with_bytes(1024);
+        assert_eq!(far_tx.send_run(&run), 1);
+
+        assert_eq!(
+            drained(&mut far_rx),
+            [vec![0x90, 60, 100]],
+            "the whole message before the cut should still arrive"
+        );
     }
 
     /// Two threads, which is what it is for: everything sent arrives, in order,

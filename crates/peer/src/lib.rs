@@ -210,11 +210,86 @@ impl fmt::Display for Refusal {
     }
 }
 
+/// One run of signal across a link.
+///
+/// **Opaque, and the offering end allocates it.** What a stream *is* — which
+/// port, going which way — is settled when it is offered; everything under that
+/// carries this and nothing else, so the path that moves signal never has to
+/// resolve a name. Two links between the same pair of machines have their own
+/// numbering, since a stream only means anything on the socket it was offered
+/// on.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(transparent)]
+#[repr(transparent)]
+pub struct StreamId(u32);
+
+impl StreamId {
+    #[inline]
+    pub const fn new(id: u32) -> Self {
+        Self(id)
+    }
+
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl fmt::Display for StreamId {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// What one stream carried over one wakeup.
+///
+/// # Why a run rather than a message
+///
+/// A note-on and the note-off after it are two messages and one gesture, and a
+/// frame each would be two round trips through every buffer on the way. What is
+/// sent is what accumulated since the last send, which on a quiet link is
+/// nothing at all and on a busy one is a chord.
+///
+/// # Why the messages are one buffer
+///
+/// Length-prefixed, back to back, exactly as the handover ring frames them —
+/// so what crosses the wire is what is already in the buffer and there is no
+/// per-message encode on the way out. A `Vec<Vec<u8>>` would be an allocation
+/// per message on a path whose whole purpose is not to have one.
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Frame<'de> {
+    /// Which stream this belongs to.
+    pub stream: StreamId,
+    /// How many runs have been sent on this stream, counting from one.
+    ///
+    /// **Not a timestamp.** What a receiver does with a gap is decide, and what
+    /// it cannot do is invent the missing messages — so this says *that*
+    /// something was lost and how much, which is what a counter is for and what
+    /// a clock is not: two machines' clocks disagree, and a link that tried to
+    /// reason about when a message was sent would be reasoning about that
+    /// disagreement instead.
+    pub seq: u64,
+    /// The messages, length-prefixed and back to back.
+    pub messages: &'de [u8],
+}
+
 api::define! {
     pub type Greet;
     impl Endpoint for Greet {
         impl<'de> Request for Hello<'de>;
         type Response<'de> = Greeting<'de>;
+    }
+
+    /// What a link carries, in the direction it is sent.
+    ///
+    /// A broadcast rather than a request, because signal is not asked for: it
+    /// arrives, and there is nothing to answer. A request per run would put a
+    /// round trip in the path of every chord.
+    pub type Signal;
+    impl Broadcast for Signal {
+        impl<'de> Event for Frame<'de>;
     }
 }
 

@@ -1,0 +1,167 @@
+//! One run of signal across a link, and what a gap in it means.
+//!
+//! # A counter, not a clock
+//!
+//! Two machines' clocks disagree, and a link that reasoned about *when* a
+//! message was sent would be reasoning about that disagreement. So what a frame
+//! carries is how many runs have gone before it, which answers the only question
+//! a receiver can act on: was anything lost, and how much.
+//!
+//! # What is done about a gap
+//!
+//! Nothing, and that is deliberate. The messages are gone and cannot be invented
+//! — a note-on that did not arrive is not something to synthesize, because the
+//! note-off that follows it *will* arrive and would then stop a note nothing
+//! started. What a gap gets is a count, which is what says a link is losing
+//! signal rather than that a desk is behaving strangely.
+//!
+//! The exception is what the panic is for: a gap on a MIDI stream may have taken
+//! a note-off with it, and the honest answer to "something was lost and it might
+//! have been the thing that stops a note" is a button somebody presses.
+
+use peer::StreamId;
+
+/// What has arrived on one stream, and what has not.
+#[derive(Debug, Default)]
+pub(crate) struct Arriving {
+    /// The sequence of the last run taken, or `None` before any.
+    last: Option<u64>,
+    /// Runs that never arrived, counted since this stream began.
+    lost: u64,
+    /// Runs that arrived after one further on had already been taken.
+    ///
+    /// Counted separately from a gap because they say different things: a gap is
+    /// signal that is missing, and this is signal that is *late* — which on a
+    /// stream carried over TCP cannot happen at all, and on one carried over
+    /// datagrams is the ordinary weather. Told apart here so that switching a
+    /// link to the second mode does not make the first mode's counter start
+    /// moving for a reason nobody could work out.
+    late: u64,
+}
+
+impl Arriving {
+    /// Take one run's sequence, answering whether it is one to act on.
+    ///
+    /// `false` for a run that arrives after a later one has already been taken:
+    /// its messages are older than what has already been played, and playing
+    /// them now would be a note-off arriving before the note it stops.
+    pub(crate) fn take(&mut self, seq: u64) -> bool {
+        let Some(last) = self.last else {
+            self.last = Some(seq);
+            return true;
+        };
+
+        if seq <= last {
+            self.late += 1;
+            return false;
+        }
+
+        // Everything between them never arrived. Counted rather than waited for:
+        // this is not a reassembly buffer, and a run held back for a
+        // predecessor that is never coming is a link that stops instead of one
+        // that loses a message.
+        self.lost += seq - last - 1;
+        self.last = Some(seq);
+        true
+    }
+
+    /// How many runs never arrived, and how many arrived too late, since the
+    /// last time this was asked.
+    pub(crate) fn take_faults(&mut self) -> (u64, u64) {
+        (
+            core::mem::take(&mut self.lost),
+            core::mem::take(&mut self.late),
+        )
+    }
+}
+
+/// What is being sent on one stream.
+#[derive(Debug, Default)]
+pub(crate) struct Sending {
+    seq: u64,
+}
+
+impl Sending {
+    /// The sequence for the next run.
+    ///
+    /// Counting from one, so that a receiver's first run is never mistaken for
+    /// the absence of one — and so that a stream restarted from zero is visible
+    /// as the gap it is rather than as a run that arrived twice.
+    pub(crate) fn next(&mut self) -> u64 {
+        self.seq += 1;
+        self.seq
+    }
+}
+
+/// Which stream a run belongs to, on which link.
+///
+/// A stream identifier is only meaningful on the socket it was offered on, so
+/// nothing keyed by one may be keyed by it alone: two links between the same
+/// pair of machines number their streams separately, and a table that forgot
+/// which link a stream was on would deliver one link's signal down the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Stream {
+    pub(crate) peer: api::PeerId,
+    pub(crate) stream: StreamId,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arriving, Sending};
+
+    /// Sequences count from one, so a receiver's first run is never mistaken
+    /// for the absence of one.
+    #[test]
+    fn a_stream_counts_from_one() {
+        let mut sending = Sending::default();
+
+        assert_eq!(sending.next(), 1);
+        assert_eq!(sending.next(), 2);
+    }
+
+    /// **A gap is counted and moved past.** The messages are gone and cannot be
+    /// invented: a note-on that never arrived must not be synthesized, or the
+    /// note-off that *does* arrive stops a note nothing started.
+    #[test]
+    fn a_gap_is_counted_and_the_run_is_still_taken() {
+        let mut arriving = Arriving::default();
+
+        assert!(arriving.take(1));
+        assert!(arriving.take(2));
+        assert_eq!(arriving.take_faults(), (0, 0));
+
+        // Three and four never came.
+        assert!(arriving.take(5));
+        assert_eq!(arriving.take_faults(), (2, 0));
+        assert_eq!(arriving.take_faults(), (0, 0), "it counted them twice");
+    }
+
+    /// **A run that arrives after a later one is not played.** Its messages are
+    /// older than what has already gone out, and a note-off arriving before the
+    /// note it stops is a note that never stops.
+    #[test]
+    fn a_late_run_is_refused_rather_than_reordered() {
+        let mut arriving = Arriving::default();
+
+        assert!(arriving.take(4));
+        assert!(!arriving.take(2));
+        assert!(!arriving.take(4), "the same run twice is one of them late");
+
+        assert_eq!(arriving.take_faults(), (0, 2));
+
+        // And the stream carries on from where it had got to.
+        assert!(arriving.take(5));
+        assert_eq!(arriving.take_faults(), (0, 0));
+    }
+
+    /// The first run taken sets where the stream is, whatever it is numbered:
+    /// a link that came up while the far end had been sending for an hour is
+    /// not an hour of lost signal.
+    #[test]
+    fn the_first_run_is_never_a_gap() {
+        let mut arriving = Arriving::default();
+
+        assert!(arriving.take(9_000));
+        assert_eq!(arriving.take_faults(), (0, 0));
+    }
+}
