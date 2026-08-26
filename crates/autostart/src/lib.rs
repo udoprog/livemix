@@ -137,15 +137,30 @@ impl Autostart {
         &self.id
     }
 
+    /// The rest of what a backend may want to say about the entry.
+    ///
+    /// **Which of these a backend reads is its own business**, and a platform
+    /// where none of them is read is not a mistake: a desktop entry is a name, a
+    /// comment and an icon, where the Windows registry value is a command filed
+    /// under an id and has nowhere to put any of the three. So they are
+    /// `allow(dead_code)` rather than `cfg`ed to the platforms that happen to
+    /// want them today — the vocabulary a backend is written against is the same
+    /// on every target, which is what lets `platform.rs` say a backend is two
+    /// functions and nothing else.
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
+    /// See [`Self::name`].
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn description(&self) -> &str {
         &self.description
     }
 
-    /// The icon to name, asked for now. See [`Self::with_icon`].
+    /// The icon to name, asked for now. See [`Self::with_icon`] and
+    /// [`Self::name`].
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn icon(&self) -> Option<String> {
         self.icon?()
     }
