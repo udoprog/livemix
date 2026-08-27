@@ -1772,7 +1772,7 @@ impl Plugins {
                     .key
                     .parse()
                     .ok()
-                    .map(|key| ControlAddress::Param(ctx.props().host, id, key).to_string())}
+                    .map(|key| ControlAddress::Param { host: ctx.props().host, plugin: id, key }.to_string())}
                 title={self.l10n.text("fx-gate-hint")}
                 {onclick}
             >
@@ -1957,11 +1957,14 @@ impl Plugins {
         // cannot happen for a shipped plugin — every descriptor key is a
         // `ConfigField`, which a test says out loud — and a plugin loaded later
         // is exactly the case worth being quiet about rather than panicking in.
-        let address = param
-            .key
-            .parse()
-            .ok()
-            .map(|key| ControlAddress::Param(ctx.props().host, id, key).to_string());
+        let address = param.key.parse().ok().map(|key| {
+            ControlAddress::Param {
+                host: ctx.props().host,
+                plugin: id,
+                key,
+            }
+            .to_string()
+        });
 
         if cycling {
             return html! {

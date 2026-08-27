@@ -1479,13 +1479,13 @@ mod tests {
         state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
 
-        let control = api::ControlAddress::Strip(
-            api::ControlStrip::Port {
+        let control = api::ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
                 direction: api::Direction::Input,
                 port,
             },
-            api::StripControl::Gain,
-        );
+            control: api::StripControl::Gain,
+        };
 
         // Learned the way somebody learns one: arm the control, turn the knob.
         state.arm_midi_learn(control);
@@ -1554,13 +1554,13 @@ mod tests {
         state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
 
-        let control = api::ControlAddress::Strip(
-            api::ControlStrip::Port {
+        let control = api::ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
                 direction: api::Direction::Input,
                 port,
             },
-            api::StripControl::Gain,
-        );
+            control: api::StripControl::Gain,
+        };
 
         state.arm_midi_learn(control);
         state.on_midi_message(device, &[0xb0, 7, 64]);
@@ -1624,13 +1624,13 @@ mod tests {
         state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
 
-        let control = api::ControlAddress::Strip(
-            api::ControlStrip::Port {
+        let control = api::ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
                 direction: api::Direction::Input,
                 port,
             },
-            api::StripControl::Gain,
-        );
+            control: api::StripControl::Gain,
+        };
 
         state.arm_midi_learn(control);
         state.on_midi_message(device, &[0xb0, 7, 127]);

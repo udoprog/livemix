@@ -626,7 +626,9 @@ impl TransportBar {
         )
         .icon("hand-raised")
         .address(
-            ControlAddress::Global(api::GlobalControl::MidiPanic),
+            ControlAddress::Global {
+                control: api::GlobalControl::MidiPanic,
+            },
             &self.global,
         )
         .onclick(ctx.link().callback(|_: MouseEvent| Msg::Panic))])

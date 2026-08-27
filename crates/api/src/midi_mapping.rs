@@ -230,13 +230,13 @@ mod tests {
     fn mapping() -> MidiMapping {
         MidiMapping {
             device: MidiDeviceId::new(0x1f),
-            control: ControlAddress::Strip(
-                ControlStrip::Port {
+            control: ControlAddress::Strip {
+                strip: ControlStrip::Port {
                     direction: Direction::Input,
                     port: PortId::new(12),
                 },
-                StripControl::Gain,
-            ),
+                control: StripControl::Gain,
+            },
             trigger: Trigger {
                 channel: 2,
                 controller: 7,
@@ -259,13 +259,13 @@ mod tests {
     /// would move nothing. Both read as nothing rather than as half a row.
     #[test]
     fn a_mapping_missing_either_half_is_dropped() {
-        let address = ControlAddress::Strip(
-            ControlStrip::Port {
+        let address = ControlAddress::Strip {
+            strip: ControlStrip::Port {
                 direction: Direction::Input,
                 port: PortId::new(12),
             },
-            StripControl::Gain,
-        )
+            control: StripControl::Gain,
+        }
         .to_string();
 
         for (device, control) in [(None, Some(address.as_str())), (Some("31"), None)] {

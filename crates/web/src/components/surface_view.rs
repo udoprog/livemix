@@ -777,26 +777,26 @@ mod tests {
     }
 
     fn gain(port: u64) -> ControlAddress {
-        ControlAddress::Strip(
-            ControlStrip::Port {
+        ControlAddress::Strip {
+            strip: ControlStrip::Port {
                 direction: Direction::Input,
                 port: PortId::new(port),
             },
-            StripControl::Gain,
-        )
+            control: StripControl::Gain,
+        }
     }
 
     /// A control worth one square, where a gain is worth two rows. Half of what
     /// is asserted below is about *where* things land, and a fader landing at
     /// its own size is the other half.
     fn mute(port: u64) -> ControlAddress {
-        ControlAddress::Strip(
-            ControlStrip::Port {
+        ControlAddress::Strip {
+            strip: ControlStrip::Port {
                 direction: Direction::Input,
                 port: PortId::new(port),
             },
-            StripControl::Mute,
-        )
+            control: StripControl::Mute,
+        }
     }
 
     /// A fixed identifier rather than [`SurfaceConfigs::new_id`], which draws

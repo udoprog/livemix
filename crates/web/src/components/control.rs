@@ -196,7 +196,7 @@ pub(crate) trait ControlAddressExt {
 impl ControlAddressExt for ControlAddress {
     fn read(self, global: &Global) -> Option<Reading> {
         match self {
-            ControlAddress::Strip(strip, control) => {
+            ControlAddress::Strip { strip, control } => {
                 read_strip(global, strip_target(strip), control)
             }
             // Always there, and never lit. A panic is a press rather than a
@@ -211,7 +211,7 @@ impl ControlAddressExt for ControlAddress {
             // dimmed itself when the tracker said there was nothing to stop
             // would be inert in exactly the case where the tracker is what
             // broke.
-            ControlAddress::Global(control) => Some(Reading {
+            ControlAddress::Global { control } => Some(Reading {
                 position: 0,
                 min: 0,
                 max: 1,
@@ -223,7 +223,11 @@ impl ControlAddressExt for ControlAddress {
                 midi: false,
                 readout: None,
             }),
-            ControlAddress::Param(host, plugin_id, key) => {
+            ControlAddress::Param {
+                host,
+                plugin: plugin_id,
+                key,
+            } => {
                 let plugins = global.plugins().borrow();
                 let plugin = plugins.chain(host).iter().find(|p| p.id == plugin_id)?;
                 let desc = plugin.params().iter().find(|p| key.matches(p.key))?;
@@ -262,18 +266,24 @@ impl ControlAddressExt for ControlAddress {
     /// documented failure where pressing solo restates a stale gain.
     fn write(self, global: &Global, position: i32) {
         match self {
-            ControlAddress::Strip(strip, control) => {
+            ControlAddress::Strip { strip, control } => {
                 write_strip(global, strip_target(strip), control, position)
             }
             // On the way down and not on the way back up, which is the same
             // rule the server applies to a pad's note-off: see
             // `livemix::shared::control`.
-            ControlAddress::Global(api::GlobalControl::MidiPanic) => {
+            ControlAddress::Global {
+                control: api::GlobalControl::MidiPanic,
+            } => {
                 if position != 0 {
                     global.midi_panic();
                 }
             }
-            ControlAddress::Param(host, plugin_id, key) => {
+            ControlAddress::Param {
+                host,
+                plugin: plugin_id,
+                key,
+            } => {
                 // The descriptor tables are `'static`, so this outlives the
                 // borrow — which has to be given up before writing, since the
                 // mutator applies to the same model it was read from.
@@ -304,7 +314,7 @@ impl ControlAddressExt for ControlAddress {
     /// a cell does not change shape as the mix moves.
     fn default_widget(self) -> Widget {
         match self {
-            ControlAddress::Strip(_, control) => match control {
+            ControlAddress::Strip { strip: _, control } => match control {
                 StripControl::Gain => Widget::Fader,
                 StripControl::Trim | StripControl::Balance => Widget::Knob,
                 StripControl::Tap => Widget::Button,
@@ -318,8 +328,8 @@ impl ControlAddressExt for ControlAddress {
             },
             // A press, so a button. A toggle would draw a state it does not
             // have; see [`Self::read`].
-            ControlAddress::Global(_) => Widget::Button,
-            ControlAddress::Param(..) => match self.unit() {
+            ControlAddress::Global { control: _ } => Widget::Button,
+            ControlAddress::Param { .. } => match self.unit() {
                 Some(Unit::Bool) => Widget::Toggle,
                 Some(Unit::Choice(_)) => Widget::Button,
                 _ => Widget::Knob,
@@ -345,14 +355,23 @@ impl ControlAddressExt for ControlAddress {
         match self {
             // A fader is the one control with a meter to be read against, which
             // is why it is the one offered one.
-            ControlAddress::Strip(_, StripControl::Gain) => SWEEPING,
-            ControlAddress::Strip(_, StripControl::Trim | StripControl::Balance) => SWEEPING_DRY,
-            ControlAddress::Strip(_, StripControl::Tap) => NAMED,
-            ControlAddress::Strip(..) => SWITCHING,
+            ControlAddress::Strip {
+                strip: _,
+                control: StripControl::Gain,
+            } => SWEEPING,
+            ControlAddress::Strip {
+                strip: _,
+                control: StripControl::Trim | StripControl::Balance,
+            } => SWEEPING_DRY,
+            ControlAddress::Strip {
+                strip: _,
+                control: StripControl::Tap,
+            } => NAMED,
+            ControlAddress::Strip { .. } => SWITCHING,
             // Pressed and nothing else. A readout of a control that never
             // reports anything would be a cell drawn permanently blank.
-            ControlAddress::Global(_) => PRESSING,
-            ControlAddress::Param(..) => match self.unit() {
+            ControlAddress::Global { control: _ } => PRESSING,
+            ControlAddress::Param { .. } => match self.unit() {
                 Some(Unit::Bool) => SWITCHING,
                 // A choice has names too, but a count is a number on a travel.
                 Some(Unit::Choice(_)) => NAMED,
@@ -366,11 +385,17 @@ impl ControlAddressExt for ControlAddress {
     /// same travel, which [`Notch`] answers for every caller alike.
     fn notch(self) -> Notch {
         match self {
-            ControlAddress::Strip(_, StripControl::Gain | StripControl::Balance) => FINE_NOTCH,
-            ControlAddress::Strip(_, StripControl::Trim) => TRIM_NOTCH,
+            ControlAddress::Strip {
+                strip: _,
+                control: StripControl::Gain | StripControl::Balance,
+            } => FINE_NOTCH,
+            ControlAddress::Strip {
+                strip: _,
+                control: StripControl::Trim,
+            } => TRIM_NOTCH,
             // A switch and a tap point count places, and there are never many.
-            ControlAddress::Strip(..) | ControlAddress::Global(_) => STEP_NOTCH,
-            ControlAddress::Param(..) => match self.unit() {
+            ControlAddress::Strip { .. } | ControlAddress::Global { control: _ } => STEP_NOTCH,
+            ControlAddress::Param { .. } => match self.unit() {
                 Some(Unit::Bool | Unit::Choice(_) | Unit::Count) => STEP_NOTCH,
                 _ => FINE_NOTCH,
             },
@@ -381,8 +406,8 @@ impl ControlAddressExt for ControlAddress {
     /// beside a fader reads, and what a cell's tint is taken from.
     fn strip(self) -> Option<StripTarget> {
         match self {
-            ControlAddress::Strip(strip, _) => Some(strip_target(strip)),
-            ControlAddress::Param(..) | ControlAddress::Global(_) => None,
+            ControlAddress::Strip { strip, control: _ } => Some(strip_target(strip)),
+            ControlAddress::Param { .. } | ControlAddress::Global { control: _ } => None,
         }
     }
 
@@ -396,7 +421,12 @@ impl ControlAddressExt for ControlAddress {
     /// of the control rather than its travel. [`Self::read`] resolves against
     /// the live plugin, which is where the range comes from.
     fn unit(self) -> Option<Unit> {
-        let ControlAddress::Param(_, _, key) = self else {
+        let ControlAddress::Param {
+            host: _,
+            plugin: _,
+            key,
+        } = self
+        else {
             return None;
         };
 
@@ -419,11 +449,20 @@ impl ControlAddressExt for ControlAddress {
         };
 
         match self {
-            ControlAddress::Strip(ControlStrip::Port { direction: _, port }, _) => port == id,
-            ControlAddress::Strip(ControlStrip::Send { bus: _, port }, _) => port == id,
-            ControlAddress::Strip(..) => false,
-            ControlAddress::Param(ChainHost::Port { id: host }, ..) => host == id,
-            ControlAddress::Param(..) | ControlAddress::Global(_) => false,
+            ControlAddress::Strip {
+                strip: ControlStrip::Port { direction: _, port },
+                control: _,
+            } => port == id,
+            ControlAddress::Strip {
+                strip: ControlStrip::Send { bus: _, port },
+                control: _,
+            } => port == id,
+            ControlAddress::Strip { .. } => false,
+            ControlAddress::Param {
+                host: ChainHost::Port { id: host },
+                ..
+            } => host == id,
+            ControlAddress::Param { .. } | ControlAddress::Global { control: _ } => false,
         }
     }
 
@@ -435,11 +474,20 @@ impl ControlAddressExt for ControlAddress {
         };
 
         match self {
-            ControlAddress::Strip(ControlStrip::Send { bus, port: _ }, _) => bus == id,
-            ControlAddress::Strip(ControlStrip::Bus { bus }, _) => bus == id,
-            ControlAddress::Strip(..) => false,
-            ControlAddress::Param(ChainHost::Bus { id: host }, ..) => host == id,
-            ControlAddress::Param(..) | ControlAddress::Global(_) => false,
+            ControlAddress::Strip {
+                strip: ControlStrip::Send { bus, port: _ },
+                control: _,
+            } => bus == id,
+            ControlAddress::Strip {
+                strip: ControlStrip::Bus { bus },
+                control: _,
+            } => bus == id,
+            ControlAddress::Strip { .. } => false,
+            ControlAddress::Param {
+                host: ChainHost::Bus { id: host },
+                ..
+            } => host == id,
+            ControlAddress::Param { .. } | ControlAddress::Global { control: _ } => false,
         }
     }
 
@@ -450,17 +498,17 @@ impl ControlAddressExt for ControlAddress {
             return true;
         };
 
-        matches!(self, ControlAddress::Strip(ControlStrip::Dca { dca }, _) if dca == id)
+        matches!(self, ControlAddress::Strip { strip: ControlStrip::Dca { dca }, control: _ } if dca == id)
     }
 
     /// Whether a change to one chain is one this control draws from. Only a
     /// parameter is: a strip's own controls are not in its chain.
     fn watches_plugins(self, change: Change<ChainHost>) -> bool {
         let Change::One(host) = change else {
-            return matches!(self, ControlAddress::Param(..));
+            return matches!(self, ControlAddress::Param { .. });
         };
 
-        matches!(self, ControlAddress::Param(mine, ..) if mine == host)
+        matches!(self, ControlAddress::Param { host: mine, .. } if mine == host)
     }
 }
 
@@ -942,12 +990,15 @@ pub(crate) struct Named {
 /// names with a sentence rather than a word needed one of their own.
 pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Named {
     let (target, control) = match address {
-        ControlAddress::Strip(target, control) => (target, control),
+        ControlAddress::Strip {
+            strip: target,
+            control,
+        } => (target, control),
         // A parameter is named by the plugin that declares it, and there is one
         // name: the dial prints it, the menu is headed by it. What differs per
         // plugin is the *range*, which is why the descriptor is resolved live —
         // see [`ControlAddress::Param`].
-        ControlAddress::Param(..) => {
+        ControlAddress::Param { .. } => {
             let name = AttrValue::from(look.label.clone());
 
             return Named {
@@ -959,7 +1010,7 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
         // Named the way a parameter is — out of the reading rather than out of
         // the string table — so the word is spelled once, where the control is
         // read. See [`global_label`].
-        ControlAddress::Global(control) => {
+        ControlAddress::Global { control } => {
             let name = AttrValue::from(look.label.clone());
 
             return Named {
@@ -1091,7 +1142,11 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
         }
     }
 
-    let ControlAddress::Strip(target, control) = address else {
+    let ControlAddress::Strip {
+        strip: target,
+        control,
+    } = address
+    else {
         return value(look);
     };
 
@@ -1719,13 +1774,16 @@ mod tests {
             .flat_map(|target| {
                 controls
                     .into_iter()
-                    .map(move |control| ControlAddress::Strip(target, control))
+                    .map(move |control| ControlAddress::Strip {
+                        strip: target,
+                        control,
+                    })
             })
-            .chain([ControlAddress::Param(
-                ChainHost::Port { id: PortId::new(1) },
-                PluginId::new(1),
+            .chain([ControlAddress::Param {
+                host: ChainHost::Port { id: PortId::new(1) },
+                plugin: PluginId::new(1),
                 key,
-            )]);
+            }]);
 
         for address in addresses {
             let default = address.default_widget();

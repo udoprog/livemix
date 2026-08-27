@@ -2337,7 +2337,10 @@ impl Component for Strip {
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(look.fader.is_some_and(|f| f.mute))
                 .address(
-                    ControlAddress::Strip(target.strip(), StripControl::Mute),
+                    ControlAddress::Strip {
+                        strip: target.strip(),
+                        control: StripControl::Mute,
+                    },
                     &self.global,
                 )
                 .onclick(presses.mute.clone())]
@@ -2348,7 +2351,10 @@ impl Component for Strip {
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(fader.mute)
                 .address(
-                    ControlAddress::Strip(target.strip(), StripControl::Mute),
+                    ControlAddress::Strip {
+                        strip: target.strip(),
+                        control: StripControl::Mute,
+                    },
                     &self.global,
                 )
                 .onclick(presses.mute.clone());
@@ -2357,7 +2363,10 @@ impl Component for Strip {
                 .body(html! { { self.l10n.text("strip-solo-label") } })
                 .pressed(fader.solo)
                 .address(
-                    ControlAddress::Strip(target.strip(), StripControl::Solo),
+                    ControlAddress::Strip {
+                        strip: target.strip(),
+                        control: StripControl::Solo,
+                    },
                     &self.global,
                 )
                 .onclick(presses.solo.clone());
@@ -2392,7 +2401,10 @@ impl Component for Strip {
                 .icon("record-circle")
                 .pressed(record)
                 .address(
-                    ControlAddress::Strip(target.strip(), StripControl::Record),
+                    ControlAddress::Strip {
+                        strip: target.strip(),
+                        control: StripControl::Record,
+                    },
                     &self.global,
                 )
                 .onclick(presses.record.clone())
@@ -2407,7 +2419,10 @@ impl Component for Strip {
                 .icon("chart-bar")
                 .pressed(look.analyze && signal)
                 .address(
-                    ControlAddress::Strip(target.strip(), StripControl::Analyze),
+                    ControlAddress::Strip {
+                        strip: target.strip(),
+                        control: StripControl::Analyze,
+                    },
                     &self.global,
                 )
                 .unavailable(!signal);
@@ -2442,7 +2457,7 @@ impl Component for Strip {
                     } else {
                         "config-meter-hint"
                     })}
-                    address={ControlAddress::Strip(target.strip(), StripControl::Tap)}
+                    address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                     test="meter-tap"
                     onchange={presses.set_meter.clone()} />
             }
@@ -2498,7 +2513,7 @@ impl Component for Strip {
                         } else {
                             "config-meter-hint"
                         })}
-                        address={ControlAddress::Strip(target.strip(), StripControl::Tap)}
+                        address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                         purpose="meter-tap"
                         onchange={presses.set_meter.clone()} />
                 }
@@ -2886,7 +2901,7 @@ impl Component for Strip {
                     name={self.l10n.text("strip-trim")}
                     label={self.l10n.text("strip-trim-label")}
                     readout={Readout::TrimDb}
-                    address={Some(ControlAddress::Strip(target.strip(), StripControl::Trim))}
+                    address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Trim })}
                     value={gain::trim_from_gain(value)}
                     min={gain::TRIM_MIN}
                     max={gain::TRIM_MAX}
@@ -2904,7 +2919,7 @@ impl Component for Strip {
                     name={self.l10n.text("strip-balance")}
                     label={self.l10n.text("strip-balance-label")}
                     readout={Readout::Balance}
-                    address={Some(ControlAddress::Strip(target.strip(), StripControl::Balance))}
+                    address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Balance })}
                     value={gain::balance_from_value(value)}
                     min={gain::BALANCE_MIN}
                     max={gain::BALANCE_MAX}
@@ -2967,7 +2982,10 @@ impl Component for Strip {
                     })
                     .pressed(inverted)
                     .address(
-                        ControlAddress::Strip(target.strip(), StripControl::Polarity { channel }),
+                        ControlAddress::Strip {
+                            strip: target.strip(),
+                            control: StripControl::Polarity { channel },
+                        },
                         &self.global,
                     )
                     .onclick(
@@ -3246,7 +3264,7 @@ impl Component for Strip {
                             scale={Scale::Fader}
                             notch={NOTCH}
                             disabled={ctx.props().disabled}
-                            address={Some(ControlAddress::Strip(target.strip(), StripControl::Gain))}
+                            address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Gain })}
                             onchange={presses.set_gain.clone()} />
                     }
                 </controls>

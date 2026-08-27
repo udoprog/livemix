@@ -99,13 +99,13 @@ mod tests {
             "MidiMapping",
             MidiMapping {
                 device: MidiDeviceId::new(0x1f),
-                control: ControlAddress::Strip(
-                    ControlStrip::Port {
+                control: ControlAddress::Strip {
+                    strip: ControlStrip::Port {
                         direction: Direction::Input,
                         port: PortId::new(12),
                     },
-                    StripControl::Gain,
-                ),
+                    control: StripControl::Gain,
+                },
                 trigger: midi_mapping::Trigger {
                     channel: 2,
                     controller: 7,
@@ -266,13 +266,13 @@ mod tests {
             "MidiMapping (polarity)",
             MidiMapping {
                 device: MidiDeviceId::new(0x1f),
-                control: ControlAddress::Strip(
-                    ControlStrip::Port {
+                control: ControlAddress::Strip {
+                    strip: ControlStrip::Port {
                         direction: Direction::Input,
                         port: PortId::new(12),
                     },
-                    StripControl::Polarity { channel: 1 },
-                ),
+                    control: StripControl::Polarity { channel: 1 },
+                },
                 trigger: midi_mapping::Trigger::default(),
                 mode: MidiMode::Absolute,
                 takeover: Takeover::Pickup,
@@ -298,10 +298,13 @@ mod tests {
     /// expectation nobody checked, so this checks it: twenty lines against a
     /// day of mechanical work aimed at a target that might not hold.
     ///
-    /// Written against local types on purpose. The real enums still have their
-    /// old shape, so this describes where they are going rather than where they
-    /// are — and it goes on being true afterwards, when it becomes an ordinary
-    /// guard on the shape they arrived at.
+    /// Written against local types because, when it was written, the real enums
+    /// still had their old shape: it described where they were going. **They
+    /// have since arrived**, so it is now an ordinary guard on the shape rather
+    /// than a measurement of a proposal — and it is kept beside
+    /// [`a_control_address_survives_a_column`], which asserts the same thing of
+    /// the real types. Both, deliberately: this one goes on holding the *shape*
+    /// if the real enums are ever changed out from under it.
     #[test]
     fn an_internal_tag_survives_nesting_two_more_inside_it() {
         use crate::{BusId, Direction, GlobalControl, PortId};
@@ -375,5 +378,76 @@ mod tests {
                 control: GlobalControl::MidiPanic,
             },
         );
+    }
+
+    /// **And the real ones, now that they carry named fields under an internal
+    /// tag.**
+    ///
+    /// The stand-ins above prove the shape; this proves the types. Every variant
+    /// that carries anything, including the two that were the original faults:
+    /// `Strip` nests two tagged enums in its named fields, and `Polarity` is the
+    /// tuple payload that failed in `Value` itself, before JSON was reached.
+    ///
+    /// **`ControlAddress` is not itself stored in a column** — a mapping holds
+    /// its *text*, and should go on doing so, because every row already written
+    /// holds text. This is a guard on the type being *storable*, so that the
+    /// next thing to reach for it does not inherit the bug that cost every MIDI
+    /// mapping anybody had made.
+    #[test]
+    fn a_control_address_survives_a_column() {
+        use crate::*;
+
+        let cases = [
+            (
+                "Strip/Port/Gain",
+                ControlAddress::Strip {
+                    strip: ControlStrip::Port {
+                        direction: Direction::Input,
+                        port: PortId::new(12),
+                    },
+                    control: StripControl::Gain,
+                },
+            ),
+            (
+                "Strip/Send/Polarity",
+                ControlAddress::Strip {
+                    strip: ControlStrip::Send {
+                        bus: BusId::new(3),
+                        port: PortId::new(7),
+                    },
+                    control: StripControl::Polarity { channel: 1 },
+                },
+            ),
+            (
+                "Strip/Dca/Mute",
+                ControlAddress::Strip {
+                    strip: ControlStrip::Dca { dca: DcaId::new(5) },
+                    control: StripControl::Mute,
+                },
+            ),
+            (
+                "Param",
+                ControlAddress::Param {
+                    host: ChainHost::Port { id: PortId::new(2) },
+                    plugin: PluginId::new(7),
+                    key: "band[0].gain".parse().unwrap(),
+                },
+            ),
+            (
+                "Global",
+                ControlAddress::Global {
+                    control: GlobalControl::MidiPanic,
+                },
+            ),
+        ];
+
+        for (what, address) in cases {
+            survives_a_column(
+                what,
+                address,
+                |value| crate::value_of(value),
+                |value| value.decode(),
+            );
+        }
     }
 }

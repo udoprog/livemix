@@ -433,13 +433,13 @@ mod tests {
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
 
-        let control = ControlAddress::Strip(
-            api::ControlStrip::Port {
+        let control = ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
                 direction: api::Direction::Input,
                 port,
             },
-            api::StripControl::Gain,
-        );
+            control: api::StripControl::Gain,
+        };
 
         let device = MidiDeviceId::new(7);
 
@@ -585,13 +585,13 @@ mod tests {
 
         let before = state.ports().lock()[&port].state.gain;
 
-        state.arm_midi_learn(ControlAddress::Strip(
-            api::ControlStrip::Port {
+        state.arm_midi_learn(ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
                 direction: api::Direction::Input,
                 port,
             },
-            api::StripControl::Gain,
-        ));
+            control: api::StripControl::Gain,
+        });
 
         state.on_midi_message(MidiDeviceId::new(7), &[0xb0, 7, 0]);
 
@@ -621,13 +621,13 @@ mod tests {
         let port = *state.ports().lock().keys().next().unwrap();
         let device = MidiDeviceId::new(7);
 
-        state.arm_midi_learn(ControlAddress::Strip(
-            api::ControlStrip::Port {
+        state.arm_midi_learn(ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
                 direction: api::Direction::Input,
                 port,
             },
-            api::StripControl::Gain,
-        ));
+            control: api::StripControl::Gain,
+        });
 
         // The message that made the mapping is not also the first thing it acts
         // on, so the fader is still where it shipped.
@@ -799,13 +799,13 @@ mod tests {
 
             let port = *state.ports().lock().keys().next().unwrap();
 
-            let control = ControlAddress::Strip(
-                api::ControlStrip::Port {
+            let control = ControlAddress::Strip {
+                strip: api::ControlStrip::Port {
                     direction: api::Direction::Input,
                     port,
                 },
-                api::StripControl::Gain,
-            );
+                control: api::StripControl::Gain,
+            };
 
             // Stored the way the settings page stores one — unnamed, because
             // that page draws what the graph calls it.

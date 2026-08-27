@@ -390,10 +390,13 @@ impl FromStr for StripControl {
 /// not a `String` — and it would be one anyway, since a `ConfigKey` is already
 /// what this project stores a plugin parameter under.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[musli(Text, name_all = "kebab-case")]
+#[musli(Text, tag = "type", name_all = "kebab-case")]
 pub enum ControlAddress {
     /// One control of one strip.
-    Strip(ControlStrip, StripControl),
+    Strip {
+        strip: ControlStrip,
+        control: StripControl,
+    },
     /// One parameter of one effect.
     ///
     /// The descriptor is deliberately *not* held: which one a key means is a
@@ -402,9 +405,13 @@ pub enum ControlAddress {
     /// resolved against the live plugin every read; carrying the descriptor
     /// instead would put a reverb's range on an equalizer's knob the first time
     /// a mapping outlived the plugin it was made from.
-    Param(ChainHost, PluginId, ConfigKey),
+    Param {
+        host: ChainHost,
+        plugin: PluginId,
+        key: ConfigKey,
+    },
     /// One control of the desk, standing on nothing.
-    Global(GlobalControl),
+    Global { control: GlobalControl },
 }
 
 impl ControlAddress {
@@ -412,8 +419,8 @@ impl ControlAddress {
     #[inline]
     pub fn target(self) -> Option<ControlTarget> {
         match self {
-            ControlAddress::Strip(strip, _) => Some(strip.target()),
-            ControlAddress::Param(..) | ControlAddress::Global(_) => None,
+            ControlAddress::Strip { strip, control: _ } => Some(strip.target()),
+            ControlAddress::Param { .. } | ControlAddress::Global { control: _ } => None,
         }
     }
 }
@@ -421,11 +428,11 @@ impl ControlAddress {
 impl fmt::Display for ControlAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            ControlAddress::Strip(strip, control) => write!(f, "{strip}/{control}"),
-            ControlAddress::Param(host, plugin, key) => {
+            ControlAddress::Strip { strip, control } => write!(f, "{strip}/{control}"),
+            ControlAddress::Param { host, plugin, key } => {
                 write!(f, "fx:{}:{plugin}/{key}", host_of(host))
             }
-            ControlAddress::Global(control) => write!(f, "g/{control}"),
+            ControlAddress::Global { control } => write!(f, "g/{control}"),
         }
     }
 }
@@ -439,20 +446,25 @@ impl FromStr for ControlAddress {
         // The desk itself, which is the one head with no identifier after it —
         // there being only one desk.
         if head == "g" {
-            return Ok(ControlAddress::Global(tail.parse()?));
+            return Ok(ControlAddress::Global {
+                control: tail.parse()?,
+            });
         }
 
         let Some(head) = head.strip_prefix("fx:") else {
-            return Ok(ControlAddress::Strip(head.parse()?, tail.parse()?));
+            return Ok(ControlAddress::Strip {
+                strip: head.parse()?,
+                control: tail.parse()?,
+            });
         };
 
         let (host, plugin) = head.rsplit_once(':').ok_or(ParseControlError)?;
 
-        Ok(ControlAddress::Param(
-            host_from(host)?,
-            PluginId::new(id(plugin).ok_or(ParseControlError)?),
-            tail.parse().map_err(|_| ParseControlError)?,
-        ))
+        Ok(ControlAddress::Param {
+            host: host_from(host)?,
+            plugin: PluginId::new(id(plugin).ok_or(ParseControlError)?),
+            key: tail.parse().map_err(|_| ParseControlError)?,
+        })
     }
 }
 
@@ -491,56 +503,61 @@ mod tests {
     #[test]
     fn an_address_round_trips_through_its_text() {
         let cases = [
-            ControlAddress::Strip(
-                ControlStrip::Port {
+            ControlAddress::Strip {
+                strip: ControlStrip::Port {
                     direction: Direction::Input,
                     port: PortId::new(17),
                 },
-                StripControl::Gain,
-            ),
+                control: StripControl::Gain,
+            },
             // The same port on the other side of the graph, which is a
             // different address: the identifier alone would be the same word for
             // both, and the surface that stored one has to know which side to
             // draw before the port itself has arrived.
-            ControlAddress::Strip(
-                ControlStrip::Port {
+            ControlAddress::Strip {
+                strip: ControlStrip::Port {
                     direction: Direction::Output,
                     port: PortId::new(17),
                 },
-                StripControl::Gain,
-            ),
-            ControlAddress::Strip(
-                ControlStrip::Send {
+                control: StripControl::Gain,
+            },
+            ControlAddress::Strip {
+                strip: ControlStrip::Send {
                     bus: BusId::new(3),
                     port: PortId::new(9),
                 },
-                StripControl::Mute,
-            ),
-            ControlAddress::Strip(
-                ControlStrip::Bus { bus: BusId::new(2) },
-                StripControl::Record,
-            ),
-            ControlAddress::Strip(ControlStrip::Dca { dca: DcaId::new(5) }, StripControl::Solo),
-            ControlAddress::Strip(
-                ControlStrip::Port {
+                control: StripControl::Mute,
+            },
+            ControlAddress::Strip {
+                strip: ControlStrip::Bus { bus: BusId::new(2) },
+                control: StripControl::Record,
+            },
+            ControlAddress::Strip {
+                strip: ControlStrip::Dca { dca: DcaId::new(5) },
+                control: StripControl::Solo,
+            },
+            ControlAddress::Strip {
+                strip: ControlStrip::Port {
                     direction: Direction::Input,
                     port: PortId::new(1),
                 },
-                StripControl::Polarity { channel: 1 },
-            ),
-            ControlAddress::Global(GlobalControl::MidiPanic),
-            ControlAddress::Param(
-                ChainHost::Port { id: PortId::new(2) },
-                PluginId::new(7),
-                "freq".parse().unwrap(),
-            ),
+                control: StripControl::Polarity { channel: 1 },
+            },
+            ControlAddress::Global {
+                control: GlobalControl::MidiPanic,
+            },
+            ControlAddress::Param {
+                host: ChainHost::Port { id: PortId::new(2) },
+                plugin: PluginId::new(7),
+                key: "freq".parse().unwrap(),
+            },
             // The deepest key anything has, which is the one that exercises
             // every part of the grammar `ConfigKey` brings with it.
-            ControlAddress::Param(
-                ChainHost::Bus { id: BusId::new(2) },
-                PluginId::new(7),
-                "band[0].gain".parse().unwrap(),
-            ),
+            ControlAddress::Param {
+                host: ChainHost::Bus { id: BusId::new(2) },
+                plugin: PluginId::new(7),
+                key: "band[0].gain".parse().unwrap(),
+            },
         ];
 
         for address in cases {
@@ -559,13 +576,13 @@ mod tests {
     /// decimal number this file invented for itself.
     #[test]
     fn an_identifier_is_spelled_as_an_identifier() {
-        let address = ControlAddress::Strip(
-            ControlStrip::Port {
+        let address = ControlAddress::Strip {
+            strip: ControlStrip::Port {
                 direction: Direction::Input,
                 port: PortId::new(17),
             },
-            StripControl::Gain,
-        );
+            control: StripControl::Gain,
+        };
 
         assert_eq!(
             address.to_string(),
@@ -581,33 +598,33 @@ mod tests {
     fn a_decimal_identifier_still_reads() {
         assert_eq!(
             "pi:7/gain".parse(),
-            Ok(ControlAddress::Strip(
-                ControlStrip::Port {
+            Ok(ControlAddress::Strip {
+                strip: ControlStrip::Port {
                     direction: Direction::Input,
                     port: PortId::new(7)
                 },
-                StripControl::Gain,
-            ))
+                control: StripControl::Gain
+            })
         );
 
         assert_eq!(
             "s:3:9/mute".parse(),
-            Ok(ControlAddress::Strip(
-                ControlStrip::Send {
+            Ok(ControlAddress::Strip {
+                strip: ControlStrip::Send {
                     bus: BusId::new(3),
                     port: PortId::new(9)
                 },
-                StripControl::Mute,
-            ))
+                control: StripControl::Mute
+            })
         );
 
         assert_eq!(
             "fx:p:7:12/mix".parse(),
-            Ok(ControlAddress::Param(
-                ChainHost::Port { id: PortId::new(7) },
-                PluginId::new(12),
-                "mix".parse().unwrap(),
-            ))
+            Ok(ControlAddress::Param {
+                host: ChainHost::Port { id: PortId::new(7) },
+                plugin: PluginId::new(12),
+                key: "mix".parse().unwrap()
+            })
         );
     }
 
@@ -616,16 +633,18 @@ mod tests {
     /// it.
     #[test]
     fn a_send_is_not_the_bus_it_feeds() {
-        let bus =
-            ControlAddress::Strip(ControlStrip::Bus { bus: BusId::new(4) }, StripControl::Gain);
+        let bus = ControlAddress::Strip {
+            strip: ControlStrip::Bus { bus: BusId::new(4) },
+            control: StripControl::Gain,
+        };
 
-        let send = ControlAddress::Strip(
-            ControlStrip::Send {
+        let send = ControlAddress::Strip {
+            strip: ControlStrip::Send {
                 bus: BusId::new(4),
                 port: PortId::new(4),
             },
-            StripControl::Gain,
-        );
+            control: StripControl::Gain,
+        };
 
         assert_ne!(bus.to_string(), send.to_string());
         assert_eq!(send.to_string().parse(), Ok(send));

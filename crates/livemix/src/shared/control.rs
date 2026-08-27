@@ -63,11 +63,14 @@ impl SharedState<'_> {
         // A panic is a press rather than a place. Read as off, which is what a
         // button on a control surface does with it either way: a momentary one
         // ignores what is reported, and a toggle flips away from it and fires.
-        if let ControlAddress::Global(GlobalControl::MidiPanic) = address {
+        if let ControlAddress::Global {
+            control: GlobalControl::MidiPanic,
+        } = address
+        {
             return Some((0, (0, 1)));
         }
 
-        let ControlAddress::Strip(strip, control) = address else {
+        let ControlAddress::Strip { strip, control } = address else {
             // See `apply_control`: a plugin parameter's range is a fact about
             // its descriptor, and the descriptor tables are the browser's.
             return None;
@@ -220,7 +223,10 @@ impl SharedState<'_> {
         // then a note-off, and a panic fired twice a press would be one of them
         // arriving after whatever the first one was reaching for had been put
         // right.
-        if let ControlAddress::Global(GlobalControl::MidiPanic) = address {
+        if let ControlAddress::Global {
+            control: GlobalControl::MidiPanic,
+        } = address
+        {
             if position != 0 {
                 self.midi_panic();
             }
@@ -228,7 +234,7 @@ impl SharedState<'_> {
             return;
         }
 
-        let ControlAddress::Strip(strip, control) = address else {
+        let ControlAddress::Strip { strip, control } = address else {
             // A plugin parameter is not resolvable here yet: what a key means is
             // a fact about the plugin's *descriptor*, and the descriptor tables
             // live in the browser. See the module docs.
@@ -380,16 +386,34 @@ mod tests {
         };
 
         // Full travel, which is unity.
-        state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 1000);
+        state.apply_control(
+            ControlAddress::Strip {
+                strip: target,
+                control: StripControl::Gain,
+            },
+            1000,
+        );
         assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
 
         // Half way, which is a quarter of the power: the travel is squared, so a
         // MIDI fader lands where the one on screen does.
-        state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 500);
+        state.apply_control(
+            ControlAddress::Strip {
+                strip: target,
+                control: StripControl::Gain,
+            },
+            500,
+        );
         assert_eq!(state.ports().lock()[&port].state.gain, 0.25);
 
         // And nothing at all.
-        state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 0);
+        state.apply_control(
+            ControlAddress::Strip {
+                strip: target,
+                control: StripControl::Gain,
+            },
+            0,
+        );
         assert_eq!(state.ports().lock()[&port].state.gain, 0.0);
     }
 
@@ -412,15 +436,33 @@ mod tests {
             port,
         };
 
-        state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 500);
-        state.apply_control(ControlAddress::Strip(target, StripControl::Mute), 1);
+        state.apply_control(
+            ControlAddress::Strip {
+                strip: target,
+                control: StripControl::Gain,
+            },
+            500,
+        );
+        state.apply_control(
+            ControlAddress::Strip {
+                strip: target,
+                control: StripControl::Mute,
+            },
+            1,
+        );
 
         let held = state.ports().lock()[&port].state;
         assert_eq!(held.gain, 0.25, "the mute restated a stale gain");
         assert!(held.mute);
 
         // And unmuting leaves it where it was.
-        state.apply_control(ControlAddress::Strip(target, StripControl::Mute), 0);
+        state.apply_control(
+            ControlAddress::Strip {
+                strip: target,
+                control: StripControl::Mute,
+            },
+            0,
+        );
 
         let held = state.ports().lock()[&port].state;
         assert_eq!(held.gain, 0.25);
@@ -447,8 +489,20 @@ mod tests {
 
         // A bus has no trim and no monitor: both are the head of a *capture*
         // strip, and a bus is a mix.
-        state.apply_control(ControlAddress::Strip(target, StripControl::Trim), 200);
-        state.apply_control(ControlAddress::Strip(target, StripControl::Monitor), 1);
+        state.apply_control(
+            ControlAddress::Strip {
+                strip: target,
+                control: StripControl::Trim,
+            },
+            200,
+        );
+        state.apply_control(
+            ControlAddress::Strip {
+                strip: target,
+                control: StripControl::Monitor,
+            },
+            1,
+        );
 
         assert_eq!(state.buses().lock()[&bus].state.gain, before);
     }
@@ -532,7 +586,7 @@ mod tests {
 
             // Learned from a note, which is what makes the mapping a Toggle;
             // see `write_mapping`. The learning message does not also move it.
-            state.arm_midi_learn(ControlAddress::Strip(strip, control));
+            state.arm_midi_learn(ControlAddress::Strip { strip, control });
             state.on_midi_message(device, &[0x90, note, 96]);
 
             assert!(
@@ -577,7 +631,10 @@ mod tests {
             direction: api::Direction::Input,
             port,
         };
-        let address = ControlAddress::Strip(strip, StripControl::Polarity { channel: 0 });
+        let address = ControlAddress::Strip {
+            strip,
+            control: StripControl::Polarity { channel: 0 },
+        };
 
         assert_eq!(state.control_position(address), Some((0, (0, 1))));
 
@@ -619,7 +676,10 @@ mod tests {
 
         assert!(
             state
-                .control_position(ControlAddress::Strip(strip, StripControl::Monitor))
+                .control_position(ControlAddress::Strip {
+                    strip,
+                    control: StripControl::Monitor
+                })
                 .is_none(),
             "an input has no monitor to be off"
         );
@@ -627,7 +687,10 @@ mod tests {
         // And one that is carried still answers, so the check above is about
         // the target rather than about the switch having stopped working.
         assert_eq!(
-            state.control_position(ControlAddress::Strip(strip, StripControl::SoloSafe)),
+            state.control_position(ControlAddress::Strip {
+                strip,
+                control: StripControl::SoloSafe
+            }),
             Some((0, (0, 1)))
         );
     }

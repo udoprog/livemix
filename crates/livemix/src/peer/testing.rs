@@ -1202,13 +1202,13 @@ mod tests {
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().expect("a port");
 
-        let control = api::ControlAddress::Strip(
-            api::ControlStrip::Port {
+        let control = api::ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
                 direction: api::Direction::Input,
                 port,
             },
-            api::StripControl::Gain,
-        );
+            control: api::StripControl::Gain,
+        };
 
         state.arm_midi_learn(control);
 
