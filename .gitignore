@@ -7,6 +7,6 @@
 /*.db*
 TODO*.md
 /.claude
-CLAUDE.md
-CLAUDE.md.bak-*
+AGENTS.md
+AGENTS.md.bak-*
 BUGS.md
