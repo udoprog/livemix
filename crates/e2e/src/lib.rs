@@ -1399,6 +1399,8 @@ impl TestDriver {
 /// the setup the harness does *not* reuse; the browser is [`Browser`].
 pub struct Session {
     tx: oneshot::Sender<()>,
+    /// What a surface sends while the run is going; see [`Session::send_midi`].
+    midi: tokio::sync::mpsc::Sender<(api::MidiDeviceId, Vec<u8>)>,
     app: JoinHandle<Result<livemix::Exit>>,
     /// Where the browser reaches this server.
     port: u16,
@@ -1490,10 +1492,11 @@ impl Session {
                 .context("seeding a timing history")?;
         }
 
-        let (tx, app) = Self::spawn(listener, db.clone(), setup);
+        let (tx, app, midi) = Self::spawn(listener, db.clone(), setup);
 
         Ok(Self {
             tx,
+            midi,
             app,
             port,
             db,
@@ -1515,13 +1518,23 @@ impl Session {
         listener: TcpListener,
         db: livemix::Db,
         setup: crate::harness::Setup,
-    ) -> (oneshot::Sender<()>, JoinHandle<Result<livemix::Exit>>) {
+    ) -> (
+        oneshot::Sender<()>,
+        JoinHandle<Result<livemix::Exit>>,
+        tokio::sync::mpsc::Sender<(api::MidiDeviceId, Vec<u8>)>,
+    ) {
         let (tx, rx) = oneshot::channel::<()>();
 
         let (nodes, ports) = match setup.graph {
             true => Self::graph(),
             false => (Vec::new(), Vec::new()),
         };
+
+        // **What a surface would send, while the run is going.** Held by the
+        // session so a test can say "this device sent these bytes" at the moment
+        // it means to, which is the half `with_midi` cannot reach: a learn is
+        // completed by a message arriving *after* a press in the browser.
+        let (midi_tx, midi_rx) = tokio::sync::mpsc::channel(16);
 
         // Opened here and handed over, so a test asking what was written down is
         // looking at the same pool livemix is writing through.
@@ -1541,6 +1554,7 @@ impl Session {
                 true => Self::mappings(),
                 false => Vec::new(),
             })
+            .with_live_midi(midi_rx)
             .with_tracks_dir(TRACKS)
             .with_storage(livemix::storage::Memory::new())
             // Built once for the whole run, so what is under test is the
@@ -1555,7 +1569,7 @@ impl Session {
                 livemix::Exit::Quit
             });
 
-        (tx, tokio::spawn(async move { app.run().await }))
+        (tx, tokio::spawn(async move { app.run().await }), midi_tx)
     }
 
     /// A run of DSP windows with something in it worth charting.
@@ -1806,6 +1820,25 @@ impl Session {
         )]
     }
 
+    /// Say that a device sent these bytes, now.
+    ///
+    /// **The half `Setup::midi` cannot reach.** That one seeds what has already
+    /// arrived, which is enough for a window that *reads* a record and no use at
+    /// all for a gesture that has to be completed: learning is armed by a press
+    /// in the browser, and the message that finishes it has to arrive after that
+    /// press. Seeded at startup it lands on a desk that is not listening yet.
+    ///
+    /// Enters where the backend enters, past the transport and the ear, so it
+    /// moves mappings, fills the traffic window and completes a learn. **It does
+    /// not reach a MIDI strip**, which is the audio thread's and is not
+    /// reachable from a browser session at all.
+    pub async fn send_midi(&self, device: api::MidiDeviceId, data: &[u8]) -> Result<()> {
+        self.midi
+            .send((device, data.to_vec()))
+            .await
+            .map_err(|_| anyhow::anyhow!("livemix stopped before it could be sent to"))
+    }
+
     /// Where the browser is pointed for this session.
     pub(crate) fn url(&self) -> String {
         format!("http://localhost:{}", self.port)
@@ -1903,10 +1936,11 @@ impl Session {
             .await
             .context("binding the peer's own address again")?;
 
-        let (tx, app) = Self::spawn(listener, db.clone(), crate::harness::Setup::default());
+        let (tx, app, midi) = Self::spawn(listener, db.clone(), crate::harness::Setup::default());
 
         self.peer = Some(Box::new(Session {
             tx,
+            midi,
             app,
             port,
             db,

@@ -61,6 +61,62 @@ pub async fn the_mapping_window_says_when_nothing_is_mapped(
     Ok(())
 }
 
+/// **Learning, end to end: arm a control, touch a knob, and the mapping is
+/// there.**
+///
+/// The one gesture the mapping window exists to serve, and the one that could
+/// never be tested. Arming has been covered since the beginning; what happens
+/// *next* has not, because the next thing is a real message through a real
+/// transport and a session here runs `without_audio`.
+///
+/// `Session::send_midi` is what closes that: it enters where the backend enters,
+/// so the desk hears it exactly as it would hear a knob, and it arrives **after**
+/// the press that armed the control -- which is the whole reason seeding it at
+/// startup could not do this.
+///
+/// **The assertion is that the mapping exists, not that the window redrew.** A
+/// learn that armed and never wrote is the failure this guards, and it looks
+/// identical from the control that was armed: the mark comes off either way.
+#[tracing::instrument(skip_all)]
+pub async fn a_learned_control_ends_up_mapped(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.find_one_by(PORT_MUTE).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(CONTROL_LEARN).await?.click().await?;
+    driver.wait_count(LEARNING, 1).await?;
+
+    // A controller moved, from a device that has never been named. **That is
+    // deliberate**: learning is how a surface becomes useful before anybody has
+    // been to the settings page, and a mapping against an unnamed device is
+    // exactly what a first-run desk produces.
+    session.send_midi(Session::KEYS, &[0xb0, 7, 64]).await?;
+
+    // Nothing is armed any more, because the message that arrived was taken.
+    driver.wait_count(LEARNING, 0).await?;
+
+    // And the mapping is in the window, which is the half arming alone cannot
+    // show.
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_EMPTY, 0).await?;
+    driver.wait_count(TRIGGER_CHANNEL, 1).await?;
+
+    // What it listens for is what was sent: controller 7 on channel 1.
+    let number = driver.find_one_by(TRIGGER_NUMBER).await?.value().await?;
+    ensure!(number == "7", "it learned controller {number:?}");
+
+    Ok(())
+}
+
 /// **A mapping can be told what to listen for, without the device in your
 /// hands.**
 ///

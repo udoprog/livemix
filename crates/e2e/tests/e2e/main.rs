@@ -287,6 +287,7 @@ e2e::harness! {
         a_mapping_is_told_what_to_listen_for(graph, mapped),
         a_control_with_no_mapping_offers_only_to_learn,
         the_control_being_learned_is_the_one_that_is_marked,
+        a_learned_control_ends_up_mapped,
         a_bridged_keyboard_is_offered_by_its_own_name(graph),
         a_retired_device_is_kept_and_can_come_back(graph),
         a_device_can_be_named_and_the_name_sticks(graph),

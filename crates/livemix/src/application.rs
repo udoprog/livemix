@@ -252,6 +252,7 @@ pub struct Application<F = Pending<Exit>> {
     /// send it; see [`Application::with_midi`].
     midi: Vec<(api::MidiDeviceId, Vec<u8>)>,
     midi_mappings: Vec<(api::MidiBindingId, api::MidiMapping)>,
+    midi_live: Option<tokio::sync::mpsc::Receiver<(api::MidiDeviceId, Vec<u8>)>>,
     realtime: bool,
     /// Which audio backend the process was launched with, or `None` for no
     /// opinion — which defers to whatever this build prefers. Only the default:
@@ -291,6 +292,7 @@ impl Application {
             graph: (Vec::new(), Vec::new()),
             midi: Vec::new(),
             midi_mappings: Vec::new(),
+            midi_live: None,
             audio_backend: None,
             systray: None,
             autostart: None,
@@ -498,6 +500,33 @@ impl Application {
         self
     }
 
+    /// Take MIDI messages while livemix is running, rather than only at the
+    /// start of it.
+    ///
+    /// **[`Self::with_midi`] seeds what has *already* arrived, and a great deal
+    /// cannot be reached that way.** Learning is the plain case: a control is
+    /// armed by a press in the browser, and the message that completes it has
+    /// to arrive *after* that press. Seeded at startup it arrives at a desk
+    /// that is not listening for it, so the one gesture the mapping window
+    /// exists to serve has never been testable end to end.
+    ///
+    /// A channel rather than a handle, so nothing internal leaves the crate:
+    /// what a caller gets is the ability to say "this device sent these bytes",
+    /// which is exactly what a surface can say and nothing more.
+    ///
+    /// **It enters where [`Self::with_midi`] enters** — `on_midi_message`, past
+    /// the transport and the ear — so it moves mappings, fills the monitor and
+    /// completes a learn, and does *not* reach a MIDI strip. The strip path is
+    /// the audio thread's and is not reachable from here at all; see the meter
+    /// item in `TODO.md`.
+    pub fn with_live_midi(
+        mut self,
+        rx: tokio::sync::mpsc::Receiver<(api::MidiDeviceId, Vec<u8>)>,
+    ) -> Self {
+        self.midi_live = Some(rx);
+        self
+    }
+
     /// Run the audio thread at ordinary priority rather than asking to preempt
     /// the rest of the machine.
     ///
@@ -552,6 +581,7 @@ where
             graph: self.graph,
             midi: self.midi,
             midi_mappings: self.midi_mappings,
+            midi_live: self.midi_live,
             realtime: self.realtime,
             audio_backend: self.audio_backend,
             systray: self.systray,
@@ -565,7 +595,7 @@ where
         }
     }
 
-    pub async fn run(self) -> Result<Exit> {
+    pub async fn run(mut self) -> Result<Exit> {
         let systray = self.systray;
         let autostart = self.autostart;
 
@@ -641,6 +671,20 @@ where
                         .shared()
                         .set_config(api::MidiMapping::key(*id), payload);
                 }
+            }
+
+            // And anything a surface sends *while* the run is going, which is
+            // the half `with_midi` cannot reach; see
+            // `Application::with_live_midi`. Its own task, because it outlives
+            // this block and ends when the channel is dropped.
+            if let Some(mut rx) = self.midi_live.take() {
+                let shared = shared.clone();
+
+                tokio::spawn(async move {
+                    while let Some((device, data)) = rx.recv().await {
+                        shared.shared().on_midi_message(device, &data);
+                    }
+                });
             }
 
             // And whatever a surface would have sent, on the same terms and
