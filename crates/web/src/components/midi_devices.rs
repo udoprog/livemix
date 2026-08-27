@@ -179,6 +179,17 @@ pub(crate) struct MidiOffer {
     /// which is what a rule is matched against, here and in the backend that
     /// resolves one (`audio::control::matching_ports`).
     ports: Vec<api::Props>,
+    /// The device this is one endpoint *of*, for an offer that is a single port
+    /// rather than a whole device. `None` is the whole device.
+    ///
+    /// **Because a device is not always one thing you want all of.** A bridge
+    /// hangs several protocols off one node, and naming the lot binds a rule
+    /// that matches every one of them — so a keyboard and the control surface
+    /// beside it arrive on the same ear and their messages mix. Being able to
+    /// name one endpoint is what stops that, and the device name is what makes
+    /// a list of endpoints readable rather than a column of near-identical
+    /// aliases.
+    pub(crate) device: Option<String>,
 }
 
 impl MidiOffer {
@@ -260,6 +271,7 @@ pub(crate) fn offers<'a>(
                 // where somebody who knows the answer widens it.
                 rule: name.map(|name| api::Rule::equals("node.name", name)),
                 ports: mine.iter().map(|port| merged(node, port)).collect(),
+                device: None,
             });
 
             continue;
@@ -297,18 +309,107 @@ pub(crate) fn offers<'a>(
                 _ => None,
             };
 
+            let label = device_label(&aliases)
+                .or_else(|| members.first().map(|port| port.label()))
+                .unwrap_or_else(|| node.label());
+
             out.push(MidiOffer {
-                label: device_label(&aliases)
-                    .or_else(|| members.first().map(|port| port.label()))
-                    .unwrap_or_else(|| node.label()),
+                label: label.clone(),
                 rule,
                 ports: members.iter().map(|port| merged(node, port)).collect(),
+                device: None,
             });
+
+            // **And one per endpoint, so a device does not have to be taken
+            // whole.** A bridge carrying a keyboard and a control surface on one
+            // node is named by one rule today, and both arrive on the same ear
+            // with their messages mixed. Naming a single `port.alias` is what
+            // separates them.
+            //
+            // Offered *beside* the whole device rather than instead of it:
+            // taking the lot is the ordinary case and the one nearly everybody
+            // wants, and a list that offered only endpoints would make the
+            // common gesture the fiddly one.
+            //
+            // Nothing here when the group has one endpoint: that offer would be
+            // the device's own, said twice.
+            if aliases.len() > 1 {
+                for alias in &aliases {
+                    let Some(name) = name else {
+                        continue;
+                    };
+
+                    let ports = members
+                        .iter()
+                        .filter(|port| port.props.get("port.alias") == Some(*alias))
+                        .map(|port| merged(node, port))
+                        .collect::<Vec<_>>();
+
+                    out.push(MidiOffer {
+                        // The endpoint's half of the alias, which is what
+                        // distinguishes it from its siblings; the device's half
+                        // is the heading they are grouped under.
+                        label: endpoint_label(alias, Some(label.as_str()))
+                            .unwrap_or_else(|| (*alias).to_owned()),
+                        rule: Some(api::Rule::all([
+                            api::Rule::equals("node.name", name),
+                            api::Rule::equals("port.alias", *alias),
+                        ])),
+                        ports,
+                        device: Some(label.clone()),
+                    });
+                }
+            }
         }
     }
 
-    out.sort_by(|a, b| a.label.cmp(&b.label));
+    // Whole devices first and then their endpoints, so a list reads as a device
+    // with its parts under it rather than as one flat run in which the two kinds
+    // are told apart only by indentation.
+    out.sort_by(|a, b| {
+        let a_key = (
+            a.device.clone().unwrap_or_else(|| a.label.clone()),
+            a.device.is_some(),
+            a.label.clone(),
+        );
+        let b_key = (
+            b.device.clone().unwrap_or_else(|| b.label.clone()),
+            b.device.is_some(),
+            b.label.clone(),
+        );
+        a_key.cmp(&b_key)
+    });
     out
+}
+
+/// The endpoint half of a bridged alias: what follows the colon in
+/// `<client>:<port>`, with the client's own name taken off the front of it.
+///
+/// The opposite half from [`device_label`], and for the opposite reason. That
+/// one answers "which device is this", which every endpoint of a device agrees
+/// on; this answers "which endpoint", which is the only thing they differ by.
+///
+/// **The prefix has to go or the answer is the question repeated.** The
+/// sequencer bridge writes `Minilab3:Minilab3 MCU/HUI`, so the endpoint half
+/// still carries the client name — and a list under a heading reading
+/// `Minilab3` would say `Minilab3 MIDI` and `Minilab3 MCU/HUI` beneath it,
+/// which is the device named three times and the endpoint hidden in the middle
+/// of it.
+///
+/// Only where it is a whole word: a device called `Mini` must not turn its
+/// `Minilab3 MIDI` endpoint into `lab3 MIDI`.
+fn endpoint_label(alias: &str, device: Option<&str>) -> Option<String> {
+    let (client, endpoint) = alias.split_once(':')?;
+    let endpoint = endpoint.trim();
+
+    let device = device.unwrap_or(client);
+
+    let endpoint = match endpoint.strip_prefix(device) {
+        Some(rest) if rest.starts_with([' ', '-', '_']) => rest.trim_start_matches([' ', '-', '_']),
+        _ => endpoint,
+    };
+
+    (!endpoint.is_empty()).then(|| endpoint.to_owned())
 }
 
 /// What a bridged device is called: the half of `port.alias` before the colon,
@@ -453,7 +554,43 @@ mod tests {
             .map(|offer| offer.label.as_str())
             .collect::<Vec<_>>();
 
-        assert_eq!(labels, ["Midi Through", "Minilab3"]);
+        // The two devices on the bridge, and under the one with two endpoints,
+        // those endpoints by their own names. **The bridge itself is still not
+        // among them**, which is what this test has always been about.
+        assert_eq!(labels, ["Midi Through", "Minilab3", "MCU/HUI", "MIDI"]);
+
+        // A whole device carries no heading; an endpoint is headed by the device
+        // it is part of, which is what makes a run of aliases readable.
+        let headings = offers
+            .iter()
+            .map(|offer| offer.device.as_deref())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            headings,
+            [None, None, Some("Minilab3"), Some("Minilab3")],
+            "an endpoint must say which device it belongs to"
+        );
+
+        // **The endpoint's rule names one alias, not the device's two.** That is
+        // the whole point of offering it: a bridge hangs several protocols off
+        // one node, and a rule matching all of them puts a keyboard and a
+        // control surface on the same ear with their messages mixed.
+        let mcu = offers
+            .iter()
+            .find(|offer| offer.label == "MCU/HUI")
+            .expect("the MCU endpoint");
+
+        assert_eq!(
+            mcu.rule.as_ref().map(ToString::to_string).as_deref(),
+            Some(
+                "node.name = \"Midi-Bridge\" and \
+                 port.alias = \"Minilab3:Minilab3 MCU/HUI\""
+            )
+        );
+
+        // Both directions of that one endpoint, and only that one.
+        assert_eq!(mcu.ports.len(), 2);
 
         let minilab = &offers[1];
 
@@ -615,15 +752,27 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                 })
             });
 
+            // An endpoint is drawn under the device it belongs to and named by
+            // its own half of the alias; a whole device is named outright. The
+            // second column carries the device for an endpoint, so the run reads
+            // down either side -- the same argument the address menu makes for
+            // showing a name against the address it stores.
             html! {
                 <button
                     type="button"
-                    class="form-toggle"
-                    data-test={format!("{}-row", props.test)}
+                    class={classes!("form-toggle", offer.device.is_some().then_some("endpoint"))}
+                    data-test={format!(
+                        "{}-{}",
+                        props.test,
+                        if offer.device.is_some() { "port" } else { "row" },
+                    )}
                     disabled={onclick.is_none()}
                     onclick={onclick.unwrap_or_else(Callback::noop)}
                 >
                     <span>{offer.label.clone()}</span>
+                    if let Some(device) = offer.device.clone() {
+                        <span class="form-hint">{device}</span>
+                    }
                 </button>
             }
         });

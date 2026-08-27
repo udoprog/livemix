@@ -816,6 +816,14 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
+// **One endpoint of a device, under the device it belongs to.** Set in from the
+// name above it, because the relation is the whole reason the row is there: a
+// flat run of aliases is a column of near-identical words, and the indent is
+// what says these are parts of the thing named before them.
+.segmented-column.segmented-table > .form-toggle.endpoint > :first-child {
+    padding-inline-start: $padding;
+}
+
 .segmented-column.segmented-table {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
