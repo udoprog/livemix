@@ -128,6 +128,10 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
     let mut welcomed = false;
     let mut restate = false;
 
+    // What this desk was last clocked at; see the dialling end for why this is
+    // compared rather than waited for.
+    let mut clocked = shared.shared().graph_clock_rate();
+
     // This link's own bell; see `Engine::ring`. The same mechanism the dialling
     // end has, because which end of a websocket a link is on says nothing about
     // how promptly it should send.
@@ -329,7 +333,16 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
                     continue;
                 }
             }
-            _ = ticks.tick() => due = true,
+            _ = ticks.tick() => {
+                due = true;
+
+                let now = shared.shared().graph_clock_rate();
+
+                if now != clocked {
+                    clocked = now;
+                    restate = true;
+                }
+            }
             // **The doorbell.** A cycle says once per wakeup that it has put
             // something in, and this is a link hearing it rather than finding
             // out on a clock — which is what the clock above is now only a

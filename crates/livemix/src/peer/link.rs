@@ -483,6 +483,18 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
     // the far end has nothing to draw until it has been made.
     let mut restate = true;
 
+    // What this desk was last clocked at.
+    //
+    // **Compared rather than waited for**, because nothing announces a clock:
+    // `web::serve` polls and compares it once a second for the same reason, and
+    // a reading that is a moment late has lost nothing. A *link* is not a
+    // reading — what a stale clock costs here is audio offered at a rate this
+    // desk is no longer running, or never offered at all, which is the ordinary
+    // case on a machine whose backend connects a moment after its links come up.
+    //
+    // Two atomic loads, on a clock this loop already wakes on.
+    let mut clocked = shared.shared().graph_clock_rate();
+
     loop {
         if restate {
             restate = false;
@@ -558,7 +570,14 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         }
 
         tokio::select! {
-            _ = ticks.tick() => {}
+            _ = ticks.tick() => {
+                let now = shared.shared().graph_clock_rate();
+
+                if now != clocked {
+                    clocked = now;
+                    restate = true;
+                }
+            }
             // **The doorbell**, which is what makes a run prompt: a cycle says
             // once per wakeup that it has put something in, and this is a link
             // hearing it rather than finding out on a clock.

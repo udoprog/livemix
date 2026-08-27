@@ -1716,4 +1716,55 @@ mod tests {
 
         drop(link);
     }
+
+    /// **A link made before the graph started still offers its audio.**
+    ///
+    /// The ordinary order of events on a machine that starts up: the server
+    /// listens, links come up, and the audio backend connects a moment later.
+    /// Until it does there is no rate, so there is nothing to offer audio at —
+    /// and nothing announces a clock, which is deliberate for a browser
+    /// (`web::serve` polls and compares once a second, because a reading that is
+    /// a moment late has lost nothing).
+    ///
+    /// A link is not a reading. What a stale clock costs there is audio offered
+    /// at a rate the desk is no longer running, or never offered at all — so it
+    /// compares too, which is two atomic loads on a clock it is already waking
+    /// on.
+    #[tokio::test]
+    async fn a_link_offers_audio_once_the_graph_has_started() {
+        let answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        // A port on a desk whose graph has not said anything yet.
+        let audio = answering.add_audio_port(api::Direction::Output);
+        let midi = answering.add_midi_port(api::Direction::Output);
+
+        let link = dialling.join(&answering);
+
+        until("the MIDI offer to be heard", {
+            let dialling = &dialling;
+            let midi = midi.clone();
+            move || dialling.heard_as(&midi).is_some()
+        })
+        .await;
+
+        // Nothing to offer it at yet, which is right: an offer made against a
+        // guessed rate is one the far end refuses and then has to be told about
+        // again.
+        assert!(dialling.heard_as(&audio).is_none());
+
+        // And then the graph starts, which is a thing that happens and which
+        // nothing announces.
+        answering.clocked_at(48_000, 64);
+        dialling.clocked_at(48_000, 64);
+
+        until("the audio offer to be heard once the graph has started", {
+            let dialling = &dialling;
+            let audio = audio.clone();
+            move || dialling.heard_as(&audio).is_some()
+        })
+        .await;
+
+        drop(link);
+    }
 }
