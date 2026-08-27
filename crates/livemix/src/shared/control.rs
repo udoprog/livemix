@@ -26,7 +26,7 @@
 //! not anybody has a tab open, so resolving an address cannot be something only
 //! a browser can do.
 
-use api::{ControlAddress, ControlTarget, GlobalControl, StripControl, TrackTarget};
+use api::{ControlAddress, ControlTarget, Direction, GlobalControl, StripControl, TrackTarget};
 
 use super::SharedState;
 
@@ -80,15 +80,88 @@ impl SharedState<'_> {
             StripControl::Gain => (position_of(fader.gain), (0, FADER_STEPS as i32)),
             StripControl::Mute => (i32::from(fader.mute), (0, 1)),
             StripControl::Solo => (i32::from(fader.solo), (0, 1)),
-            // A switch livemix does not keep beside the fader. Read as off,
-            // which is what a control surface's button does with it either way:
-            // a toggle flips from what is reported and a momentary one ignores
-            // it entirely.
-            StripControl::SoloSafe
-            | StripControl::Analyze
-            | StripControl::Monitor
-            | StripControl::Record
-            | StripControl::Polarity(_) => (0, (0, 1)),
+            // **These five are read, and reading them is the whole of what a
+            // toggle is.** They used to answer a constant `0` on the argument
+            // that "a toggle flips from what is reported and a momentary one
+            // ignores it entirely" -- true of momentary, and exactly backwards
+            // for toggle, where what is reported *is* the mechanism.
+            // `midi_binding::apply` computes `if current != 0 { 0 } else { 1 }`,
+            // so a `current` pinned at zero makes every press a press to `1`:
+            // the five switched on, repeatedly, and could never be switched
+            // back off.
+            //
+            // Nothing had to be built to fix it. Every one of them already
+            // holds its state somewhere a reader can reach -- the write side a
+            // few dozen lines below reads `port.polarity` to flip one channel
+            // and leave the other, which is the same read this needed all
+            // along.
+            //
+            // Where a target genuinely does not carry the switch, this answers
+            // `None` rather than a zero: `None` moves nothing, while a zero is
+            // a mapping that would look like it worked and only ever switch on.
+            // That is the doc's own rule for a control that is not there, and
+            // it is the honest answer for a monitor on an input or a take of a
+            // DCA.
+            StripControl::SoloSafe => (i32::from(fader.solo_safe), (0, 1)),
+            StripControl::Analyze => {
+                let analyze = match target {
+                    ControlTarget::Port { id } => self.ports().lock().get(&id)?.analyze,
+                    ControlTarget::Bus { id } => self.buses().lock().get(&id)?.analyze,
+                    ControlTarget::BusInput { bus, port } => {
+                        self.buses().lock().get(&bus)?.inputs.get(&port)?.analyze
+                    }
+                    // A DCA carries no signal, so there is nothing to look at.
+                    ControlTarget::Dca { .. } => return None,
+                };
+
+                (i32::from(analyze), (0, 1))
+            }
+            StripControl::Monitor => {
+                let ControlTarget::Port { id } = target else {
+                    return None;
+                };
+
+                let ports = self.ports().lock();
+                let port = ports.get(&id)?;
+
+                // Only an output is monitored, and `set_port_monitor` refuses
+                // anything else -- so an input's monitor is a control that is
+                // not there rather than one that is off.
+                if port.direction != Direction::Output {
+                    return None;
+                }
+
+                (i32::from(port.monitor), (0, 1))
+            }
+            StripControl::Record => {
+                let record = match target {
+                    ControlTarget::Port { id } => self.ports().lock().get(&id)?.record,
+                    ControlTarget::Bus { id } => self.buses().lock().get(&id)?.record,
+                    // A send is a route rather than a strip and a DCA carries no
+                    // signal: `apply_control` makes a take of neither.
+                    ControlTarget::BusInput { .. } | ControlTarget::Dca { .. } => return None,
+                };
+
+                (i32::from(record), (0, 1))
+            }
+            StripControl::Polarity(channel) => {
+                let ControlTarget::Port { id } = target else {
+                    return None;
+                };
+
+                let ports = self.ports().lock();
+                let port = ports.get(&id)?;
+
+                // Polarity is an input's, the mirror of monitor being an
+                // output's: `set_port_polarity` refuses anything else, so on an
+                // output this is a control that is not there rather than one
+                // that is not inverted.
+                if port.direction != Direction::Input {
+                    return None;
+                }
+
+                (i32::from(port.polarity.inverted(channel)), (0, 1))
+            }
             StripControl::Trim => {
                 let ControlTarget::Port { id } = target else {
                     return None;
@@ -372,5 +445,178 @@ mod tests {
         state.apply_control(ControlAddress::Strip(target, StripControl::Monitor), 1);
 
         assert_eq!(state.buses().lock()[&bus].state.gain, before);
+    }
+
+    /// **A toggle that cannot switch off is not a toggle**, and five of them
+    /// could not: solo-safe, analyze, monitor, record and polarity all reported
+    /// a constant `0` as where they were, so every press computed "switch on".
+    /// The user's report was exactly this -- "toggle doesn't toggle a switch
+    /// that is already on back".
+    ///
+    /// **Pressed through the whole path rather than through `apply_control`**,
+    /// because the fault was not in applying a position: it was in the position
+    /// the desk read before deciding one. A test that called `apply_control(1)`
+    /// and then `apply_control(0)` passed throughout, which is why this class
+    /// went unnoticed -- the assertion has to start at the message.
+    ///
+    /// Two presses, and the second has to put the switch back. That is the one
+    /// thing a toggle promises and the one thing nothing here checked.
+    #[test]
+    fn a_second_toggle_press_returns_a_switch_to_where_it_started() {
+        /// Where a switch stands, read from the model the press writes.
+        fn reads(
+            state: &crate::shared::SharedState<'_>,
+            port: api::PortId,
+            control: StripControl,
+        ) -> bool {
+            let ports = state.ports().lock();
+            let port = &ports[&port];
+
+            match control {
+                StripControl::SoloSafe => port.state.solo_safe,
+                StripControl::Analyze => port.analyze,
+                StripControl::Monitor => port.monitor,
+                StripControl::Record => port.record,
+                StripControl::Polarity(channel) => port.polarity.inverted(channel),
+                other => unreachable!("{other:?} is not one of the five"),
+            }
+        }
+
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        // **Two ports, because two of the five are only carried by one
+        // direction**: a monitor is an output's and a polarity is an input's,
+        // and each setter refuses the other. Running all five against one port
+        // would be testing four of them and asserting a fifth that could never
+        // have moved.
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let input = *state.ports().lock().keys().next().unwrap();
+
+        state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Audio);
+        let output = *state
+            .ports()
+            .lock()
+            .keys()
+            .find(|&&id| id != input)
+            .unwrap();
+
+        let device = api::MidiDeviceId::new(7);
+
+        // **Polarity is missing from this list on purpose.** Its read side is
+        // fixed with the rest and is covered by the test below, but a polarity
+        // mapping cannot be pressed at all: `MidiMapping::encode` writes the
+        // control and `MidiMapping::decode` cannot read it back, so
+        // `midi_mappings` silently drops the row and the mapping never exists.
+        // That is a fault in the stored form rather than in this file, and
+        // driving it from here would test the encoding rather than the toggle.
+        let switches = [
+            (StripControl::SoloSafe, api::Direction::Input, input),
+            (StripControl::Analyze, api::Direction::Input, input),
+            (StripControl::Record, api::Direction::Input, input),
+            (StripControl::Monitor, api::Direction::Output, output),
+        ];
+
+        for (index, (control, direction, port)) in switches.into_iter().enumerate() {
+            let strip = ControlStrip::Port(direction, port);
+            // A note of its own for each, so that five live mappings on one
+            // device do not answer each other's presses.
+            let note = 60 + index as u8;
+
+            // Learned from a note, which is what makes the mapping a Toggle;
+            // see `write_mapping`. The learning message does not also move it.
+            state.arm_midi_learn(ControlAddress::Strip(strip, control));
+            state.on_midi_message(device, &[0x90, note, 96]);
+
+            assert!(
+                !reads(&state, port, control),
+                "{control:?} did not start off, so nothing below means anything"
+            );
+
+            state.on_midi_message(device, &[0x90, note, 96]);
+            assert!(
+                reads(&state, port, control),
+                "{control:?} did not switch on"
+            );
+
+            // The press the user could not make work. Before the read side told
+            // the truth this stayed on, because `current` was pinned at zero and
+            // every press computed `Some(1)`.
+            state.on_midi_message(device, &[0x90, note, 96]);
+            assert!(
+                !reads(&state, port, control),
+                "{control:?} never switched back off"
+            );
+        }
+    }
+
+    /// **Polarity toggles too, and is tested one level down.**
+    ///
+    /// The four above are pressed through the whole path, from the MIDI message
+    /// in. Polarity cannot be: a polarity mapping does not survive being
+    /// stored, so there is nothing for a message to match. What is proved here
+    /// is the part this file owns -- that the position it reports follows the
+    /// model, which is what makes the second press a press to zero. When the
+    /// stored form is fixed this belongs upstairs with the others.
+    #[test]
+    fn a_polarity_reports_where_the_channel_actually_is() {
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+        let strip = ControlStrip::Port(api::Direction::Input, port);
+        let address = ControlAddress::Strip(strip, StripControl::Polarity(0));
+
+        assert_eq!(state.control_position(address), Some((0, (0, 1))));
+
+        state.apply_control(address, 1);
+        assert_eq!(
+            state.control_position(address),
+            Some((1, (0, 1))),
+            "an inverted channel still reported itself as flat, which is what \
+             made every press a press to one"
+        );
+
+        state.apply_control(address, 0);
+        assert_eq!(state.control_position(address), Some((0, (0, 1))));
+    }
+
+    /// **A switch a target does not carry answers nothing, rather than zero.**
+    ///
+    /// The distinction is the whole reason the five stopped answering a
+    /// constant: a zero is indistinguishable from a switch that is off, so a
+    /// toggle mapped onto it would look like it worked and only ever switch on.
+    /// `None` moves nothing, which is what the doc on `control_position`
+    /// promises for a control that is not there.
+    ///
+    /// An input's monitor is the case that exists in practice --
+    /// `set_port_monitor` refuses anything but an output, so a mapping made
+    /// against one could never have done anything.
+    #[test]
+    fn a_switch_the_target_does_not_carry_reports_nothing() {
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+        let strip = ControlStrip::Port(api::Direction::Input, port);
+
+        assert!(
+            state
+                .control_position(ControlAddress::Strip(strip, StripControl::Monitor))
+                .is_none(),
+            "an input has no monitor to be off"
+        );
+
+        // And one that is carried still answers, so the check above is about
+        // the target rather than about the switch having stopped working.
+        assert_eq!(
+            state.control_position(ControlAddress::Strip(strip, StripControl::SoloSafe)),
+            Some((0, (0, 1)))
+        );
     }
 }
