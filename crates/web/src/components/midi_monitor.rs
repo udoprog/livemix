@@ -134,6 +134,11 @@ pub(crate) struct MidiMonitor {
     after: u64,
     /// How many messages before the oldest one here the server no longer keeps.
     missed: u64,
+    /// The desk's clock as of the last answer, which is what every `at` is read
+    /// against. **Not the newest stamp in view**: that only advances when a
+    /// message arrives, so a control swept once and let go went on reading as
+    /// moving until something else moved.
+    now: u64,
     /// Which source the log is narrowed to, if any.
     only: Option<api::MidiDeviceId>,
     /// Whether the foot of the log is where the window stays.
@@ -199,6 +204,7 @@ impl Component for MidiMonitor {
             sources: Vec::new(),
             after: 0,
             missed: 0,
+            now: 0,
             only: None,
             follow: true,
             list: NodeRef::default(),
@@ -317,12 +323,7 @@ impl Component for MidiMonitor {
         // browser's: the two are on different machines as often as not, and a
         // page whose own clock is a minute ahead would draw every control as
         // idle however hard somebody was working the surface.
-        let now = self
-            .sources
-            .iter()
-            .map(|source| source.at)
-            .max()
-            .unwrap_or_default();
+        let now = self.now;
 
         let sources = if self.sources.is_empty() {
             html! {
@@ -487,6 +488,28 @@ impl MidiMonitor {
 
         let mut moved = response.missed != self.missed;
         self.missed = response.missed;
+
+        // **The clock moves every poll even when nothing else does**, and that
+        // has to redraw: a control marked as moving stops being so by the clock
+        // running on, not by anything arriving. Only while something is still
+        // within the window, or an idle desk would redraw ten times a second
+        // saying the same thing.
+        if self.now != response.now {
+            // Both clocks: a control going *dark* is a redraw as much as one
+            // lighting, and asking only about the new reading means the poll
+            // that ends the last one decides nothing changed.
+            let lit = |at: u64| {
+                self.sources
+                    .iter()
+                    .flat_map(|source| source.state.iter())
+                    .any(|state| at.saturating_sub(state.at) <= MOVING_MS)
+            };
+
+            let watching = lit(response.now) || lit(self.now);
+
+            self.now = response.now;
+            moved |= watching;
+        }
 
         // The fold is republished whole every poll, so this is a comparison
         // rather than a merge: a surface nobody is touching answers with the

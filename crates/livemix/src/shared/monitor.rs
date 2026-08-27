@@ -334,6 +334,7 @@ impl SharedState<'_> {
             sources,
             missed: oldest.saturating_sub(after.saturating_add(1)),
             next: monitor.next,
+            now: now_ms(),
         }
     }
 }

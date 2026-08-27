@@ -170,6 +170,53 @@ pub async fn a_mapping_is_told_what_to_listen_for(
     Ok(())
 }
 
+/// **A mapping lights up while the control it listens for is being touched.**
+///
+/// Mapping a surface by hand is reading a manual and typing numbers, and until
+/// now the only way to find out whether they were the right numbers was to try
+/// the knob and watch for something else to move. A row that answers is what
+/// lets somebody sweep a surface and map it out.
+///
+/// **Matched on the trigger rather than on the mapping firing**, which is the
+/// distinction that makes it useful while the numbers are still wrong: a mapping
+/// off by a channel is not firing, and what a person needs to see is that the
+/// desk heard the knob and *this* row is not the one that answers to it.
+#[tracing::instrument(skip_all)]
+pub async fn a_mapping_lights_up_while_its_control_moves(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(TRIGGER_CHANNEL, 1).await?;
+
+    // Dark to begin with, which is what makes the wait below mean something.
+    driver.wait_count(TOUCHED, 0).await?;
+
+    // The very control it listens for: controller 7 on channel 1, from the
+    // device the fixture mapped.
+    session.send_midi(Session::KEYS, &[0xb0, 7, 64]).await?;
+    driver.wait_count(TOUCHED, 1).await?;
+
+    // And a different controller on the same device leaves it dark again, which
+    // is the half that says the row is reading its *own* trigger rather than
+    // lighting for any traffic at all.
+    driver
+        .wait_until("the light to go out", async || {
+            Ok(driver.find_all(By::Css(TOUCHED)).await?.is_empty())
+        })
+        .await?;
+
+    session.send_midi(Session::KEYS, &[0xb0, 9, 64]).await?;
+
+    // Still dark: nothing listens for controller 9.
+    driver.wait_count(TOUCHED, 0).await?;
+
+    Ok(())
+}
+
+const TOUCHED: &str = "[data-test='midi-table'] .data-row[data-touched='true']";
+
 const TRIGGER_CHANNEL: &str = "[data-test='midi-trigger-channel']";
 const TRIGGER_NUMBER: &str = "[data-test='midi-trigger-number']";
 

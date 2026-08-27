@@ -376,3 +376,23 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+// **A mapping whose control is being touched right now.**
+//
+// Mapping a surface by hand is reading a manual and typing numbers, and the only
+// way to find out whether they were the right numbers was to try the knob and
+// watch for something else to move. The row answers instead, so a surface can be
+// mapped out by sweeping it.
+//
+// Drawn on the row's own edge rather than as a fill: the row carries three
+// controls and a name, and a wash behind them would take the contrast off the
+// things being read while the thing being looked for is a *change*. A mark at
+// the start of the line is what the eye finds while the other hand is on the
+// hardware.
+//
+// The same accent the traffic window lights a moving control with, deliberately:
+// the two windows are showing one fact, and two colours for it would be the desk
+// disagreeing with itself.
+.data-row[data-touched='true'] > .data-key {
+    box-shadow: inset $ring-width 0 0 0 $primary-color;
+}

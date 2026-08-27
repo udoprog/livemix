@@ -37,6 +37,24 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
+use crate::ui::Ticker;
+
+/// How long after a message a mapping still reads as *being touched*, in
+/// milliseconds.
+///
+/// The traffic window's own answer, deliberately the same number: the two
+/// windows are showing one fact, and a row that stopped glowing while the same
+/// control was still marked as moving next door would be the desk disagreeing
+/// with itself about what is happening right now.
+const MOVING_MS: u64 = 400;
+
+/// How often this window asks what the surfaces are doing.
+///
+/// The traffic window's own rate, and for its reason: a knob being turned is
+/// something somebody is doing now, and a row that lit a second late would read
+/// as one that does not light. Nobody has this window open while not looking at
+/// it, so the cost is paid exactly when it is wanted.
+const POLL_MS: i32 = 100;
 
 pub(crate) enum Msg {
     /// A setting moved, which may or may not be one of these.
@@ -57,6 +75,10 @@ pub(crate) enum Msg {
     /// one at a time would be the same answer given N times, and a half-moved
     /// group is a state nobody asked for.
     Reattach(api::MidiDeviceId, api::MidiDeviceId),
+    /// The clock says ask what the surfaces are doing.
+    Poll,
+    /// And the answer.
+    Arrived(api::MidiMonitorResponse),
     SetGlobal(Global),
     SetL10n(L10n),
 }
@@ -72,6 +94,20 @@ pub(crate) struct MidiMappings {
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
     _dcas: Listener<Change<api::DcaId>>,
+    /// Every source and what it is doing, as the desk last folded it.
+    ///
+    /// **So a row can light up while the control it listens for is being
+    /// touched.** Mapping a surface by hand means reading a manual and typing
+    /// numbers, and the only way to find out whether the number was right was to
+    /// try the knob and watch something else move. This is the same reading the
+    /// traffic window draws, brought to the row that is being filled in.
+    sources: Vec<api::MidiSource>,
+    /// The newest stamp any source carries, which is what "just now" is measured
+    /// against. The *server's* clock: the two machines are as often as not
+    /// different ones, and a browser an hour ahead would light nothing.
+    now: u64,
+    /// The clock this window asks on, and the one-at-a-time guard with it.
+    ticker: Ticker,
 }
 
 impl Component for MidiMappings {
@@ -94,6 +130,13 @@ impl Component for MidiMappings {
         let _buses = global.on_buses(link.callback(|_| Msg::Changed));
         let _dcas = global.on_dcas(link.callback(|_| Msg::Changed));
 
+        // Faster than the log's second, because a knob being turned is something
+        // somebody is doing *now*: a row that lit a second late would read as one
+        // that does not light at all. Asked for straight away rather than waited
+        // a tick for, so a window opened mid-sweep is already showing it.
+        let ticker = Ticker::every(ctx, POLL_MS, || Msg::Poll);
+        link.send_message(Msg::Poll);
+
         Self {
             global,
             _global_handle,
@@ -103,12 +146,66 @@ impl Component for MidiMappings {
             _ports,
             _buses,
             _dcas,
+            sources: Vec::new(),
+            now: 0,
+            ticker,
         }
     }
 
-    fn update(&mut self, _: &Context<Self>, msg: Msg) -> bool {
+    fn destroy(&mut self, _: &Context<Self>) {
+        self.ticker.stop();
+    }
+
+    fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         match msg {
             Msg::Changed => true,
+            Msg::Poll => {
+                if !self.ticker.claim() {
+                    return false;
+                }
+
+                // Everything it holds rather than what is new since last time:
+                // this window wants *where each control stands*, which is a fold
+                // the desk keeps, and not the log of how it got there.
+                self.global
+                    .midi_monitor(0, ctx.link().callback(Msg::Arrived));
+                false
+            }
+            Msg::Arrived(response) => {
+                self.ticker.release();
+
+                // **The desk's clock, not the newest stamp we can see.** Taking
+                // the newest `at` as the present gives a clock that only advances
+                // when a message arrives, so a knob swept once and let go stays
+                // lit for as long as nothing else moves -- which is exactly the
+                // case somebody is watching for.
+                let now = response.now;
+
+                // **The clock moves every poll even when nothing else does**,
+                // and a row stops being lit by the clock running on rather than
+                // by anything arriving — so that has to redraw too. Only while
+                // something is still within the window, or an idle desk would
+                // redraw ten times a second saying the same thing.
+                // **Both clocks, because going dark is a redraw too.** Asking
+                // only whether anything is lit *now* means the poll that ends
+                // the last one is the poll that decides nothing changed, and the
+                // row stays lit for ever. What matters is whether anything was
+                // lit under either reading.
+                let lit = |at: u64| {
+                    self.sources
+                        .iter()
+                        .flat_map(|source| source.state.iter())
+                        .any(|state| at.saturating_sub(state.at) <= MOVING_MS)
+                };
+
+                let watching = lit(now) || lit(self.now);
+
+                let moved = self.sources != response.sources || (self.now != now && watching);
+
+                self.sources = response.sources;
+                self.now = now;
+                moved
+            }
             Msg::SetGlobal(global) => {
                 self.global = global;
                 true
@@ -202,7 +299,11 @@ impl Component for MidiMappings {
             let trigger = mapping.trigger;
 
             html! {
-                <div class="data-row" key={id.to_string()}>
+                <div
+                    class="data-row"
+                    key={id.to_string()}
+                    data-touched={self.touched(&mapping).to_string()}
+                >
                     <div class="data-key" data-test="midi-control">{control}</div>
                     <div class="data-value midi-mapping">
                         <span class="midi-listens" data-test="midi-listens">
@@ -510,6 +611,46 @@ impl MidiMappings {
 
     /// The message this mapping answers, as a person would read it off a
     /// surface's manual: the device, then what it sent.
+    /// Whether the control this mapping listens for is being touched right now.
+    ///
+    /// **What makes a mapping typed by hand checkable.** Reading a surface's
+    /// manual gives you a channel and a number; the only way to find out whether
+    /// they were the right ones was to try the knob and watch for something else
+    /// to move. Now the row itself answers, so a surface can be mapped out by
+    /// sweeping it.
+    ///
+    /// Matched on the *trigger* rather than on the mapping having fired, which
+    /// is the distinction that makes it useful while the numbers are still
+    /// wrong: a mapping whose channel is off by one is not firing, and what
+    /// somebody needs to see is that the desk heard the knob and this row is not
+    /// the one that answers to it.
+    ///
+    /// **Silent for a device in the Port role**, along with everything else in
+    /// the traffic window: that path never reaches `on_midi_message`. A mapping
+    /// against one will not light however hard the key is struck, which is worth
+    /// knowing before reading a dark row as a wrong number.
+    fn touched(&self, mapping: &api::MidiMapping) -> bool {
+        let Some(source) = self
+            .sources
+            .iter()
+            .find(|source| source.device == mapping.device)
+        else {
+            return false;
+        };
+
+        let wanted = match mapping.trigger.note {
+            true => api::MidiControlKind::Note,
+            false => api::MidiControlKind::Controller,
+        };
+
+        source.state.iter().any(|state| {
+            state.control.kind == wanted
+                && state.control.channel == mapping.trigger.channel
+                && state.control.number == mapping.trigger.controller
+                && self.now.saturating_sub(state.at) <= MOVING_MS
+        })
+    }
+
     fn listens(&self, mapping: &api::MidiMapping) -> String {
         let device = self
             .global

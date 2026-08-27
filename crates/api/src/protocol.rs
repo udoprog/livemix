@@ -2785,6 +2785,20 @@ pub struct MidiMonitorResponse {
     /// The sequence this run has reached, which is also what tells a restarted
     /// server from a quiet one; see [`LogsResponse::next`].
     pub next: u64,
+    /// The desk's clock at the moment this was answered, against which every
+    /// `at` is read.
+    ///
+    /// **Without it "moving" never stops being true.** A window taking the
+    /// newest `at` it can see as the present has a clock that only advances when
+    /// a message arrives — so a knob swept once and let go stays marked as
+    /// moving for as long as nothing else moves, which is precisely the case
+    /// somebody is watching for.
+    ///
+    /// The *server's* clock and not the browser's, for the reason the stamps
+    /// are the server's: the two are as often as not different machines, and a
+    /// page whose own clock ran a minute ahead would draw every control as idle
+    /// however hard the surface was being worked.
+    pub now: u64,
 }
 
 /// Where this server is listening, and what it could listen on instead.
