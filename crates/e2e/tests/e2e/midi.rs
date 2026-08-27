@@ -183,12 +183,99 @@ pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
 /// The network tab, and what is on it before anybody has joined anything.
 const SETTINGS_ENTRY: &str = "toolbar-settings";
 const NETWORK_TAB: &str = "[data-test='settings-tab-network']";
+const UDP: &str = "[data-test='peers-udp']";
+const UDP_PORT: &str = "[data-test='peers-udp-port']";
+const UDP_HOST: &str = "[data-test='peers-udp-host']";
+const UDP_HOST_MENU: &str = "[data-test='peers-udp-host-menu']";
+const UDP_HOST_ROW: &str = "[data-test='peers-udp-host-row']";
+const JITTER_NONE: &str = "[data-test='peers-jitter-0']";
 const OWN_KEY: &str = "[data-test='peers-own-key']";
 const PEER: &str = "[data-test='peer']";
 const ADD_ADDRESS: &str = "[data-test='peer-add-address']";
 const ADD_KEY: &str = "[data-test='peer-add-key']";
 const ADD: &str = "[data-test='peer-add']";
 const REMOVE: &str = "[data-test='peer-remove']";
+
+/// **A setting that is not in force yet is greyed rather than gone.**
+///
+/// The port and the jitter depth used to appear only once UDP was on, which
+/// made switching it on grow rows underneath the switch: a page that rearranges
+/// itself as it is used, and two settings nobody knew were coming. So what this
+/// asserts is that they are on the page while it is off, disabled, and that the
+/// switch is what releases them.
+///
+/// The address is asserted through the menu rather than by reading the button,
+/// because the menu is the half that is shared with the Address page: a press
+/// opens it, a row picks, and the setting says what was picked. A test that only
+/// read the button would pass against a menu that never opened.
+#[tracing::instrument(skip_all)]
+pub async fn udp_settings_are_disabled_rather_than_hidden(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(NETWORK_TAB).await?.click().await?;
+
+    // Off is where a machine starts, and the two settings it governs are on the
+    // page all the same. Counted as *disabled* rather than merely present: the
+    // whole point is that they can be read and not touched.
+    driver.wait_count(UDP_PORT, 1).await?;
+    driver.wait_count(&format!("{UDP_PORT}:disabled"), 1).await?;
+    driver.wait_count(&format!("{JITTER_NONE}:disabled"), 1).await?;
+    driver.wait_count(&format!("{UDP_HOST}:disabled"), 1).await?;
+
+    // And the port says what would be opened while it is still shut, which is
+    // the number somebody checks a firewall against before deciding to.
+    let offered = driver.find_one_by(UDP_PORT).await?.attr("value").await?;
+    ensure!(
+        offered == "8141",
+        "the port that would be taken is not shown while UDP is off: {offered}"
+    );
+
+    driver.find_one_by(UDP).await?.click().await?;
+
+    // The switch releases all three.
+    driver.wait_count(&format!("{UDP_PORT}:disabled"), 0).await?;
+    driver.wait_count(&format!("{JITTER_NONE}:disabled"), 0).await?;
+    driver.wait_count(&format!("{UDP_HOST}:disabled"), 0).await?;
+
+    // The address is picked from a menu, and the menu is not up until it is
+    // asked for.
+    driver.wait_count(UDP_HOST_MENU, 0).await?;
+    driver.find_one_by(UDP_HOST).await?.click().await?;
+    driver.wait_count(UDP_HOST_MENU, 1).await?;
+
+    // Two named choices at least, before whatever interfaces this machine has:
+    // every interface, and this machine only.
+    let rows = driver.find_all_texts(UDP_HOST_ROW).await?;
+    ensure!(
+        rows.len() >= 2,
+        "the address menu offered nothing to pick: {rows:?}"
+    );
+
+    // Picking closes it and the setting says what was picked. Loopback, because
+    // it is the one address every machine running this suite certainly has.
+    let loopback = rows
+        .iter()
+        .position(|row| row.contains("127.0.0.1"))
+        .context("the address menu offered no loopback row")?;
+
+    driver.press_nth(UDP_HOST_ROW, loopback).await?;
+
+    driver.wait_count(UDP_HOST_MENU, 0).await?;
+    driver.wait_texts(UDP_HOST, ["127.0.0.1"]).await?;
+
+    driver.snapshot("udp").await?;
+
+    // And putting it back the way it was found leaves the page for the next
+    // test: this suite drives one server, so a switch left on is a switch the
+    // test after this one starts with.
+    driver.find_one_by(UDP).await?.click().await?;
+    driver.wait_count(&format!("{UDP_PORT}:disabled"), 1).await?;
+
+    Ok(())
+}
 
 /// **A machine has a key before anybody goes looking for it**, and joining one
 /// is three fields and a press.

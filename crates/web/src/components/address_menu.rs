@@ -164,7 +164,10 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
             anchor={props.anchor.clone()}
             on_close={props.on_close.clone()}
         >
-            <div class="segmented-column segmented-table" data-test={props.test.clone()}>
+            // `-menu`, not the bare name: the press that opens this is named
+            // for the setting, and a menu named the same would be a second
+            // element answering to the selector a test finds that press by.
+            <div class="segmented-column segmented-table" data-test={format!("{}-menu", props.test)}>
                 { for choices }
 
                 // The custom row is a press *and* a field, so the field is
