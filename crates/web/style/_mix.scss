@@ -580,9 +580,23 @@ line-meter {
         );
     }
 
-    // `.meter.midi` said sideways; see there for why one band.
-    &.midi::before {
-        background-image: linear-gradient(to right, $meter-midi-color 0 100%);
+    // `.meter.midi` said sideways; see there for why one band, and for why the
+    // marker goes with the bands rather than staying: on a meter whose scale is
+    // how hard a key was hit, the highest reading ever seen is the hardest note
+    // of the session, and it would stand there for the rest of it.
+    //
+    // **Nothing could set this class until the matrices were wired for it.**
+    // `LineMeter` had no `midi` property at all, so every MIDI target in the
+    // routing and patchbay matrices drew on the audio taper with the audio
+    // gradient, and this rule matched nothing.
+    &.midi {
+        &::before {
+            background-image: linear-gradient(to right, $meter-midi-color 0 100%);
+        }
+
+        > .peak {
+            display: none;
+        }
     }
 
     // See `.meter-cover`.

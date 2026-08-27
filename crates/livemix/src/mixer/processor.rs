@@ -22,7 +22,7 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Ear, Format,
     InputPort, Mouth, Notes, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus,
-    Taps, Transport, carries_events, entry, panic_into,
+    Taps, Transport, carries_events, entry, event_velocity, panic_into,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -308,8 +308,15 @@ fn finish_output(
     // sequence has none of them — so the whole of what this does for one is take
     // the reading its meter shows. See `Analysis::mark_event`.
     if channels.first().is_some_and(|c| carries_events(c.format)) {
-        if channels.iter().any(|c| c.saw_event) {
-            analysis.mark_event();
+        // The loudest of however many channels, which is how a meter naming a
+        // port rather than one channel of it reads everywhere else. Zero means
+        // nothing arrived, which is the one thing `event_velocity` never says.
+        let velocity = channels
+            .iter()
+            .fold(0.0f32, |peak, c| peak.max(c.event_peak));
+
+        if velocity > 0.0 {
+            analysis.mark_event(velocity);
         }
 
         return;
@@ -886,9 +893,10 @@ impl Processor {
             // Per-port diagnostics for the ~1s line below.
             let mut mixes = 0usize;
             let mut delivered = 0usize;
-            // Whether anything at all came through on a MIDI channel, which is
-            // what its meter reads; see `Analysis::mark_event`.
-            let mut saw_event = false;
+            // How hard the hardest thing that came through on a MIDI channel
+            // was played, which is what its meter reads; see
+            // `Analysis::mark_event`. Zero until something arrives.
+            let mut event_peak = 0.0f32;
 
             while let Some(delivery) = deliveries.next() {
                 let input = match delivery {
@@ -907,8 +915,11 @@ impl Processor {
                     // shortfall.
                     Delivery::Events(source) => {
                         source.drain(&mut |event| {
+                            // Read before the push, which takes the borrow: the
+                            // reading is two bytes of the message and costs a
+                            // branch on a path that was already touching it.
+                            event_peak = event_peak.max(event_velocity(event.kind, event.data));
                             d.events.push(event);
-                            saw_event = true;
                         });
 
                         continue;
@@ -977,13 +988,13 @@ impl Processor {
                 d.silence_from(0);
             }
 
-            // The channel's own meter, which for a MIDI port is a light saying
-            // something came through rather than a level. Set here rather than
-            // where the peak is taken, because there is no peak: the second pass
-            // below folds each channel's meter into the port's, and this is the
-            // channel half of it.
-            if saw_event {
-                d.saw_event = true;
+            // The channel's own meter, which for a MIDI port reads how hard
+            // what came through was played rather than how loud it is. Set here
+            // rather than where a block's peak is taken, because there is no
+            // block: the second pass below folds each channel's meter into the
+            // port's, and this is the channel half of it.
+            if event_peak > 0.0 {
+                d.event_peak = d.event_peak.max(event_peak);
             }
 
             // Paced to ~1/s. One line per fed port exposes whether a source
@@ -1042,8 +1053,12 @@ impl Processor {
             // The MIDI meter, which is the one reading taken before anything
             // below runs: everything that follows is trim, polarity, balance and
             // chains, none of which a sequence has. See `Analysis::mark_event`.
-            if channels.iter().any(|c| c.saw_event) {
-                analysis.mark_event();
+            let velocity = channels
+                .iter()
+                .fold(0.0f32, |peak, c| peak.max(c.event_peak));
+
+            if velocity > 0.0 {
+                analysis.mark_event(velocity);
             }
 
             // **A take playing into this port is a reason to walk it**, even
@@ -1941,8 +1956,8 @@ impl Processor {
                     // what it has to finish. Per route, so one keyboard feeding
                     // two synths keeps the two apart; see `DirectOutMix::notes`.
                     direct.notes.observe(event.kind, event.data);
+                    out.event_peak = out.event_peak.max(event_velocity(event.kind, event.data));
                     out.events.push(event);
-                    out.saw_event = true;
                 }
             }
         }
@@ -2239,9 +2254,15 @@ impl Processor {
 
             // The bus's own meter reads what met at it, whether or not anything
             // is routed onward — which is what a bus's meter means on the audio
-            // side too.
-            if !bus.events.is_empty() {
-                bus.analysis.mark_event();
+            // side too. The hardest of the merged run, for the reason a port
+            // takes its loudest channel: a merge point shows what met at it.
+            let velocity = bus
+                .events
+                .iter()
+                .fold(0.0f32, |peak, e| peak.max(event_velocity(e.kind, e.data)));
+
+            if velocity > 0.0 {
+                bus.analysis.mark_event(velocity);
             }
 
             // **Out.** Every destination gets the whole merged run, tracked per
@@ -2278,8 +2299,8 @@ impl Processor {
 
                 for event in bus.events.iter() {
                     notes.observe(event.kind, event.data);
+                    out.event_peak = out.event_peak.max(event_velocity(event.kind, event.data));
                     out.events.push(event);
-                    out.saw_event = true;
                 }
             }
         }

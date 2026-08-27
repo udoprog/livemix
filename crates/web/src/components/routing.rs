@@ -1644,6 +1644,7 @@ impl Routing {
                         style={run.style}
                         source={line.source}
                         channel={line.channel}
+                        midi={line.signal.is_midi()}
                         title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
                     >
                         <span class="name">{line.label.clone()}</span>
@@ -1680,6 +1681,7 @@ impl Routing {
                         style={run.style}
                         source={line.source}
                         channel={line.channel}
+                        midi={line.signal.is_midi()}
                         title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
                     >
                         {line.label.clone()}

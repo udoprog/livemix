@@ -220,6 +220,7 @@ impl ControlAddressExt for ControlAddress {
                 on: false,
                 label: global_label(control).to_owned(),
                 channels: 0,
+                midi: false,
                 readout: None,
             }),
             ControlAddress::Param(host, plugin_id, key) => {
@@ -239,6 +240,7 @@ impl ControlAddressExt for ControlAddress {
                     // A parameter is inside a chain rather than on a strip, so
                     // there is no signal of its own to meter beside it.
                     channels: 0,
+                    midi: false,
                     // Against the *live* plugin, not the descriptor tables: two
                     // plugins may spell a key the same and mean different ranges
                     // by it, and a readout resolved from the tables would then
@@ -489,6 +491,18 @@ pub(crate) struct Reading {
     /// the position is, and it is here for the same reason everything else is:
     /// a redraw check can only see what it holds.
     pub(crate) channels: usize,
+    /// Whether the strip behind this control carries MIDI, which decides how its
+    /// meters read a level; see `MeterProps::midi`.
+    ///
+    /// Here beside `channels` and filled in the same place for the same reason:
+    /// it is a fact about the strip rather than about the control, and a redraw
+    /// check can only see what the reading holds.
+    ///
+    /// **A surface cell drew an audio meter for a MIDI strip until this
+    /// existed**, while the very same strip in the mixer drew the flat yellow
+    /// band — the two views of one control disagreeing about what it carries,
+    /// which is the drift `StripTarget` exists to have ended.
+    pub(crate) midi: bool,
     /// How a knob drawn for this control prints its position, or `None` for one
     /// with no continuous travel to print. A cell asked to draw a knob for such
     /// a control falls back to the bare readout rather than turning a switch
@@ -552,6 +566,7 @@ fn switch(on: bool, label: String) -> Reading {
         on,
         label,
         channels: 0,
+        midi: false,
         readout: None,
     }
 }
@@ -570,6 +585,7 @@ fn fader_reading(fader: Fader, label: String) -> Reading {
         on: !fader.mute,
         label,
         channels: 0,
+        midi: false,
         readout: Some(Readout::Gain),
     }
 }
@@ -586,6 +602,7 @@ fn trim_reading(trim: f32, label: String) -> Reading {
         on: position != 0,
         label,
         channels: 0,
+        midi: false,
         readout: Some(Readout::TrimDb),
     }
 }
@@ -602,6 +619,7 @@ fn balance_reading(balance: f32, label: String) -> Reading {
         on: position != 0,
         label,
         channels: 0,
+        midi: false,
         readout: Some(Readout::Balance),
     }
 }
@@ -619,6 +637,7 @@ fn tap_reading(target: StripTarget, meter: Insertion, label: String) -> Reading 
         on: true,
         label,
         channels: 0,
+        midi: false,
         // Four named places, not a travel. A dial pointing at "Pre-fader + FX"
         // says less than the words do, which is why a tap is never offered one.
         readout: None,
@@ -663,6 +682,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
 
             Some(Reading {
                 channels: port.kind.channels(),
+                midi: port.signal.is_midi(),
                 ..reading
             })
         }
@@ -694,6 +714,9 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
             // shows, since it is the same signal on its way through.
             Some(Reading {
                 channels: from.kind.channels(),
+                // A send is metered where it is taken from, so what it carries
+                // is the source port's answer too.
+                midi: from.signal.is_midi(),
                 ..reading
             })
         }
@@ -716,6 +739,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
 
             Some(Reading {
                 channels: bus.kind.channels(),
+                midi: bus.signal.is_midi(),
                 ..reading
             })
         }
@@ -741,6 +765,9 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
             // dropping it: what would go with it is the scale beside the fader.
             Some(Reading {
                 channels: 1,
+                // Nothing passes through a DCA, so there is nothing for it to
+                // carry: its meter reads nothing whichever mapping it uses.
+                midi: false,
                 ..reading
             })
         }
@@ -1142,7 +1169,7 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
 /// see `components::Strip` for why they are all on one side. A surface cell and
 /// a strip are two drawings of one control, and a meter that stood somewhere
 /// else on one of them would be the pair disagreeing about what a channel is.
-fn meters(target: StripTarget, channels: usize) -> Html {
+fn meters(target: StripTarget, channels: usize, midi: bool) -> Html {
     let dim = classes!((!target.signal()).then_some("unavailable"));
 
     html! {
@@ -1151,6 +1178,7 @@ fn meters(target: StripTarget, channels: usize) -> Html {
                 <Meter
                     sample_source={target.sample()}
                     {channel}
+                    {midi}
                     class={dim.clone()} />
             }) }
         </meters>
@@ -1423,7 +1451,7 @@ impl Component for Control {
                     Some(target) => html! {
                         <controls class="control-fader">
                             {slider}
-                            {meters(target, look.channels)}
+                            {meters(target, look.channels, look.midi)}
                         </controls>
                     },
                     // A plugin's parameter is inside a chain rather than on a
@@ -1502,7 +1530,7 @@ impl Component for Control {
             Widget::Meter => match address.strip() {
                 Some(target) => html! {
                     <controls class="control-fader">
-                        {meters(target, look.channels)}
+                        {meters(target, look.channels, look.midi)}
                     </controls>
                 },
                 None => Html::default(),

@@ -15,6 +15,68 @@ use crate::meter::PeakMeter;
 use crate::shared::{AtomicMeter, AtomicPolarity, AtomicSpectrum, AtomicState, AtomicValue, State};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine, SpectrumRing};
 
+/// What one message shows on a MIDI meter, in `0.0..=1.0`.
+///
+/// **Zero is never returned, and that is the point of this function.** "Nothing
+/// arrived this cycle" and "something arrived carrying no velocity" are
+/// different readings that have to stay different, because the second maxes the
+/// bar out — and MIDI velocity `0` already means note-off, so a raw velocity
+/// cannot carry both. Every message answers strictly greater than zero here,
+/// which leaves exact zero to mean the one thing this never says. See
+/// [`Analysis::mark_event`], which is only called where a message did arrive.
+///
+/// **A velocity of `v` reads as `(v + 1) / 128` rather than `v / 127`.** That
+/// is what keeps a note-off — or a note-on of velocity zero, which is the same
+/// message by another name — off the reserved value while still reading as the
+/// quietest thing on the scale. A release *is* an event, and a meter that went
+/// blank on one would be hiding the half of a keyboard's traffic that says a
+/// chord was let go.
+///
+/// **Only a note has a velocity.** A controller's value is a knob's position
+/// and not how hard anything was played: reading it as a height would draw a
+/// knob wound to zero as an event that never happened, and a fader swept down
+/// as a signal fading out. So a note answers with its velocity and everything
+/// else — controller, bend, program, pressure, clock — answers full, which is
+/// the user's "an event carrying no velocity maxes the bar" said in the one
+/// place that can tell the two apart.
+///
+/// **Only raw MIDI 1.0 is read, for [`notes`]' reason and with its
+/// consequence.** A UMP packet is a different encoding that this does not
+/// decode, so it answers full rather than being guessed at — which is the safe
+/// way to be wrong here: the bar still says a message arrived and only its
+/// height is unearned, where a guess at an encoding could invent a quiet note
+/// out of a packet header.
+///
+/// [`notes`]: super::notes
+pub(crate) fn event_velocity(kind: u32, data: &[u8]) -> f32 {
+    /// What a message with no velocity to read shows: all of it.
+    const FULL: f32 = 1.0;
+
+    if kind != super::notes::MIDI_1_0 {
+        return FULL;
+    }
+
+    let [status, rest @ ..] = data else {
+        return FULL;
+    };
+
+    // Running status: a message continuing one this was not given. Read as a
+    // status byte its first data byte would be a nonsense channel and kind, so
+    // it is left alone exactly as `Notes::observe` leaves it.
+    if *status < 0x80 {
+        return FULL;
+    }
+
+    match (status & 0xf0, rest) {
+        // Note-off and note-on together: the velocity byte is in the same place
+        // in both, and a note-on of velocity zero is a note-off that this does
+        // not have to special-case, because the arithmetic below already puts
+        // it at the bottom of the scale rather than at the reserved zero.
+        (0x80 | 0x90, [_, velocity, ..]) => (f32::from(velocity & 0x7f) + 1.0) / 128.0,
+        _ => FULL,
+    }
+}
+
 /// Gain, mute and solo for a single target, mirrored from shared state.
 ///
 /// The lock-free `control` handle is polled once per process cycle rather than
@@ -668,26 +730,34 @@ impl Analysis {
 
     /// Release every channel's meter over the elapsed cycle, before this cycle's
     /// peak is folded in during processing.
-    /// Say that a message passed this cycle, which is the whole of what a MIDI
-    /// meter reads.
+    /// Say how hard the cycle's loudest message was played, which is the whole
+    /// of what a MIDI meter reads.
     ///
     /// **A level has no meaning here, so the bar is a light with ballistics on
     /// it.** A note's velocity is how hard it was played rather than how loud
     /// anything is, and a controller has no loudness at all — so what the bar
-    /// says is *something came through*, pinned full and then released at the
-    /// rate the desk releases everything else. That is what makes it legible
-    /// beside an audio meter rather than a blinking light next to one.
+    /// says is *something came through, this hard*, pinned to the reading and
+    /// then released at the rate the desk releases everything else. That is
+    /// what makes it legible beside an audio meter rather than a blinking light
+    /// next to one.
+    ///
+    /// **This was a flag, and the bar was pinned to full for any message at
+    /// all.** What it could say was that something arrived and how long ago;
+    /// what the desk was asked for is how hard, which is the one thing a
+    /// sequence does carry. `velocity` is [`event_velocity`]'s reading, and its
+    /// reserved zero is why this is only called where something actually
+    /// arrived.
     ///
     /// [`PeakMeter::attack`] is already instantaneous, so there is no attack to
-    /// skip: an event is a moment, and easing up to full over a few
+    /// skip: an event is a moment, and easing up to a velocity over a few
     /// milliseconds would describe the desk's settings rather than the signal.
     ///
     /// One channel, because a sequence has one: a MIDI port is mono and the
     /// second meter stays at silence, exactly as a mono audio port's does.
     #[inline]
-    pub(crate) fn mark_event(&mut self) {
+    pub(crate) fn mark_event(&mut self, velocity: f32) {
         self.channels = 1;
-        self.meters[0].attack(1.0);
+        self.meters[0].attack(velocity);
     }
 
     #[inline]

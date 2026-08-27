@@ -3651,16 +3651,22 @@ fn removing_a_midi_source_finishes_the_notes_it_left() {
     assert!(rig.transport.published_events(0).is_empty());
 }
 
-/// **A MIDI meter is a light with ballistics on it.** A cycle carrying anything
-/// pins it full; a cycle carrying nothing lets it fall at the rate the desk
-/// releases everything else.
+/// **A MIDI meter is a light with ballistics on it, and its height is how hard
+/// the key was hit.** A cycle carrying something pins it to that reading; a
+/// cycle carrying nothing lets it fall at the rate the desk releases everything
+/// else.
 ///
 /// That is what makes it legible beside an audio meter rather than a blinking
-/// light next to one — and it is why there is nothing to read *between* full and
-/// falling: a note's velocity is how hard it was played, not how loud anything
-/// is.
+/// light next to one.
+///
+/// **This test used to assert the opposite** — that a velocity of 1 read the
+/// same as a velocity of 127, because "what the bar says is that something came
+/// through". That was a true description of what the code did, and it is no
+/// longer what the desk is for: the user asked for the height to be the
+/// velocity. The ballistics half of the old test is kept exactly as it was,
+/// because that half was never in question.
 #[test]
-fn a_midi_meter_pins_full_on_an_event_and_then_falls() {
+fn a_midi_meter_reads_how_hard_a_note_was_played_and_then_falls() {
     let mut rig = Rig::builder()
         .duration(64)
         .midi_input()
@@ -3668,25 +3674,25 @@ fn a_midi_meter_pins_full_on_an_event_and_then_falls() {
         .direct(0, 0)
         .build();
 
-    // Nothing yet.
+    // Nothing yet. The one reading that means "no message has arrived", which
+    // is why `event_velocity` never answers it.
     rig.cycle().expect("cycle");
     assert_eq!(rig.meter(Target::Input(0)).left, 0.0);
 
-    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 1])]);
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
     rig.cycle().expect("cycle");
 
-    // Full on the quietest note there is: what the bar says is that something
-    // came through, and a velocity of 1 came through exactly as much as a
-    // velocity of 127.
+    // `(100 + 1) / 128`. See `strip::event_velocity` for why the scale is that
+    // and not `v / 127`: it is what keeps a note-off off the reserved zero.
     assert_eq!(
         rig.meter(Target::Input(0)).left,
-        1.0,
-        "a message did not light the meter"
+        101.0 / 128.0,
+        "the bar should stand at the velocity the note was played at"
     );
 
     // The destination's reads too, which is what makes the yellow bar useful at
     // both ends of a route.
-    assert_eq!(rig.meter(Target::Output(0)).left, 1.0);
+    assert_eq!(rig.meter(Target::Output(0)).left, 101.0 / 128.0);
 
     // And then it falls, rather than latching on or going out at once.
     rig.transport.feed_events(0, 0, &[]);
@@ -3694,9 +3700,75 @@ fn a_midi_meter_pins_full_on_an_event_and_then_falls() {
 
     let fallen = rig.meter(Target::Input(0)).left;
     assert!(
-        fallen > 0.0 && fallen < 1.0,
+        fallen > 0.0 && fallen < 101.0 / 128.0,
         "the meter should be releasing, got {fallen}"
     );
+}
+
+/// **A quiet note and no note at all have to look different**, and on a scale
+/// where velocity `0` is a real message that is not free.
+///
+/// This is the encoding the meter turns on: every message reads strictly above
+/// zero, so zero is left to mean the one thing no message ever says. A release
+/// is an event, and a desk that went blank on one would hide half of what a
+/// keyboard sends.
+#[test]
+fn every_midi_message_reads_above_the_silence_reserved_for_none() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    // A note-on of velocity zero, which *is* a note-off and is the message that
+    // would collide with "nothing arrived" on any scale using a bare velocity.
+    // The bottom of the scale, but not the floor of it.
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 0])]);
+    rig.cycle().expect("cycle");
+
+    let released = rig.meter(Target::Input(0)).left;
+    assert_eq!(released, 1.0 / 128.0, "a release has to be visible");
+    assert!(
+        released > 0.0,
+        "a release must not read as no message at all"
+    );
+
+    // A controller carries no velocity: a knob has a position, not a strength.
+    // Reading its value as a height would draw a knob wound to zero as an event
+    // that never happened, so it maxes the bar instead.
+    rig.transport.feed_events(0, 0, &[(0, &[0xb0, 7, 0])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.meter(Target::Input(0)).left,
+        1.0,
+        "a controller has no velocity, so it maxes the bar"
+    );
+}
+
+/// **The loudest thing in the cycle is what the bar shows**, exactly as an audio
+/// meter shows a block's peak rather than its last sample.
+///
+/// A chord arrives inside one cycle, so a bar showing whichever note happened to
+/// be last would flicker on the order the keys were scanned in.
+#[test]
+fn a_midi_meter_shows_the_hardest_note_in_the_cycle() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    // The hard one first, so that "the last one wins" and "the loudest one
+    // wins" cannot both pass.
+    rig.transport
+        .feed_events(0, 0, &[(0, &[0x90, 60, 120]), (8, &[0x90, 64, 20])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.meter(Target::Input(0)).left, 121.0 / 128.0);
+    assert_eq!(rig.meter(Target::Output(0)).left, 121.0 / 128.0);
 }
 
 /// **A MIDI bus is a merge point**: several keyboards in, one synth out, in the

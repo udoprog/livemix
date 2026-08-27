@@ -332,8 +332,17 @@ impl MeterCore {
     /// only reason the level's own source is named here: a press on one readout
     /// drops the marker every shape reading that target is holding, and each of
     /// them notices by the count having moved rather than by being told.
-    fn advance_position(&self, source: Option<SampleTarget>, incoming: f32) -> (f32, Option<f32>) {
-        let target = gain::from_gain(incoming, gain::FADER_STEPS) as f32;
+    /// `midi` picks which of the two mappings turns the reading into a
+    /// position: the fader's taper, or [`midi_position`]. It is the caller's to
+    /// say for the reason [`MeterProps::midi`] is passed rather than looked up —
+    /// what a target carries is fixed for its life, and this runs every frame.
+    fn advance_position(
+        &self,
+        source: Option<SampleTarget>,
+        incoming: f32,
+        midi: bool,
+    ) -> (f32, Option<f32>) {
+        let target = reading_position(incoming, midi, self.config.silence.position());
 
         let mut motion = self.motion.borrow_mut();
         let Motion {
@@ -372,8 +381,13 @@ impl MeterCore {
     /// in the taper's own order, so a meter is still spaced like the fader
     /// beside it and two meters compare; anything under the floor reads as
     /// nothing at all, which is what a floor is for. See [`Silence`].
-    fn advance(&self, source: Option<SampleTarget>, incoming: f32) -> (f32, Option<f32>) {
-        let (level, peak) = self.advance_position(source, incoming);
+    fn advance(
+        &self,
+        source: Option<SampleTarget>,
+        incoming: f32,
+        midi: bool,
+    ) -> (f32, Option<f32>) {
+        let (level, peak) = self.advance_position(source, incoming, midi);
         let floor = self.config.silence.position();
         let percent = |value: f32| above(value, floor) * 100.0;
         (percent(level), peak.map(percent))
@@ -387,6 +401,79 @@ impl MeterCore {
 /// own colours are cut off at the same level rather than at three.
 fn above(position: f32, floor: f32) -> f32 {
     ((position - floor) / (SPAN - floor)).clamp(0.0, 1.0)
+}
+
+/// How much of its travel a MIDI meter still fills for the softest possible
+/// note, as a fraction.
+///
+/// **The user's "a minimum so it is always visible", written as the one number
+/// that produces it.** A velocity of 1 out of 127 drawn honestly is a bar a
+/// pixel high on a meter this size, which is not a reading anybody can take —
+/// and a desk whose softest notes are invisible is one you cannot tell from a
+/// desk that is not receiving.
+///
+/// **A floor with no exception is a meter that can never say "nothing", so a
+/// velocity of exactly zero is exempt from this and is the only thing that
+/// is.** That is not a special case bolted on: it is the same reserved zero
+/// the wire is built around. `mixer::strip::event_velocity` never answers zero
+/// for a message that happened — the softest possible note-off comes back as
+/// `1/128` — precisely so that zero can go on meaning "nothing arrived, or what
+/// did has finished falling". Take the exemption away and a desk sitting idle
+/// draws the same eight percent as a desk being played very softly, and the
+/// decay the user asked for has no bottom to reach. See [`midi_position`],
+/// which is where the exemption lives.
+const MIDI_FLOOR: f32 = 0.08;
+
+/// Where a MIDI event stands on a meter whose bottom is `floor`, in the units a
+/// bar is held in. The MIDI half of [`above`]'s question, and the reason a MIDI
+/// meter does not go through [`gain::from_gain`].
+///
+/// **No gain, in the user's own words, and this is where that is kept.** Every
+/// other meter maps its level through the fader's taper, so that a bar is
+/// spaced like the fader beside it and two meters compare. A velocity is not a
+/// level: it is how hard a key was hit, on a scale that is linear by
+/// definition and has no decibels in it. Sent through the taper, a velocity of
+/// 64 would not sit halfway up — it would sit near the top, because half of a
+/// linear scale is only six decibels down — and the softest third of a
+/// keyboard's range would fall under the silence floor and vanish outright.
+/// That is the exact opposite of the floor this applies.
+///
+/// **One mapping produces both the floor and the linearity**, rather than a
+/// minimum applied here and a cut-off applied in [`above`] that could disagree
+/// about where the bottom is. What comes back is `floor` plus a share of the
+/// travel above it, so [`above`] reads it straight back out as
+/// `MIDI_FLOOR..=1.0`, linear in the velocity throughout.
+/// Turn one meter's reading into a position on its travel, by what the target
+/// carries.
+///
+/// **The audio arm must stay exactly what it was.** This is the one branch in a
+/// function every meter on the desk goes through, and getting it wrong would
+/// not break anything visibly — every audio bar would simply sit at a slightly
+/// wrong height for ever, which is the kind of fault that gets blamed on the
+/// converter. It is a free function rather than two lines inside
+/// [`MeterCore::advance_position`] so that a test can hold it to that; see
+/// `the_audio_mapping_is_the_fader_taper_untouched`.
+fn reading_position(incoming: f32, midi: bool, floor: f32) -> f32 {
+    if midi {
+        midi_position(incoming, floor)
+    } else {
+        gain::from_gain(incoming, gain::FADER_STEPS) as f32
+    }
+}
+
+fn midi_position(velocity: f32, floor: f32) -> f32 {
+    // **The reserved zero**: nothing arrived, or what did has finished falling.
+    // The one reading allowed below the floor, and the whole reason the server
+    // never sends an exact zero for a message that happened; see
+    // `mixer::strip::event_velocity`. Without it the bar would rest at the
+    // minimum for ever and there would be no difference between a desk at rest
+    // and a desk that has just been played very softly.
+    if velocity <= 0.0 {
+        return 0.0;
+    }
+
+    let height = MIDI_FLOOR + velocity.clamp(0.0, 1.0) * (1.0 - MIDI_FLOOR);
+    floor + (SPAN - floor) * height
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -471,7 +558,7 @@ impl Component for Meter {
             None => levels.peak(),
         };
 
-        let (bar, peak) = self.core.advance(source, level);
+        let (bar, peak) = self.core.advance(source, level, ctx.props().midi);
 
         // The cover masks the meter from the top down, so it is the inverse of
         // the bar.
@@ -494,6 +581,14 @@ impl Component for Meter {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct LineMeterProps {
     pub(crate) target: SampleTarget,
+    /// Whether this reads a MIDI signal; see [`MeterProps::midi`], which this
+    /// is the sideways copy of.
+    ///
+    /// **The dense matrices meter MIDI targets too**, and until this existed
+    /// they drew them on the audio taper with the audio gradient — the
+    /// `line-meter.midi` rule in the stylesheet had nothing that could set it.
+    #[prop_or_default]
+    pub(crate) midi: bool,
     /// Show one specific channel rather than the target as a whole. Used where
     /// the bar sits against a single channel, as in the patchbay.
     #[prop_or_default]
@@ -540,10 +635,14 @@ impl Component for LineMeter {
             None => levels.peak(),
         };
 
-        let (bar, peak) = self.core.advance(Some(ctx.props().target), level);
+        let (bar, peak) = self
+            .core
+            .advance(Some(ctx.props().target), level, ctx.props().midi);
 
         html! {
-            <line-meter class={&ctx.props().class} style={&self.stops}>
+            <line-meter
+                class={classes!(ctx.props().midi.then_some("midi"), ctx.props().class.clone())}
+                style={&self.stops}>
                 <section class="cover" style={format!("left: {bar}%; right: 0px;")}></section>
 
                 if let Some(peak) = peak {
@@ -841,7 +940,10 @@ impl Component for PeakReadout {
 
         // The loudest channel, which is what the marker beside a stereo fader
         // reads: a strip has one of these and two meters.
-        let (_, peak) = self.core.advance_position(source, levels.peak());
+        // Audio: a readout is the marker said as a number, and a MIDI meter has
+        // no marker — the strip only draws this where there is a fader, which is
+        // where there is no MIDI. See `.meter.midi` for why the marker goes.
+        let (_, peak) = self.core.advance_position(source, levels.peak(), false);
 
         // No marker is nothing having been loud enough to leave one, which reads
         // as silence rather than as a blank: the band beside it is a reading and
@@ -867,8 +969,101 @@ impl Component for PeakReadout {
 
 #[cfg(test)]
 mod tests {
-    use super::{Headroom, PEAK_OVER_DB, SPAN, Silence, above, meter_stops, peak_band};
+    use super::{
+        Headroom, MIDI_FLOOR, PEAK_OVER_DB, SPAN, Silence, above, meter_stops, midi_position,
+        peak_band, reading_position,
+    };
     use crate::gain;
+
+    /// **The audio arm of the MIDI branch, held to the taper it always was.**
+    ///
+    /// [`reading_position`] is one branch inside the function every meter on the
+    /// desk goes through, and a MIDI bypass that leaked into the audio arm would
+    /// be silent: every bar would sit at a slightly wrong height and go on
+    /// moving, which is a fault nobody reports and everybody blames on something
+    /// else. So the audio answer is asserted to be `gain::from_gain` exactly —
+    /// bit for bit, not nearly — across the travel.
+    #[test]
+    fn the_audio_mapping_is_the_fader_taper_untouched() {
+        let floor = Silence::default().position();
+
+        for gain in [0.0, 1.0e-6, 0.001, 0.01, 0.125, 0.5, 0.707, 1.0, 2.0] {
+            assert_eq!(
+                reading_position(gain, false, floor),
+                gain::from_gain(gain, gain::FADER_STEPS) as f32,
+                "an audio meter's mapping moved at a gain of {gain}"
+            );
+        }
+
+        // And the two arms really are different arms: if they ever agreed, the
+        // test above would be passing for the wrong reason.
+        assert_ne!(
+            reading_position(0.5, false, floor),
+            reading_position(0.5, true, floor),
+            "the MIDI and audio mappings should not agree"
+        );
+    }
+
+    /// **A MIDI bar is linear in velocity, which is the whole of "no gain".**
+    ///
+    /// Read back out through [`above`], because that is what the view draws: the
+    /// two together have to come to a straight line from the floor to the top,
+    /// or the taper this was written to escape has crept back in somewhere.
+    #[test]
+    fn a_midi_bar_is_linear_in_velocity_above_its_floor() {
+        for silence in Silence::ALL {
+            let floor = silence.position();
+
+            // From one rather than zero: a velocity of zero is the reserved
+            // exemption and is deliberately *not* on this line. It is the
+            // subject of the test below.
+            for step in 1..=16 {
+                let velocity = step as f32 / 16.0;
+                let drawn = above(midi_position(velocity, floor), floor);
+                let want = MIDI_FLOOR + velocity * (1.0 - MIDI_FLOOR);
+
+                assert!(
+                    (drawn - want).abs() < 1e-4,
+                    "velocity {velocity} drew {drawn}, wanted {want}"
+                );
+            }
+
+            // Half as hard is half as tall, on the part of the bar that is the
+            // reading rather than the floor. The taper would put it near the top.
+            let half = above(midi_position(0.5, floor), floor) - MIDI_FLOOR;
+            let full = above(midi_position(1.0, floor), floor) - MIDI_FLOOR;
+            assert!(
+                (half / full - 0.5).abs() < 1e-4,
+                "half a velocity is {half}"
+            );
+        }
+    }
+
+    /// **The softest note is visible and silence is not**, which is one floor
+    /// with one exception rather than two floors that could disagree.
+    #[test]
+    fn a_midi_bar_has_a_floor_that_silence_alone_is_exempt_from() {
+        for silence in Silence::ALL {
+            let floor = silence.position();
+
+            // The softest thing the wire can carry: a note-off, which
+            // `event_velocity` sends as `1/128`.
+            let softest = above(midi_position(1.0 / 128.0, floor), floor);
+            assert!(
+                softest >= MIDI_FLOOR,
+                "the softest message drew {softest}, under the floor"
+            );
+
+            // And nothing at all draws nothing at all. Without this the bar
+            // would rest at `MIDI_FLOOR` for ever and a desk at rest would look
+            // like a desk being played very softly.
+            assert_eq!(
+                above(midi_position(0.0, floor), floor),
+                0.0,
+                "a meter with nothing on it has to be able to say so"
+            );
+        }
+    }
 
     /// **A row of values has to be worth reading**, which means each label
     /// saying the level it actually sets. The deepest one is the one that can

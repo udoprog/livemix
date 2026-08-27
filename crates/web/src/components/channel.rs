@@ -58,6 +58,13 @@ pub(crate) struct ChannelProps {
     /// foot is the right-hand edge.
     #[prop_or_default]
     pub(crate) vertical: bool,
+    /// Whether what this names carries MIDI, which decides how its meter reads
+    /// a level rather than whether it has one; see `MeterProps::midi`.
+    ///
+    /// Asked of the caller for the reason the meter asks it: what a target
+    /// carries is fixed for its life, and a band redraws every frame.
+    #[prop_or_default]
+    pub(crate) midi: bool,
     /// The colours the thing being named is drawn in. Taken as the `Style`
     /// rather than as the custom properties it produces, because turning one
     /// into the other is a fact about how a band is drawn.
@@ -91,9 +98,14 @@ pub(crate) fn Channel(props: &ChannelProps) -> Html {
     // band rather than being shouldered aside by a bar sitting beside it.
     let meter = props.source.target().map(|target| {
         if props.vertical {
-            html! { <Meter sample_source={props.source} channel={props.channel} /> }
+            html! {
+                <Meter
+                    sample_source={props.source}
+                    channel={props.channel}
+                    midi={props.midi} />
+            }
         } else {
-            html! { <LineMeter {target} channel={props.channel} /> }
+            html! { <LineMeter {target} channel={props.channel} midi={props.midi} /> }
         }
     });
 
