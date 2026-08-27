@@ -728,14 +728,16 @@ impl Raw {
 
         match field {
             // The settable half of the row, which is what `set_port_config`
-            // exists for: a name, a channel, the colours, and the two questions
-            // about how the strip meets the desktop.
+            // exists for: a name, a channel, the colours, the two questions
+            // about how the strip meets the desktop, and whether it draws a
+            // MIDI meter.
             ConfigField::Name
             | ConfigField::Channel
             | ConfigField::Color
             | ConfigField::TextColor
             | ConfigField::Desktop
-            | ConfigField::Device => {
+            | ConfigField::Device
+            | ConfigField::Midi => {
                 if let Some(value) = value {
                     self.global.set_port_config(id, key, value);
                 }
@@ -828,7 +830,8 @@ impl Raw {
             ConfigField::Name
             | ConfigField::Color
             | ConfigField::TextColor
-            | ConfigField::Desktop => {
+            | ConfigField::Desktop
+            | ConfigField::Midi => {
                 if let Some(value) = value {
                     self.global.set_bus_config(id, key, value);
                 }

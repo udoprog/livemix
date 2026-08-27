@@ -137,6 +137,9 @@ pub(crate) use self::analyzer_settings::AnalyzerSettings;
 mod kind_select;
 pub(crate) use self::kind_select::KindSelect;
 
+mod midi_select;
+pub(crate) use self::midi_select::MidiSelect;
+
 mod channel_select;
 pub(crate) use self::channel_select::ChannelSelect;
 

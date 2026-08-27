@@ -176,3 +176,70 @@ pub async fn a_meter_publishes_its_reading_to_the_page(
 
     Ok(())
 }
+
+/// The strip's own menu, which is where what a strip *is* is edited, and the
+/// setting in the dialog behind it.
+const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const CONFIG_MIDI: &str = "[data-test='config-midi']";
+const MIDI_ALWAYS: &str = "[data-test='select-option'][data-choice='on']";
+const MIDI_OPTIONS: &str = "[data-test='select-option']";
+
+/// **A channel can be told it carries MIDI**, and then it draws the band whether
+/// or not anything livemix can see says so.
+///
+/// This is the whole reason the setting exists rather than a rule. Nothing that
+/// is *routed* can put MIDI on an audio channel — the matrix will not join the
+/// two signals, which
+/// `routing::a_midi_source_and_an_audio_bus_do_not_join` is about — so a
+/// channel played into by something livemix has no port for has no way to say
+/// so except by being told.
+///
+/// **Beside and not instead**: the audio bar is still there afterwards, because
+/// the strip has a level *and* is being played into. A setting that swapped one
+/// reading for the other would be trading away the one that was already right.
+///
+/// Reloaded at the end for the reason `buses::a_strip_is_offered_to_the_desktop`
+/// is: this is a keyed row rather than a column, and `Auto` is a written zero
+/// rather than a missing one, so a strip told either thing has to still be
+/// saying it after a restart.
+#[tracing::instrument(skip_all)]
+pub async fn a_channel_can_be_told_it_carries_midi(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // One audio input, and nothing else, so every count below is about it.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // An audio channel on auto, which is what every strip reads as until it is
+    // told otherwise.
+    driver.wait_count(STRIP_AUDIO_BARS, 1).await?;
+    driver.wait_count(STRIP_MIDI_BARS, 0).await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+
+    // Three answers behind one button, which is what every closed choice here
+    // is. Counted before one is pressed so that a menu that had quietly lost an
+    // answer is a failure rather than a press that misses.
+    driver.find_one_by(CONFIG_MIDI).await?.click().await?;
+    driver.wait_count(MIDI_OPTIONS, 3).await?;
+    driver.find_one_by(MIDI_ALWAYS).await?.click().await?;
+
+    // Told, so it draws one -- and keeps the level it already had.
+    driver.wait_count(STRIP_MIDI_BARS, 1).await?;
+    driver.wait_count(STRIP_AUDIO_BARS, 1).await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    // And it is still saying it. A setting that lived only on the page that set
+    // it would pass every line above.
+    driver.wait_count(STRIP_MIDI_BARS, 1).await?;
+    driver.wait_count(STRIP_AUDIO_BARS, 1).await?;
+
+    Ok(())
+}

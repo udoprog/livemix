@@ -40,8 +40,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget, Direction,
-    GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId,
-    SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
+    GraphLinkId, Insertion, Kind, MidiMeter, PluginId, PluginKind, PluginTap, Polarity, PortId,
+    RecordingId, SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, Value,
+    ValueExt,
 };
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
@@ -2842,6 +2843,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             monitor: false,
             desktop: false,
             device: false,
+            midi: MidiMeter::Auto,
             // Filled in from `port_output_links` below, which is a table of its
             // own rather than a keyed row: a direct out names two ports, and a
             // row that names two things is a row.
@@ -2972,6 +2974,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 meter: Insertion::Unknown,
                 analyze: false,
                 desktop: false,
+                midi: MidiMeter::Auto,
                 inputs: BTreeMap::new(),
                 outputs: BTreeMap::new(),
             },

@@ -3033,6 +3033,126 @@ impl ::sqll::BindValue for Signal {
     }
 }
 
+/// Whether a strip draws a MIDI meter beside its audio one.
+///
+/// **A setting rather than a deduction**, because the deduction on its own is
+/// not enough to be worth having. `Crossing::of` in the routing matrix voids any
+/// pairing whose two ends carry different signals, so nothing that is routed can
+/// ever make a channel carry MIDI that its own [`Signal`] did not already say it
+/// carried: an automatic rule reading what is fed into a bus is dead code that
+/// reads as live. See `routing::a_midi_source_and_an_audio_bus_do_not_join`,
+/// which is what proves it rather than this comment.
+///
+/// So [`MidiMeter::Auto`] is that deduction, and the two beside it are what the
+/// setting is for: a hand saying a channel carries messages when nothing livemix
+/// can see says so, or saying it does not when the signal says it does.
+///
+/// Serialized to the database as an integer via [`sqll::ty::Integer`], with
+/// `Auto` as the zero, so a row written before this existed reads back as the
+/// behaviour it had then.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MidiMeter {
+    /// Draw one when the channel's own [`Signal`] is [`Signal::Midi`].
+    #[default]
+    #[musli(Text, name = "auto")]
+    Auto,
+    /// Draw one whatever the channel carries.
+    #[musli(Text, name = "on")]
+    On,
+    /// Draw none, even on a channel that carries nothing else.
+    #[musli(Text, name = "off")]
+    Off,
+}
+
+impl MidiMeter {
+    /// Whether a channel carrying `signal` draws a MIDI meter under this
+    /// setting.
+    ///
+    /// The whole of the rule, in the one place every view asking the question
+    /// reads it: a strip, a matrix row and a control all draw the same channel,
+    /// and three copies of a three-armed match is how two of them come to
+    /// disagree.
+    #[inline]
+    pub fn draws(self, signal: Signal) -> bool {
+        match self {
+            MidiMeter::Auto => signal.is_midi(),
+            MidiMeter::On => true,
+            MidiMeter::Off => false,
+        }
+    }
+
+    /// A short, stable string for the setting.
+    #[inline]
+    pub fn short(self) -> &'static str {
+        match self {
+            MidiMeter::Auto => "auto",
+            MidiMeter::On => "on",
+            MidiMeter::Off => "off",
+        }
+    }
+
+    /// How this is stored, as an integer; see [`Insertion::to_stored`] for why
+    /// it is one conversion rather than one per home.
+    #[inline]
+    pub const fn to_stored(self) -> i64 {
+        match self {
+            MidiMeter::Auto => 0,
+            MidiMeter::On => 1,
+            MidiMeter::Off => 2,
+        }
+    }
+
+    /// And back. A future or corrupt discriminant decodes to `Auto` rather than
+    /// failing the load, which is the same answer an unwritten column gives.
+    #[inline]
+    pub const fn from_stored(value: i64) -> Self {
+        match value {
+            1 => MidiMeter::On,
+            2 => MidiMeter::Off,
+            _ => MidiMeter::Auto,
+        }
+    }
+}
+
+impl fmt::Display for MidiMeter {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.short())
+    }
+}
+
+impl FromStr for MidiMeter {
+    type Err = ();
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "auto" => Ok(MidiMeter::Auto),
+            "on" => Ok(MidiMeter::On),
+            "off" => Ok(MidiMeter::Off),
+            _ => Err(()),
+        }
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for MidiMeter {
+    type Type = ::sqll::ty::Integer;
+
+    #[inline]
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
+        Ok(MidiMeter::from_stored(i64::from_column(stmt, index)?))
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for MidiMeter {
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        self.to_stored().bind_value(stmt, index)
+    }
+}
+
 /// The largest channel layout a port or bus can have.
 pub const MAX_CHANNELS: usize = 2;
 

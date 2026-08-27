@@ -1461,9 +1461,15 @@ impl Routing {
                 }
             }
             Crossing::Void(why) => html! {
+                // **The reason is on the cell as well as in its tooltip.** Every
+                // void answers one selector, so a count of them cannot tell the
+                // rule that made one from the rule beside it -- and the signal
+                // rule is the one worth naming, since it voids whole rectangles
+                // rather than single squares.
                 <section
                     class="matrix-cell route matrix-void"
                     data-test="routing-void"
+                    data-why={why}
                     title={self.l10n.text(why)}
                 >
                     <span class="icon minus-small" />

@@ -7,8 +7,8 @@ use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget, DcaId, DcaTarget,
     DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels,
-    PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId,
-    Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
+    MidiMeter, PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget,
+    SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
 };
 use musli::{Decode, Encode};
 use musli_web::api::ChannelId;
@@ -6018,6 +6018,9 @@ pub struct Bus {
     /// Whether the desktop offers this strip as a volume control. See
     /// [`api::DesktopTarget`].
     pub(crate) desktop: bool,
+    /// Whether this strip draws a MIDI meter beside its audio one. See
+    /// [`api::MidiMeter`].
+    pub(crate) midi: MidiMeter,
     /// The sources feeding the bus, keyed by input port.
     pub(crate) inputs: HashMap<PortId, BusInput>,
     /// The destinations the mix is delivered to, keyed by output port.
@@ -6079,6 +6082,7 @@ impl Bus {
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
+            ConfigField::Midi => set_midi(&mut self.midi, value),
             // A bus is a mix rather than a place in the graph, so it has no
             // channel; anything else is not its configuration at all.
             _ => false,
@@ -6091,6 +6095,7 @@ impl Bus {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             ConfigField::Desktop => return flag_config(self.desktop),
+            ConfigField::Midi => return Some(Value::from(self.midi.to_stored())),
             _ => return None,
         };
 
@@ -6127,6 +6132,7 @@ impl Bus {
             analyze,
             // Keyed rather than columned; see `Port::from_state`.
             desktop: false,
+            midi: MidiMeter::Auto,
             // Derived from the lanes tapping this strip, never given: see
             // `Bus::record` and `SharedState::sync_strip_record`.
             record: false,
@@ -7639,6 +7645,9 @@ pub struct Port {
     /// a pair of ports on the one livemix node, which is what lets the desktop
     /// offer it as a device. See [`api::ConfigField::Device`].
     pub(crate) device: bool,
+    /// Whether this strip draws a MIDI meter beside its audio one. See
+    /// [`api::MidiMeter`].
+    pub(crate) midi: MidiMeter,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, keyed by destination. Only an input port has any; see
     /// [`api::PortOutputUpdatedEvent`].
@@ -7753,6 +7762,7 @@ impl Port {
             // exactly as the name and the colours do.
             desktop: false,
             device: false,
+            midi: MidiMeter::Auto,
             outputs: HashMap::new(),
             // Derived from the lanes tapping this strip, never given; see
             // `Port::record` and `SharedState::sync_strip_record`.
@@ -7805,6 +7815,7 @@ impl Port {
             // that describes itself as something it cannot be.
             ConfigField::Device if self.signal.is_midi() => false,
             ConfigField::Device => set_flag(&mut self.device, value),
+            ConfigField::Midi => set_midi(&mut self.midi, value),
             // Anything else is not a port's configuration.
             _ => false,
         }
@@ -7818,6 +7829,7 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             ConfigField::Desktop => return flag_config(self.desktop),
             ConfigField::Device => return flag_config(self.device),
+            ConfigField::Midi => return Some(Value::from(self.midi.to_stored())),
             _ => return None,
         };
 
@@ -7834,6 +7846,24 @@ impl Port {
 /// Named for what it is rather than for the first field to want it: `desktop`
 /// and `device` are both one of these, and a second copy differing only in the
 /// word in its error message is how two flags come to be read differently.
+/// Apply a stored MIDI-meter setting, answering whether it moved.
+///
+/// Shaped exactly like [`set_flag`] and separate because a setting with three
+/// states is not a flag. A row of the *wrong shape* -- anything that is not an
+/// integer -- leaves the setting as it was, which is the rule every keyed
+/// setting here follows; an integer this build has no answer for is `Auto`,
+/// which is [`MidiMeter::from_stored`]'s decision and the same one an unwritten
+/// row gives.
+fn set_midi(current: &mut MidiMeter, value: &Value) -> bool {
+    match value.as_i64().map(MidiMeter::from_stored) {
+        Some(midi) if midi != *current => {
+            *current = midi;
+            true
+        }
+        _ => false,
+    }
+}
+
 fn set_flag(current: &mut bool, value: &Value) -> bool {
     match value.as_bool() {
         Some(flag) if flag != *current => {

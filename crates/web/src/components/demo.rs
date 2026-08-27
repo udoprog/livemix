@@ -281,6 +281,7 @@ fn desk() -> Global {
                     fader: Fader::default(),
                     desktop: false,
                     device: false,
+                    midi: api::MidiMeter::Auto,
                     outputs: HashMap::new(),
                 });
             }

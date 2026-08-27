@@ -161,6 +161,7 @@ e2e::harness! {
         an_effects_slot_carries_the_rails_own_controls,
         a_routing_window_narrows_to_one_effect,
         an_effects_own_window_and_settings_are_one_press_away,
+        a_midi_source_and_an_audio_bus_do_not_join,
     },
     rules::{
         a_rule_can_be_asked_for_again,
@@ -281,6 +282,7 @@ e2e::harness! {
         a_midi_channel_is_metered_as_midi_and_an_audio_one_is_not,
         a_midi_channel_is_metered_as_midi_in_the_matrix,
         a_meter_publishes_its_reading_to_the_page,
+        a_channel_can_be_told_it_carries_midi,
     },
     midi::{
         the_mapping_window_says_when_nothing_is_mapped,

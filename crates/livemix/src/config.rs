@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
-    RecordingId, Rule, SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, Value,
-    ValueExt,
+    Direction, GraphLinkId, Insertion, Kind, MidiMeter, PluginId, PluginKind, PluginTap, Polarity,
+    PortId, RecordingId, Rule, SessionId, Sidechain, Signal, SnippetId, Style, TrackId,
+    TrackTarget, Value, ValueExt,
 };
 
 use crate::shared;
@@ -120,6 +120,7 @@ impl Config {
             // a volume widget that starts empty is one nothing tells you how
             // to fill.
             desktop: true,
+            midi: MidiMeter::Auto,
             inputs: BTreeMap::new(),
             outputs: BTreeMap::new(),
         };
@@ -181,6 +182,7 @@ impl Config {
             monitor: false,
             desktop: false,
             device: false,
+            midi: MidiMeter::Auto,
             outputs: BTreeMap::new(),
         }];
 
@@ -216,6 +218,7 @@ impl Config {
                 monitor: false,
                 desktop: false,
                 device: false,
+                midi: MidiMeter::Auto,
                 // Wired through the bus rather than straight to the output: a
                 // direct out has no fader of its own and no place in the mix,
                 // which is the opposite of what a channel strip is for.
@@ -356,6 +359,9 @@ pub(crate) struct Port {
     /// Whether this port stands in the graph as a node of its own. See
     /// [`api::ConfigField::Device`].
     pub(crate) device: bool,
+    /// Whether this strip draws a MIDI meter beside its audio one. See
+    /// [`api::MidiMeter`].
+    pub(crate) midi: MidiMeter,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, each with the channel assignment and the tap that are what such
     /// a link is. Only meaningful for an input port.
@@ -390,6 +396,14 @@ impl Port {
             ConfigField::Desktop => {
                 if let Some(desktop) = value.as_bool() {
                     self.desktop = desktop;
+                }
+            }
+            // Stored as an integer the way every other small enum here is,
+            // and a value of the wrong shape leaves `Auto` standing rather
+            // than turning a meter off nobody asked to turn off.
+            ConfigField::Midi => {
+                if let Some(midi) = value.as_i64() {
+                    self.midi = MidiMeter::from_stored(midi);
                 }
             }
             // Read the way a monitor on an input is, and for the same reason: a
@@ -515,6 +529,7 @@ impl Port {
         port.outputs = self.outputs.iter().map(|(&to, &o)| (to, o)).collect();
         port.desktop = self.desktop;
         port.device = self.device;
+        port.midi = self.midi;
         port
     }
 }
@@ -806,6 +821,9 @@ pub(crate) struct Bus {
     pub(crate) analyze: bool,
     /// Whether the desktop offers this strip as a volume control.
     pub(crate) desktop: bool,
+    /// Whether this strip draws a MIDI meter beside its audio one. See
+    /// [`api::MidiMeter`].
+    pub(crate) midi: MidiMeter,
     /// The sources feeding the bus, keyed by input port.
     pub(crate) inputs: BTreeMap<PortId, BusInput>,
     /// The destinations the bus mix is delivered to, keyed by output port.
@@ -831,6 +849,14 @@ impl Bus {
             ConfigField::Desktop => {
                 if let Some(desktop) = value.as_bool() {
                     self.desktop = desktop;
+                }
+            }
+            // Stored as an integer the way every other small enum here is,
+            // and a value of the wrong shape leaves `Auto` standing rather
+            // than turning a meter off nobody asked to turn off.
+            ConfigField::Midi => {
+                if let Some(midi) = value.as_i64() {
+                    self.midi = MidiMeter::from_stored(midi);
                 }
             }
             // A bus is a mix rather than a place in the graph, so it has no
@@ -910,6 +936,7 @@ impl Bus {
         );
 
         bus.desktop = self.desktop;
+        bus.midi = self.midi;
         bus
     }
 }

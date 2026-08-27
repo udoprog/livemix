@@ -1052,12 +1052,13 @@ impl Component for App {
                                     solo_safe,
                                     record,
                                     fader: Fader { gain, mute, solo },
-                                    // All three follow as their own events,
+                                    // All of these follow as their own events,
                                     // exactly as the name and colours do: a
                                     // direct out is a link of its own, and the
-                                    // two flags are keyed settings.
+                                    // flags and the MIDI setting are keyed.
                                     desktop: false,
                                     device: false,
+                                    midi: api::MidiMeter::Auto,
                                     outputs: HashMap::new(),
                                 });
 
@@ -1119,8 +1120,9 @@ impl Component for App {
                                 moved
                             }
                             Entry::Vacant(e) => {
-                                // Name, colours and `desktop` follow as their
-                                // own events: all three are keyed settings.
+                                // Name, colours, `desktop` and the MIDI meter
+                                // setting follow as their own events: every one
+                                // of them is a keyed setting.
                                 e.insert(state::Bus {
                                     id: bus_id,
                                     order,
@@ -1137,6 +1139,7 @@ impl Component for App {
                                     solo_safe,
                                     record,
                                     desktop: false,
+                                    midi: api::MidiMeter::Auto,
                                     fader: Fader { gain, mute, solo },
                                     inputs: HashMap::new(),
                                     outputs: HashMap::new(),

@@ -7,7 +7,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::{
-    ChannelSelect, Choice, ColorInput, DcaRides, Dcas, KindSelect, TapSelect, choices,
+    ChannelSelect, Choice, ColorInput, DcaRides, Dcas, KindSelect, MidiSelect, TapSelect, choices,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -85,6 +85,9 @@ pub(crate) enum Msg {
     /// Stand this port in the graph as a node of its own, or fold it back into
     /// the livemix node.
     SetDevice(bool),
+    /// Draw a MIDI meter beside this strip's level, never draw one, or follow
+    /// what the channel carries.
+    SetMidi(api::MidiMeter),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -269,6 +272,10 @@ impl Component for Config {
             }
             Msg::SetDevice(device) => {
                 self.set_config_value(ctx, ConfigField::Device, api::Value::i64(i64::from(device)));
+                false
+            }
+            Msg::SetMidi(midi) => {
+                self.set_config_value(ctx, ConfigField::Midi, api::Value::i64(midi.to_stored()));
                 false
             }
         }
@@ -639,6 +646,25 @@ impl Component for Config {
             )
         });
 
+        // **Whether this strip draws a MIDI meter beside its audio one.**
+        //
+        // A setting rather than something worked out, and the reason is the
+        // routing matrix: it refuses to join two ends carrying different
+        // signals, so nothing that is *routed* into a channel can tell you
+        // anything its own signal did not already say. `api::MidiMeter` carries
+        // the argument, and `routing::a_midi_source_and_an_audio_bus_do_not_join`
+        // is what holds it up.
+        let midi_field = self.midi(ctx).map(|midi| {
+            let onchange = ctx.link().callback(Msg::SetMidi);
+
+            self.setting(
+                "config-midi",
+                self.l10n.text("config-midi-hint"),
+                html! { <MidiSelect value={midi} {onchange} /> },
+                ctx.link().callback(|()| Msg::SetMidi(api::MidiMeter::Auto)),
+            )
+        });
+
         // Which DCAs ride this strip, set beside the groups it is in for the
         // same reason and read as the other half of the same question: a group
         // moves this fader, a DCA scales what passes it.
@@ -686,6 +712,7 @@ impl Component for Config {
                 {solo_safe_field}
                 {desktop_field}
                 {device_field}
+                {midi_field}
                 {rides_field}
                 {dcas_field}
             </div>
@@ -826,6 +853,19 @@ impl Config {
         match ctx.props().target {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.device),
             ConfigTarget::Bus(..) | ConfigTarget::Dca(..) | ConfigTarget::BusInput(..) => None,
+        }
+    }
+
+    /// Whether this strip draws a MIDI meter beside its audio one.
+    ///
+    /// `None` for a DCA, which carries no signal at all and so has no meter for
+    /// one to stand beside, and for a send, which is drawn from the settings of
+    /// the two strips it joins rather than from any of its own.
+    fn midi(&self, ctx: &Context<Self>) -> Option<api::MidiMeter> {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.midi),
+            ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.midi),
+            ConfigTarget::Dca(..) | ConfigTarget::BusInput(..) => None,
         }
     }
 

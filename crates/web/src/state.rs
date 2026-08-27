@@ -9,9 +9,9 @@ use crate::error::{Error, ErrorSink, Message};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget, DcaId, DcaTarget,
-    Direction, GlobalId, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PluginLevels, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId,
-    Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, TransportState, ValueExt,
+    Direction, GlobalId, GraphLinkId, Insertion, Kind, MeterLevels, MidiMeter, PluginId,
+    PluginKind, PluginLevels, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget,
+    SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, TransportState, ValueExt,
 };
 // Brings in `ws`, and nothing else. Note that `ws::Channel` and the `api::Channel`
 // above are unrelated: one is this browser's connection, the other is a channel
@@ -229,6 +229,9 @@ pub(crate) struct Bus {
     /// Whether the desktop offers this strip as a volume control. A keyed
     /// setting rather than a column, so it arrives through [`Bus::set_config`].
     pub(crate) desktop: bool,
+    /// Whether this strip draws a MIDI meter beside its audio one. See
+    /// [`api::MidiMeter`].
+    pub(crate) midi: MidiMeter,
     /// The sources feeding the bus, keyed by input port.
     pub(crate) inputs: HashMap<PortId, BusInput>,
     /// The destinations the mix is delivered to, keyed by output port.
@@ -249,6 +252,7 @@ impl Bus {
             ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
+            ConfigField::Midi => set(&mut self.midi, value.as_i64().map(MidiMeter::from_stored)),
             _ => false,
         }
     }
@@ -702,6 +706,9 @@ pub(crate) struct Port {
     /// Whether this port stands in the graph as a node of its own, which is what
     /// lets the desktop offer it as a device. See [`api::ConfigField::Device`].
     pub(crate) device: bool,
+    /// Whether this strip draws a MIDI meter beside its audio one. See
+    /// [`api::MidiMeter`].
+    pub(crate) midi: MidiMeter,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, keyed by destination. Only an input port has any.
     ///
@@ -760,6 +767,7 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Device => set(&mut self.device, value.as_bool()),
+            ConfigField::Midi => set(&mut self.midi, value.as_i64().map(MidiMeter::from_stored)),
             _ => false,
         }
     }
@@ -5613,7 +5621,9 @@ impl PartialEq<Global> for Global {
 
 #[cfg(test)]
 mod tests {
-    use api::{Channel, DcaId, Direction, Insertion, Kind, Polarity, PortId, Signal, Style};
+    use api::{
+        Channel, DcaId, Direction, Insertion, Kind, MidiMeter, Polarity, PortId, Signal, Style,
+    };
 
     use super::{Dca, Entry, Fader, Global, HashMap, Peaks, Port};
     use crate::error::ErrorSink;
@@ -5680,6 +5690,7 @@ mod tests {
                 record: false,
                 desktop: false,
                 device: false,
+                midi: MidiMeter::Auto,
                 fader: Fader::default(),
                 outputs: HashMap::new(),
             }),

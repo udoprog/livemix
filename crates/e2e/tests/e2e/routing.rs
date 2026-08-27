@@ -714,3 +714,80 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
 
     Ok(())
 }
+
+/// The right-click on Add that offers a signal, and the MIDI one on it. A plain
+/// press takes audio without asking, so this is the only way a browser reaches
+/// a MIDI channel at all.
+const ADD_MIDI: &str = "[data-test='add-signal-midi']";
+
+/// The bus strips on the mixer behind the window, which is how many destinations
+/// a source row crosses.
+const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+
+/// A void drawn by one named rule rather than by any of them: every void answers
+/// `routing-void`, so the reason is what tells this rectangle from the single
+/// squares elsewhere in the matrix.
+const VOID_SIGNAL: &str = "[data-test='routing-void'][data-why='routing-void-signal']";
+
+/// **Samples and messages do not join**, and the matrix says so on every square
+/// where they would have to.
+///
+/// Worth a test of its own because of what it rules *out*, not what it allows.
+/// A rule that lit a MIDI meter on a bus a MIDI port had been routed into reads
+/// as the obvious thing to write and is dead the moment it is written: a send
+/// from a MIDI port to an audio bus is not a route that gets refused when it is
+/// pressed, it is not a route, so `bus.inputs` can never hold a port carrying
+/// the other signal. `components::strip` reads a *setting* instead
+/// (`api::MidiMeter`) because of this, and a reader who does not know it will
+/// grow the routing rule back.
+///
+/// One audio input and one MIDI input against the shipped desk, which is audio.
+/// The count is taken against the buses rather than written down: one send per
+/// destination is the audio row's whole share of the matrix, and the MIDI row
+/// adds none.
+#[tracing::instrument(skip_all)]
+pub async fn a_midi_source_and_an_audio_bus_do_not_join(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // The audio one through the shared helper, so this test and the rest of the
+    // file are making the same thing when they say "an input".
+    add_ports(driver, 1, 0).await?;
+
+    // And a MIDI one beside it, which is the right-click rather than the press.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // Counted from the mixer, before the window is over it: how many
+    // destinations each of the two source rows crosses.
+    let buses = driver.find_all(By::Css(BUS_STRIPS)).await?.len();
+    ensure!(
+        buses > 0,
+        "the desk drew no buses, so neither row has anything to cross and this \
+         test cannot tell a missing route from a refused one"
+    );
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // **One row's worth, not two.** Both sources cross every bus; only the audio
+    // one is offered a route into any of them.
+    driver.wait_count(SEND_CELL, buses).await?;
+
+    // Drawn rather than left out, which is the other half of the rule: the
+    // squares the MIDI row crosses are there, and they say why.
+    let voided = driver.find_all(By::Css(VOID_SIGNAL)).await?.len();
+    ensure!(
+        voided >= buses,
+        "the MIDI row crossed {buses} buses and only {voided} squares were \
+         voided for the signal"
+    );
+
+    Ok(())
+}

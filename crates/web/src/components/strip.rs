@@ -799,6 +799,10 @@ impl Look {
                 // route has no fader, a mono port has no balance — so this is
                 // the fifth strip leaning on the same mechanism rather than a
                 // sixth kind beside them.
+                // What the port *carries*, which is what decides the
+                // controls: a MIDI strip has no trim, no polarity and no
+                // analyzer, and that is a fact about samples rather than about
+                // what anybody asked to be shown.
                 let midi = port.signal.is_midi();
 
                 Look {
@@ -806,7 +810,15 @@ impl Look {
                     style: port.style,
                     feeds: None,
                     channels: port.kind.channels(),
-                    midi,
+                    // **The setting, not the signal.** `MidiMeter::Auto` is the
+                    // signal and is what every strip that has never been told
+                    // otherwise reads; `On` is a hand saying a channel carries
+                    // messages that livemix has no way to see.
+                    midi: port.midi.draws(port.signal),
+                    // And the audio bar stays the signal's, which is why these
+                    // are two flags rather than a choice: `On` adds a band to an
+                    // audio port, it does not take its level away, and `Off` on
+                    // a MIDI port must not grow it one it has no samples for.
                     audio: !midi,
                     // **Kept even for MIDI**, because `fader` is the strip's
                     // fader *state* — gain, mute and solo — and the mute
@@ -900,7 +912,7 @@ impl Look {
                     channels: from.kind.channels(),
                     // The source's, for the reason the width is: a send carries
                     // what was tapped off the port.
-                    midi: from.signal.is_midi(),
+                    midi: from.midi.draws(from.signal),
                     audio: !from.signal.is_midi(),
                     fader: Some(state.fader),
                     analyze: state.analyze,
@@ -945,7 +957,13 @@ impl Look {
                     style: bus.style,
                     feeds: None,
                     channels: bus.kind.channels(),
-                    midi: bus.signal.is_midi(),
+                    // **What is routed cannot add to this**, which was worth
+                    // a test to find out: `Crossing::of` voids a pairing whose
+                    // two ends carry different signals, so every port fed into
+                    // a bus already carries what the bus does. A rule reading
+                    // `bus.inputs` for a MIDI port is dead code that looks
+                    // alive. See `routing::a_midi_source_and_an_audio_bus_do_not_join`.
+                    midi: bus.midi.draws(bus.signal),
                     audio: !bus.signal.is_midi(),
                     fader: Some(bus.fader),
                     analyze: bus.analyze,
@@ -1042,17 +1060,17 @@ impl Look {
                     Flow::Receives => (bus.name.clone(), bus.style, bus.kind.channels(), bus.fader),
                 };
 
-                // Both ends of a route carry the same thing — the matrix will
-                // not join two that do not — so either answers.
-                let midi = bus.signal.is_midi();
-
+                // **The bus's, and the two ends still carry the same signal**
+                // — the matrix will not join two that do not — but the
+                // *setting* is one strip's and not the route's, so this says
+                // which of the two it reads rather than leaving it to either.
                 Look {
                     name,
                     style,
                     feeds: None,
                     channels,
-                    midi,
-                    audio: !midi,
+                    midi: bus.midi.draws(bus.signal),
+                    audio: !bus.signal.is_midi(),
                     // The far end's own, which is the level that actually rides
                     // this delivery; see [`StripTarget::control`].
                     fader: Some(fader),
@@ -1106,8 +1124,9 @@ impl Look {
                     style: far.style,
                     feeds: None,
                     channels: far.kind.channels(),
-                    // Either end answers; see the bus destination above.
-                    midi: far.signal.is_midi(),
+                    // The far end's setting; see the bus destination above,
+                    // which is the same choice made for the same reason.
+                    midi: far.midi.draws(far.signal),
                     audio: !far.signal.is_midi(),
                     // The far end's own; see [`StripTarget::control`]. Read from
                     // the source's side that is the destination port's master,

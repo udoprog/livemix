@@ -80,6 +80,12 @@ fields! {
     // device.
     Device = "device",
 
+    // Whether this strip draws a MIDI meter beside its audio one: `auto`, `on`
+    // or `off`. See [`MidiMeter`](crate::MidiMeter), which carries the reason
+    // this is a setting and not a deduction -- signals do not cross in the
+    // routing matrix, so nothing that is *routed* can answer the question.
+    Midi = "midi",
+
     // **Everything else a strip is, which used to be a column each.**
     //
     // A `ports` row is now an identifier and a direction, a `buses` row and a
@@ -384,13 +390,14 @@ impl ConfigField {
     /// and solo are stored keyed and travel on the coalescing state flag
     /// instead: a config event per fader move is exactly the traffic that flag
     /// exists to avoid.
-    pub const PORT: [ConfigField; 6] = [
+    pub const PORT: [ConfigField; 7] = [
         ConfigField::Name,
         ConfigField::Channel,
         ConfigField::Color,
         ConfigField::TextColor,
         ConfigField::Desktop,
         ConfigField::Device,
+        ConfigField::Midi,
     ];
 
     /// Everything one port keeps in `port_config`, which is everything about it
@@ -401,7 +408,7 @@ impl ConfigField {
     /// failed to load would become an input by accident, and an input is not
     /// merely a differently-configured output — it is on the other side of the
     /// machine.
-    pub const PORT_ROW: [ConfigField; 18] = [
+    pub const PORT_ROW: [ConfigField; 19] = [
         ConfigField::Ord,
         ConfigField::Kind,
         ConfigField::Name,
@@ -410,6 +417,7 @@ impl ConfigField {
         ConfigField::TextColor,
         ConfigField::Desktop,
         ConfigField::Device,
+        ConfigField::Midi,
         ConfigField::Trim,
         ConfigField::Polarity,
         ConfigField::Gain,
@@ -425,13 +433,14 @@ impl ConfigField {
     /// Everything one bus keeps in `bus_config`. A bus is a mix rather than a
     /// place in the graph, so it has no channel and no direction — which leaves
     /// its row as nothing but an identifier.
-    pub const BUS_ROW: [ConfigField; 13] = [
+    pub const BUS_ROW: [ConfigField; 14] = [
         ConfigField::Ord,
         ConfigField::Kind,
         ConfigField::Name,
         ConfigField::Color,
         ConfigField::TextColor,
         ConfigField::Desktop,
+        ConfigField::Midi,
         ConfigField::Gain,
         ConfigField::Mute,
         ConfigField::Solo,
@@ -476,11 +485,12 @@ impl ConfigField {
 
     /// The configuration a bus carries. A bus is a mix rather than a place in
     /// the graph, so it has no channel.
-    pub const BUS: [ConfigField; 4] = [
+    pub const BUS: [ConfigField; 5] = [
         ConfigField::Name,
         ConfigField::Color,
         ConfigField::TextColor,
         ConfigField::Desktop,
+        ConfigField::Midi,
     ];
 
     /// The configuration a session carries: what it is called, and the colours
