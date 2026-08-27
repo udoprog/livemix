@@ -85,6 +85,15 @@ pub struct Setup {
     /// chart with nothing on it unless the history is put there. See
     /// `Session::timings`.
     pub timings: bool,
+    /// Start with a graph to look at: the shape a MIDI keyboard actually
+    /// arrives in, which is a bridge node carrying several devices.
+    ///
+    /// **The other fixture the suite cannot produce by pressing anything.** The
+    /// graph model is written only by a backend walking a registry, and a
+    /// session here runs `without_audio` — so the patchbay, the rules window,
+    /// the inspector and the list of MIDI devices are each a reading of an empty
+    /// map unless something is put there. See `Session::graph`.
+    pub graph: bool,
     /// Start a *second* livemix beside this one, so the test can join the two.
     ///
     /// **A whole server rather than a stub**, because what is being tested is

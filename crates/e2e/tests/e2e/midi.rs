@@ -133,6 +133,53 @@ pub async fn the_control_being_learned_is_the_one_that_is_marked(
     Ok(())
 }
 
+/// The MIDI tab of the settings window: what the graph is offering, the press
+/// that names one of them, and the rows of what has been named.
+const MIDI_TAB: &str = "[data-test='settings-tab-midi']";
+const OFFERED: &str = "[data-test='midi-offered'] .form-label";
+const ADD_DEVICE: &str = "[data-test='midi-device-add']";
+const DEVICE: &str = "[data-test='midi-device'] .form-label";
+
+/// **A MIDI device is not a node, and the list has to say the device's name.**
+///
+/// PipeWire's ALSA sequencer bridge publishes one node — `Midi-Bridge` — and
+/// hangs every MIDI device on the machine off it as port pairs. A list built by
+/// node offered a single row called *Midi-Bridge*, which is not a device
+/// anybody has: the keyboard could not be named, and the rule that row stored
+/// named every other keyboard with it.
+///
+/// The graph is seeded (`harness::Setup::graph`) because a session here runs
+/// without a backend and a graph is written by nothing else.
+#[tracing::instrument(skip_all)]
+pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(MIDI_TAB).await?.click().await?;
+
+    // Each device on the bridge, by the name it goes by — and the bridge
+    // itself is not one of them.
+    driver
+        .wait_texts(OFFERED, [Session::THROUGH, Session::KEYBOARD])
+        .await?;
+
+    // Nothing is named yet, which is what makes the count below mean something.
+    driver.wait_count(DEVICE, 0).await?;
+
+    // The keyboard is the second row, and the press on it names that device and
+    // not the bridge: what is left offered is the one that was not pressed.
+    driver.press_nth(ADD_DEVICE, 1).await?;
+
+    driver.wait_texts(DEVICE, [Session::KEYBOARD]).await?;
+    driver.wait_texts(OFFERED, [Session::THROUGH]).await?;
+
+    driver.snapshot("midi-devices").await?;
+
+    Ok(())
+}
+
 /// The peers tab, and what is on it before anybody has joined anything.
 const SETTINGS_ENTRY: &str = "toolbar-settings";
 const PEERS_TAB: &str = "[data-test='settings-tab-peers']";

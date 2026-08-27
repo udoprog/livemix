@@ -245,6 +245,9 @@ pub struct Application<F = Pending<Exit>> {
     /// is no backend to say it. Empty in every run but the browser suite's; see
     /// [`Application::with_device_health`].
     device_health: Vec<api::DeviceHealth>,
+    /// What the backend would have found in the graph, on the same terms; see
+    /// [`Application::with_graph`].
+    graph: (Vec<api::GraphNode>, Vec<api::GraphPort>),
     realtime: bool,
     /// Which audio backend the process was launched with, or `None` for no
     /// opinion — which defers to whatever this build prefers. Only the default:
@@ -281,6 +284,7 @@ impl Application {
             realtime: true,
             without_audio: false,
             device_health: Vec::new(),
+            graph: (Vec::new(), Vec::new()),
             audio_backend: None,
             systray: None,
             autostart: None,
@@ -420,6 +424,27 @@ impl Application {
         self
     }
 
+    /// Say what the backend would have found in the graph, for a run that has
+    /// no backend.
+    ///
+    /// **The browser suite's, and on the same terms as [`Self::with_device_health`]:
+    /// the graph model is written only by a backend walking a registry, so a
+    /// suite running [`Self::without_audio`] has an empty one** — and the
+    /// patchbay, the rules window, the inspector and the list of MIDI devices
+    /// are each nothing but a reading of it. A fault in any of them is
+    /// unreachable from a browser until something has been put there.
+    ///
+    /// Seeded through the same mutators the backend publishes through
+    /// (`SharedState::upsert_graph_node` / `upsert_graph_port`), so what a test
+    /// puts in the graph arrives at a client exactly as a real device does,
+    /// events and all. Nodes before ports, which is the order the registry
+    /// answers in and the order every reader assumes.
+    #[inline]
+    pub fn with_graph(mut self, nodes: Vec<api::GraphNode>, ports: Vec<api::GraphPort>) -> Self {
+        self.graph = (nodes, ports);
+        self
+    }
+
     /// Run the audio thread at ordinary priority rather than asking to preempt
     /// the rest of the machine.
     ///
@@ -471,6 +496,7 @@ where
             listener: self.listener,
             without_audio: self.without_audio,
             device_health: self.device_health,
+            graph: self.graph,
             realtime: self.realtime,
             audio_backend: self.audio_backend,
             systray: self.systray,
@@ -532,6 +558,22 @@ where
                 shared
                     .shared()
                     .set_device_health(self.device_health.clone());
+            }
+
+            // And the graph, which a run with no backend has none of. Through
+            // the mutators the backend publishes through, so a seeded device
+            // reaches a client exactly as a real one does; see
+            // `Application::with_graph`.
+            {
+                let (nodes, ports) = &self.graph;
+
+                for node in nodes {
+                    shared.shared().upsert_graph_node(node.clone());
+                }
+
+                for port in ports {
+                    shared.shared().upsert_graph_port(port.clone());
+                }
             }
 
             // The edit history, on the same terms and for the same reasons. A

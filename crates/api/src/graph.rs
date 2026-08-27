@@ -689,9 +689,11 @@ impl GraphNode {
 
 /// A port in the PipeWire graph, belonging to a [`GraphNode`].
 ///
-/// Only audio ports are reported. livemix mixes audio and nothing else, so a
-/// MIDI or video port is one that could be shown, named in a rule, and then not
-/// linked, which is worse than not offering it.
+/// Only ports carrying something livemix can be wired to are reported, which is
+/// audio *and* MIDI and not video or control: a port of a kind no strip can
+/// carry is one that could be shown, named in a rule, and then never linked,
+/// which is worse than not offering it. See `client::GraphPort::is_signal`,
+/// which is where that filter is applied.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct GraphPort {
     /// The id PipeWire gave this port.

@@ -279,6 +279,7 @@ e2e::harness! {
         the_mapping_window_says_when_nothing_is_mapped,
         a_control_with_no_mapping_offers_only_to_learn,
         the_control_being_learned_is_the_one_that_is_marked,
+        a_bridged_keyboard_is_offered_by_its_own_name(graph),
         a_peer_is_joined_with_an_address_and_a_key,
         two_mixers_join_and_say_when_one_goes(peer),
         a_peers_ports_are_drawn_on_both_sides(peer),

@@ -1518,6 +1518,11 @@ impl Session {
     ) -> (oneshot::Sender<()>, JoinHandle<Result<livemix::Exit>>) {
         let (tx, rx) = oneshot::channel::<()>();
 
+        let (nodes, ports) = match setup.graph {
+            true => Self::graph(),
+            false => (Vec::new(), Vec::new()),
+        };
+
         // Opened here and handed over, so a test asking what was written down is
         // looking at the same pool livemix is writing through.
         let app = livemix::Application::new(listener, db)
@@ -1527,6 +1532,7 @@ impl Session {
             } else {
                 Vec::new()
             })
+            .with_graph(nodes, ports)
             .with_tracks_dir(TRACKS)
             .with_storage(livemix::storage::Memory::new())
             // Built once for the whole run, so what is under test is the
@@ -1653,6 +1659,73 @@ impl Session {
             device(Self::PLAYBACK, api::Role::Sink),
             device(Self::CAPTURE, api::Role::Source),
         ]
+    }
+
+    /// What the bridge on a Linux machine calls itself, and the two devices
+    /// hanging off it in [`Session::graph`].
+    pub const BRIDGE: &'static str = "Midi-Bridge";
+    pub const KEYBOARD: &'static str = "Minilab3";
+    pub const THROUGH: &'static str = "Midi Through";
+
+    /// A graph with a MIDI keyboard in it, as `pw-dump` reports one.
+    ///
+    /// **Every ALSA MIDI device arrives on one node.** PipeWire's sequencer
+    /// bridge publishes a single `Midi-Bridge` and hangs each device off it as a
+    /// port pair, told apart by `port.group` and named by `port.alias` — so this
+    /// is a keyboard with two endpoints beside the kernel's own through-port,
+    /// which is the arrangement that decides what the MIDI settings page may
+    /// offer. Cut down from a real dump; the property names are the real ones.
+    fn graph() -> (Vec<api::GraphNode>, Vec<api::GraphPort>) {
+        let node = api::GraphNode {
+            id: api::GlobalId::new(51),
+            props: [("node.name", Self::BRIDGE)].into_iter().collect(),
+        };
+
+        let mut ports = Vec::new();
+
+        let mut port = |id: u32, direction, group: &str, name: String, alias: String| {
+            ports.push(api::GraphPort {
+                id: api::GlobalId::new(id),
+                node: node.id,
+                direction,
+                props: [
+                    ("format.dsp".to_owned(), "8 bit raw midi".to_owned()),
+                    ("port.group".to_owned(), group.to_owned()),
+                    ("port.name".to_owned(), name),
+                    ("port.alias".to_owned(), alias),
+                ]
+                .into_iter()
+                .collect(),
+            });
+        };
+
+        // Both directions of each endpoint, since one alias covers the pair and
+        // that is what lets one rule reach a surface both ways.
+        let mut at = 52;
+
+        for (group, device, endpoints) in [
+            ("client_14", Self::THROUGH, &["Port-0"][..]),
+            ("client_28", Self::KEYBOARD, &["MIDI", "MCU/HUI"][..]),
+        ] {
+            for endpoint in endpoints {
+                for (direction, side) in [
+                    (api::Direction::Input, "playback"),
+                    (api::Direction::Output, "capture"),
+                ] {
+                    port(
+                        at,
+                        direction,
+                        group,
+                        format!("{device}: {endpoint} ({side})"),
+                        format!("{device}:{device} {endpoint}"),
+                    );
+
+                    at += 1;
+                }
+            }
+        }
+
+        (vec![node], ports)
     }
 
     /// Where the browser is pointed for this session.
