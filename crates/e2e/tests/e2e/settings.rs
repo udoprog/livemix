@@ -988,7 +988,22 @@ pub async fn every_settings_page_is_read_in_a_dock(
         .click()
         .await?;
 
-    driver.press_nth("[data-test='midi-device-add']", 1).await?;
+    // Two presses, not one: adding a device is a menu now rather than a run of
+    // buttons with one per offer, so the trigger opens it and the row inside it
+    // names the device. The keyboard is the second offer, which is what
+    // `midi::a_bridged_keyboard_is_offered_by_its_own_name` presses too -- one
+    // gesture written the same way in both places, since a second way to say it
+    // is how two tests come to disagree about what the page does.
+    driver
+        .find_one_by("[data-test='midi-device-add']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .press_nth("[data-test='midi-device-add-row']", 1)
+        .await?;
+
     driver.wait_count("[data-test='midi-device']", 1).await?;
     driver.snapshot("dock-midi").await?;
 

@@ -392,6 +392,24 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     driver.wait_count(SEND_CELL, 1).await?;
     driver.wait_count(DELIVER_CELL, 0).await?;
 
+    // **And the From side empties the same way**, which is the half of "each
+    // side answers on its own" that was asserted for one side only: `FROM_PORTS`
+    // was the one button of the four this test never pressed, and it sat unused
+    // beside three that were. A rule proved on one axis and assumed on the other
+    // is how an axis comes to behave differently from its opposite.
+    ensure!(
+        driver.find_one_by(FROM_PORTS).await?.enabled().await?,
+        "the bar refused the From side's last kind"
+    );
+
+    driver.press_nth(FROM_PORTS, 0).await?;
+    driver.wait_count(EMPTY, 1).await?;
+    driver.wait_count(MATRIX, 0).await?;
+
+    driver.press_nth(FROM_PORTS, 0).await?;
+    driver.wait_count(EMPTY, 0).await?;
+    driver.wait_count(SEND_CELL, 1).await?;
+
     Ok(())
 }
 
