@@ -576,9 +576,17 @@ struct Look {
     feeds: Option<Feeds>,
     /// How many channels the target has, one meter each.
     channels: usize,
-    /// Whether this strip carries MIDI rather than samples, which decides what
-    /// its meter reads and how it is drawn; see `.meter.midi`.
+    /// Whether this strip carries MIDI, which is drawn as a flat band with no
+    /// peak marker beside whatever else it carries; see `.meter.midi`.
     midi: bool,
+    /// Whether it carries samples, which is drawn as the ordinary bar.
+    ///
+    /// **Two flags rather than one, because a channel may come to carry both.**
+    /// An instrument is MIDI in and audio out, and asking "is this MIDI *or*
+    /// audio" has no answer for one. Nothing produces that yet -- a port is one
+    /// or the other -- so today these are always opposites, and the run above
+    /// draws exactly what it drew before.
+    audio: bool,
     /// Gain, mute and solo, which move together and are sent together, or `None`
     /// for a strip that rides no fader at all.
     ///
@@ -799,6 +807,7 @@ impl Look {
                     feeds: None,
                     channels: port.kind.channels(),
                     midi,
+                    audio: !midi,
                     // **Kept even for MIDI**, because `fader` is the strip's
                     // fader *state* — gain, mute and solo — and the mute
                     // survives: muting a MIDI path closes it, and closing it is
@@ -892,6 +901,7 @@ impl Look {
                     // The source's, for the reason the width is: a send carries
                     // what was tapped off the port.
                     midi: from.signal.is_midi(),
+                    audio: !from.signal.is_midi(),
                     fader: Some(state.fader),
                     analyze: state.analyze,
                     meter: Some(state.meter),
@@ -936,6 +946,7 @@ impl Look {
                     feeds: None,
                     channels: bus.kind.channels(),
                     midi: bus.signal.is_midi(),
+                    audio: !bus.signal.is_midi(),
                     fader: Some(bus.fader),
                     analyze: bus.analyze,
                     meter: Some(bus.meter),
@@ -977,6 +988,7 @@ impl Look {
                     // A DCA carries no signal at all, so it is not MIDI in the
                     // sense that would draw a yellow bar; it has no bar.
                     midi: false,
+                    audio: true,
                     fader: Some(dca.fader),
                     // Nothing passes through a DCA, so there is nothing to meter
                     // and no point to place a meter at.
@@ -1040,6 +1052,7 @@ impl Look {
                     feeds: None,
                     channels,
                     midi,
+                    audio: !midi,
                     // The far end's own, which is the level that actually rides
                     // this delivery; see [`StripTarget::control`].
                     fader: Some(fader),
@@ -1095,6 +1108,7 @@ impl Look {
                     channels: far.kind.channels(),
                     // Either end answers; see the bus destination above.
                     midi: far.signal.is_midi(),
+                    audio: !far.signal.is_midi(),
                     // The far end's own; see [`StripTarget::control`]. Read from
                     // the source's side that is the destination port's master,
                     // and from the destination's it is the source strip's fader,
@@ -3239,14 +3253,39 @@ impl Component for Strip {
                     // meter is a reading rather than a control: removing it would
                     // take the fader's own scale with it, and a fader is read
                     // against its meter.
+                    // **The run decides which bars there are; a bar does not
+                    // decide what it is instead.** `midi` used to recolour the
+                    // one bar, which reads the same as drawing a MIDI meter only
+                    // while a channel can be one thing or the other. A channel
+                    // that carried both -- an instrument, MIDI in and audio out
+                    // -- had nowhere to put the second bar, and finding that out
+                    // after the instrument role landed would be a rewrite of
+                    // this run in three views at once.
+                    //
+                    // **A yellow bar only where there is no audio**, which is
+                    // what the user settled: an audio bar with a silent grey
+                    // twin beside it would be reporting a level that does not
+                    // exist. So today's output is unchanged -- a port is audio or
+                    // MIDI and never both -- and the shape is ready for the one
+                    // that is.
                     <meters class={classes!((look.channels < 2).then_some("mono"))}>
-                        { for (0..look.channels.max(1)).map(|channel| html! {
+                        if look.audio {
+                            { for (0..look.channels.max(1)).map(|channel| html! {
+                                <Meter
+                                    sample_source={target.sample()}
+                                    channel={channel}
+                                    midi=false
+                                    class={classes!((!signal).then_some("unavailable"))} />
+                            }) }
+                        }
+
+                        if look.midi {
                             <Meter
                                 sample_source={target.sample()}
-                                channel={channel}
-                                midi={look.midi}
+                                channel={0usize}
+                                midi=true
                                 class={classes!((!signal).then_some("unavailable"))} />
-                        }) }
+                        }
                     </meters>
 
                     // The one fader, drawn to whatever room the group has;
