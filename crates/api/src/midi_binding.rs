@@ -140,14 +140,36 @@ impl FromStr for MidiMode {
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum Takeover {
+    /// Take the control's value at once, wherever it is, and move the mix to
+    /// meet it.
+    ///
+    /// **The default, and chosen from the desk.** The other two each give
+    /// something up that a player notices: `Pickup` leaves the fader dead until
+    /// it catches, and `Scale` never quite agrees with the number on the
+    /// hardware. This gives up the one thing that turns out to matter least --
+    /// the mix jumps when the fader is first touched -- and buys the two that
+    /// matter most: the control is never dead, and where the hardware is *is*
+    /// where the mix is, from the first message onward.
+    ///
+    /// It is what the user asked for after the first fader touch of every run
+    /// felt like lag rather than like a fader waiting to be caught. A jump is
+    /// at least a thing that visibly happened; a dead fader is
+    /// indistinguishable from a broken one.
+    #[default]
+    Now,
     /// Ignore the control until it passes where the mix already is, and take
     /// over from there.
     ///
-    /// **The default, because it never moves anything unexpectedly.** Nothing
-    /// jumps: the fader is dead until it reaches the value it is standing in
-    /// for, and then it is live. The cost is that it *feels* broken until you
-    /// know why, which is why it is the one the mapping window has to name.
-    #[default]
+    /// **Nothing ever jumps, and that is the whole of what it is for**: the
+    /// fader is dead until it reaches the value it is standing in for, and then
+    /// it is live. The cost is that it *feels* broken until you know why --
+    /// which is why the mapping window names it, and why the name has to say
+    /// that the fader does nothing rather than only that it is waiting.
+    ///
+    /// It was the default until a player met it, reported the first touch of
+    /// every fader as MIDI lag, and was measured against a control path under
+    /// four milliseconds end to end. Kept, because somebody mixing against a
+    /// running desk may well want a control that cannot surprise them.
     Pickup,
     /// Move by the same proportion of the remaining travel, so the two converge
     /// without ever jumping.
@@ -160,10 +182,11 @@ pub enum Takeover {
 }
 
 impl Takeover {
-    pub const ALL: [Takeover; 2] = [Takeover::Pickup, Takeover::Scale];
+    pub const ALL: [Takeover; 3] = [Takeover::Now, Takeover::Pickup, Takeover::Scale];
 
     pub fn short(self) -> &'static str {
         match self {
+            Takeover::Now => "now",
             Takeover::Pickup => "pickup",
             Takeover::Scale => "scale",
         }
@@ -189,12 +212,21 @@ impl FromStr for Takeover {
 /// Whether an absolute control has caught up with the mix yet.
 ///
 /// Held per binding rather than worked out per message, because it is a fact
-/// about a *gesture*: a fader that has taken over stays taken over until the
-/// mix moves without it, and there is nothing in a single message that says so.
+/// about a *gesture*: there is nothing in a single message that says whether a
+/// control has caught up, only the run of them.
+///
+/// **Once taken over it stays taken over, and that is deliberate rather than
+/// unfinished.** This doc used to say a grip loosened again "when the mix moves
+/// without it". Nothing ever implemented that, and when it was put to a desk in
+/// the terms that decide it -- a fader driving a gain, the same gain then
+/// dragged with a mouse, then the fader reached for again -- the answer was
+/// that it should take over immediately and let the gain jump. A grip that
+/// loosened would make that fader dead a second time, which is the complaint
+/// this whole area exists to have fixed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grip {
-    /// The control has not passed the mix's value since the mix last moved on
-    /// its own, so it is not driving anything yet.
+    /// The control has not passed the mix's value yet, so it is not driving
+    /// anything.
     ///
     /// **It remembers where the control last was**, and that is what makes
     /// pickup work at all. A seven-bit controller driving a thousand-step fader
@@ -316,6 +348,14 @@ pub fn apply(
             }
 
             match takeover {
+                // Nothing to decide: a control that takes over immediately has
+                // no state to be in and nothing to disagree with, which is why
+                // this is the same answer the `Held` branch above gives. The
+                // difference is only that it never had to be earned.
+                Takeover::Now => Outcome {
+                    position: Some(wanted),
+                    grip: Grip::Held,
+                },
                 Takeover::Pickup => {
                     let Grip::Loose { last } = grip else {
                         unreachable!("held is answered above")
@@ -400,6 +440,56 @@ mod tests {
             current,
             FADER,
         )
+    }
+
+    /// **The default takes over from the first message, wherever the control
+    /// is.** That is the whole of what it promises, and the reason it is the
+    /// default: the mix moves to meet the hardware at once, so a fader is never
+    /// dead and where the hardware stands is where the mix stands.
+    ///
+    /// Written against an untouched grip on purpose -- the state in which
+    /// `Pickup` moves nothing at all -- because that is the state every mapping
+    /// starts in and the one a player meets first.
+    #[test]
+    fn taking_over_now_drives_from_the_first_message() {
+        let outcome = apply(
+            MidiMode::Absolute,
+            Takeover::Now,
+            Grip::UNTOUCHED,
+            127,
+            0,
+            FADER,
+        );
+
+        assert_eq!(
+            outcome.position,
+            Some(1000),
+            "the first message was ignored"
+        );
+        assert_eq!(outcome.grip, Grip::Held);
+
+        // Nothing is waited for, so a control that disagrees with the mix by
+        // the whole of its travel still drives on the message it disagrees on.
+        let outcome = apply(
+            MidiMode::Absolute,
+            Takeover::Now,
+            Grip::UNTOUCHED,
+            0,
+            1000,
+            FADER,
+        );
+
+        assert_eq!(outcome.position, Some(0));
+        assert_eq!(outcome.grip, Grip::Held);
+    }
+
+    /// **It is the default, and that is a fact worth asserting rather than
+    /// assuming.** Three tests in `livemix` describe what a freshly-learned
+    /// mapping does, and they only describe it because `write_mapping` stamps
+    /// `Takeover::default()` onto every mapping it makes.
+    #[test]
+    fn taking_over_now_is_what_a_new_mapping_gets() {
+        assert_eq!(Takeover::default(), Takeover::Now);
     }
 
     /// **The three relative dialects agree near zero and part company at speed.**

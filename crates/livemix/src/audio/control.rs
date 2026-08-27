@@ -1509,15 +1509,28 @@ mod tests {
             state.ports().lock()[&port].state.gain
         };
 
-        // The knob is at the top and the fader is half way, so the first
-        // message moves nothing: a knob that has not been touched since the
-        // mapping was made says where it *is*, not where the fader should go,
-        // and honouring it would throw the fader across its travel.
-        assert_eq!(turn(&mut rig, 127), 0.25, "the fader jumped to the knob");
+        // **The first message drives, and that is the point of the default.**
+        // A learned mapping takes over at once (`Takeover::Now`), so the fader
+        // goes where the knob already is rather than waiting to be caught. This
+        // used to assert the opposite, because the default used to be
+        // `Takeover::Pickup` -- under which the first touch of every fader did
+        // nothing and was reported as MIDI lag. Pickup's own behaviour is still
+        // covered, by its three unit tests in `api::midi_binding`.
+        assert_eq!(
+            turn(&mut rig, 127),
+            1.0,
+            "the fader did not follow the knob"
+        );
 
-        // Turning it down crosses the fader, and from there it is driving.
-        assert_eq!(turn(&mut rig, 0), 0.0, "the knob crossed and nothing moved");
-        assert_eq!(turn(&mut rig, 127), 1.0);
+        // And it goes on driving, in both directions.
+        assert_eq!(turn(&mut rig, 0), 0.0);
+
+        // Half way up the knob is half way up the fader -- near enough, and the
+        // "near enough" is the point: seven bits do not divide a thousand-step
+        // travel evenly, so 64 of 127 lands on 503 rather than 500. Asserting
+        // the exact float would be asserting the rounding.
+        let gain = turn(&mut rig, 64);
+        assert!(gain > 0.2 && gain < 0.3, "a knob half way landed at {gain}");
     }
     /// **A fader moved on screen reaches the surface driving it**, which is the
     /// whole of what a motor is for: the fader on the desk is wrong the moment

@@ -697,14 +697,16 @@ mod tests {
         here.apply_control(control, 500);
         assert_eq!(here.ports().lock()[&port].state.gain, 0.25);
 
-        // The knob is at the top and the fader is half way, so the first message
-        // moves nothing: a knob untouched since the mapping was made says where
-        // it *is*, and honouring that would throw the fader across its travel.
+        // **The first message drives.** A learned mapping takes over at once
+        // (`Takeover::Now`), so a knob in another room moves this fader from the
+        // message it arrives on. This asserted the opposite while the default
+        // was `Takeover::Pickup`; see the note in `audio::control`'s own version
+        // of this test.
         turn(127);
         assert_eq!(
             here.ports().lock()[&port].state.gain,
-            0.25,
-            "the fader jumped to the knob"
+            1.0,
+            "the fader did not follow the knob"
         );
 
         // And turning it down crosses the fader, from which point a knob in

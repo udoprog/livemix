@@ -1184,9 +1184,10 @@ midi-mode-momentary = Momentary
 # Only offered where the control has a travel to catch up across. Both of these
 # are answers to the same question: the surface and the mix disagree about where
 # the control is, and something has to give.
-midi-takeover = When the two disagree
-midi-takeover-pickup = Wait to catch up
-midi-takeover-scale = Close the gap
+midi-takeover = When the fader and the mix disagree
+midi-takeover-now = Take over now, so the mix jumps to where the fader is
+midi-takeover-pickup = Wait to catch up, so the fader does nothing until it passes the mix
+midi-takeover-scale = Close the gap, so the two move together until they meet
 midi-clear = Clear
 midi-clear-hint = Forget this mapping. The control stays where it is; nothing on the surface moves it any more.
 midi-orphaned = { $count } mappings to a device that is no longer here ({ $device })

@@ -476,6 +476,7 @@ fn mode_key(mode: api::MidiMode) -> &'static str {
 
 fn takeover_key(takeover: api::Takeover) -> &'static str {
     match takeover {
+        api::Takeover::Now => "midi-takeover-now",
         api::Takeover::Pickup => "midi-takeover-pickup",
         api::Takeover::Scale => "midi-takeover-scale",
     }

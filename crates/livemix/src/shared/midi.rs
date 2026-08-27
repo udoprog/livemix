@@ -596,10 +596,17 @@ mod tests {
         );
     }
 
-    /// A learned mapping then moves what it names, and a pickup fader still has
-    /// to catch up first.
+    /// A learned mapping then moves what it names, from the first message it
+    /// hears.
+    ///
+    /// **It used to have to catch up first**, and this test used to say so:
+    /// `write_mapping` stamps `Takeover::default()`, which was `Pickup`, under
+    /// which a fader is dead until it crosses the mix. That is what a player
+    /// reported as MIDI lag, and the default is now `Takeover::Now`. Pickup is
+    /// still there to be chosen and its behaviour is still covered, by its own
+    /// unit tests in `api::midi_binding`.
     #[test]
-    fn a_learned_mapping_moves_its_control_once_it_has_caught_up() {
+    fn a_learned_mapping_drives_its_control_from_the_first_message() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -613,21 +620,28 @@ mod tests {
             api::StripControl::Gain,
         ));
 
+        // The message that made the mapping is not also the first thing it acts
+        // on, so the fader is still where it shipped.
         state.on_midi_message(device, &[0xb0, 7, 100]);
+        assert_eq!(
+            state.ports().lock()[&port].state.gain,
+            1.0,
+            "learning moved it"
+        );
 
-        // The fader ships at unity, so a knob below it is not driving yet.
+        // The fader ships at unity and the knob is at the bottom: they disagree
+        // by the whole travel, and the fader follows anyway rather than waiting
+        // to be crossed.
         state.on_midi_message(device, &[0xb0, 7, 0]);
-        assert_eq!(state.ports().lock()[&port].state.gain, 1.0, "it jumped");
+        assert_eq!(
+            state.ports().lock()[&port].state.gain,
+            0.0,
+            "the fader did not follow the knob"
+        );
 
-        // Swept up past unity, it catches and then drives.
-        for value in [40, 80, 127] {
-            state.on_midi_message(device, &[0xb0, 7, value]);
-        }
-
-        state.on_midi_message(device, &[0xb0, 7, 64]);
-
-        let gain = state.ports().lock()[&port].state.gain;
-        assert!(gain < 1.0 && gain > 0.0, "it never caught up, got {gain}");
+        // And it goes on driving from wherever it is asked to.
+        state.on_midi_message(device, &[0xb0, 7, 127]);
+        assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
     }
     /// **Only a surface is listened to**, which is the whole of what a role is
     /// for: a device in the `Port` role is a channel of the desk, and what a
