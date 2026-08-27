@@ -128,7 +128,7 @@ const KEEP: usize = 5;
 
 /// How many lines of the run in progress are kept in memory for a page to read.
 ///
-/// Bounded because everything livemix holds is; see the root `CLAUDE.md`. A line
+/// Bounded because everything livemix holds is; see the root `AGENTS.md`. A line
 /// is a couple of hundred bytes with its target and its message, so this is
 /// about half a megabyte at worst and rather less in practice — the price of a
 /// mixer that can be asked what it has been saying without anybody finding a

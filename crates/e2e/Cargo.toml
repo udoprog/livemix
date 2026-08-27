@@ -13,7 +13,8 @@ publish = false
 # `cargo test --workspace` does not do either. They are the pure string work
 # neither the suite nor a browser can reach — which Chrome install is the newest,
 # what a capability string parses to — so they are worth keeping and worth
-# knowing about. See `crates/e2e/CLAUDE.md`.
+# knowing about. Run them with `cargo test -p e2e --lib`, which is the second
+# half of the sweep the root `AGENTS.md` describes.
 [lib]
 test = false
 doctest = false

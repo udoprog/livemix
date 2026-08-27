@@ -587,7 +587,7 @@ impl Mix {
     /// The whole of what a strip is told: which fader it is, which mixer it is
     /// in, and whether the connection is up. Everything else it reads and writes
     /// itself; see [`Strip`], and "Changing something from the browser" in
-    /// `CLAUDE.md` for why that is the only arrangement that keeps one idea in
+    /// `AGENTS.md` for why that is the only arrangement that keeps one idea in
     /// one place.
     fn strip(&self, ctx: &Context<Self>, target: StripTarget) -> Html {
         // Keyed by the fader rather than by the section it happens to be drawn
