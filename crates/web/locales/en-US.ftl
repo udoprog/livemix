@@ -198,6 +198,7 @@ midi-none-named = Nothing is being listened to yet. Add a device from the list b
 midi-named-title = Devices this desk is listening to
 midi-device-remove = Stop listening to this device
 midi-device-absent = This device is not plugged in. It is remembered, and comes back as it was.
+midi-device-name-hint = What to call this device here and in the patchbay. Left empty it takes the name the graph gives it, which is what the port is called today.
 midi-device-gone = This device was retired. It is remembered and its mappings are kept, so restoring it makes them work again.
 midi-device-restore = Listen to this device again
 # Whether livemix tells a surface where its controls are. A short word on the

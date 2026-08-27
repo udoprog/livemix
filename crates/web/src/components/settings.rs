@@ -2902,6 +2902,48 @@ impl Settings {
                 .or_else(|| present.map(|offer| offer.label.clone()))
                 .unwrap_or_else(|| device.rule.to_string());
 
+            // **What it would be called if nobody named it**, which is what the
+            // field shows as its placeholder. Not the same as `name` above: that
+            // one falls back to the derived label so the row always says
+            // something, and a field pre-filled with a derived name would make a
+            // device look named when it is not, and store that name the first
+            // time anybody edited anything else on the row.
+            let derived = present
+                .map(|offer| offer.label.clone())
+                .unwrap_or_else(|| device.rule.to_string());
+
+            // **Setting `MidiDevice::name`, which has been there and unused.**
+            // The field exists deliberately empty: the page draws what the graph
+            // calls a device, so storing a copy would be a second name to keep
+            // in step. That reasoning holds right up until somebody wants their
+            // own name, and it is `MidiDevice::label` that decides -- name
+            // first, then the rule's client half, then the node, then the
+            // identifier -- so setting this moves the *port* too, since
+            // `reconcile_ears` names all three of its endpoints from that one
+            // string.
+            //
+            // Cleared goes back to `None` rather than storing an empty string,
+            // so the fallback chain resumes and the reasoning above survives for
+            // everybody who never sets one.
+            let rename = {
+                let global = self.global.clone();
+
+                Callback::from(move |e: Event| {
+                    let input: HtmlInputElement = e.target_unchecked_into();
+                    let typed = input.value().trim().to_owned();
+                    let wanted = (!typed.is_empty()).then_some(typed);
+
+                    midi_devices::edit(&global, id, |device| {
+                        if device.name == wanted {
+                            return false;
+                        }
+
+                        device.name = wanted.clone();
+                        true
+                    });
+                })
+            };
+
             let remove = link.callback(move |_: MouseEvent| Msg::RemoveMidiDevice(id));
             let restore = link.callback(move |_: MouseEvent| Msg::RestoreMidiDevice(id));
 
@@ -2995,7 +3037,24 @@ impl Settings {
                     // overflow, and before that they shrank until `Control
                     // surface` read `ur`.
                     <span class="form-value chips">
-                        <span class="segmented">{midi_devices::roles(&self.global, &self.l10n, id, device.role)}</span>
+                        // **The name is a control here rather than the label
+                        // itself.** The label says what the device is *called*,
+                        // which is the derived name until somebody overrides it;
+                        // this is the override, and it is empty when there is
+                        // none. A field pre-filled with the derived name would
+                        // make an unnamed device look named, and would store
+                        // that name the first time anybody touched the row.
+                        <input
+                            class="input-text midi-device-name"
+                            type="text"
+                            data-test="midi-device-name"
+                            value={device.name.clone().unwrap_or_default()}
+                            placeholder={derived}
+                            title={self.l10n.text("midi-device-name-hint")}
+                            onchange={rename}
+                        />
+
+                        {midi_devices::roles(&self.global, &self.l10n, id, device.role)}
                         {feedback}
                         {advertise}
 

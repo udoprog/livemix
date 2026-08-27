@@ -420,7 +420,54 @@ const DEVICE_ROW: &str = "[data-test='midi-device']";
 const GONE_ROW: &str = "[data-test='midi-device'][data-gone='true']";
 const GONE_MARK: &str = "[data-test='midi-device-gone']";
 const REMOVE_DEVICE: &str = "[data-test='midi-device-remove']";
+/// **A device can be given a name, and the name is what the port is called.**
+///
+/// `MidiDevice::name` has been in the row and unused since the beginning, on the
+/// reasoning that the page draws what the graph calls a device so a stored copy
+/// would be a second name to keep in step. That holds right up until somebody
+/// wants their own, and `MidiDevice::label` was always the one place that
+/// decides -- name first, then the rule's client half, then the node, then the
+/// identifier -- so setting it moves what `reconcile_ears` calls all three of
+/// the device's endpoints too.
+///
+/// **The field is empty when there is no override, not pre-filled with the
+/// derived name.** A field showing `Minilab3` on a device nobody has named
+/// makes it look named, and stores that name the moment anybody edits anything
+/// else on the row.
+#[tracing::instrument(skip_all)]
+pub async fn a_device_can_be_named_and_the_name_sticks(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(MIDI_TAB).await?.click().await?;
+
+    driver.find_one_by(ADD_DEVICE).await?.click().await?;
+    driver.press_nth(OFFERED, 1).await?;
+    driver.wait_texts(DEVICE, [Session::KEYBOARD]).await?;
+
+    // Nothing stored, so the field is empty and the graph's name is showing
+    // through as the placeholder.
+    let field = driver.find_one_by(DEVICE_NAME).await?;
+    let before = field.value().await?;
+    ensure!(
+        before.is_empty(),
+        "an unnamed device pre-filled its name field with {before:?}"
+    );
+
+    field.send_keys("Left hand").await?;
+    driver.find_one_by(MIDI_TAB).await?.click().await?;
+
+    // The row says what it was called, which is the whole of the change: the
+    // label reads the same `label` the port is named from.
+    driver.wait_texts(DEVICE, ["Left hand"]).await?;
+
+    Ok(())
+}
+
 const RESTORE_DEVICE: &str = "[data-test='midi-device-restore']";
+const DEVICE_NAME: &str = "[data-test='midi-device-name']";
 
 /// **Retiring a device keeps it, and it can be brought back.**
 ///
