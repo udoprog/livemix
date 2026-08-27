@@ -144,7 +144,7 @@ impl SharedState<'_> {
 
                 (i32::from(record), (0, 1))
             }
-            StripControl::Polarity(channel) => {
+            StripControl::Polarity { channel } => {
                 let ControlTarget::Port { id } = target else {
                     return None;
                 };
@@ -272,7 +272,7 @@ impl SharedState<'_> {
                     ControlTarget::Dca { .. } => {}
                 }
             }
-            StripControl::Polarity(channel) => {
+            StripControl::Polarity { channel } => {
                 if let ControlTarget::Port { id } = target {
                     // Read out and the lock given up before writing, since the
                     // write applies to the same model: only this channel's bit
@@ -477,7 +477,7 @@ mod tests {
                 StripControl::Analyze => port.analyze,
                 StripControl::Monitor => port.monitor,
                 StripControl::Record => port.record,
-                StripControl::Polarity(channel) => port.polarity.inverted(channel),
+                StripControl::Polarity { channel } => port.polarity.inverted(channel),
                 other => unreachable!("{other:?} is not one of the five"),
             }
         }
@@ -568,7 +568,7 @@ mod tests {
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
         let strip = ControlStrip::Port(api::Direction::Input, port);
-        let address = ControlAddress::Strip(strip, StripControl::Polarity(0));
+        let address = ControlAddress::Strip(strip, StripControl::Polarity { channel: 0 });
 
         assert_eq!(state.control_position(address), Some((0, (0, 1))));
 

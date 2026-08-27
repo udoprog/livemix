@@ -272,8 +272,19 @@ pub enum StripControl {
     #[musli(Text, name = "balance")]
     Balance,
     /// One channel's polarity. Only an input port has any.
+    ///
+    /// **A named field rather than a tuple, and that is a storage fact rather
+    /// than a style one.** `StripControl` is internally tagged, and an
+    /// internally tagged *tuple* variant writes its payload under the numeric
+    /// key `0` beside the tag -- `{"type":"polarity",0:0}` -- which does not
+    /// read back through `musli::value` at all, with no JSON in the picture. A
+    /// polarity mapping therefore never existed even in memory: learning one
+    /// appeared to work and left nothing behind.
+    ///
+    /// The measured claim lives in `crate::stored`'s tests rather than in this
+    /// sentence, which is the point: the shape is checked rather than asserted.
     #[musli(Text, name = "polarity")]
-    Polarity(usize),
+    Polarity { channel: usize },
     #[musli(Text, name = "analyze")]
     Analyze,
     /// Where the meter and the analyzer read. Named for the tap rather than for
@@ -297,7 +308,7 @@ impl fmt::Display for StripControl {
             StripControl::SoloSafe => f.write_str("safe"),
             StripControl::Trim => f.write_str("trim"),
             StripControl::Balance => f.write_str("bal"),
-            StripControl::Polarity(channel) => write!(f, "pol:{channel}"),
+            StripControl::Polarity { channel } => write!(f, "pol:{channel}"),
             StripControl::Analyze => f.write_str("analyze"),
             StripControl::Tap => f.write_str("tap"),
             StripControl::Monitor => f.write_str("monitor"),
@@ -326,7 +337,9 @@ impl FromStr for StripControl {
             "record" => StripControl::Record,
             other => {
                 let channel = other.strip_prefix("pol:").ok_or(ParseControlError)?;
-                StripControl::Polarity(channel.parse().map_err(|_| ParseControlError)?)
+                StripControl::Polarity {
+                    channel: channel.parse().map_err(|_| ParseControlError)?,
+                }
             }
         })
     }
@@ -461,7 +474,7 @@ mod tests {
             ControlAddress::Strip(ControlStrip::Dca(DcaId::new(5)), StripControl::Solo),
             ControlAddress::Strip(
                 ControlStrip::Port(Direction::Input, PortId::new(1)),
-                StripControl::Polarity(1),
+                StripControl::Polarity { channel: 1 },
             ),
             ControlAddress::Global(GlobalControl::MidiPanic),
             ControlAddress::Param(

@@ -245,23 +245,27 @@ mod tests {
         );
 
         // **A polarity mapping, which was broken a whole level deeper than the
-        // rest.** `StripControl` is internally tagged and `Polarity(u8)` is a
-        // *tuple* variant, so its payload is written under the numeric key `0`
-        // beside the `"type"` tag — `{"type":"polarity",0:0}` — and that does
-        // not read back through `musli::value` **at all**, with no JSON in the
+        // rest — and is the one shape since fixed at the source.**
+        // `StripControl` is internally tagged, and `Polarity` used to be a
+        // *tuple* variant, so its payload was written under the numeric key `0`
+        // beside the `"type"` tag — `{"type":"polarity",0:0}` — which does not
+        // read back through `musli::value` **at all**, with no JSON in the
         // picture. A polarity mapping therefore never existed even in memory:
         // learning one appeared to work, `encode` succeeded, `decode` returned
         // nothing and the row was dropped on the spot.
         //
-        // Storing the address as text fixes that for the same reason it fixes
-        // the restart bug, and this case is what holds it fixed.
+        // It carries a named field now, which is the combination measured to
+        // survive both legs. Two things hold it fixed and they are worth
+        // keeping apart: storing the address as text is what rescued the rows,
+        // and the named field is what stops the next type reaching for this
+        // shape and meeting the same fault. This case covers the first.
         survives_a_column(
             "MidiMapping (polarity)",
             MidiMapping {
                 device: MidiDeviceId::new(0x1f),
                 control: ControlAddress::Strip(
                     ControlStrip::Port(Direction::Input, PortId::new(12)),
-                    StripControl::Polarity(1),
+                    StripControl::Polarity { channel: 1 },
                 ),
                 trigger: midi_mapping::Trigger::default(),
                 mode: MidiMode::Absolute,

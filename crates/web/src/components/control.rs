@@ -309,7 +309,7 @@ impl ControlAddressExt for ControlAddress {
                 StripControl::Mute
                 | StripControl::Solo
                 | StripControl::SoloSafe
-                | StripControl::Polarity(_)
+                | StripControl::Polarity { .. }
                 | StripControl::Analyze
                 | StripControl::Record
                 | StripControl::Monitor => Widget::Toggle,
@@ -650,7 +650,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 // Trim and polarity sit at the head of a capture strip, and an
                 // output has nothing ahead of its strip to correct.
                 StripControl::Trim if input => trim_reading(port.trim, name),
-                StripControl::Polarity(channel) if input && channel < port.kind.channels() => {
+                StripControl::Polarity { channel } if input && channel < port.kind.channels() => {
                     switch(port.polarity.inverted(channel), name)
                 }
                 // Only an output port can be somewhere the cue is heard.
@@ -830,7 +830,7 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
                 StripTarget::Dca(_) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {}
             }
         }
-        StripControl::Polarity(channel) => {
+        StripControl::Polarity { channel } => {
             if let StripTarget::Port(_, id) = target {
                 global.set_port_polarity(id, channel, position != 0);
             }
@@ -969,7 +969,7 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
         // to say which. The channel is named the way the strip's own buttons
         // name it (`channel_name`), or a menu and the button it was taken from
         // would call one channel two things.
-        StripControl::Polarity(channel) => {
+        StripControl::Polarity { channel } => {
             let channel = channel_name(look.channels, channel, l10n);
 
             return Named {
@@ -1101,7 +1101,7 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
         ),
         // The glyph is the state here rather than a colour saying it twice: a
         // circle with a line through it against one with a level row of dots.
-        StripControl::Polarity(_) => glyph(
+        StripControl::Polarity { .. } => glyph(
             "polarity",
             title,
             if look.on {
@@ -1667,7 +1667,7 @@ mod tests {
             StripControl::SoloSafe,
             StripControl::Trim,
             StripControl::Balance,
-            StripControl::Polarity(0),
+            StripControl::Polarity { channel: 0 },
             StripControl::Analyze,
             StripControl::Record,
             StripControl::Tap,

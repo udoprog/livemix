@@ -2961,7 +2961,7 @@ impl Component for Strip {
                     })
                     .pressed(inverted)
                     .address(
-                        ControlAddress::Strip(target.strip(), StripControl::Polarity(channel)),
+                        ControlAddress::Strip(target.strip(), StripControl::Polarity { channel }),
                         &self.global,
                     )
                     .onclick(
