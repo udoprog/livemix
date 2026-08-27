@@ -520,13 +520,34 @@ input[type='range']::-moz-range-thumb {
     cursor: pointer;
     user-select: none;
 
-    &:hover {
+    &:not(:disabled):hover {
         background: $raised-color;
     }
 
     &.active {
         background: $primary-color;
         color: $dark-text-color;
+    }
+
+    // **A control that cannot be worked has to say so**, and this had no
+    // `:disabled` rule at all — so a disabled toggle kept its ground, its full
+    // contrast and its pointer cursor, and read as a live button that ignores
+    // presses. *All devices* in the MIDI traffic window is disabled whenever
+    // the list is not narrowed to one, which is most of the time, and the drive
+    // switch on a shared device is disabled while another machine holds it:
+    // both looked exactly like controls that had stopped working.
+    //
+    // The same fault as a state class no stylesheet defined, one attribute
+    // along — `disabled` was in the markup, correct, announced to a screen
+    // reader, and invisible. The dimming is `.btn`'s and the cursor is
+    // `input[type='range']:disabled`'s, so a control that is off is off in one
+    // vocabulary wherever it is drawn.
+    //
+    // The hover above is narrowed for it: lifting under the pointer is the
+    // clearest possible claim that a press would do something.
+    &:disabled {
+        opacity: 0.5;
+        cursor: default;
     }
 
     // **A glyph on a toggle is read with the word beside it, so it takes the
