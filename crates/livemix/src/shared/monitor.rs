@@ -57,11 +57,29 @@ pub(crate) struct Monitor {
     /// sequence no message has, which is what "everything you have" is asked
     /// with.
     next: u64,
+    /// The oldest sequence this ring can still answer for.
+    ///
+    /// **Held rather than derived, because a hole is not a roll.** It used to
+    /// be `next - events.len()`, which was exact while the ring was a
+    /// contiguous run — and stopped being so when
+    /// [`SharedState::forget_midi_source`] began dropping a removed device's
+    /// lines out of the middle of it. Length arithmetic then reports the hole
+    /// as messages the desk could no longer keep, and a window that already
+    /// holds them is told it fell behind.
+    ///
+    /// So this moves for exactly one reason: a message evicted to make room.
+    /// What [`api::MidiMonitorResponse::missed`] counts is what was lost
+    /// because the ring is finite, and a device deliberately forgotten is not
+    /// that.
+    oldest: u64,
     /// Every source that has said anything this run.
     ///
-    /// Never pruned. A surface that has gone quiet is precisely what somebody
-    /// opens the window to find out about, and a row that vanished when the
-    /// cable was pulled would take the evidence with it.
+    /// Pruned when a device is *removed* and at no other time — see
+    /// [`SharedState::forget_midi_source`]. A surface that has merely gone
+    /// quiet is precisely what somebody opens the window to find out about, and
+    /// a row that vanished when the cable was pulled would take the evidence
+    /// with it. A device that was deleted is the other case: it is not quiet,
+    /// it is gone, and the row it leaves names something that no longer exists.
     sources: HashMap<MidiDeviceId, Source>,
 }
 
@@ -71,6 +89,7 @@ impl Monitor {
     pub(super) fn new() -> Self {
         Self {
             next: 1,
+            oldest: 1,
             ..Self::default()
         }
     }
@@ -107,6 +126,16 @@ impl SharedState<'_> {
     /// livemix made of it: a message that matched no mapping, or that arrived
     /// while the desk was learning and was deliberately not applied, is exactly
     /// the message somebody is looking for.
+    ///
+    /// # Fed by the ear path, and only by it
+    ///
+    /// Everything written down here arrives through
+    /// [`SharedState::on_midi_message`] — the path a device livemix *listens*
+    /// to comes in on. A MIDI strip's traffic never passes this way, so the
+    /// window stays empty for a strip that is working perfectly well, and no
+    /// amount of staring at it will say otherwise. The window is titled for
+    /// MIDI rather than for which half of it, which invites exactly the wrong
+    /// reading of an empty table; this is the note that says why it is empty.
     pub(crate) fn note_midi(&self, device: MidiDeviceId, data: &[u8]) {
         let at = now_ms();
         let mut monitor = self.inner_monitor().lock();
@@ -117,7 +146,14 @@ impl SharedState<'_> {
         // Before the push rather than after, so the deque never holds more than
         // it is allowed to; `crate::logging`'s ring is the same three lines.
         while monitor.events.len() >= KEEP_EVENTS {
-            monitor.events.pop_front();
+            let Some(dropped) = monitor.events.pop_front() else {
+                break;
+            };
+
+            // Evicted for room, which is the one thing `missed` is about: the
+            // desk could not keep it, so a window asking from before it has a
+            // gap nothing can fill.
+            monitor.oldest = dropped.seq.saturating_add(1);
         }
 
         monitor.events.push_back(api::MidiEvent {
@@ -149,6 +185,38 @@ impl SharedState<'_> {
         }
     }
 
+    /// Forget everything one device ever said.
+    ///
+    /// **Hung off removal rather than off absence, and that difference is the
+    /// whole of it.** Dropping every source missing from
+    /// [`SharedState::midi_devices`] would also drop the device that is sending
+    /// *now* and was never configured — which is the one state this window
+    /// exists to make visible, and which the e2e fixture seeds on purpose.
+    /// Unnamed and removed are indistinguishable from the configuration and are
+    /// not the same thing, so the prune is driven by the row *going away*: a
+    /// device that was never named never had a row to lose, and one that comes
+    /// back under a new identifier leaves its old row behind to be removed.
+    ///
+    /// **Both halves go in one pass**, because the monitor's whole argument is
+    /// that its table and its tail cannot disagree: a source dropped from the
+    /// fold has its messages dropped from the log with it. That is what leaves
+    /// the log discontiguous, which is why [`Monitor::oldest`] is a field and
+    /// not arithmetic over the ring's length: this drops messages without
+    /// losing them, and only the second of those is something to report.
+    pub(crate) fn forget_midi_source(&self, device: MidiDeviceId) {
+        let mut monitor = self.inner_monitor().lock();
+
+        // Nothing said, nothing to forget — and since `note_midi` writes a
+        // source for every message it keeps, no source means no lines either,
+        // so this also skips a walk of the whole ring for the ordinary case of
+        // deleting a device that never sent anything.
+        if monitor.sources.remove(&device).is_none() {
+            return;
+        }
+
+        monitor.events.retain(|event| event.device != device);
+    }
+
     /// Everything kept after `after`, and what every source is doing.
     ///
     /// `after` is a sequence rather than a time, for the reason
@@ -165,20 +233,26 @@ impl SharedState<'_> {
 
         let monitor = self.inner_monitor().lock();
 
-        // The oldest message still kept. `next` counts from one and `events` is
-        // a contiguous run ending just before it, so this is arithmetic rather
-        // than a look.
-        let oldest = monitor.next.saturating_sub(monitor.events.len() as u64);
+        // Kept rather than computed; see `Monitor::oldest` for why the
+        // arithmetic that used to stand here cannot survive a device being
+        // forgotten.
+        let oldest = monitor.oldest;
 
         let mut sources = monitor
             .sources
             .iter()
             .map(|(&device, source)| api::MidiSource {
                 device,
-                // A source whose device has been deleted is still a source, and
-                // what it can be called then is what it is keyed by. The row is
-                // what says *something is sending and this desk no longer knows
-                // what it is*, which is worth more than hiding it.
+                // A source livemix holds no configuration for is still a
+                // source, and what it can be called then is what it is keyed
+                // by: the row says *something is sending and this desk does not
+                // know what it is*, which is worth more than hiding it.
+                //
+                // That is a device which was never named — not one that was
+                // deleted. A deleted device's row goes when its configuration
+                // does (`SharedState::forget_midi_source`), because a row left
+                // behind by something that stopped existing and is sending
+                // nothing says only that this window does not forget.
                 label: named
                     .get(&device)
                     .cloned()
@@ -231,9 +305,25 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use api::{MidiControlKind, MidiDeviceId};
+    use api::{MidiControlKind, MidiDeviceId, MidiRole};
 
     use crate::shared::Shared;
+
+    /// Give a device a configuration row, so that taking it away again is a
+    /// removal rather than the absence a never-named device already has.
+    fn name_device(state: &crate::shared::SharedState<'_>, device: MidiDeviceId) {
+        let payload = api::MidiDevice {
+            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
+            name: None,
+            role: MidiRole::Surface,
+            feedback: true,
+            advertise: true,
+        }
+        .encode()
+        .unwrap();
+
+        state.set_config(api::MidiDevice::key(device), payload);
+    }
 
     /// A desk with nothing on it, since everything here is about what arrives
     /// rather than about what is configured.
@@ -400,5 +490,107 @@ mod tests {
         assert_eq!(event.data.len(), api::MIDI_EVENT_BYTES);
         assert_eq!(event.len as usize, dump.len());
         assert_eq!(event.data[0], 0xf0);
+    }
+
+    /// **A device that was deleted takes what it said with it, in both
+    /// halves.** The row is what the user sees as a ghost; the lines under it
+    /// are the other half of the same disagreement, and the monitor's whole
+    /// argument is that the two cannot say different things.
+    #[test]
+    fn a_removed_device_is_forgotten_in_both_halves() {
+        let shared = desk();
+        let state = shared.shared();
+
+        let going = MidiDeviceId::new(7);
+        let staying = MidiDeviceId::new(9);
+
+        name_device(&state, going);
+        name_device(&state, staying);
+
+        state.on_midi_message(going, &[0xb0, 7, 10]);
+        state.on_midi_message(staying, &[0xb0, 7, 20]);
+        state.on_midi_message(going, &[0xb0, 7, 30]);
+
+        assert_eq!(state.midi_monitor(0).sources.len(), 2);
+
+        state.remove_config(api::MidiDevice::key(going));
+
+        let answer = state.midi_monitor(0);
+
+        let devices = answer
+            .sources
+            .iter()
+            .map(|source| source.device)
+            .collect::<Vec<_>>();
+
+        assert_eq!(devices, [staying], "the deleted device's row is gone");
+
+        let said = answer
+            .events
+            .iter()
+            .map(|event| event.device)
+            .collect::<Vec<_>>();
+
+        assert_eq!(said, [staying], "and so are its lines");
+    }
+
+    /// **Never named is not the same as removed, and this is the case the
+    /// obvious implementation breaks.** A device sending into a desk that holds
+    /// no configuration for it is the one state this window exists to make
+    /// visible — so removing *somebody else's* row must leave it exactly where
+    /// it is, however identical the two look from the configuration.
+    #[test]
+    fn a_device_that_was_never_named_is_left_alone() {
+        let shared = desk();
+        let state = shared.shared();
+
+        let named = MidiDeviceId::new(7);
+        let unknown = MidiDeviceId::new(9);
+
+        name_device(&state, named);
+
+        state.on_midi_message(named, &[0xb0, 7, 10]);
+        state.on_midi_message(unknown, &[0xb0, 7, 20]);
+
+        state.remove_config(api::MidiDevice::key(named));
+
+        let answer = state.midi_monitor(0);
+
+        let devices = answer
+            .sources
+            .iter()
+            .map(|source| source.device)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            devices,
+            [unknown],
+            "a device nobody configured is still sending and still says so"
+        );
+    }
+
+    /// **A hole is not a roll.** Dropping a removed device's lines out of the
+    /// middle of the ring leaves it discontiguous, and a window reading what it
+    /// already holds must not be told it fell behind — `missed` counts what the
+    /// desk could no longer keep, and this is not that.
+    #[test]
+    fn forgetting_a_device_does_not_read_as_missed_messages() {
+        let shared = desk();
+        let state = shared.shared();
+
+        let going = MidiDeviceId::new(7);
+        let staying = MidiDeviceId::new(9);
+
+        name_device(&state, going);
+
+        state.on_midi_message(going, &[0xb0, 7, 10]);
+        state.on_midi_message(staying, &[0xb0, 7, 20]);
+
+        state.remove_config(api::MidiDevice::key(going));
+
+        let answer = state.midi_monitor(0);
+
+        assert_eq!(answer.missed, 0, "nothing rolled out of the ring");
+        assert_eq!(answer.events.len(), 1);
     }
 }

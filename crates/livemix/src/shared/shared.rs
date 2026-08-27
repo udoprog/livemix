@@ -802,6 +802,21 @@ impl<'a> SharedState<'a> {
             return;
         }
 
+        // **A deleted device stops being something the traffic window can
+        // describe, so what it said goes with it.** Driven from here rather
+        // than from the monitor's own pass because *removed* and *never named*
+        // are the same absence from the configuration and only this side knows
+        // which of them happened; see `SharedState::forget_midi_source` for why
+        // that distinction is the whole of it.
+        //
+        // The configuration lock is taken and dropped above, before the
+        // monitor's is taken below — the same order `SharedState::midi_monitor`
+        // takes them in, so the two cannot deadlock against each other. It is a
+        // map removal with no IO, so nothing is held across an await.
+        if let Some(device) = api::MidiDevice::id_of(&key) {
+            self.forget_midi_source(device);
+        }
+
         self.notify(ClientEvent::ConfigRemoved(key));
     }
 
