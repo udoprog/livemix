@@ -984,6 +984,96 @@ mod tests {
         drop(link);
     }
 
+    /// **A run put in after the far end came back comes out the other side.**
+    ///
+    /// The two tests above stop either side of this gap and nothing joined
+    /// them: [`a_run_crosses_a_real_socket`] carries a run over a link that was
+    /// never interrupted, and
+    /// [`a_link_that_comes_back_is_a_new_conversation`] asserts what does *not*
+    /// arrive across an outage. So what was covered was silence before the
+    /// reconnection and silence after it, and nothing said the thing a person
+    /// actually cares about: that it works again.
+    ///
+    /// **The point is the stored rule surviving, not the link surviving.** The
+    /// link is pinned elsewhere. A reconnection hands out a new `LinkId` and
+    /// renumbers streams from one, so a rule naming the far end's port has to
+    /// resolve *through that renumbering* to a pipe that carries — and every
+    /// identifier it was written against is stale by then. A test that reached
+    /// for the old offer would be asserting the conversation that ended.
+    #[tokio::test]
+    async fn a_rule_still_carries_after_the_far_end_comes_back() {
+        let mut answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        let name = answering.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the offer to be heard", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        })
+        .await;
+
+        let before = dialling.heard_as(&name).expect("what was heard");
+
+        answering.stop();
+
+        until("the link to report it is down", || {
+            dialling.state_of(&link) == Some(api::PeerState::Down)
+        })
+        .await;
+
+        answering
+            .start_again()
+            .await
+            .expect("the machine comes back");
+
+        until("the link to come back on its own", || {
+            dialling.state_of(&link) == Some(api::PeerState::Connected)
+        })
+        .await;
+
+        // Waited for by the *link* moving rather than by the offer merely being
+        // present: the old one is still in hand until it is replaced, so a test
+        // that waited for `is_some` would go on holding the dead conversation
+        // and would pass while carrying nothing.
+        until("the offer to be made again", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || {
+                dialling
+                    .heard_as(&name)
+                    .is_some_and(|now| now.link != before.link)
+            }
+        })
+        .await;
+
+        let far = dialling.heard_as(&name).expect("what was heard again");
+
+        // Both ends resolved again from what is *stored*, which is the whole
+        // assertion: the rule named a port, and it still names one.
+        let ours = answering.offered_as(&name).expect("an offer");
+
+        let mut tx = answering.engine.write(ours).expect("somewhere to write");
+        let mut rx = dialling.engine.claim(far).expect("something to read");
+
+        assert!(tx.send(&[0x90, 60, 100]));
+        assert!(tx.send(&[0x80, 60, 0]));
+
+        let mut got = Vec::new();
+
+        until("the run to arrive over the new socket", || {
+            got.extend(drained(&mut rx));
+            got.len() == 2
+        })
+        .await;
+
+        assert_eq!(got, [vec![0x90, 60, 100], vec![0x80, 60, 0]]);
+
+        drop(link);
+    }
+
     /// **A socket that has gone takes its box out of the patchbay; a peer that
     /// is merely down keeps it.**
     ///
