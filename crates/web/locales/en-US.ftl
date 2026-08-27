@@ -1385,12 +1385,12 @@ midi-monitor-unreadable = Not MIDI 1.0
 
 # How one control is named: the channel as a person's manual counts it, then
 # what the control is.
-midi-control-controller = Ch { $channel } · CC { $number }
-midi-control-note = Ch { $channel } · Note { $number }
-midi-control-aftertouch = Ch { $channel } · Touch { $number }
-midi-control-pressure = Ch { $channel } · Pressure
-midi-control-bend = Ch { $channel } · Bend
-midi-control-program = Ch { $channel } · Program
+midi-control-controller = Ch { $channel }, CC { $number }
+midi-control-note = Ch { $channel }, Note { $number }
+midi-control-aftertouch = Ch { $channel }, Touch { $number }
+midi-control-pressure = Ch { $channel }, Pressure
+midi-control-bend = Ch { $channel }, Bend
+midi-control-program = Ch { $channel }, Program
 
 ## Patchbay toggles (toggle.rs)
 

@@ -199,7 +199,7 @@ pub async fn traffic_is_grouped_by_the_device_that_sent_it(
     driver
         .wait_texts(
             "[data-test='midi-control'] .midi-control-name",
-            ["Ch 1 · Note 60", "Ch 1 · CC 7", "Ch 2 · Note 36"],
+            ["Ch 1, Note 60", "Ch 1, CC 7", "Ch 2, Note 36"],
         )
         .await?;
 
