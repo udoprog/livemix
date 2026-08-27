@@ -84,14 +84,30 @@ pub(super) struct Sharing {
     /// each, counted exactly as a stream's are: what a gap says is *that*
     /// something was lost.
     ///
-    /// **Two maps rather than one, because they are two numberings.** What this
-    /// end shares is named by *its* device identifiers and what it drives is
-    /// named by the far end's, and two machines number theirs separately — so
-    /// one map would be two namespaces in one, and a number that appeared in
-    /// both would count one device's runs against another's.
+    /// **Four maps rather than two, because they are four numberings**, and the
+    /// split is the same argument each time. Two directions: what this end
+    /// *shares* is named by its own device identifiers, and what it *drives* is
+    /// named by the far end's. Two machines number theirs separately, so a map
+    /// holding both would be two namespaces in one, and a number that appeared
+    /// in each would count one device's runs against another's.
+    ///
+    /// Then two ends of each: what goes out and what comes back. Every one of
+    /// the four is the other side of exactly one of the far end's.
     sending: HashMap<MidiDeviceId, Sending>,
     telling: HashMap<MidiDeviceId, Sending>,
-    arriving: HashMap<MidiDeviceId, Arriving>,
+    /// What has arrived about devices the *far end* shares, by its names for
+    /// them — the other side of its [`Sharing::sending`].
+    said: HashMap<MidiDeviceId, Arriving>,
+    /// What has arrived driving devices *this end* shares, by this desk's names
+    /// for them — the other side of its [`Sharing::telling`].
+    ///
+    /// **Split from `said` for the reason the two above are split**, which is
+    /// the same reason written twice because it was only applied once: these
+    /// are two numberings in two namespaces, and one map holding both would
+    /// count one device's runs against another's the moment a number appeared
+    /// in each. Random identifiers make that unlikely rather than impossible,
+    /// and "unlikely" is not what the sending side settled for.
+    told: HashMap<MidiDeviceId, Arriving>,
 }
 
 /// What this end wants of what the far end shares.
@@ -111,7 +127,8 @@ impl Sharing {
             driven: HashMap::new(),
             sending: HashMap::new(),
             telling: HashMap::new(),
-            arriving: HashMap::new(),
+            said: HashMap::new(),
+            told: HashMap::new(),
         }
     }
 
@@ -223,10 +240,35 @@ impl Sharing {
         self.machine
     }
 
-    /// Count one run that arrived for a device, whichever way it was going.
+    /// Count one run driving a device this desk shares, and answer whether it
+    /// is one to act on; see [`Sharing::arriving`].
     #[inline]
-    pub(super) fn arriving(&mut self, device: MidiDeviceId, seq: u64) {
-        self.arriving.entry(device).or_default().take(seq);
+    pub(super) fn telling_arrived(&mut self, device: MidiDeviceId, seq: u64) -> bool {
+        Self::arriving(&mut self.told, device, seq)
+    }
+
+    /// Count one run that arrived for a device, and answer whether to act on it.
+    ///
+    /// **`false` for a run older than one already acted on**, which is the
+    /// answer a stream's runs have always had and which this path used to
+    /// compute and throw away: a fader message that arrives after a later one
+    /// moves the fader backwards, and a note-off before the note it stops is a
+    /// note that never stops.
+    ///
+    /// A guard rather than a mechanism today. Both shapes this counts travel
+    /// over the control socket, which hands its bytes over in order or not at
+    /// all, so the answer here is always `true` — the sequence is carried so
+    /// that a gap can be *counted*, and the ordering it also settles costs
+    /// nothing to honour. What it is for is the day these move to datagrams,
+    /// where out of order is the ordinary weather and this being right by
+    /// accident would stop being enough. See `network::stream::Arriving`.
+    #[inline]
+    fn arriving(
+        held: &mut HashMap<MidiDeviceId, Arriving>,
+        device: MidiDeviceId,
+        seq: u64,
+    ) -> bool {
+        held.entry(device).or_default().take(seq)
     }
 
     /// Take one run that arrived for a device this end has subscribed to, and
@@ -252,8 +294,13 @@ impl Sharing {
             .local;
 
         // Counted for the reason a stream's runs are: what a gap says is that
-        // something was lost, which is a note nobody will hear the end of.
-        self.arriving(device, seq);
+        // something was lost, which is a note nobody will hear the end of — and
+        // refused where it is older than one already acted on, for the reason
+        // the stream path refuses one. See `Sharing::arriving`.
+        if !Self::arriving(&mut self.said, device, seq) {
+            return None;
+        }
+
         Some(local)
     }
 
@@ -452,7 +499,11 @@ pub(super) fn told(shared: &SharedState<'_>, sharing: &mut Sharing, tells: &peer
         return;
     }
 
-    sharing.arriving(device, tells.seq);
+    // Refused where it is older than one already acted on, exactly as the other
+    // direction refuses one; see `Sharing::arriving`.
+    if !sharing.telling_arrived(device, tells.seq) {
+        return;
+    }
 
     for message in crate::network::messages(tells.messages) {
         shared.tell_device(device, message);
@@ -776,6 +827,174 @@ mod tests {
         );
 
         assert!(state.midi_mappings().is_empty());
+    }
+
+    /// **A run older than one already acted on is refused**, which is the
+    /// answer a stream's runs have always had and which this path used to work
+    /// out and throw away.
+    ///
+    /// What it costs to get wrong is a fader that moves backwards and a note
+    /// that never stops. A guard rather than a mechanism today — both shapes
+    /// travel over the control socket, which cannot reorder — but the sequence
+    /// is already carried and honouring what it settles costs nothing. See
+    /// `Sharing::arriving`.
+    #[test]
+    fn a_run_older_than_one_already_acted_on_is_refused() {
+        let (shared, machine) = linked();
+        let state = shared.shared();
+
+        let local = MidiDeviceId::new(0x2c);
+        let there = MidiDeviceId::new(7);
+
+        let payload = Subscription {
+            local,
+            driving: false,
+        }
+        .encode()
+        .unwrap();
+
+        state.set_config(Subscription::key(machine, there), payload);
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        let control = api::ControlAddress::Strip(
+            api::ControlStrip::Port(api::Direction::Input, port),
+            api::StripControl::Gain,
+        );
+
+        state.arm_midi_learn(control);
+
+        let mut sharing = Sharing::new(Some(machine));
+        let mut run = Vec::new();
+
+        let turn = |sharing: &mut Sharing, seq: u64, value: u8, run: &mut Vec<u8>| {
+            frame(run, &[0xb0, 7, value]);
+
+            said(
+                &state,
+                sharing,
+                &peer::Says {
+                    device: peer::DeviceId::new(there.get()),
+                    seq,
+                    messages: &run[..],
+                },
+            );
+        };
+
+        // Learned, and then turned up.
+        turn(&mut sharing, 1, 0, &mut run);
+        turn(&mut sharing, 2, 127, &mut run);
+
+        let up = state.ports().lock()[&port].state.gain;
+
+        // And the run that took the long way round, carrying where the knob was
+        // two moves ago. Acting on it now is the fader moving backwards on its
+        // own, which is the whole of what being in order is worth.
+        turn(&mut sharing, 1, 0, &mut run);
+
+        assert_eq!(
+            state.ports().lock()[&port].state.gain,
+            up,
+            "a run older than one already acted on moved the control anyway"
+        );
+
+        // And the stream carries on from where it had got to, so one late run
+        // does not wedge the device.
+        turn(&mut sharing, 3, 0, &mut run);
+
+        assert_ne!(
+            state.ports().lock()[&port].state.gain,
+            up,
+            "a late run stopped the ones after it from being acted on"
+        );
+    }
+
+    /// **The two directions count in two namespaces**, which is the argument the
+    /// sending side already makes in `Sharing::sending` and `telling` — written
+    /// there and applied only there, so the receiving side held both in one map.
+    ///
+    /// What a shared map costs is a device's runs counted against another's the
+    /// moment one number appears in each. Identifiers are random, so that is
+    /// unlikely rather than impossible — and "unlikely" is not what the sending
+    /// side settled for. Asserted with the numbers deliberately equal, which is
+    /// the case a shared map cannot tell apart — and through `said` and `told`
+    /// rather than the fields, because a test that reached into the two maps to
+    /// prove there are two would pass whether or not there are.
+    #[test]
+    fn the_two_directions_are_two_numberings() {
+        let (shared, machine) = linked();
+        let state = shared.shared();
+
+        // One number standing for two devices: the far end shares one under it,
+        // and this desk shares one of its own under the same. Nothing stops
+        // that — two machines number theirs separately.
+        let same = MidiDeviceId::new(7);
+        let local = MidiDeviceId::new(0x2c);
+
+        // The far end's, taken up here under a name of this desk's own.
+        let payload = Subscription {
+            local,
+            driving: false,
+        }
+        .encode()
+        .unwrap();
+
+        state.set_config(Subscription::key(machine, same), payload);
+
+        // And this desk's, which that machine holds the claim on.
+        let payload = api::MidiDevice {
+            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
+            name: None,
+            role: api::MidiRole::Surface,
+            feedback: true,
+            advertise: true,
+        }
+        .encode()
+        .unwrap();
+
+        state.set_config(api::MidiDevice::key(same), payload);
+        state.set_driving(machine, &[same]);
+
+        let mut sharing = Sharing::new(Some(machine));
+        let mut run = Vec::new();
+        frame(&mut run, &[0xb0, 7, 64]);
+
+        // Four runs about what the far end shares, so that numbering is well
+        // past where the other direction's begins.
+        for seq in 1..=4 {
+            said(
+                &state,
+                &mut sharing,
+                &peer::Says {
+                    device: peer::DeviceId::new(same.get()),
+                    seq,
+                    messages: &run[..],
+                },
+            );
+        }
+
+        // And the *first* run driving this desk's own device of that number,
+        // which is a different numbering starting where every numbering starts.
+        // One map reads this as a run three behind and refuses it.
+        told(
+            &state,
+            &mut sharing,
+            &peer::Tells {
+                device: peer::DeviceId::new(same.get()),
+                seq: 1,
+                messages: &run[..],
+            },
+        );
+
+        let mut waiting = Vec::new();
+        state.take_told(&mut waiting);
+
+        assert_eq!(
+            waiting,
+            [(same, Vec::from([0xb0, 7, 64]))],
+            "one direction's numbering was counted against the other's"
+        );
     }
 
     /// **A machine that does not hold the claim cannot drive a device**, and the
