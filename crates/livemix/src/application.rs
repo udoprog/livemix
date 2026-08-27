@@ -853,29 +853,33 @@ where
             tracing::info!("Generated a key for peers to join with");
         }
 
-        // The socket datagrams arrive on, where somebody stored a port. Bound
-        // after the key exists, because what may feed it is authorised over
-        // `/peer` — and before the links, because a link that negotiated the
-        // fast path against a socket that was not up yet would be a link telling
-        // the far end to send into nothing.
+        // The socket datagrams arrive on, kept in step with the setting it is
+        // opened from for as long as this runs. Started after the key exists,
+        // because what may feed it is authorised over `/peer` — and before the
+        // links, because a link that negotiated the fast path against a socket
+        // that was not up yet would be a link telling the far end to send into
+        // nothing.
         //
+        // **What the links are told to offer comes from here rather than from
+        // the stored row**, so that a port which has moved is a port every link
+        // hears about. Reading the row themselves is what made this a setting
+        // that only came into force at the next start. See `network::taking`.
+        let (offer, offered) = tokio::sync::watch::channel(None);
+
         // Aborted with the run for the reason the links are: a socket still
         // reading after livemix has decided to stop is a process that will not
         // exit.
-        let peer_config = shared.shared().peer_config();
+        let _fast = AbortOnDrop(tokio::spawn({
+            let shared = shared.clone();
+            let engine = engine.clone();
+            let client = shared.notify_client();
 
-        let _fast =
-            crate::network::bind(peer_config.datagram_host.as_deref(), peer_config.datagrams)
-                .await
-                .map(|socket| {
-                    let engine = engine.clone();
-
-                    AbortOnDrop(tokio::spawn(async move {
-                        if let Err(error) = crate::network::receive(socket, engine).await {
-                            tracing::warn!(?error, "Taking datagrams stopped");
-                        }
-                    }))
-                });
+            async move {
+                if let Err(error) = crate::network::take(shared, engine, client, offer).await {
+                    tracing::warn!(?error, "Taking datagrams stopped");
+                }
+            }
+        }));
 
         // **A client of its own**, because it has its own queue to drain: a
         // consumer sharing this loop's would take events out from under the
@@ -889,7 +893,7 @@ where
             let engine = engine.clone();
 
             async move {
-                if let Err(error) = crate::peer::supervise(shared, engine, client).await {
+                if let Err(error) = crate::peer::supervise(shared, engine, client, offered).await {
                     tracing::warn!(?error, "Peer links stopped");
                 }
             }

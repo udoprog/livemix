@@ -52,10 +52,12 @@ pub(crate) async fn supervise(
     shared: Shared,
     engine: Arc<crate::network::Engine>,
     client: SharedClient,
+    offered: crate::network::Offer,
 ) -> Result<()> {
     let mut links = Links {
         live: HashMap::new(),
         engine,
+        offered,
     };
 
     loop {
@@ -77,6 +79,13 @@ struct Links {
     /// What every link carries, shared with the sockets this machine *answers*
     /// as well: one table per machine, keyed by link rather than by peer.
     engine: Arc<crate::network::Engine>,
+    /// Which port to offer a far end, and where a link hears that it has moved.
+    ///
+    /// Handed to each link rather than read from the stored row, because the row
+    /// says what somebody *asked* for and this says what is actually bound. A
+    /// link that offered the row would send a far end at a port nothing is
+    /// listening on every time a bind failed. See [`crate::network::taking`].
+    offered: crate::network::Offer,
 }
 
 struct Link {
@@ -124,10 +133,11 @@ impl Links {
                 let shared = shared.clone();
                 let engine = self.engine.clone();
                 let peer = peer.clone();
+                let offered = self.offered.clone();
                 let span = tracing::info_span!("peer", %id);
 
                 async move {
-                    if let Err(error) = dial(&shared, &engine, id, &peer).await {
+                    if let Err(error) = dial(&shared, &engine, id, &peer, offered).await {
                         tracing::warn!(?error, "Link failed");
                         shared.shared().set_peer_state(id, PeerState::Down);
                     }
@@ -149,6 +159,7 @@ pub(super) async fn dial(
     engine: &Arc<crate::network::Engine>,
     id: PeerId,
     peer: &Peer,
+    mut taking: crate::network::Offer,
 ) -> Result<()> {
     // Plain `ws` and no TLS, which is what the credential's own documentation
     // says this is: a box on a stage has no hostname and nothing to get a
@@ -288,13 +299,18 @@ pub(super) async fn dial(
         // carries on over the control socket: this mode is an optimisation and a
         // link that could not have it is not a link that failed.
         let fast = {
-            let mine = shared.shared().peer_config();
+            // **What is bound, not what is stored.** The two differ for as long
+            // as a move is being made and for good after one that failed, and
+            // offering the row would send a far end at a port nothing is
+            // listening on. Marked as seen here so that only a move made *after*
+            // this exchange wakes the loop below.
+            let mine = *taking.borrow_and_update();
 
             let asked = handle
                 .request()
                 .body(peer::Fast {
-                    port: mine.datagrams,
-                    token: match mine.datagrams {
+                    port: mine,
+                    token: match mine {
                         Some(_) => engine.authorise(link),
                         // Nothing to feed, so nothing to authorise: a token for
                         // a port nobody is listening on is an invitation to send
@@ -337,6 +353,7 @@ pub(super) async fn dial(
             // What this end has to offer, which is this desk's own MIDI ports.
             offering: Offering::new(link),
             sending,
+            taking: taking.clone(),
             sharing: Sharing::new(machine),
             carried,
             offered,
@@ -405,6 +422,13 @@ struct Live<'a> {
     /// Where this link's datagrams go, or `None` for one carrying over the
     /// control socket; see `network::fast`.
     sending: Option<crate::network::FastSending>,
+    /// Which port this end is taking datagrams on, and where it hears that the
+    /// answer has changed.
+    ///
+    /// A link offers this to its far end and offers it again whenever it moves,
+    /// which is what makes the setting one that comes into force now rather than
+    /// at the next start. See [`crate::network::taking`].
+    taking: crate::network::Offer,
     /// What this end shares and what it wants of what the far end shares, keyed
     /// by the machine the greeting named.
     sharing: Sharing,
@@ -426,6 +450,7 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         far,
         offering,
         sending,
+        taking,
         sharing,
         carried,
         offered,
@@ -469,11 +494,20 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
     // for a while" are told apart: a link that has never had one is one whose
     // window has not started, and reading the two as one would make every link
     // fall back the instant it came up.
-    let opened = tokio::time::Instant::now();
+    //
+    // Moved forward when the port moves: a fresh offer deserves a fresh window,
+    // measured from when the far end was told rather than from whenever this
+    // link happened to open.
+    let mut opened = tokio::time::Instant::now();
 
     // Whether this end takes datagrams at all, which is whether there is
     // anything for the watch below to be watching for.
-    let watching = shared.shared().peer_config().datagrams.is_some();
+    //
+    // Read off what is bound rather than off the stored row, for the reason the
+    // offer above is: a machine whose bind failed has a port written down and no
+    // socket, and a window waiting on datagrams that can never arrive would
+    // expire every time and take a working path down with it.
+    let mut watching = taking.borrow().is_some();
 
     // What moves an offer is one of this desk's ports moving, and this is how
     // that is heard. Its own subscriber rather than the supervisor's, because
@@ -602,6 +636,52 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
             // once per wakeup that it has put something in, and this is a link
             // hearing it rather than finding out on a clock.
             () = bell.notified() => continue,
+            // **This end's port moved**, so the far end is told where to send
+            // now. Over the socket that is already up: nothing about the link
+            // itself has changed, and re-dialling it to move a UDP port would
+            // take the control socket down to fix the fast one.
+            //
+            // The same message the give-up path sends to withdraw, which is what
+            // makes this one exchange rather than a mode of its own — it settles
+            // both directions, so a port coming back is a path coming back.
+            Ok(()) = taking.changed() => {
+                let mine = *taking.borrow_and_update();
+
+                // A token per offer rather than one reused. The far end is being
+                // told to feed a socket it was not feeding a moment ago, and the
+                // old token belongs to the conversation that is ending.
+                let told = handle
+                    .request()
+                    .body(peer::Fast {
+                        port: mine,
+                        token: match mine {
+                            Some(_) => engine.authorise(link),
+                            None => 0,
+                        },
+                    })
+                    .send()
+                    .await;
+
+                if told.is_err() {
+                    return;
+                }
+
+                match mine {
+                    Some(port) => tracing::info!(port, "Taking datagrams on a new port; told the peer"),
+                    // Nothing to take them on. Said rather than silent, because a
+                    // link quietly leaving the fast path is the failure this mode
+                    // is most likely to produce.
+                    None => tracing::warn!("No longer taking datagrams; carrying over the control socket"),
+                }
+
+                // **Where the window starts again.** A link that had given up on
+                // this path has `watching` false and would otherwise never look
+                // again; a move is a fresh offer and deserves a fresh window,
+                // measured from now rather than from whenever this link opened.
+                opened = tokio::time::Instant::now();
+                watching = mine.is_some();
+                continue;
+            }
             // What this link has failed to carry, drained from the streams that
             // counted it and added to this conversation's running total.
             //

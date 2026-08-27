@@ -60,6 +60,13 @@ pub(crate) struct Machine {
     pub(crate) key: String,
     /// The socket this machine takes datagrams on, while it takes any.
     datagrams: Option<AbortOnDrop>,
+    /// What its links offer a far end, standing in for `network::taking`.
+    ///
+    /// The harness binds its own socket rather than running that supervisor, so
+    /// this is where the port it picked is published. Held here rather than
+    /// handed out, because a watch with no sender left alive is one whose
+    /// receivers see it close.
+    offer: tokio::sync::watch::Sender<Option<u16>>,
     /// The server, while there is one.
     ///
     /// An `Option` because a machine can be stopped and started again on the
@@ -155,6 +162,7 @@ impl Machine {
             key,
             server: Some(Running { task, closing }),
             datagrams: None,
+            offer: tokio::sync::watch::Sender::new(None),
         })
     }
 
@@ -344,6 +352,11 @@ impl Machine {
         if let Some(payload) = config.encode() {
             state.set_config(api::PeerConfig::KEY, payload);
         }
+
+        // Published as well as stored, because a link offers what is *bound*
+        // rather than what is written down. In the application these are two
+        // steps taken by `network::taking`; here the harness is both.
+        let _ = self.offer.send_replace(port);
     }
 
     /// Whether one of this machine's links is carrying over datagrams, as it
@@ -471,9 +484,10 @@ impl Machine {
 
         let shared = self.shared.clone();
         let engine = self.engine.clone();
+        let taking = self.offer.subscribe();
 
         let task = tokio::spawn(async move {
-            if let Err(error) = super::link::dial(&shared, &engine, id, &peer).await {
+            if let Err(error) = super::link::dial(&shared, &engine, id, &peer, taking).await {
                 tracing::debug!(?error, "A link in a test stopped");
             }
         });
@@ -1322,6 +1336,112 @@ mod tests {
         .await;
 
         assert_eq!(got, [vec![0x90, 60, 100]]);
+        drop(link);
+    }
+
+    /// **A port that moves under a live link keeps carrying**, without the link
+    /// being taken down to do it.
+    ///
+    /// This is what the setting being live *means*. Before it, the socket was
+    /// bound once as livemix started and a port typed into the settings page did
+    /// nothing until the next restart; the obvious way to make it apply was to
+    /// restart the link, which takes the control socket down to fix the fast one
+    /// and is worse than the problem.
+    ///
+    /// So the moving end re-offers over the socket that is already up, and the
+    /// far end opens a new sender to the new port. What this asserts is the part
+    /// that would silently rot: that the far end acts on an offer which has
+    /// *moved* rather than only on the first one it ever saw. It opened once and
+    /// never again before this, so a re-offer was answered by an end still
+    /// sending where it always had, and signal stopped without anything saying
+    /// so.
+    ///
+    /// The link is deliberately not touched between the two crossings — no
+    /// rejoin, no reconnect — because a test that dropped it would pass against
+    /// the very implementation this exists to rule out.
+    #[tokio::test]
+    async fn a_datagram_port_moves_under_a_live_link() {
+        let mut answering = super::Machine::start().await.expect("a machine");
+        let mut dialling = super::Machine::start().await.expect("a machine");
+
+        answering.take_datagrams().await.expect("a socket");
+        let first = dialling.take_datagrams().await.expect("a socket");
+
+        let name = answering.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the offer to be heard", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        })
+        .await;
+
+        until("the link to say it is carrying over datagrams", || {
+            dialling.fast(&link)
+        })
+        .await;
+
+        let ours = answering.offered_as(&name).expect("an offer");
+        let far = dialling.heard_as(&name).expect("what was heard");
+
+        let mut tx = answering.engine.write(ours).expect("somewhere to write");
+        let mut rx = dialling.engine.claim(far).expect("something to read");
+
+        assert!(tx.send(&[0x90, 60, 100]));
+
+        let mut got = Vec::new();
+
+        until("the first run to arrive", || {
+            rx.drain(&mut |message| got.push(message.to_vec()));
+            !got.is_empty()
+        })
+        .await;
+
+        // Now move this end's port, which is what somebody typing a new one into
+        // the settings page does. A fresh socket on a number the operating
+        // system picked, so it is certainly not the one already agreed, and the
+        // old one is closed as it is replaced.
+        let moved_at = tokio::time::Instant::now();
+        let second = dialling.take_datagrams().await.expect("another socket");
+
+        assert_ne!(first, second, "the port did not actually move");
+
+        // **A datagram that arrived after the move**, which is the assertion.
+        //
+        // Not that a run arrives: signal falls back to the control socket the
+        // moment datagrams stop, so a run would arrive whether or not any of
+        // this worked, and a test asserting only that passes against an
+        // implementation which never moved the port at all. This one was written
+        // that way first and did exactly that.
+        got.clear();
+
+        until("a run to arrive over the moved port", || {
+            // Sent every pass rather than once. A run put in before the far end
+            // has opened its new sender goes to the old port and is lost, which
+            // is a real thing that happens for the moment a move takes and not
+            // what this is about.
+            tx.send(&[0x90, 62, 101]);
+            rx.drain(&mut |message| got.push(message.to_vec()));
+
+            let carried = dialling
+                .engine
+                .datagram_last()
+                .is_some_and(|at| at > moved_at.into_std());
+
+            carried && !got.is_empty()
+        })
+        .await;
+
+        assert_eq!(got[0], vec![0x90, 62, 101]);
+
+        // Still the same conversation: the link never went down, which is the
+        // half of this that makes it better than restarting it.
+        assert!(
+            dialling.fast(&link),
+            "the link stopped carrying over datagrams"
+        );
+
         drop(link);
     }
 

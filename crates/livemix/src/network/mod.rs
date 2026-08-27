@@ -85,6 +85,12 @@ mod jitter;
 mod fast;
 pub(crate) use self::fast::{BEAT, Sending as FastSending, WINDOW, bind, receive};
 
+// Keeping that socket in step with the setting it is opened from, which is a
+// task rather than a line in `set_config` because binding is asynchronous and
+// the setting is written under a lock.
+mod taking;
+pub(crate) use self::taking::{Offer, take};
+
 // The seam: a stream arriving from a link, as the cycle sees it.
 #[allow(dead_code, reason = "read once a link is wired to a port")]
 mod feed;

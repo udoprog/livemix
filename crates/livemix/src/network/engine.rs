@@ -803,6 +803,17 @@ impl Engine {
         Some(self.seen.lock().get(&link)?.elapsed())
     }
 
+    /// When a datagram last arrived for any link.
+    ///
+    /// For a test that has to tell the fast path from the control socket, which
+    /// nothing else here can: signal falls back to the reliable path when
+    /// datagrams stop, so a run *arriving* says only that the link works. It
+    /// takes an arrival after a known moment to say the datagrams did.
+    #[cfg(test)]
+    pub(crate) fn datagram_last(&self) -> Option<std::time::Instant> {
+        self.seen.lock().values().copied().max()
+    }
+
     /// Which link a datagram claiming this token belongs to, if any.
     ///
     /// `None` is a datagram from something that was never let in, and it is the

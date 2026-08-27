@@ -148,6 +148,17 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
     // async and a message handler is not the place for it.
     let mut sending: Option<crate::network::FastSending> = None;
 
+    // What that socket was opened from, so that an offer which has *moved* can
+    // be told from the one already being sent to.
+    //
+    // Without it this end opened once and never again, because the only question
+    // asked was whether it had a socket at all. That was right while a port
+    // could not move under a live link and is wrong now: a caller that has
+    // rebound and said so would have been answered by an end still sending to
+    // the port it had before, which is the failure the whole item is about,
+    // wearing the other end's hat.
+    let mut offered: Option<peer::Fast> = None;
+
     let mut heard = shared.shared().on_heard();
     let mut telling = shared.shared().on_telling();
 
@@ -181,19 +192,27 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
         if due {
             due = false;
 
-            // Opened once, when the caller has said where to send. A link that
-            // was never offered one stays on the control socket, which is what
-            // every link does until somebody turns this on.
+            // Opened when the caller has said where to send, and opened again
+            // whenever it says somewhere different. A link that was never
+            // offered one stays on the control socket, which is what every link
+            // does until somebody turns this on.
             //
             // Taken out from under the lock first: a guard held across an await
             // is a lock held for as long as a socket takes to open.
-            let asked = match sending.is_none() {
-                true => *asked_fast.lock(),
-                false => None,
-            };
+            let asked = *asked_fast.lock();
 
-            if let Some(fast) = asked {
-                sending = crate::network::FastSending::open(&from.ip().to_string(), fast).await;
+            if asked != offered {
+                offered = asked;
+
+                // A withdrawal is an offer too — `Fast { port: None }` is how
+                // the far end says to stop — and `open` answers `None` to it,
+                // so both are this one line.
+                sending = match asked {
+                    Some(fast) => {
+                        crate::network::FastSending::open(&from.ip().to_string(), fast).await
+                    }
+                    None => None,
+                };
             }
 
             // Checked on the clock rather than woken on, because it happens once
