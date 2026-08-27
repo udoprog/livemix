@@ -156,12 +156,13 @@ pub(crate) enum Delivery<'a> {
     /// anything, which is the ordinary state of every MIDI port ever made. See
     /// [`Delivery::Missed`], which a sequence therefore never reports.
     ///
-    /// Constructed by the test rig today and by a graph once the sequence codec
-    /// lands; see `pipewire::transport::PipeWire::publish_events`.
-    #[cfg_attr(
-        not(any(test, feature = "bench")),
-        allow(dead_code, reason = "awaiting the PipeWire sequence codec")
-    )]
+    /// **The annotation that used to sit here said "awaiting the PipeWire
+    /// sequence codec", and the codec had landed.** What was missing was the
+    /// one line telling the transport which of the two a port carries
+    /// (`Deliveries::carries_events`), so this variant was never constructed
+    /// outside the test rig and the compiler said so — under an `allow` with a
+    /// plausible sentence attached to it. A dead-code allow on a variant the
+    /// design requires is worth reading as a question rather than as an answer.
     Events(&'a mut dyn EventSource),
     /// A source had not handed its buffer over by the time this cycle ran. It
     /// cannot be waited for, since the block is due now, so its contribution is
@@ -198,12 +199,15 @@ pub(crate) trait Deliveries {
     /// second answer to a question that already has one. Two answers is how a
     /// port comes to be read as samples for the cycle after its format changed.
     ///
-    /// Defaulted to a no-op, because a transport that already knows which of the
-    /// two a source is handing over — the test rig does, from what a test fed it
-    /// — has nothing to be told.
-    fn carries_events(&mut self, events: bool) {
-        let _ = events;
-    }
+    /// **Required, and it was defaulted to a no-op.** A transport that already
+    /// knows which of the two a source is handing over — the test rig does,
+    /// from what a test fed it — has nothing to be told, and saying so cost one
+    /// line each. What it cost instead was every MIDI port on the graph: the
+    /// one transport that genuinely had to be told never overrode it, the
+    /// mixer's call went into the default body, and the port was read as
+    /// samples. A decision that has to be made by every implementer is one the
+    /// compiler should ask for, so this has no body and each of them answers.
+    fn carries_events(&mut self, events: bool);
 
     /// The next source's contribution, or `None` once every source feeding this
     /// port has been offered.

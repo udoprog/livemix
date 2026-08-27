@@ -522,6 +522,10 @@ impl PipeWireDeliveries<'_> {
 }
 
 impl Deliveries for PipeWireDeliveries<'_> {
+    fn carries_events(&mut self, events: bool) {
+        self.events = events;
+    }
+
     fn next(&mut self) -> Option<Delivery<'_>> {
         self.release();
 
@@ -619,6 +623,11 @@ struct RemoteDeliveries<'a> {
 }
 
 impl Deliveries for RemoteDeliveries<'_> {
+    /// Nothing to be told: a peer's feed is a *stream* of one kind, decided
+    /// when the link was made, and this hands over whichever it holds. The
+    /// mixer's answer would be the same one, arrived at a moment later.
+    fn carries_events(&mut self, _: bool) {}
+
     fn next(&mut self) -> Option<Delivery<'_>> {
         let feed = self.feed.take()?;
 

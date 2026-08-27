@@ -76,6 +76,15 @@ impl Ear {
         let device = self.device;
 
         for event in self.events.iter() {
+            // **What arrived, before anything decides what to make of it.**
+            // Finding out whether a surface is heard at all took building a
+            // second livemix with this line in it: every other reading — an
+            // active link, a negotiated format, a device in the right role —
+            // was true while nothing was arriving. At `trace` it costs nothing
+            // until somebody asks, and it is the one question worth being able
+            // to ask without a rebuild.
+            tracing::trace!(kind = event.kind, data = ?event.data, "heard");
+
             if event.kind != super::notes::MIDI_1_0 {
                 continue;
             }

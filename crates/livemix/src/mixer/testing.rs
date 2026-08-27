@@ -333,6 +333,12 @@ struct FakeDeliveries<'a> {
 }
 
 impl Deliveries for FakeDeliveries<'_> {
+    /// Nothing to be told: the rig hands over whichever kind the test put in it,
+    /// so it knows before the mixer says. **Written out rather than defaulted**,
+    /// because a default body is what let the one transport that did have to be
+    /// told go on not being told; see `Deliveries::carries_events`.
+    fn carries_events(&mut self, _: bool) {}
+
     fn next(&mut self) -> Option<Delivery<'_>> {
         Some(match self.feeds.next()? {
             Feed::Block(samples) => Delivery::Block(samples),
