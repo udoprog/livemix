@@ -1209,6 +1209,7 @@ window-dsp = DSP health
 window-inspector = Inspector
 window-inspector-open = Show what the graph publishes
 window-rules = Rules
+window-rules-control = Control device rules
 window-rules-port = Rules: { $name }
 window-rules-link = Rule: { $name }
 window-rules-open = Show the rules behind these links
@@ -1314,6 +1315,8 @@ rules-matches-none = Nothing in the graph matches this right now.
 rules-direction-input = Input: wired from graph outputs
 rules-direction-output = Output: wired to graph inputs
 rules-filter-port = Show only this port's rules
+rules-filter-control = Show only the rules that name control devices
+rules-control = Control devices
 
 ## Graph inspector (inspector.rs)
 

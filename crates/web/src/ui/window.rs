@@ -555,6 +555,33 @@ pub(crate) enum RulesFilter {
     /// opened on and not the port's whole list, where it would have to be found
     /// again by reading.
     Link(GraphLinkId),
+    /// Every MIDI device's rule.
+    ///
+    /// # Why this is a variant and not a `Port(PortId)` on a reserved id
+    ///
+    /// **Because nothing requires one.** The obvious reading of "control devices
+    /// are mapped to a special port" is a synthetic [`PortId`], and the one
+    /// argument for it was that the section header is a `Channel` and a
+    /// `Channel` names a port. It does not have to: `ChannelProps::source` is
+    /// defaulted, `SampleSource::None` is that default, and it is read in
+    /// exactly one place — the meter. A band with no source draws identically
+    /// and omits its bar, **which is the correct rendering rather than a
+    /// workaround**: a MIDI device rule has no audio passing through it, so it
+    /// should have no level.
+    ///
+    /// With that gone, a reserved id buys nothing and costs two things. It would
+    /// have to be argued safe against colliding with a real port, which is a
+    /// footnote somebody eventually stops reading; and it would be one careless
+    /// step from a `Port` row in the model to make it "work", which would put a
+    /// port on the desk that nothing owns — visible to the patchbay and the
+    /// routing matrix, and looking correct in the one window it was added for.
+    /// A variant cannot be mistaken for [`PortId::EMPTY`] because there is
+    /// nothing to mistake.
+    ///
+    /// The user asked for a special port and gets one in the sense they meant:
+    /// the devices as their own section of this window, drawn the same way.
+    /// What is declined is a special port in the *model*.
+    Control,
 }
 
 impl RulesFilter {
@@ -1322,6 +1349,7 @@ impl WindowKind {
             WindowKind::Rules(RulesFilter::Link(link)) => {
                 AttrValue::from(format!("rules:link:{link}"))
             }
+            WindowKind::Rules(RulesFilter::Control) => AttrValue::Static("rules:control"),
             WindowKind::Inspector => AttrValue::Static("inspector"),
             WindowKind::Logs => AttrValue::Static("logs"),
             WindowKind::Midi => AttrValue::Static("midi"),
@@ -1568,6 +1596,9 @@ impl WindowKind {
             WindowKind::Rules(rules) => {
                 let (key, port) = match rules {
                     RulesFilter::All => return l10n.text("window-rules"),
+                    // Named rather than aimed: the section is the whole of what
+                    // it shows, so there is no subject to put after the word.
+                    RulesFilter::Control => return l10n.text("window-rules-control"),
                     RulesFilter::Port(port) => ("window-rules-port", port),
                     RulesFilter::Link(link) => {
                         let links = global.graph_links().borrow();
@@ -2138,6 +2169,10 @@ enum StoredWindowKind {
     Dsp,
     Session,
     Rules,
+    /// The rules window narrowed to MIDI devices. Unaimed — the section is the
+    /// whole of what it names, so there is no identifier to store beside it.
+    /// No version bump for the reason `Surface` gives.
+    RulesControl,
     Inspector,
     /// Every MIDI mapping. Unaimed, so it stores nothing beyond being open and
     /// where it sits. No version bump for the reason `Surface` gives.
@@ -2415,13 +2450,25 @@ impl StoredWindow {
                 (StoredWindowKind::Raw, None)
             }
             WindowKind::Rules(rules) => {
-                match rules {
-                    RulesFilter::All => {}
-                    RulesFilter::Port(id) => port = Some(id.to_string()),
-                    RulesFilter::Link(id) => link = Some(id.to_string()),
-                }
+                let kind = match rules {
+                    RulesFilter::All => StoredWindowKind::Rules,
+                    RulesFilter::Port(id) => {
+                        port = Some(id.to_string());
+                        StoredWindowKind::Rules
+                    }
+                    RulesFilter::Link(id) => {
+                        link = Some(id.to_string());
+                        StoredWindowKind::Rules
+                    }
+                    // Its own stored kind rather than a sentinel in `port`,
+                    // because a `port` this build could not parse falls back to
+                    // showing *everything* — so a spelling like "control" would
+                    // silently widen the window on any build that did not know
+                    // it, which is a worse answer than losing the row.
+                    RulesFilter::Control => StoredWindowKind::RulesControl,
+                };
 
-                (StoredWindowKind::Rules, None)
+                (kind, None)
             }
             WindowKind::Graph(graph) => {
                 port = (!graph.port.is_empty()).then(|| graph.port.to_string());
@@ -2537,6 +2584,7 @@ impl StoredWindow {
             // carrying both was written by a build that thought so as well. An
             // identifier that no longer parses leaves the window showing
             // everything rather than failing the load; see `StoredFilter`.
+            StoredWindowKind::RulesControl => WindowKind::Rules(RulesFilter::Control),
             StoredWindowKind::Rules => WindowKind::Rules(
                 match self.link.and_then(|id| id.parse::<GraphLinkId>().ok()) {
                     Some(link) => RulesFilter::Link(link),
