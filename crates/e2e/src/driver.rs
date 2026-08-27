@@ -110,6 +110,13 @@ impl Engine {
             return Some(path);
         }
 
+        // A workspace we cannot locate is reported here as "no driver cached",
+        // which is a worse sentence than the truth. It is deliberate and it is
+        // narrow: `installed` answers `Option` because the ordinary answer is
+        // "not installed", and the only way to reach this is a binary run
+        // outside cargo from outside the workspace — where `on_path` above has
+        // already had its say. If that ever stops being unreachable, this wants
+        // to become a `Result` rather than a quieter `None`.
         let cached = crate::fetch::cached(self).ok()?;
         cached.is_file().then_some(cached)
     }

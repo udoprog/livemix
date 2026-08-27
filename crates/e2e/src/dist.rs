@@ -102,7 +102,11 @@ pub(crate) fn target_dir() -> Result<PathBuf> {
 /// renamed, a cached binary looks for the built frontend in a tree that no
 /// longer exists. Taking it from cargo is still right; taking it from the
 /// cargo that *built* this rather than the cargo that *ran* it is not.
-fn workspace_root() -> Result<PathBuf> {
+///
+/// Here rather than beside each caller because [`crate::fetch`] wants the same
+/// answer for the cached driver, and two copies of this would be two places to
+/// remember when the fallback changes.
+pub(crate) fn workspace_root() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
         if let Some(root) = Path::new(&dir).parent().and_then(Path::parent) {
             return Ok(root.to_owned());
@@ -110,11 +114,13 @@ fn workspace_root() -> Result<PathBuf> {
     }
 
     // Run outside cargo, so there is no manifest dir to work back from. Find
-    // the root by what is in it instead.
+    // the root by what is in it instead: the workspace manifest beside the
+    // crates it names. `Trunk.toml` sits here too, but it is the weaker marker
+    // — a tree can be checked out without it having ever been built.
     let from = std::env::current_dir().context("locating the current directory")?;
 
     for candidate in from.ancestors() {
-        if candidate.join("Trunk.toml").is_file() && candidate.join("crates").is_dir() {
+        if candidate.join("Cargo.toml").is_file() && candidate.join("crates").is_dir() {
             return Ok(candidate.to_owned());
         }
     }
