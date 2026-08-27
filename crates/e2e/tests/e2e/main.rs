@@ -284,6 +284,7 @@ e2e::harness! {
     },
     midi::{
         the_mapping_window_says_when_nothing_is_mapped,
+        a_mapping_is_told_what_to_listen_for(graph, mapped),
         a_control_with_no_mapping_offers_only_to_learn,
         the_control_being_learned_is_the_one_that_is_marked,
         a_bridged_keyboard_is_offered_by_its_own_name(graph),

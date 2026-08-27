@@ -251,6 +251,7 @@ pub struct Application<F = Pending<Exit>> {
     /// What a control surface would have sent, where there is no surface to
     /// send it; see [`Application::with_midi`].
     midi: Vec<(api::MidiDeviceId, Vec<u8>)>,
+    midi_mappings: Vec<(api::MidiBindingId, api::MidiMapping)>,
     realtime: bool,
     /// Which audio backend the process was launched with, or `None` for no
     /// opinion — which defers to whatever this build prefers. Only the default:
@@ -289,6 +290,7 @@ impl Application {
             device_health: Vec::new(),
             graph: (Vec::new(), Vec::new()),
             midi: Vec::new(),
+            midi_mappings: Vec::new(),
             audio_backend: None,
             systray: None,
             autostart: None,
@@ -468,6 +470,34 @@ impl Application {
         self
     }
 
+    /// Say what has been learned, for a run that cannot learn anything.
+    ///
+    /// **A mapping is made by arming a control and then touching the knob**, and
+    /// the second half of that is a real message through a real transport. A
+    /// suite running [`Self::without_audio`] has no transport, so it has never
+    /// been able to make one — which left the mapping window testable only in
+    /// the state where nothing is mapped, and left everything a mapping *does*
+    /// unreachable from a browser: what it listens for, the mode it reads a
+    /// message in, the takeover rule, the re-attachment of an orphan.
+    ///
+    /// Written as config rows through the same door the learn path writes
+    /// through, so a seeded mapping is the same row a learned one is. It is not
+    /// a second kind of mapping and there is nothing here that a real one does
+    /// not have.
+    ///
+    /// **This is not the whole of what is missing.** It seeds what was learned,
+    /// not the *arrival* that learns it: a test that wants the desk to hear
+    /// something still has the transport wall in front of it, which is what
+    /// `Application::with_midi` steps around by entering after the ear. See the
+    /// meter item in `TODO.md` for the other half.
+    pub fn with_midi_mappings(
+        mut self,
+        mappings: Vec<(api::MidiBindingId, api::MidiMapping)>,
+    ) -> Self {
+        self.midi_mappings = mappings;
+        self
+    }
+
     /// Run the audio thread at ordinary priority rather than asking to preempt
     /// the rest of the machine.
     ///
@@ -521,6 +551,7 @@ where
             device_health: self.device_health,
             graph: self.graph,
             midi: self.midi,
+            midi_mappings: self.midi_mappings,
             realtime: self.realtime,
             audio_backend: self.audio_backend,
             systray: self.systray,
@@ -597,6 +628,18 @@ where
 
                 for port in ports {
                     shared.shared().upsert_graph_port(port.clone());
+                }
+            }
+
+            // What has been learned, written as the rows a learned mapping is
+            // written as; see `Application::with_midi_mappings`. Before the
+            // traffic below, so a seeded message is acted on by a seeded
+            // mapping rather than arriving at a desk that has not read them yet.
+            for (id, mapping) in &self.midi_mappings {
+                if let Some(payload) = mapping.encode() {
+                    shared
+                        .shared()
+                        .set_config(api::MidiMapping::key(*id), payload);
                 }
             }
 

@@ -1537,6 +1537,10 @@ impl Session {
                 true => Self::midi(),
                 false => Vec::new(),
             })
+            .with_midi_mappings(match setup.mapped {
+                true => Self::mappings(),
+                false => Vec::new(),
+            })
             .with_tracks_dir(TRACKS)
             .with_storage(livemix::storage::Memory::new())
             // Built once for the whole run, so what is under test is the
@@ -1765,6 +1769,41 @@ impl Session {
 
         out.push((Self::PADS, vec![0x91, 36, 127]));
         out
+    }
+
+    /// A control already mapped to a knob; see `Setup::mapped`.
+    ///
+    /// **Aimed at a *global* control rather than at a strip's**, and that is
+    /// forced rather than chosen. A strip control is named by `PortId`, and a
+    /// port's identifier is `PortId::random()` at the moment the desk makes one
+    /// — so a fixture running before the browser has drawn anything cannot name
+    /// a port that does not exist yet. `MidiPanic` is a control the desk always
+    /// has and nothing has to create, which is what makes it nameable from here.
+    ///
+    /// The same wall the meters hit, and worth knowing before reaching for a
+    /// fader: seeding one means seeding the port too, or minting the identifier
+    /// somewhere both the fixture and the desk can agree on.
+    ///
+    /// Listens for controller 7 on channel 1, which is the sweep `Self::midi`
+    /// sends — so the two fixtures together are a mapping and the traffic that
+    /// would have made it.
+    fn mappings() -> Vec<(api::MidiBindingId, api::MidiMapping)> {
+        vec![(
+            api::MidiBindingId::new(0x51),
+            api::MidiMapping {
+                device: Self::KEYS,
+                control: api::ControlAddress::Global {
+                    control: api::GlobalControl::MidiPanic,
+                },
+                trigger: api::Trigger {
+                    channel: 0,
+                    controller: 7,
+                    note: false,
+                },
+                mode: api::MidiMode::Absolute,
+                takeover: api::Takeover::default(),
+            },
+        )]
     }
 
     /// Where the browser is pointed for this session.

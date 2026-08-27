@@ -61,6 +61,62 @@ pub async fn the_mapping_window_says_when_nothing_is_mapped(
     Ok(())
 }
 
+/// **A mapping can be told what to listen for, without the device in your
+/// hands.**
+///
+/// Learning needs the knob: arm a control, touch it, and the desk writes down
+/// what arrived. Somebody reading a surface's manual has no knob to touch, and
+/// somebody fixing a mapping that answers to the wrong thing would have to make
+/// it again. So the three fields are on the row.
+///
+/// **This is the first test of a mapping that exists at all**, and it needed a
+/// fixture to be one: a mapping is made by a real message through a real
+/// transport, which a session running `without_audio` has none of. Until
+/// `Setup::mapped` the window could only be tested in the state where nothing
+/// is mapped.
+#[tracing::instrument(skip_all)]
+pub async fn a_mapping_is_told_what_to_listen_for(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+
+    // There is one, which is the fixture doing its job: every other test of this
+    // window has only ever seen the empty state.
+    driver.wait_count(MIDI_EMPTY, 0).await?;
+    driver.wait_count(TRIGGER_CHANNEL, 1).await?;
+
+    // Seeded on channel 1, counted from one the way a manual counts it and from
+    // zero on the wire.
+    let channel = driver.find_one_by(TRIGGER_CHANNEL).await?;
+    let before = channel.value().await?;
+    ensure!(before == "1", "the seeded mapping read channel {before:?}");
+
+    // Moved to a channel it was not on, which is the assertion: the row commits
+    // what was typed rather than redrawing what it already said.
+    channel.clear().await?;
+    channel.send_keys("10\n").await?;
+
+    driver
+        .wait_until("the channel to take", async || {
+            let now = driver.find_one_by(TRIGGER_CHANNEL).await?.value().await?;
+            Ok(now == "10")
+        })
+        .await?;
+
+    // And the number beside it is untouched, because a trigger is three fields
+    // and setting one must say what the other two still are.
+    let number = driver.find_one_by(TRIGGER_NUMBER).await?.value().await?;
+    ensure!(number == "7", "the controller number moved to {number:?}");
+
+    Ok(())
+}
+
+const TRIGGER_CHANNEL: &str = "[data-test='midi-trigger-channel']";
+const TRIGGER_NUMBER: &str = "[data-test='midi-trigger-number']";
+
 /// **A control with nothing bound to it offers to learn and nothing else.**
 ///
 /// The mappings row is offered by a count, so a control that answers to nothing

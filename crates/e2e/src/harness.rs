@@ -102,6 +102,21 @@ pub struct Setup {
     /// `without_audio`. Without it the traffic window is a reading of an empty
     /// record however wrong it is. See `Session::midi`.
     pub midi: bool,
+    /// Start with a control already mapped to a knob.
+    ///
+    /// **The fourth fixture nothing in the browser can produce, and the one
+    /// that cost the most.** A mapping is made by arming a control and then
+    /// *touching* the knob, and the second half is a real message through a
+    /// real transport — which a session running `without_audio` has none of. So
+    /// the mapping window could only ever be tested in the state where nothing
+    /// is mapped, and everything a mapping *does* was unreachable from a
+    /// browser: what it listens for, the mode it reads a message in, the
+    /// takeover rule, the re-attachment of an orphan.
+    ///
+    /// Implies [`Self::graph`], because a mapping names a device and a device
+    /// that is not in the graph is an orphan rather than a mapping. See
+    /// [`Session::mappings`].
+    pub mapped: bool,
     /// Start a *second* livemix beside this one, so the test can join the two.
     ///
     /// **A whole server rather than a stub**, because what is being tested is
