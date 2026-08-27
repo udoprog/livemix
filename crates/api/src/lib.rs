@@ -1869,7 +1869,25 @@ where
 /// [`ConfigField`] is given.
 ///
 /// **Text mode, matching [`ValueExt::to_json`]**: `musli::json` speaks it, so a
-/// value written by one and read by the other is the same value.
+/// value written by one and read by the other is the same value — **with one
+/// exception, which has already cost a feature.**
+///
+/// An **externally tagged** enum does not survive the trip. `{"strip": {…}}`
+/// nests its payload into an inner object, and what comes back does not decode
+/// to the type that wrote it. It round-trips through `musli::value` alone, so
+/// a test that stops at [`value_of`] proves nothing about the column — which is
+/// exactly how every MIDI mapping came to be dropped at load while a test named
+/// `a_mapping_round_trips_through_its_row` passed. See [`crate::MidiMapping`].
+///
+/// Safe: scalars, strings, plain structs, unit-only enums (a bare string), and
+/// enums tagged internally with `#[musli(tag = "…")]` **whose variants carry
+/// named fields**. An internally tagged *tuple* variant is worse still and does
+/// not even survive [`value_of`] — see [`crate::ControlStrip`] for the full
+/// three-shape table.
+///
+/// **A persisted type holding any enum variant that carries something needs a
+/// round-trip test through this function rather than through `Value`**, which
+/// is what [`crate::stored`]'s guard is.
 #[inline]
 pub fn value_from_json(text: &str) -> Option<Value> {
     musli::json::from_str::<Value>(text).ok()

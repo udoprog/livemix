@@ -365,6 +365,10 @@ fn learnable(data: &[u8]) -> Option<Trigger> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use anyhow::Result;
+
     use super::*;
 
     /// **Learning answers to a gesture and to nothing else.**
@@ -641,5 +645,134 @@ mod tests {
         let surfaces = state.midi_surfaces();
         assert_eq!(surfaces.len(), 1, "a port was listened to");
         assert_eq!(surfaces[0].0, MidiDeviceId::new(1));
+    }
+
+    /// A database that lives only as long as the test holding it.
+    fn memory_db() -> String {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        format!("file:midi-restart-{id}?mode=memory&cache=shared")
+    }
+
+    /// **A learned mapping still names its device after a restart.**
+    ///
+    /// Written to settle a report — *"MIDI mappings disappear when livemix is
+    /// restarted"* — guessed to be "an issue with which identifier is assigned
+    /// to a device". Reading the code found no mechanism for it: a device is
+    /// keyed `midi-device[<MidiDeviceId>]`, so the identifier is *part of the
+    /// stored key* and comes back exactly as it went in; the `random_u64()` that
+    /// mints one runs when a device is **added** and never when one is read; and
+    /// both rows are `ConfigScope::Global`, so neither is a session's to lose.
+    ///
+    /// So this is the check that the reading was right, and it is deliberately
+    /// end-to-end rather than a unit test of any one of those claims: the
+    /// mapping is *learned* through the same gesture a person makes, written
+    /// through the real batch, flushed to a real database, and read back into a
+    /// state built from nothing — which is what a restart is. A test that
+    /// asserted the id round-trips would have proved the half that was never in
+    /// doubt.
+    ///
+    /// **What it means if this ever goes red**: there is a second mechanism
+    /// behind that report, distinct from the remove-and-re-add identity bug, and
+    /// it is here rather than in the identity work.
+    ///
+    /// The likelier explanation for what the user saw, and one no test here can
+    /// reach: a stored device reads as *absent* at startup — the settings page
+    /// has a `midi-device-absent` state — because the config loads before the
+    /// graph has published its nodes. Pressing add again then mints a fresh id
+    /// and orphans every mapping, which is the identity bug arrived at by
+    /// another road.
+    #[tokio::test]
+    async fn a_mapping_survives_a_restart() -> Result<()> {
+        let db = crate::Db::open(memory_db())?.without_default_desk();
+
+        let device = MidiDeviceId::new(0x5150);
+
+        // What is asserted after the restart, captured before it: an identity
+        // read back out of the *reloaded* state and compared against itself
+        // would pass no matter what either run did.
+        let (control, port) = {
+            let config = db.load().await?;
+            let shared = crate::shared::Shared::from_config(&config)?;
+            let client = shared.notify_client();
+            let state = client.shared();
+
+            state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+
+            let port = *state.ports().lock().keys().next().unwrap();
+
+            let control = ControlAddress::Strip(
+                api::ControlStrip::Port(api::Direction::Input, port),
+                api::StripControl::Gain,
+            );
+
+            // Stored the way the settings page stores one — unnamed, because
+            // that page draws what the graph calls it.
+            let payload = api::MidiDevice {
+                rule: api::Rule::parse("node.name = \"Launchkey\"").unwrap(),
+                name: None,
+                role: api::MidiRole::Surface,
+                feedback: false,
+                advertise: false,
+            }
+            .encode()
+            .expect("a device with a rule encodes");
+
+            state.set_config(api::MidiDevice::key(device), payload);
+
+            // Learned rather than written: the mapping under test is the one a
+            // person actually makes, and `write_mapping` is reached the way
+            // `on_midi_message` reaches it.
+            state.arm_midi_learn(control);
+            state.on_midi_message(device, &[0xb2, 7, 64]);
+            assert_eq!(state.midi_learning(), None, "the knob did not bind");
+
+            let mappings = state.midi_mappings();
+            assert_eq!(mappings.len(), 1, "nothing was learned to begin with");
+            assert_eq!(mappings[0].1.device, device);
+
+            assert!(db.drain(&client), "the batch owed nothing");
+            db.flush(&client).await?;
+
+            (control, port)
+        };
+
+        // The restart. Everything above is dropped at the end of that block, so
+        // what follows shares nothing with it but the database — which is the
+        // whole of what survives a restart in earnest.
+        let reloaded = db.load().await?;
+        let shared = crate::shared::Shared::from_config(&reloaded)?;
+        let state = shared.shared();
+
+        let mappings = state.midi_mappings();
+        assert_eq!(mappings.len(), 1, "the mapping did not come back at all");
+
+        let mapping = &mappings[0].1;
+
+        assert_eq!(
+            mapping.device, device,
+            "the mapping came back naming a different device"
+        );
+
+        assert_eq!(
+            mapping.control, control,
+            "the mapping came back pointing at a different control"
+        );
+
+        // **Both ends, not just the mapping's own row.** A mapping that survived
+        // while the thing it names did not is still a mapping that does nothing,
+        // and it is indistinguishable from this side unless both are checked —
+        // which is exactly the shape the orphaned-mapping bug takes.
+        assert!(
+            state.midi_devices().iter().any(|(id, _)| *id == device),
+            "the mapping outlived the device it names"
+        );
+
+        assert!(
+            state.ports().lock().contains_key(&port),
+            "the mapping outlived the port its control names"
+        );
+
+        Ok(())
     }
 }

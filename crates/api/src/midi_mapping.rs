@@ -15,13 +15,45 @@
 //! watches, and — the real argument — puts both halves of "what this desk does
 //! with MIDI" in one place rather than two.
 //!
-//! # The address is the address
+//! # The address is stored as its text, and that is not a preference
 //!
-//! Not columns, and not a spelling of one: the row holds a [`ControlAddress`],
-//! encoded the way everything else in a config row is. It held the address's
-//! *text* for a while, on the reasoning that one word doing every job cannot
-//! drift from itself, and the word turned out to be hand-parsed at both ends.
-//! See [`crate::control`].
+//! The row held a [`ControlAddress`] directly for a while, "encoded the way
+//! everything else in a config row is". **It does not survive being one.** A
+//! config value is written to its column as JSON, and an externally tagged enum
+//! — `{"strip": {…}}` — nests its payload into an inner object that does not
+//! decode back. So every mapping ever written was read as unparseable and
+//! dropped, silently, at every load. That is the whole of the report *"MIDI
+//! mappings disappear when livemix is restarted"*: not the device identifier,
+//! which was the guess, and not a lost row. The row was there and unreadable.
+//!
+//! Measured rather than reasoned, across all three shapes:
+//!
+//! | | through `musli::value` | through JSON |
+//! |---|---|---|
+//! | externally tagged, any payload | yes | **no** |
+//! | internally tagged, **named** fields | yes | yes |
+//! | internally tagged, **tuple** payload | **no** | no |
+//!
+//! **The third row is a second, separate bug that this same fix closes.**
+//! [`crate::StripControl::Polarity`] is an internally tagged tuple variant, so
+//! its payload goes under the numeric key `0` beside the tag and does not read
+//! back through `musli::value` at all. A polarity mapping never survived even
+//! in memory — learning one appeared to work, encoded fine, decoded to nothing
+//! and was dropped on the spot, with no restart involved. Text fixes it for the
+//! same reason it fixes the restart, and both are held by the round-trip guard
+//! in [`crate::stored`].
+//!
+//! **Text rather than re-tagging the enum**, though re-tagging is now known to
+//! work: [`ControlAddress`] and [`crate::ControlStrip`] are constructed and
+//! matched in about 163 places, and that is a wide mechanical change to make
+//! under a bug somebody is hitting today. It is worth doing on its own.
+//!
+//! Text is also the house style here rather than a retreat from one: a stored
+//! surface cell already holds an address as this exact text, and
+//! [`crate::SoloConfig`]'s row beside this one already stores its enums as
+//! strings. What was abandoned earlier was not text — it was *two* hand-written
+//! parsers, which drifted. There is one now, and the DOM and the clipboard
+//! already rely on it.
 //!
 //! A mapping this build cannot read is still dropped on load rather than taking
 //! the rest of them with it, which is the reading every stored setting here
@@ -99,13 +131,23 @@ struct Stored<'de> {
     /// mapping that listened to *anything* would be every knob on the machine
     /// moving the mix.
     device: Option<&'de str>,
-    /// The control it moves.
+    /// The control it moves, as the text [`ControlAddress`] prints as.
     ///
-    /// The address itself and not a spelling of one. It was text, on the
-    /// reasoning that one word doing every job cannot drift from itself — and
-    /// the word was hand-parsed in two places, which did. See
-    /// [`crate::control`].
-    control: Option<ControlAddress>,
+    /// **Text because the address itself does not survive this column, and that
+    /// is measured rather than assumed.** A config value is stored as JSON, and
+    /// an *externally* tagged enum — `{"strip": {…}}`, which is what
+    /// [`ControlAddress`] and [`crate::ControlStrip`] are — nests its payload
+    /// into an inner object that does not read back. Every mapping written
+    /// before this was silently dropped at load, which is the whole of "MIDI
+    /// mappings disappear when livemix is restarted".
+    ///
+    /// The earlier note here said text had been tried and abandoned because the
+    /// word "was hand-parsed in two places, which did drift". That was true of
+    /// the arrangement it described and is not true of this one: there is now
+    /// exactly one implementation, [`ControlAddress`]'s own [`core::fmt::Display`]
+    /// and [`core::str::FromStr`], and the DOM's `data-control`, the clipboard
+    /// and every stored surface cell already depend on it.
+    control: Option<&'de str>,
     #[musli(default, skip_encoding_if = is_default)]
     trigger: Trigger,
     #[musli(default, skip_encoding_if = is_default)]
@@ -155,7 +197,10 @@ impl MidiMapping {
 
         Some(Self {
             device: stored.device?.parse().ok()?,
-            control: stored.control?,
+            // An address this build cannot parse drops the mapping, which is the
+            // same forgiveness the version above gives: a half-understood
+            // mapping is a knob moving something nobody pointed it at.
+            control: stored.control?.parse().ok()?,
             trigger: stored.trigger,
             mode: stored.mode,
             takeover: stored.takeover,
@@ -164,11 +209,12 @@ impl MidiMapping {
 
     pub fn encode(&self) -> Option<Value> {
         let device = self.device.to_string();
+        let control = self.control.to_string();
 
         crate::value_of(&Stored {
             version: VERSION,
             device: Some(device.as_str()),
-            control: Some(self.control),
+            control: Some(control.as_str()),
             trigger: self.trigger,
             mode: self.mode,
             takeover: self.takeover,
@@ -213,9 +259,10 @@ mod tests {
         let address = ControlAddress::Strip(
             ControlStrip::Port(Direction::Input, PortId::new(12)),
             StripControl::Gain,
-        );
+        )
+        .to_string();
 
-        for (device, control) in [(None, Some(address)), (Some("31"), None)] {
+        for (device, control) in [(None, Some(address.as_str())), (Some("31"), None)] {
             let value = crate::value_of(&Stored {
                 version: VERSION,
                 device,

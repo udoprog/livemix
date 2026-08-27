@@ -113,10 +113,41 @@ fn id(input: &str) -> Option<u64> {
 /// So this is the addressing type and `ControlTarget` is the acting one, and
 /// [`ControlStrip::target`] is the one-way door between them.
 /// Externally tagged — `{"port": …}` — rather than carrying a `"type"` field
-/// the way the request types beside it do. That is not a style choice: a mapping
-/// row stores an address through `musli::value`, and an internally tagged enum
-/// encodes there and does not read back. One shape for both jobs, and this is
-/// the one that does both.
+/// the way the request types beside it do.
+///
+/// **The reason recorded here was wrong, and it was expensive.** It said an
+/// internally tagged enum "encodes there and does not read back" through
+/// `musli::value`. That is not the rule. Three shapes were measured, and the
+/// tag alone does not decide it:
+///
+/// | | through `musli::value` | through JSON |
+/// |---|---|---|
+/// | externally tagged, any payload | yes | **no** |
+/// | internally tagged, **named** fields | yes | yes |
+/// | internally tagged, **tuple** payload | **no** | no |
+///
+/// So an internally tagged enum reads back perfectly well when its variants
+/// carry *named* fields — [`crate::ControlTarget`] is one and has done all
+/// along. This shape was chosen to avoid a problem that does not exist, and it
+/// is the direct cause of every MIDI mapping lost on restart: the payload nests
+/// into an inner object that does not decode back, and the row is dropped.
+///
+/// The third row is [`StripControl::Polarity`] and it is worse than the bug
+/// above. An internally tagged *tuple* variant writes its payload under the
+/// numeric key `0` beside the tag — `{"type":"polarity",0:0}` — which does not
+/// read back through `musli::value` itself. A polarity mapping never existed
+/// even in memory: learning one appeared to work and left nothing behind,
+/// before any restart was involved.
+///
+/// **A variant that carries anything wants named fields and an internal tag.**
+/// That is the one combination measured to survive both.
+///
+/// **It is kept only because changing it is wide, not because it is right.**
+/// `ControlAddress` and this are constructed and matched in about 163 places.
+/// The mapping row was fixed where it was cheap — it stores the address's text
+/// now, see [`crate::MidiMapping`] — and re-tagging both enums properly is its
+/// own piece of work. Anything *else* that comes to store one of these directly
+/// will hit the same fault, so re-tag rather than adding a second text field.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum ControlStrip {
