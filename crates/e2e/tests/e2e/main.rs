@@ -41,6 +41,7 @@ mod faders;
 mod format;
 mod help;
 mod logs;
+mod meters;
 mod midi;
 mod mixer;
 mod persistence;
@@ -275,6 +276,11 @@ e2e::harness! {
         a_line_logged_while_the_window_is_open_arrives_in_it,
         the_level_reaches_the_server_and_is_remembered,
         a_search_is_taken_back_by_the_button_beside_it,
+    },
+    meters::{
+        a_midi_channel_is_metered_as_midi_and_an_audio_one_is_not,
+        a_midi_channel_is_metered_as_midi_in_the_matrix,
+        a_meter_publishes_its_reading_to_the_page,
     },
     midi::{
         the_mapping_window_says_when_nothing_is_mapped,

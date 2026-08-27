@@ -9,6 +9,31 @@
 //! They are struct components rather than function ones because a meter has
 //! memory: what it draws is not the level that just arrived but where its bar
 //! and its marker have got to, which only exists between frames.
+//!
+//! # What a browser test can read
+//!
+//! **The suite could already find a meter and never ask what it said.** It
+//! counts them and checks where they stand — `strip meters .meter`, twelve of
+//! them on the shipped desk, mono against stereo, the run sitting left of the
+//! fader — so selecting one was never the gap. What no test could see was the
+//! two things a meter actually *is*: which mapping it reads its level through,
+//! and where its bar got to.
+//!
+//! So `data-midi` and `data-level` are published here, and no `data-test` is:
+//! `.meter` and `line-meter` already select these, and a second way to name one
+//! thing is how two selectors come to disagree about what they match.
+//!
+//! `data-midi` is the one that has already cost something. The `midi` flag was
+//! missing from two of the three views that draw a meter for as long as those
+//! views existed, and every unit test passed throughout, because none of them
+//! could see the page.
+//!
+//! **`data-level` is the bar, not the cover.** The cover is what the markup
+//! actually holds, and it is the bar's *inverse*: a test reading `height: 92%`
+//! off it and meaning "the bar is at eight" is an inversion nobody will
+//! remember, and one that reads plausibly when it is wrong. What is published
+//! is therefore the number the reading *is*, rounded to a whole percent because
+//! that is the precision an assertion can survive a font metric changing under.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -567,7 +592,19 @@ impl Component for Meter {
         html! {
             // The bar and the marker are the only things here that are new every
             // frame, because they are the only things that moved.
-            <section class={&self.class} style={&self.stops}>
+            //
+            // `data-level` costs one small format per meter per frame, which is
+            // the same order as the cover's own style beside it and is the price
+            // of the reading being visible to a browser at all. Rounded on the
+            // way out rather than in the caller, so the number a test reads is
+            // the number this drew.
+            <section
+                class={&self.class}
+                style={&self.stops}
+                data-midi={ctx.props().midi.to_string()}
+                data-channel={ctx.props().channel.map(|c| c.to_string())}
+                data-level={(bar.round() as i32).to_string()}
+            >
                 <section class="meter-cover" style={format!("height: {cover}%")}></section>
 
                 if let Some(peak) = peak {
@@ -642,7 +679,10 @@ impl Component for LineMeter {
         html! {
             <line-meter
                 class={classes!(ctx.props().midi.then_some("midi"), ctx.props().class.clone())}
-                style={&self.stops}>
+                style={&self.stops}
+                data-midi={ctx.props().midi.to_string()}
+                data-channel={ctx.props().channel.map(|c| c.to_string())}
+                data-level={(bar.round() as i32).to_string()}>
                 <section class="cover" style={format!("left: {bar}%; right: 0px;")}></section>
 
                 if let Some(peak) = peak {
