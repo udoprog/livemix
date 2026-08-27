@@ -949,3 +949,66 @@ pub async fn a_midi_port_survives_a_reload(driver: &mut TestDriver, _: &mut Sess
 
     Ok(())
 }
+
+/// The bus strip's menu, for the one target that is a mix rather than a place
+/// in the graph.
+const BUS_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
+
+/// **The control-port toggle is offered only where a control port is possible**,
+/// which is a MIDI input and nothing else.
+///
+/// The model refuses to store it anywhere else
+/// (`shared::only_a_midi_input_can_be_a_control_port`), and this is the other
+/// half: a switch that is drawn where it cannot do anything is a switch somebody
+/// presses and then looks for what changed. Absent rather than present and
+/// inert, unlike the device flag beside it -- there the setting is *stored* and
+/// comes back the day the backend can honour it, where here the question does
+/// not arise for these strips at all.
+///
+/// Three strips in one run, because what makes this a reading is the contrast:
+/// a page that had simply stopped drawing the toggle would pass a test that only
+/// looked at the audio port.
+#[tracing::instrument(skip_all)]
+pub async fn the_control_toggle_is_offered_only_on_a_midi_input(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // A MIDI input, an audio input, and an output, in that order so that the
+    // strip pressed below is named by its position rather than by a guess.
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+
+    driver.find_one_by(ADD_OUTPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 3).await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // The MIDI input has it.
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG_CONTROL, 1).await?;
+
+    // The audio input beside it does not: there are no messages on it to read
+    // as control.
+    driver.strip_menu(PORT_MENU, 1, "config").await?;
+    driver.wait_count(CONFIG_CONTROL, 0).await?;
+
+    // Nor the output: an output is somewhere signal leaves for, not somewhere a
+    // surface is patched.
+    driver.strip_menu(PORT_MENU, 2, "config").await?;
+    driver.wait_count(CONFIG_CONTROL, 0).await?;
+
+    // Nor a bus, which is a mix rather than a place in the graph at all.
+    driver.strip_menu(BUS_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG_CONTROL, 0).await?;
+
+    Ok(())
+}
