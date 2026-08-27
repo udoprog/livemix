@@ -166,6 +166,9 @@ pub(crate) use self::format::Format;
 mod confirm;
 pub(crate) use self::confirm::Confirm;
 
+mod address_menu;
+pub(crate) use self::address_menu::AddressMenu;
+
 mod note;
 pub(crate) use self::note::Note;
 

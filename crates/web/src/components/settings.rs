@@ -54,8 +54,8 @@ use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Choice, Note, NumberField,
-    Select, Switch, TapSelect, TextInput, form, include_current,
+    AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Choice, Note,
+    NumberField, Select, Switch, TapSelect, TextInput, form, include_current,
 };
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
@@ -357,13 +357,14 @@ pub(crate) enum Msg {
     /// could act on a stale one.
     Force,
     SetAutostart(bool),
-    /// Listen on this host, keeping the port. Leaves the custom field, since
-    /// picking from the list is choosing something else.
+    /// Listen on this host, keeping the port.
     SetHost(String),
-    /// Type an address the list does not offer. Nothing is stored by this: it
-    /// opens the field, and the field stores what is typed into it when it is
-    /// committed.
-    CustomHost,
+    /// Open or put away the menu the address is picked from.
+    ///
+    /// Which row of it is lit, and whether the custom field is the one being
+    /// typed into, is the menu's own business now — see
+    /// [`crate::components::AddressMenu`]. This page only says whether it is up.
+    HostMenu(bool),
     /// Listen on this port, or on one the machine picks with `None`.
     SetPort(Option<u16>),
     /// Give the stored address up, so that whatever the server was launched
@@ -486,15 +487,15 @@ pub(crate) struct Settings {
     root: NodeRef,
     width: SizeWatch,
     narrow: bool,
-    /// Whether the address field is being typed into rather than picked from
-    /// the list.
+    /// Whether the menu the address is picked from is up.
     ///
-    /// A mode rather than a draft: the field itself is controlled like every
-    /// other control on these pages, and commits when it is committed. What this
-    /// answers is the question the list cannot: an address that *is* one of the
-    /// offered ones is not custom, so pressing Custom while livemix is on
-    /// `localhost` would otherwise open a field that closed again immediately.
-    custom_host: bool,
+    /// Only whether. Which row is lit, and whether the custom field is the one
+    /// being typed into, belongs to the menu — it is asked in two places now,
+    /// and a mode this page kept would be a mode the UDP setting could not have
+    /// without a second copy of it. See [`crate::components::AddressMenu`].
+    host_menu: bool,
+    /// The button that menu opens against.
+    host_anchor: NodeRef,
     /// The UDP port to go back to when it is switched on again.
     ///
     /// The stored config spells "off" as no port at all, so the number is gone
@@ -631,7 +632,8 @@ impl Component for Settings {
             root: NodeRef::default(),
             width: SizeWatch::new(),
             narrow: false,
-            custom_host: false,
+            host_menu: false,
+            host_anchor: NodeRef::default(),
             datagram_port: None,
             restarting: None,
             peer_draft: PeerDraft::default(),
@@ -900,16 +902,15 @@ impl Component for Settings {
                     return false;
                 }
 
-                self.custom_host = false;
                 self.store_bind(ctx, |bind| bind.host = host);
                 true
             }
-            Msg::CustomHost => {
-                if self.custom_host {
+            Msg::HostMenu(open) => {
+                if self.host_menu == open {
                     return false;
                 }
 
-                self.custom_host = true;
+                self.host_menu = open;
                 true
             }
             Msg::SetPort(port) => {
@@ -1169,7 +1170,7 @@ impl Component for Settings {
                 true
             }
             Msg::ClearBind => {
-                self.custom_host = false;
+                self.host_menu = false;
                 // The address alone: what this machine *is* is a different
                 // setting in the same row, and clearing the address must not
                 // turn a satellite back into a mixer.
@@ -2294,84 +2295,42 @@ impl Settings {
         let stored = props.server.bind.clone();
         let bind = stored.clone().unwrap_or_else(api::Bind::local);
 
-        // Two named choices, and then whatever this machine actually has. The
-        // loopback addresses are left out of the list because the first choice
-        // already is one, and `127.0.0.1` offered twice, once under its own
-        // name, is two ways to pick the same thing.
-        //
-        // Every row is the same two things, what the choice is called and the
-        // address picking it stores, so the run is read down either column: an
-        // interface against the address it offers, and the named choices against
-        // the numbers they stand for. A row saying only one of the two would be
-        // the one row in the table whose value has to be guessed at.
-        let mut offered: Vec<(String, Html)> = vec![
-            (
-                api::Bind::LOOPBACK.to_owned(),
-                self.named_host(&self.l10n.text("server-host-local"), api::Bind::LOOPBACK),
-            ),
-            (
-                api::Bind::ANY.to_owned(),
-                self.named_host(&self.l10n.text("server-host-any"), api::Bind::ANY),
-            ),
-        ];
-
-        for address in &server.addresses {
-            if address.loopback {
-                continue;
+        // The list itself belongs to the menu, which is the same menu the UDP
+        // setting opens. What is left here is the one line saying where livemix
+        // is being asked to listen, and the press that opens it.
+        let host_menu = self.host_menu.then(|| {
+            html! {
+                <AddressMenu
+                    host={bind.host.clone()}
+                    addresses={server.addresses.clone()}
+                    prompt={self.l10n.text("server-address")}
+                    anchor={self.host_anchor.clone()}
+                    test="server-host"
+                    on_pick={link.callback(Msg::SetHost)}
+                    on_close={link.callback(|()| Msg::HostMenu(false))}
+                />
             }
-
-            offered.push((
-                address.address.clone(),
-                self.named_host(&address.name, &address.address),
-            ));
-        }
-
-        // An address the list does not hold is being typed, or was typed on a
-        // machine that had an interface this one does not: either way the field
-        // has to be there, or the setting would be one nothing on the page could
-        // show.
-        let custom = self.custom_host || !offered.iter().any(|(host, _)| *host == bind.host);
-
-        let hosts = offered
-            .into_iter()
-            .map(|(host, label)| {
-                let active = !custom && host == bind.host;
-                let pick = host.clone();
-
-                self.choice(
-                    label,
-                    active,
-                    link.callback(move |()| Msg::SetHost(pick.clone())),
-                )
-            })
-            .collect::<Vec<_>>();
-
-        // `onchange` rather than `oninput`: an address is only an address once
-        // it has been finished, and storing every keystroke would write `1`,
-        // `19`, `192` and so on to a row every other browser is watching.
-        let onhost = link.callback(|e: Event| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            Msg::SetHost(input.value().trim().to_owned())
         });
 
-        // The field is part of the Custom row itself, so it is always there to
-        // be typed into. It only carries the address while Custom is what is
-        // picked: showing the offered address that is actually stored would be
-        // the same value said twice on two rows.
-        let host_value = if custom {
-            bind.host.clone()
-        } else {
-            String::new()
-        };
-
-        let host_field = html! {
-            <input
-                class="input-text"
-                type="text"
-                data-test="server-host-custom"
-                value={host_value}
-                onchange={onhost}
-            />
+        // What the button says is the address itself rather than the name of the
+        // choice that picked it. A row is read as a name against a number in the
+        // menu, but the setting standing alone on the page is the number: it is
+        // what somebody checks against a bookmark, and "All interfaces" is not
+        // something that can be checked against anything.
+        let host_button = html! {
+            <>
+                <button
+                    ref={self.host_anchor.clone()}
+                    type="button"
+                    class="btn"
+                    data-test="server-host"
+                    onclick={link.callback(|_: MouseEvent| Msg::HostMenu(true))}
+                >
+                    <span class="icon globe-alt" aria-hidden="true" />
+                    <span class="form-reading">{bind.host.clone()}</span>
+                </button>
+                {host_menu}
+            </>
         };
 
         let auto = bind.is_random();
@@ -2523,17 +2482,12 @@ impl Settings {
                     detail={self.l10n.text("server-hint-detail")}
                 />
 
-                {self.setting("server-address", "server-address-hint", html! {
-                    <div class="segmented-column segmented-table" data-test="server-host">
-                        { for hosts }
-                        {self.choice_field(
-                            self.l10n.text("server-host-custom"),
-                            custom,
-                            link.callback(|()| Msg::CustomHost),
-                            host_field,
-                        )}
-                    </div>
-                }, Some(link.callback(|()| Msg::ClearBind)))}
+                {self.setting(
+                    "server-address",
+                    "server-address-hint",
+                    host_button,
+                    Some(link.callback(|()| Msg::ClearBind)),
+                )}
 
                 {self.field("server-port", "server-port-hint", html! {
                     <div class="segmented-column segmented-table" data-test="server-port">
@@ -3559,21 +3513,6 @@ impl Settings {
                 </button>
                 {field}
             </div>
-        }
-    }
-
-    /// One address choice as the two cells the run is read across: what it is
-    /// called, and the address it stores.
-    ///
-    /// A name here is an interface's on most rows and livemix's own word for a
-    /// choice on the two named ones, which is the same thing said at two levels
-    /// of detail rather than two kinds of row.
-    fn named_host(&self, name: &str, address: &str) -> Html {
-        html! {
-            <>
-                <span>{name.to_owned()}</span>
-                <span>{address.to_owned()}</span>
-            </>
         }
     }
 

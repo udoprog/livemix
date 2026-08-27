@@ -808,9 +808,12 @@ server-hint = Where livemix listens for browsers. Stored now, in force the next 
 server-hint-detail = It is the one setting livemix cannot change while it is running, because the address is what this page is connected through.
 server-address = Listen on
 server-address-hint = Which of this machine's interfaces livemix accepts connections on. Only this machine keeps it off the network entirely; all interfaces makes it reachable from anywhere that can route here. Double-click to store nothing at all, which leaves whatever address livemix was started with.
-server-host-local = Only this machine
-server-host-any = All interfaces
-server-host-custom = Custom
+# The address menu (address_menu.rs), which is shared: the same list is what
+# picks the address browsers reach livemix at and the address UDP arrives on, so
+# these are not spelled `server-`.
+address-local = Only this machine
+address-any = All interfaces
+address-custom = Custom
 server-port = Port
 server-port-hint = Chosen automatically means the system picks a free port each time livemix starts, so nothing else on the machine can collide with it; and nothing can be bookmarked either, since the number is different every run. Set a fixed port to have an address that stays put.
 server-port-auto = Chosen automatically
