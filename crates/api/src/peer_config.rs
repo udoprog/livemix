@@ -52,6 +52,8 @@ struct Stored<'de> {
     #[musli(default, skip_encoding_if = is_default)]
     datagrams: Option<u16>,
     #[musli(default, skip_encoding_if = is_default)]
+    datagram_host: Option<&'de str>,
+    #[musli(default, skip_encoding_if = is_default)]
     jitter: u32,
 }
 
@@ -86,6 +88,22 @@ pub struct PeerConfig {
     /// What may feed it is settled over `/peer` — the socket that has already
     /// checked a key — and never here. See `livemix::network::datagram`.
     pub datagrams: Option<u16>,
+    /// Which address that socket is bound to, or `None` for every interface.
+    ///
+    /// `None` is what this always did and is still the right default: a peer
+    /// reaches this machine at whatever address it already dialled, and pinning
+    /// one interface refuses the others for no reason this end knows.
+    ///
+    /// It is worth being able to say otherwise on a machine that is on more than
+    /// one network and means to take signal on only one of them — a desk with a
+    /// stage LAN and a house wifi, where the wifi is not where a monitor mix
+    /// should be arriving. That is the same reason the web server's own address
+    /// can be pinned, and it is picked from the same menu.
+    ///
+    /// Stored as the host alone, in the form [`Bind::host`] takes: no brackets
+    /// around an IPv6 literal, since those belong to the text form rather than
+    /// to the address.
+    pub datagram_host: Option<String>,
     /// How many runs out of order an arriving stream will wait through.
     ///
     /// **The trade is latency against dropouts, and only the person listening
@@ -145,6 +163,7 @@ impl PeerConfig {
             name: stored.name.map(str::to_owned),
             machine: stored.machine,
             datagrams: stored.datagrams,
+            datagram_host: stored.datagram_host.map(str::to_owned),
             jitter: stored.jitter,
         })
     }
@@ -156,6 +175,7 @@ impl PeerConfig {
             name: self.name.as_deref(),
             machine: self.machine,
             datagrams: self.datagrams,
+            datagram_host: self.datagram_host.as_deref(),
             jitter: self.jitter,
         })
     }
@@ -219,11 +239,44 @@ mod tests {
             name: Some("stage left".to_owned()),
             machine: Some(MachineId::new(0x1f)),
             datagrams: Some(8141),
+            datagram_host: Some("192.168.1.10".to_owned()),
             jitter: 3,
         };
 
         let value = config.encode().unwrap();
         assert_eq!(PeerConfig::decode(&value), Some(config));
+    }
+
+    /// **A row written before there was an address to store still reads.**
+    ///
+    /// The field was added to a config that machines already have written down,
+    /// and it is written only when it is set, so every row stored by an older
+    /// build simply lacks it. Landing on `None` is what makes that row mean what
+    /// it always meant: take datagrams on every interface.
+    #[test]
+    fn a_row_without_an_address_takes_them_everywhere() {
+        let old = PeerConfig {
+            key: Some("hunter2".to_owned()),
+            name: None,
+            machine: None,
+            datagrams: Some(8141),
+            datagram_host: None,
+            jitter: 0,
+        };
+
+        let value = old.encode().unwrap();
+
+        let json = value.to_json().expect("a row");
+
+        assert!(
+            !json.contains("datagram-host"),
+            "an unset address is not written at all: {json}"
+        );
+
+        assert_eq!(
+            PeerConfig::decode(&value).and_then(|config| config.datagram_host),
+            None,
+        );
     }
 
     /// **A machine with no key refuses everybody**, including an offer of
@@ -245,6 +298,7 @@ mod tests {
             name: None,
             machine: None,
             datagrams: None,
+            datagram_host: None,
             jitter: 0,
         };
 

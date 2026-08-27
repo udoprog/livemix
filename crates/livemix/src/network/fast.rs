@@ -41,13 +41,37 @@ use super::datagram::{Datagram, MAX};
 /// A port that cannot be bound is reported and is **not** fatal. livemix carries
 /// signal without this, so a mixer that would not start because a second socket
 /// was in use would be a mixer refusing to run for the sake of an optimisation.
-pub(crate) async fn bind(port: Option<u16>) -> Option<Arc<UdpSocket>> {
+pub(crate) async fn bind(host: Option<&str>, port: Option<u16>) -> Option<Arc<UdpSocket>> {
     let port = port?;
 
-    // Both families, which is what the unspecified address means here: a peer
-    // reaches this machine at whatever address it already dialled, and pinning
-    // one family would refuse the other for no reason this end knows.
-    let address = SocketAddr::from(([0, 0, 0, 0], port));
+    // Unspecified unless somebody pinned an interface, which is what it always
+    // was: a peer reaches this machine at whatever address it already dialled,
+    // and pinning one would refuse the others for no reason this end knows.
+    //
+    // Somewhere to say otherwise, because a desk on a stage LAN and a house wifi
+    // both may mean to take signal on only one of them. Stored as text and
+    // parsed here rather than kept as a `SocketAddr`, for the reason the server's
+    // own address is: what is stored is what somebody typed, and an address this
+    // machine no longer has is a setting to be shown and corrected rather than
+    // one that could not be read back.
+    let address = match host {
+        Some(host) => match format!("{host}:{port}").parse::<SocketAddr>() {
+            Ok(address) => address,
+            Err(error) => {
+                // Not fatal, for the reason a port that will not bind is not:
+                // livemix carries signal without this. Falling back to every
+                // interface rather than to nothing, because the setting that is
+                // certainly still true is that somebody asked for datagrams.
+                tracing::warn!(
+                    %host,
+                    ?error,
+                    "Not an address datagrams can be taken on; taking them on every interface"
+                );
+                SocketAddr::from(([0, 0, 0, 0], port))
+            }
+        },
+        None => SocketAddr::from(([0, 0, 0, 0], port)),
+    };
 
     match UdpSocket::bind(address).await {
         Ok(socket) => {
@@ -269,6 +293,45 @@ mod tests {
     /// somebody's machine for a reason that has nothing to do with livemix. This
     /// binds a port the operating system picked, which is the version of that
     /// which cannot collide.
+    /// **A pinned interface is bound to, and a stored address this machine does
+    /// not have is not fatal.**
+    ///
+    /// The second half is the one worth a test. What is stored is what somebody
+    /// typed, and it travels with a database between machines, so an address
+    /// that was an interface *there* is ordinary rubbish *here*. livemix carries
+    /// signal without datagrams, so refusing to take them at all — or worse,
+    /// refusing to start — would be a mixer giving up the show over an
+    /// optimisation. It falls back to every interface, because the setting that
+    /// is certainly still true is that somebody asked for datagrams.
+    #[tokio::test]
+    async fn a_pinned_address_is_bound_and_a_bad_one_falls_back() {
+        let pinned = bind(Some("127.0.0.1"), Some(0))
+            .await
+            .expect("a socket on loopback");
+
+        assert_eq!(
+            pinned.local_addr().expect("an address").ip(),
+            std::net::Ipv4Addr::LOCALHOST,
+            "the stored interface is the one bound"
+        );
+
+        let fallback = bind(Some("not-an-address"), Some(0))
+            .await
+            .expect("a socket despite the address");
+
+        assert!(
+            fallback.local_addr().expect("an address").ip().is_unspecified(),
+            "an address this machine does not have falls back to every interface"
+        );
+
+        // And off is still off: an address without a port is not a machine that
+        // takes datagrams, because the port is what says whether this is on.
+        assert!(
+            bind(Some("127.0.0.1"), None).await.is_none(),
+            "a host alone does not turn datagrams on"
+        );
+    }
+
     #[tokio::test]
     async fn a_datagram_that_was_let_in_arrives() {
         let engine = Arc::new(Engine::default());
@@ -282,7 +345,7 @@ mod tests {
 
         let mut rx = engine.open_inbound(stream);
 
-        let socket = bind(Some(0)).await.expect("a socket on any port");
+        let socket = bind(None, Some(0)).await.expect("a socket on any port");
         let address = socket.local_addr().expect("an address");
 
         let reader = tokio::spawn(receive(socket, engine.clone()));

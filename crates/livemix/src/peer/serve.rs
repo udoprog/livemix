@@ -652,6 +652,7 @@ mod tests {
             name: None,
             machine: None,
             datagrams: None,
+            datagram_host: None,
             jitter: 0,
         }
     }

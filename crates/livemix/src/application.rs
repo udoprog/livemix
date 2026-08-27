@@ -831,7 +831,9 @@ where
         // Aborted with the run for the reason the links are: a socket still
         // reading after livemix has decided to stop is a process that will not
         // exit.
-        let _fast = crate::network::bind(shared.shared().peer_config().datagrams)
+        let peer_config = shared.shared().peer_config();
+
+        let _fast = crate::network::bind(peer_config.datagram_host.as_deref(), peer_config.datagrams)
             .await
             .map(|socket| {
                 let engine = engine.clone();

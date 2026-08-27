@@ -311,7 +311,7 @@ impl Machine {
     /// Must be called before joining, since where a machine takes datagrams is
     /// settled in one exchange as the link comes up.
     pub(crate) async fn take_datagrams(&mut self) -> Result<u16> {
-        let socket = crate::network::bind(Some(0))
+        let socket = crate::network::bind(None, Some(0))
             .await
             .context("binding a datagram socket")?;
 

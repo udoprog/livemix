@@ -268,6 +268,12 @@ pub(crate) enum Msg {
     /// Whether this machine takes signal over UDP, and so whether a port is
     /// open at all.
     SetDatagrams(bool),
+    /// Which address that socket is bound to, or every interface for an empty
+    /// one.
+    SetDatagramHost(String),
+    /// Open or put away the menu that address is picked from. The same menu the
+    /// Address page opens; see [`Msg::HostMenu`].
+    DatagramHostMenu(bool),
     /// Which port it takes them on, while it is taking them.
     ///
     /// Separate from [`Self::SetDatagrams`] because the two are asked in
@@ -496,6 +502,12 @@ pub(crate) struct Settings {
     host_menu: bool,
     /// The button that menu opens against.
     host_anchor: NodeRef,
+    /// The same two, for the address UDP is taken on. Separate rather than one
+    /// pair of fields shared: both menus can be reached from one surface, and a
+    /// single open flag would put the Address page's menu up against the UDP
+    /// setting's button.
+    datagram_host_menu: bool,
+    datagram_host_anchor: NodeRef,
     /// The UDP port to go back to when it is switched on again.
     ///
     /// The stored config spells "off" as no port at all, so the number is gone
@@ -634,6 +646,8 @@ impl Component for Settings {
             narrow: false,
             host_menu: false,
             host_anchor: NodeRef::default(),
+            datagram_host_menu: false,
+            datagram_host_anchor: NodeRef::default(),
             datagram_port: None,
             restarting: None,
             peer_draft: PeerDraft::default(),
@@ -1050,6 +1064,29 @@ impl Component for Settings {
                 }
 
                 changed
+            }
+            Msg::SetDatagramHost(host) => {
+                // An emptied field is every interface rather than nothing: that
+                // is the default this setting exists to move off, so giving the
+                // address up has somewhere to land.
+                let wanted = (!host.is_empty()).then_some(host);
+
+                self.edit_peer_config(|mine| {
+                    if mine.datagram_host == wanted {
+                        return false;
+                    }
+
+                    mine.datagram_host = wanted;
+                    true
+                })
+            }
+            Msg::DatagramHostMenu(open) => {
+                if self.datagram_host_menu == open {
+                    return false;
+                }
+
+                self.datagram_host_menu = open;
+                true
             }
             Msg::SetDatagramPort(port) => self.edit_peer_config(|mine| {
                 // Only while it is on: the field is disabled when it is off, so
@@ -2040,6 +2077,54 @@ impl Settings {
             )
         };
 
+        // Beside the port, and picked from the menu the Address page picks from:
+        // "which address does this machine listen on" is one question, and a
+        // person who has answered it once on this surface should not meet a
+        // second control shaped differently for the second socket.
+        let datagram_host = {
+            // Every interface unless somebody pinned one, which is what the
+            // stored `None` means and what the menu draws as picked.
+            let host = mine
+                .datagram_host
+                .clone()
+                .unwrap_or_else(|| api::Bind::ANY.to_owned());
+
+            let menu = self.datagram_host_menu.then(|| {
+                html! {
+                    <AddressMenu
+                        host={host.clone()}
+                        addresses={self.global.server().borrow().addresses.clone()}
+                        prompt={self.l10n.text("peers-udp-host")}
+                        anchor={self.datagram_host_anchor.clone()}
+                        test="peers-udp-host"
+                        on_pick={link.callback(Msg::SetDatagramHost)}
+                        on_close={link.callback(|()| Msg::DatagramHostMenu(false))}
+                    />
+                }
+            });
+
+            self.field(
+                "peers-udp-host",
+                "peers-udp-host-hint",
+                html! {
+                    <>
+                        <button
+                            ref={self.datagram_host_anchor.clone()}
+                            type="button"
+                            class="btn"
+                            data-test="peers-udp-host"
+                            disabled={!udp_on}
+                            onclick={link.callback(|_: MouseEvent| Msg::DatagramHostMenu(true))}
+                        >
+                            <span class="icon globe-alt" aria-hidden="true" />
+                            <span class="form-reading">{host}</span>
+                        </button>
+                        {menu}
+                    </>
+                },
+            )
+        };
+
         // Beside the port, because it is only worth setting where datagrams
         // are: nothing arrives out of order on the control socket, so a buffer
         // there would hold nothing and cost the holding.
@@ -2217,7 +2302,17 @@ impl Settings {
 
                 {own_key}
                 {datagrams}
+                {datagram_host}
                 {datagram_port}
+                // Under the two it is about, because it is the one thing here
+                // that surprises: the socket is bound as livemix starts, so a
+                // port or an address typed above does nothing visible until it
+                // is started again.
+                <Note
+                    class="form-wide"
+                    test="peers-udp-restart"
+                    text={self.l10n.text("peers-udp-restart")}
+                />
                 {jitter}
 
                 <div class="form-heading">{self.l10n.text("peers-joined")}</div>
