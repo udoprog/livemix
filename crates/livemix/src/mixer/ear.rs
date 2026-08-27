@@ -22,9 +22,30 @@
 //! attach ports — drains it. No thread and no queue: the two halves are on one
 //! thread, a wakeup apart.
 
+use std::time::Instant;
+
 use api::MidiDeviceId;
 
 use super::{Event, Events, PortIndex};
+
+/// Where the gap between hearing a control message and acting on one is
+/// reported, in microseconds.
+///
+/// **Its own target because it is a measurement rather than a diagnostic**, and
+/// because the question it answers -- is MIDI late, and which hop is it late in
+/// -- is asked while a desk is being played rather than while it is being
+/// debugged:
+///
+/// ```text
+/// RUST_LOG=livemix::midi_latency=debug livemix
+/// ```
+///
+/// What it times is the *second* hop only: the cycle copying into an [`Ear`],
+/// and the pass between cycles draining it. The first hop is PipeWire handing
+/// MIDI to the cycle at all, which is quantised to the graph's quantum and
+/// cannot be seen from in here -- so a small number from this is not a fast
+/// desk, it is a desk whose remaining delay is all in front of this point.
+pub(crate) const LATENCY_TARGET: &str = "livemix::midi_latency";
 
 /// One control surface's port, and what it has said this cycle.
 pub(crate) struct Ear {
@@ -41,6 +62,19 @@ pub(crate) struct Ear {
     /// them; nothing reads one, since a control message's moment is "this
     /// wakeup" and the control plane has no finer clock than that.
     events: Events,
+    /// When this cycle's first message arrived, if one has.
+    ///
+    /// **The first and not the last**, because what is being measured is how
+    /// long the oldest thing waiting has waited: a cycle that heard a burst is
+    /// one where the earliest message has been sitting longest, and it is the
+    /// one a hand is waiting on.
+    ///
+    /// A `clock_gettime` through the vDSO, taken only when a message actually
+    /// arrived and only once per cycle. That is a few tens of nanoseconds on a
+    /// cycle that heard something and nothing at all on the overwhelming
+    /// majority that did not -- no allocation and no lock, which is what the
+    /// audio thread requires of it.
+    heard_at: Option<Instant>,
 }
 
 impl Ear {
@@ -49,6 +83,7 @@ impl Ear {
             device,
             index,
             events: Events::default(),
+            heard_at: None,
         }
     }
 
@@ -58,11 +93,21 @@ impl Ear {
     #[inline]
     pub(crate) fn begin(&mut self) {
         self.events.begin();
+
+        // Dropped with the messages it was timing. A stamp kept across a cycle
+        // whose events were thrown away would be measured against a message
+        // nobody is going to act on, and would report a delay that never
+        // happened to anybody.
+        self.heard_at = None;
     }
 
     /// Take one message off the port.
     #[inline]
     pub(crate) fn hear(&mut self, event: Event<'_>) {
+        if self.heard_at.is_none() {
+            self.heard_at = Some(Instant::now());
+        }
+
         self.events.push(event);
     }
 
@@ -74,6 +119,18 @@ impl Ear {
     /// guessed at would be a fader moving for reasons nobody could reproduce.
     pub(crate) fn drain(&mut self, sink: &mut dyn FnMut(MidiDeviceId, &[u8])) {
         let device = self.device;
+
+        // **How long the oldest message waited between the cycle that heard it
+        // and this pass.** The second of MIDI's two hops, and the only one
+        // anything downstream can shorten; see [`LATENCY_TARGET`].
+        if let Some(heard_at) = self.heard_at.take() {
+            tracing::debug!(
+                target: LATENCY_TARGET,
+                device = ?device,
+                waited_us = heard_at.elapsed().as_micros() as u64,
+                "Heard in the cycle, acted on between cycles"
+            );
+        }
 
         for event in self.events.iter() {
             // **What arrived, before anything decides what to make of it.**
