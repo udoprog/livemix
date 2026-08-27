@@ -1382,6 +1382,19 @@ logs-folder-hint = Show the log files in a file browser, on the machine the serv
 
 midi-monitor-hint = Every MIDI message this desk is listening to, and what each control surface is doing now.
 midi-monitor-hint-detail = Grouped by the device it came from. The table is where each control stands; the list under it is the messages themselves, as they arrived. A knob that does nothing here is a knob livemix is not hearing at all, which is a different fault from one nothing is mapped to. This is the control surfaces only. A device in the Port role is a channel of the desk rather than something livemix listens to, so what it plays is mixed and none of it appears here however well it is working. To see whether a channel is receiving, read the MIDI meter on its own strip.
+# The device list at the head of the traffic window. What is *there*, as
+# against the traffic below it, which is what has *arrived*.
+midi-devices-title = Devices on this machine
+midi-devices-none = No MIDI hardware is visible to this machine at all, so there is nothing to connect.
+midi-devices-listening = Listening
+midi-devices-unplugged = Named, but not plugged in
+midi-devices-port = Played into a channel, so nothing from it is shown here
+midi-devices-gone = Retired
+midi-devices-restore = Restore
+midi-devices-restore-hint = Start listening to this device again, keeping the mappings already learned against it.
+midi-devices-connect = Connect
+midi-devices-connect-hint = Name this device as a control surface, so the desk starts listening to it.
+
 midi-monitor-silent = Nothing has sent anything yet. A device has to be named as a control surface on the MIDI settings page before this desk listens to it. A device in the Port role is played into a channel and is never shown here, so an empty window is not on its own a sign that nothing is arriving.
 midi-monitor-no-controls = Heard from, but nothing that names a control.
 midi-monitor-empty = No messages from this device yet.

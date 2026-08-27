@@ -45,8 +45,9 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::Note;
+use crate::components::midi_devices;
 use crate::l10n::{L10n, args};
-use crate::state::Listener;
+use crate::state::{Change, Listener};
 use crate::ui::Ticker;
 
 /// How often the traffic is asked for, in milliseconds.
@@ -99,6 +100,16 @@ pub(crate) enum Msg {
     SetFollow(bool),
     /// The list was scrolled, which is the other half of the same answer.
     Scrolled,
+    /// Something the device list reads has moved: the graph, or a stored row.
+    Changed,
+    /// Name a device the graph is offering, so the desk starts listening to it.
+    Connect(api::Rule),
+    /// Bring a retired device back, which is *not* adding it again: the
+    /// identifier is what its mappings name, and adding would mint a new one.
+    Restore(api::MidiDeviceId),
+    /// A config row moved that this window does not read. A message rather than
+    /// a filtered listener because a [`Callback`] has to answer with one.
+    Ignore,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -111,6 +122,12 @@ pub(crate) struct MidiMonitor {
     _l10n_handle: ContextHandle<L10n>,
     /// Held because dropping a listener is how you stop watching.
     _connection: Listener<()>,
+    /// The device list is a reading of the graph and of the stored rows, so it
+    /// has to redraw when either moves. Ports and graph for what is *there*,
+    /// config for what has been *named*.
+    _ports: Listener<Change<api::PortId>>,
+    _graph: Listener<()>,
+    _config: Listener<Change<api::ConfigKey>>,
     /// The traffic as it has been handed over, oldest first.
     events: VecDeque<api::MidiEvent>,
     /// Every source and what it is doing, as the server last folded it.
@@ -149,6 +166,21 @@ impl Component for MidiMonitor {
 
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
 
+        let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
+        let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
+
+        // Only the device rows, because every other config write on the desk
+        // would redraw this window for nothing. `Change::All` is everything
+        // restated at once, which the list has to read again whatever it holds.
+        let _config =
+            global.on_config(
+                ctx.link()
+                    .callback(|change: Change<api::ConfigKey>| match &change {
+                        Change::One(key) if api::MidiDevice::id_of(key).is_none() => Msg::Ignore,
+                        _ => Msg::Changed,
+                    }),
+            );
+
         let ticker = Ticker::every(ctx, POLL_MS, || Msg::Poll);
 
         // Opened rather than waited a tick for: what a reader wants first is
@@ -162,6 +194,9 @@ impl Component for MidiMonitor {
             l10n,
             _l10n_handle,
             _connection,
+            _ports,
+            _graph,
+            _config,
             events: VecDeque::new(),
             sources: Vec::new(),
             after: 0,
@@ -258,6 +293,15 @@ impl Component for MidiMonitor {
                 self.follow = follow;
                 true
             }
+            Msg::Changed => true,
+            Msg::Ignore => false,
+            Msg::Connect(rule) => {
+                midi_devices::add(&self.global, rule);
+                // The write comes back as a config change and redraws then, so
+                // saying yes here would draw the list once against the old rows.
+                false
+            }
+            Msg::Restore(id) => midi_devices::retire(&self.global, id, false),
         }
     }
 
@@ -359,6 +403,8 @@ impl Component for MidiMonitor {
                     text={self.l10n.text("midi-monitor-hint")}
                     detail={self.l10n.text("midi-monitor-hint-detail")}
                 />
+
+                {self.device_list(ctx)}
 
                 <div class="midi-sources" data-test="midi-sources">
                     {sources}
@@ -532,6 +578,133 @@ impl MidiMonitor {
                 </button>
 
                 <div class="midi-controls">{controls}</div>
+            </div>
+        }
+    }
+
+    /// Every MIDI device the desk can see, and what each of them is doing.
+    ///
+    /// **An empty traffic window has four readings and the page could not tell
+    /// them apart.** Nothing connected, the wrong role, a device that is not
+    /// plugged in, or a surface that is named and silent -- only the last is a
+    /// fault, and until this list existed all four drew the same blank. The
+    /// window said what has *arrived*; this says what is *there*, which is the
+    /// half that makes the blank legible.
+    ///
+    /// **Retired is not unplugged and they are drawn apart.** A rule matching
+    /// nothing is a device somebody has switched off or unplugged, and it is
+    /// expected back; `gone` is a choice that persists. Collapsing them would
+    /// make pressing remove indistinguishable from pulling a cable, which is
+    /// the confusion the retirement work exists to end.
+    ///
+    /// **A retired device is restored, never re-offered.** Adding mints a fresh
+    /// identifier and the mappings name the old one, which is the whole bug this
+    /// window sits downstream of; [`midi_devices::unclaimed`] matches retired
+    /// rows on purpose so the hardware cannot be offered twice.
+    fn device_list(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
+        let devices = midi_devices::devices(&self.global);
+        let offers = midi_devices::offers_of(&self.global);
+
+        let named = devices
+            .iter()
+            .map(|(id, device)| {
+                let id = *id;
+                let present = offers.iter().any(|offer| offer.matched(&device.rule));
+
+                // Order matters: a retired device is retired whether or not its
+                // cable is in, and a device in the Port role is one this window
+                // will never show however well it is working.
+                let (state, hint) = if device.gone {
+                    ("gone", "midi-devices-gone")
+                } else if !present {
+                    ("unplugged", "midi-devices-unplugged")
+                } else if device.role != api::MidiRole::Surface {
+                    ("port", "midi-devices-port")
+                } else {
+                    ("listening", "midi-devices-listening")
+                };
+
+                let action = device.gone.then(|| {
+                    let onclick = link.callback(move |_: MouseEvent| Msg::Restore(id));
+
+                    html! {
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="midi-devices-restore"
+                            title={self.l10n.text("midi-devices-restore-hint")}
+                            {onclick}
+                        >
+                            {self.l10n.text("midi-devices-restore")}
+                        </button>
+                    }
+                });
+
+                html! {
+                    <div
+                        class="form-field"
+                        data-test="midi-devices-row"
+                        data-state={state}
+                        key={id.to_string()}
+                    >
+                        <span class="form-label">{device.label(id)}</span>
+                        <span class="form-value">
+                            <span class="form-hint">{self.l10n.text(hint)}</span>
+                            {action}
+                        </span>
+                    </div>
+                }
+            })
+            .collect::<Html>();
+
+        let offered = midi_devices::unclaimed(&offers, &devices)
+            .into_iter()
+            .map(|offer| {
+                // `None` is something the graph gives nothing stable to write a
+                // rule against. Offered unpressable rather than left out, which
+                // is the settings page's reasoning: what is on the machine is
+                // what the list is for.
+                let onclick = offer
+                    .rule
+                    .clone()
+                    .map(|rule| link.callback(move |_: MouseEvent| Msg::Connect(rule.clone())));
+
+                html! {
+                    <div class="form-field" data-test="midi-devices-offer">
+                        <span class="form-label">{offer.label.clone()}</span>
+                        <span class="form-value">
+                            <button
+                                type="button"
+                                class="btn"
+                                data-test="midi-devices-connect"
+                                disabled={onclick.is_none()}
+                                title={self.l10n.text("midi-devices-connect-hint")}
+                                onclick={onclick.unwrap_or_else(Callback::noop)}
+                            >
+                                {self.l10n.text("midi-devices-connect")}
+                            </button>
+                        </span>
+                    </div>
+                }
+            })
+            .collect::<Html>();
+
+        let empty = devices.is_empty() && offers.is_empty();
+
+        html! {
+            <div class="midi-devices" data-test="midi-devices">
+                <h3 class="form-heading">{self.l10n.text("midi-devices-title")}</h3>
+
+                if empty {
+                    <p class="config-empty" data-test="midi-devices-none">
+                        {self.l10n.text("midi-devices-none")}
+                    </p>
+                } else {
+                    {named}
+                    {offered}
+                }
             </div>
         }
     }
