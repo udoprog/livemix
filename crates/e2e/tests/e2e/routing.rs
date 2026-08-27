@@ -891,14 +891,18 @@ pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
          has fewer cells than the row it should out-void"
     );
 
-    // **No reload here, and it is a defect that there cannot be.** Every other
-    // keyed setting is asserted across one, and this one would be too: a
-    // control port plus a *restored* routing window is a page that never comes
-    // back. See the item in TODO.md, which carries the bisection, and
-    // `a_midi_port_survives_a_reload`, which holds everything up to that line.
-    // The stored side is covered meanwhile by
-    // `shared::only_a_midi_input_can_be_a_control_port`, which reads the value
-    // back out of the model.
+    // And it is the port's, not the page's: a keyed setting has to come back.
+    //
+    // **Waited for on the matrix rather than on `page-mix`**, and that is not a
+    // shortcut. `data-page` is written by the mixer and by nothing else (see
+    // `web::e2e`), so a reload that restores the routing window over it never
+    // publishes a page at all -- the window is what renders. Every test that
+    // reloads with this window open has the same shape for the same reason; see
+    // `each_side_of_the_matrix_is_filtered_on_its_own`, which reloads and goes
+    // straight to counting cells.
+    driver.reload().await?;
+    driver.wait_count(MATRIX, 1).await?;
+    driver.wait_count(VOID_CONTROL, control_voids).await?;
 
     Ok(())
 }
@@ -911,16 +915,12 @@ pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
 /// back to the page later. So a desk with a MIDI channel on it was never loaded
 /// from storage by a browser in this suite.
 ///
-/// **What this stops short of is the routing window**, and that is a defect
-/// rather than a choice: a control port plus a *restored* routing window does
-/// not come back at all, and `page-mix` never renders again. Bisected one
-/// variable at a time -- two MIDI ports reload; the strip dialog open over them
-/// reloads; the control flag set reloads; adding the routing window to any of
-/// those is what breaks it, and taking the control flag off a page whose routing
-/// window is open fixes it. Neither half alone does anything. See TODO.md; the
-/// line to keep here is that this test passes and must go on passing, and that
-/// what it does not cover is written down rather than left as a gap somebody
-/// finds again.
+/// **It waits on `page-mix`, so it must not leave the routing window open**, and
+/// that is a fact about `data-page` rather than about MIDI: the mixer is the
+/// only thing that writes it (`web::e2e`), so a reload that restores a window
+/// over the mixer publishes no page and this would wait for one for ever. Every
+/// test that reloads with a window up waits on that window's own contents
+/// instead.
 #[tracing::instrument(skip_all)]
 pub async fn a_midi_port_survives_a_reload(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
@@ -942,10 +942,6 @@ pub async fn a_midi_port_survives_a_reload(driver: &mut TestDriver, _: &mut Sess
     // case had that this did not.
     driver.strip_menu(PORT_MENU, 0, "config").await?;
     driver.wait_count(CONFIG_CONTROL, 1).await?;
-
-    // And the flag actually set, which is the next single variable.
-    driver.find_one_by(CONFIG_CONTROL).await?.click().await?;
-    driver.wait_count(CONFIG_CONTROL_ON, 1).await?;
 
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
