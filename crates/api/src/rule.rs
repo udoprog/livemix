@@ -281,6 +281,34 @@ impl Rule {
         }
     }
 
+    /// What this rule says one property must be, where it says so exactly.
+    ///
+    /// **A sample and not the answer**, which is why it is named for the
+    /// predicate rather than for the property: a rule is a boolean expression,
+    /// so a property may be named by several of its branches or by none, and
+    /// under an `any` the branches are alternatives rather than facts. The
+    /// first one found is returned, in the order the rule is written.
+    ///
+    /// What it is for is *reading a rule back as a name* — the settings page
+    /// writes `node.name = "Midi-Bridge" and port.alias = "Minilab3:…"`, and a
+    /// window listing that device has to call it something. Anything that needs
+    /// to know what a rule actually matches asks [`Rule::is_match`] with the
+    /// object in hand.
+    pub fn equals_of(&self, property: &str) -> Option<&str> {
+        match self {
+            Rule::All { rules } | Rule::Any { rules } => {
+                rules.iter().find_map(|rule| rule.equals_of(property))
+            }
+            Rule::Equals {
+                property: named,
+                value,
+            } if named == property => Some(value.as_str()),
+            // Not under a negation: what a rule says a property is *not* is not
+            // a name for anything.
+            _ => None,
+        }
+    }
+
     /// Put a tree into the shape the constructors build.
     ///
     /// Only decoding produces a tree that might not already be in it: a stored

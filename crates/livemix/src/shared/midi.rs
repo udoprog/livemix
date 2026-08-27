@@ -92,6 +92,13 @@ impl SharedState<'_> {
     /// great many messages that no mapping wants — so the cheap questions are
     /// asked first: is anything learning, and does any mapping listen for this.
     pub(crate) fn on_midi_message(&self, device: MidiDeviceId, data: &[u8]) {
+        // Written down before it is acted on, for the reason it is passed on
+        // before it is acted on: what the monitor is asked is what *arrived*,
+        // and a message that matched no mapping — or that arrived while the
+        // desk was learning, and was deliberately not applied — is exactly the
+        // one somebody has the window open to find. See `super::monitor`.
+        self.note_midi(device, data);
+
         // Passed on before it is acted on, and passed on whatever this desk
         // makes of it: what a subscriber wants is what the *device* said, and a
         // message this desk has no mapping for is one the machine over there

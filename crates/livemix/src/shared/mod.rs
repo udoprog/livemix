@@ -49,6 +49,14 @@ mod control;
 )]
 mod midi;
 
+// Everything those messages *were*, kept so that a surface which does nothing
+// can be told from one nobody named. Beside `midi` rather than inside it,
+// because that module is about acting on a message and this one is about
+// remembering it — and unlike that one it is reached by the web server on every
+// platform, so it carries no "only a graph has an ear" gate.
+mod monitor;
+pub(crate) use self::monitor::Monitor;
+
 // Who this machine lets in, which is a fact about the machine and so lives with
 // the rest of them rather than in the socket that checks it.
 mod peer;

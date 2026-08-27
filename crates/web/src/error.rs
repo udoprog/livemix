@@ -113,6 +113,8 @@ pub(crate) enum Message {
     Importing,
     #[display("Reading the log")]
     ReadingLogs,
+    #[display("Reading MIDI traffic")]
+    ReadingMidi,
 }
 
 impl Message {
@@ -139,6 +141,7 @@ impl Message {
             Message::ForcingQuantum => "err-forcing-quantum",
             Message::Importing => "err-importing",
             Message::ReadingLogs => "err-reading-logs",
+            Message::ReadingMidi => "err-reading-midi",
         }
     }
 }

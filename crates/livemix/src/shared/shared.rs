@@ -264,6 +264,7 @@ impl Shared {
                 heard: broadcast::Sender::new(256),
                 telling: broadcast::Sender::new(256),
                 told: Mutex::new(Vec::new()),
+                monitor: Mutex::new(super::Monitor::new()),
                 plugins: Mutex::new(plugins),
                 analyzer_views: Mutex::new(HashMap::new()),
                 plugin_out_views: Mutex::new(HashMap::new()),
@@ -577,6 +578,12 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn on_heard(&self) -> broadcast::Receiver<(api::MidiDeviceId, Arc<[u8]>)> {
         self.inner.heard.subscribe()
+    }
+
+    /// Everything this desk's devices have said; see `super::monitor`.
+    #[inline]
+    pub(crate) fn inner_monitor(&self) -> &Mutex<super::Monitor> {
+        &self.inner.monitor
     }
 
     /// Pass one message on to whatever links are listening.
@@ -5559,6 +5566,13 @@ pub(super) struct Inner {
     /// pass that owns the mouths. Bounded, and the oldest goes first — a link
     /// that got ahead of the desk is telling a fader where it *was*.
     told: Mutex<Vec<(api::MidiDeviceId, Vec<u8>)>>,
+    /// Everything this desk's devices have said, kept for somebody to look at.
+    ///
+    /// Not part of the model and never persisted — it is a *record of a run*,
+    /// like the log's ring, and a desk that came back believing a knob was
+    /// still where it was left would be inventing hardware. See
+    /// `super::monitor`.
+    monitor: Mutex<super::Monitor>,
     // Plugin chains, keyed by what they are attached to. Each host's chain is
     // kept in processing order.
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,

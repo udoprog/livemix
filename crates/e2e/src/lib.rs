@@ -1533,6 +1533,10 @@ impl Session {
                 Vec::new()
             })
             .with_graph(nodes, ports)
+            .with_midi(match setup.midi {
+                true => Self::midi(),
+                false => Vec::new(),
+            })
             .with_tracks_dir(TRACKS)
             .with_storage(livemix::storage::Memory::new())
             // Built once for the whole run, so what is under test is the
@@ -1726,6 +1730,41 @@ impl Session {
         }
 
         (vec![node], ports)
+    }
+
+    /// The two devices [`Session::midi`] speaks as.
+    ///
+    /// Bare identifiers, and deliberately: a device is *named* by a row on the
+    /// settings page, and a desk that has heard from one it was never told
+    /// about draws it by what it is keyed by. That is the honest state for a
+    /// fixture that seeds traffic and no configuration — and it is what the
+    /// window has to survive, since it is also what a device deleted mid-run
+    /// leaves behind.
+    pub const KEYS: api::MidiDeviceId = api::MidiDeviceId::new(0x11);
+    pub const PADS: api::MidiDeviceId = api::MidiDeviceId::new(0x22);
+
+    /// What two surfaces would have sent, in the order they sent it.
+    ///
+    /// A knob swept, a key struck and let go, and one message from a second
+    /// device — which is what makes the grouping provable rather than assumed:
+    /// one source is a window that would look right however the messages were
+    /// filed.
+    fn midi() -> Vec<(api::MidiDeviceId, Vec<u8>)> {
+        let mut out = Vec::new();
+
+        // Controller 7 on channel 1, swept up. The last of them is where the
+        // live table has to show it.
+        for value in [10, 40, 100] {
+            out.push((Self::KEYS, vec![0xb0, 7, value]));
+        }
+
+        // A key struck and released, so that "held" has both answers in one
+        // fixture: the note ends up not held, and the pad below it does.
+        out.push((Self::KEYS, vec![0x90, 60, 96]));
+        out.push((Self::KEYS, vec![0x80, 60, 0]));
+
+        out.push((Self::PADS, vec![0x91, 36, 127]));
+        out
     }
 
     /// Where the browser is pointed for this session.

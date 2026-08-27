@@ -2558,6 +2558,17 @@ impl ws::Handler for MyHandler {
                 // without shared state being touched at all.
                 outgoing.write(crate::logging::since(request.after));
             }
+            api::Request::MidiMonitor => {
+                let Some(request) = incoming.read::<api::MidiMonitorRequest>() else {
+                    return Ok(());
+                };
+
+                // Asked for rather than broadcast, like the log above it and
+                // unlike the model: a surface running a clock is forty messages
+                // a second, and pushing those to every connected browser to be
+                // dropped is the wire carrying a diagnostic nothing asked for.
+                outgoing.write(shared.midi_monitor(request.after));
+            }
             api::Request::AddGraphLink => {
                 let Some(request) = incoming.read::<api::AddGraphLinkRequest>() else {
                     return Ok(());

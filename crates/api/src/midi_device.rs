@@ -32,6 +32,26 @@ use crate::{ConfigField, ConfigKey, ConfigScope, MidiDeviceId, Rule, Value, Valu
 /// has misread is one sending a mixer messages nobody asked for.
 const VERSION: u32 = 1;
 
+/// The two properties a device is named by, where it was named from the graph.
+const PORT_ALIAS: &str = "port.alias";
+const NODE_NAME: &str = "node.name";
+
+/// The half of a `port.alias` before the colon, which is what a bridged device
+/// is called.
+///
+/// PipeWire's ALSA sequencer bridge writes `<client>:<port>` — so `Minilab3` out
+/// of `Minilab3:Minilab3 MIDI` — and on a machine where every MIDI device hangs
+/// off one bridge node that client half is the only place a device's own name is
+/// written down at all.
+///
+/// `None` for an alias not in that form, rather than a guess: the caller has
+/// something else to fall back to, and half of a name that was never two halves
+/// is worse than the whole of one.
+pub fn client_of(alias: &str) -> Option<&str> {
+    let (client, _) = alias.split_once(':')?;
+    (!client.is_empty()).then_some(client)
+}
+
 /// What livemix does with what a device sends.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, name_all = "kebab-case")]
@@ -203,6 +223,41 @@ impl MidiDevice {
             feedback: stored.feedback,
             advertise: stored.advertise,
         })
+    }
+
+    /// What to call this device, wherever one is named without the graph in
+    /// hand.
+    ///
+    /// **Three answers, in the order they are worth having.** What somebody
+    /// called it, else what the rule that names it says it is, else the
+    /// identifier — which is not a name at all and reads like what it is, but a
+    /// row with nothing in it is worse.
+    ///
+    /// The middle one is the whole reason this exists. A device added from the
+    /// settings page is stored *unnamed*: the page draws what the graph is
+    /// calling it, so a copy in the row would be a second name to keep in step
+    /// with the first. Every other window is elsewhere — the mapping list, the
+    /// monitor — and reading the rule is what lets them say *Minilab3* instead
+    /// of an identifier nobody can look up.
+    ///
+    /// [`PORT_ALIAS`] first, because it is the more specific of the two: on a
+    /// machine where a node is a bridge carrying every MIDI device on it (see
+    /// `web`'s `midi_offers`), the node's name is the *bridge's* and naming
+    /// three keyboards after it is three rows called `Midi-Bridge`.
+    pub fn label(&self, id: MidiDeviceId) -> String {
+        if let Some(name) = &self.name {
+            return name.clone();
+        }
+
+        if let Some(alias) = self.rule.equals_of(PORT_ALIAS) {
+            return client_of(alias).unwrap_or(alias).to_owned();
+        }
+
+        if let Some(name) = self.rule.equals_of(NODE_NAME) {
+            return name.to_owned();
+        }
+
+        id.to_string()
     }
 
     pub fn encode(&self) -> Option<Value> {

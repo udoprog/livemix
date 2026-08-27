@@ -133,6 +133,138 @@ pub async fn the_control_being_learned_is_the_one_that_is_marked(
     Ok(())
 }
 
+/// The traffic window: the toolbar row that opens it, the live table at the top
+/// and the log at the bottom.
+const TRAFFIC_ENTRY: &str = "toolbar-midi-monitor";
+const TRAFFIC_WINDOW: &str = "[data-window='midi-monitor']";
+const SOURCE: &str = "[data-test='midi-source']";
+const SOURCE_ONLY: &str = "[data-test='midi-source-only']";
+const CONTROL: &str = "[data-test='midi-control']";
+const LINE: &str = "[data-test='midi-line']";
+const SILENT: &str = "[data-test='midi-monitor-silent']";
+const ALL: &str = "[data-test='midi-monitor-all']";
+
+/// **A desk nobody has told about a device has heard nothing**, and says so
+/// rather than drawing an empty table: the window opens on a fresh mixer and
+/// the sentence it shows is the one that says what to do about it.
+#[tracing::instrument(skip_all)]
+pub async fn the_traffic_window_says_when_nothing_has_been_heard(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRAFFIC_ENTRY).await?;
+    driver.wait_count(TRAFFIC_WINDOW, 1).await?;
+
+    driver.wait_count(SILENT, 1).await?;
+    driver.wait_count(SOURCE, 0).await?;
+    driver.wait_count(LINE, 0).await?;
+
+    driver.snapshot("midi-traffic-empty").await?;
+
+    Ok(())
+}
+
+/// **Every message, grouped by the device that sent it, and where each control
+/// stands now.**
+///
+/// The whole of what the window is for, in the one arrangement that can prove
+/// it: two surfaces, so a window that filed everything under one source would
+/// fail here where it would look right with one. The traffic is seeded
+/// (`harness::Setup::midi`) because a message arrives on an ear a graph backend
+/// stands up, and this suite runs without one.
+#[tracing::instrument(skip_all)]
+pub async fn traffic_is_grouped_by_the_device_that_sent_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRAFFIC_ENTRY).await?;
+
+    // Two devices sent something, so there are two groups — and never the one
+    // group a window that ignored the source would draw.
+    driver.wait_count(SOURCE, 2).await?;
+
+    // Every message is in the log, in the order it arrived.
+    driver.wait_count(LINE, 6).await?;
+
+    // And the live table is the *fold* of them: six messages, three controls.
+    // The knob was swept three times and is one row, at where it ended up.
+    //
+    // **In control order and not in the order they were touched** — channel,
+    // then kind, then number — which is what keeps a table readable while
+    // somebody is playing: rows that sorted by recency would shuffle under the
+    // eye of the person reading a value off one. So the key comes before the
+    // knob here although it was turned first.
+    driver
+        .wait_texts(
+            "[data-test='midi-control'] .midi-control-name",
+            ["Ch 1 · Note 60", "Ch 1 · CC 7", "Ch 2 · Note 36"],
+        )
+        .await?;
+
+    driver
+        .wait_texts(
+            "[data-test='midi-control'] .midi-control-value",
+            ["0", "100", "127"],
+        )
+        .await?;
+
+    // A key that is down says so, and one that was let go does not. Both are in
+    // the fixture, so this is the difference and not the default.
+    let mut answers = Vec::new();
+
+    for control in driver.find_all(By::Css(CONTROL)).await? {
+        answers.push(control.attr("data-held").await?);
+    }
+
+    ensure!(
+        answers == ["false", "false", "true"],
+        "the table says {answers:?} about what is held"
+    );
+
+    driver.snapshot("midi-traffic").await?;
+
+    Ok(())
+}
+
+/// **Pressing a source narrows the log to it**, which is the other half of
+/// grouping: the table above is per device, and the list below is one stream
+/// until somebody asks it not to be.
+///
+/// One log rather than a log per source, because the question a log answers is
+/// usually about order — and two lists side by side is exactly where order
+/// between devices is invisible.
+#[tracing::instrument(skip_all)]
+pub async fn the_log_narrows_to_one_source_and_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRAFFIC_ENTRY).await?;
+    driver.wait_count(LINE, 6).await?;
+
+    // The second device sent one message of the six. Sources are drawn in name
+    // order, and with nothing named that is identifier order — so the fixture's
+    // second identifier is the second row.
+    driver.press_nth(SOURCE_ONLY, 1).await?;
+    driver.wait_count(LINE, 1).await?;
+
+    // The press is a toggle, and the bar says the same thing a second way: a
+    // narrowing whose only way off is the row that set it is one somebody has
+    // to go back up for.
+    driver.press_nth(SOURCE_ONLY, 1).await?;
+    driver.wait_count(LINE, 6).await?;
+
+    driver.press_nth(SOURCE_ONLY, 0).await?;
+    driver.wait_count(LINE, 5).await?;
+
+    driver.find_one_by(ALL).await?.click().await?;
+    driver.wait_count(LINE, 6).await?;
+
+    Ok(())
+}
+
 /// The MIDI tab of the settings window: what the graph is offering, the press
 /// that names one of them, and the rows of what has been named.
 const MIDI_TAB: &str = "[data-test='settings-tab-midi']";

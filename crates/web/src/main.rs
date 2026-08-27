@@ -3436,6 +3436,16 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                         // chose and no cell shows.
                         {window_entry(WindowKind::Midi, "window-midi", "toolbar-midi")}
 
+                        // And what the surfaces are actually sending, which is
+                        // the other half of that question: the row above says
+                        // what livemix listens for, and a knob that does
+                        // nothing is answered by neither of them alone.
+                        {window_entry(
+                            WindowKind::MidiMonitor,
+                            "window-midi-monitor",
+                            "toolbar-midi-monitor",
+                        )}
+
                         // **The one row here that is not a window.** Help is
                         // drawn over the workspace rather than docked in it, so
                         // there is nothing to toggle and nothing to mark as

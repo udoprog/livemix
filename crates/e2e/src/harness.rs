@@ -95,6 +95,13 @@ pub struct Setup {
     /// the inspector and the list of MIDI devices are each a reading of an empty
     /// map unless something is put there. See `Session::graph`.
     pub graph: bool,
+    /// Start with two control surfaces having already sent something.
+    ///
+    /// The third fixture nothing in the browser can produce: a MIDI message
+    /// arrives on an ear a graph backend stands up, and a session here runs
+    /// `without_audio`. Without it the traffic window is a reading of an empty
+    /// record however wrong it is. See `Session::midi`.
+    pub midi: bool,
     /// Start a *second* livemix beside this one, so the test can join the two.
     ///
     /// **A whole server rather than a stub**, because what is being tested is

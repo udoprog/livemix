@@ -1159,6 +1159,7 @@ toolbar-inspector = Show what the graph publishes: every node, its ports, and th
 toolbar-raw = Show what livemix has actually stored, key by key
 toolbar-logs = Show what the server has been logging, as it logs it
 toolbar-midi = Show every MIDI mapping: which knob moves which control
+toolbar-midi-monitor = Show what the control surfaces are actually sending, as they send it
 # The mapping window. What a row says, and the two fields it lets you correct.
 midi-mappings-hint = Every MIDI mapping this desk holds.
 midi-mappings-hint-detail = Learning binds a control to whatever a surface sends next, and never says which message it picked. This is where that can be read, and where a mapping that answers to the wrong knob can be cleared.
@@ -1211,6 +1212,7 @@ window-raw-recording = recording { $id }
 window-raw-open = Show what is actually stored
 window-logs = Log
 window-midi = MIDI mappings
+window-midi-monitor = MIDI traffic
 window-session = Session
 window-session-target = Session: { $name }
 window-fx-port = { $direction }: { $name }
@@ -1361,6 +1363,35 @@ logs-follow-hint = Stay at the foot of the log as lines arrive. Scrolling away s
 logs-folder = Open folder
 logs-folder-hint = Show the log files in a file browser, on the machine the server is running on
 
+## The MIDI traffic window (midi_monitor.rs)
+##
+## Two halves: what every source is doing now, and every message it has sent.
+
+midi-monitor-hint = Every MIDI message this desk has received, and what each device is doing now.
+midi-monitor-hint-detail = Grouped by the device it came from. The table is where each control stands; the list under it is the messages themselves, as they arrived. A knob that does nothing here is a knob livemix is not hearing at all, which is a different fault from one nothing is mapped to.
+midi-monitor-silent = Nothing has sent anything yet. A device has to be named on the MIDI settings page before this desk listens to it.
+midi-monitor-no-controls = Heard from, but nothing that names a control.
+midi-monitor-empty = No messages from this device yet.
+midi-monitor-count = Showing { $shown } of { $kept } messages
+midi-monitor-missed = { $missed } earlier messages are no longer kept.
+midi-monitor-source-count = { $count } messages
+midi-monitor-only-hint = Show only this device's messages in the list below. Press again to show all of them.
+midi-monitor-all = All devices
+midi-monitor-all-hint = Stop narrowing the list to one device
+midi-monitor-follow = Follow
+midi-monitor-follow-hint = Stay at the foot of the list as messages arrive. Scrolling away stops it; scrolling back to the bottom starts it again.
+midi-monitor-system = System message { $status }
+midi-monitor-unreadable = Not MIDI 1.0
+
+# How one control is named: the channel as a person's manual counts it, then
+# what the control is.
+midi-control-controller = Ch { $channel } · CC { $number }
+midi-control-note = Ch { $channel } · Note { $number }
+midi-control-aftertouch = Ch { $channel } · Touch { $number }
+midi-control-pressure = Ch { $channel } · Pressure
+midi-control-bend = Ch { $channel } · Bend
+midi-control-program = Ch { $channel } · Program
+
 ## Patchbay toggles (toggle.rs)
 
 toggle-by-rule = Connected by a rule that names other ports too. Open the rules to change it.
@@ -1413,6 +1444,7 @@ err-updating-session = Updating session
 err-forcing-quantum = Setting the graph quantum
 err-importing = Importing a take
 err-reading-logs = Reading the log
+err-reading-midi = Reading MIDI traffic
 tracks-snap = Land on the playhead, on takes, and on the grid
 tracks-grid = Grid
 tracks-grid-none-hint = Nothing to land on but the playhead and other takes

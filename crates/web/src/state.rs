@@ -5195,6 +5195,49 @@ impl Global {
         });
     }
 
+    /// Ask for whatever the desk's devices have sent since `after`, and what
+    /// each of them is doing now.
+    ///
+    /// The log's own shape, one request for both halves; see
+    /// [`api::MidiMonitorRequest`]. Nothing here is kept in the model either:
+    /// what a monitor holds belongs to the window reading it.
+    pub(crate) fn midi_monitor(&self, after: u64, on_midi: Callback<api::MidiMonitorResponse>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::MidiMonitorRequest { after })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::MidiMonitorResponse>())
+                        {
+                            Ok(response) => on_midi.emit(response),
+                            Err(error) => {
+                                state.errors.emit(Error::new(Message::ReadingMidi, error))
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Store one of an effect's parameters, applying it here as it goes.
     ///
     /// The local write is the point. A gesture is often several edits computed

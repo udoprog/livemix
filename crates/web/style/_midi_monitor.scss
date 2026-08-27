@@ -1,0 +1,234 @@
+@use 'variables' as *;
+@use 'mixins' as *;
+
+// What the surfaces are sending: a table of where every control stands, over a
+// list of the messages themselves.
+//
+// The same frame the log window uses — it fills the window and the list scrolls
+// inside itself rather than scrolling the panel, so the bar that says what is in
+// the list does not scroll away from it.
+.midi-monitor-page {
+    height: 100%;
+    min-height: 0;
+}
+
+// **The live half, and it is the half that must not reflow.** Somebody watching
+// this is turning a knob with one hand and looking for the row that moves, so
+// the sources sit in a grid that grows across before it grows down: a column
+// that re-wrapped every time a surface touched a new control would move the row
+// being watched out from under the eye.
+.midi-sources {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+    gap: $padding;
+
+    // Bounded, and scrolls within itself. A surface that has swept every
+    // controller it has is a hundred rows, and a table that pushed the message
+    // list off the bottom of the window would cost the half of the window that
+    // says *why*.
+    max-height: 40%;
+    overflow: auto;
+}
+
+.midi-source {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-xs;
+    min-width: 0;
+}
+
+// The head is the press that narrows the list, so it is a button — but one
+// shaped like a heading, since what it says is what this group *is*.
+.midi-source-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: $padding;
+
+    padding: $padding-xs $padding-sm;
+    border: $ring-width solid transparent;
+    border-radius: $border-radius-sm;
+    background: none;
+    color: $text-color;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+        background: $hover-color;
+    }
+
+    // Narrowed to this one, which is a state and not a hover: the list below is
+    // showing this device and nothing else, and the row that says so has to go
+    // on saying it while the pointer is somewhere else.
+    &.active {
+        border-color: $primary-color;
+        background: $hover-color;
+    }
+}
+
+.midi-source-name {
+    font-weight: bold;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.midi-source-count {
+    color: $hint-color;
+    font-size: $font-size-xs;
+    white-space: nowrap;
+}
+
+.midi-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+// One control: what it is, where it is, and a bar drawing the same number.
+//
+// **The columns are fixed and the bar takes the rest.** A value that pushed the
+// bar left as it grew from 9 to 100 would be a row that jitters while somebody
+// turns the knob, which is exactly when it is being read.
+.midi-control {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 3.5em minmax(4em, 6em);
+    align-items: center;
+    gap: $padding-sm;
+    padding: 2px $padding-sm;
+    border-radius: $border-radius-sm;
+
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+
+    &:nth-child(even) {
+        background: $hover-color;
+    }
+}
+
+.midi-control-name {
+    min-width: 0;
+    color: $hint-color;
+    overflow-wrap: anywhere;
+}
+
+.midi-control-value {
+    text-align: right;
+    color: $text-color;
+    // The one number on the row that changes under the eye, so it is set in
+    // tabular figures: digits that changed width would shuffle the column every
+    // time a value crossed ten.
+    font-variant-numeric: tabular-nums;
+}
+
+.midi-control-bar {
+    height: 0.5rem;
+    border-radius: $border-radius-sm;
+    background: $sunken-color;
+    overflow: hidden;
+}
+
+.midi-control-fill {
+    display: block;
+    height: 100%;
+    background: $hint-color;
+    // Not animated. What this draws is where a control *is*, and a bar easing
+    // towards a value is one that is wrong for as long as the ease lasts —
+    // which on the window whose job is to be believed is the one thing it may
+    // not be.
+}
+
+// **Moving and held are two different facts and are drawn differently.** A key
+// can be down without moving (which is most of a held chord), and a knob is
+// never held — so a single "active" would answer neither question.
+.midi-control[data-moving='true'] > .midi-control-fill {
+    background: $primary-color;
+}
+
+.midi-control[data-held='true'] {
+    > .midi-control-name,
+    > .midi-control-value {
+        color: $text-color;
+        font-weight: bold;
+    }
+}
+
+.midi-monitor-bar {
+    @include toolbar;
+
+    // The readings sit at the left and the presses at the right, which is what
+    // the gap between them does; the log window's bar does the same with its
+    // search.
+    > .form-hint {
+        flex: 0 1 auto;
+        min-width: 0;
+    }
+
+    > .form-hint:last-of-type {
+        margin-right: auto;
+    }
+}
+
+// The list is the scrolling part and is a box rather than a run of text, for
+// the reason `.logs-list` is one: what is in it is read rather than acted on,
+// and its foot is a place the window keeps returning to.
+.midi-log {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+
+    background: $sunken-color;
+    border: $ring-width solid $border-color;
+    border-radius: $border-radius;
+    padding: $padding-sm;
+}
+
+// One message, laid out as one line: everything before the reading keeps its
+// own column so a run of them reads down as well as across.
+//
+// The bytes are last and fixed: they are the same few characters on every row,
+// and what gives is the reading — which is prose and wraps.
+.midi-line {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: $padding-xs $padding;
+    padding: $padding-xs $padding-sm;
+    border-radius: $border-radius-sm;
+
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+    color: $text-color;
+
+    &:nth-child(even) {
+        background: $hover-color;
+    }
+}
+
+.midi-at {
+    color: $hint-color;
+    white-space: nowrap;
+}
+
+// Which device said it, set as the identifier it is and dimmed: on most lines
+// the reading beside it is the answer and this is only where it came from —
+// the log's own `.log-target`, and the same argument.
+.midi-device {
+    color: $hint-color;
+    white-space: nowrap;
+    max-width: 12em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.midi-said {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+// The bytes the reading was read from, which is what makes the reading
+// checkable. Dimmed and last, because they are what somebody falls back to
+// rather than what they scan.
+.midi-bytes {
+    color: $hint-color;
+    white-space: nowrap;
+}

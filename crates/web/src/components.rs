@@ -15,6 +15,9 @@ pub(crate) use api::{ControlAddress, StripControl};
 mod midi_mappings;
 pub(crate) use self::midi_mappings::MidiMappings;
 
+mod midi_monitor;
+pub(crate) use self::midi_monitor::MidiMonitor;
+
 mod block;
 pub(crate) use self::block::{Block, row};
 

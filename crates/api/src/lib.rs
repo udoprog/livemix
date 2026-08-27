@@ -79,7 +79,7 @@ pub use self::control::{
     ControlAddress, ControlStrip, GlobalControl, ParseControlError, StripControl,
 };
 
-mod midi_device;
+pub mod midi_device;
 pub use self::midi_device::{MidiDevice, MidiRole};
 
 pub mod midi_binding;
@@ -87,6 +87,9 @@ pub use self::midi_binding::{Grip, MidiMode, Takeover};
 
 mod midi_mapping;
 pub use self::midi_mapping::{MidiMapping, Trigger};
+
+mod midi_message;
+pub use self::midi_message::{BEND_CENTRE, MidiControl, MidiControlKind, MidiMessage};
 
 mod subscription;
 pub use self::subscription::Subscription;
@@ -652,6 +655,12 @@ api::define! {
     impl Endpoint for Logs {
         impl Request for LogsRequest;
         type Response<'de> = LogsResponse;
+    }
+
+    pub type MidiMonitor;
+    impl Endpoint for MidiMonitor {
+        impl Request for MidiMonitorRequest;
+        type Response<'de> = MidiMonitorResponse;
     }
 }
 
@@ -6735,6 +6744,115 @@ pub struct LogsResponse {
     /// **restarted server** from a quiet one: a client whose `after` is beyond
     /// this is holding another process's log and starts over. Nothing else
     /// says so — a reconnect looks the same either way.
+    pub next: u64,
+}
+
+/// How many bytes of one message are kept.
+///
+/// Everything a surface sends is three bytes or fewer, so this only ever bites
+/// on a sysex — a dump that can run to kilobytes, of which the head is what
+/// somebody comparing against a manual reads. The true length rides along
+/// ([`MidiEvent::len`]), so a truncated message says it is one rather than
+/// quietly reading as a short one.
+pub const MIDI_EVENT_BYTES: usize = 16;
+
+/// One MIDI message a device on this desk sent.
+///
+/// The bytes and not a reading of them: what a monitor is *for* is being
+/// believed, and a line that had already been interpreted on the way here would
+/// be one where a fault in the interpreting is invisible. [`MidiMessage::read`]
+/// is what turns them into a line, and the server folds the same messages
+/// through the same function — see [`MidiSource::state`].
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct MidiEvent {
+    /// Where this message falls in the run, counted from one. What a client
+    /// asks *after*, for the reason [`LogEntry::seq`] is.
+    pub seq: u64,
+    /// When it arrived, in milliseconds since the Unix epoch — the server's
+    /// clock, rendered in the reader's zone by the browser.
+    pub at: u64,
+    /// Which device sent it. **The desk's own name for it**, so a device on
+    /// another machine that this desk subscribes to is a source here exactly as
+    /// a local one is; see `Subscription::local`.
+    pub device: MidiDeviceId,
+    /// The message, up to [`MIDI_EVENT_BYTES`] of it.
+    pub data: Vec<u8>,
+    /// How long it actually was, which is [`MidiEvent::data`]'s length for
+    /// everything but a truncated sysex.
+    pub len: u32,
+}
+
+/// What one control of one source is doing now.
+///
+/// The last message that named it, folded — so a knob's row is where the knob
+/// is, and a key's row says whether it is still down.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct MidiState {
+    pub control: MidiControl,
+    /// Where it is. `0..=127`, or `0..=16383` about [`BEND_CENTRE`] for a bend.
+    pub value: i32,
+    /// Whether it is down. Only ever true of a note; see
+    /// [`MidiMessage::Voice::held`].
+    pub held: bool,
+    /// When it last moved.
+    pub at: u64,
+}
+
+/// One source, and what it is doing.
+///
+/// **A source is a device rather than a port or a cable**: it is what a mapping
+/// is learned against and what the settings page names, which is the only
+/// grouping a person can act on.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct MidiSource {
+    pub device: MidiDeviceId,
+    /// What to call it, resolved by the server: the same answer
+    /// [`MidiDevice::label`] gives, so a source that is no longer a named
+    /// device still says which one it was.
+    pub label: String,
+    /// How many messages it has sent this run, including the ones that have
+    /// rolled out of the log.
+    pub count: u64,
+    /// When it last said anything.
+    pub at: u64,
+    /// Every control it has touched, in control order rather than in the order
+    /// they were touched: a table that reordered itself as a surface was played
+    /// is one nobody can read a value off.
+    pub state: Vec<MidiState>,
+}
+
+/// Ask for whatever a device has sent since [`MidiMonitorRequest::after`].
+///
+/// **Asked for rather than broadcast**, exactly like [`LogsRequest`] and for the
+/// first of its two reasons: nobody is watching MIDI traffic most of the time,
+/// and a surface with a clock on it sends twenty-four messages a beat that every
+/// connected browser would then be handed to drop. The self-feeding argument is
+/// the log's alone — a message is something a *device* sent, so nothing here can
+/// cause one.
+#[derive(Debug, Encode, Decode)]
+pub struct MidiMonitorRequest {
+    /// The last sequence the asker already holds; `0` for everything kept.
+    pub after: u64,
+}
+
+/// What has been sent, and what is being sent.
+///
+/// Both halves in one answer rather than two requests, because they are one
+/// fold of one stream: a window that asked separately could draw a knob at a
+/// value the log beside it has not reached.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct MidiMonitorResponse {
+    /// Every kept message after the sequence asked for, oldest first.
+    pub events: Vec<MidiEvent>,
+    /// Every source that has said anything this run, whether or not it said any
+    /// of it recently — a surface that has gone quiet is exactly what somebody
+    /// opens this window to find out about.
+    pub sources: Vec<MidiSource>,
+    /// How many messages after that sequence the server no longer keeps; see
+    /// [`LogsResponse::missed`].
+    pub missed: u64,
+    /// The sequence this run has reached, which is also what tells a restarted
+    /// server from a quiet one; see [`LogsResponse::next`].
     pub next: u64,
 }
 

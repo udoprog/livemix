@@ -248,6 +248,9 @@ pub struct Application<F = Pending<Exit>> {
     /// What the backend would have found in the graph, on the same terms; see
     /// [`Application::with_graph`].
     graph: (Vec<api::GraphNode>, Vec<api::GraphPort>),
+    /// What a control surface would have sent, where there is no surface to
+    /// send it; see [`Application::with_midi`].
+    midi: Vec<(api::MidiDeviceId, Vec<u8>)>,
     realtime: bool,
     /// Which audio backend the process was launched with, or `None` for no
     /// opinion — which defers to whatever this build prefers. Only the default:
@@ -285,6 +288,7 @@ impl Application {
             without_audio: false,
             device_health: Vec::new(),
             graph: (Vec::new(), Vec::new()),
+            midi: Vec::new(),
             audio_backend: None,
             systray: None,
             autostart: None,
@@ -445,6 +449,25 @@ impl Application {
         self
     }
 
+    /// Say what the desk's control surfaces have sent, for a run that has no
+    /// surfaces.
+    ///
+    /// **The browser suite's, and the only way the MIDI traffic window can be
+    /// reached from a browser at all.** A message arrives on an ear that a
+    /// graph backend stands up, and a suite running [`Self::without_audio`] has
+    /// none — so the window is a reading of an empty record however wrong it is.
+    ///
+    /// Delivered through `on_midi_message`, which is the very call the backend
+    /// makes for every message it drains: what a test seeds therefore takes the
+    /// same path a real knob takes, mappings and monitor and links alike. Which
+    /// also means it is not a pure fixture — a seeded message moves whatever
+    /// mapping names it, exactly as the real one would.
+    #[inline]
+    pub fn with_midi(mut self, messages: Vec<(api::MidiDeviceId, Vec<u8>)>) -> Self {
+        self.midi = messages;
+        self
+    }
+
     /// Run the audio thread at ordinary priority rather than asking to preempt
     /// the rest of the machine.
     ///
@@ -497,6 +520,7 @@ where
             without_audio: self.without_audio,
             device_health: self.device_health,
             graph: self.graph,
+            midi: self.midi,
             realtime: self.realtime,
             audio_backend: self.audio_backend,
             systray: self.systray,
@@ -574,6 +598,13 @@ where
                 for port in ports {
                     shared.shared().upsert_graph_port(port.clone());
                 }
+            }
+
+            // And whatever a surface would have sent, on the same terms and
+            // down the same call the backend makes; see
+            // `Application::with_midi`.
+            for (device, data) in &self.midi {
+                shared.shared().on_midi_message(*device, data);
             }
 
             // The edit history, on the same terms and for the same reasons. A
