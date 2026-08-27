@@ -534,7 +534,7 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
             // through to the reliable path rather than being dropped — see
             // `network::fast::Sending::send`.
             if let Some(sending) = sending.as_mut()
-                && sending.send(&run).await
+                && sending.send(run).await
             {
                 continue;
             }

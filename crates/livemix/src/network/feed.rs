@@ -17,7 +17,11 @@
 //! What gives is one block, and which way round depends on who is faster:
 //!
 //! - **Sender ahead**: the handover fills, and the ring drops what it cannot
-//!   hold. The receiver sees a gap in the sequence and counts it.
+//!   hold. The receiver sees a gap in the sequence and counts it. Before it
+//!   fills, a backlog is *caught up* rather than carried — see [`CUSHION`],
+//!   because a reader that handed a burst over one block per cycle would stay
+//!   exactly as far behind as the burst was deep for as long as the stream
+//!   lasted.
 //! - **Receiver ahead**: the handover empties, and a cycle finds nothing waiting.
 //!   That is [`crate::mixer::Delivery::Missed`] — silence for one block, counted
 //!   as the xrun it is and drawn where every other xrun is drawn.
@@ -47,6 +51,18 @@
 use crate::mixer::{Event, EventSource, MIDI_1_0};
 
 use super::messages::{Receiver, Sender};
+
+/// How many blocks may be waiting before a feed catches up.
+///
+/// **Two, which is one more than the ordinary case needs.** Two ends at one rate
+/// sit at nought or one waiting, and a transient puts a second there — so
+/// catching up at anything above one would drop a block every time the two
+/// clocks breathed, which is a dropout bought for nothing.
+///
+/// Above that it is not jitter any more, it is a link that was held up: the
+/// blocks behind the newest are already late, and playing them in turn is a
+/// stream that stays that far behind for as long as it lasts.
+const CUSHION: usize = 2;
 
 /// One link's stream, read as a source of events.
 pub(crate) struct Feed {
@@ -79,6 +95,12 @@ pub(crate) struct Feed {
     /// against `Delivery::Missed`, which are the two answers this chooses
     /// between.
     started: bool,
+    /// How many blocks were skipped to catch up, since this was last asked.
+    ///
+    /// Counted rather than logged, for the reason every other fault on this path
+    /// is: it happens in a cycle, and a line per block is what a burst must not
+    /// cost.
+    late: u32,
 }
 
 impl Feed {
@@ -89,6 +111,7 @@ impl Feed {
             rx,
             block: Vec::new(),
             started: false,
+            late: 0,
         }
     }
 
@@ -99,7 +122,14 @@ impl Feed {
             rx,
             block: vec![0.0; frames as usize],
             started: false,
+            late: 0,
         }
+    }
+
+    /// How many blocks were skipped to catch up, since this was last asked.
+    #[allow(dead_code, reason = "read once a link reports its own health")]
+    pub(crate) fn take_late(&mut self) -> u32 {
+        core::mem::take(&mut self.late)
     }
 
     /// Whether a block has ever arrived; see [`Feed::started`].
@@ -122,6 +152,24 @@ impl Feed {
     /// drops the oldest when it is full. That is the drop half of this path's
     /// stated answer to drift — see `network::drift`.
     pub(crate) fn block(&mut self) -> Option<&[f32]> {
+        // **A backlog is caught up, not carried.** A cycle plays one block, so
+        // handing them over one per cycle would leave the reader exactly as far
+        // behind as the burst was deep — for as long as the stream lasts, with
+        // nothing to hear but delay that was never asked for and no way to tell
+        // where it came from.
+        //
+        // What a cycle wants is the audio due *now*. The ones before it are
+        // already late, so they go: one discontinuity against permanent delay is
+        // the trade a path meant for monitoring exists to make. This is the same
+        // choice the drift policy makes at the other end, arriving from the
+        // other side — see this module's own docs.
+        let each = size_of_val(&self.block[..]);
+
+        while self.rx.waiting(each) > CUSHION {
+            self.rx.drain_one(&mut |_| {});
+            self.late = self.late.saturating_add(1);
+        }
+
         let block = &mut self.block;
         let mut took = 0;
 
@@ -385,6 +433,50 @@ mod tests {
         assert!(feed.started());
         assert_eq!(feed.block(), None);
         assert!(feed.started());
+    }
+
+    /// **What a backlog costs, characterised.**
+    ///
+    /// A cycle plays one block, so a feed hands over one block. If several are
+    /// waiting — because the link was held up and then caught up all at once —
+    /// then handing them over one per cycle means every one of them is played
+    /// late, and the lateness never goes away: the reader stays exactly as far
+    /// behind as the burst was deep, for as long as the stream lasts.
+    ///
+    /// That is latency nobody asked for and nobody can hear the cause of. This
+    /// says what the behaviour is, so that changing it is a decision rather than
+    /// an accident.
+    #[test]
+    fn a_backlog_is_caught_up_rather_than_carried() {
+        let stream = crate::network::Stream {
+            link: crate::network::LinkId::next(),
+            offered: crate::network::Offered::There,
+            stream: peer::StreamId::new(1),
+        };
+
+        let (tx, rx) = Messages::with_message(4 * 16 * 4, 4 * 4);
+
+        let mut tap = Tap::blocks(stream, tx, 4);
+        let mut feed = Feed::blocks(stream, rx, 4);
+
+        // A burst: six cycles' worth arriving at once, which is what a link
+        // that was held up and then caught up looks like from here.
+        for at in 1..=6u8 {
+            assert!(tap.send_block(&[at as f32; 4]));
+        }
+
+        // **Caught up to the cushion, not carried.** What is left is what a
+        // transient would have left, and everything older than that is already
+        // late: playing it in turn would be a stream that stays four cycles
+        // behind for as long as it lasts. One discontinuity against permanent
+        // delay is the trade a monitoring path is for.
+        assert_eq!(feed.block(), Some(&[5.0, 5.0, 5.0, 5.0][..]));
+        assert_eq!(feed.block(), Some(&[6.0, 6.0, 6.0, 6.0][..]));
+        assert_eq!(feed.block(), None);
+
+        // And it says how many it skipped, rather than losing them quietly.
+        assert_eq!(feed.take_late(), 4);
+        assert_eq!(feed.take_late(), 0);
     }
 
     /// **A block longer than the stream was opened for is refused, not cut.** A

@@ -327,6 +327,19 @@ impl Receiver {
         }
     }
 
+    /// How many whole messages are waiting, where every message is `each` bytes.
+    ///
+    /// **Only answerable where they are all one size**, which is what an audio
+    /// stream is and what a stream of MIDI messages is not — so this takes the
+    /// size rather than walking the framing, and the one caller that has an
+    /// answer for it is the one carrying blocks.
+    pub(crate) fn waiting(&self, each: usize) -> usize {
+        let tail = self.inner.tail.load(Ordering::Relaxed);
+        let head = self.inner.head.load(Ordering::Acquire);
+
+        (head - tail) / (HEADER + each).max(1)
+    }
+
     /// Hand over at most one message, and answer whether there was one.
     ///
     /// **What a block of audio is read with.** A cycle plays one block, so
