@@ -311,6 +311,53 @@ pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
 /// The MIDI tab of the settings window: what the graph is offering, the press
 /// that names one of them, and the rows of what has been named.
 const MIDI_TAB: &str = "[data-test='settings-tab-midi']";
+/// **The traffic window lists what the desk can *see*, not only what has
+/// spoken.**
+///
+/// An empty window used to have four readings and no way to tell them apart:
+/// nothing connected, the wrong role, named but unplugged, or a surface that is
+/// named and silent. Only the last is a fault. The log says what has *arrived*;
+/// the list says what is *there*, and it is the second that makes the first
+/// legible.
+///
+/// The connect press is the point of the item rather than a convenience: the
+/// shortest path from "I plugged something in" to "livemix is hearing it" ran
+/// through the settings page, which is not where somebody looking at an empty
+/// traffic window is.
+#[tracing::instrument(skip_all)]
+pub async fn the_traffic_window_lists_devices_that_have_said_nothing(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRAFFIC_ENTRY).await?;
+
+    // Nothing has arrived, so the log half says so. That used to be the whole
+    // window, and it is the blank this list exists to explain.
+    driver.find_one_by(SILENT).await?;
+
+    // The hardware is there and the window now says so. Both on offer, neither
+    // named, which is what makes the count after the press mean something.
+    driver
+        .wait_texts(TRAFFIC_OFFER, [Session::THROUGH, Session::KEYBOARD])
+        .await?;
+    driver.wait_count(TRAFFIC_ROW, 0).await?;
+
+    // The keyboard is the second offer, as on the settings page.
+    driver.press_nth(TRAFFIC_CONNECT, 1).await?;
+
+    // Named from here, and gone from the offers: one device, not two, which is
+    // what a second list writing its own answer would have got wrong.
+    driver.wait_texts(TRAFFIC_ROW, [Session::KEYBOARD]).await?;
+    driver.wait_texts(TRAFFIC_OFFER, [Session::THROUGH]).await?;
+
+    Ok(())
+}
+
+const TRAFFIC_ROW: &str = "[data-test='midi-devices-row'] .form-label";
+const TRAFFIC_OFFER: &str = "[data-test='midi-devices-offer'] .form-label";
+const TRAFFIC_CONNECT: &str = "[data-test='midi-devices-connect']";
+
 const OFFERED: &str = "[data-test='midi-offered'] .form-label";
 const ADD_DEVICE: &str = "[data-test='midi-device-add']";
 const DEVICE: &str = "[data-test='midi-device'] .form-label";
