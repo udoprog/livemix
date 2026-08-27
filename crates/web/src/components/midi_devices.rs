@@ -18,8 +18,13 @@
 //! them in its own shape and none of them owns the answer.
 
 use api::MidiDeviceId;
+use wasm_bindgen::UnwrapThrowExt;
+use web_sys::MouseEvent;
+use yew::prelude::*;
 
 use crate::Global;
+use crate::l10n::L10n;
+use crate::ui::ContextMenu;
 
 /// Every MIDI device this desk holds, **retired ones included**.
 ///
@@ -539,5 +544,132 @@ mod tests {
         assert_eq!(device_label(&["a:one", "b:two"]), None);
         assert_eq!(device_label(&[":one"]), None);
         assert_eq!(device_label(&[]), None);
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct AddDeviceProps {
+    /// What a browser test finds this by. The button is `<test>`, the menu
+    /// `<test>-menu`, and each row in it `<test>-row`, which is the naming the
+    /// address menu already uses: a menu named the same as the press that opens
+    /// it would be a second element answering one selector.
+    pub(crate) test: AttrValue,
+}
+
+/// **Naming a device, as one control drawn the same wherever it appears.**
+///
+/// The settings page and the traffic window both offer to connect what the graph
+/// is showing, and both wrote their own list: a run of rows with a button on
+/// each, which is a form and not a menu. It reads as a wall of near-identical
+/// lines with no way in, it grows down the page with every device on the machine,
+/// and the two copies were free to drift.
+///
+/// So it is a press that opens a menu, the way every other "choose one of these"
+/// on the desk is. The list is as long as the machine has hardware, which is the
+/// case a popover exists for.
+///
+/// **Retired devices are not offered.** [`unclaimed`] matches a stored rule
+/// whether or not the row is retired, deliberately: adding mints a fresh
+/// identifier and every mapping names the old one. A retired device comes back
+/// through *restore*, and that is the whole reason this list is not simply
+/// "everything the graph has".
+#[function_component]
+pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
+    let global = use_context::<Global>().expect_throw("missing global");
+    let l10n = use_context::<L10n>().expect_throw("missing l10n");
+
+    let open = use_state(|| false);
+    let anchor = use_node_ref();
+
+    let offers = offers_of(&global);
+    let stored = devices(&global);
+    let rows = unclaimed(&offers, &stored);
+
+    // Toggles rather than only opening: the press that put a menu up is the
+    // first place somebody reaches to take it down again, and a button that
+    // only ever opens leaves the backdrop as the only way out.
+    let onopen = {
+        let open = open.clone();
+        Callback::from(move |_: MouseEvent| open.set(!*open))
+    };
+
+    let on_close = {
+        let open = open.clone();
+        Callback::from(move |()| open.set(false))
+    };
+
+    let menu = open.then(|| {
+        let choices = rows.iter().map(|offer| {
+            // `None` is a device the graph gives nothing stable to write a rule
+            // against. Offered unpressable rather than left out, which is the
+            // settings page's own reasoning: what is on the machine is what the
+            // list is for, and a device missing from it reads as one livemix
+            // cannot see at all.
+            let onclick = offer.rule.clone().map(|rule| {
+                let global = global.clone();
+                let open = open.clone();
+
+                Callback::from(move |_: MouseEvent| {
+                    add(&global, rule.clone());
+                    open.set(false);
+                })
+            });
+
+            html! {
+                <button
+                    type="button"
+                    class="form-toggle"
+                    data-test={format!("{}-row", props.test)}
+                    disabled={onclick.is_none()}
+                    onclick={onclick.unwrap_or_else(Callback::noop)}
+                >
+                    <span>{offer.label.clone()}</span>
+                </button>
+            }
+        });
+
+        let body = if rows.is_empty() {
+            html! {
+                <p class="config-empty" data-test={format!("{}-none", props.test)}>
+                    {l10n.text("midi-add-device-none")}
+                </p>
+            }
+        } else {
+            html! { { for choices } }
+        };
+
+        html! {
+            <ContextMenu
+                icon="plus"
+                prompt={l10n.text("midi-add-device")}
+                help={l10n.text("midi-add-device-hint")}
+                anchor={anchor.clone()}
+                on_close={on_close.clone()}
+            >
+                <div
+                    class="segmented-column segmented-table"
+                    data-test={format!("{}-menu", props.test)}
+                >
+                    {body}
+                </div>
+            </ContextMenu>
+        }
+    });
+
+    html! {
+        <>
+            <button
+                ref={anchor.clone()}
+                type="button"
+                class="btn"
+                data-test={props.test.clone()}
+                title={l10n.text("midi-add-device-hint")}
+                onclick={onopen}
+            >
+                <span class="icon plus" aria-hidden="true" />
+                <span class="form-reading">{l10n.text("midi-add-device")}</span>
+            </button>
+            {menu}
+        </>
     }
 }

@@ -195,9 +195,7 @@ midi-title = MIDI
 midi-hint = Which MIDI devices this desk listens to, and as what.
 midi-hint-detail = A device is remembered by what it says about itself rather than by the number the graph gave it, so unplugging it and plugging it back in is the same device. A control surface drives whatever controls have been learned onto it; anything else is patched to a MIDI channel like any other node.
 midi-none-named = Nothing is being listened to yet. Add a device from the list below.
-midi-offered-title = On this machine
-midi-none-offered = No MIDI devices are on this machine, or none that are not already listed above.
-midi-device-add = Listen
+midi-named-title = Devices this desk is listening to
 midi-device-remove = Stop listening to this device
 midi-device-absent = This device is not plugged in. It is remembered, and comes back as it was.
 midi-device-gone = This device was retired. It is remembered and its mappings are kept, so restoring it makes them work again.
@@ -1395,6 +1393,13 @@ midi-monitor-hint = Every MIDI message this desk is listening to, and what each 
 midi-monitor-hint-detail = Grouped by the device it came from. The table is where each control stands; the list under it is the messages themselves, as they arrived. A knob that does nothing here is a knob livemix is not hearing at all, which is a different fault from one nothing is mapped to. This is the control surfaces only. A device in the Port role is a channel of the desk rather than something livemix listens to, so what it plays is mixed and none of it appears here however well it is working. To see whether a channel is receiving, read the MIDI meter on its own strip.
 # The device list at the head of the traffic window. What is *there*, as
 # against the traffic below it, which is what has *arrived*.
+# The one control for naming a device, used by the settings page and by the
+# traffic window. A press that opens a menu rather than a run of rows with a
+# button on each: the list is as long as the machine has hardware.
+midi-add-device = Add device
+midi-add-device-hint = Name a device the graph is offering, so this desk starts listening to it.
+midi-add-device-none = Everything this machine offers is already named. A device you removed is restored from its own row rather than added again, which is what keeps the mappings learned against it.
+
 midi-devices-title = Devices on this machine
 midi-devices-none = No MIDI hardware is visible to this machine at all, so there is nothing to connect.
 midi-devices-listening = Listening
@@ -1403,8 +1408,6 @@ midi-devices-port = Played into a channel, so nothing from it is shown here
 midi-devices-gone = Retired
 midi-devices-restore = Restore
 midi-devices-restore-hint = Start listening to this device again, keeping the mappings already learned against it.
-midi-devices-connect = Connect
-midi-devices-connect-hint = Name this device as a control surface, so the desk starts listening to it.
 
 midi-monitor-silent = Nothing has sent anything yet. A device has to be named as a control surface on the MIDI settings page before this desk listens to it. A device in the Port role is played into a channel and is never shown here, so an empty window is not on its own a sign that nothing is arriving.
 midi-monitor-no-controls = Heard from, but nothing that names a control.

@@ -336,30 +336,38 @@ pub async fn the_traffic_window_lists_devices_that_have_said_nothing(
     // window, and it is the blank this list exists to explain.
     driver.find_one_by(SILENT).await?;
 
-    // The hardware is there and the window now says so. Both on offer, neither
-    // named, which is what makes the count after the press mean something.
+    // Nothing named yet, which is what makes the count after the press mean
+    // something.
+    driver.wait_count(TRAFFIC_ROW, 0).await?;
+
+    // The hardware is there and the window now says so, through the same
+    // control the settings page uses.
+    driver.find_one_by(TRAFFIC_ADD).await?.click().await?;
     driver
         .wait_texts(TRAFFIC_OFFER, [Session::THROUGH, Session::KEYBOARD])
         .await?;
-    driver.wait_count(TRAFFIC_ROW, 0).await?;
 
     // The keyboard is the second offer, as on the settings page.
-    driver.press_nth(TRAFFIC_CONNECT, 1).await?;
+    driver.press_nth(TRAFFIC_OFFER, 1).await?;
 
     // Named from here, and gone from the offers: one device, not two, which is
     // what a second list writing its own answer would have got wrong.
     driver.wait_texts(TRAFFIC_ROW, [Session::KEYBOARD]).await?;
+    driver.find_one_by(TRAFFIC_ADD).await?.click().await?;
     driver.wait_texts(TRAFFIC_OFFER, [Session::THROUGH]).await?;
 
     Ok(())
 }
 
 const TRAFFIC_ROW: &str = "[data-test='midi-devices-row'] .form-label";
-const TRAFFIC_OFFER: &str = "[data-test='midi-devices-offer'] .form-label";
-const TRAFFIC_CONNECT: &str = "[data-test='midi-devices-connect']";
+const TRAFFIC_ADD: &str = "[data-test='midi-devices-add']";
+const TRAFFIC_OFFER: &str = "[data-test='midi-devices-add-row']";
 
-const OFFERED: &str = "[data-test='midi-offered'] .form-label";
+/// Naming a device is a press that opens a menu now, in both windows, so a test
+/// that used to read a row and press the button on it opens the menu, reads the
+/// rows in it, and presses one.
 const ADD_DEVICE: &str = "[data-test='midi-device-add']";
+const OFFERED: &str = "[data-test='midi-device-add-row']";
 const DEVICE: &str = "[data-test='midi-device'] .form-label";
 
 /// **A MIDI device is not a node, and the list has to say the device's name.**
@@ -381,20 +389,26 @@ pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(MIDI_TAB).await?.click().await?;
 
+    // Nothing is named yet, which is what makes the count below mean something.
+    driver.wait_count(DEVICE, 0).await?;
+
+    driver.find_one_by(ADD_DEVICE).await?.click().await?;
+
     // Each device on the bridge, by the name it goes by — and the bridge
     // itself is not one of them.
     driver
         .wait_texts(OFFERED, [Session::THROUGH, Session::KEYBOARD])
         .await?;
 
-    // Nothing is named yet, which is what makes the count below mean something.
-    driver.wait_count(DEVICE, 0).await?;
-
     // The keyboard is the second row, and the press on it names that device and
     // not the bridge: what is left offered is the one that was not pressed.
-    driver.press_nth(ADD_DEVICE, 1).await?;
+    driver.press_nth(OFFERED, 1).await?;
 
     driver.wait_texts(DEVICE, [Session::KEYBOARD]).await?;
+
+    // Asked again, because picking closes the menu: what is still on offer is
+    // the one that was not pressed.
+    driver.find_one_by(ADD_DEVICE).await?.click().await?;
     driver.wait_texts(OFFERED, [Session::THROUGH]).await?;
 
     driver.snapshot("midi-devices").await?;
@@ -434,7 +448,8 @@ pub async fn a_retired_device_is_kept_and_can_come_back(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(MIDI_TAB).await?.click().await?;
 
-    driver.press_nth(ADD_DEVICE, 1).await?;
+    driver.find_one_by(ADD_DEVICE).await?.click().await?;
+    driver.press_nth(OFFERED, 1).await?;
     driver.wait_texts(DEVICE, [Session::KEYBOARD]).await?;
 
     // Nothing is retired yet, which is what makes the count below mean
@@ -455,7 +470,14 @@ pub async fn a_retired_device_is_kept_and_can_come_back(
 
     // And not offered back, because adding would mint a new identifier and
     // orphan the mappings all over again. Restoring is the way back.
+    driver.find_one_by(ADD_DEVICE).await?.click().await?;
     driver.wait_texts(OFFERED, [Session::THROUGH]).await?;
+
+    // Put down the way a hand puts one down: the page behind it. Pressing the
+    // button again would be aimed *through* the backdrop, which is the thing
+    // that makes a menu a menu.
+    driver.close_menu().await?;
+    driver.wait_count(OFFERED, 0).await?;
 
     driver.find_one_by(RESTORE_DEVICE).await?.click().await?;
 

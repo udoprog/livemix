@@ -55,8 +55,8 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::midi_devices::{self, MidiOffer};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Choice, Note,
-    NumberField, Select, Switch, TapSelect, TextInput, form, include_current,
+    AddDevice, AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings,
+    Choice, Note, NumberField, Select, Switch, TapSelect, TextInput, form, include_current,
 };
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
@@ -239,6 +239,9 @@ impl SettingsTab {
 const NARROW_BELOW: f64 = 30.0 * 16.0;
 
 pub(crate) enum Msg {
+    /// A config row moved that this page does not read. A message rather than
+    /// a filtered listener because a `Callback` has to answer with one.
+    Ignore,
     /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
@@ -451,6 +454,8 @@ pub(crate) struct Settings {
     /// on the network page that moves without anybody touching it.
     _peers: Listener<()>,
     _shared_devices: Listener<()>,
+    /// The MIDI device rows; see `create`.
+    _midi_devices: Listener<crate::state::Change<api::ConfigKey>>,
     _ports: Listener<crate::state::Change<api::PortId>>,
     /// The patchbay, which is where every reading about a *device* lives: what
     /// it will take, and what livemix has it open at.
@@ -612,6 +617,25 @@ impl Component for Settings {
         // moving.
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
 
+        // **The MIDI device rows, which this page no longer writes on its own.**
+        // Naming a device is `AddDevice` now, shared with the traffic window, so
+        // it writes the config row directly rather than through a message here —
+        // and this page used to redraw only because it had handled that message
+        // itself. Without this the row appears in one window and not the other,
+        // which is the two-lists-that-disagree fault the shared module exists to
+        // prevent, arrived at through the redraw rather than through the data.
+        //
+        // Only the device rows: every other config write on the desk would
+        // redraw the whole settings page for nothing.
+        let _midi_devices = global.on_config(ctx.link().callback(
+            |change: crate::state::Change<api::ConfigKey>| match &change {
+                crate::state::Change::One(key) if api::MidiDevice::id_of(key).is_none() => {
+                    Msg::Ignore
+                }
+                _ => Msg::Changed,
+            },
+        ));
+
         let (l10n, _l10n_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetL10n))
@@ -630,6 +654,7 @@ impl Component for Settings {
             _server,
             _peers,
             _shared_devices,
+            _midi_devices,
             _ports,
             _graph,
             l10n,
@@ -696,6 +721,7 @@ impl Component for Settings {
 
         match msg {
             Msg::Changed => true,
+            Msg::Ignore => false,
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
@@ -3066,40 +3092,6 @@ impl Settings {
             }
         });
 
-        // Everything the graph is offering that nothing already names —
-        // including retired rows, which is load-bearing and argued at
-        // [`midi_devices::unclaimed`].
-        let offered = midi_devices::unclaimed(&offers, &devices)
-            .into_iter()
-            .map(|offer| {
-                let label = offer.label.clone();
-
-                // A device the graph gives nothing stable to name is offered
-                // unpressable rather than left out: what is on the machine is
-                // what this list is for.
-                let onclick = offer.rule.clone().map(|rule| {
-                    link.callback(move |_: MouseEvent| Msg::AddMidiDevice(rule.clone()))
-                });
-
-                html! {
-                    <div class="form-field" data-test="midi-offered">
-                        <span class="form-label">{label}</span>
-
-                        <span class="form-value">
-                            <button
-                                class="btn"
-                                data-test="midi-device-add"
-                                disabled={onclick.is_none()}
-                                onclick={onclick.unwrap_or_default()}
-                            >
-                                {self.l10n.text("midi-device-add")}
-                            </button>
-                        </span>
-                    </div>
-                }
-            })
-            .collect::<Vec<_>>();
-
         // And everything another machine is sharing, which is a device like the
         // ones above rather than a second kind of thing: it is taken up here,
         // given a role there, and learned against exactly as a local one is.
@@ -3118,18 +3110,21 @@ impl Settings {
                     detail={self.l10n.text("midi-hint-detail")}
                 />
 
+                <div class="columns midi-devices-head">
+                    <h3 class="form-heading fill">{self.l10n.text("midi-named-title")}</h3>
+
+                    // **The same control the traffic window uses.** This was a
+                    // run of rows with an Add on each, one per device the
+                    // machine has, which grows down the page and reads as a wall
+                    // of near-identical lines. It is a press that opens a menu
+                    // now, the way every other "choose one of these" here is.
+                    <AddDevice test="midi-device-add" />
+                </div>
+
                 if devices.is_empty() {
                     <Note text={self.l10n.text("midi-none-named")} />
                 } else {
                     {for named}
-                }
-
-                <h3 class="form-heading">{self.l10n.text("midi-offered-title")}</h3>
-
-                if offered.is_empty() {
-                    <Note text={self.l10n.text("midi-none-offered")} />
-                } else {
-                    {for offered}
                 }
 
                 <h3 class="form-heading">{self.l10n.text("midi-shared-title")}</h3>

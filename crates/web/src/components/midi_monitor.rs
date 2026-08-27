@@ -45,7 +45,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::Note;
-use crate::components::midi_devices;
+use crate::components::midi_devices::{self, AddDevice};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::Ticker;
@@ -659,43 +659,20 @@ impl MidiMonitor {
             })
             .collect::<Html>();
 
-        let offered = midi_devices::unclaimed(&offers, &devices)
-            .into_iter()
-            .map(|offer| {
-                // `None` is something the graph gives nothing stable to write a
-                // rule against. Offered unpressable rather than left out, which
-                // is the settings page's reasoning: what is on the machine is
-                // what the list is for.
-                let onclick = offer
-                    .rule
-                    .clone()
-                    .map(|rule| link.callback(move |_: MouseEvent| Msg::Connect(rule.clone())));
-
-                html! {
-                    <div class="form-field" data-test="midi-devices-offer">
-                        <span class="form-label">{offer.label.clone()}</span>
-                        <span class="form-value">
-                            <button
-                                type="button"
-                                class="btn"
-                                data-test="midi-devices-connect"
-                                disabled={onclick.is_none()}
-                                title={self.l10n.text("midi-devices-connect-hint")}
-                                onclick={onclick.unwrap_or_else(Callback::noop)}
-                            >
-                                {self.l10n.text("midi-devices-connect")}
-                            </button>
-                        </span>
-                    </div>
-                }
-            })
-            .collect::<Html>();
-
         let empty = devices.is_empty() && offers.is_empty();
 
         html! {
             <div class="midi-devices" data-test="midi-devices">
-                <h3 class="form-heading">{self.l10n.text("midi-devices-title")}</h3>
+                <div class="columns midi-devices-head">
+                    <h3 class="form-heading fill">{self.l10n.text("midi-devices-title")}</h3>
+
+                    // **The same control the settings page uses**, rather than a
+                    // second list of everything on offer written here. What is
+                    // on the machine is as long as the machine is; a run of rows
+                    // with a button on each grows down the window and reads as a
+                    // wall, and two copies of it were free to drift.
+                    <AddDevice test="midi-devices-add" />
+                </div>
 
                 if empty {
                     <p class="config-empty" data-test="midi-devices-none">
@@ -703,7 +680,6 @@ impl MidiMonitor {
                     </p>
                 } else {
                     {named}
-                    {offered}
                 }
             </div>
         }
