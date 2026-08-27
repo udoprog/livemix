@@ -1174,7 +1174,7 @@ toolbar-midi = Show every MIDI mapping: which knob moves which control
 toolbar-midi-monitor = Show what the control surfaces are actually sending, as they send it
 # The mapping window. What a row says, and the two fields it lets you correct.
 midi-mappings-hint = Every MIDI mapping this desk holds.
-midi-mappings-hint-detail = Learning binds a control to whatever a surface sends next, and never says which message it picked. This is where that can be read, and where a mapping that answers to the wrong knob can be cleared.
+midi-mappings-hint-detail = To add one, right-click the control you want moved, choose MIDI learn, and move the knob you want it on. Learning binds a control to whatever a surface sends next and never says which message it picked. This is where that can be read, where a mapping that answers to the wrong knob can be cleared, and where one can be told what to listen for by hand instead.
 midi-mappings-empty = Nothing is mapped yet. Right-click a control and choose MIDI learn, then move the knob you want it on.
 # A person's channel numbers start at one. Livemix's start at zero, because that
 # is what is on the wire; this is the one place the two are reconciled, and it is
