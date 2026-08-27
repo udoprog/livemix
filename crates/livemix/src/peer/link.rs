@@ -231,6 +231,7 @@ pub(super) async fn dial(
         let subscribed = handle.on_broadcast::<peer::Subscribes>();
         let said = handle.on_broadcast::<peer::Said>();
         let told = handle.on_broadcast::<peer::Told>();
+        let rebound = handle.on_broadcast::<peer::Rebound>();
 
         // What this machine calls itself, so the far end's list can show it. Its
         // *own* name rather than what the peer calls this desk, which is the
@@ -350,6 +351,7 @@ pub(super) async fn dial(
             engine,
             link,
             far,
+            host: peer.address.host.clone(),
             // What this end has to offer, which is this desk's own MIDI ports.
             offering: Offering::new(link),
             sending,
@@ -361,6 +363,7 @@ pub(super) async fn dial(
             subscribed,
             said,
             told,
+            rebound,
         };
 
         // Up, and carrying. Everything below this is signal; the link is done
@@ -418,6 +421,14 @@ struct Live<'a> {
     /// What the far end calls itself, which is what its box in the patchbay is
     /// drawn as.
     far: String,
+    /// Where this link dialled, which is where its datagrams are sent.
+    ///
+    /// The address this end was configured with rather than anything the far end
+    /// says about itself, for the reason [`crate::network::FastSending::open`]
+    /// gives: an address a machine states about *itself* is the one thing on a
+    /// network most likely to be wrong. Kept because the sender has to be opened
+    /// again when the far end moves, and by then the row is out of reach.
+    host: String,
     offering: Offering,
     /// Where this link's datagrams go, or `None` for one carrying over the
     /// control socket; see `network::fast`.
@@ -438,6 +449,13 @@ struct Live<'a> {
     subscribed: ws::Listener<peer::Subscribes>,
     said: ws::Listener<peer::Said>,
     told: ws::Listener<peer::Told>,
+    /// Word that the far end moved where *it* takes datagrams.
+    ///
+    /// The mirror of [`Live::taking`], which is this end's own move. Two
+    /// mechanisms for one thing because a websocket's ends are not the same
+    /// shape: this end pushes by asking again, and the far end cannot ask, so it
+    /// says that it moved and this end asks for it. See [`peer::Rebound`].
+    rebound: ws::Listener<peer::Rebound>,
 }
 
 /// Carry what the engine has for this link, until the link goes.
@@ -448,6 +466,7 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         engine,
         link,
         far,
+        host,
         offering,
         sending,
         taking,
@@ -458,6 +477,7 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         subscribed,
         said,
         told,
+        rebound,
     } = live;
 
     let link = *link;
@@ -809,6 +829,57 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
             }
             // What a device the far end shares just said, and what a machine
             // driving one of this desk's is telling it.
+            // **The far end moved where it takes datagrams**, and it cannot ask
+            // a question to say where to. So it says only that it moved, and the
+            // question is asked from this end, which is the end that can.
+            //
+            // The same question as at setup, deliberately: it settles both
+            // directions, so this restates this end's port in the same breath as
+            // it learns the far end's. Nothing else is a special case.
+            packet = rebound.recv() => {
+                let Some(Ok(_)) = packet else {
+                    continue;
+                };
+
+                let mine = *taking.borrow();
+
+                let asked = handle
+                    .request()
+                    .body(peer::Fast {
+                        port: mine,
+                        token: match mine {
+                            Some(_) => engine.authorise(link),
+                            None => 0,
+                        },
+                    })
+                    .send()
+                    .await;
+
+                let Ok(answer) = asked else {
+                    return;
+                };
+
+                // Opened again on the far end's new answer, or let go where it
+                // now takes none. A withdrawal reads the same way here as it
+                // does anywhere else: `open` answers `None` to a port of `None`.
+                *sending = match answer.decode() {
+                    Ok(fast) => crate::network::FastSending::open(host, fast).await,
+                    Err(_) => None,
+                };
+
+                shared.shared().set_peer_fast(*peer, sending.is_some());
+
+                match sending.is_some() {
+                    true => tracing::info!("The peer moved its port; carrying over datagrams again"),
+                    false => tracing::warn!("The peer takes no datagrams; carrying over the control socket"),
+                }
+
+                // A fresh offer deserves a fresh window, for the reason this
+                // end's own move restarts one.
+                opened = tokio::time::Instant::now();
+                watching = mine.is_some();
+                continue;
+            }
             packet = said.recv() => {
                 let Some(Ok(packet)) = packet else {
                     continue;

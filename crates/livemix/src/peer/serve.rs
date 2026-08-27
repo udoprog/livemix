@@ -60,6 +60,7 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
     let PeerState {
         shared,
         engine,
+        mut taking,
         mut closed,
     } = state;
 
@@ -86,6 +87,7 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
             sharing: sharing.clone(),
             welcomed: welcomed_tx,
             fast: asked_fast.clone(),
+            taking: taking.clone(),
         },
     )
     .connect()
@@ -291,6 +293,28 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
                 restate = true;
                 due = true;
             }
+            // **This end's port moved, and this end cannot ask a question.**
+            //
+            // The dialling end pushes a move by re-asking `Datagrams`; there is
+            // no asking from here, so what goes out is word that it happened and
+            // the far end asks again. That keeps a token being issued in exactly
+            // one place — the arm below, on the socket that has already checked
+            // a key — rather than in two that could drift.
+            //
+            // Marked as seen before it is sent, so a move landing while this is
+            // in flight is still a move that gets said.
+            Ok(()) = taking.changed() => {
+                let moved = *taking.borrow_and_update();
+
+                if server.broadcast(peer::Moved).is_err() {
+                    break Ok(());
+                }
+
+                match moved {
+                    Some(port) => tracing::info!(port, "Taking datagrams on a new port; told the caller"),
+                    None => tracing::warn!("No longer taking datagrams; told the caller"),
+                }
+            }
             // One of this desk's devices said something, which goes to whoever
             // asked for it. Filtered here rather than at the source, because a
             // broadcast is what an advertisement *is*: one stream, and every
@@ -396,6 +420,10 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
 
 #[derive(Clone)]
 struct Handler {
+    /// Which port this end takes datagrams on, which is what a `Datagrams`
+    /// question is answered with. What is bound rather than what is stored; see
+    /// [`crate::network::taking`].
+    taking: crate::network::Offer,
     shared: Shared,
     engine: Arc<crate::network::Engine>,
     /// This socket's own name for itself; see [`crate::network::LinkId`].
@@ -598,13 +626,17 @@ impl ws::Handler for Handler {
             // cannot ask one. So the caller asks, and one exchange settles both
             // directions.
             peer::Request::Datagrams => {
-                let mine = self.shared.shared().peer_config();
+                // **What is bound, not what is stored.** The two differ while a
+                // move is being made and for good after one that failed, and
+                // answering with the row would send a caller at a port nothing
+                // is listening on.
+                let mine = *self.taking.borrow();
 
                 // Issued here because this is the socket that has already
                 // checked a key, and only where there is a socket to feed: a
                 // token for a port nobody is listening on is an invitation to
                 // send into nothing.
-                let answer = match mine.datagrams {
+                let answer = match mine {
                     Some(port) => peer::Fast {
                         port: Some(port),
                         token: self.engine.authorise(self.link),

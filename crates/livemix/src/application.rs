@@ -677,9 +677,17 @@ where
         // `crate::network`.
         let engine = Arc::new(crate::network::Engine::default());
 
+        // **What the links offer a far end, which is what is actually bound
+        // rather than what is stored.** Made here, before either the sockets
+        // that answer or the task that binds, because both ends of every link
+        // read it: one to offer it and one to say it has moved. See
+        // `network::taking`.
+        let (offer, offered) = tokio::sync::watch::channel(None);
+
         let mut serve = pin!(crate::web::serve(
             shared.clone(),
             engine.clone(),
+            offered.clone(),
             autostart,
             crate::web::Launched {
                 bind: self.launched,
@@ -860,12 +868,6 @@ where
         // that was not up yet would be a link telling the far end to send into
         // nothing.
         //
-        // **What the links are told to offer comes from here rather than from
-        // the stored row**, so that a port which has moved is a port every link
-        // hears about. Reading the row themselves is what made this a setting
-        // that only came into force at the next start. See `network::taking`.
-        let (offer, offered) = tokio::sync::watch::channel(None);
-
         // Aborted with the run for the reason the links are: a socket still
         // reading after livemix has decided to stop is a process that will not
         // exit.

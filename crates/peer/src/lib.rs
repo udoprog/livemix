@@ -594,6 +594,21 @@ pub struct Tells<'de> {
 /// is: one dialled an address and the other took a connection from one. An
 /// address a machine states about *itself* is the one thing on a network most
 /// likely to be wrong — behind a NAT, on a second interface, or simply stale.
+/// Word that the end which answered has moved where it takes datagrams.
+///
+/// **It carries nothing, and that is deliberate.** What to do about it is to ask
+/// [`Datagrams`] again, which settles the port and the token together the way it
+/// always has. Carrying the new [`Fast`] here instead would work and would save
+/// a round trip, at the cost of a second place that issues tokens — and a token
+/// is issued on the socket that has already checked a key, which is a rule worth
+/// having exactly one site for.
+///
+/// A move is rare and this is a message on an idle path, so the round trip costs
+/// nothing anybody can hear.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct Moved;
+
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct Fast {
@@ -735,6 +750,25 @@ api::define! {
     impl Endpoint for Datagrams {
         impl<'de> Request for Fast;
         type Response<'de> = Fast;
+    }
+
+    /// The end that *answered* has moved where it takes datagrams.
+    ///
+    /// **Appended last, and anything after it must be too.** Identifiers here
+    /// are allocated in declaration order, so a message inserted above this one
+    /// renumbers every one below it and two builds either side of the change
+    /// would read each other's messages as the wrong kind entirely.
+    ///
+    /// This exists because [`Datagrams`] cannot be asked in this direction. A
+    /// port is settled in one exchange as the link comes up, which was enough
+    /// while it could not move; now that it can, the end that moved has to say
+    /// so, and the answering end of a websocket has only broadcasts to say
+    /// anything with. So it says *that* it moved and the dialling end asks again
+    /// — the question is the one that already exists, and going back to it is
+    /// what keeps a token being issued in exactly one place.
+    pub type Rebound;
+    impl Broadcast for Rebound {
+        impl<'de> Event for Moved;
     }
 }
 

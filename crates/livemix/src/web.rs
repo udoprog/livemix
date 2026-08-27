@@ -55,6 +55,9 @@ pub(crate) struct WebState {
     /// browser has no business reaching it, which is the same rule the whole of
     /// `/peer` is kept apart under.
     engine: Arc<crate::network::Engine>,
+    /// Which port this machine takes datagrams on. Handed to the peer sockets
+    /// for the reason the engine is, and to nothing else.
+    taking: crate::network::Offer,
 }
 
 /// What a peer socket is served from. The mixer's state and the one signal that
@@ -66,6 +69,14 @@ pub(crate) struct PeerState {
     /// What a link carries, which is the network's business rather than the
     /// model's; see [`crate::network`].
     pub(crate) engine: Arc<crate::network::Engine>,
+    /// Which port this machine takes datagrams on, and where this socket hears
+    /// that it has moved.
+    ///
+    /// The answering end of a link needs it for both halves: it answers a
+    /// `Datagrams` question with what is *bound* rather than with what is
+    /// stored, and it is the only thing that can tell the far end the answer has
+    /// changed — a broadcast, because an answering websocket cannot ask.
+    pub(crate) taking: crate::network::Offer,
     pub(crate) closed: tokio::sync::watch::Receiver<bool>,
 }
 
@@ -81,6 +92,7 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
             any(crate::peer::handler).with_state(PeerState {
                 shared: state.shared.clone(),
                 engine: state.engine.clone(),
+                taking: state.taking.clone(),
                 closed: state.closed.clone(),
             }),
         )
@@ -410,6 +422,7 @@ impl Drop for Closing {
 pub async fn serve(
     shared: Shared,
     engine: Arc<crate::network::Engine>,
+    taking: crate::network::Offer,
     autostart: Option<Arc<autostart::Autostart>>,
     launched: Launched,
     stopping: crate::application::Stopping,
@@ -434,6 +447,7 @@ pub async fn serve(
         WebState {
             shared,
             engine,
+            taking,
             autostart,
             closed,
             bound: bound.clone(),
@@ -532,12 +546,14 @@ async fn handler(
     State(WebState {
         shared,
         autostart,
-        // Neither is the browser socket's. It does not need the closing signal —
-        // a page goes when the server it was served from does, so there is
-        // nobody left to tell — and it has no business reaching what a link
-        // carries.
+        // None of the three is the browser socket's. It does not need the
+        // closing signal — a page goes when the server it was served from does,
+        // so there is nobody left to tell — and it has no business reaching what
+        // a link carries or which port one is carried on. What a browser is told
+        // about datagrams it reads off the settings row like any other setting.
         closed: _,
         engine: _,
+        taking: _,
         bound,
         stopping,
         peaks,

@@ -124,11 +124,18 @@ impl Machine {
         let engine = Arc::new(Engine::default());
         let (closing, closed) = tokio::sync::watch::channel(false);
 
+        // Standing in for `network::taking`, which this harness does not run: it
+        // binds its own socket, so this is where the port it picked is
+        // published. Made before the router because both ends of a link read
+        // it — this one to answer with, and to say when it moves.
+        let offer = tokio::sync::watch::Sender::new(None);
+
         let router = Router::new().route(
             "/peer",
             any(super::handler).with_state(PeerState {
                 shared: shared.clone(),
                 engine: engine.clone(),
+                taking: offer.subscribe(),
                 closed,
             }),
         );
@@ -162,7 +169,7 @@ impl Machine {
             key,
             server: Some(Running { task, closing }),
             datagrams: None,
-            offer: tokio::sync::watch::Sender::new(None),
+            offer,
         })
     }
 
@@ -188,6 +195,7 @@ impl Machine {
             any(super::handler).with_state(PeerState {
                 shared: self.shared.clone(),
                 engine: self.engine.clone(),
+                taking: self.offer.subscribe(),
                 closed,
             }),
         );
@@ -1336,6 +1344,85 @@ mod tests {
         .await;
 
         assert_eq!(got, [vec![0x90, 60, 100]]);
+        drop(link);
+    }
+
+    /// **And the same when it is the end that *answered* that moves.**
+    ///
+    /// The mirror of the test below, and it is a separate test rather than a
+    /// parameter because the two work by different mechanisms and only one of
+    /// them existed first. A websocket's ends are not the same shape: the
+    /// dialling end pushes a move by asking `Datagrams` again, and the answering
+    /// end cannot ask anything at all — so it broadcasts that it moved and the
+    /// dialling end asks on its behalf.
+    ///
+    /// Without that broadcast this case simply did not work, and it is half of
+    /// all links, since every link is set up from one side. It was invisible
+    /// because the visible symptom is nothing: signal keeps flowing on the
+    /// control socket and only the fast path is quietly lost.
+    #[tokio::test]
+    async fn a_datagram_port_moves_under_a_live_link_that_answered() {
+        let mut answering = super::Machine::start().await.expect("a machine");
+        let mut dialling = super::Machine::start().await.expect("a machine");
+
+        let first = answering.take_datagrams().await.expect("a socket");
+        dialling.take_datagrams().await.expect("a socket");
+
+        // The port that moves is the *answering* end's, so what has to keep
+        // arriving is what the dialling end sends: this desk's own port, heard
+        // over there.
+        let name = dialling.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the offer to be heard", {
+            let answering = &answering;
+            let name = name.clone();
+            move || answering.heard_as(&name).is_some()
+        })
+        .await;
+
+        until("the link to say it is carrying over datagrams", || {
+            dialling.fast(&link)
+        })
+        .await;
+
+        let ours = dialling.offered_as(&name).expect("an offer");
+        let far = answering.heard_as(&name).expect("what was heard");
+
+        let mut tx = dialling.engine.write(ours).expect("somewhere to write");
+        let mut rx = answering.engine.claim(far).expect("something to read");
+
+        assert!(tx.send(&[0x90, 60, 100]));
+
+        let mut got = Vec::new();
+
+        until("the first run to arrive", || {
+            rx.drain(&mut |message| got.push(message.to_vec()));
+            !got.is_empty()
+        })
+        .await;
+
+        let moved_at = tokio::time::Instant::now();
+        let second = answering.take_datagrams().await.expect("another socket");
+
+        assert_ne!(first, second, "the port did not actually move");
+
+        got.clear();
+
+        until("a run to arrive over the moved port", || {
+            tx.send(&[0x90, 62, 101]);
+            rx.drain(&mut |message| got.push(message.to_vec()));
+
+            let carried = answering
+                .engine
+                .datagram_last()
+                .is_some_and(|at| at > moved_at.into_std());
+
+            carried && !got.is_empty()
+        })
+        .await;
+
+        assert_eq!(got[0], vec![0x90, 62, 101]);
         drop(link);
     }
 
