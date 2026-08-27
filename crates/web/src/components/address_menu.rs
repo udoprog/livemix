@@ -118,9 +118,19 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
         let active = !*custom && address == props.host;
 
         html! {
+            // **`.form-toggle`, not `.form-toggle-label`.** The label class is
+            // the *text* of a row whose value is a field -- stripped of its box
+            // on purpose, because the box is the `.form-toggle` around it. Worn
+            // directly, a choice had no ground, no fill and no pressed state,
+            // and as a plain grid item its two halves landed in one cell rather
+            // than in the two columns `.segmented-table` draws its divider
+            // between. That is the whole of why the menu did not read as a list.
+            //
+            // A `<button>` is what `.form-toggle` is meant to be. The custom row
+            // below is a `<div>` only because a button may not hold an `<input>`.
             <button
                 type="button"
-                class={classes!("form-toggle-label", active.then_some("active"))}
+                class={classes!("form-toggle", active.then_some("active"))}
                 data-test={format!("{}-row", props.test)}
                 aria-pressed={active.to_string()}
                 onclick={pick(address.clone())}
