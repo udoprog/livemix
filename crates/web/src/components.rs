@@ -15,6 +15,10 @@ pub(crate) use api::{ControlAddress, StripControl};
 mod midi_mappings;
 pub(crate) use self::midi_mappings::MidiMappings;
 
+/// What MIDI devices this desk knows about, shared by the three windows that
+/// each ask it in their own shape; see the module's own note.
+pub(crate) mod midi_devices;
+
 mod midi_monitor;
 pub(crate) use self::midi_monitor::MidiMonitor;
 

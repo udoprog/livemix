@@ -25,6 +25,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::midi_devices;
 use crate::components::{Channel, Inspector, Note, SampleSource};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
@@ -211,7 +212,7 @@ impl Component for Rules {
                 // rule edited from another browser is not held off the screen by
                 // a field somebody typed into and left.
                 let links = self.global.graph_links().borrow();
-                let devices = self.devices();
+                let devices = midi_devices::devices(&self.global);
 
                 self.drafts.retain(|id, draft| match id {
                     RuleId::Link(id) => links
@@ -296,7 +297,9 @@ impl Component for Rules {
                     // the user. A rules view that deleted would undo that from
                     // somewhere nobody would think to look, which is exactly why
                     // marking lives behind one call rather than at each caller.
-                    RuleId::Device(id) => self.retire_device(id),
+                    RuleId::Device(id) => {
+                        midi_devices::retire(&self.global, id, true);
+                    }
                 }
 
                 true
@@ -316,7 +319,7 @@ impl Component for Rules {
                     // device *is* beyond its rule — the role, the motors, the
                     // sharing — is the settings page's, so it starts at the
                     // same defaults naming one from there would give.
-                    RuleTarget::Control => self.add_device(Rule::never()),
+                    RuleTarget::Control => midi_devices::add(&self.global, Rule::never()),
                 }
 
                 true
@@ -479,8 +482,7 @@ impl Rules {
                 .borrow()
                 .get(&id)
                 .map(|gl| gl.rule.clone()),
-            RuleId::Device(id) => self
-                .devices()
+            RuleId::Device(id) => midi_devices::devices(&self.global)
                 .into_iter()
                 .find(|(had, _)| *had == id)
                 .map(|(_, device)| device.rule),
@@ -492,7 +494,7 @@ impl Rules {
         match id {
             RuleId::Link(id) => self.global.set_graph_link_rule(id, rule),
             RuleId::Device(id) => {
-                self.edit_device(id, |device| {
+                midi_devices::edit(&self.global, id, |device| {
                     if device.rule == rule {
                         return false;
                     }
@@ -501,99 +503,6 @@ impl Rules {
                     true
                 });
             }
-        }
-    }
-
-    /// Every MIDI device this desk holds, retired ones included.
-    ///
-    /// **Retired ones included**, because this window is where a rule is read
-    /// and repaired: a device somebody retired is exactly one they may want to
-    /// look at before restoring it, and hiding it here would mean the row
-    /// existed but could not be found. What retirement changes is that nothing
-    /// is listened to, which is the server's business and enforced there.
-    fn devices(&self) -> Vec<(MidiDeviceId, api::MidiDevice)> {
-        let mut devices = self
-            .global
-            .configs()
-            .borrow()
-            .iter()
-            .filter_map(|(key, payload)| {
-                Some((
-                    api::MidiDevice::id_of(key)?,
-                    api::MidiDevice::decode(payload)?,
-                ))
-            })
-            .collect::<Vec<_>>();
-
-        // By identifier, which is random — so the order means nothing and does
-        // not move under somebody reading it when another device is named.
-        devices.sort_by_key(|&(id, _)| id);
-        devices
-    }
-
-    /// Read one device back, move it, and write the whole row.
-    ///
-    /// The same three steps the settings page's own editor takes, and for the
-    /// same reason: a device is one stored value, so writing back a field of it
-    /// would mean this window holding a second, partial idea of what a device
-    /// is.
-    fn edit_device(&self, id: MidiDeviceId, edit: impl FnOnce(&mut api::MidiDevice) -> bool) {
-        let key = api::MidiDevice::key(id);
-
-        let Some(mut device) = self
-            .global
-            .configs()
-            .borrow()
-            .get(&key)
-            .and_then(api::MidiDevice::decode)
-        else {
-            return;
-        };
-
-        if !edit(&mut device) {
-            return;
-        }
-
-        if let Some(payload) = device.encode() {
-            self.global.set_config(key, payload, api::MidiDevice::SCOPE);
-        }
-    }
-
-    /// Retire a device, which is what *remove* means here.
-    ///
-    /// See `Msg::Remove`: the row stays so that the mappings naming it keep
-    /// resolving, and restoring it from the settings page brings them back.
-    fn retire_device(&self, id: MidiDeviceId) {
-        self.edit_device(id, |device| {
-            if device.gone {
-                return false;
-            }
-
-            device.gone = true;
-            true
-        });
-    }
-
-    /// Name a new device by a rule.
-    fn add_device(&self, rule: Rule) {
-        let device = api::MidiDevice {
-            rule,
-            // Unnamed, drawn by what the graph calls it — the settings page's
-            // reasoning, and it holds here for the same reason: a copy of the
-            // name would be a second one to keep in step.
-            name: None,
-            role: api::MidiRole::default(),
-            feedback: false,
-            advertise: false,
-            gone: false,
-        };
-
-        if let Some(payload) = device.encode() {
-            self.global.set_config(
-                api::MidiDevice::key(MidiDeviceId::new(crate::ui::random_u64())),
-                payload,
-                api::MidiDevice::SCOPE,
-            );
         }
     }
 
@@ -729,8 +638,12 @@ impl Rules {
         let target = RuleTarget::Control;
         let direction = target.direction(Direction::Input);
 
-        let rows = self
-            .devices()
+        // In identifier order, which is random — so the order means nothing and
+        // does not move under somebody reading it when another device is named.
+        let mut devices = midi_devices::devices(&self.global);
+        devices.sort_by_key(|&(id, _)| id);
+
+        let rows = devices
             .into_iter()
             .map(|(id, device)| {
                 self.rule_row(ctx, RuleId::Device(id), &device.rule, None, direction)

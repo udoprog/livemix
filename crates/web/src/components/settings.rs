@@ -52,6 +52,7 @@ use crate::Global;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
+use crate::components::midi_devices::{self, MidiOffer};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Choice, Note,
@@ -3065,17 +3066,11 @@ impl Settings {
             }
         });
 
-        // Everything the graph is offering that nothing already names.
-        //
-        // **A retired device still counts as naming its hardware, and this must
-        // not be "fixed" to skip one.** Excluding gone rows here would offer the
-        // same keyboard to add again, and adding mints a fresh identifier — which
-        // is exactly how every mapping came to be orphaned in the first place.
-        // A retired device is restored, not re-added; that is what keeps the id,
-        // and the id is what the mappings name. See `api::MidiDevice::gone`.
-        let offered = offers
-            .iter()
-            .filter(|offer| !devices.iter().any(|(_, d)| offer.matched(&d.rule)))
+        // Everything the graph is offering that nothing already names —
+        // including retired rows, which is load-bearing and argued at
+        // [`midi_devices::unclaimed`].
+        let offered = midi_devices::unclaimed(&offers, &devices)
+            .into_iter()
             .map(|offer| {
                 let label = offer.label.clone();
 
@@ -3322,21 +3317,15 @@ impl Settings {
     /// every mapping against an id nothing would ever match again. See
     /// [`api::MidiDevice::gone`].
     ///
-    /// It is a method rather than two lines in the message handler because
-    /// **there is a second caller coming**: the rules view is to edit a MIDI
-    /// device's rule through a synthetic control port, and its own remove has to
-    /// mean this and not `remove_config`. A second entry point that deleted
-    /// would undo this decision silently, from somewhere nobody would think to
-    /// look.
+    /// It is [`midi_devices::retire`] rather than two lines in the message
+    /// handler because **there is more than one caller**: the rules window
+    /// removes a device too, and the traffic window lists retired ones and will
+    /// offer to bring them back. A second entry point that deleted would undo
+    /// this decision silently, from somewhere nobody would think to look — and a
+    /// second *implementation* is the same failure arriving more slowly, which
+    /// is what this file had until the rules window needed it.
     fn retire_midi_device(&self, id: api::MidiDeviceId, gone: bool) -> bool {
-        self.edit_midi_device(id, |device| {
-            if device.gone == gone {
-                return false;
-            }
-
-            device.gone = gone;
-            true
-        })
+        midi_devices::retire(&self.global, id, gone)
     }
 
     fn edit_midi_device(
@@ -3344,53 +3333,17 @@ impl Settings {
         id: api::MidiDeviceId,
         edit: impl FnOnce(&mut api::MidiDevice) -> bool,
     ) -> bool {
-        let key = api::MidiDevice::key(id);
-
-        let Some(mut device) = self
-            .global
-            .configs()
-            .borrow()
-            .get(&key)
-            .and_then(api::MidiDevice::decode)
-        else {
-            return false;
-        };
-
-        if !edit(&mut device) {
-            return false;
-        }
-
-        if let Some(payload) = device.encode() {
-            self.global.set_config(key, payload, api::MidiDevice::SCOPE);
-        }
-
-        true
+        midi_devices::edit(&self.global, id, edit)
     }
 
     fn midi_devices(&self) -> Vec<(api::MidiDeviceId, api::MidiDevice)> {
-        self.global
-            .configs()
-            .borrow()
-            .iter()
-            .filter_map(|(key, payload)| {
-                Some((
-                    api::MidiDevice::id_of(key)?,
-                    api::MidiDevice::decode(payload)?,
-                ))
-            })
-            .collect()
+        midi_devices::devices(&self.global)
     }
 
     /// Every MIDI device the graph is offering, labelled as a person would
     /// recognise it and named by a rule that finds it again.
-    ///
-    /// [`midi_offers`] is the whole of it; this is that over the two maps the
-    /// page happens to hold, so the answer can be tested against the shape of a
-    /// graph without anything being plugged in.
     fn midi_offers(&self) -> Vec<MidiOffer> {
-        let nodes = self.global.graph_nodes().borrow();
-        let ports = self.global.graph_ports().borrow();
-        midi_offers(nodes.values(), ports.values())
+        midi_devices::offers_of(&self.global)
     }
 
     fn tracks_page(&self, ctx: &Context<Self>) -> Html {
@@ -4560,187 +4513,6 @@ fn devices_of<'a>(
     devices
 }
 
-/// One MIDI device the graph is offering, as the settings page lists it.
-struct MidiOffer {
-    /// What to call it.
-    label: String,
-    /// The rule that names it, which is what the Add press stores. `None` for
-    /// something the graph gives nothing stable to write a rule against, which
-    /// is offered unpressable rather than left out: what is on the machine is
-    /// what the list is for.
-    rule: Option<api::Rule>,
-    /// Each port this offer stands for, as its own properties over its node's —
-    /// which is what a rule is matched against, here and in the backend that
-    /// resolves one (`audio::control::matching_ports`).
-    ports: Vec<api::Props>,
-}
-
-impl MidiOffer {
-    /// Whether a stored device's rule names this one.
-    ///
-    /// Any port of it, because a rule is written against a *port* and a device
-    /// is several: one naming what a surface listens on has still named the
-    /// device, and one naming the node has named all of them.
-    fn matched(&self, rule: &api::Rule) -> bool {
-        self.ports.iter().any(|props| rule.is_match(props))
-    }
-}
-
-/// Every MIDI device the graph is offering.
-///
-/// **A node is a device, unless the node is a bridge carrying several.** That
-/// exception is not exotic: it is how every ALSA MIDI device on a Linux machine
-/// arrives. PipeWire's sequencer bridge publishes *one* node, `Midi-Bridge`,
-/// and puts every keyboard, every control surface and the MIDI socket on the
-/// audio interface on it as port pairs — so a list built by node offered a
-/// single row called `Midi-Bridge`, standing for all of them at once, and no
-/// device on the machine could be named. A rule stored from that row matches
-/// every keyboard plugged in, which is not what anybody pressing it meant.
-///
-/// What says which ports are one device is `port.group`, which is PipeWire's
-/// own answer to exactly that question — one value per sequencer client — and
-/// a node whose MIDI ports carry one group (or none) is the ordinary case and
-/// is still offered whole. A device is split out only where the graph has said
-/// there is more than one.
-///
-/// **The group is what it is grouped by and not what it is named by.** A
-/// group is `client_28`, an ALSA sequencer client number that is drawn again on
-/// the next plug, so a rule holding one names a different device after a
-/// reboot. `port.alias` is what survives, so that is what the rule enumerates —
-/// one alias per endpoint the device presents, both directions of each, since a
-/// capture port and the playback port beside it carry the same alias and a
-/// surface with motors on it is reached through the second.
-fn midi_offers<'a>(
-    nodes: impl Iterator<Item = &'a api::GraphNode>,
-    ports: impl Iterator<Item = &'a api::GraphPort>,
-) -> Vec<MidiOffer> {
-    let ports = ports.filter(|port| port.is_midi()).collect::<Vec<_>>();
-    let mut out = Vec::new();
-
-    for node in nodes {
-        // In the order they were handed over, which is what the groups below
-        // come out in and so what a device's aliases are enumerated in.
-        let mine = ports
-            .iter()
-            .copied()
-            .filter(|port| port.node == node.id)
-            .collect::<Vec<_>>();
-
-        if mine.is_empty() {
-            continue;
-        }
-
-        let mut groups = Vec::new();
-
-        for port in &mine {
-            let group = port.props.get("port.group");
-
-            if !groups.contains(&group) {
-                groups.push(group);
-            }
-        }
-
-        let name = node.name();
-
-        // One group, or a graph that says nothing about groups at all: the node
-        // is the device, which is every ordinary case — an application, a synth,
-        // a keyboard that publishes a node of its own.
-        if groups.len() < 2 {
-            out.push(MidiOffer {
-                label: node.label(),
-                // Exactly what the node calls itself. A rule that *matched* on a
-                // prefix would be livemix guessing which part of a name is the
-                // device and which part is the session — and the rules window is
-                // where somebody who knows the answer widens it.
-                rule: name.map(|name| api::Rule::equals("node.name", name)),
-                ports: mine.iter().map(|port| merged(node, port)).collect(),
-            });
-
-            continue;
-        }
-
-        for group in groups {
-            let members = mine
-                .iter()
-                .copied()
-                .filter(|port| port.props.get("port.group") == group)
-                .collect::<Vec<_>>();
-
-            let mut aliases = Vec::new();
-
-            for port in &members {
-                if let Some(alias) = port.props.get("port.alias")
-                    && !aliases.contains(&alias)
-                {
-                    aliases.push(alias);
-                }
-            }
-
-            // A group whose ports say nothing about themselves is one no rule
-            // can name — the node's name catches every other group on the
-            // bridge with it, which is the fault this whole function is about.
-            let rule = match (name, aliases.is_empty()) {
-                (Some(name), false) => Some(api::Rule::all([
-                    api::Rule::equals("node.name", name),
-                    api::Rule::any(
-                        aliases
-                            .iter()
-                            .map(|alias| api::Rule::equals("port.alias", *alias)),
-                    ),
-                ])),
-                _ => None,
-            };
-
-            out.push(MidiOffer {
-                label: device_label(&aliases)
-                    .or_else(|| members.first().map(|port| port.label()))
-                    .unwrap_or_else(|| node.label()),
-                rule,
-                ports: members.iter().map(|port| merged(node, port)).collect(),
-            });
-        }
-    }
-
-    out.sort_by(|a, b| a.label.cmp(&b.label));
-    out
-}
-
-/// What a bridged device is called: the half of `port.alias` before the colon,
-/// where every alias of the device agrees on it.
-///
-/// That form is the sequencer bridge's own (`<client>:<port>`, so
-/// `Minilab3:Minilab3 MIDI`), and the client half is the only place the name of
-/// a bridged device is written down at all — the node is called `Midi-Bridge`
-/// and the port name has the endpoint and the direction on it. Where the
-/// aliases disagree, or carry no colon, this answers nothing rather than
-/// guessing, and the caller falls back to what a port calls itself.
-fn device_label(aliases: &[&str]) -> Option<String> {
-    let mut named: Option<&str> = None;
-
-    for alias in aliases {
-        let (client, _) = alias.split_once(':')?;
-
-        if client.is_empty() || *named.get_or_insert(client) != client {
-            return None;
-        }
-    }
-
-    named.map(str::to_owned)
-}
-
-/// One port's properties over its node's, owned, which is what a rule is
-/// matched against. [`api::GraphPort::matched`] is the same union borrowed, and
-/// the port's own win there for the reason they win here.
-fn merged(node: &api::GraphNode, port: &api::GraphPort) -> api::Props {
-    let mut props = node.props.clone();
-
-    for (key, value) in &port.props {
-        props.insert(key.clone(), value.clone());
-    }
-
-    props
-}
-
 /// What a device's row has to say about running at something other than the
 /// size asked of it, as the message to say it with.
 ///
@@ -4861,9 +4633,7 @@ fn remedies(control: api::QuantumControl, writable: bool, at_wanted: bool) -> (b
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Settings, SettingsTab, device_label, device_running_hint, devices_of, midi_offers, remedies,
-    };
+    use super::{Settings, SettingsTab, device_running_hint, devices_of, remedies};
 
     /// A node as a backend publishes one: the name a link is written against,
     /// what a person reads, which way audio goes through it, and which backend
@@ -5296,201 +5066,6 @@ mod tests {
 
         assert_eq!(device_running_hint(4096, 480, Some(periods)), None);
         assert_eq!(device_running_hint(64, 128, Some(periods)), None);
-    }
-
-    /// One MIDI port as the sequencer bridge publishes it: what it carries,
-    /// which client of the bridge it belongs to, and the two names it goes by.
-    fn midi_port(
-        at: u32,
-        node: u32,
-        direction: api::Direction,
-        group: &str,
-        name: &str,
-        alias: &str,
-    ) -> api::GraphPort {
-        api::GraphPort {
-            id: api::GlobalId::new(at),
-            node: api::GlobalId::new(node),
-            direction,
-            props: [
-                ("format.dsp", "8 bit raw midi"),
-                ("port.group", group),
-                ("port.name", name),
-                ("port.alias", alias),
-            ]
-            .into_iter()
-            .collect(),
-        }
-    }
-
-    /// A bare node, for the graph shapes that are only about their ports.
-    fn named(at: u32, name: &str) -> api::GraphNode {
-        api::GraphNode {
-            id: api::GlobalId::new(at),
-            props: [("node.name", name)].into_iter().collect(),
-        }
-    }
-
-    /// **Every ALSA MIDI device on a Linux machine arrives on one node.**
-    ///
-    /// This is `pw-dump` on the machine this was written against, cut down: a
-    /// `Midi-Bridge` carrying a keyboard, an audio interface's MIDI socket and
-    /// the kernel's own through-port, each a client of the bridge with a port
-    /// each way. Listed by node it was one row called *Midi-Bridge*, which is
-    /// not a device anybody has, and the rule it stored named all three at once.
-    #[test]
-    fn a_bridge_offers_each_device_on_it_and_not_itself() {
-        let nodes = [named(51, "Midi-Bridge")];
-
-        let ports = [
-            midi_port(
-                52,
-                51,
-                api::Direction::Input,
-                "client_14",
-                "Midi Through: Port-0 (playback)",
-                "Midi Through:Midi Through Port-0",
-            ),
-            midi_port(
-                54,
-                51,
-                api::Direction::Output,
-                "client_14",
-                "Midi Through: Port-0 (capture)",
-                "Midi Through:Midi Through Port-0",
-            ),
-            midi_port(
-                235,
-                51,
-                api::Direction::Input,
-                "client_28",
-                "Minilab3: MIDI (playback)",
-                "Minilab3:Minilab3 MIDI",
-            ),
-            midi_port(
-                154,
-                51,
-                api::Direction::Output,
-                "client_28",
-                "Minilab3: MIDI (capture)",
-                "Minilab3:Minilab3 MIDI",
-            ),
-            midi_port(
-                173,
-                51,
-                api::Direction::Input,
-                "client_28",
-                "Minilab3: MCU/HUI (playback)",
-                "Minilab3:Minilab3 MCU/HUI",
-            ),
-            midi_port(
-                279,
-                51,
-                api::Direction::Output,
-                "client_28",
-                "Minilab3: MCU/HUI (capture)",
-                "Minilab3:Minilab3 MCU/HUI",
-            ),
-        ];
-
-        let offers = midi_offers(nodes.iter(), ports.iter());
-
-        let labels = offers
-            .iter()
-            .map(|offer| offer.label.as_str())
-            .collect::<Vec<_>>();
-
-        assert_eq!(labels, ["Midi Through", "Minilab3"]);
-
-        let minilab = &offers[1];
-
-        // Both endpoints and both directions of each, since a rule is what the
-        // ear is linked by and a surface with motors on it is written to.
-        assert_eq!(minilab.ports.len(), 4);
-
-        // Named by what survives the next plug. `port.group` is the sequencer
-        // client number and is not it.
-        assert_eq!(
-            minilab.rule.as_ref().map(ToString::to_string).as_deref(),
-            Some(
-                "node.name = \"Midi-Bridge\" and \
-                 (port.alias = \"Minilab3:Minilab3 MIDI\" \
-                 or port.alias = \"Minilab3:Minilab3 MCU/HUI\")"
-            )
-        );
-
-        // And that rule names this device and no other on the bridge.
-        let rule = minilab.rule.clone().unwrap();
-        assert!(minilab.matched(&rule));
-        assert!(!offers[0].matched(&rule));
-    }
-
-    /// **A node carrying one device is still that device**, which is every
-    /// other MIDI node there is: an application, a synth, a BLE server whose
-    /// two ports are one thing. Splitting on `port.alias` alone would have made
-    /// this two devices, each reachable in one direction.
-    #[test]
-    fn a_node_carrying_one_device_is_offered_whole() {
-        let nodes = [named(56, "bluez_midi.server")];
-
-        let ports = [
-            midi_port(57, 56, api::Direction::Input, "group.0", "in", "in"),
-            midi_port(58, 56, api::Direction::Output, "group.0", "out", "out"),
-        ];
-
-        let offers = midi_offers(nodes.iter(), ports.iter());
-
-        assert_eq!(offers.len(), 1);
-        assert_eq!(offers[0].label, "bluez_midi.server");
-        assert_eq!(offers[0].ports.len(), 2);
-
-        assert_eq!(
-            offers[0].rule.as_ref().map(ToString::to_string).as_deref(),
-            Some("node.name = \"bluez_midi.server\"")
-        );
-    }
-
-    /// A node with nothing but audio on it is not a MIDI device, and a node
-    /// with no ports at all is nothing to offer.
-    #[test]
-    fn only_a_node_with_a_midi_port_is_offered() {
-        let nodes = [named(1, "an-interface"), named(2, "a-silent-thing")];
-
-        let ports = [api::GraphPort {
-            id: api::GlobalId::new(3),
-            node: api::GlobalId::new(1),
-            direction: api::Direction::Output,
-            props: [
-                ("format.dsp", "32 bit float mono audio"),
-                ("port.name", "capture_FL"),
-            ]
-            .into_iter()
-            .collect(),
-        }];
-
-        assert!(midi_offers(nodes.iter(), ports.iter()).is_empty());
-    }
-
-    /// The client half of `port.alias` is the only place a bridged device's
-    /// name is written down — and it is read only where every endpoint of the
-    /// device agrees on it, since a disagreement means the form is not the one
-    /// this is reading.
-    #[test]
-    fn a_bridged_device_is_named_by_what_its_aliases_agree_on() {
-        assert_eq!(
-            device_label(&["Minilab3:Minilab3 MIDI", "Minilab3:Minilab3 ALV"]),
-            Some("Minilab3".to_owned())
-        );
-
-        assert_eq!(
-            device_label(&["AG06/AG03:AG06/AG03 MIDI 1"]),
-            Some("AG06/AG03".to_owned())
-        );
-
-        assert_eq!(device_label(&["in", "out"]), None);
-        assert_eq!(device_label(&["a:one", "b:two"]), None);
-        assert_eq!(device_label(&[":one"]), None);
-        assert_eq!(device_label(&[]), None);
     }
 }
 
