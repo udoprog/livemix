@@ -49,10 +49,19 @@ for a busy desk.
 - PipeWire hands MIDI to the **process callback**, so arrival is quantised to
   the quantum; each event carries a sample offset, so *timing resolution*
   survives and only latency is lost.
-- livemix publishes **exactly one node** (`Audio/Duplex`, named `livemix`), and
-  `reconcile_ears` puts every ear's ports on that same node. **So livemix welds
-  its own MIDI and audio into one driver group**: they cannot have separate
-  quanta until there is a second node.
+- livemix publishes **one node for the desk** (`Audio/Duplex`, named `livemix`),
+  and `reconcile_ears` puts every ear's ports on that same node. **So livemix
+  welds its own MIDI and audio into one driver group**, and they share a
+  quantum.
+- **It is not the only node livemix publishes, and a comment here said it was.**
+  `device::open_device` makes a `client-node` per port whose `device` setting is
+  on, so the machinery for a port standing on a node of its own already exists
+  and already runs. What refuses it to a MIDI port is a *policy* check in
+  `shared::Port::set_config` (`ConfigField::Device if self.signal.is_midi()`),
+  and the reason given is a media class: a device node exists so the desktop's
+  device list can offer the port, and the desktop deals in audio.
+  **Driver-group separation is a second, unrelated reason to want a node**, and
+  it is the one a control surface has.
 - Every MIDI device on a Linux machine arrives as ports *on* a node: the
   sequencer bridge publishes one `Midi-Bridge` and hangs every keyboard off it.
   **A node is a device except when it is a bridge**, and the devices are
