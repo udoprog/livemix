@@ -27,7 +27,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use api::Signal;
+use api::{MidiDevice, MidiDeviceId, Signal};
 use client::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, PortId, Stream};
 use protocol::prop;
 
@@ -131,7 +131,7 @@ impl Bridge {
             // What the ports are called, read before anything is taken out of
             // `settings`: the rule moves onto the ear below, and a label is a
             // reading of the whole device.
-            let name = settings.label(device);
+            let name = port_name(&settings, device);
 
             // A device that is already listened to may still have moved: the
             // rule is what finds it in the graph, and editing one is how
@@ -365,6 +365,54 @@ impl Bridge {
     }
 }
 
+/// What to call the desk's own ports for one control surface.
+///
+/// [`MidiDevice::label`] answers this everywhere else and answers it correctly:
+/// what somebody called the device, else what its rule says it is, else the
+/// identifier. The first two are what a patchbay wants. **The third is not a
+/// name at all**, and a port is the one place it must never surface — the user
+/// reported exactly that, a row reading `jSxCfswO-8Y` for a keyboard the desk
+/// could perfectly well have called `Minilab3`.
+///
+/// # Why the last resort lives here and not in `label`
+///
+/// Because it is a fact about *ports*, not about devices. `label` has other
+/// readers — the mapping list and the traffic monitor among them — and their
+/// rows name a **device**, where "MIDI input" is simply the wrong noun. Moving
+/// this inside `label` would fix the patchbay by making every other window say
+/// something false, so the substitution belongs at the one call site that is
+/// naming a port. Leave `label` alone.
+///
+/// # Why the identifier is kept rather than replaced
+///
+/// A bare literal would collide. Two devices that nothing can name would both
+/// come out as "MIDI input", and a patchbay is precisely where a person wires
+/// by name, so a collision there is unresolvable in a way an opaque name is
+/// not. Keeping the identifier in parentheses buys the readable noun without
+/// giving up uniqueness — and it is kept **whole** rather than shortened, since
+/// a truncated identifier is only unique until two of them share a prefix,
+/// which is the collision this exists to avoid.
+///
+/// # It is reached more often than it looks
+///
+/// `Rule::equals_of` matches exact equality only, so **every regex rule falls
+/// through to it** — `node.name ~ "^Launchkey"` names a device perfectly well
+/// to a human and yields nothing here. This is not the pathological case.
+fn port_name(device: &MidiDevice, id: MidiDeviceId) -> String {
+    let label = device.label(id);
+
+    // Compared against the identifier rather than re-deriving what `label`
+    // decided, because the alternative is a second copy of its three-answer
+    // resolution here, free to drift from the one in `api`. A device deliberately
+    // *named* the identifier is the only false positive, and it renders as the
+    // same string either way.
+    if label == id.to_string() {
+        return format!("MIDI input ({id})");
+    }
+
+    label
+}
+
 /// Make the port livemix writes to one control surface on.
 ///
 /// The ear's mirror, and deliberately the same three lines: the same format
@@ -380,4 +428,64 @@ fn mouth(node: &mut client::ClientNode, rate: u32, name: &str) -> Result<PortId>
     port.props.insert(prop::PORT_NAME, name);
     port.props.insert(prop::PORT_ALIAS, name);
     Ok(port.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use api::{MidiDevice, MidiDeviceId, MidiRole, Rule};
+
+    use super::port_name;
+
+    /// **What the desk's own ports are called in a patchbay**, which is the one
+    /// place a raw identifier must never reach: the user reported a row reading
+    /// `jSxCfswO-8Y` for a keyboard that could have been called `Minilab3`.
+    ///
+    /// The last answer is the one this file adds, and it is deliberately not
+    /// what [`MidiDevice::label`] does — see `port_name` for why the noun "MIDI
+    /// input" belongs to a port rather than to a device, and why the identifier
+    /// is kept whole beside it rather than dropped.
+    #[test]
+    fn a_port_is_named_for_its_device_and_never_for_its_identifier() {
+        let id = MidiDeviceId::new(0x1f);
+
+        let of = |rule: &str, name: Option<&str>| {
+            port_name(
+                &MidiDevice {
+                    rule: Rule::parse(rule).unwrap(),
+                    name: name.map(str::to_owned),
+                    role: MidiRole::default(),
+                    feedback: false,
+                    advertise: false,
+                },
+                id,
+            )
+        };
+
+        // What somebody called it, and what the rule says otherwise: both are
+        // real names and both are passed straight through.
+        assert_eq!(of("node.name = \"Midi-Bridge\"", Some("Keys")), "Keys");
+        assert_eq!(of("node.name = \"Launchkey\"", None), "Launchkey");
+        assert_eq!(
+            of(
+                "node.name = \"Midi-Bridge\" and port.alias = \"Minilab3:Minilab3 MIDI\"",
+                None
+            ),
+            "Minilab3"
+        );
+
+        // **A regex rule names nothing exactly**, so it falls through — and this
+        // is the ordinary case rather than the pathological one, because
+        // `equals_of` matches equality only.
+        assert_eq!(
+            of("node.name ~ \"^Launchkey\"", None),
+            format!("MIDI input ({id})")
+        );
+
+        // The identifier is still in there, whole: two unnameable devices are
+        // two distinguishable rows, which a bare literal would not give.
+        assert!(of("node.name ~ \"^Launchkey\"", None).contains(&id.to_string()));
+
+        // And it is no longer a name on its own, which is what was reported.
+        assert_ne!(of("node.name ~ \"^Launchkey\"", None), id.to_string());
+    }
 }
