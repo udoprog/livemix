@@ -1685,6 +1685,71 @@ mod tests {
         drop(link);
     }
 
+    /// **And how long one takes on a desk that is not nearly empty.**
+    ///
+    /// Every other measurement here is one port on one link, which is the one
+    /// shape this path is certainly quick on. What a link actually does per
+    /// wakeup is walk *every* stream leaving this machine and skip the ones
+    /// that are not its own — so the cost of a run is a function of how much
+    /// else is standing, and a desk with a stage's worth of ports on it is the
+    /// case that would show it.
+    ///
+    /// Measured rather than restructured. The walk is a compare per stream on a
+    /// map that is small by construction, and rewriting it to index by link
+    /// before knowing whether it costs anything would be an optimisation
+    /// defended against no evidence. This is the evidence, and it is cheap to
+    /// keep: if the number here ever pulls away from the one above, the walk is
+    /// what to look at first.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_loaded_desk_crosses_a_run_just_as_quickly() {
+        let answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        // A stage's worth, and then the one this actually measures. They all
+        // leave by the same link and every one of them is walked per wakeup.
+        let mut names = Vec::new();
+
+        for _ in 0..64 {
+            names.push(answering.add_midi_port(api::Direction::Output));
+        }
+
+        let name = answering.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        // The last one, so that everything before it is standing too: an offer
+        // is one statement, and the one named last is heard last.
+        until("every offer to be heard", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        })
+        .await;
+
+        for name in &names {
+            assert!(
+                dialling.heard_as(name).is_some(),
+                "a desk with sixty-five ports drew only some of them"
+            );
+        }
+
+        let ours = answering.offered_as(&name).expect("an offer");
+        let far = dialling.heard_as(&name).expect("what was heard");
+
+        let mut tx = answering.engine.write(ours).expect("somewhere to write");
+        let mut rx = dialling.engine.claim(far).expect("something to read");
+
+        let crossing = super::crossing(&answering.engine, &mut tx, &mut rx, 50).await;
+        eprintln!("over the control socket, with 65 ports: {crossing}");
+
+        assert!(
+            crossing.worst < std::time::Duration::from_millis(50),
+            "a run took {:?} to cross a loaded desk, which is a mechanism rather than jitter",
+            crossing.worst
+        );
+
+        drop(link);
+    }
+
     /// **And how long one takes over datagrams**, which is the path whose whole
     /// reason for existing is that it is quicker.
     ///
