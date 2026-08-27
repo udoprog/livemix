@@ -355,6 +355,65 @@ pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
     Ok(())
 }
 
+const DEVICE_ROW: &str = "[data-test='midi-device']";
+const GONE_ROW: &str = "[data-test='midi-device'][data-gone='true']";
+const GONE_MARK: &str = "[data-test='midi-device-gone']";
+const REMOVE_DEVICE: &str = "[data-test='midi-device-remove']";
+const RESTORE_DEVICE: &str = "[data-test='midi-device-restore']";
+
+/// **Retiring a device keeps it, and it can be brought back.**
+///
+/// Remove used to delete the row, and a mapping names its device by the
+/// identifier that row is keyed by — so removing a keyboard orphaned every
+/// mapping learned against it, and re-adding the same hardware minted a fresh
+/// identifier rather than recovering the old one. What the person did was
+/// "remove it and add it back"; what the desk heard was "forget this device,
+/// and here is an unrelated new one".
+///
+/// So the assertions here are about the row *surviving*: it is still listed
+/// after removal, it says it is retired rather than merely absent, and the
+/// hardware is **not** offered to add again — that last is what keeps the
+/// identifier, since adding is what mints a new one.
+///
+/// The three states are told apart by markup rather than by style, deliberately:
+/// the visual treatment is its own item, and a test that waited for CSS would be
+/// a test that cannot be written yet.
+#[tracing::instrument(skip_all)]
+pub async fn a_retired_device_is_kept_and_can_come_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(MIDI_TAB).await?.click().await?;
+
+    driver.press_nth(ADD_DEVICE, 1).await?;
+    driver.wait_texts(DEVICE, [Session::KEYBOARD]).await?;
+
+    // Nothing is retired yet, which is what makes the count below mean
+    // something.
+    driver.wait_count(GONE_ROW, 0).await?;
+
+    driver.find_one_by(REMOVE_DEVICE).await?.click().await?;
+
+    // **Still there**, which is the whole change: the row is what the mappings
+    // name, and dropping it is what lost them.
+    driver.wait_count(DEVICE_ROW, 1).await?;
+    driver.wait_count(GONE_ROW, 1).await?;
+    driver.wait_count(GONE_MARK, 1).await?;
+
+    // And not offered back, because adding would mint a new identifier and
+    // orphan the mappings all over again. Restoring is the way back.
+    driver.wait_texts(OFFERED, [Session::THROUGH]).await?;
+
+    driver.find_one_by(RESTORE_DEVICE).await?.click().await?;
+
+    driver.wait_count(GONE_ROW, 0).await?;
+    driver.wait_texts(DEVICE, [Session::KEYBOARD]).await?;
+
+    Ok(())
+}
+
 /// The network tab, and what is on it before anybody has joined anything.
 const SETTINGS_ENTRY: &str = "toolbar-settings";
 const NETWORK_TAB: &str = "[data-test='settings-tab-network']";

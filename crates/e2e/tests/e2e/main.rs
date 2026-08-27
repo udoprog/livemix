@@ -281,6 +281,7 @@ e2e::harness! {
         a_control_with_no_mapping_offers_only_to_learn,
         the_control_being_learned_is_the_one_that_is_marked,
         a_bridged_keyboard_is_offered_by_its_own_name(graph),
+        a_retired_device_is_kept_and_can_come_back(graph),
         udp_settings_are_disabled_rather_than_hidden,
         a_udp_address_that_cannot_be_opened_says_so,
         the_traffic_window_says_when_nothing_has_been_heard,
