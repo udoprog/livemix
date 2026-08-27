@@ -1005,25 +1005,50 @@ impl GraphLinks {
         opener: Html,
         row_header_right: bool,
     ) -> Html {
-        let inspect = node.name().map(|name| {
-            let rule: Rc<str> = Rule::equals("node.name", name).to_string().into();
+        // **Drawn whether or not there is a rule to write, for the reason
+        // [`GraphLinks::open_press`] draws its own press on a row with nothing
+        // to open**: a column of controls is read by running a finger down it,
+        // and a row that leaves one out moves its other press into the missing
+        // one's place. So the row that has nothing to inspect was the row whose
+        // opener stood somewhere different from every other row's.
+        //
+        // The user's rule for the matrices, and it is the same argument: *"if
+        // you add a context menu on one, add it to all of them. If you can't
+        // come up with something that should be on the context menu ... then it
+        // should be disabled."* Disabled, not absent.
+        //
+        // `aria-disabled` and no handler rather than `disabled`, exactly as the
+        // opener does it: a `disabled` button is dropped from hit-testing, so
+        // the `title` explaining why it is inert is the one thing a hand cannot
+        // reach.
+        let name = node.name();
+
+        let inspect = {
+            let rule: Option<Rc<str>> =
+                name.map(|name| Rule::equals("node.name", name).to_string().into());
 
             html! {
                 <button
                     type="button"
                     class="matrix-open"
                     data-test="graph-inspect"
-                    title={self.l10n.text("graph-inspect")}
-                    onclick={ctx.link().callback(move |_: MouseEvent| {
-                        Msg::Inspect(rule.clone())
+                    aria-disabled={rule.is_none().then_some("true")}
+                    title={self.l10n.text(match rule {
+                        Some(_) => "graph-inspect",
+                        None => "graph-inspect-none",
+                    })}
+                    onclick={rule.map(|rule| {
+                        ctx.link().callback(move |_: MouseEvent| {
+                            Msg::Inspect(rule.clone())
+                        })
                     })}
                 >
                     <span class={classes!("icon", WindowKind::Inspector.icon())} />
                 </button>
             }
-        });
+        };
 
-        let mut presses = inspect.into_iter().chain([opener]).collect::<Vec<_>>();
+        let mut presses = [inspect, opener].into_iter().collect::<Vec<_>>();
 
         if row_header_right {
             presses.reverse();
