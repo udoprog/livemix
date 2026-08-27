@@ -1480,7 +1480,10 @@ mod tests {
         let port = *state.ports().lock().keys().next().unwrap();
 
         let control = api::ControlAddress::Strip(
-            api::ControlStrip::Port(api::Direction::Input, port),
+            api::ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
             api::StripControl::Gain,
         );
 
@@ -1552,7 +1555,10 @@ mod tests {
         let port = *state.ports().lock().keys().next().unwrap();
 
         let control = api::ControlAddress::Strip(
-            api::ControlStrip::Port(api::Direction::Input, port),
+            api::ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
             api::StripControl::Gain,
         );
 
@@ -1619,7 +1625,10 @@ mod tests {
         let port = *state.ports().lock().keys().next().unwrap();
 
         let control = api::ControlAddress::Strip(
-            api::ControlStrip::Port(api::Direction::Input, port),
+            api::ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
             api::StripControl::Gain,
         );
 

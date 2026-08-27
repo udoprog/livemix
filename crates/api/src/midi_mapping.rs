@@ -231,7 +231,10 @@ mod tests {
         MidiMapping {
             device: MidiDeviceId::new(0x1f),
             control: ControlAddress::Strip(
-                ControlStrip::Port(Direction::Input, PortId::new(12)),
+                ControlStrip::Port {
+                    direction: Direction::Input,
+                    port: PortId::new(12),
+                },
                 StripControl::Gain,
             ),
             trigger: Trigger {
@@ -257,7 +260,10 @@ mod tests {
     #[test]
     fn a_mapping_missing_either_half_is_dropped() {
         let address = ControlAddress::Strip(
-            ControlStrip::Port(Direction::Input, PortId::new(12)),
+            ControlStrip::Port {
+                direction: Direction::Input,
+                port: PortId::new(12),
+            },
             StripControl::Gain,
         )
         .to_string();

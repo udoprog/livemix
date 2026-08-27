@@ -374,7 +374,10 @@ mod tests {
 
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
-        let target = ControlStrip::Port(api::Direction::Input, port);
+        let target = ControlStrip::Port {
+            direction: api::Direction::Input,
+            port,
+        };
 
         // Full travel, which is unity.
         state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 1000);
@@ -404,7 +407,10 @@ mod tests {
 
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
-        let target = ControlStrip::Port(api::Direction::Input, port);
+        let target = ControlStrip::Port {
+            direction: api::Direction::Input,
+            port,
+        };
 
         state.apply_control(ControlAddress::Strip(target, StripControl::Gain), 500);
         state.apply_control(ControlAddress::Strip(target, StripControl::Mute), 1);
@@ -435,7 +441,7 @@ mod tests {
 
         state.add_bus(api::Kind::Stereo, api::Signal::Audio);
         let bus = *state.buses().lock().keys().next().unwrap();
-        let target = ControlStrip::Bus(bus);
+        let target = ControlStrip::Bus { bus };
 
         let before = state.buses().lock()[&bus].state.gain;
 
@@ -519,7 +525,7 @@ mod tests {
         ];
 
         for (index, (control, direction, port)) in switches.into_iter().enumerate() {
-            let strip = ControlStrip::Port(direction, port);
+            let strip = ControlStrip::Port { direction, port };
             // A note of its own for each, so that five live mappings on one
             // device do not answer each other's presses.
             let note = 60 + index as u8;
@@ -567,7 +573,10 @@ mod tests {
 
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
-        let strip = ControlStrip::Port(api::Direction::Input, port);
+        let strip = ControlStrip::Port {
+            direction: api::Direction::Input,
+            port,
+        };
         let address = ControlAddress::Strip(strip, StripControl::Polarity { channel: 0 });
 
         assert_eq!(state.control_position(address), Some((0, (0, 1))));
@@ -603,7 +612,10 @@ mod tests {
 
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
-        let strip = ControlStrip::Port(api::Direction::Input, port);
+        let strip = ControlStrip::Port {
+            direction: api::Direction::Input,
+            port,
+        };
 
         assert!(
             state

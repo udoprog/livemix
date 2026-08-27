@@ -778,7 +778,10 @@ mod tests {
 
     fn gain(port: u64) -> ControlAddress {
         ControlAddress::Strip(
-            ControlStrip::Port(Direction::Input, PortId::new(port)),
+            ControlStrip::Port {
+                direction: Direction::Input,
+                port: PortId::new(port),
+            },
             StripControl::Gain,
         )
     }
@@ -788,7 +791,10 @@ mod tests {
     /// its own size is the other half.
     fn mute(port: u64) -> ControlAddress {
         ControlAddress::Strip(
-            ControlStrip::Port(Direction::Input, PortId::new(port)),
+            ControlStrip::Port {
+                direction: Direction::Input,
+                port: PortId::new(port),
+            },
             StripControl::Mute,
         )
     }

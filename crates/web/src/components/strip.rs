@@ -189,14 +189,20 @@ impl StripTarget {
     #[inline]
     pub(crate) fn strip(self) -> ControlStrip {
         match self {
-            StripTarget::Port(direction, id) => ControlStrip::Port(direction, id),
-            StripTarget::Send(bus, port) => ControlStrip::Send(bus, port),
-            StripTarget::Bus(id) => ControlStrip::Bus(id),
-            StripTarget::Dca(id) => ControlStrip::Dca(id),
+            StripTarget::Port(direction, id) => ControlStrip::Port {
+                direction,
+                port: id,
+            },
+            StripTarget::Send(bus, port) => ControlStrip::Send { bus, port },
+            StripTarget::Bus(id) => ControlStrip::Bus { bus: id },
+            StripTarget::Dca(id) => ControlStrip::Dca { dca: id },
             StripTarget::BusOut(..) | StripTarget::Direct(..) => match self.key() {
-                StripKey::Port(direction, id) => ControlStrip::Port(direction, id),
-                StripKey::Bus(id) => ControlStrip::Bus(id),
-                StripKey::Dca(id) => ControlStrip::Dca(id),
+                StripKey::Port(direction, id) => ControlStrip::Port {
+                    direction,
+                    port: id,
+                },
+                StripKey::Bus(id) => ControlStrip::Bus { bus: id },
+                StripKey::Dca(id) => ControlStrip::Dca { dca: id },
             },
         }
     }

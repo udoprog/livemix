@@ -434,7 +434,10 @@ mod tests {
         let port = *state.ports().lock().keys().next().unwrap();
 
         let control = ControlAddress::Strip(
-            api::ControlStrip::Port(api::Direction::Input, port),
+            api::ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
             api::StripControl::Gain,
         );
 
@@ -583,7 +586,10 @@ mod tests {
         let before = state.ports().lock()[&port].state.gain;
 
         state.arm_midi_learn(ControlAddress::Strip(
-            api::ControlStrip::Port(api::Direction::Input, port),
+            api::ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
             api::StripControl::Gain,
         ));
 
@@ -616,7 +622,10 @@ mod tests {
         let device = MidiDeviceId::new(7);
 
         state.arm_midi_learn(ControlAddress::Strip(
-            api::ControlStrip::Port(api::Direction::Input, port),
+            api::ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
             api::StripControl::Gain,
         ));
 
@@ -791,7 +800,10 @@ mod tests {
             let port = *state.ports().lock().keys().next().unwrap();
 
             let control = ControlAddress::Strip(
-                api::ControlStrip::Port(api::Direction::Input, port),
+                api::ControlStrip::Port {
+                    direction: api::Direction::Input,
+                    port,
+                },
                 api::StripControl::Gain,
             );
 

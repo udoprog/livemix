@@ -100,7 +100,10 @@ mod tests {
             MidiMapping {
                 device: MidiDeviceId::new(0x1f),
                 control: ControlAddress::Strip(
-                    ControlStrip::Port(Direction::Input, PortId::new(12)),
+                    ControlStrip::Port {
+                        direction: Direction::Input,
+                        port: PortId::new(12),
+                    },
                     StripControl::Gain,
                 ),
                 trigger: midi_mapping::Trigger {
@@ -264,7 +267,10 @@ mod tests {
             MidiMapping {
                 device: MidiDeviceId::new(0x1f),
                 control: ControlAddress::Strip(
-                    ControlStrip::Port(Direction::Input, PortId::new(12)),
+                    ControlStrip::Port {
+                        direction: Direction::Input,
+                        port: PortId::new(12),
+                    },
                     StripControl::Polarity { channel: 1 },
                 ),
                 trigger: midi_mapping::Trigger::default(),

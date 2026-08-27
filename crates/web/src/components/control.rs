@@ -419,8 +419,8 @@ impl ControlAddressExt for ControlAddress {
         };
 
         match self {
-            ControlAddress::Strip(ControlStrip::Port(_, port), _) => port == id,
-            ControlAddress::Strip(ControlStrip::Send(_, port), _) => port == id,
+            ControlAddress::Strip(ControlStrip::Port { direction: _, port }, _) => port == id,
+            ControlAddress::Strip(ControlStrip::Send { bus: _, port }, _) => port == id,
             ControlAddress::Strip(..) => false,
             ControlAddress::Param(ChainHost::Port { id: host }, ..) => host == id,
             ControlAddress::Param(..) | ControlAddress::Global(_) => false,
@@ -435,8 +435,8 @@ impl ControlAddressExt for ControlAddress {
         };
 
         match self {
-            ControlAddress::Strip(ControlStrip::Send(bus, _), _) => bus == id,
-            ControlAddress::Strip(ControlStrip::Bus(bus), _) => bus == id,
+            ControlAddress::Strip(ControlStrip::Send { bus, port: _ }, _) => bus == id,
+            ControlAddress::Strip(ControlStrip::Bus { bus }, _) => bus == id,
             ControlAddress::Strip(..) => false,
             ControlAddress::Param(ChainHost::Bus { id: host }, ..) => host == id,
             ControlAddress::Param(..) | ControlAddress::Global(_) => false,
@@ -450,7 +450,7 @@ impl ControlAddressExt for ControlAddress {
             return true;
         };
 
-        matches!(self, ControlAddress::Strip(ControlStrip::Dca(dca), _) if dca == id)
+        matches!(self, ControlAddress::Strip(ControlStrip::Dca { dca }, _) if dca == id)
     }
 
     /// Whether a change to one chain is one this control draws from. Only a
@@ -520,10 +520,13 @@ pub(crate) struct Reading {
 /// `StripTarget::strip` already did on the way in.
 fn strip_target(strip: ControlStrip) -> StripTarget {
     match strip {
-        ControlStrip::Port(direction, id) => StripTarget::Port(direction, id),
-        ControlStrip::Send(bus, port) => StripTarget::Send(bus, port),
-        ControlStrip::Bus(id) => StripTarget::Bus(id),
-        ControlStrip::Dca(id) => StripTarget::Dca(id),
+        ControlStrip::Port {
+            direction,
+            port: id,
+        } => StripTarget::Port(direction, id),
+        ControlStrip::Send { bus, port } => StripTarget::Send(bus, port),
+        ControlStrip::Bus { bus: id } => StripTarget::Bus(id),
+        ControlStrip::Dca { dca: id } => StripTarget::Dca(id),
     }
 }
 
@@ -1014,7 +1017,7 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
     // to keep apart, and a menu that borrowed the meter's wording would put them
     // back together.
     let hint = match (control, target) {
-        (StripControl::Tap, ControlStrip::Send(..)) => "control-source-tap-hint",
+        (StripControl::Tap, ControlStrip::Send { .. }) => "control-source-tap-hint",
         _ => hint,
     };
 
@@ -1681,11 +1684,20 @@ mod tests {
         let key: api::ConfigKey = "mix".parse().expect("every build has a reverb");
 
         let strips = [
-            ControlStrip::Port(Direction::Input, PortId::new(1)),
-            ControlStrip::Port(Direction::Output, PortId::new(2)),
-            ControlStrip::Send(BusId::new(1), PortId::new(1)),
-            ControlStrip::Bus(BusId::new(1)),
-            ControlStrip::Dca(DcaId::new(1)),
+            ControlStrip::Port {
+                direction: Direction::Input,
+                port: PortId::new(1),
+            },
+            ControlStrip::Port {
+                direction: Direction::Output,
+                port: PortId::new(2),
+            },
+            ControlStrip::Send {
+                bus: BusId::new(1),
+                port: PortId::new(1),
+            },
+            ControlStrip::Bus { bus: BusId::new(1) },
+            ControlStrip::Dca { dca: DcaId::new(1) },
         ];
 
         let controls = [

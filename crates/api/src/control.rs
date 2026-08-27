@@ -112,10 +112,11 @@ fn id(input: &str) -> Option<u64> {
 ///
 /// So this is the addressing type and `ControlTarget` is the acting one, and
 /// [`ControlStrip::target`] is the one-way door between them.
-/// Externally tagged — `{"port": …}` — rather than carrying a `"type"` field
-/// the way the request types beside it do.
+/// Internally tagged — `{"type": "port", …}` — with named fields, the way the
+/// request types beside it are.
 ///
-/// **The reason recorded here was wrong, and it was expensive.** It said an
+/// **It was externally tagged, for a reason recorded here that was wrong, and
+/// it was expensive.** It said an
 /// internally tagged enum "encodes there and does not read back" through
 /// `musli::value`. That is not the rule. Three shapes were measured, and the
 /// tag alone does not decide it:
@@ -142,20 +143,43 @@ fn id(input: &str) -> Option<u64> {
 /// **A variant that carries anything wants named fields and an internal tag.**
 /// That is the one combination measured to survive both.
 ///
-/// **It is kept only because changing it is wide, not because it is right.**
-/// `ControlAddress` and this are constructed and matched in about 163 places.
-/// The mapping row was fixed where it was cheap — it stores the address's text
-/// now, see [`crate::MidiMapping`] — and re-tagging both enums properly is its
-/// own piece of work. Anything *else* that comes to store one of these directly
-/// will hit the same fault, so re-tag rather than adding a second text field.
+/// **Both of those faults are fixed here rather than worked around.** This
+/// enum and [`StripControl::Polarity`] carry named fields under an internal
+/// tag, which is the one combination in the table that survives both columns,
+/// so a type that comes to store one of these directly no longer inherits the
+/// bug.
+///
+/// **The claim above is a test, not a sentence.** `crate::stored` round-trips
+/// each of these shapes through `value_of -> to_json -> value_from_json ->
+/// decode`, which is what stops the table drifting back into prose. A comment
+/// pointing at a test is what would have prevented this whole class: the false
+/// one stood for as long as it did because checking it meant reconstructing an
+/// argument rather than running something.
+///
+/// **What is *not* changed is what a mapping stores.** [`crate::MidiMapping`]
+/// goes on holding the address as its text, and `Display`/`FromStr` go on
+/// emitting exactly what they emitted: every row already written holds text, so
+/// reading it back structurally would fail silently, one row at a time, which
+/// is the fault this all began with. Re-tagging is a code change with nothing
+/// on disk behind it, and it should stay that way.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[musli(Text, name_all = "kebab-case")]
+#[musli(Text, tag = "type", name_all = "kebab-case")]
 pub enum ControlStrip {
-    Port(Direction, PortId),
+    Port {
+        direction: Direction,
+        port: PortId,
+    },
     /// One port's send into one bus.
-    Send(BusId, PortId),
-    Bus(BusId),
-    Dca(DcaId),
+    Send {
+        bus: BusId,
+        port: PortId,
+    },
+    Bus {
+        bus: BusId,
+    },
+    Dca {
+        dca: DcaId,
+    },
 }
 
 impl ControlStrip {
@@ -163,10 +187,13 @@ impl ControlStrip {
     #[inline]
     pub fn target(self) -> ControlTarget {
         match self {
-            ControlStrip::Port(_, id) => ControlTarget::Port { id },
-            ControlStrip::Send(bus, port) => ControlTarget::BusInput { bus, port },
-            ControlStrip::Bus(id) => ControlTarget::Bus { id },
-            ControlStrip::Dca(id) => ControlTarget::Dca { id },
+            ControlStrip::Port {
+                direction: _,
+                port: id,
+            } => ControlTarget::Port { id },
+            ControlStrip::Send { bus, port } => ControlTarget::BusInput { bus, port },
+            ControlStrip::Bus { bus: id } => ControlTarget::Bus { id },
+            ControlStrip::Dca { dca: id } => ControlTarget::Dca { id },
         }
     }
 }
@@ -174,11 +201,17 @@ impl ControlStrip {
 impl fmt::Display for ControlStrip {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            ControlStrip::Port(Direction::Input, id) => write!(f, "pi:{id}"),
-            ControlStrip::Port(Direction::Output, id) => write!(f, "po:{id}"),
-            ControlStrip::Send(bus, port) => write!(f, "s:{bus}:{port}"),
-            ControlStrip::Bus(id) => write!(f, "b:{id}"),
-            ControlStrip::Dca(id) => write!(f, "d:{id}"),
+            ControlStrip::Port {
+                direction: Direction::Input,
+                port: id,
+            } => write!(f, "pi:{id}"),
+            ControlStrip::Port {
+                direction: Direction::Output,
+                port: id,
+            } => write!(f, "po:{id}"),
+            ControlStrip::Send { bus, port } => write!(f, "s:{bus}:{port}"),
+            ControlStrip::Bus { bus: id } => write!(f, "b:{id}"),
+            ControlStrip::Dca { dca: id } => write!(f, "d:{id}"),
         }
     }
 }
@@ -192,23 +225,27 @@ impl FromStr for ControlStrip {
         };
 
         let strip = match kind {
-            "pi" => ControlStrip::Port(
-                Direction::Input,
-                PortId::new(id(rest).ok_or(ParseControlError)?),
-            ),
-            "po" => ControlStrip::Port(
-                Direction::Output,
-                PortId::new(id(rest).ok_or(ParseControlError)?),
-            ),
-            "b" => ControlStrip::Bus(BusId::new(id(rest).ok_or(ParseControlError)?)),
-            "d" => ControlStrip::Dca(DcaId::new(id(rest).ok_or(ParseControlError)?)),
+            "pi" => ControlStrip::Port {
+                direction: Direction::Input,
+                port: PortId::new(id(rest).ok_or(ParseControlError)?),
+            },
+            "po" => ControlStrip::Port {
+                direction: Direction::Output,
+                port: PortId::new(id(rest).ok_or(ParseControlError)?),
+            },
+            "b" => ControlStrip::Bus {
+                bus: BusId::new(id(rest).ok_or(ParseControlError)?),
+            },
+            "d" => ControlStrip::Dca {
+                dca: DcaId::new(id(rest).ok_or(ParseControlError)?),
+            },
             "s" => {
                 let (bus, port) = rest.split_once(':').ok_or(ParseControlError)?;
 
-                ControlStrip::Send(
-                    BusId::new(id(bus).ok_or(ParseControlError)?),
-                    PortId::new(id(port).ok_or(ParseControlError)?),
-                )
+                ControlStrip::Send {
+                    bus: BusId::new(id(bus).ok_or(ParseControlError)?),
+                    port: PortId::new(id(port).ok_or(ParseControlError)?),
+                }
             }
             _ => return Err(ParseControlError),
         };
@@ -455,7 +492,10 @@ mod tests {
     fn an_address_round_trips_through_its_text() {
         let cases = [
             ControlAddress::Strip(
-                ControlStrip::Port(Direction::Input, PortId::new(17)),
+                ControlStrip::Port {
+                    direction: Direction::Input,
+                    port: PortId::new(17),
+                },
                 StripControl::Gain,
             ),
             // The same port on the other side of the graph, which is a
@@ -463,17 +503,29 @@ mod tests {
             // both, and the surface that stored one has to know which side to
             // draw before the port itself has arrived.
             ControlAddress::Strip(
-                ControlStrip::Port(Direction::Output, PortId::new(17)),
+                ControlStrip::Port {
+                    direction: Direction::Output,
+                    port: PortId::new(17),
+                },
                 StripControl::Gain,
             ),
             ControlAddress::Strip(
-                ControlStrip::Send(BusId::new(3), PortId::new(9)),
+                ControlStrip::Send {
+                    bus: BusId::new(3),
+                    port: PortId::new(9),
+                },
                 StripControl::Mute,
             ),
-            ControlAddress::Strip(ControlStrip::Bus(BusId::new(2)), StripControl::Record),
-            ControlAddress::Strip(ControlStrip::Dca(DcaId::new(5)), StripControl::Solo),
             ControlAddress::Strip(
-                ControlStrip::Port(Direction::Input, PortId::new(1)),
+                ControlStrip::Bus { bus: BusId::new(2) },
+                StripControl::Record,
+            ),
+            ControlAddress::Strip(ControlStrip::Dca { dca: DcaId::new(5) }, StripControl::Solo),
+            ControlAddress::Strip(
+                ControlStrip::Port {
+                    direction: Direction::Input,
+                    port: PortId::new(1),
+                },
                 StripControl::Polarity { channel: 1 },
             ),
             ControlAddress::Global(GlobalControl::MidiPanic),
@@ -508,7 +560,10 @@ mod tests {
     #[test]
     fn an_identifier_is_spelled_as_an_identifier() {
         let address = ControlAddress::Strip(
-            ControlStrip::Port(Direction::Input, PortId::new(17)),
+            ControlStrip::Port {
+                direction: Direction::Input,
+                port: PortId::new(17),
+            },
             StripControl::Gain,
         );
 
@@ -527,7 +582,10 @@ mod tests {
         assert_eq!(
             "pi:7/gain".parse(),
             Ok(ControlAddress::Strip(
-                ControlStrip::Port(Direction::Input, PortId::new(7)),
+                ControlStrip::Port {
+                    direction: Direction::Input,
+                    port: PortId::new(7)
+                },
                 StripControl::Gain,
             ))
         );
@@ -535,7 +593,10 @@ mod tests {
         assert_eq!(
             "s:3:9/mute".parse(),
             Ok(ControlAddress::Strip(
-                ControlStrip::Send(BusId::new(3), PortId::new(9)),
+                ControlStrip::Send {
+                    bus: BusId::new(3),
+                    port: PortId::new(9)
+                },
                 StripControl::Mute,
             ))
         );
@@ -555,10 +616,14 @@ mod tests {
     /// it.
     #[test]
     fn a_send_is_not_the_bus_it_feeds() {
-        let bus = ControlAddress::Strip(ControlStrip::Bus(BusId::new(4)), StripControl::Gain);
+        let bus =
+            ControlAddress::Strip(ControlStrip::Bus { bus: BusId::new(4) }, StripControl::Gain);
 
         let send = ControlAddress::Strip(
-            ControlStrip::Send(BusId::new(4), PortId::new(4)),
+            ControlStrip::Send {
+                bus: BusId::new(4),
+                port: PortId::new(4),
+            },
             StripControl::Gain,
         );
 
