@@ -1311,6 +1311,13 @@ graph-carried = This channel carries { $count } links
 # The way from a row of the patchbay to what the device behind it actually says
 # about itself. It opens the inspector already narrowed to that device, by a
 # rule naming it, which is the rule a link to it would be made of.
+# The external side of the patchbay, filtered. A desk with a sequencer bridge on
+# it grows a row per endpoint per device, and somebody wiring audio should not
+# have to read past a keyboard's aliases to reach an interface.
+graph-signals-all = All
+graph-signals-audio = Audio
+graph-signals-midi = MIDI
+
 graph-inspect = What this device publishes, and a rule that names it
 
 ## Link rules (rules.rs)

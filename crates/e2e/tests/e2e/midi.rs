@@ -1066,6 +1066,67 @@ async fn wait_peer_state(driver: &TestDriver, state: &str) -> Result<()> {
         .await
 }
 
+/// **A bridge's MIDI ports are each their own row, and the side can be filtered
+/// to them.**
+///
+/// Two halves of one argument. Collapsing a node's ports into the node is right
+/// for audio -- eight channels of an interface is one device said eight times,
+/// and nobody wires them one at a time. It is wrong for MIDI, because **every
+/// MIDI device on a Linux machine arrives as ports *on* a node**: the sequencer
+/// bridge publishes one `Midi-Bridge` and hangs every keyboard off it, so the
+/// node is not a device and the ports are. Collapsed, the row stands for
+/// something nobody owns.
+///
+/// And uncollapsed, the side grows a row per endpoint per device -- so the
+/// filter is what keeps it worth reading for somebody wiring audio.
+#[tracing::instrument(skip_all)]
+pub async fn midi_ports_are_their_own_rows_and_can_be_filtered_to(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(GRAPH_INPUTS).await?;
+
+    // The bridge publishes several devices, and each of their ports is a row of
+    // its own rather than one row saying `Midi-Bridge`.
+    let all = driver.find_all(By::Css(SOURCE_ROW)).await?.len();
+    ensure!(all > 1, "the graph side drew {all} rows");
+
+    // Narrowed to MIDI, and there is still something there: the fixture is a
+    // bridge, so every row on this side is one of its endpoints.
+    driver.find_one_by(SIGNALS_MIDI).await?.click().await?;
+    let midi = driver.find_all(By::Css(SOURCE_ROW)).await?.len();
+    ensure!(midi > 0, "narrowed to MIDI the side drew nothing");
+
+    // And narrowed to audio it is *fewer*, which is the assertion: the filter
+    // reads the port rather than passing everything through.
+    driver.find_one_by(SIGNALS_AUDIO).await?.click().await?;
+
+    driver
+        .wait_until("the audio side to drop the MIDI rows", async || {
+            let audio = driver.find_all(By::Css(SOURCE_ROW)).await?.len();
+            Ok(audio < all)
+        })
+        .await?;
+
+    // Put back, so the corner control is a filter and not a one-way door.
+    driver.find_one_by(SIGNALS_ALL).await?.click().await?;
+
+    driver
+        .wait_until("every row to come back", async || {
+            Ok(driver.find_all(By::Css(SOURCE_ROW)).await?.len() == all)
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// The corner of the matrix, which belongs to neither axis and so is where a
+/// control about the whole of one side stands.
+const SIGNALS_ALL: &str = "[data-window^='graph:in'] [data-test='graph-signals-all']";
+const SIGNALS_AUDIO: &str = "[data-window^='graph:in'] [data-test='graph-signals-audio']";
+const SIGNALS_MIDI: &str = "[data-window^='graph:in'] [data-test='graph-signals-midi']";
+
 /// The two windows a graph port is wired from, one per side of the desk.
 const GRAPH_INPUTS: &str = "toolbar-graph-inputs";
 const GRAPH_OUTPUTS: &str = "toolbar-graph-outputs";

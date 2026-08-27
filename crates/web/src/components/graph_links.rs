@@ -374,6 +374,8 @@ enum Cell {
 }
 
 pub(crate) enum Msg {
+    /// Show all signals on the external side, or only one kind.
+    Signals(Signals),
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
     /// Something this component reads moved.
@@ -439,6 +441,45 @@ pub(crate) struct Props {
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
+/// Which signals the external side of the matrix is showing.
+///
+/// **A desk with a bridge on it grows a row per endpoint per device**, now that
+/// MIDI ports are never collapsed — and somebody wiring audio does not want to
+/// read past a keyboard's four aliases to reach an interface. The uncollapsing
+/// is what makes MIDI namable; this is what keeps the list worth reading.
+///
+/// Not stored and not on the window's identity: it is what somebody is doing
+/// *now*, like the traffic window's narrowing, and a filter that outlived the
+/// look would be a matrix that opened half empty with no way to tell why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Signals {
+    #[default]
+    All,
+    Audio,
+    Midi,
+}
+
+impl Signals {
+    const ALL: [Signals; 3] = [Signals::All, Signals::Audio, Signals::Midi];
+
+    /// Whether a port of the graph is one this is showing.
+    fn shows(self, port: &GraphPort) -> bool {
+        match self {
+            Signals::All => true,
+            Signals::Audio => !port.is_midi(),
+            Signals::Midi => port.is_midi(),
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Signals::All => "graph-signals-all",
+            Signals::Audio => "graph-signals-audio",
+            Signals::Midi => "graph-signals-midi",
+        }
+    }
+}
+
 pub(crate) struct GraphLinks {
     global: Global,
     _global_handle: ContextHandle<Global>,
@@ -450,6 +491,8 @@ pub(crate) struct GraphLinks {
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
+    /// Which signals the external side is showing; see [`Signals`].
+    signals: Signals,
     /// The press each cell of the matrix carries, made once per cell.
     ///
     /// The patchbay is the widest grid in the application, and every tick in it
@@ -493,6 +536,7 @@ impl Component for GraphLinks {
 
         Self {
             global,
+            signals: Signals::default(),
             _global_handle,
             _ports,
             _graph,
@@ -677,6 +721,14 @@ impl Component for GraphLinks {
 
                 false
             }
+            Msg::Signals(signals) => {
+                if self.signals == signals {
+                    return false;
+                }
+
+                self.signals = signals;
+                true
+            }
             Msg::Inspect(rule) => {
                 self.open_windows.inspect_rule(rule);
                 false
@@ -761,6 +813,10 @@ impl Component for GraphLinks {
                 continue;
             };
 
+            if !self.signals.shows(port) {
+                continue;
+            }
+
             rows.push(Endpoint { port, node });
         }
 
@@ -800,6 +856,25 @@ impl GraphLinks {
     /// called itself the whole device would be a name saying less than the one
     /// it replaced.
     fn opened_node(&self, group: &[Endpoint<'_>]) -> bool {
+        // **A node's MIDI ports are never collapsed, and the reason is what
+        // collapsing is *for*.** A run of audio ports on one node is one device
+        // said many times — eight channels of an interface, which nobody wires
+        // one at a time — so the row stands for the node and opens when somebody
+        // wants the parts.
+        //
+        // MIDI is the other way round. Every MIDI device on a Linux machine
+        // arrives as ports *on* a node: the sequencer bridge publishes one
+        // `Midi-Bridge` and hangs every keyboard and control surface off it, so
+        // the node is not a device and the ports are. Collapsing them hides
+        // exactly the distinction that makes them nameable, and the row it
+        // leaves behind stands for something nobody owns.
+        //
+        // The same reading `midi_devices::offers` is built on, where it is what
+        // splits a bridge back into the devices on it.
+        if group.iter().any(|endpoint| endpoint.port.is_midi()) {
+            return true;
+        }
+
         group.len() < 2
             || self.open.contains(&Opened::Node {
                 id: group[0].node.id,
@@ -989,6 +1064,38 @@ impl GraphLinks {
     /// one thing those cells are read for; the run of names is what the colour
     /// is telling apart. See [`node_color`], which is the property every name
     /// cell in every matrix is shaded from.
+    /// Which signals the external side is showing, as the control that says so.
+    ///
+    /// **Drawn in the empty state as well as over the matrix, and that is not a
+    /// detail.** Narrowing a side to a kind it has none of empties it, and the
+    /// empty state used to be a warning and nothing else — so the filter could
+    /// hide the only control that would undo it, and the way out was to close
+    /// the window. A filter that can empty a view has to survive emptying it.
+    fn signals(&self, ctx: &Context<Self>) -> Html {
+        let choices = Signals::ALL.into_iter().map(|which| {
+            let active = self.signals == which;
+
+            html! {
+                <button
+                    type="button"
+                    class="btn"
+                    data-test={format!("graph-signals-{}", match which {
+                        Signals::All => "all",
+                        Signals::Audio => "audio",
+                        Signals::Midi => "midi",
+                    })}
+                    aria-pressed={active.to_string()}
+                    title={self.l10n.text(which.key())}
+                    onclick={ctx.link().callback(move |_: MouseEvent| Msg::Signals(which))}
+                >
+                    {self.l10n.text(which.key())}
+                </button>
+            }
+        });
+
+        html! { <span class="segmented">{ for choices }</span> }
+    }
+
     fn matrix(
         &self,
         ctx: &Context<Self>,
@@ -1002,6 +1109,12 @@ impl GraphLinks {
             return html! {
                 <div class="rows">
                     <span class="btn btn-warning">{self.l10n.text("graph-no-ports")}</span>
+
+                    // **The way back out.** Narrowing to a kind this side has
+                    // none of is one of the ways to arrive here, and without
+                    // this the filter would have hidden the control that undoes
+                    // it -- leaving the window as the only way out of a press.
+                    {self.signals(ctx)}
                 </div>
             };
         }
@@ -1194,7 +1307,13 @@ impl GraphLinks {
         // A cell each for the columns of names, rather than one corner spanning
         // them: an empty cell needs no telling how far to reach, and the corner
         // is the one of them that stands beside the ticks.
-        let corner = html! { <section class="matrix-cell matrix-corner" /> };
+        // **The one cell belonging to neither axis**, which is what makes it the
+        // place for a control about the whole of one side rather than about any
+        // row or column of it.
+        let corner = html! {
+            <section class="matrix-cell matrix-corner">{self.signals(ctx)}</section>
+        };
+
         let filler = html! { <section class="matrix-cell" /> };
 
         // The name columns as the header rows see them: every one a filler, and
