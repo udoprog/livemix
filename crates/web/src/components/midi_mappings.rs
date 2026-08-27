@@ -32,7 +32,9 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, ControlAddress, ControlAddressExt, Note, Select, named};
+use crate::components::{
+    Choice, ControlAddress, ControlAddressExt, Note, NumberField, Select, named,
+};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 
@@ -41,6 +43,13 @@ pub(crate) enum Msg {
     Changed,
     SetMode(api::MidiBindingId, api::MidiMode),
     SetTakeover(api::MidiBindingId, api::Takeover),
+    /// What one mapping listens for, set by hand rather than learned.
+    ///
+    /// **Learning needs the device in your hands and a control to arm on.**
+    /// Somebody reading a surface's manual, or fixing a mapping that listens
+    /// for the wrong thing, has neither — and until now the only way to change
+    /// what a mapping answers to was to make it again.
+    SetTrigger(api::MidiBindingId, api::Trigger),
     Clear(api::MidiBindingId),
     /// Point every mapping naming a dead device at a device that exists.
     ///
@@ -115,6 +124,13 @@ impl Component for MidiMappings {
                 self.write(id, |mapping| mapping.mode = mode);
                 false
             }
+            Msg::SetTrigger(id, trigger) => {
+                self.write(id, |mapping| mapping.trigger = trigger);
+                // As with the two above: the write comes back as a config change
+                // and redraws then, so saying yes here would draw the row once
+                // against what it used to say.
+                false
+            }
             Msg::SetTakeover(id, takeover) => {
                 self.write(id, |mapping| mapping.takeover = takeover);
                 false
@@ -180,6 +196,11 @@ impl Component for MidiMappings {
             // nothing whichever way it is set.
             let sweeping = matches!(mapping.mode, api::MidiMode::Absolute);
 
+            // Copied out so each press can send the whole trigger with one field
+            // moved: a `Trigger` is three fields and setting one means saying
+            // what the other two still are.
+            let trigger = mapping.trigger;
+
             html! {
                 <div class="data-row" key={id.to_string()}>
                     <div class="data-key" data-test="midi-control">{control}</div>
@@ -187,6 +208,66 @@ impl Component for MidiMappings {
                         <span class="midi-listens" data-test="midi-listens">
                             {self.listens(&mapping)}
                         </span>
+
+                        // **What it listens for, by hand.** Learning needs the
+                        // device in your hands and a control to arm on; somebody
+                        // reading a surface's manual, or fixing a mapping that
+                        // answers to the wrong thing, has neither. Until now the
+                        // only way to change this was to make the mapping again.
+                        //
+                        // Note or controller first, because it decides what the
+                        // number beside it *means*: the same 7 is a middle-ish
+                        // key or the volume controller depending on this, and a
+                        // number field with no answer to that is a field nobody
+                        // can fill in correctly.
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="midi-trigger-note"
+                            aria-pressed={mapping.trigger.note.to_string()}
+                            title={self.l10n.text("midi-trigger-note-hint")}
+                            onclick={link.callback(move |_: MouseEvent| {
+                                Msg::SetTrigger(id, api::Trigger {
+                                    note: !trigger.note,
+                                    ..trigger
+                                })
+                            })}
+                        >
+                            {self.l10n.text(if mapping.trigger.note {
+                                "midi-trigger-note"
+                            } else {
+                                "midi-trigger-controller"
+                            })}
+                        </button>
+
+                        // **Counted from one, as every surface's manual counts
+                        // them**, and from zero on the wire. This window is the
+                        // one place that has to translate.
+                        <NumberField<u8>
+                            value={Some(mapping.trigger.channel + 1)}
+                            min={1u8}
+                            max={16u8}
+                            title={self.l10n.text("midi-trigger-channel-hint")}
+                            test="midi-trigger-channel"
+                            on_commit={link.callback(move |channel: u8| {
+                                Msg::SetTrigger(id, api::Trigger {
+                                    channel: channel.saturating_sub(1),
+                                    ..trigger
+                                })
+                            })} />
+
+                        <NumberField<u8>
+                            value={Some(mapping.trigger.controller)}
+                            min={0u8}
+                            max={127u8}
+                            title={self.l10n.text("midi-trigger-number-hint")}
+                            test="midi-trigger-number"
+                            on_commit={link.callback(move |number: u8| {
+                                Msg::SetTrigger(id, api::Trigger {
+                                    controller: number,
+                                    ..trigger
+                                })
+                            })} />
 
                         <Select<api::MidiMode>
                             current={mapping.mode}

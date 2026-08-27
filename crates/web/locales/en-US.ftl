@@ -1173,6 +1173,14 @@ midi-mappings-empty = Nothing is mapped yet. Right-click a control and choose MI
 # reconciled towards the manual on somebody's desk.
 midi-listens-controller = { $device }, controller { $number } on channel { $channel }
 midi-listens-note = { $device }, note { $number } on channel { $channel }
+# What a mapping listens for, set by hand. Learning needs the device to hand;
+# this is for a manual, or for fixing one that answers to the wrong thing.
+midi-trigger-note = Note
+midi-trigger-controller = Controller
+midi-trigger-note-hint = Whether this listens for a key being played or for a controller being moved. It decides what the number beside it means, since the same number is a different thing under each.
+midi-trigger-channel-hint = The MIDI channel to listen on, counted from one the way a surface's manual counts them.
+midi-trigger-number-hint = The controller number, or the note number where this listens for a note.
+
 midi-mode = How the message is read
 midi-mode-absolute = Position
 midi-mode-relative-twos = Encoder (two's complement)
