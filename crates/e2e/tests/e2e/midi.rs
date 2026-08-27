@@ -402,6 +402,10 @@ pub async fn a_retired_device_is_kept_and_can_come_back(
     driver.wait_count(GONE_ROW, 1).await?;
     driver.wait_count(GONE_MARK, 1).await?;
 
+    // What retired *looks* like, which is the half no count can check: the two
+    // absences have to be told apart by eye or the treatment has not worked.
+    driver.snapshot("midi-device-retired").await?;
+
     // And not offered back, because adding would mint a new identifier and
     // orphan the mappings all over again. Restoring is the way back.
     driver.wait_texts(OFFERED, [Session::THROUGH]).await?;

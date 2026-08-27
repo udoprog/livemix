@@ -322,6 +322,26 @@ input[type='range']::-moz-range-thumb {
     color: $heading-color;
 }
 
+// **A glyph standing beside a label is sized against the label's text**, and it
+// has to be sized by something: `.icon` is `height: 100%` with a square ratio,
+// and a percentage height inside a span with no definite height of its own
+// resolves to no height at all. The glyph is then in the markup, passes any test
+// that counts it, and paints nothing.
+//
+// That is not hypothetical here. Both of the marks a MIDI device row can carry
+// -- the warning triangle that says a device is unplugged and the archive box
+// that says one was retired -- were invisible for exactly this reason, and the
+// second was found while giving the first a treatment to be distinct from. It is
+// the same fault a window's title glyph had (`.window-title > .icon`), the same
+// one the surface's bin handle had, and the third time this shape has been paid
+// for.
+//
+// `1em` rather than a fixed pixel size, so a mark tracks the text it qualifies
+// wherever the form is drawn.
+.form-label > .icon {
+    height: 1em;
+}
+
 // What the fields under it are about. Carries its own explanation the same way a
 // label does, since a group can need one as readily as a field can.
 //
